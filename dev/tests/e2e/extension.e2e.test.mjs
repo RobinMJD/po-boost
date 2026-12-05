@@ -273,7 +273,8 @@ test('guided creation: a start, then one step at a time saying what is left; the
   assert.equal(await search.inputValue(), '');
   await search.press('Enter');
   await app.waitForFunction(() => location.hash === '#new?step=supplier');
-  assert.equal(await app.getByTestId('wizard-step-supplier').getAttribute('aria-current'), 'step');
+  // The page follows its address on hashchange, a moment after it.
+  await app.waitForFunction(() => document.querySelector('[data-testid="wizard-step-supplier"]')?.getAttribute('aria-current') === 'step');
   assert.equal(await app.getByTestId('description').isVisible(), false, 'one step at a time');
   assert.equal(await app.getByTestId('wizard-step-send').isDisabled(), false, 'Review & send leads to what is missing');
   // Next with nothing chosen: what is left is said, and the step stays.
@@ -1809,13 +1810,13 @@ test('Home: where the POs stand, each count opening its stage and filter in Purc
   // An address of an earlier version opens the matching stage.
   await app.evaluate(() => { location.hash = '#receipts'; });
   await app.waitForFunction(() => location.hash === '#orders?stage=active');
-  assert.equal(await app.getByTestId('stage-active').getAttribute('aria-selected'), 'true');
+  await app.waitForFunction(() => document.querySelector('[data-testid="stage-active"]')?.getAttribute('aria-selected') === 'true');
   // A card opens its page.
   await app.getByTestId('nav-home').click();
   assert.equal(await app.getByTestId('home-cap-templates').count(), 0, 'templates are part of New purchase order');
   await app.getByTestId('home-cap-new').click();
   await app.waitForFunction(() => location.hash === '#new');
-  assert.equal(await app.getByTestId('nav-new').getAttribute('aria-current'), 'page');
+  await app.waitForFunction(() => document.querySelector('[data-testid="nav-new"]')?.getAttribute('aria-current') === 'page');
 });
 
 test('rows: a click opens a PO; its ⋮ menu copies its number, a summary or an Excel row, stars it, and narrows the list to its supplier', async () => {
