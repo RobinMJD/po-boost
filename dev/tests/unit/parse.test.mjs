@@ -1,0 +1,271 @@
+// extension/lib/talentia/parse.js against Talentia's responses as the synthetic fixtures (dev/fixtures) reproduce them.
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import * as P from '../../../extension/lib/talentia/parse.js';
+import { SAMPLE, loadFixture, loadJsonFixture } from '../helpers/fixtures.mjs';
+
+const PAGES = ['function-page.html', 'list-page.html', 'create-page.html', 'lines-page.html', 'view-page.html'];
+// entiteListCombo.id ends with a per-render timestamp ("…fkNature.1795191258370").
+const anyRenderStamp = (text) => text.replace(/(entiteListCombo\.id=[\w.$]+)\.\d{13}\b/g, '$1.<stamp>');
+
+// A rendered consultation payload with the values the client fills in, taken from the captured request.
+// criteriaKey is computed by Talentia's widget script ("<function>_<property>_<entity>"), not rendered.
+function asSent(payload, sent) {
+  const body = structuredClone(payload);
+  for (const k of ['page', 'pageSize', 'search', 'cancellable', 'criteriaKey']) body[k] = sent[k];
+  const fill = (p, s) => {
+    if (p?.type === 'dom') p.value = s.value;
+  };
+  (body.parameters || []).forEach((p, i) => fill(p, sent.parameters[i]));
+  (body.allParameters || []).forEach((p, i) => fill(p, sent.allParameters[i]));
+  fill(body.dateDebut, sent.dateDebut);
+  fill(body.dateFin, sent.dateFin);
+  return body;
+}
+
+const consultation = (page, property, collection) => P.extractConsultationPayloads(loadFixture(page))
+  .find((c) => c.property === property && (!collection || c.collection === collection));
+const dropdown = (page, reference) => P.extractDropdownPayloads(loadFixture(page)).find((d) => d.reference === reference);
+
+describe('extractCsrf', () => {
+  it('reads the CSRFTOKEN input of every captured page, including the 403 page', () => {
+    for (const page of [...PAGES, 'error-403.html']) assert.equal(P.extractCsrf(loadFixture(page)), SAMPLE.CSRF, page);
+  });
+
+  it('returns null for pages without a token', () => {
+    assert.equal(P.extractCsrf(loadFixture('login-page.html')), null);
+    assert.equal(P.extractCsrf(loadFixture('table-action-500.html')), null);
+  });
+});
+
+describe('attachments ("Pièces jointes")', () => {
+  it('finds the view\'s attachments page, where uploads go, and each attachment Talentia lists', () => {
+    assert.equal(P.extractAttachmentsPath(loadFixture('view-page.html', { PO_ID: '90000134', SID: '16.1' })),
+      '/talentiafinance/engagement/enggestion/engagement/enggestion/visualisationEngagement/piecesJointes.action?entityName=EngEngagementEnteteTravail&id=90000134&sessionId=16.1&TEMP_ATTACHMENT=false&push=true');
+    assert.equal(P.extractAttachmentsPath(loadFixture('lines-page.html')), null, 'a PO being entered: no attachments page to open');
+    assert.deepEqual(P.extractAttachmentTarget(loadFixture('attachments-page.html', { PO_ID: '90000134' })), { entity: 'EngEngagementEntete', ref: '90000134' });
+    const [pdf] = loadJsonFixture('attachments-list.json').data.map(P.attachmentOf);
+    assert.deepEqual(pdf, { id: '72219', name: 'Signed quote.pdf', size: 80096, mimeType: 'application/pdf', createdBy: 'JDOE', createdAt: Date.UTC(2026, 10, 27, 10, 53, 28, 83), entityId: '90000100', link: null });
+    // An invoice's attachment is a link to Yooz (observed 2026-11-30); a path on Talentia's server is never one.
+    assert.equal(P.attachmentOf({ id: 1, attachment: 'https://eu1.getyooz.com/yooz/v1/core/document/viewFile/eyJhIjoxfQ==' }).link, 'https://eu1.getyooz.com/yooz/v1/core/document/viewFile/eyJhIjoxfQ==');
+    assert.equal(P.attachmentOf({ id: 1, attachment: 'file://D:\\Talentia\\documents\\a.pdf' }).link, null);
+    assert.ok(!('attachment' in pdf), 'never Talentia\'s storage path');
+    assert.equal(P.attachmentOf({ id: 1, name: 'Order form.docx', size: 0 }).size, null, 'listed with 0 bytes: its size is unknown');
+  });
+});
+
+describe('extractConsultationPayloads', () => {
+  it('extracts the new-PO form lookups exactly as Talentia sends them', () => {
+    assert.deepEqual(asSent(consultation('create-page.html', 'fkCodeService', 'services'), loadJsonFixture('consultation-services.req.json')),
+      loadJsonFixture('consultation-services.req.json'));
+    assert.deepEqual(asSent(consultation('create-page.html', 'fkFournisseur'), loadJsonFixture('consultation-suppliers.req.json')),
+      loadJsonFixture('consultation-suppliers.req.json'));
+  });
+
+  it('extracts the lines grid lookups, nature included, exactly as Talentia sends them', () => {
+    for (const [property, name] of [['fkCategorie', 'categories'], ['fkFamille', 'subcategories'], ['fkArticle', 'articles']]) {
+      const sent = loadJsonFixture(`consultation-${name}.req.json`);
+      assert.deepEqual(asSent(consultation('lines-page.html', property), sent), sent, property);
+    }
+    assert.equal(consultation('lines-page.html', 'fkCategorie').contextParameters.listParametersValues, '5:$request|3:CONTEXT_DATA|4:AUTRE');
+  });
+
+  it('keeps one payload per consultationId', () => {
+    const ids = P.extractConsultationPayloads(loadFixture('create-page.html')).map((c) => c.consultationId);
+    assert.equal(loadFixture('create-page.html').split('"consultationId"').length - 1, 4, 'one of them rendered twice');
+    assert.equal(ids.length, 3);
+    assert.equal(new Set(ids).size, ids.length);
+  });
+});
+
+describe('extractDropdownPayloads + buildDropdownRequest', () => {
+  it('rebuilds the captured fkNature request, contextParameters from form values', () => {
+    const body = P.buildDropdownRequest(dropdown('create-page.html', 'fkNature'), { fkDemandeur: 'jdoe', fkCodeService: 'IT_DIGITAL', niveauEngagement: '2' });
+    assert.equal(anyRenderStamp(JSON.stringify(body)), anyRenderStamp(loadFixture('dropdown-nature.req.json')));
+  });
+
+  it('rebuilds the contextParameters of the captured fkUniteOeuvre request of the lines grid', () => {
+    const body = P.buildDropdownRequest(dropdown('lines-page.html', 'fkUniteOeuvre'), { dateEngagement: SAMPLE.TODAY_FR });
+    assert.equal(body.contextParameters, loadJsonFixture('dropdown-unit.req.json').contextParameters);
+    assert.equal(anyRenderStamp(JSON.stringify(body)), anyRenderStamp(loadFixture('dropdown-unit.req.json')));
+  });
+
+  it('templates the "getElementById(x) ? … : (…)" expressions of grid columns', () => {
+    const body = P.buildDropdownRequest(dropdown('lines-page.html', 'fkArticle'), { fkCategorie: 'HONORAIRE', fkFamille: 'HONO_IT' });
+    assert.equal(body.contextParameters, 'fkCategorieValue=HONORAIRE,fkFamilleValue=HONO_IT,fkCategorieValue=HONORAIRE,fkFamilleValue=HONO_IT');
+  });
+
+  it('leaves missing form values empty', () => {
+    const body = P.buildDropdownRequest(dropdown('create-page.html', 'fkNature'), { fkDemandeur: 'jdoe' });
+    assert.match(body.contextParameters, /^fkDemandeurValue=jdoe,fkCodeServiceValue=,niveauEngagementValue=,/);
+  });
+});
+
+describe('parseAjaxResponse', () => {
+  it('reads the values set by onEngdeLoad.jsp, and nothing else', () => {
+    const parsed = P.parseAjaxResponse(loadFixture('onEngdeLoad.xml'));
+    assert.deepEqual(parsed, { values: {
+      fkSociete: '100001', niveauEngagement: '2', _tswe_niveauEngagement: 'Commande', fkDemandeur: 'jdoe', fkDemandeurLibelle: 'DOE John',
+      fkCodeService: '', fkCodeServiceLibelle: '', dateEngagement: '20/11/2026', dateRealisation: '20/11/2026', isReceptionManuelle: '0', _tswe_isReceptionManuelle: 'Non',
+    } });
+  });
+
+  it('never writes a key that could reach an object prototype', () => {
+    const xml = `<ajax-response><response>
+      <set-property id="__proto__" property="polluted" value="yes" /><set-style id="__proto__" property="polluted" value="yes" />
+      <set-property id="__proto__" property="value" value="yes" /><set-property id="constructor" property="value" value="x" />
+      <set-property id="prototype" property="value" value="x" /><set-property id="fkSociete" property="value" value="100001" />
+    </response></ajax-response>`;
+    assert.deepEqual(P.parseAjaxResponse(xml).values, { fkSociete: '100001' });
+    assert.equal({}.polluted, undefined);
+    assert.equal(Object.getPrototypeOf(P.parseAjaxResponse(xml).values), Object.prototype);
+  });
+
+  it('decodes XML character references', () => {
+    assert.equal(P.parseAjaxResponse(loadFixture('oncomboFkCodeServicechange.xml')).values.fkAxe1Libelle, 'Projet par défaut');
+  });
+
+  it('reads CDATA values and keeps the last value set for a field', () => {
+    assert.deepEqual(P.parseAjaxResponse(loadFixture('oncomboNaturechange.xml')).values,
+      { natureLibelle: 'AUTRE', isReceptionManuelle: '1', texteEmail: '', emailTiers: '' });
+  });
+});
+
+describe('parseTsweJson', () => {
+  it('turns array elisions into nulls without touching strings', () => {
+    assert.deepEqual(P.parseTsweJson('[1,,3]'), [1, null, 3]);
+    assert.deepEqual(P.parseTsweJson('[,1]'), [null, 1]);
+    assert.deepEqual(P.parseTsweJson('[1,]'), [1, null]);
+    assert.deepEqual(P.parseTsweJson('{"a":["x,,y",,[2,,]]}'), { a: ['x,,y', null, [2, null, null]] });
+  });
+
+  it('parses strict JSON unchanged', () => {
+    assert.deepEqual(P.parseTsweJson('{"total":0,"data":{"rows":[]}}'), { total: 0, data: { rows: [] } });
+  });
+});
+
+describe('gridRows', () => {
+  it('reads the new-line working copy as one row aligned with its 35 columns', () => {
+    const grid = P.parseTsweJson(loadFixture('lines-read-new.tswe'));
+    const rows = P.gridRows(grid);
+    assert.equal(rows.length, 1);
+    assert.equal(Object.keys(rows[0]).length, grid.data.columns.length);
+    assert.equal(rows[0].tsweRowInfo[0], SAMPLE.ID_TEMP);
+    assert.deepEqual(P.gridRows(grid).map((r) => ({ id: r.id, idTemp: r.idTemp, fkCategorie: r.fkCategorie, dateRealisation: r.dateRealisation, quantite: r.quantite, fkSens: r.fkSens, fkAxe0: r.fkAxe0, fkAxe3: r.fkAxe3, texteLigne: r.texteLigne })),
+      [{ id: null, idTemp: SAMPLE.ID_TEMP, fkCategorie: null, dateRealisation: SAMPLE.TODAY_ISO, quantite: 0, fkSens: 1, fkAxe0: 'C90010', fkAxe3: null, texteLigne: null }]);
+  });
+
+  it('reads a saved line with its amounts', () => {
+    const [row] = P.gridRows(P.parseTsweJson(loadFixture('lines-read-view.tswe')));
+    assert.deepEqual({ fkArticle: row.fkArticle, quantite: row.quantite, fkUniteOeuvre: row.fkUniteOeuvre, prixUnitaire: row.prixUnitaire, montantHT: row.montantHT, fkCompte: row.fkCompte },
+      { fkArticle: 'HONORAIREINFORMATIQUE', quantite: 27, fkUniteOeuvre: 'J', prixUnitaire: 720, montantHT: 19440, fkCompte: '622820' });
+  });
+
+  it('reads several rows given as nested arrays', () => {
+    const grid = P.parseTsweJson(loadFixture('lines-read-view.tswe'));
+    const second = structuredClone(grid.data.rows);
+    second[2] = '999';
+    grid.data.rows = [grid.data.rows, second];
+    grid.total = 2;
+    assert.deepEqual(P.gridRows(grid).map((r) => r.idTemp), ['90000201', '999']);
+  });
+});
+
+describe('tsweListRows', () => {
+  it('maps the single flat row of the sample list to its 83 fields', () => {
+    const rows = P.tsweListRows(P.parseTsweJson(loadFixture('list-one.tswe')));
+    assert.equal(rows.length, 1);
+    assert.equal(Object.keys(rows[0]).length, 83);
+    assert.deepEqual({ id: rows[0].id, numeroEngagement: rows[0].numeroEngagement, statusEngagement: rows[0].statusEngagement, valueSatut: rows[0].valueSatut, montantEngage: rows[0].montantEngage },
+      { id: SAMPLE.PO_ID, numeroEngagement: SAMPLE.PO_NUMBER, statusEngagement: '8', valueSatut: 'Workflow externe', montantEngage: 19440 });
+  });
+
+  it('returns no rows for the captured empty list', () => {
+    assert.deepEqual(P.tsweListRows(P.parseTsweJson(loadFixture('list-empty.tswe'))), []);
+  });
+
+  it('reads several rows given as nested arrays or as one flat array', () => {
+    const list = P.parseTsweJson(loadFixture('list-one.tswe'));
+    const numberAt = list.data.fields.indexOf('numeroEngagement');
+    const other = [...list.data.rows];
+    other[numberAt] = '95962';
+    const nested = { ...list, total: 2, data: { ...list.data, rows: [list.data.rows, other] } };
+    const flat = { ...list, total: 2, data: { ...list.data, rows: [...list.data.rows, ...other] } };
+    assert.deepEqual(P.tsweListRows(nested).map((r) => r.numeroEngagement), ['90100', '95962']);
+    assert.deepEqual(P.tsweListRows(flat).map((r) => r.numeroEngagement), ['90100', '95962']);
+  });
+});
+
+describe('pages', () => {
+  it('recognises the Finance login page', () => {
+    assert.equal(P.isLoginPage(loadFixture('login-page.html')), true);
+    for (const page of PAGES) assert.equal(P.isLoginPage(loadFixture(page)), false, page);
+  });
+
+  it('detects JBoss and Talentia error pages', () => {
+    assert.equal(P.detectErrorPage(loadFixture('consultation-500.html')).code, 500);
+    assert.deepEqual(P.detectErrorPage(loadFixture('table-action-500.html')), { code: 500, message: 'Erreur interne serveur.' });
+    assert.deepEqual(P.detectErrorPage(loadFixture('error-403.html')), { code: 403, message: "Vous n'avez pas la permission d'accès à cette page." });
+  });
+
+  it('does not mistake regular pages for error pages', () => {
+    for (const page of PAGES) assert.equal(P.detectErrorPage(loadFixture(page)), null, page);
+  });
+
+  it('reads .alert-danger validation messages, ignoring the scripts that mention the class', () => {
+    const page = loadFixture('create-page.html');
+    assert.deepEqual(P.extractAlerts(page), []);
+    const rejected = page.replace('<body', '<div class="alert alert-danger" role="alert">Le libell&eacute; est obligatoire.</div><body');
+    assert.deepEqual(P.extractAlerts(rejected), ['Le libellé est obligatoire.']);
+  });
+
+  it('reads the PO number of the lines page only', () => {
+    assert.equal(P.extractPoNumber(loadFixture('lines-page.html')), SAMPLE.PO_NUMBER);
+    assert.equal(P.extractPoNumber(loadFixture('create-page.html')), null);
+    assert.equal(P.isLinesEntryPage(loadFixture('lines-page.html')), true);
+    assert.equal(P.isLinesEntryPage(loadFixture('create-page.html')), false);
+  });
+
+  it('reads window and function session ids from URLs', () => {
+    assert.equal(P.sessionIdFromUrl('https://h/talentiafinance/dashboard.shell.jsp?sessionId=3'), '3');
+    assert.equal(P.sessionIdFromUrl('https://h/talentiafinance/engagement/filtreSaisieManager.action?fonction=ENGDE&init=true&sessionId=0.1&top=true'), '0.1');
+    assert.equal(P.sessionIdFromUrl('https://h/talentiafinance/dashboard.login.jsp'), null);
+  });
+});
+
+describe('tsweListRows paging', () => {
+  it('splits a flat page holding fewer rows than the total', () => {
+    const list = { total: 5, data: { fields: ['id', 'numeroEngagement'], rows: ['1', '101', '2', '102'] } };
+    assert.deepEqual(P.tsweListRows(list), [{ id: '1', numeroEngagement: '101' }, { id: '2', numeroEngagement: '102' }]);
+  });
+});
+
+
+describe('a page that is not the receipt page asked for', () => {
+  const page = ({ sid = '7.1', button = true, po = '90100' } = {}) => `<title>Talentia Finance</title>
+<nav class="breadcrumb"><a class="breadcrumb-item" href="/x?sessionId=${sid}">ENRDE - Gestion de réception des engagements</a><span class="breadcrumb-item active">Saisie</span></nav>
+<input id="numeroEngagement" name="numeroEngagement" value="${po}"/>
+<form name="engEngagementLigneTravailForm" method="POST" action="/talentiafinance/engagement/enggestion/engEngagementLigne/tableENRDE.action?sessionId=${sid}">
+<input id="CSRFTOKEN" type="hidden" name="CSRFTOKEN" value="SECRET-TOKEN"/>${button ? '<button name="receptEng">Réceptionner</button>' : ''}</form>`;
+
+  it('reads Talentia\'s message whatever its tag, and tells a PO locked by a receipt page left open (as captured)', () => {
+    const listed = `<div>
+				<label class="alert alert-danger" role="alert">
+				<strong>Attention, engagement verrouillé, gestion impossible : numéro =  95 346</strong>
+				</label></div></div><div class="alert alert-danger"><div><span>Premier</span></div> et second</div>`;
+    assert.deepEqual(P.extractAlerts(listed), ['Attention, engagement verrouillé, gestion impossible : numéro = 95 346', 'Premier et second']);
+    const why = P.receiptPageProblem(listed, '7.1', '95346');
+    assert.deepEqual([why.why, why.locked], ['noForm', true]);
+    assert.equal(P.receiptPageProblem('<p>Recherche</p>', '7.1', '95346').locked, false);
+  });
+
+  it('tells why: another window\'s session, no Réceptionner, another PO; never the token', () => {
+    assert.ok(P.receiptPageOf(page(), '7.1'));
+    const other = P.receiptPageProblem(page({ sid: '9.1' }), '7.1', '90100');
+    assert.deepEqual([other.why, other.session, other.seen, other.trail], ['otherSession', 'otherWindow', '9.1', 'ENRDE - Gestion de réception des engagements › Saisie']);
+    assert.equal(P.receiptPageProblem(page({ button: false }), '7.1', '90100').why, 'noButton');
+    assert.deepEqual([P.receiptPageProblem(page({ po: '95726' }), '7.1', '90100').why, P.receiptPageProblem(page({ po: '95726' }), '7.1', '90100').number], ['otherPo', 'other']);
+    assert.ok(!JSON.stringify(other).includes('SECRET-TOKEN'));
+    assert.deepEqual(['7.1', '7.2', '8.1', null].map((seen) => P.sessionRelation(seen, '7.1')), ['same', 'sameWindow', 'otherWindow', 'none']);
+  });
+});

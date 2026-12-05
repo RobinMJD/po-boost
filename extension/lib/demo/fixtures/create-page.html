@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Talentia Finance</title>
+</head>
+<body>
+<nav class="breadcrumb">
+<a class="breadcrumb-item" href="/talentiafinance/homepage.action?sessionId={{SID}}">Accueil</a>
+<a class="breadcrumb-item" href="/talentiafinance/engagement/enggestion/control.action?path=engEngde/criteresEngde&init=true&push=true&sessionId={{SID}}">ENGDE - Gestion des engagements</a>
+<a class="breadcrumb-item" href="/talentiafinance/engagement/enggestion/control.action?path=engEngagementEntete/search&push=true&sessionId={{SID}}">Recherche</a>
+<span class="breadcrumb-item active">Création</span>
+</nav>
+<div class="container-fluid content-scrollable" id="tf-page-content">
+<form name="engEngagementEnteteIdentificationForm" method="POST" action="/talentiafinance/engagement/enggestion/engagement/enggestion/engEngagementEntete/createEntete.action?sessionId={{SID}}" id="tsweHtml5FormId">
+<input type="hidden" name="sessionId" id="__com.lswe.sessionId__" value="{{SID}}"/>
+<input type="hidden" name="CSRFTOKEN" value="{{CSRF}}"/>
+<input type="hidden" name="__formJveName" value="engEngagementEnteteIdentificationForm"/>
+<input type="hidden" name="statusEngagement" value="0"/>
+<input id="numeroEngagement" name="numeroEngagement" value="" type="text" readonly="true"/>
+<input id="fkSociete" name="fkSociete" value="" type="text"/>
+<input id="fkDemandeur" name="fkDemandeur" value="" type="text"/>
+<input id="fkCodeService" name="fkCodeService" value="" type="text"/>
+<input id="niveauEngagement" name="niveauEngagement" value="" type="text"/>
+<input id="fkNature" name="fkNature" value="" type="text"/>
+<input id="libelle" name="libelle" value="" type="text" maxlength="50"/>
+<input id="dateEngagement" name="dateEngagement" value="" type="text"/>
+<input id="dateRealisation" name="dateRealisation" value="" type="text"/>
+<input id="isReceptionManuelle" name="isReceptionManuelle" value="" type="hidden"/>
+<input id="fkTypeTiers" name="fkTypeTiers" value="" type="text"/>
+<input id="fkFournisseur" name="fkFournisseur" value="" type="text"/>
+<textarea id="texteEntete" name="texteEntete" maxlength="1024"></textarea>
+<button type="submit" id="validate" name="validate" value="Valider">Valider</button>
+</form>
+</div>
+<script>
+function clearAlerts() { $('.alert-danger').remove(); }
+$('#fkSociete').tsweKendoCombo({ parameterMap: function (options, operation) { var payload = {"reference": "fkSociete", "finderParams": "listMethod=companies,entiteListCombo.id=po.fkSociete.1700000000101", "lineSelection": "fkSociete_content.ukCode:fkSociete", "columns": "ukCode:10,libelleSociete:30,,", "maxElements": 10, "entityProperty": "fkSociete", "postOnSelect": false}; return JSON.stringify($.extend(options, payload)); } });
+$('#fkNature').tsweKendoCombo({ parameterMap: function (options, operation) { var payload = {"reference": "fkNature", "finderParams": "listParametersValues=5:$request|3:CONTEXT_DATA|0:fkDemandeur|0:fkCodeService|0:niveauEngagement,listMethod=naturesOfRequester,entiteListCombo.id=po.fkNature.1700000000102", "canBeNull": true, "contextParameters": 'fkDemandeurValue='+getTsweDomElementValue('fkDemandeur')+','+'fkCodeServiceValue='+getTsweDomElementValue('fkCodeService')+','+'niveauEngagementValue='+getTsweDomElementValue('niveauEngagement')+','+'fkDemandeurValue='+getTsweDomElementValue('fkDemandeur')+','+'fkCodeServiceValue='+getTsweDomElementValue('fkCodeService')+','+'niveauEngagementValue='+getTsweDomElementValue('niveauEngagement'), "lineSelection": "fkNature_content.ukCode:fkNature", "columns": "ukCode:10,libelle:50,,", "maxElements": 10, "entityProperty": "fkNature", "postOnSelect": false}; return JSON.stringify($.extend(options, payload)); } });
+$('#isReceptionManuelle').tsweKendoCombo({ parameterMap: function (options, operation) { var payload = {"reference": "_lswe_isReceptionManuelle", "finderParams": "listMethod=yesNo,entiteListCombo.id=po.isReceptionManuelle.1700000000103", "canBeNull": true, "lineSelection": "_lswe_isReceptionManuelle_content.key:isReceptionManuelle", "columns": "value:5,,key:0", "maxElements": 10, "entityProperty": "workProperty", "postOnSelect": false}; return JSON.stringify($.extend(options, payload)); } });
+$('#fkTypeTiers').tsweKendoCombo({ parameterMap: function (options, operation) { var payload = {"reference": "fkTypeTiers", "finderParams": "entityName=TypeTiers,entiteListCombo.id=po.fkTypeTiers.1700000000104", "contextParameters": 'dateEngagementValue='+getTsweDomElementValue('dateEngagement')+','+'dateEngagementValue='+getTsweDomElementValue('dateEngagement'), "lineSelection": "fkTypeTiers_content.ukCode:fkTypeTiers", "columns": "ukCode:5,libelleTypeTiers:30,,", "maxElements": 10, "entityProperty": "fkTypeTiers", "postOnSelect": false}; return JSON.stringify($.extend(options, payload)); } });
+$('#fkCodeService').tsweExtendedCombo({ payloads: [
+  {"page":0,"pageSize":0,"search":null,"criteriaKey":"ENGDE_fkCodeService","consultationId":"c1000000-0000-4000-8000-000000000001","cancellable":false,"function":"ENGDE","property":"fkCodeService","parameters":[],"collection":"axesAnalytiques","allParameters":[]},
+  {"page":0,"pageSize":0,"search":null,"criteriaKey":"ENGDE_fkCodeService","consultationId":"c1000000-0000-4000-8000-000000000002","cancellable":false,"function":"ENGDE","property":"fkCodeService","parameters":[],"collection":"services","allParameters":[]}
+] });
+$('#fkFournisseur').tsweExtendedCombo({ payloads: [
+  {"page":0,"pageSize":0,"search":null,"criteriaKey":"ENGDE_fkFournisseur","consultationId":"c1000000-0000-4000-8000-000000000003","cancellable":false,"function":"ENGDE","property":"fkFournisseur","parameters":[{"name":"fkTypeTiers","type":"dom","value":null}],"entity":{"name":null,"type":"cst","value":"Tiers"},"uniteGestion":{"name":"UniteGestionUkCode","type":"ctxdta","value":"UG01"},"dateDebut":{"name":"dateEngagement","type":"dom","value":null},"dateFin":{"name":"dateEngagement","type":"dom","value":null},"dateReference":{"name":"dateRef","type":"ctxdta","value":"2026-11-30"},"allParameters":[{"name":null,"type":"cst","value":"Tiers"},{"name":"UniteGestionUkCode","type":"ctxdta","value":"UG01"},{"name":"dateEngagement","type":"dom","value":null},{"name":"dateEngagement","type":"dom","value":null},{"name":"dateRef","type":"ctxdta","value":"2026-11-30"},{"name":"fkTypeTiers","type":"dom","value":null}]}
+] });
+tsweSearchDialog('fkCodeService', {"page":0,"pageSize":0,"search":null,"criteriaKey":"ENGDE_fkCodeService","consultationId":"c1000000-0000-4000-8000-000000000002","cancellable":false,"function":"ENGDE","property":"fkCodeService","parameters":[],"collection":"services","allParameters":[]});
+</script>
+</body>
+</html>

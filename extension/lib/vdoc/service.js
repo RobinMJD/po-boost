@@ -1,0 +1,363 @@
+// Approval facts from VDoc (Moovapps), the workflow that approves Talentia POs.
+// Read-only: the GET pages a user opens, on VDoc's own host, without following redirects. Signed out, VDoc answers its
+// sign-in page (HTTP 200, observed); a redirect or a password field is taken as signed out too. Per PO: its VDoc state,
+// who it waits for, its approvers and the user's own task on it.
+//   state.status: idle | loading | ok | signed_out | unavailable (VDoc answered, but not the expected page) | error
+import { createTransport, ErrorKind, TalentiaError } from '../talentia/http.js';
+import { parseVdocOrderList, parseVdocDocument, parseVdocTasks, isVdocSignInPage } from './parse.js';
+import { vdocSettings, vdocListPath, vdocListBlock, vdocTasksBlock, vdocDocumentPath, isFinalVdocState, isMailVdocStage } from './settings.js';
+
+// The application, its lists, its process and the states its workflow ends on come from the organization settings
+// (lib/vdoc/settings.js, 1.64).
+export { vdocDocumentPath, isFinalVdocState, isMailVdocStage };
+// VDoc's own sign-in (Microsoft Entra ID, observed 2026-11-27); `url` is where VDoc sends the browser back.
+export const VDOC_SIGN_IN = '/vdoc/navigation/openid-connect-auth';
+const VDOC_PLUGIN = '/vdoc/easysite/workplace/plugin:sys.process/edit-document/';
+const MAX_DOCUMENTS = 12;
+// Budgets › Update from VDoc (1.44): order pages read at most, one after the other, a short pause between two.
+export const MAX_BUDGET_PAGES = 60;
+const BUDGET_PAUSE_MS = 150;
+const KEEP_MS = 180 * 24 * 3600 * 1000;
+const MAX_KNOWN = 500;
+
+// Two spellings of one person ("DOE John" in Talentia, "John DOE" in VDoc).
+export function samePerson(a, b) {
+  const key = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().split(/[\s.,'-]+/).filter(Boolean).sort().join(' ');
+  return !!key(a) && key(a) === key(b);
+}
+
+// The approver of the step the document is at ("Validation Niveau 1" → level 1, Inferred from an order page); once
+// approved, the requester ("Créateur de la commande"), whose task the e-mail is (observed 2026-11-27).
+export function waitingFromDocument(doc) {
+  if (isMailVdocStage(doc || {})) return doc.details?.creator ? [doc.details.creator] : [];
+  const level = Number((/Niveau\s+(\d+)/i.exec(doc?.step || '') || [])[1]);
+  const name = level ? doc.approvers.find((a) => a.level === level)?.name : '';
+  return name ? [name] : [];
+}
+
+// A list row says where a PO is and who it waits for; its step and approval circuit come from its page, remembered per
+// PO with the row they were read for (`rowKey`): the step only holds while the row is the same, the circuit stays.
+export const rowKey = (row) => `${row.state}|${row.waitingFor.join(', ')}`;
+
+const fromRow = (row, known) => ({
+  poNumber: row.poNumber, docId: row.docId, state: row.state, step: known?.rowKey === rowKey(row) ? known.step || '' : '',
+  waitingFor: row.waitingFor, directReport: row.directReport, approvers: known?.approvers || [], source: 'list', at: Date.now(),
+});
+
+const fromDocument = (doc, docId, directReport = '') => ({
+  poNumber: doc.poNumber, docId, state: doc.state, step: doc.step, waitingFor: waitingFromDocument(doc), directReport,
+  approvers: doc.approvers, source: 'document', at: Date.now(),
+});
+
+// A PO with the user's own task in VDoc is the user's turn, whatever the list said.
+function withTask(entry, task, user) {
+  if (!task) return entry;
+  const listed = !user || entry.waitingFor.some((n) => samePerson(n, user));
+  return { ...entry, task: { activityId: task.activityId, step: task.step, since: task.since }, waitingFor: listed ? entry.waitingFor : [...entry.waitingFor, user] };
+}
+
+const statusOf = (err) => (err?.kind === ErrorKind.SIGNED_OUT ? 'signed_out'
+  : [ErrorKind.NETWORK, ErrorKind.TIMEOUT].includes(err?.kind) ? 'error' : 'unavailable');
+
+export class VdocService extends EventTarget {
+  // known: { get(): Promise<{ [poNumber]: { docId, state, at } }>, merge(updates) } remembers each PO's VDoc document
+  // (merge only writes the given POs, see pruneKnown).
+  // `onDocument(doc)`: called with each order page read (its budget figures are kept: lib/budgets.js).
+  constructor({ baseUrl, fetchImpl, log, known, onDocument = null } = {}) {
+    super();
+    this.onDocument = onDocument;
+    this.enabled = !!baseUrl && !!vdocSettings();
+    this.http = this.enabled ? createTransport({ baseUrl, fetchImpl, log, name: 'VDoc' }) : null;
+    this.origin = baseUrl ? new URL(baseUrl).origin : '';
+    this.known = known || { get: async () => ({}), merge: async () => {} };
+    this.state = { status: 'idle', at: 0, message: '', user: '', categories: [], partial: false };
+    this.approvals = new Map();
+    this.asked = new Set();
+    this.lastAsked = [];
+    this.pending = new Set();
+    this.loading = null;
+    this.readAt = 0;
+    this.keeping = Promise.resolve();
+  }
+
+  approval(poNumber) {
+    return this.approvals.get(String(poNumber)) || null;
+  }
+
+  isMe(name) {
+    return samePerson(name, this.state.user);
+  }
+
+  documentUrl(docId) {
+    return /^\d+$/.test(String(docId ?? '')) ? `${this.origin}${vdocDocumentPath(docId)}` : null;
+  }
+
+  // The user's task on a PO, opened as VDoc's task lists open it.
+  taskUrl(task, docId) {
+    return task && /^\d+$/.test(String(docId ?? '')) && /^\d+$/.test(String(task.activityId ?? ''))
+      ? `${this.origin}${VDOC_PLUGIN}${docId}?activity=${task.activityId}` : null;
+  }
+
+  // Where "Connect to VDoc" starts: VDoc's sign-in, which comes back to the order list once Microsoft signed the user in
+  // (silently on a company device).
+  signInUrl() {
+    return this.enabled ? `${this.origin}${VDOC_SIGN_IN}?url=${encodeURIComponent(`${this.origin}${vdocListPath()}?block=${vdocListBlock()}`)}` : null;
+  }
+
+  fileUrl(key) {
+    return /^[\w:.-]+$/.test(String(key ?? '')) ? `${this.origin}/vdoc/navigation?Controller=DownloadDBFile&key=${key}` : null;
+  }
+
+  changed(patch) {
+    if (patch) this.state = { ...this.state, ...patch };
+    this.dispatchEvent(new CustomEvent('change', { detail: this.state }));
+  }
+
+  // Reads VDoc again when a PO was never asked, when the last read is older than maxAgeMs, or when forced. A read
+  // covers every PO asked so far, so what is shown never mixes reads; POs asked during a read are read right after.
+  refresh({ poNumbers = [], force = false, maxAgeMs = 60000 } = {}) {
+    if (!this.enabled) return Promise.resolve(this.state);
+    const asked = poNumbers.map(String).filter((po) => /^\d+$/.test(po));
+    const added = asked.filter((po) => !this.asked.has(po));
+    const fresh = !force && this.readAt && Date.now() - this.readAt < maxAgeMs && !added.length;
+    for (const po of asked) this.asked.add(po);
+    if (asked.length) this.lastAsked = asked;
+    if (this.loading) {
+      // The read in progress covers what it was started for: only new POs, or a Refresh, need another read after it.
+      for (const po of added) this.pending.add(po);
+      if (force) this.forceAgain = true;
+      return this.loading;
+    }
+    if (fresh) return Promise.resolve(this.state);
+    // Started once `loading` is set: a page answering this read's first change by asking again joins it.
+    this.loading = Promise.resolve().then(() => this.run()).finally(() => { this.loading = null; });
+    return this.loading;
+  }
+
+  // A forced read asked during a read always happens after it (it may follow a sign-in); new POs only when VDoc answered.
+  async run() {
+    do {
+      this.pending.clear();
+      this.forceAgain = false;
+      await this.read();
+    } while (this.forceAgain || (this.pending.size && this.state.status === 'ok'));
+    return this.state;
+  }
+
+  async read() {
+    const startedAt = Date.now();
+    this.changed({ status: 'loading' });
+    try {
+      const list = parseVdocOrderList(await this.page(vdocListPath(), { block: vdocListBlock() }, 'VDoc orders'));
+      if (!list.ok) {
+        throw new TalentiaError(ErrorKind.PROTOCOL, `VDoc did not show "${list.title || 'its order list'}" as expected.`, {
+          i18n: list.title ? { key: 'err.vdocPage', params: { title: list.title } } : { key: 'err.vdocList' },
+        });
+      }
+      // The user's open tasks: an extra fact, never required (the list and the documents say where each PO is).
+      const tasks = await this.readTasks().catch((err) => {
+        if (err?.kind === ErrorKind.SIGNED_OUT) throw err;
+        return null;
+      });
+      const user = list.user || this.state.user;
+      const known = await this.known.get().catch(() => ({}));
+      const updates = {};
+      const remember = (po, entry) => { known[po] = entry; updates[po] = entry; };
+      const next = new Map();
+      const rows = new Map(list.rows.map((row) => [row.poNumber, row]));
+      for (const row of list.rows) {
+        next.set(row.poNumber, fromRow(row, known[row.poNumber]));
+        if (row.docId) remember(row.poNumber, { ...known[row.poNumber], docId: row.docId, state: row.state, at: Date.now() });
+      }
+      // A task names its PO's document: an asked PO the list does not show can be followed through it.
+      for (const task of tasks || []) {
+        const po = task.poNumber;
+        if (po && this.asked.has(po) && !rows.has(po) && known[po]?.docId !== task.docId) remember(po, { ...known[po], docId: task.docId, state: '', at: Date.now() });
+      }
+      // Pages to read, in the order last asked: listed POs whose row changed (their step and approval circuit), and
+      // POs VDoc does not list now (it lists one state at a time). Never a PO already sent to its supplier.
+      const docs = [...new Set([...this.lastAsked, ...this.asked])].filter((po) => {
+        const k = known[po];
+        if (!/^\d+$/.test(String(k?.docId ?? '')) || isFinalVdocState(rows.get(po)?.state ?? k.state)) return false;
+        return !rows.has(po) || k.rowKey !== rowKey(rows.get(po)) || !Array.isArray(k.approvers);
+      });
+      for (const po of docs.slice(0, MAX_DOCUMENTS)) {
+        const doc = await this.readDocument(known[po].docId).catch((err) => {
+          if (err?.kind === ErrorKind.SIGNED_OUT) throw err;
+          return null;
+        });
+        if (!doc?.ok || doc.poNumber !== po) continue;
+        const row = rows.get(po);
+        if (row) {
+          next.set(po, { ...next.get(po), step: doc.step, approvers: doc.approvers });
+          remember(po, { ...known[po], step: doc.step, approvers: doc.approvers, rowKey: rowKey(row), at: Date.now() });
+        } else {
+          next.set(po, fromDocument(doc, known[po].docId, this.approvals.get(po)?.directReport));
+          remember(po, { ...known[po], state: doc.state, step: doc.step, approvers: doc.approvers, at: Date.now() });
+        }
+      }
+      const taskOf = new Map((tasks || []).map((t) => [t.docId, t]));
+      for (const [po, entry] of next) next.set(po, withTask(entry, taskOf.get(String(entry.docId)), user));
+      // A final PO that is not listed shows its last known state.
+      for (const po of this.asked) {
+        if (!next.has(po) && isFinalVdocState(known[po]?.state)) {
+          next.set(po, {
+            poNumber: po, docId: known[po].docId, state: known[po].state, step: '', waitingFor: [], directReport: '',
+            approvers: known[po].approvers || [], source: 'known', at: known[po].at,
+          });
+        }
+      }
+      if (Object.keys(updates).length) await this.known.merge(updates).catch(() => {});
+      this.approvals = next;
+      this.readAt = Date.now();
+      const all = list.categories.some((c) => c.selected && /^tous$/i.test(c.label));
+      const hidden = !all && list.categories.some((c) => !c.selected && !/^tous$/i.test(c.label) && c.count > 0);
+      this.changed({
+        status: 'ok', at: Date.now(), message: '', user, categories: list.categories,
+        partial: hidden || (list.range ? list.range.to < list.range.total : false),
+      });
+    } catch (err) {
+      this.readAt = startedAt;
+      this.changed({ status: statusOf(err), message: err?.message || String(err), i18n: err?.i18n || null, at: Date.now() });
+    }
+  }
+
+  // GET a VDoc page; VDoc's sign-in page, a redirect or a sign-in form means signed out.
+  async page(path, query, label) {
+    const res = await this.http.request(path, { query, label, timeoutMs: 20000, redirect: 'manual' });
+    if (res.redirect || isVdocSignInPage(res.text) || /<input\b[^>]*type="password"/i.test(res.text)) {
+      throw new TalentiaError(ErrorKind.SIGNED_OUT, 'VDoc signed you out.', { label, i18n: { key: 'err.vdocSignedOut' } });
+    }
+    if (!res.ok) throw new TalentiaError(ErrorKind.SERVER, `VDoc answered HTTP ${res.status} (${label}).`, { status: res.status, i18n: { key: 'err.vdocHttp', params: { code: res.status, label } } });
+    return res.text;
+  }
+
+  // The user's open tasks on orders, or null when VDoc did not show that list as expected (or the organization names none).
+  async readTasks() {
+    if (!vdocTasksBlock()) return null;
+    const page = parseVdocTasks(await this.page(vdocListPath(), { block: vdocTasksBlock() }, 'VDoc tasks'));
+    return page.ok ? page.tasks : null;
+  }
+
+  async readDocument(docId) {
+    if (!/^\d+$/.test(String(docId ?? ''))) return null;
+    const doc = parseVdocDocument(await this.page(vdocDocumentPath(docId), null, 'VDoc order page'));
+    if (doc?.ok) {
+      try {
+        const kept = this.onDocument?.(doc);
+        this.keeping = Promise.all([this.keeping, kept]).catch(() => {});
+      } catch { /* what is kept never stops a read */ }
+    }
+    return doc;
+  }
+
+  // Every budget VDoc can show (1.44, Budgets › Update from VDoc): the order pages of the POs VDoc lists and of those
+  // PO Boost knows the page of, one per `groupOf(poNumber)` (POs of one company, year, cost centre, project and nature
+  // show the same budgets; null: a group of its own), the newest PO of each, at most `max` pages. Each page read keeps its budgets
+  // (`onDocument`). `onProgress({ done, total })`. Returns { status, read, failed, total, left } (`left`: groups beyond
+  // `max`), with `status` VDoc's when it could not be read.
+  async readBudgets({ groupOf = () => null, onProgress = () => {}, max = MAX_BUDGET_PAGES, pauseMs = BUDGET_PAUSE_MS } = {}) {
+    const out = (status, extra = {}) => ({ status, read: 0, failed: 0, total: 0, left: 0, ...extra });
+    if (!this.enabled) return out('disabled');
+    const st = await this.refresh({ force: true });
+    if (st.status !== 'ok') return out(st.status);
+    const docs = new Map();
+    const docOf = (po, docId) => { if (/^\d+$/.test(po) && /^\d+$/.test(String(docId ?? ''))) docs.set(po, String(docId)); };
+    for (const [po, k] of Object.entries(await this.known.get().catch(() => ({})))) docOf(po, k?.docId);
+    for (const [po, entry] of this.approvals) docOf(po, entry?.docId);
+    const groups = new Set();
+    const picked = [];
+    for (const po of [...docs.keys()].sort((a, b) => Number(b) - Number(a))) {
+      const g = groupOf(po);
+      const key = g ? `g:${g}` : `po:${po}`;
+      if (groups.has(key)) continue;
+      groups.add(key);
+      picked.push(po);
+    }
+    const list = picked.slice(0, max);
+    const left = picked.length - list.length;
+    let read = 0;
+    let failed = 0;
+    onProgress({ done: 0, total: list.length });
+    for (const po of list) {
+      try {
+        const doc = await this.readDocument(docs.get(po));
+        if (doc?.ok) read += 1;
+        else failed += 1;
+      } catch (err) {
+        if (err?.kind === ErrorKind.SIGNED_OUT) {
+          this.changed({ status: 'signed_out', message: err.message, i18n: err.i18n || null, at: Date.now() });
+          await this.keeping;
+          return out('signed_out', { read, failed, total: list.length, left });
+        }
+        failed += 1;
+      }
+      onProgress({ done: read + failed, total: list.length });
+      if (pauseMs && read + failed < list.length) await new Promise((resolve) => setTimeout(resolve, pauseMs));
+    }
+    await this.keeping;
+    return out('ok', { read, failed, total: list.length, left });
+  }
+
+  // Everything VDoc shows for one PO (PO details):
+  //   { status: 'ok', found: true, docId, doc, url, taskUrl, pdfUrl, waitingFor } | { status, found: false, message }
+  // `taskUrl`: the user's own task on it, as the last read found it (null without one).
+  async details(poNumber) {
+    if (!this.enabled) return { status: 'disabled', found: false };
+    const po = String(poNumber);
+    this.asked.add(po);
+    const docIdOf = async () => this.approvals.get(po)?.docId || (await this.known.get().catch(() => ({})))[po]?.docId || null;
+    let docId = await docIdOf();
+    if (!docId) {
+      await this.refresh({ poNumbers: [po] });
+      if (this.state.status !== 'ok') return { status: this.state.status, found: false, message: this.state.message, i18n: this.state.i18n || null };
+      docId = await docIdOf();
+      if (!docId) return { status: 'ok', found: false, partial: this.state.partial };
+    }
+    let doc;
+    try {
+      doc = await this.readDocument(docId);
+    } catch (err) {
+      const status = statusOf(err);
+      if (status === 'signed_out') this.changed({ status, message: err.message, i18n: err.i18n || null, at: Date.now() });
+      return { status, found: false, message: err?.message || String(err), i18n: err?.i18n || null };
+    }
+    if (!doc?.ok || doc.poNumber !== po) return { status: 'unavailable', found: false, message: 'VDoc did not show this PO as expected.', i18n: { key: 'err.vdocPo' } };
+    // Who it waits for: VDoc's own list column when it describes this same state, else the approver of the step.
+    const listed = this.approvals.get(po);
+    const fromList = listed?.source === 'list' && listed.state === doc.state && listed.waitingFor.length > 0;
+    // The user's task as the last read found it, while the PO is still in the state it was found in.
+    const task = listed?.docId === docId && listed.state === doc.state ? listed.task : null;
+    const entry = withTask({ ...fromDocument(doc, docId, listed?.directReport), waitingFor: fromList ? listed.waitingFor : waitingFromDocument(doc), source: fromList ? 'list' : 'document' },
+      task, this.state.user || doc.user);
+    this.approvals.set(po, entry);
+    const prev = (await this.known.get().catch(() => ({})))[po];
+    await this.known.merge({ [po]: { ...prev, docId, state: doc.state, step: doc.step, approvers: doc.approvers, at: Date.now() } }).catch(() => {});
+    this.changed(doc.user && !this.state.user ? { user: doc.user } : null);
+    return {
+      status: 'ok', found: true, docId, doc, url: this.documentUrl(docId), taskUrl: this.taskUrl(entry.task, docId),
+      pdfUrl: doc.pdf ? this.fileUrl(doc.pdf.key) : null, waitingFor: entry.waitingFor,
+    };
+  }
+}
+
+// The PO → document memory to store: valid entries only, the most recent first, for at most KEEP_MS; text fields
+// bounded, approvers as { level, name } only.
+export function pruneKnown(known) {
+  const now = Date.now();
+  const text = (v, max) => (typeof v === 'string' ? v.slice(0, max) : undefined);
+  const entries = Object.entries(known || {})
+    .filter(([po, v]) => /^\d+$/.test(po) && /^\d+$/.test(String(v?.docId ?? '')) && now - (Number(v.at) || 0) < KEEP_MS)
+    .map(([po, v]) => {
+      const entry = { docId: String(v.docId), state: text(v.state, 200) || '', at: Number(v.at) };
+      if (typeof v.step === 'string') entry.step = text(v.step, 200);
+      if (typeof v.rowKey === 'string') entry.rowKey = text(v.rowKey, 600);
+      if (Array.isArray(v.approvers)) {
+        entry.approvers = v.approvers.filter((a) => Number.isInteger(Number(a?.level)) && typeof a?.name === 'string')
+          .slice(0, 8).map((a) => ({ level: Number(a.level), name: a.name.slice(0, 120) }));
+      }
+      return [po, entry];
+    });
+  entries.sort((a, b) => b[1].at - a[1].at);
+  return Object.fromEntries(entries.slice(0, MAX_KNOWN));
+}

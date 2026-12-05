@@ -1,0 +1,896 @@
+// PO Boost files: clean JSON, documented in the README ("Backups and shared templates").
+// * A backup (Settings) holds what PO Boost keeps in this browser and nowhere else: templates, drafts, the purchase
+//   orders sent with PO Boost, the favorites, tags and periods of purchase orders (each PO as a fingerprint, without its
+//   number or description, pseudonymous: lib/marks.js), recently used values, the language, the start page and the
+//   interface (view, features turned off, list preferences); and, unless the user leaves them out, their notes on POs
+//   (1.55, lib/po-notes.js: each with its company and PO number, as written).
+//   It is only ever saved encrypted with a password (lib/protect.js), and only imported from such a file.
+// * A shared templates file (Templates) holds templates without their author's company, to give to colleagues; the
+//   prices, the lines' own references and the header note can be left out of it.
+// Talentia's and VDoc's own data (line lists, approvals, sign-in) never go into a file.
+//
+// Import is pure here. The whole file is checked first: one damaged part refuses all of it. It is then compared with
+// what this browser holds. Nothing already there is deleted or replaced; values keep their codes only (the form and the
+// review show Talentia's names); a draft that was sent is never brought back, as it would look unsent and could be sent
+// a second time.
+import { LIMITS, SPLITS, draftTotal, draftSignature, fingerprint, isEmptyDraft, normalizeText, ownReference } from './model.js';
+import { todayIso, isValidIso } from './format.js';
+import { Phase, UNSAFE_TO_RESEND } from './talentia/service.js';
+import { KEYS, START_PAGES, startPageOf, startPageId } from './store.js';
+import { FEATURES, VIEWS, interfaceOf, withInterface } from './features.js';
+import { CREATE_MODES } from './wizard.js';
+import { coveringOf } from './cover.js';
+import { columnsSetting, exportColumnsSetting } from './stages.js';
+import { readMarksSection, mapTags, mergeMarks, addPending, marksOf, newSalt, FINGERPRINT } from './marks.js';
+import { receiptMonthsOf } from './receipt-months.js';
+import { budgetLinesOf, budgetLinesForFile, readBudgetLines, planBudgetLines } from './budgets.js';
+import { notesMapOf, compactPoNotes, MAX_NOTES, MAX_NOTE } from './po-notes.js';
+
+export const FORMATS = Object.freeze({ backup: 'po-boost-backup', templates: 'po-boost-templates' });
+// Files written before the extension took its name (1.41 and earlier) say these: still read, never written. `app`: the
+// unprotected exports of 1.0 to 1.5, refused.
+export const EARLIER_FORMATS = Object.freeze({ backup: 'easy-po-backup', templates: 'easy-po-templates', app: 'easy-po' });
+export const isBackupFormat = (f) => f === FORMATS.backup || f === EARLIER_FORMATS.backup;
+const isTemplatesFormat = (f) => f === FORMATS.templates || f === EARLIER_FORMATS.templates;
+export const FORMAT_VERSION = 1;
+export const MAX_FILE_BYTES = 5 * 1024 * 1024;
+// Sent purchase orders kept in this browser (views/review.js keeps the latest ones).
+export const HISTORY_LIMIT = 300;
+
+// What a file may hold: well above what PO Boost writes, far below what could fill the browser's storage.
+const MAX = Object.freeze({ templates: 2000, drafts: 2000, sent: 1000, recentKeys: 5000, recentValues: 50, name: 200, code: 64, label: 500, text: 2000, note: 8000 });
+const NAME_LENGTH = 80;
+const RECENT_KEPT = 12;
+const LANGUAGES = new Set(['en', 'fr']);
+const COPIED_KINDS = new Set(['template', 'history', 'draft', 'talentia', 'renewal', 'like']);
+// A renewal says the period it is for, and whether its description says it (lib/renew.js renewDraft).
+const RENEWAL_TEXTS = new Set(['updated', 'kept', 'none']);
+function renewalOut(c) {
+  if (c.kind !== 'renewal') return {};
+  const next = isObj(c.next) && isValidIso(c.next.start) && isValidIso(c.next.end) && c.next.start <= c.next.end ? { start: c.next.start, end: c.next.end } : null;
+  return { ...(next ? { next } : {}), ...(RENEWAL_TEXTS.has(c.text) ? { text: c.text } : {}) };
+}
+const RECENT_KEY = /^(supplier|department|nature|category|subcategory|item|unit)(:[^\u0000-\u001f\u007f]{1,64})?$/;
+const ID = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
+const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,9})?)?(Z|[+-]\d{2}:?\d{2})$/;
+const REASON = /^[a-z_]{1,40}$/;
+const STATUS = /^[A-Za-z0-9]{1,8}$/;
+const COMPANY = /^[A-Za-z0-9_.-]{1,20}$/;
+const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
+const BUDGET_YEAR = /^20\d\d$/;
+// Characters that change how text shows without being seen: control (except tab and line breaks), bidirectional and
+// zero-width ones.
+const INVISIBLE = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g;
+
+// An export PO Boost refuses to save, as it could not import it again (`code`: 'too_large').
+export class ExportError extends Error {
+  constructor(code) {
+    super(code);
+    this.name = 'ExportError';
+    this.code = code;
+  }
+}
+
+export class ImportError extends Error {
+  // `code`: 'not_po_boost', 'newer', 'damaged' (`detail`: { part, index }, where the file is damaged), 'locked' (a backup
+  // protected by a password, to open with lib/protect.js first), 'unprotected' (a backup that is not: never imported)
+  // or 'wrong_password' (lib/protect.js).
+  constructor(code, detail = {}) {
+    super(code);
+    this.name = 'ImportError';
+    this.code = code;
+    this.detail = detail;
+  }
+}
+
+const isObj = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
+const arr = (v) => (Array.isArray(v) ? v : []);
+const mapOf = (v) => (isObj(v) ? v : {});
+const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+const strOf = (v) => (typeof v === 'string' ? v : '');
+const numOf = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+const isoOf = (ts) => (typeof ts === 'number' && Number.isFinite(ts) && ts > 0 ? new Date(ts).toISOString() : null);
+const fail = (where) => { throw new ImportError('damaged', where); };
+const randomId = (prefix) => `${prefix}_${globalThis.crypto.randomUUID().replace(/-/g, '').slice(0, 20)}`;
+
+// ---------------------------------------------------------------- file names
+
+const encoder = new TextEncoder();
+const trimEdges = (s) => s.replace(/^[\s._-]+|[\s._-]+$/g, '');
+// Names Windows keeps for devices, whatever follows their first dot ("CON.txt" is CON).
+const RESERVED = /^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])$/i;
+
+// "Data Engineer - A. MARTIN_2026-11-27_18-50-19.json": the name as written, made safe for Windows, macOS and Linux (and
+// short enough for all of them), then the date in this computer's time zone, in the international format (ISO 8601), and
+// the time to the second (1.61: two exports the same day never share a name; "-" as no system takes ":").
+export function exportFileName(name, now = new Date(), ext = 'json') {
+  let base = String(name ?? '').normalize('NFC').replace(INVISIBLE, '').replace(/[\t\r\n]+/g, ' ')
+    .replace(/"/g, '\'').replace(/\s*:\s+/g, ' - ').replace(/[<>:/\\|?*]/g, '-')
+    .replace(/\s+/g, ' ').replace(/-{2,}/g, '-');
+  base = trimEdges(base);
+  while (encoder.encode(base).length > 120) base = trimEdges([...base].slice(0, -1).join(''));
+  const time = [now.getHours(), now.getMinutes(), now.getSeconds()].map((n) => String(n).padStart(2, '0')).join('-');
+  const fileName = `${base || 'PO Boost'}_${todayIso(now)}_${time}.${ext}`;
+  return RESERVED.test(fileName.split('.')[0].trimEnd()) ? `_${fileName}` : fileName;
+}
+
+export const toJsonText = (file) => `${JSON.stringify(file, null, 2)}\n`;
+
+// ---------------------------------------------------------------- export
+
+// A code, with the name PO Boost knew for it: for people reading the file (PO Boost reads names from Talentia again).
+function refOut(v) {
+  if (!isObj(v) || typeof v.code !== 'string' || !v.code.trim()) return null;
+  const label = typeof v.label === 'string' ? v.label.trim() : '';
+  return label && label !== v.code ? { code: v.code, label } : { code: v.code };
+}
+
+// `leaveOut` (shared templates): { prices, references, note }, each left out of the file when true.
+function poOut(d, { company, date, leaveOut = {} }) {
+  return {
+    ...(company ? { company: strOf(d.company) } : {}),
+    supplier: refOut(d.supplier),
+    description: strOf(d.description),
+    department: refOut(d.department),
+    nature: refOut(d.nature),
+    ...(date ? { expectedDeliveryDate: isValidIso(d.realizationDate) ? d.realizationDate : null } : {}),
+    ...(leaveOut.note ? {} : { headerNote: strOf(d.headerNote) }),
+    // Why the PO has several lines: one per budget year, or several resources or items.
+    ...(SPLITS.includes(d.linesSplit) ? { linesSplit: d.linesSplit } : {}),
+    lines: arr(d.lines).map((l) => ({
+      category: refOut(l?.category), subcategory: refOut(l?.subcategory), item: refOut(l?.item),
+      ...(BUDGET_YEAR.test(String(l?.budgetYear ?? '')) ? { budgetYear: String(l.budgetYear) } : {}),
+      // The line's own name only: the automatic one is the item's.
+      ...(!leaveOut.references && ownReference(l) ? { externalReference: ownReference(l) } : {}),
+      description: strOf(l?.description), quantity: numOf(l?.quantity), unit: refOut(l?.unit),
+      ...(leaveOut.prices ? {} : { unitPrice: numOf(l?.unitPrice) }),
+    })),
+  };
+}
+
+function copiedFromOut(c) {
+  if (!isObj(c) || !COPIED_KINDS.has(c.kind)) return null;
+  return {
+    kind: c.kind, label: strOf(c.label),
+    ...renewalOut(c),
+    ...(c.headerOnly === true ? { headerOnly: true } : {}),
+    ...(isObj(c.truncated) ? { truncated: { total: numOf(c.truncated.total), kept: numOf(c.truncated.kept) } } : {}),
+  };
+}
+
+// A send's phase as files carry it: confirmed by Talentia ('done'), or to check ('needs_attention').
+function phaseOf(phase, poNumber) {
+  if (phase === Phase.DONE || phase === Phase.NEEDS_ATTENTION) return phase;
+  if (phase == null || phase === '') return poNumber ? Phase.DONE : Phase.NEEDS_ATTENTION;
+  return Phase.NEEDS_ATTENTION;
+}
+
+function sentOut(e) {
+  const poNumber = e.poNumber == null || e.poNumber === '' ? null : String(e.poNumber);
+  const phase = phaseOf(e.phase, poNumber);
+  const seen = isObj(e.lastSeen) ? e.lastSeen : null;
+  return {
+    id: e.id, draftId: e.draftId, poNumber, sentAt: isoOf(e.sentAt), phase,
+    reason: phase === Phase.DONE ? null : strOf(e.reason) || null,
+    amount: numOf(e.amount), status: e.status == null || e.status === '' ? null : String(e.status), statusLabel: strOf(e.statusLabel),
+    lastSeen: seen ? {
+      at: isoOf(seen.at), status: seen.status == null ? '' : String(seen.status), statusLabel: strOf(seen.statusLabel),
+      amount: numOf(seen.amount), received: numOf(seen.received),
+    } : null,
+    ...(e.importedAt ? { importedAt: isoOf(e.importedAt) } : {}),
+    purchaseOrder: isObj(e.draft) && arr(e.draft.lines).length ? poOut(e.draft, { company: true, date: true }) : null,
+  };
+}
+
+// Sends PO Boost knows only from their send record (a tab closed during the send): kept as sends to check, so that a
+// backup never forgets a purchase order that may exist in Talentia.
+function journalSends(stored, inHistory) {
+  return Object.values(mapOf(stored[KEYS.journals]))
+    .filter((j) => isObj(j) && typeof j.draftId === 'string' && UNSAFE_TO_RESEND.has(j.phase) && !inHistory.has(j.draftId) && isObj(j.draft))
+    .map((j) => ({
+      id: `h_${j.draftId}`.slice(0, 64), draftId: j.draftId, poNumber: j.poNumber || null,
+      sentAt: j.headerSentAt || j.attemptAt || j.updatedAt || j.startedAt || 0,
+      phase: j.phase === Phase.DONE ? Phase.DONE : Phase.NEEDS_ATTENTION, reason: j.phase === Phase.DONE ? null : j.reason || 'after_header',
+      amount: draftTotal(j.draft), status: null, statusLabel: '', draft: j.draft,
+    }));
+}
+
+function templateOut(tp, { company, local, leaveOut }) {
+  return {
+    name: strOf(tp.name),
+    createdAt: isoOf(tp.createdAt),
+    ...(local && tp.importedAt ? { importedAt: isoOf(tp.importedAt) } : {}),
+    purchaseOrder: poOut(mapOf(tp.draft), { company, date: false, leaveOut }),
+  };
+}
+
+// The whole file, read back the way an import will read it: PO Boost never saves a file it could not import again. A
+// backup is read as its encrypted file will give it (ui/transfer.js never saves one unencrypted).
+function importable(file, now) {
+  const text = toJsonText(file);
+  if (encoder.encode(text).length > MAX_FILE_BYTES) throw new ExportError('too_large');
+  try {
+    readExport(JSON.parse(text), { now, unlocked: true });
+  } catch {
+    throw new ExportError('too_large');
+  }
+  return file;
+}
+
+// Keeps what would import again as it is: a file never holds what it could not restore. `check.skipped` counts the
+// rest (nothing in practice: PO Boost's own data always passes).
+function readable(items, reader, part, check) {
+  return items.filter((x, i) => {
+    try {
+      reader(x, { part, index: i + 1 });
+      return true;
+    } catch {
+      check.skipped += 1;
+      return false;
+    }
+  });
+}
+
+// The user's notes on POs as a file holds them, the latest written first: [{ company, number, text, at }].
+function notesForFile(value) {
+  return Object.entries(notesMapOf(value)).sort((a, b) => b[1].at - a[1].at).map(([key, e]) => {
+    const i = key.lastIndexOf('|');
+    return { company: key.slice(0, i), number: key.slice(i + 1), text: e.text, at: isoOf(e.at) };
+  });
+}
+
+// The backup of everything PO Boost keeps in this browser (`stored`: store.getAll()), as { file, skipped }. `marks`: the
+// favorites, tags, periods and receipt months as lib/marks.js exportMarks() fingerprints them (it hashes, which takes a
+// promise); a browser holding some must give it: a backup never leaves them out silently. `notes`: with the user's
+// notes on POs (1.55; the user can leave them out).
+export function buildBackup(stored, { appVersion = '', language = 'en', now = Date.now(), marks = null, notes = true } = {}) {
+  const holdsMarks = Object.keys(mapOf(stored[KEYS.periods])).length > 0 || Object.keys(receiptMonthsOf(stored[KEYS.receiptMonths]).pos).length > 0 || (() => {
+    const m = marksOf(stored[KEYS.marks]);
+    return m.tags.length > 0 || Object.keys(m.pos).length > 0 || m.pending.length > 0;
+  })();
+  if (holdsMarks && !marks) throw new Error('buildBackup: the marks section is missing');
+  const history = arr(stored[KEYS.history]).filter((e) => isObj(e));
+  const sent = sentDraftIds(stored);
+  const drafts = Object.values(mapOf(stored[KEYS.drafts]))
+    .filter((d) => isObj(d) && !sent.has(d.id) && !isEmptyDraft(d))
+    .sort((a, b) => (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0))
+    .map((d) => {
+      const copiedFrom = copiedFromOut(d.copiedFrom);
+      return { id: d.id, createdAt: isoOf(d.createdAt), updatedAt: isoOf(d.updatedAt), ...(copiedFrom ? { copiedFrom } : {}), purchaseOrder: poOut(d, { company: true, date: true }) };
+    });
+  const sends = [...history, ...journalSends(stored, new Set(history.map((e) => e.draftId)))].map(sentOut);
+  const recentValues = {};
+  for (const [key, values] of Object.entries(mapOf(stored[KEYS.recent]))) {
+    if (!RECENT_KEY.test(key)) continue;
+    const refs = arr(values).map(refOut).filter((r) => r && r.code.trim().length <= MAX.code && !CONTROL.test(r.code)).slice(0, RECENT_KEPT);
+    if (refs.length) recentValues[key] = refs;
+  }
+  const saved = stored[KEYS.settings]?.lang;
+  const check = { skipped: 0 };
+  const file = {
+    format: FORMATS.backup,
+    formatVersion: FORMAT_VERSION,
+    exportedAt: isoOf(now),
+    exportedWith: `PO Boost ${appVersion}`.trim(),
+    templates: readable(arr(stored[KEYS.templates]).filter((x) => isObj(x)).map((tp) => templateOut(tp, { company: true, local: true })),
+      (x, w) => readTemplate(x, w, now, { company: true }), 'templates', check),
+    drafts: readable(drafts, (x, w) => readDraft(x, w, now), 'drafts', check),
+    sentPurchaseOrders: readable(sends, (x, w) => readSent(x, w, now), 'sent', check),
+    poMarks: marks || { hash: FINGERPRINT, salt: newSalt(), tags: [], items: [] },
+    // The user's budget lines (Budgets): names, fiscal years, amounts and the codes they cover; no PO.
+    budgetLines: budgetLinesForFile(stored[KEYS.budgets]),
+    ...(notes && Object.keys(notesMapOf(stored[KEYS.poNotes])).length ? { poNotes: notesForFile(stored[KEYS.poNotes]) } : {}),
+    recentValues,
+    preferences: {
+      language: LANGUAGES.has(saved) ? saved : LANGUAGES.has(language) ? language : 'en',
+      ...(START_PAGES.includes(startPageId(stored[KEYS.settings]?.startPage)) ? { startPage: startPageId(stored[KEYS.settings].startPage) } : {}),
+      ...interfaceOut(stored[KEYS.settings]),
+    },
+  };
+  return { file: importable(file, now), skipped: check.skipped };
+}
+
+// The interface, each part once chosen (PO Boost 1.16 and later): the view, the features turned off for the advanced view
+// (with the view, or once one is off), the list preferences.
+function interfaceOut(settings) {
+  const s = mapOf(settings);
+  const now = interfaceOf(s);
+  return {
+    ...(now.view ? { view: now.view } : {}),
+    ...(now.view || now.featuresOff.length ? { featuresOff: now.featuresOff } : {}),
+    ...(typeof s.colleagues === 'boolean' ? { includeColleagues: s.colleagues } : {}),
+    ...(typeof s.dense === 'boolean' ? { compactLists: s.dense } : {}),
+    ...(now.columns ? { listColumns: now.columns } : {}),
+    ...(now.createMode ? { createMode: now.createMode } : {}),
+    ...(now.covering ? { covering: now.covering } : {}),
+    ...(now.exportColumns ? { exportColumns: now.exportColumns } : {}),
+  };
+}
+
+// Templates to share, as { file, skipped }: without a company (a template uses the company of whoever uses it) and
+// without what only this browser knows. `leaveOut`: { prices, references, note } (see poOut).
+export function buildTemplatesFile(templates, { appVersion = '', now = Date.now(), leaveOut = {} } = {}) {
+  const check = { skipped: 0 };
+  const list = arr(templates).filter((x) => isObj(x)).map((tp) => templateOut(tp, { company: false, local: false, leaveOut }));
+  const file = {
+    format: FORMATS.templates,
+    formatVersion: FORMAT_VERSION,
+    exportedAt: isoOf(now),
+    exportedWith: `PO Boost ${appVersion}`.trim(),
+    templates: readable(list, (x, w) => readTemplate(x, w, now, { company: false }), 'templates', check),
+  };
+  return { file: importable(file, now), skipped: check.skipped };
+}
+
+// ---------------------------------------------------------------- reading a file
+
+function readCode(v, where) {
+  if (typeof v !== 'string') fail(where);
+  const code = v.trim();
+  if (!code || code.length > MAX.code || CONTROL.test(code)) fail(where);
+  return code;
+}
+
+// A code from a file keeps no name: the form and the review show Talentia's.
+function readRef(v, where) {
+  if (v == null) return null;
+  if (!isObj(v)) fail(where);
+  const code = readCode(v.code, where);
+  return { code, label: code };
+}
+
+function readText(v, max, where, { multiline = false } = {}) {
+  if (v == null) return '';
+  if (typeof v !== 'string' || v.length > max) fail(where);
+  const text = v.replace(INVISIBLE, '');
+  return multiline ? text : text.replace(/[\t\r\n]+/g, ' ');
+}
+
+function readName(v, where) {
+  const name = readText(v, MAX.name, where).replace(/\s+/g, ' ').trim();
+  if (!name) fail(where);
+  return [...name].slice(0, NAME_LENGTH).join('').trim();
+}
+
+function readNumber(v, where) {
+  if (v == null) return null;
+  if (typeof v !== 'number' || !Number.isFinite(v) || Math.abs(v) > 1e12) fail(where);
+  return v;
+}
+
+// A time as PO Boost writes it (ISO 8601) or as older exports did (milliseconds); never later than `now`.
+function readDate(v, where, now) {
+  if (v == null) return null;
+  const ts = typeof v === 'number' ? v : typeof v === 'string' && ISO_TIME.test(v) ? Date.parse(v) : NaN;
+  if (!Number.isFinite(ts) || ts < 0) fail(where);
+  return Math.min(ts, now);
+}
+
+// Ids become keys of stored objects: plain names only, never one an object already has ("constructor"...).
+function readId(v, where) {
+  if (typeof v !== 'string' || !ID.test(v) || v in Object.prototype) fail(where);
+  return v;
+}
+
+function readPoNumber(v, where) {
+  if (v == null || v === '') return null;
+  const s = Number.isInteger(v) ? String(v) : v;
+  if (typeof s !== 'string' || !/^\d{1,12}$/.test(s)) fail(where);
+  return s;
+}
+
+function readStatus(v, where) {
+  if (v == null || v === '') return null;
+  if (!(typeof v === 'string' || Number.isInteger(v)) || !STATUS.test(String(v))) fail(where);
+  return String(v);
+}
+
+// The purchase order of a template, draft or send, with codes only. `date`: with its expected delivery date.
+function readPo(po, where, { company = true, date = false } = {}) {
+  if (!isObj(po) || !Array.isArray(po.lines) || po.lines.length < 1 || po.lines.length > LIMITS.maxLines) fail(where);
+  const companyCode = company ? readText(po.company, 20, where).trim() : '';
+  if (companyCode && !COMPANY.test(companyCode)) fail(where);
+  const due = date ? po.expectedDeliveryDate : null;
+  if (due != null && due !== '' && !(typeof due === 'string' && isValidIso(due))) fail(where);
+  if (po.linesSplit != null && !SPLITS.includes(po.linesSplit)) fail(where);
+  const budgetYear = (v) => {
+    if (v == null || v === '') return null;
+    if (!BUDGET_YEAR.test(String(v)) || !(typeof v === 'string' || Number.isInteger(v))) fail(where);
+    return String(v);
+  };
+  return {
+    company: companyCode,
+    supplier: readRef(po.supplier, where),
+    description: readText(po.description, MAX.text, where),
+    department: readRef(po.department, where),
+    nature: readRef(po.nature, where),
+    realizationDate: due || '',
+    headerNote: readText(po.headerNote, MAX.note, where, { multiline: true }),
+    linesSplit: po.linesSplit ?? null,
+    lines: po.lines.map((l) => {
+      if (!isObj(l)) fail(where);
+      return {
+        category: readRef(l.category, where), subcategory: readRef(l.subcategory, where), item: readRef(l.item, where),
+        budgetYear: budgetYear(l.budgetYear), reference: readText(l.externalReference, MAX.text, where).trim() || null,
+        description: readText(l.description, MAX.text, where), quantity: readNumber(l.quantity, where),
+        unit: readRef(l.unit, where), unitPrice: readNumber(l.unitPrice, where),
+      };
+    }),
+  };
+}
+
+function draftOf(po, { id, createdAt, updatedAt = createdAt, copiedFrom = null }) {
+  return {
+    id, createdAt, updatedAt, copiedFrom,
+    company: po.company, supplier: po.supplier, description: po.description, department: po.department, nature: po.nature,
+    realizationDate: po.realizationDate || todayIso(), headerNote: po.headerNote, linesSplit: po.linesSplit, lines: po.lines,
+  };
+}
+
+// Where a draft was copied from (its banner): left out when unreadable, as it only informs.
+function readCopiedFrom(v) {
+  if (!isObj(v) || !COPIED_KINDS.has(v.kind)) return null;
+  const label = typeof v.label === 'string' ? v.label.replace(INVISIBLE, '').replace(/\s+/g, ' ').trim().slice(0, 120) : '';
+  const tr = v.truncated;
+  const truncated = isObj(tr) && Number.isInteger(tr.total) && Number.isInteger(tr.kept) && tr.total > 0 && tr.total <= 10000
+    && tr.kept >= 0 && tr.kept <= LIMITS.maxLines ? { total: tr.total, kept: tr.kept } : null;
+  return { kind: v.kind, label, ...renewalOut(v), ...(v.headerOnly === true ? { headerOnly: true } : {}), ...(truncated ? { truncated } : {}) };
+}
+
+function readTemplate(x, where, now, { company }) {
+  if (!isObj(x)) fail(where);
+  const name = readName(x.name, where);
+  const createdAt = readDate(x.createdAt, where, now) ?? now;
+  const importedAt = readDate(x.importedAt, where, now);
+  const po = readPo(x.purchaseOrder, where, { company });
+  return { name, createdAt, importedAt, draft: draftOf(po, { id: 'd_template', createdAt }) };
+}
+
+function readDraft(x, where, now) {
+  if (!isObj(x)) fail(where);
+  const id = readId(x.id, where);
+  const createdAt = readDate(x.createdAt, where, now) ?? now;
+  const updatedAt = readDate(x.updatedAt, where, now) ?? createdAt;
+  return draftOf(readPo(x.purchaseOrder, where, { date: true }), { id, createdAt, updatedAt, copiedFrom: readCopiedFrom(x.copiedFrom) });
+}
+
+// A purchase order sent with PO Boost.
+function readSent(x, where, now) {
+  if (!isObj(x)) fail(where);
+  const id = readId(x.id, where);
+  const draftId = readId(x.draftId, where);
+  const poNumber = readPoNumber(x.poNumber, where);
+  if (x.phase !== Phase.DONE && x.phase !== Phase.NEEDS_ATTENTION) fail(where);
+  const phase = phaseOf(x.phase, poNumber);
+  const reason = x.reason == null || x.reason === '' ? null : typeof x.reason === 'string' && REASON.test(x.reason) ? x.reason : fail(where);
+  const sentAt = readDate(x.sentAt, where, now) ?? 0;
+  const po = x.purchaseOrder;
+  const draft = po == null ? null : draftOf(readPo(po, where, { date: true }), { id: draftId, createdAt: sentAt || now });
+  let lastSeen = null;
+  if (x.lastSeen != null) {
+    const s = x.lastSeen;
+    if (!isObj(s)) fail(where);
+    lastSeen = {
+      status: readStatus(s.status, where) ?? '', statusLabel: readText(s.statusLabel, MAX.label, where),
+      amount: readNumber(s.amount, where) ?? 0, received: readNumber(s.received, where) ?? 0, at: readDate(s.at, where, now) ?? 0,
+    };
+  }
+  const importedAt = readDate(x.importedAt, where, now);
+  return {
+    id, draftId, poNumber, sentAt, draft, fingerprint: draft ? fingerprint(draft) : '',
+    amount: readNumber(x.amount, where), status: readStatus(x.status, where), statusLabel: readText(x.statusLabel, MAX.label, where),
+    phase, reason: phase === Phase.DONE ? null : reason,
+    ...(lastSeen ? { lastSeen } : {}), ...(importedAt ? { importedAt } : {}),
+  };
+}
+
+function readRecent(v, where) {
+  if (v == null) return {};
+  if (!isObj(v)) fail(where);
+  const entries = Object.entries(v);
+  if (entries.length > MAX.recentKeys) fail(where);
+  const out = {};
+  for (const [key, values] of entries) {
+    if (!RECENT_KEY.test(key) || !Array.isArray(values) || values.length > MAX.recentValues) fail(where);
+    const refs = [];
+    for (const r of values) {
+      if (r == null) fail(where);
+      const ref = readRef(r, where);
+      if (!refs.some((x) => x.code === ref.code)) refs.push(ref);
+    }
+    if (refs.length) out[key] = refs.slice(0, RECENT_KEPT);
+  }
+  return out;
+}
+
+function readLanguage(prefs, where) {
+  if (prefs == null) return null;
+  if (!isObj(prefs)) fail(where);
+  return LANGUAGES.has(prefs.language) ? prefs.language : null;
+}
+
+// The page PO Boost opens on, when the file says one it knows (backups of PO Boost 1.10 and later).
+const readStartPage = (prefs) => (isObj(prefs) && START_PAGES.includes(startPageId(prefs.startPage)) ? startPageId(prefs.startPage) : null);
+
+// The interface (backups of PO Boost 1.16 and later): { view, featuresOff, includeColleagues, compactLists, columns
+// (1.25), createMode (1.26), covering (1.34), exportColumns (1.46) }, each null
+// when the file does not say it, or says what this PO Boost does not know (a newer one's view or feature); null for none.
+function readInterface(prefs) {
+  if (!isObj(prefs)) return null;
+  const off = Array.isArray(prefs.featuresOff) && prefs.featuresOff.length <= 100 ? prefs.featuresOff : null;
+  const out = {
+    view: VIEWS.includes(prefs.view) ? prefs.view : null,
+    featuresOff: off ? FEATURES.map((f) => f.id).filter((id) => off.includes(id)) : null,
+    includeColleagues: typeof prefs.includeColleagues === 'boolean' ? prefs.includeColleagues : null,
+    compactLists: typeof prefs.compactLists === 'boolean' ? prefs.compactLists : null,
+    columns: columnsSetting(prefs.listColumns),
+    createMode: CREATE_MODES.includes(prefs.createMode) ? prefs.createMode : null,
+    covering: Array.isArray(prefs.covering) && prefs.covering.length <= 50 && coveringOf({ covering: prefs.covering }).length ? coveringOf({ covering: prefs.covering }) : null,
+    exportColumns: exportColumnsSetting(prefs.exportColumns),
+  };
+  return Object.values(out).some((v) => v != null) ? out : null;
+}
+
+// The notes on POs a backup holds (1.55): [{ company, number, text, at }], one per PO.
+const NOTE_COMPANY = /^[A-Za-z0-9_.-]{0,20}$/;
+function readNotes(v, now) {
+  const out = [];
+  const seen = new Set();
+  list(v, 'notes', MAX_NOTES).forEach((x, i) => {
+    const where = { part: 'notes', index: i + 1 };
+    if (!isObj(x) || typeof x.company !== 'string' || !NOTE_COMPANY.test(x.company)) fail(where);
+    const number = readPoNumber(x.number, where);
+    if (!number || typeof x.text !== 'string' || x.text.length > MAX_NOTE) fail(where);
+    const text = notesMapOf({ [`${x.company}|${number}`]: { text: x.text } })[`${x.company}|${number}`]?.text || '';
+    const key = `${x.company}|${number}`;
+    if (!text || seen.has(key)) return;
+    seen.add(key);
+    out.push({ company: x.company, number, text, at: readDate(x.at, where, now) ?? now });
+  });
+  return out;
+}
+
+function list(v, part, max) {
+  if (v == null) return [];
+  if (!Array.isArray(v) || v.length > max) fail({ part });
+  return v;
+}
+
+const about = (v) => (typeof v === 'string' ? v.replace(INVISIBLE, '').replace(/\s+/g, ' ').trim().slice(0, 60) : '');
+
+function readCurrent(file, now) {
+  const backup = isBackupFormat(file.format);
+  const head = {
+    kind: backup ? 'backup' : 'templates',
+    exportedAt: readDate(file.exportedAt, { part: 'file' }, now),
+    exportedWith: about(file.exportedWith),
+    templates: list(file.templates, 'templates', MAX.templates).map((x, i) => readTemplate(x, { part: 'templates', index: i + 1 }, now, { company: backup })),
+  };
+  if (!backup) return { ...head, drafts: [], sent: [], marks: null, budgets: [], notes: [], recent: {}, language: null, startPage: null, interface: null };
+  return {
+    ...head,
+    drafts: list(file.drafts, 'drafts', MAX.drafts).map((x, i) => readDraft(x, { part: 'drafts', index: i + 1 }, now)),
+    sent: list(file.sentPurchaseOrders, 'sent', MAX.sent).map((x, i) => readSent(x, { part: 'sent', index: i + 1 }, now)),
+    marks: readMarksSection(file.poMarks, { fail, readDate: (v, where) => readDate(v, where, now) }),
+    budgets: readBudgetLines(file.budgetLines, { fail }),
+    notes: readNotes(file.poNotes, now),
+    recent: readRecent(file.recentValues, { part: 'recent' }),
+    language: readLanguage(file.preferences, { part: 'preferences' }),
+    startPage: readStartPage(file.preferences),
+    interface: readInterface(file.preferences),
+  };
+}
+
+// Reads a PO Boost file as a whole, or throws an ImportError: { kind: 'backup' | 'templates', exportedAt, exportedWith,
+// templates, drafts, sent, marks, recent, language, startPage, interface } (`marks`: { tags, items } with fingerprints,
+// or null).
+// A backup is read only once taken out of its protected file (`unlocked`: lib/protect.js unprotectBackup opened it):
+// one saved without a password, or by PO Boost 1.0 to 1.10 (EARLIER_FORMATS.app for 1.0 to 1.5), is never imported.
+export function readExport(file, { now = Date.now(), unlocked = false } = {}) {
+  if (!isObj(file)) throw new ImportError('not_po_boost');
+  if (isBackupFormat(file.format) && file.protected != null) throw new ImportError('locked');
+  if ((isBackupFormat(file.format) && !unlocked) || (file.app === EARLIER_FORMATS.app && isObj(file.data))) throw new ImportError('unprotected');
+  if (isBackupFormat(file.format) || isTemplatesFormat(file.format)) {
+    if (!Number.isInteger(file.formatVersion) || file.formatVersion < 1) throw new ImportError('not_po_boost');
+    if (file.formatVersion > FORMAT_VERSION) throw new ImportError('newer', { version: file.formatVersion });
+    return readCurrent(file, now);
+  }
+  throw new ImportError('not_po_boost');
+}
+
+// ---------------------------------------------------------------- import plan
+
+const nameKey = (name) => normalizeText(name);
+
+// Two templates send the same purchase order whatever their names, companies or dates.
+export const templateSignature = (draft) => draftSignature({ ...draft, company: '', realizationDate: '' });
+
+function uniqueName(name, taken) {
+  if (!taken.has(nameKey(name))) return name;
+  for (let n = 2; n < 1000; n += 1) {
+    const suffix = ` (${n})`;
+    const candidate = `${[...name].slice(0, NAME_LENGTH - suffix.length).join('').trimEnd()}${suffix}`;
+    if (!taken.has(nameKey(candidate))) return candidate;
+  }
+  return name;
+}
+
+// Drafts that must never come back: sent, or with a send that may have reached Talentia.
+function sentDraftIds(stored, extra = []) {
+  const ids = new Set(extra);
+  for (const e of arr(stored[KEYS.history])) if (isObj(e) && e.draftId) ids.add(e.draftId);
+  for (const [id, j] of Object.entries(mapOf(stored[KEYS.journals]))) if (isObj(j) && UNSAFE_TO_RESEND.has(j.phase)) ids.add(id);
+  return ids;
+}
+
+// Each template of the file: 'new' (added under `finalName`, numbered when a template has its name), 'present' (one
+// with the same content is here, as `presentAs`) or 'repeat' (twice in the file).
+function planTemplates(fileTemplates, current) {
+  const present = new Map();
+  for (const x of current) if (isObj(x.draft)) present.set(templateSignature(x.draft), strOf(x.name));
+  const taken = new Set(current.map((x) => nameKey(x.name)));
+  const inFile = new Set();
+  return fileTemplates.map((tpl, i) => {
+    const sig = templateSignature(tpl.draft);
+    const item = {
+      key: String(i), name: tpl.name, template: tpl, supplier: tpl.draft.supplier?.code || '',
+      lines: tpl.draft.lines.length, total: draftTotal(tpl.draft),
+    };
+    if (present.has(sig)) return { ...item, status: 'present', presentAs: present.get(sig) };
+    if (inFile.has(sig)) return { ...item, status: 'repeat' };
+    inFile.add(sig);
+    const finalName = uniqueName(tpl.name, taken);
+    taken.add(nameKey(finalName));
+    return { ...item, status: 'new', finalName };
+  });
+}
+
+// What importing `file` would add to this browser (`current`: store.getAll()), for the import dialog to show.
+// `scope`: 'all' (Settings) or 'templates' (the Templates page takes the templates of any PO Boost file).
+// `language`: the one PO Boost shows now. `unlocked`: `file` is the backup a protected file held (see readExport).
+export function planImport(file, current = {}, { scope = 'all', language = null, now = Date.now(), unlocked = false } = {}) {
+  const data = readExport(file, { now, unlocked });
+  const plan = {
+    kind: data.kind, scope, exportedAt: data.exportedAt, exportedWith: data.exportedWith,
+    inFile: {
+      templates: data.templates.length, drafts: data.drafts.length, sent: data.sent.length,
+      marks: data.marks ? data.marks.items.length + data.marks.tags.length : 0,
+      budgets: data.budgets.length,
+      notes: data.notes.length,
+      recent: Object.values(data.recent).reduce((n, v) => n + v.length, 0),
+    },
+    templates: planTemplates(data.templates, arr(current[KEYS.templates]).filter((x) => isObj(x))),
+    drafts: { add: [], present: 0, sent: 0 },
+    sent: { add: [], present: 0, kept: 0 },
+    // Favorites, tags and periods by fingerprint (not for the Templates page). `matches` (aligned with `items`): the PO of
+    // Talentia's lists each one is, set by the caller (lib/marks.js matchFingerprints, which hashes); the others are
+    // matched once Talentia shows them.
+    marks: scope !== 'templates' && data.marks && (data.marks.items.length || data.marks.tags.length)
+      ? { tags: data.marks.tags, items: data.marks.items, matches: [] } : null,
+    // Budget lines: those of a name and fiscal year this browser does not have yet.
+    budgets: scope !== 'templates' ? planBudgetLines(data.budgets, current[KEYS.budgets]) : { add: [], present: 0, full: 0 },
+    // Notes on POs (1.55): those of a PO with no note here are added; a note here is never replaced (`differ`: the file's
+    // says something else, kept as it is here).
+    notes: { add: [], present: 0, differ: 0 },
+    recent: { add: {}, count: 0 },
+    language: null,
+    startPage: null,
+    interface: null,
+    sentDraftIds: data.sent.map((e) => e.draftId),
+  };
+  if (scope === 'templates') return plan;
+
+  const sent = sentDraftIds(current, plan.sentDraftIds);
+  const drafts = mapOf(current[KEYS.drafts]);
+  const seen = new Set();
+  for (const d of data.drafts) {
+    if (seen.has(d.id) || isEmptyDraft(d)) continue;
+    seen.add(d.id);
+    if (own(drafts, d.id)) plan.drafts.present += 1;
+    else if (sent.has(d.id)) plan.drafts.sent += 1;
+    else plan.drafts.add.push(d);
+  }
+
+  const history = arr(current[KEYS.history]).filter((e) => isObj(e));
+  const ids = new Set(history.map((e) => e.id));
+  const draftIds = new Set(history.map((e) => e.draftId));
+  for (const e of data.sent) {
+    if (ids.has(e.id) || draftIds.has(e.draftId)) {
+      plan.sent.present += 1;
+      continue;
+    }
+    ids.add(e.id);
+    draftIds.add(e.draftId);
+    plan.sent.add.push(e);
+  }
+  // Nothing in this browser makes room for the file's: what does not fit is left out (and said).
+  plan.sent.kept = Math.min(plan.sent.add.length, Math.max(0, HISTORY_LIMIT - history.length));
+
+  const notesHere = notesMapOf(current[KEYS.poNotes]);
+  for (const n of data.notes) {
+    const here = notesHere[`${n.company}|${n.number}`];
+    if (!here) plan.notes.add.push(n);
+    else if (here.text === n.text) plan.notes.present += 1;
+    else plan.notes.differ += 1;
+  }
+
+  const recent = mapOf(current[KEYS.recent]);
+  for (const [key, values] of Object.entries(data.recent)) {
+    const have = arr(own(recent, key) ? recent[key] : []);
+    const codes = new Set(have.map((v) => v?.code));
+    const fresh = values.filter((v) => !codes.has(v.code)).slice(0, Math.max(0, RECENT_KEPT - have.length));
+    if (fresh.length) {
+      plan.recent.add[key] = fresh;
+      plan.recent.count += fresh.length;
+    }
+  }
+
+  if (data.language && data.language !== language) plan.language = { value: data.language, suggested: current[KEYS.settings] === undefined };
+  // Offered when it differs; ticked only when this browser never chose one.
+  if (data.startPage && data.startPage !== startPageOf(current[KEYS.settings])) {
+    plan.startPage = { value: data.startPage, suggested: !START_PAGES.includes(current[KEYS.settings]?.startPage) };
+  }
+  // The interface, what the file says over what is here: offered when that differs; ticked only when this browser never
+  // chose a view.
+  if (data.interface) {
+    const here = interfaceOf(mapOf(current[KEYS.settings]));
+    const value = Object.fromEntries(Object.entries(here).map(([k, v]) => [k, data.interface[k] ?? v]));
+    if (JSON.stringify(value) !== JSON.stringify(here)) plan.interface = { value, suggested: here.view == null };
+  }
+  return plan;
+}
+
+// The values to write, from what this browser holds *now* (`current`, read under the store's locks, so that a change
+// made meanwhile in another tab is kept), and what they add. `choice`: { templates: Set of plan keys, drafts, sent,
+// marks, recent, language, startPage, interface } as the user ticked them.
+export function applyImport(plan, choice, current, { now = Date.now(), newId = randomId } = {}) {
+  const updates = {};
+  // Favorites and tags: `marks` POs gained something, `marksLater` wait for Talentia to show their PO, `marksNoRoom` wait
+  // for room (MARK_LIMITS.pos followed), `marksLeftOut` found no room at all, `tagsLeftOut` neither (MARK_LIMITS.tags).
+  const added = {
+    templates: [], drafts: 0, sent: 0, marks: 0, marksLater: 0, marksNoRoom: 0, marksLeftOut: 0, tags: 0, tagsLeftOut: 0,
+    budgets: 0, notes: 0, recent: 0, language: null, startPage: null, interface: null,
+  };
+
+  const chosen = plan.templates.filter((x) => x.status === 'new' && choice.templates?.has(x.key));
+  if (chosen.length) {
+    const cur = arr(current[KEYS.templates]);
+    const sigs = new Set(cur.filter((x) => isObj(x?.draft)).map((x) => templateSignature(x.draft)));
+    const taken = new Set(cur.map((x) => nameKey(x?.name)));
+    const fresh = [];
+    for (const x of chosen) {
+      const sig = templateSignature(x.template.draft);
+      if (sigs.has(sig)) continue;
+      sigs.add(sig);
+      const name = uniqueName(x.finalName, taken);
+      taken.add(nameKey(name));
+      const tpl = { id: newId('t'), name, createdAt: x.template.createdAt, importedAt: x.template.importedAt ?? now, draft: { ...structuredClone(x.template.draft), id: newId('d') } };
+      fresh.push(tpl);
+      added.templates.push(tpl.id);
+    }
+    if (fresh.length) updates[KEYS.templates] = [...fresh, ...cur];
+  }
+  // The Templates page takes the templates, whatever else the file holds and whatever `choice` says.
+  if (plan.scope === 'templates') return { updates, added };
+
+  if (choice.drafts && plan.drafts.add.length) {
+    const cur = mapOf(current[KEYS.drafts]);
+    const sent = sentDraftIds(current, plan.sentDraftIds);
+    const fresh = plan.drafts.add.filter((d) => !own(cur, d.id) && !sent.has(d.id));
+    if (fresh.length) {
+      updates[KEYS.drafts] = { ...cur, ...Object.fromEntries(fresh.map((d) => [d.id, structuredClone(d)])) };
+      added.drafts = fresh.length;
+    }
+  }
+
+  if (choice.sent && plan.sent.add.length) {
+    const cur = arr(current[KEYS.history]);
+    const ids = new Set(cur.map((e) => e?.id));
+    const draftIds = new Set(cur.map((e) => e?.draftId));
+    const fresh = plan.sent.add.filter((e) => !ids.has(e.id) && !draftIds.has(e.draftId))
+      .sort((a, b) => b.sentAt - a.sentAt)
+      .slice(0, Math.max(0, HISTORY_LIMIT - cur.length))
+      .map((e) => ({ ...structuredClone(e), importedAt: e.importedAt ?? now }));
+    if (fresh.length) {
+      updates[KEYS.history] = [...cur, ...fresh].sort((a, b) => (Number(b?.sentAt) || 0) - (Number(a?.sentAt) || 0));
+      added.sent = fresh.length;
+    }
+  }
+
+  if (choice.marks && plan.marks) {
+    const cur = marksOf(current[KEYS.marks]);
+    const { map, add, full: tagsFull } = mapTags(plan.marks.tags, cur.tags, { newId: () => newId('g') });
+    const local = (ids) => ids.map((id) => map.get(id)).filter(Boolean);
+    const found = [];
+    const later = [];
+    plan.marks.items.forEach((it, i) => {
+      const entry = { salt: it.salt, ref: it.ref, fav: it.fav, tags: local(it.tags), ...(it.managed === true ? { managed: true } : {}), period: it.period, months: it.months || null, at: it.at || now };
+      // Nothing left of it once its tags found no room.
+      if (!(entry.fav || entry.tags.length || entry.managed || entry.period || entry.months)) {
+        added.marksLeftOut += 1;
+        return;
+      }
+      const hit = plan.marks.matches?.[i];
+      if (hit) found.push({ ...entry, key: hit.key, desc: hit.desc });
+      else later.push(entry);
+    });
+    const basePeriods = mapOf(current[KEYS.periods]);
+    const baseMonths = current[KEYS.receiptMonths] ?? null;
+    const merged = mergeMarks({ ...cur, tags: [...cur.tags, ...add] }, basePeriods, found, baseMonths);
+    // Nothing is dropped quietly: a PO found but with no room to follow one more waits for room with the others, which
+    // wait for Talentia to show their PO (one already waiting takes what the file adds); what fits nowhere is counted.
+    const noRoom = addPending(merged.marks.pending, merged.full);
+    const waiting = addPending(noRoom.pending, later);
+    added.marksNoRoom = noRoom.added + noRoom.grown;
+    added.marksLater = waiting.added + waiting.grown;
+    added.marksLeftOut += noRoom.full.length + waiting.full.length;
+    added.tagsLeftOut = tagsFull.length;
+    if (merged.changed || added.marksNoRoom || added.marksLater || add.length) {
+      updates[KEYS.marks] = { ...merged.marks, pending: waiting.pending };
+      if (Object.keys(merged.periods).length !== Object.keys(basePeriods).length) updates[KEYS.periods] = merged.periods;
+      if (JSON.stringify(merged.months) !== JSON.stringify(receiptMonthsOf(baseMonths))) updates[KEYS.receiptMonths] = merged.months;
+      added.marks = merged.changed;
+      added.tags = add.length;
+    }
+  }
+
+  if (choice.budgets && plan.budgets?.add.length) {
+    const cur = budgetLinesOf(current[KEYS.budgets]);
+    const fresh = plan.budgets.add.map((l) => ({ ...l, id: newId('b'), at: now }));
+    updates[KEYS.budgets] = { v: 1, lines: [...cur, ...fresh] };
+    added.budgets = fresh.length;
+  }
+
+  if (choice.notes && plan.notes?.add.length) {
+    const cur = notesMapOf(current[KEYS.poNotes]);
+    const next = { ...cur };
+    for (const n of plan.notes.add) {
+      const key = `${n.company}|${n.number}`;
+      if (next[key]) continue;
+      next[key] = { text: n.text, at: n.at };
+      added.notes += 1;
+    }
+    if (added.notes) updates[KEYS.poNotes] = compactPoNotes(next);
+  }
+
+  if (choice.recent && plan.recent.count) {
+    const cur = mapOf(current[KEYS.recent]);
+    const next = { ...cur };
+    for (const [key, values] of Object.entries(plan.recent.add)) {
+      const have = arr(own(cur, key) ? cur[key] : []);
+      const codes = new Set(have.map((v) => v?.code));
+      const extra = values.filter((v) => !codes.has(v.code)).slice(0, Math.max(0, RECENT_KEPT - have.length));
+      if (!extra.length) continue;
+      next[key] = [...have, ...extra.map((v) => ({ ...v }))];
+      added.recent += extra.length;
+    }
+    if (added.recent) updates[KEYS.recent] = next;
+  }
+
+  // Language and start page: one write of the settings, the others kept.
+  const settingsNow = () => mapOf(updates[KEYS.settings] ?? current[KEYS.settings]);
+  if (choice.language && plan.language) {
+    const settings = settingsNow();
+    if (settings.lang !== plan.language.value) {
+      updates[KEYS.settings] = { ...settings, lang: plan.language.value };
+      added.language = plan.language.value;
+    }
+  }
+  if (choice.startPage && plan.startPage) {
+    const settings = settingsNow();
+    if (settings.startPage !== plan.startPage.value) {
+      updates[KEYS.settings] = { ...settings, startPage: plan.startPage.value };
+      added.startPage = plan.startPage.value;
+    }
+  }
+  if (choice.interface && plan.interface) {
+    const settings = settingsNow();
+    const next = withInterface(settings, plan.interface.value);
+    if (JSON.stringify(interfaceOf(next)) !== JSON.stringify(interfaceOf(settings))) {
+      updates[KEYS.settings] = next;
+      added.interface = interfaceOf(next);
+    }
+  }
+
+  return { updates, added };
+}

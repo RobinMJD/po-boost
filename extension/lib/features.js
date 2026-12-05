@@ -1,0 +1,129 @@
+// PO Boost's pages and optional features, and which ones the user sees.
+//   Simplified view (settings.view 'simple'): what creating and receiving purchase orders needs, nothing else.
+//   Advanced view ('advanced', the default): everything, minus the optional features turned off in Settings
+//   (settings.features: { [id]: false }).
+// Turning a feature off only hides it: what it keeps stays in this browser, and comes back with it. What creating and
+// receiving purchase orders needs is never optional: the new PO form with its checks and duplicate protection, Purchase
+// orders (approvals and receipts) and each PO's details with its attachments, Settings & help with backups.
+
+import { columnsSetting, exportColumnsSetting } from './stages.js';
+import { CREATE_MODES } from './wizard.js';
+import { coveringOf } from './cover.js';
+
+// The menu's sections, in order (a page without one is outside any section).
+export const GROUPS = Object.freeze([
+  { id: 'purchasing', label: 'nav.group.purchasing' },
+  { id: 'finance', label: 'nav.group.finance' },
+]);
+
+// The pages, in menu order. `feature`: the optional feature the page belongs to; `soon`: announced, not finished;
+// `menu`: 'button' for the New purchase order button above the menu, false for a page reached from another one
+// (Templates, from the new PO's start).
+export const PAGES = Object.freeze([
+  { id: 'home', icon: 'home', label: 'nav.home' },
+  { id: 'new', icon: 'plus', label: 'nav.new', group: 'purchasing', menu: 'button' },
+  { id: 'orders', icon: 'list', label: 'nav.orders', group: 'purchasing' },
+  { id: 'templates', icon: 'layers', label: 'nav.templates', group: 'purchasing', feature: 'templates', menu: false, parent: 'new' },
+  { id: 'overview', icon: 'pieChart', label: 'nav.overview', group: 'finance', feature: 'overview' },
+  { id: 'analysis', icon: 'barChart', label: 'nav.analysis', group: 'finance', feature: 'analysis' },
+  { id: 'budgets', icon: 'target', label: 'nav.budgets', group: 'finance', feature: 'budgets' },
+  { id: 'reports', icon: 'download', label: 'nav.reports', group: 'finance', feature: 'reports' },
+  { id: 'settings', icon: 'sliders', label: 'nav.settings', last: true },
+]);
+
+// Optional features, in the order Settings lists them, by section.
+export const FEATURES = Object.freeze([
+  { id: 'templates', group: 'purchasing', icon: 'layers' },
+  { id: 'approvals', group: 'purchasing', icon: 'users' },
+  { id: 'marks', group: 'purchasing', icon: 'star' },
+  { id: 'pace', group: 'purchasing', icon: 'activity' },
+  { id: 'overview', group: 'finance', icon: 'pieChart' },
+  { id: 'analysis', group: 'finance', icon: 'barChart' },
+  { id: 'budgets', group: 'finance', icon: 'target' },
+  { id: 'reports', group: 'finance', icon: 'download' },
+]);
+
+export const VIEWS = Object.freeze(['simple', 'advanced']);
+export const DEFAULT_VIEW = 'advanced';
+
+// What the simplified view keeps, as the welcome and Settings say it (texts "vw.has." in lib/i18n.js). Home, Settings &
+// help and each PO's details are there too.
+export const ESSENTIALS = Object.freeze(['new', 'orders', 'backups']);
+
+const optional = new Map(FEATURES.map((f) => [f.id, f]));
+const pages = new Map(PAGES.map((p) => [p.id, p]));
+
+// Whether the user chose a view yet (the welcome dialog asks once).
+export const hasChosenView = (settings) => VIEWS.includes(settings?.view);
+export const viewOf = (settings) => (hasChosenView(settings) ? settings.view : DEFAULT_VIEW);
+
+// Whether feature `id` shows: an optional one in the advanced view unless turned off; anything else always.
+export function isOn(settings, id) {
+  if (!optional.has(id)) return true;
+  if (viewOf(settings) === 'simple') return false;
+  const features = settings?.features;
+  return !(features && typeof features === 'object' && features[id] === false);
+}
+
+// A page's address, with what it should show first (`params`, e.g. { show: 'approval' }): #orders?show=approval.
+export function hrefOf(page, params = null) {
+  const query = params ? new URLSearchParams(Object.entries(params).filter(([, v]) => v != null && v !== '')).toString() : '';
+  return `#${page}${query ? `?${query}` : ''}`;
+}
+
+export const isPage = (id) => pages.has(id);
+export const pageOf = (id) => pages.get(id) || null;
+export const pageOn = (settings, id) => pages.has(id) && (!pages.get(id).feature || isOn(settings, pages.get(id).feature));
+export const visiblePages = (settings) => PAGES.filter((p) => pageOn(settings, p.id));
+// The menu's entries (the New purchase order button apart).
+export const menuPages = (settings) => visiblePages(settings).filter((p) => p.menu == null);
+// The menu entry shown as current on page `id`: its own, or its parent's (Templates: the New purchase order button).
+export const menuIdOf = (id) => pages.get(id)?.parent || id;
+
+const isMap = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
+
+// The optional features turned off for the advanced view, in Settings' order (whatever the view shown now).
+export const featuresOff = (settings) => FEATURES.filter((f) => isMap(settings?.features) && settings.features[f.id] === false).map((f) => f.id);
+
+// Whether two settings show the same pages and features: otherwise the menu and the page are drawn again.
+export const sameInterface = (a, b) => viewOf(a) === viewOf(b) && featuresOff(a).join() === featuresOff(b).join();
+
+// The `features` setting with only `ids` turned off (the ones PO Boost knows: a backup of a newer PO Boost may name others).
+export const featuresWithOff = (ids) => Object.fromEntries(FEATURES.filter((f) => (ids || []).includes(f.id)).map((f) => [f.id, false]));
+
+// The interface chosen, as a backup holds it (lib/backup.js): the view (null until chosen), the features turned off for
+// the advanced view, the list preferences (colleagues' POs shown when a list opens, compact lists, the columns each
+// stage of Purchase orders shows: null until chosen), how a new PO is filled in (lib/wizard.js: null until chosen), the
+// colleagues covered for (lib/cover.js: null for none), and the columns each stage's export holds (null until chosen).
+export const interfaceOf = (settings) => ({
+  view: hasChosenView(settings) ? settings.view : null,
+  featuresOff: featuresOff(settings),
+  includeColleagues: settings?.colleagues === true,
+  compactLists: settings?.dense === true,
+  columns: columnsSetting(settings?.columns),
+  createMode: CREATE_MODES.includes(settings?.createMode) ? settings.createMode : null,
+  covering: coveringOf(settings).length ? coveringOf(settings) : null,
+  exportColumns: exportColumnsSetting(settings?.exportColumns),
+});
+
+// Settings with an interface (interfaceOf's shape) applied, the other settings kept.
+export const withInterface = (settings, value) => ({
+  ...(isMap(settings) ? settings : {}),
+  ...(VIEWS.includes(value.view) ? { view: value.view } : {}),
+  features: featuresWithOff(value.featuresOff),
+  colleagues: value.includeColleagues === true,
+  dense: value.compactLists === true,
+  ...(columnsSetting(value.columns) ? { columns: columnsSetting(value.columns) } : {}),
+  ...(CREATE_MODES.includes(value.createMode) ? { createMode: value.createMode } : {}),
+  ...(Array.isArray(value.covering) ? { covering: coveringOf({ covering: value.covering }) } : {}),
+  ...(exportColumnsSetting(value.exportColumns) ? { exportColumns: exportColumnsSetting(value.exportColumns) } : {}),
+});
+
+// Settings with feature `id` turned on or off (the advanced view's choice, kept whatever the view).
+export function withFeature(settings, id, on) {
+  const base = settings && typeof settings === 'object' ? settings : {};
+  const features = { ...(base.features && typeof base.features === 'object' ? base.features : {}) };
+  if (on) delete features[id];
+  else features[id] = false;
+  return { ...base, features };
+}

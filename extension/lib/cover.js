@@ -1,0 +1,78 @@
+// Covering for colleagues (1.34): while a colleague is away, their POs count as the user's own in PO Boost (Purchase
+// orders' Mine, Home's counts, the receipts to do, quick search), and the user can receive them (Talentia records who
+// entered each receipt). Kept in the settings of this browser, and in backups with the interface. Pure functions.
+// POs managed by the user (1.43, lib/marks.js isManaged) count the same way, one PO at a time.
+import { isManaged } from './marks.js';
+
+export const MAX_COVERING = 10;
+const CODE = /^[a-z0-9][a-z0-9._@-]{0,63}$/;
+
+// A user's code as compared: trimmed, lower case ("ASMITH" and "asmith" are the same user).
+export const userKey = (v) => String(v ?? '').trim().toLowerCase();
+
+// The colleagues covered for, as kept in the settings: their codes, each once, at most MAX_COVERING.
+export function coveringOf(settings) {
+  const list = Array.isArray(settings?.covering) ? settings.covering : [];
+  return [...new Set(list.map(userKey).filter((c) => CODE.test(c)))].slice(0, MAX_COVERING);
+}
+
+// The colleague a PO is covered for (its requester, else who entered it), or null: none of the user's own.
+export function coveredFor(order, covering) {
+  if (!order || order.mine || !covering?.length) return null;
+  return [order.requester, order.createdBy].map(userKey).find((c) => c && covering.includes(c)) || null;
+}
+
+// The user's own POs, those of the colleagues covered for, and those the user manages (`marks`: lib/marks.js marksOf).
+export const ownOrCovered = (order, covering, marks = null) => !!order?.mine || !!coveredFor(order, covering) || (!!marks && isManaged(marks, order));
+
+// The colleagues Talentia's lists show POs of (requesters and who entered them, the user apart), most POs first:
+// [{ code, label, count }] (`label`: the code as Talentia writes it).
+export function colleaguesOf(orders, { me = '' } = {}) {
+  const self = userKey(me);
+  const found = new Map();
+  for (const o of orders || []) {
+    if (o?.mine) continue;
+    const codes = new Set();
+    for (const v of [o?.requester, o?.createdBy]) {
+      const code = userKey(v);
+      if (code && code !== self && CODE.test(code) && !codes.has(code)) {
+        codes.add(code);
+        const was = found.get(code) || { code, label: String(v).trim(), count: 0 };
+        was.count += 1;
+        found.set(code, was);
+      }
+    }
+  }
+  return [...found.values()].sort((a, b) => b.count - a.count || a.code.localeCompare(b.code));
+}
+
+// The settings' `covering` with `code` covered for (`on`) or not.
+export function withCovering(settings, code, on) {
+  const key = userKey(code);
+  const now = coveringOf(settings).filter((c) => c !== key);
+  return on && CODE.test(key) ? [...now, key].slice(0, MAX_COVERING) : now;
+}
+
+// The colleagues covered for, as Purchase orders' "Show only" offers them (1.47): [{ code, label (as Talentia writes
+// it), count (their POs in `orders`) }], in the order chosen.
+export function coveredPeople(orders, covering) {
+  const people = (covering || []).map((code) => ({ code, label: code, count: 0 }));
+  const byCode = new Map(people.map((p) => [p.code, p]));
+  for (const o of orders || []) {
+    const p = byCode.get(coveredFor(o, covering));
+    if (!p) continue;
+    if (!p.count) p.label = String([o.requester, o.createdBy].find((v) => userKey(v) === p.code)).trim();
+    p.count += 1;
+  }
+  return people;
+}
+
+// Whether a PO is kept by the "Show only" filters on whose it is (1.47): managed by the user (`managed`; `marks`:
+// lib/marks.js marksOf), or covered for one of the colleagues ticked (`covered`, among `covering`); either one when both
+// are chosen. Every PO when neither is.
+export function matchesWhose(order, { managed = false, covered = [] } = {}, { covering = [], marks = null } = {}) {
+  const codes = (covered || []).filter((c) => (covering || []).includes(c));
+  if (!managed && !codes.length) return true;
+  if (managed && marks && isManaged(marks, order)) return true;
+  return codes.includes(coveredFor(order, covering));
+}

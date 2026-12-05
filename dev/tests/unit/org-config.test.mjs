@@ -1,0 +1,111 @@
+// Organization settings (1.64, extension/lib/org-config.js): what ties PO Boost to one organization, loaded from a file,
+// a link or typed in, checked before it is used, and exported for colleagues.
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import {
+  parseOrgSettings, exportOrgSettings, formatOrgSettings, storedOrgSettings, addressOf, orgOrigins, lineSeedsOf, vdocOrdersUrl,
+  isTalentiaCloud, demoOrgSettings, DEMO_ORIGIN, MAX_ORG_BYTES,
+} from '../../../extension/lib/org-config.js';
+import { setVdocSettings, vdocDocumentPath, vdocListPath, isFinalVdocState, isMailVdocStage } from '../../../extension/lib/vdoc/settings.js';
+import { setLineSeeds, seededLineList, lineListKey } from '../../../extension/lib/talentia/line-seed.js';
+import { ssoLoginUrl } from '../../../extension/lib/talentia/client.js';
+
+const SAMPLE = readFileSync(new URL('../../../docs/organization-settings.sample.json', import.meta.url), 'utf8');
+const minimal = { talentia: { url: 'https://acme.finance.talentiacloud.com', signInName: 'acme' } };
+const keys = (r) => (r.problems || []).map((p) => p.key);
+
+describe('organization settings', () => {
+  it('reads the documented sample: addresses as origins, VDoc names, starter lists', () => {
+    const { settings, problems } = parseOrgSettings(SAMPLE, { source: { kind: 'file', label: 'sample.json' } });
+    assert.equal(problems, undefined);
+    assert.equal(settings.talentia.url, 'https://yourcompany.finance.talentiacloud.com');
+    assert.equal(settings.vdoc.listBlock, 'OrdersList');
+    assert.deepEqual(orgOrigins(settings), ['https://yourcompany.finance.talentiacloud.com', 'https://vdoc-yourcompany.fr.saas-talentia.eu']);
+    assert.equal(vdocOrdersUrl(settings.vdoc), 'https://vdoc-yourcompany.fr.saas-talentia.eu/vdoc/easysite/workplace/applications/purchase-orders/index?block=OrdersList');
+    assert.deepEqual(settings.source, { kind: 'file', label: 'sample.json', url: '', at: settings.source.at });
+    // Exported as it was given, and read again the same.
+    const again = parseOrgSettings(formatOrgSettings(exportOrgSettings(settings)));
+    assert.deepEqual(exportOrgSettings(again.settings), exportOrgSettings(settings));
+    assert.equal(exportOrgSettings(settings).source, undefined, 'where this browser got them stays here');
+  });
+
+  it('keeps only an address\'s origin, https only, and takes the sign-in name from a pasted sign-in link', () => {
+    assert.deepEqual(addressOf('https://acme.finance.talentiacloud.com/talentiafinance/dashboard.jsp?x=1'), { origin: 'https://acme.finance.talentiacloud.com', signInName: '' });
+    assert.deepEqual(addressOf('acme.finance.talentiacloud.com'), { origin: 'https://acme.finance.talentiacloud.com', signInName: '' });
+    assert.equal(addressOf('https://acme.finance.talentiacloud.com/talentiaAuth/sso/acme-fr/login?url=x').signInName, 'acme-fr');
+    // With credentials (written in two parts: the hygiene test reads "pw@host" as an e-mail address).
+    const host = 'acme.finance.talentiacloud.com';
+    for (const bad of ['http://acme.finance.talentiacloud.com', `https://user:pw@${host}`, 'javascript:alert(1)', 'ftp://x', '', 42]) {
+      assert.equal(addressOf(bad), null, String(bad));
+    }
+    assert.equal(addressOf('http://127.0.0.1:8787', { insecure: true }).origin, 'http://127.0.0.1:8787', 'development builds only');
+    const fromLink = parseOrgSettings({ talentia: { url: 'https://acme.finance.talentiacloud.com/talentiaAuth/sso/acme/login' } });
+    assert.equal(fromLink.settings.talentia.signInName, 'acme');
+    assert.equal(isTalentiaCloud('https://acme.finance.talentiacloud.com'), true);
+    assert.equal(isTalentiaCloud('https://talentiacloud.com.evil.example'), false);
+  });
+
+  it('says what is wrong instead of using settings it does not understand', () => {
+    assert.deepEqual(keys(parseOrgSettings('{not json')), ['org.err.json']);
+    assert.deepEqual(keys(parseOrgSettings('[]')), ['org.err.notSettings']);
+    assert.deepEqual(keys(parseOrgSettings({ format: 'something-else', ...minimal })), ['org.err.notSettings']);
+    assert.deepEqual(keys(parseOrgSettings({ version: 2, ...minimal })), ['org.err.version']);
+    assert.deepEqual(keys(parseOrgSettings('x'.repeat(MAX_ORG_BYTES + 1))), ['org.err.tooLarge']);
+    assert.deepEqual(keys(parseOrgSettings({ talentia: { url: 'https://acme.finance.talentiacloud.com', signInName: 'a/b' } })), ['org.err.signInName']);
+    assert.deepEqual(keys(parseOrgSettings({ talentia: { signInName: 'acme' } })), ['org.err.talentiaUrl']);
+    assert.deepEqual(keys(parseOrgSettings({ ...minimal, vdoc: { url: 'https://vdoc.example', ordersApp: 'orders', process: 'P', listBlock: 'L' } })),
+      ['org.err.vdocLabel', 'org.err.vdocLabel'], 'list title and sent state are needed');
+    assert.deepEqual(keys(parseOrgSettings({ ...minimal, vdoc: { url: 'https://vdoc.example', ordersApp: '../x', process: 'P', listBlock: 'L', listTitle: 'T', sentState: 'S' } })),
+      ['org.err.vdocName'], 'never a path');
+    assert.deepEqual(keys(parseOrgSettings({ ...minimal, lineLists: [{ company: '100001', nature: 'OTHER', field: 'item', category: 'C', items: [['I', 'Item']] }] })),
+      ['org.err.listParent']);
+    assert.deepEqual(keys(parseOrgSettings({ ...minimal, lineLists: [{ company: '100001', nature: 'OTHER', field: 'colour', items: [['I', 'Item']] }] })), ['org.err.listField']);
+    // What is stored is checked again as it is read.
+    assert.equal(storedOrgSettings({ talentia: { url: 'http://acme.example', signInName: 'acme' } }), null);
+    assert.equal(storedOrgSettings(null), null);
+  });
+
+  it('demo settings point nowhere real', () => {
+    const base = { talentia: { url: DEMO_ORIGIN, signInName: 'acme' }, vdoc: { url: DEMO_ORIGIN, ordersApp: 'orders', process: 'P', listBlock: 'L', listTitle: 'T', sentState: 'S' } };
+    const demo = demoOrgSettings(base);
+    assert.equal(demo.demo, true);
+    assert.equal(demo.source.kind, 'demo');
+    assert.equal(new URL(DEMO_ORIGIN).hostname.endsWith('.invalid'), true);
+    assert.equal(storedOrgSettings(demo).demo, true);
+    // Never the demo at a real address, nor its VDoc.
+    assert.equal(demoOrgSettings({ ...base, talentia: { url: 'https://acme.finance.talentiacloud.com', signInName: 'acme' } }), null);
+    assert.equal(storedOrgSettings({ ...demo, vdoc: { ...demo.vdoc, url: 'https://vdoc.example' } }), null);
+  });
+
+  it('gives VDoc its pages and states, and the line lookups their starter lists', () => {
+    const { settings } = parseOrgSettings(SAMPLE);
+    setVdocSettings(settings.vdoc);
+    try {
+      assert.equal(vdocListPath(), '/vdoc/easysite/workplace/applications/purchase-orders/index');
+      assert.equal(vdocDocumentPath(42), '/vdoc/easysite/workplace/applications/purchase-orders/PurchaseProcess/edit-document/42');
+      assert.equal(isFinalVdocState('Order EMAIL sent'), true, 'case aside');
+      assert.equal(isMailVdocStage({ state: 'Order approved', step: '' }), true);
+      assert.equal(isMailVdocStage({ state: 'Waiting', step: 'Prepare the email' }), true);
+      assert.equal(isMailVdocStage({ state: 'Order email sent' }), false, 'sent: done');
+    } finally {
+      setVdocSettings(null);
+    }
+    assert.equal(isFinalVdocState('Order email sent'), false, 'without settings: no VDoc');
+    setLineSeeds(lineSeedsOf(settings));
+    try {
+      const items = seededLineList(lineListKey('100001', 'OTHER', 'fkArticle', { fkCategorie: 'CONSULTING', fkFamille: 'CONS_IT' }));
+      assert.deepEqual(items.items, [{ code: 'ITSERVICES', label: 'IT services', account: '600000', unit: '' }]);
+      assert.deepEqual(seededLineList(lineListKey('100001', 'OTHER', 'fkUniteOeuvre')).items.map((u) => u.code), ['D', 'H', 'U']);
+      assert.equal(seededLineList(lineListKey('100002', 'OTHER', 'fkUniteOeuvre')), null);
+    } finally {
+      setLineSeeds({});
+    }
+  });
+
+  it('signs in through the organization\'s own sign-in name', () => {
+    assert.equal(ssoLoginUrl('https://acme.finance.talentiacloud.com/x', 'acme'),
+      'https://acme.finance.talentiacloud.com/talentiaAuth/sso/acme/login?url=https://acme.finance.talentiacloud.com/talentiaAdmin/authentification.jsf&http-method=POST');
+    assert.throws(() => ssoLoginUrl('https://acme.finance.talentiacloud.com', '../x'));
+  });
+});

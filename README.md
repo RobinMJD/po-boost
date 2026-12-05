@@ -1,0 +1,130 @@
+# PO Boost
+
+**Create, follow and receive Talentia Finance purchase orders from clean, full-page screens.**
+
+PO Boost is a Chrome and Edge extension for people who buy through Talentia Finance. It works through your own Talentia session and Talentia's own pages, with checks and shortcuts around them: the same work, just faster and nicer.
+
+Current version: **v1.64.0**
+
+![PO Boost's purchase orders, by stage](store/assets/en/1-purchase-orders.png)
+
+## What PO Boost Does
+
+- **New purchase orders, guided or on one page.** Talentia's own lists while you type (suppliers, departments, natures, categories, items, units), every code checked with Talentia before anything is sent, and drafts saved as you go. Start from a template, a purchase order you sent, or any of yours in Talentia.
+- **Duplicate protection.** A possible duplicate is shown before sending, and a send interrupted halfway is never repeated blindly.
+- **Each purchase order followed to the end.** Its status in one line, every approval level and who it waits for (from VDoc), your next action, and what is received against the time gone.
+- **Receipts.** Enter what was received line by line, or this month's receipts of all your purchase orders in one screen. PO Boost checks the quantities first, books each receipt once, then checks it on Talentia's list. The latest receipt can be cancelled while finance has not validated its month.
+- **Finance pages.** Where the money stands, spend analysis, your budget lines, and the reports finance asks for, as Excel or CSV.
+- **Notes.** Your own follow-up on a purchase order, kept in this browser, and shared notes kept in Talentia for everyone who opens it, each clearly said for whom.
+- **Everyday shortcuts.** Quick search (Ctrl+K), renewing a purchase order for its next period, covering for a colleague, favorites and tags, attachments, encrypted backups and shared templates.
+- **English and French.**
+
+## See It In Action
+
+| A purchase order's page | This month's receipts in one screen |
+| --- | --- |
+| [![A purchase order with its progress, receipts, lines, notes and files](store/assets/en/2-po-page.png)](store/assets/en/2-po-page.png) | [![Receiving the month's purchase orders](store/assets/en/3-receive-this-month.png)](store/assets/en/3-receive-this-month.png) |
+| Progress, receipts with their invoices, lines, notes and files, in tabs. | Every purchase order due this month, checked, then booked one at a time. |
+
+| A new purchase order | The finance overview |
+| --- | --- |
+| [![Creating a purchase order step by step](store/assets/en/4-new-purchase-order.png)](store/assets/en/4-new-purchase-order.png) | [![Key figures and spend](store/assets/en/5-finance-overview.png)](store/assets/en/5-finance-overview.png) |
+| Guided steps, live checks, and a summary of what is missing. | Key figures, month by month, by supplier and by department. |
+
+Screenshots use the built-in demo: every name, supplier and amount is made up.
+
+## Get Started
+
+1. Install PO Boost in Microsoft Edge or Google Chrome (or [load it from source](#build-and-load-locally)).
+2. Click its toolbar icon. PO Boost opens in a full browser tab.
+3. **Set it up for your organization** (asked once, changed later in *Settings & help → General*):
+   - **Settings file**: the `.json` file your organization gives you;
+   - **Settings link**: the address of that file, on your intranet for example;
+   - **Enter the addresses**: your Talentia Finance address and sign-in name, and VDoc's if your organization approves purchase orders there;
+   - **Try it with made-up data**: a demo in which nothing is sent anywhere.
+
+   PO Boost shows the settings before it uses them; your browser then asks to let it reach those addresses, and no others.
+4. Choose the simplified or the advanced view, then **Sign in**: Talentia's sign-in opens in a background tab of a "PO Boost" group and closes once Talentia Finance answers.
+
+The [user guide](docs/user-guide.md) explains every page.
+
+## Organization Settings
+
+Everything that ties PO Boost to one organization lives in its settings, never in the code:
+
+| Field | What it is |
+| --- | --- |
+| `name` | The organization's name, shown in *Settings & help* (optional). |
+| `talentia.url` | Talentia Finance's address, for example `https://yourcompany.finance.talentiacloud.com`. |
+| `talentia.signInName` | The name in Talentia's sign-in link, after `/talentiaAuth/sso/`. |
+| `vdoc` | Optional, for approvals in VDoc: its address (`url`), its purchase order application (`ordersApp`), process (`process`), lists (`listBlock`, `tasksBlock`) and their titles (`listTitle`, `tasksTitle`), the state once approved (`approvedState`), the state once sent to the supplier (`sentState`), and the word naming the e-mail step (`mailWord`). |
+| `lineLists` | Optional starter lists of categories, subcategories, items and units, offered before Talentia's own lists are read. |
+
+See [`docs/organization-settings.sample.json`](docs/organization-settings.sample.json) for a complete example, with placeholder values. *Settings & help → General → Export the settings file* writes the file in use, ready for colleagues. Settings loaded from a link can be loaded again from it.
+
+## Local-First By Design
+
+- PO Boost has no server of its own and no analytics, tracking or advertising.
+- It talks only to the addresses in your organization settings, through your own session, and to the address of a settings file when you load one from a link.
+- What it keeps (drafts, templates, purchase orders sent, receipts entered, notes, preferences) stays in your browser. Backups are encrypted with a password you choose.
+- It never sees a password. It reads Talentia's session cookies only to keep a one-way digest of them, so that a receipt page left open after a crash is closed in the right session.
+- Every write to Talentia (a purchase order, a receipt, a cancellation, a file, a shared note) happens only after you confirm it, and is checked on Talentia's own lists afterwards.
+- The demo runs a built-in copy of Talentia and VDoc in its tab: nothing is sent anywhere, and what you do in it stays apart from your own data.
+
+Read the complete [privacy policy](PRIVACY.md).
+
+## Requirements And Limits
+
+- Microsoft Edge or Google Chrome 116 or later (not in private windows).
+- A Talentia Finance account with access to purchase orders (*engagements*); VDoc for approvals, if your organization uses it.
+- PO Boost follows Talentia's own pages and rules: it cannot do what your Talentia account cannot. Talentia's pages can change; PO Boost then says what it could not read rather than guess.
+- [Limitations](docs/user-guide.md#limitations) lists what is inferred rather than observed.
+
+## Technical Reference
+
+### Build And Load Locally
+
+PO Boost is plain JavaScript modules, with no build step. Development tooling lives in `dev/` and needs Node.js 24 or later.
+
+1. Open `edge://extensions` or `chrome://extensions` and turn on **Developer mode**.
+2. **Load unpacked**, and choose the `extension/` folder.
+3. Pin **PO Boost** and click it.
+
+### Tests
+
+```bash
+cd dev
+npm ci                                  # once: playwright-core, pinned
+npx playwright-core install chromium    # once: its Chrome for Testing build
+npm test                                # unit and integration tests, against the local Talentia mock
+npm run test:e2e                        # the real extension in Chrome for Testing, against the mock
+E2E_SHOTS=/tmp/shots npm run test:e2e   # the same, saving screenshots
+E2E_MOTION=1 npm run test:e2e           # the same, with animations on
+npm run mock                            # the mock on http://127.0.0.1:8787
+node scripts/build-dev.mjs --base http://127.0.0.1:8787 --out /tmp/po-boost-dev   # a build pointed at the mock
+```
+
+The mock is the extension's own copy of Talentia Finance and VDoc (`extension/lib/demo/`), served by `dev/mock-talentia/server.mjs` on this computer only. It answers from synthetic pages and answers: every person, supplier, code, number and amount in them is made up. The built-in demo runs the same copy inside the extension.
+
+### Release And Store Packaging
+
+1. Set `version` in `extension/manifest.json`, add its line to [CHANGELOG.md](CHANGELOG.md), and write `docs/releases/vX.Y.Z.md`.
+2. `npm test`, then `npm run test:e2e`, from `dev/`.
+3. `npm run package` writes `dist/po-boost-X.Y.Z.zip`, with its SHA-256 and the SHA-256 of each file in it. It refuses, and says why, when the extension holds a file a release does not, a server is built in, the permissions, security policy or manifest keys are not the expected ones, the network rules would touch anything but PO Boost's own requests, a development hook or console output is reachable, or a backup could be saved or read without its password. The same files give the same archive, byte for byte.
+4. The same archive goes to the GitHub release and to the stores; [`store/`](store/README.md) holds the listing texts and images.
+
+### Repository Layout
+
+- `extension/`: the extension (Manifest V3), as released.
+- `dev/`: tests, the Talentia mock and its synthetic fixtures, and the build, packaging and store-image scripts.
+- `docs/`: the [user guide](docs/user-guide.md), the [code map](docs/code-map.md), release notes, and the sample organization settings.
+- `store/`: the store listing texts and images.
+- `dist/`: release archives (ignored by Git).
+
+## Disclaimer
+
+PO Boost is an independent project. It is not affiliated with, endorsed by, or supported by Talentia Software or the publishers of VDoc. Talentia and VDoc are trademarks of their respective owners.
+
+## License
+
+[MIT](LICENSE). Icons are adapted from [Feather Icons](https://feathericons.com) (MIT).

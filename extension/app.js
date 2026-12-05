@@ -1,0 +1,865 @@
+import { APP_CONFIG as CONFIG } from './org.js';
+import { TalentiaService } from './lib/talentia/service.js';
+import { findFinanceEntry } from './lib/talentia/portal.js';
+import { createSignIn } from './lib/sign-in.js';
+import { createAuthTabs } from './lib/auth-tab.js';
+import { createMoneyMask } from './ui/money-mask.js';
+import { VdocService, pruneKnown } from './lib/vdoc/service.js';
+import { withLastSeen } from './lib/lifecycle.js';
+import { marksOf, matchFingerprints, resolvePending, withDescriptions } from './lib/marks.js';
+import { createVdocConnect } from './lib/vdoc/connect.js';
+import * as store from './lib/store.js';
+import { setLanguage, getLanguage, t, tn, errorText } from './lib/i18n.js';
+import { newDraft, isEmptyDraft } from './lib/model.js';
+import { h, icon, logo, clear, debounce } from './ui/dom.js';
+import { toast, busyClick, openModal } from './ui/components.js';
+import { installTooltips, hideTooltip } from './ui/tooltip.js';
+import { recordOrders } from './lib/ledger.js';
+import { receiptMonthsOf, observe, setNotRequired, dayTimeLeft, receiptDueDay } from './lib/receipt-months.js';
+import { updateLifecycleCells, receiptDueOf } from './ui/lifecycle.js';
+import { locksOf, withLock, lockOf, lockKey, dueForCheck, dueAmong, LOCK_RECHECK_MS } from './lib/receipt-locks.js';
+import { unitsMapOf, withPoUnits, prunePoUnits } from './lib/po-units.js';
+import { ratesMapOf, withPoRate, prunePoRates } from './lib/po-rates.js';
+import { notesMapOf, withPoNote } from './lib/po-notes.js';
+import { renewHiddenMapOf, withRenewHidden } from './lib/renew.js';
+import { recordVdocBudgets } from './lib/budgets.js';
+import { todayIso } from './lib/format.js';
+import { GROUPS, pageOn, pageOf, isPage, isOn, menuPages, menuIdOf, hrefOf, hasChosenView, sameInterface } from './lib/features.js';
+import { openWelcome } from './ui/welcome.js';
+import { renderHome } from './views/home.js';
+import { renderNewPo } from './views/new-po.js';
+import { renderOrders } from './views/orders.js';
+import { renderTemplates } from './views/templates.js';
+import { renderSettings } from './views/settings.js';
+import { renderOverview } from './views/overview.js';
+import { renderAnalysis } from './views/analysis.js';
+import { renderBudgets } from './views/budgets.js';
+import { renderReports } from './views/reports.js';
+import { openPalette } from './ui/palette.js';
+import { createReceiptLedger, PAGE_LOCK } from './lib/receipt-ledger.js';
+import { sessionMarkOf, withSessionMark, MARKS_KEY } from './lib/talentia/session-mark.js';
+import { setDemoAddresses, demoAddress } from './lib/demo/guard.js';
+
+const VERSION = chrome.runtime.getManifest().version;
+
+// The demo (1.64): PO Boost against a copy of Talentia and VDoc built in, with made-up data. Nothing leaves the browser:
+// every request is answered here (lib/demo/engine.js), and its addresses are never opened (lib/demo/guard.js).
+const DEMO = CONFIG.demo ? await (await import('./lib/demo/engine.js')).startDemo({ origin: CONFIG.baseUrl }) : null;
+const fetchImpl = DEMO?.fetch;
+if (DEMO) setDemoAddresses(DEMO.addresses);
+const httpLog = [];
+
+// The tab's icon, with the version in its address: after an update the browser shows the current logo, not one it kept.
+for (const link of document.querySelectorAll('link[rel~="icon"]')) link.href = `${link.getAttribute('href').split('?')[0]}?v=${encodeURIComponent(VERSION)}`;
+
+// The menu, full or icons only: kept in this browser, and applied before anything is drawn.
+const SIDEBAR_KEY = 'poBoost.sidebar';
+let sidebarCollapsed = false;
+try {
+  sidebarCollapsed = localStorage.getItem(SIDEBAR_KEY) === 'collapsed';
+} catch { /* no storage: the full menu */ }
+document.querySelector('.app')?.classList.toggle('collapsed', sidebarCollapsed);
+
+const pageNotes = [];
+const ctx = {
+  config: CONFIG,
+  version: VERSION,
+  httpLog,
+  demo: !!DEMO,
+  service: new TalentiaService({
+    baseUrl: CONFIG.baseUrl,
+    fetchImpl,
+    lineCache: {
+      get: async (key) => (await store.get(store.KEYS.lineLists, {}))[key],
+      set: (key, value) => store.update(store.KEYS.lineLists, (all) => ({ ...all, [key]: value }), {}),
+    },
+    log: (entry) => {
+      httpLog.push({ at: Date.now(), ...entry });
+      if (httpLog.length > 300) httpLog.shift();
+      // Pages that were not the ones asked for, kept apart for the diagnostics report (requests come and go faster).
+      if (entry.page) {
+        pageNotes.push({ at: Date.now(), label: entry.label, page: entry.page });
+        if (pageNotes.length > 20) pageNotes.shift();
+      }
+    },
+  }),
+  pageNotes,
+  settings: { lang: 'en' },
+  // Files chosen in New purchase order, by draft id, attached once the PO is created (1.32). In this window only: a File
+  // cannot be kept in the browser's storage.
+  pendingFiles: new Map(),
+  draft: null,
+  vdoc: null,
+  sending: false,
+  // Batches of attachments being sent (PO details).
+  attaching: 0,
+  route: store.DEFAULT_START_PAGE,
+  lastActivity: Date.now(),
+};
+
+// Each page's screen (the menu itself: lib/features.js).
+const RENDER = {
+  home: renderHome, new: renderNewPo, orders: renderOrders, templates: renderTemplates, overview: renderOverview, analysis: renderAnalysis, budgets: renderBudgets, reports: renderReports, settings: renderSettings,
+};
+
+let currentView = null;
+// The welcome dialog, while it asks for a view (ui/welcome.js).
+let welcome = null;
+
+// Amounts hidden for demos (1.45): on from the start when it was on (kept in this browser), so no amount shows first.
+ctx.moneyMask = createMoneyMask({
+  root: document.body,
+  onChange: () => {
+    if (!ctx.moneyMask) return;
+    renderBrand();
+    // Settings & help → General says it too (1.60).
+    ctx.onMaskChange?.();
+  },
+});
+
+// ---------- drafts ----------
+const persistDraft = debounce(async () => {
+  if (!ctx.draft || ctx.stale) return;
+  await store.update(store.KEYS.drafts, (all) => ({ ...all, [ctx.draft.id]: ctx.draft }), {});
+  await store.set(store.KEYS.activeDraft, ctx.draft.id);
+  ctx.onDraftSaved?.(ctx.draft.updatedAt);
+}, 400);
+
+ctx.saveDraft = (draft) => {
+  ctx.draft = { ...draft, updatedAt: Date.now() };
+  persistDraft();
+};
+
+ctx.flushDraft = async () => {
+  persistDraft.cancel();
+  if (!ctx.draft || ctx.stale) return;
+  await store.update(store.KEYS.drafts, (all) => ({ ...all, [ctx.draft.id]: ctx.draft }), {});
+  await store.set(store.KEYS.activeDraft, ctx.draft.id);
+};
+
+ctx.setActiveDraft = async (draft) => {
+  persistDraft.cancel();
+  ctx.draft = draft;
+  await ctx.flushDraft();
+};
+
+// Makes `source` (or a new empty draft) the draft being edited. An empty previous draft is dropped; any other one stays
+// in My purchase orders > Drafts, and the user is told so (unless the caller deletes it itself).
+ctx.startNewDraft = async (source = null, { notifyKept = true } = {}) => {
+  const company = ctx.service.company || ctx.settings.company || '';
+  const draft = source || newDraft({ company });
+  if (!draft.company) draft.company = company;
+  const previous = ctx.draft;
+  await ctx.setActiveDraft(draft);
+  if (previous && previous.id !== draft.id) {
+    if (isEmptyDraft(previous)) await ctx.deleteDraft(previous.id);
+    else if (notifyKept && (await store.get(store.KEYS.drafts, {}))[previous.id]) {
+      toast(t('np.previousKept', { name: previous.description?.trim() || t('or.untitled') }), 'info', 6000);
+    }
+  }
+  return draft;
+};
+
+ctx.deleteDraft = async (id) => {
+  await store.update(store.KEYS.drafts, (all) => {
+    const copy = { ...all };
+    delete copy[id];
+    return copy;
+  }, {});
+};
+
+async function loadActiveDraft() {
+  const drafts = await store.get(store.KEYS.drafts, {});
+  const id = await store.get(store.KEYS.activeDraft, null);
+  if (id && drafts[id]) ctx.draft = drafts[id];
+  else await ctx.startNewDraft();
+}
+
+// ---------- navigation ----------
+ctx.navigate = (route, params = null) => {
+  const hash = hrefOf(route, params);
+  if (location.hash !== hash) location.hash = hash;
+  else renderRoute();
+};
+ctx.routeParams = new URLSearchParams();
+
+// The page in the address, else the start page the user chose (Home by default), else Home.
+// Pages of earlier versions, and where they are now: Receipts became Purchase orders' Active stage (1.24).
+const MOVED = Object.freeze({ receipts: ['orders', { stage: 'active' }] });
+
+function routeFromHash() {
+  let [r, query = ''] = location.hash.replace(/^#/, '').split('?');
+  if (MOVED[r]) {
+    const [page, params] = MOVED[r];
+    history.replaceState(null, '', hrefOf(page, params));
+    [r, query] = [page, new URLSearchParams(params).toString()];
+  }
+  ctx.routeParams = new URLSearchParams(query);
+  if (isPage(r) && pageOn(ctx.settings, r)) return r;
+  ctx.routeParams = new URLSearchParams();
+  const start = store.startPageOf(ctx.settings);
+  return pageOn(ctx.settings, start) ? start : 'home';
+}
+
+// The menu: the New purchase order button, Home, then each section under its name, then Settings & help. Icons only,
+// each entry keeps its name, for screen readers and on hover; a section's name becomes a line between icons.
+function renderNav() {
+  const nav = clear(document.getElementById('nav'));
+  const current = menuIdOf(ctx.route);
+  const newName = t('nav.new');
+  nav.append(h('a', {
+    href: '#new', class: 'nav-new', 'aria-current': current === 'new' ? 'page' : null, 'data-testid': 'nav-new', title: sidebarCollapsed ? newName : null,
+  }, icon('plus'), h('span', { class: 'lbl' }, newName)));
+  let group = null;
+  for (const page of menuPages(ctx.settings)) {
+    if ((page.group || null) !== group) {
+      group = page.group || null;
+      const section = GROUPS.find((g) => g.id === group);
+      if (section) nav.append(h('div', { class: 'nav-group', 'data-group': group }, h('span', { class: 'lbl' }, t(section.label))));
+    }
+    if (page.last) nav.append(h('div', { class: 'nav-sep', 'aria-hidden': 'true' }));
+    const name = page.soon ? `${t(page.label)} · ${t('nav.soon')}` : t(page.label);
+    nav.append(h('a', {
+      href: `#${page.id}`, 'aria-current': current === page.id ? 'page' : null, 'data-testid': `nav-${page.id}`, title: sidebarCollapsed ? name : null,
+    }, icon(page.icon), h('span', { class: 'lbl' }, t(page.label)), page.soon ? h('span', { class: 'soon' }, t('nav.soon')) : null));
+  }
+}
+
+function setSidebar(collapsed) {
+  sidebarCollapsed = collapsed;
+  try {
+    localStorage.setItem(SIDEBAR_KEY, collapsed ? 'collapsed' : 'expanded');
+  } catch { /* kept for this page only */ }
+  const shell = document.querySelector('.app');
+  // Slides only when the user asked (styles/app.css .sliding).
+  shell.classList.add('sliding');
+  clearTimeout(setSidebar.timer);
+  setSidebar.timer = setTimeout(() => shell.classList.remove('sliding'), 300);
+  shell.classList.toggle('collapsed', collapsed);
+  renderBrand();
+  renderNav();
+  document.querySelector('[data-testid="sidebar-toggle"]')?.focus();
+}
+
+function renderBrand() {
+  const version = `PO Boost ${VERSION}${CONFIG.environment !== 'production' ? ` · ${CONFIG.environment}` : ''}`;
+  const brand = clear(document.getElementById('brand'));
+  brand.title = sidebarCollapsed ? `${t('app.name')} · ${t('app.tagline')}` : '';
+  brand.append(logo(38), h('div', { class: 'brand-text' }, h('div', { class: 'brand-name' }, t('app.name')), h('div', { class: 'brand-tag' }, t('app.tagline'))));
+  const foot = clear(document.getElementById('sidebar-foot'));
+  const langBtn = (code, label) => h('button', {
+    type: 'button', 'aria-pressed': String(getLanguage() === code), 'data-testid': `lang-${code}`,
+    onclick: () => changeLanguage(code),
+  }, label);
+  const toggleName = t(sidebarCollapsed ? 'nav.expand' : 'nav.collapse');
+  foot.append(
+    h('button', {
+      type: 'button', class: 'side-toggle', 'data-testid': 'sidebar-toggle', 'aria-controls': 'nav', 'aria-expanded': String(!sidebarCollapsed),
+      'aria-label': toggleName, title: toggleName, onclick: () => setSidebar(!sidebarCollapsed),
+    }, icon(sidebarCollapsed ? 'sidebarOpen' : 'sidebarClose', { size: 18 }), h('span', { class: 'lbl' }, toggleName)),
+    h('div', { class: 'foot-row' },
+      h('div', { class: 'lang-switch', role: 'group', 'aria-label': t('st.language') }, langBtn('en', 'EN'), langBtn('fr', 'FR')),
+      maskButton()),
+    h('div', { class: 'version' }, version));
+}
+
+// Amounts hidden for a demo (ui/money-mask.js): on or off in one click, beside the language.
+function maskButton() {
+  const on = !!ctx.moneyMask?.on;
+  const name = t(on ? 'mm.show' : 'mm.hide');
+  return h('button', {
+    type: 'button', class: 'mask-toggle', 'data-testid': 'money-mask', 'aria-pressed': String(on), 'aria-label': name,
+    title: t(on ? 'mm.showTip' : 'mm.hideTip'), onclick: () => ctx.moneyMask.toggle(),
+  }, icon('ghost', { size: 16 }));
+}
+
+ctx.changeLanguage = (lang) => changeLanguage(lang);
+
+// Shows PO Boost in `lang`, already saved (an import saves it with the rest of the file).
+ctx.showLanguage = (lang) => {
+  ctx.settings = { ...ctx.settings, lang };
+  if (lang === getLanguage()) return;
+  setLanguage(lang);
+  renderChrome();
+  renderRoute();
+};
+
+async function changeLanguage(lang) {
+  setLanguage(lang);
+  ctx.settings = { ...ctx.settings, lang };
+  // Added to the settings as they are now (another tab may have changed another one).
+  ctx.settings = { ...ctx.settings, ...(await store.update(store.KEYS.settings, (s) => ({ ...(s && typeof s === 'object' ? s : {}), lang }), {})) };
+  renderChrome();
+  renderRoute();
+}
+
+ctx.rerenderRoute = () => renderRoute();
+
+function renderRoute() {
+  const asked = location.hash.replace(/^#/, '').split('?')[0];
+  const shown = ctx.route;
+  ctx.route = routeFromHash();
+  // A link (or a bookmark) to a page turned off: the page shown instead is in the address, and the user is told why.
+  const off = isPage(asked) && asked !== ctx.route && !pageOn(ctx.settings, asked);
+  if (off) history.replaceState(null, '', hrefOf(ctx.route));
+  renderNav();
+  hideTooltip();
+  currentView?.destroy?.();
+  const content = clear(document.getElementById('content'));
+  currentView = RENDER[ctx.route](ctx, content) || null;
+  content.focus({ preventScroll: true });
+  // Another page starts at its top (a Home card low on the page opens its page from the top).
+  if (ctx.route !== shown) window.scrollTo(0, 0);
+  if (off) toast(t('vw.pageOff', { page: t(pageOf(asked).label) }), 'info', 8000);
+}
+
+// ---------- settings ----------
+// What the settings change beyond the pages: VDoc is read only with approvals on; lists compact or not.
+function applyFlags() {
+  ctx.vdoc.enabled = !!CONFIG.vdocBaseUrl && isOn(ctx.settings, 'approvals');
+  document.querySelector('.app')?.classList.toggle('dense', ctx.settings.dense === true);
+}
+
+// PO Boost as `next` says (saved here or in another tab): when the view or the features shown changed, the menu and the
+// page are drawn again; Settings & help, already shown, follows by itself (the focus stays on what was clicked).
+function applySettings(next) {
+  const before = ctx.settings;
+  ctx.settings = { ...ctx.settings, ...(next && typeof next === 'object' ? next : {}) };
+  applyFlags();
+  if (welcome?.open && hasChosenView(ctx.settings)) welcome.close();
+  if (sameInterface(before, ctx.settings)) return;
+  renderChrome();
+  if (ctx.route === 'settings') ctx.onSettingsChange?.();
+  else renderRoute();
+}
+
+// Saves a change of the settings with the others as stored now (another tab may have changed one), then applies them.
+// `change`: the values to set, or (settings) => those values. Resolves to the settings now applied.
+ctx.saveSettings = async (change) => {
+  const saved = await store.update(store.KEYS.settings, (s) => {
+    const base = s && typeof s === 'object' ? s : {};
+    return { ...base, ...(typeof change === 'function' ? change(base) : change) };
+  }, {});
+  applySettings(saved);
+  return ctx.settings;
+};
+// After an import wrote some: applied at once, rather than when the browser tells every tab.
+ctx.reloadSettings = async () => applySettings(await store.get(store.KEYS.settings, {}));
+
+// ---------- session ----------
+// Waiting for a sign-in: its banner shows the wait, so the pill's dot stays still ('wait').
+const STATUS_STYLE = {
+  connecting: 'busy', connected: 'ok', signed_out: 'warn', expired: 'warn', error: 'bad', no_access: 'bad', idle: '', waiting: 'wait',
+};
+
+function renderTopbar() {
+  const bar = clear(document.getElementById('topbar'));
+  const st = ctx.signInFlow.state ? 'waiting' : ctx.service.state.status;
+  // The page knows it too: while not connected, other waits stay still (styles/app.css).
+  document.documentElement.dataset.session = st;
+  const label = t(`s.${st}`);
+  document.title = st === 'connected' ? t('app.name') : `${t('app.name')} · ${label}`;
+  const user = ctx.service.state.user;
+  const pill = h('span', { class: `pill ${STATUS_STYLE[st] || ''}`, 'data-testid': 'session-pill', 'data-status': st },
+    h('span', { class: 'dot' }),
+    label,
+    st === 'connected' && user ? h('small', null, `· ${ctx.service.state.requesterLabel || user.userName} · ${ctx.service.company}`) : null);
+  const actions = [];
+  if (['signed_out', 'expired'].includes(st)) {
+    // Every Sign in button waits quietly: the sign-in banner shows the wait (one loading animation, 1.44.3).
+    actions.push(h('button', { type: 'button', class: 'btn primary sm', 'data-testid': 'signin-button', onclick: busyClick(() => ctx.signIn(), { quiet: true }) },
+      icon('login', { size: 16 }), st === 'expired' ? t('s.signInAgain') : t('s.signIn')));
+  } else if (['error', 'no_access'].includes(st)) {
+    actions.push(h('button', { type: 'button', class: 'btn sm', 'data-testid': 'retry-button', onclick: busyClick(() => ctx.connect()) }, icon('refresh', { size: 16 }), t('s.retry')));
+  }
+  // Quick search (1.33), from any page; Ctrl+K (⌘K on a Mac) opens it too.
+  const keys = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent) ? '⌘ K' : 'Ctrl K';
+  const search = h('button', {
+    type: 'button', class: 'palette-btn', 'data-testid': 'palette-open', title: t('pal.tip', { keys }), 'aria-keyshortcuts': 'Control+K Meta+K',
+    onclick: () => openPalette(ctx),
+  }, icon('search', { size: 15 }), h('span', { class: 'palette-btn-text' }, t('pal.button')), h('kbd', { 'aria-hidden': 'true' }, keys));
+  // The demo says so wherever one is: made-up data, and the way to the organization's own.
+  const demoChip = DEMO ? h('a', { class: 'pill demo', href: hrefOf('settings'), 'data-testid': 'demo-chip', title: t('demo.chipTip') }, icon('sparkles', { size: 14 }), t('demo.chip')) : null;
+  bar.append(search, h('div', { class: 'session' }, demoChip, pill, ...actions));
+}
+
+// What the Talentia sign-in is doing (in its tab of the "PO Boost" tab group, lib/sign-in.js), and the step left to
+// the user when Finance does not open by itself: said here first, with a button to go to the tab.
+function renderSignInHelp() {
+  const box = clear(document.getElementById('signin-help'));
+  const flow = ctx.signInFlow.state;
+  if (!flow) return;
+  // Every phase has a way out: go to the sign-in tab, or cancel.
+  const cancelBtn = h('button', { type: 'button', class: 'btn sm ghost', 'data-testid': 'signin-cancel', onclick: busyClick(() => ctx.signInFlow.cancel()) }, icon('x', { size: 14 }), t('si.cancel'));
+  const tabBtn = (label = t('si.showTab')) => h('button', { type: 'button', class: 'btn sm', 'data-testid': 'signin-show-tab', onclick: busyClick(() => ctx.signInFlow.showTab()) },
+    icon('external', { size: 14 }), label);
+  if (flow.phase !== 'manual') {
+    const text = flow.phase === 'sso' ? t(flow.shown ? 'si.ssoShown' : 'si.sso') : flow.phase === 'finance' ? t('si.finance') : t('si.portal');
+    // PO Boost working: a spinner; the sign-in waiting for the user in its tab: still.
+    box.append(h('div', { class: 'banner info', 'data-testid': 'signin-progress', 'data-phase': flow.phase, 'data-shown': String(!!flow.shown) },
+      flow.shown ? icon('login') : h('span', { class: 'spinner' }),
+      h('div', { class: 'grow' }, text),
+      h('div', { class: 'head-actions' }, tabBtn(), cancelBtn)));
+    return;
+  }
+  const portalStep = !['error', 'slow'].includes(flow.reason);
+  const manualText = flow.reason === 'error' ? t('si.error', { msg: errorText(ctx.service.state) })
+    : flow.reason === 'slow' ? t('si.slow') : t('si.manual', { app: flow.app || t('si.financeTile') });
+  const title = flow.reason === 'error' ? 'si.errorTitle' : flow.reason === 'slow' ? 'si.slowTitle' : 'si.manualTitle';
+  box.append(h('div', { class: 'banner warn', 'data-testid': 'signin-manual', 'data-reason': flow.reason }, icon('alert'),
+    h('div', { class: 'grow' }, h('b', null, t(title)), h('div', null, manualText)),
+    h('div', { class: 'head-actions' },
+      portalStep ? h('button', { type: 'button', class: 'btn sm', 'data-testid': 'signin-show-portal', onclick: busyClick(() => ctx.signInFlow.showPortal()) }, icon('external', { size: 14 }), t('si.showPortal'))
+        : tabBtn(),
+      h('button', {
+        type: 'button', class: 'btn sm primary', 'data-testid': 'signin-check',
+        onclick: busyClick(async () => { if (!(await ctx.signInFlow.checkAgain())) toast(t('si.stillClosed'), 'info', 6000); }),
+      }, icon('refresh', { size: 14 }), t('si.checkAgain')),
+      cancelBtn)));
+}
+
+// Connecting to VDoc (lib/vdoc/connect.js): Microsoft waiting for the user in the sign-in tab, or more than signing in
+// needed there (said here first, with a button to go to the tab).
+function renderVdocHelp() {
+  const box = clear(document.getElementById('vdoc-help'));
+  const flow = ctx.vdocConnect?.state;
+  if (!flow || (!flow.shown && !flow.need)) return;
+  const tabBtn = h('button', { type: 'button', class: 'btn sm', 'data-testid': 'vdoc-show-tab', onclick: busyClick(() => ctx.vdocConnect.visit()) },
+    icon('external', { size: 14 }), t('vd.showTab'));
+  const cancelBtn = h('button', { type: 'button', class: 'btn sm ghost', 'data-testid': 'vdoc-connect-cancel', onclick: busyClick(() => ctx.vdocConnect.cancel()) },
+    icon('x', { size: 14 }), t('si.cancel'));
+  if (flow.shown) {
+    box.append(h('div', { class: 'banner info', 'data-testid': 'vdoc-signin', 'data-state': 'shown' }, icon('login'),
+      h('div', { class: 'grow' }, t('vd.finishInTab')), h('div', { class: 'head-actions' }, tabBtn, cancelBtn)));
+    return;
+  }
+  box.append(h('div', { class: 'banner warn', 'data-testid': 'vdoc-signin', 'data-state': flow.need }, icon('alert'),
+    h('div', { class: 'grow' }, h('b', null, t('vd.needTitle')), h('div', null, t(`vd.need.${flow.need}`))),
+    h('div', { class: 'head-actions' }, tabBtn,
+      h('button', { type: 'button', class: 'btn sm primary', 'data-testid': 'vdoc-connect-check', onclick: busyClick(() => ctx.vdocConnect.checkAgain()) },
+        icon('refresh', { size: 14 }), t('si.checkAgain')),
+      cancelBtn)));
+}
+
+function renderChrome() {
+  renderBrand();
+  renderNav();
+  renderTopbar();
+  renderSignInHelp();
+  renderVdocHelp();
+}
+
+ctx.connect = () => ctx.service.connect({ company: ctx.draft?.company || ctx.settings.company });
+
+// Every sign-in opens in a tab of a temporary "PO Boost" tab group, in the background (1.44).
+ctx.authTabs = createAuthTabs({ api: chrome, log: (entry) => ctx.service.logFn(entry) });
+
+ctx.signInFlow = createSignIn({
+  api: chrome,
+  tabs: ctx.authTabs,
+  baseUrl: CONFIG.baseUrl,
+  signInName: CONFIG.signInName,
+  // Signed in means Finance answered: connected, or connected without PO access (no_access). An error is neither.
+  isSignedIn: async () => {
+    const { status } = await ctx.connect();
+    if (status === 'connected' || status === 'no_access') return 'yes';
+    return status === 'error' ? 'error' : 'no';
+  },
+  findFinanceEntry: () => findFinanceEntry({ baseUrl: CONFIG.baseUrl, fetchImpl, log: ctx.service.logFn }),
+  log: (entry) => ctx.service.logFn(entry),
+  onChange: () => {
+    renderTopbar();
+    renderSignInHelp();
+    ctx.onSessionChange?.();
+  },
+  onDone: (signedIn, { closed }) => {
+    if (signedIn) toast(t('s.connected'));
+    else if (closed) toast(t('si.closed'), 'info', 7000);
+  },
+});
+// In the demo, its Talentia is always signed in: signing in is connecting again.
+ctx.signIn = () => (DEMO ? ctx.connect() : ctx.signInFlow.start());
+chrome.tabs.onUpdated.addListener((tabId, info, tab) => ctx.signInFlow.onTabUpdated(tabId, info, tab));
+chrome.tabs.onRemoved.addListener((tabId) => ctx.signInFlow.onTabRemoved(tabId));
+
+// ---------- VDoc (approvals) ----------
+ctx.vdoc = new VdocService({
+  baseUrl: CONFIG.vdocBaseUrl,
+  fetchImpl,
+  log: (entry) => ctx.service.logFn(entry),
+  known: {
+    get: () => store.get(store.KEYS.vdocDocs, {}),
+    merge: (updates) => store.update(store.KEYS.vdocDocs, (all) => pruneKnown({ ...all, ...updates }), {}),
+  },
+  // Each PO page VDoc shows has its budgets: kept as last seen, for the Budgets page.
+  onDocument: (doc) => store.update(store.KEYS.vdocBudgets, (v) => recordVdocBudgets(v, doc) || v, null).catch(() => {}),
+});
+
+// VDoc's session comes from VDoc's own sign-in (Microsoft, observed 2026-11-27), which ends on the order list.
+ctx.vdocConnect = CONFIG.vdocBaseUrl && !DEMO ? createVdocConnect({
+  api: chrome,
+  tabs: ctx.authTabs,
+  vdoc: ctx.vdoc,
+  vdocOrigin: new URL(CONFIG.vdocBaseUrl).origin,
+  entryUrl: async () => ctx.vdoc.signInUrl(),
+  log: (entry) => ctx.service.logFn(entry),
+  onChange: () => renderVdocHelp(),
+  onConnected: () => toast(t('vd.connected')),
+}) : null;
+// Resolves with whether VDoc answers: at once, or once the user is needed (`wait`: once it ends either way).
+ctx.connectVdoc = async ({ wait = false } = {}) => (ctx.vdocConnect ? ctx.vdocConnect.start({ wait }) : false);
+if (ctx.vdocConnect) {
+  chrome.tabs.onUpdated.addListener((tabId, info, tab) => ctx.vdocConnect.onTabUpdated(tabId, info, tab));
+  chrome.tabs.onRemoved.addListener((tabId) => ctx.vdocConnect.onTabRemoved(tabId));
+}
+
+// Receipt pages this page opens in Talentia are recorded until left (lib/receipt-ledger.js); this page holds its lock
+// while it lives, so another page never takes its receipts for left behind.
+const PAGE_ID = globalThis.crypto.randomUUID();
+globalThis.navigator?.locks?.request(`${PAGE_LOCK}${PAGE_ID}`, () => new Promise(() => {})).catch(() => {});
+// Which Finance session a receipt page was opened in: a digest of its session cookies, never the cookies (1.39).
+ctx.service.sessionMark = () => (DEMO ? Promise.resolve(null) : sessionMarkOf(globalThis.chrome?.cookies, CONFIG.baseUrl));
+ctx.service.receiptLedger = createReceiptLedger({
+  // The demo's receipt pages are its own, in this page: never taken for the organization's (lib/demo/engine.js).
+  storage: DEMO ? DEMO.pageStorage : globalThis.localStorage, owner: PAGE_ID, held: async () => (await globalThis.navigator.locks.query()).held,
+});
+
+// Whether Finance's session digest changed at each connection (for the diagnostics report; never the digest itself).
+let connectionKind = 'start';
+let wasConnected = false;
+ctx.service.addEventListener('state', () => {
+  renderTopbar();
+  ctx.onSessionChange?.();
+  const st = ctx.service.state.status;
+  if (st === 'signed_out' || st === 'expired') connectionKind = 'signIn';
+  if (st === 'connected' && !wasConnected && !DEMO) {
+    const kind = connectionKind;
+    connectionKind = 'reconnect';
+    ctx.service.sessionMark().then((mark) => {
+      let kept = null;
+      try { kept = JSON.parse(localStorage.getItem(MARKS_KEY) || 'null'); } catch { /* kept again below */ }
+      try { localStorage.setItem(MARKS_KEY, JSON.stringify(withSessionMark(kept, mark, kind))); } catch { /* diagnostics only */ }
+    }, () => {});
+  }
+  wasConnected = st === 'connected';
+  if (st === 'connected') recoverReceipts();
+});
+
+// Receipt pages left open in Talentia: this page's whose Abandonner failed, tried again while Talentia's session is the
+// same; those of a closed PO Boost tab (a crash), only said, as their PO may stay locked (TalentiaService.recoverReceipts).
+function recoverReceipts() {
+  ctx.service.recoverReceipts().then(({ stuck }) => {
+    if (stuck.length) toast(t(stuck.length > 1 ? 'rl.stuckMany' : 'rl.stuck', { pos: stuck.join(', ') }), 'bad', 15000);
+  }, () => {});
+}
+// The PO lists can change without a session change (approved POs load in the background). Each sent PO keeps
+// Talentia's latest view of it, for when it leaves Talentia's open lists (fully received, closed).
+// The ledger (lib/ledger.js) keeps what the lists say of every PO, for the Finance pages; when both lists were read in
+// full, a PO they no longer show has left them.
+// The day this month's receipts are due (its last, or the fiscal year's earlier one, 1.58; Paris time, 1.54): what is left
+// of it is said in hours, then minutes; the lists and pages showing it follow every 30 seconds (and once more as it ends).
+ctx.clock = new EventTarget();
+let countingDown = false;
+setInterval(() => {
+  const left = dayTimeLeft(receiptDueDay(todayIso().slice(0, 7), receiptDueOf(ctx.settings)));
+  if (!left && !countingDown) return;
+  countingDown = !!left;
+  updateLifecycleCells(ctx, document.body);
+  ctx.clock.dispatchEvent(new Event('tick'));
+}, 30e3);
+
+// Talentia's POs received in full and closed POs, read (1.52): the pages showing them follow.
+ctx.service.addEventListener('closed', () => ctx.onOrdersChange?.());
+ctx.service.addEventListener('orders', () => {
+  ctx.onOrdersChange?.();
+  recheckLocks();
+  const orders = ctx.service.orders || [];
+  if (orders.length) store.update(store.KEYS.history, (all) => withLastSeen(all, orders) || all, []).catch(() => {});
+  if (orders.length) syncMarks(orders).catch(() => {});
+  // Each approved PO's latest receipt, month by month (lib/receipt-months.js): Talentia's lists only show the latest.
+  if (orders.length) store.update(store.KEYS.receiptMonths, (v) => observe(receiptMonthsOf(v), orders, todayIso()) || v, null).catch(() => {});
+  const complete = ctx.service.ordersComplete === true && ctx.service.receptionListOk === true;
+  // A PO Talentia's lists, read in full, no longer show: its units are forgotten.
+  if (complete) store.update(store.KEYS.poUnits, (v) => prunePoUnits(v, orders), {}).catch(() => {});
+  if (complete) store.update(store.KEYS.poRates, (v) => prunePoRates(v, orders), {}).catch(() => {});
+  if (orders.length || complete) {
+    store.update(store.KEYS.ledger, (stored) => recordOrders(stored, orders, { company: ctx.service.company, complete }) || stored, null).catch(() => {});
+  }
+});
+
+// POs Talentia said were locked (1.48, lib/receipt-locks.js): kept a day from when Talentia first said so, forgotten once
+// a receipt page of the PO opens; lists, PO pages and receipts say so (every tab follows).
+ctx.receiptLocks = {};
+ctx.lockOf = (order) => lockOf(ctx.receiptLocks, order, ctx.service.company);
+// Told 'change' when the locks known change (a PO page, a receipt open then, follows).
+ctx.lockEvents = new EventTarget();
+const saveLock = (company, po, locked) => {
+  if (!locked && !ctx.receiptLocks[lockKey(company, po)]) return Promise.resolve();
+  return store.update(store.KEYS.receiptLocks, (v) => withLock(v, company, po, locked), {}).then((saved) => {
+    ctx.receiptLocks = locksOf(saved);
+    ctx.lockEvents.dispatchEvent(new Event('change'));
+    ctx.onLocalDataChange?.();
+  }).catch(() => {});
+};
+ctx.service.onReceiptLock = ({ company, po, locked }) => { saveLock(company, po, locked); };
+
+// Whether a PO said locked still is (1.56, service.checkReceiptLock: its receipt page opened, and left at once when it
+// opens). One check at a time in this page; none while a receipt of the PO is being entered (its Web Lock, in every
+// tab); by itself (its page opening, Talentia's list read) at most once every LOCK_RECHECK_MS per PO and never while
+// something is being sent; asked (`manual`), at once. Resolves to 'locked' | 'free' | 'busy' (a receipt of it being
+// entered) | 'notListed' (Talentia no longer lists it to receive) | null (not checked). A PO found free is said once,
+// those found together in one message.
+const lockChecks = new Map();
+const lockTried = new Map();
+const released = [];
+let lockQueue = Promise.resolve();
+ctx.lockChecking = (order) => lockChecks.has(lockKey(order?.company || ctx.service.company, order?.number));
+ctx.checkLock = (order, { manual = false } = {}) => {
+  const company = order?.company || ctx.service.company;
+  const po = String(order?.number || '');
+  const key = lockKey(company, po);
+  if (lockChecks.has(key)) return lockChecks.get(key);
+  const lock = ctx.lockOf(order);
+  if (!lock || ctx.service.state.status !== 'connected') return Promise.resolve(null);
+  if (!manual && (!dueForCheck(lock) || ctx.sending || Date.now() - (lockTried.get(key) || 0) < LOCK_RECHECK_MS)) return Promise.resolve(null);
+  lockTried.set(key, Date.now());
+  const check = async (held) => (held ? (await ctx.service.checkReceiptLock(order)) ?? 'notListed' : 'busy');
+  const run = async () => {
+    const webLocks = globalThis.navigator?.locks;
+    const out = webLocks ? await webLocks.request(`po-boost-receipt:${company}:${order.id}`, { ifAvailable: true }, check) : await check({});
+    // Answered: kept as Talentia said it (`seen`, or no lock). Not answered: not asked again by itself for a while.
+    if (out === 'locked' || out === 'free') {
+      lockTried.delete(key);
+      await saveLock(company, po, out === 'locked');
+    }
+    if (out === 'free') released.push(po);
+    return out;
+  };
+  const done = (lockQueue = lockQueue.catch(() => {}).then(run)).finally(() => {
+    lockChecks.delete(key);
+    ctx.lockEvents.dispatchEvent(new Event('change'));
+    if (!lockChecks.size && released.length) {
+      const pos = released.splice(0);
+      toast(tn('lock.released', pos.length, { list: pos.join(', ') }), 'ok', 9000);
+    }
+  });
+  lockChecks.set(key, done);
+  ctx.lockEvents.dispatchEvent(new Event('change'));
+  return done;
+};
+// Talentia's list read: its POs said locked, checked again by themselves.
+function recheckLocks() {
+  if (!ctx.checkLock) return;
+  for (const { order } of dueAmong(ctx.receiptLocks, ctx.service.orders || [], ctx.service.company).slice(0, 10)) ctx.checkLock(order).catch(() => {});
+}
+
+// Each PO's units, remembered (1.49, lib/po-units.js): its page shows them at once from the second visit. Kept in
+// memory too (read when a page opens), every tab following.
+ctx.poUnits = {};
+ctx.rememberUnits = (order, lines) => store.update(store.KEYS.poUnits, (v) => withPoUnits(v, order, lines), {})
+  .then((saved) => { ctx.poUnits = unitsMapOf(saved); }).catch(() => {});
+
+// Day rates the user entered (1.50, lib/po-rates.js), for POs without days in Talentia: their pages count in estimated
+// days. `rate` null: removed. Kept in memory too, every tab following.
+ctx.poRates = {};
+ctx.setPoRate = (order, rate) => store.update(store.KEYS.poRates, (v) => withPoRate(v, order, rate), {})
+  .then((saved) => { ctx.poRates = ratesMapOf(saved); });
+
+// The user's note on each PO (1.55, lib/po-notes.js): written, edited or cleared on its page (`text` empty: cleared);
+// kept in memory too, every tab following (`ctx.noteEvents` says 'change').
+ctx.poNotes = {};
+ctx.noteEvents = new EventTarget();
+ctx.setPoNote = (order, text) => store.update(store.KEYS.poNotes, (v) => withPoNote(v, order, text), {})
+  .then((saved) => {
+    ctx.poNotes = notesMapOf(saved);
+    ctx.noteEvents.dispatchEvent(new Event('change'));
+  });
+
+// Renewals the user hid or postponed (1.63, lib/renew.js): set on a PO's page (`entry` { end, until }, null: suggested
+// again), or all cleared from Settings; kept in memory too, every tab following (`ctx.renewEvents` says 'change').
+ctx.renewHidden = {};
+ctx.renewEvents = new EventTarget();
+const renewHiddenChanged = (saved) => {
+  ctx.renewHidden = renewHiddenMapOf(saved);
+  ctx.renewEvents.dispatchEvent(new Event('change'));
+};
+ctx.setRenewHidden = (order, entry) => store.update(store.KEYS.renewHidden, (v) => withRenewHidden(v, order, entry), {}).then(renewHiddenChanged);
+ctx.clearRenewHidden = () => store.set(store.KEYS.renewHidden, {}).then(() => renewHiddenChanged({}));
+// Whether renewals are suggested at all (Settings & help → Lists, on by default).
+ctx.renewSuggested = () => ctx.settings.renewSuggest !== false;
+
+// Month `ym` of a PO marked not required (`on`), or required again: kept at once, shown at once (every tab follows).
+// Several POs at once (Purchase orders' ticked rows): one save.
+ctx.setNotRequiredMany = async (orders, ym, on) => {
+  const stored = await store.update(store.KEYS.receiptMonths, (v) => {
+    const rm = receiptMonthsOf(v);
+    const next = orders.reduce((acc, o) => setNotRequired(acc, o, ym, on), rm);
+    return next === rm ? v : next;
+  }, null);
+  ctx.receiptMonths = receiptMonthsOf(stored);
+  ctx.onLocalDataChange?.();
+};
+
+ctx.setNotRequired = async (order, ym, on) => {
+  const stored = await store.update(store.KEYS.receiptMonths, (v) => {
+    const rm = receiptMonthsOf(v);
+    const next = setNotRequired(rm, order, ym, on);
+    return next === rm ? v : next;
+  }, null);
+  ctx.receiptMonths = receiptMonthsOf(stored);
+  ctx.onLocalDataChange?.();
+};
+
+// Favorites, tags and periods against Talentia's lists (lib/marks.js): those imported from a file before Talentia showed
+// their PO are matched by their fingerprint as soon as it does, and the descriptions kept for fingerprints follow
+// Talentia's. Written from what this browser holds then, and only when something changed.
+let marksSync = null;
+async function syncMarks(orders) {
+  if (!orders.length) return;
+  // A newer list supersedes a match still running: only the last one writes.
+  marksSync?.abort();
+  const run = new AbortController();
+  marksSync = run;
+  const { pending } = marksOf(await store.get(store.KEYS.marks, null));
+  const hits = pending.length ? await matchFingerprints(pending, orders, { signal: run.signal }) : [];
+  if (run.signal.aborted) return;
+  const found = pending.map((p, i) => (hits[i] ? { salt: p.salt, ref: p.ref, ...hits[i] } : null)).filter(Boolean);
+  await store.updateMany([store.KEYS.marks, store.KEYS.periods, store.KEYS.receiptMonths], (current) => {
+    const periods = current[store.KEYS.periods] || {};
+    const out = resolvePending(current[store.KEYS.marks], periods, found, current[store.KEYS.receiptMonths] ?? null);
+    const fresh = withDescriptions(out.marks, out.periods, orders);
+    const changes = {};
+    if (JSON.stringify(fresh.marks) !== JSON.stringify(marksOf(current[store.KEYS.marks]))) changes[store.KEYS.marks] = fresh.marks;
+    if (JSON.stringify(fresh.periods) !== JSON.stringify(periods)) changes[store.KEYS.periods] = fresh.periods;
+    if (out.months && JSON.stringify(out.months) !== JSON.stringify(receiptMonthsOf(current[store.KEYS.receiptMonths]))) changes[store.KEYS.receiptMonths] = out.months;
+    return changes;
+  });
+}
+ctx.syncMarks = () => syncMarks(ctx.service.orders || []);
+
+// Keep the Talentia session alive while someone is working in PO Boost.
+for (const ev of ['keydown', 'mousedown', 'input']) document.addEventListener(ev, () => { ctx.lastActivity = Date.now(); }, { passive: true });
+// Quick search from anywhere: Ctrl+K, ⌘K on a Mac.
+document.addEventListener('keydown', (e) => {
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && String(e.key).toLowerCase() === 'k') {
+    e.preventDefault();
+    openPalette(ctx);
+  }
+});
+setInterval(() => {
+  if (document.visibilityState === 'visible' && Date.now() - ctx.lastActivity < 30 * 60 * 1000) ctx.service.keepAlive();
+  if (ctx.service.state.status === 'connected') recoverReceipts();
+}, 4 * 60 * 1000);
+document.addEventListener('visibilitychange', () => {
+  const st = ctx.service.state.status;
+  if (document.visibilityState === 'visible' && st === 'connected' && Date.now() - (ctx.service.state.connectedAt || 0) > 10 * 60 * 1000) {
+    ctx.service.keepAlive();
+  }
+});
+
+window.addEventListener('beforeunload', (e) => {
+  // A PO or files being sent: leaving would lose what Talentia did with them.
+  if (ctx.sending || ctx.attaching > 0) {
+    e.preventDefault();
+    e.returnValue = '';
+  }
+  persistDraft.cancel();
+  if (ctx.draft && !ctx.stale) store.update(store.KEYS.drafts, (all) => ({ ...all, [ctx.draft.id]: ctx.draft }), {}).catch(() => {});
+});
+// PO Boost's page closing (or reloading): every receipt page still open in Talentia is left (Abandonner), its PO released
+// (an open receipt page locks its PO, observed 2026-11-28); the requests outlive the page.
+window.addEventListener('pagehide', () => { ctx.service.releaseReceipts({ keepalive: true }); });
+
+// PO Boost's data was reset in another tab: this tab's (its draft, its lists) is no longer what is stored, and it must not
+// write it back (the store refuses anyway). Only a reload starts again from what is stored.
+function showDataReset() {
+  if (ctx.stale) return;
+  ctx.stale = true;
+  persistDraft.cancel();
+  openModal({
+    title: t('g.resetTitle'), size: 'sm', dismissible: false, testId: 'data-reset',
+    content: h('p', { style: { margin: '4px 0 0' } }, t('g.resetText')),
+    footer: [h('button', { type: 'button', class: 'btn primary', 'data-testid': 'data-reset-reload', onclick: () => location.reload() }, icon('refresh', { size: 16 }), t('g.reload'))],
+  });
+}
+
+// Other PO Boost tabs editing the same data.
+store.onChange((changes) => {
+  if (store.isReset(changes)) {
+    showDataReset();
+    return;
+  }
+  if (changes[store.KEYS.journals]) ctx.onJournalChange?.();
+  if (changes[store.KEYS.ledger] || changes[store.KEYS.vdocBudgets] || changes[store.KEYS.budgets]) ctx.onLedgerChange?.();
+  if (changes[store.KEYS.receiptMonths]) {
+    ctx.receiptMonths = receiptMonthsOf(changes[store.KEYS.receiptMonths].newValue);
+    ctx.onLocalDataChange?.();
+  }
+  if (changes[store.KEYS.poUnits]) ctx.poUnits = unitsMapOf(changes[store.KEYS.poUnits].newValue);
+  if (changes[store.KEYS.poRates]) ctx.poRates = ratesMapOf(changes[store.KEYS.poRates].newValue);
+  if (changes[store.KEYS.poNotes]) {
+    ctx.poNotes = notesMapOf(changes[store.KEYS.poNotes].newValue);
+    ctx.noteEvents.dispatchEvent(new Event('change'));
+  }
+  if (changes[store.KEYS.renewHidden]) renewHiddenChanged(changes[store.KEYS.renewHidden].newValue);
+  if (changes[store.KEYS.receiptLocks]) {
+    ctx.receiptLocks = locksOf(changes[store.KEYS.receiptLocks].newValue);
+    ctx.lockEvents.dispatchEvent(new Event('change'));
+    ctx.onLocalDataChange?.();
+  }
+  if (changes[store.KEYS.history] || changes[store.KEYS.drafts] || changes[store.KEYS.journals] || changes[store.KEYS.periods] || changes[store.KEYS.marks]) ctx.onLocalDataChange?.();
+  // Settings changed in another tab (or by an import): this tab follows, so that it never writes back older ones.
+  const settings = changes[store.KEYS.settings]?.newValue;
+  if (settings && typeof settings === 'object') applySettings(settings);
+  if (changes[store.KEYS.settings]?.newValue?.lang && changes[store.KEYS.settings].newValue.lang !== getLanguage()) {
+    setLanguage(changes[store.KEYS.settings].newValue.lang);
+    renderChrome();
+    renderRoute();
+  }
+});
+
+// ---------- boot ----------
+installTooltips();
+// The demo's addresses lead nowhere real: a link to one is not followed.
+if (DEMO) {
+  document.addEventListener('click', (e) => {
+    const a = e.target?.closest?.('a[href]');
+    if (!a || !demoAddress(a.href)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    toast(t('demo.noLink'), 'info', 5000);
+  }, true);
+}
+// A file dropped beside a drop zone would open in this tab, in place of PO Boost.
+for (const type of ['dragover', 'drop']) {
+  window.addEventListener(type, (e) => {
+    if (e.defaultPrevented || ![...(e.dataTransfer?.types || [])].includes('Files')) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'none';
+  });
+}
+(async function boot() {
+  // The data this tab reads from now on: a reset elsewhere is then seen (showDataReset), and stale writes refused.
+  await store.adoptGeneration();
+  store.compact().catch(() => {});
+  ctx.settings = await store.get(store.KEYS.settings, { lang: navigator.language?.startsWith('fr') ? 'fr' : 'en' });
+  ctx.receiptMonths = receiptMonthsOf(await store.get(store.KEYS.receiptMonths, null));
+  ctx.receiptLocks = locksOf(await store.get(store.KEYS.receiptLocks, {}));
+  ctx.poUnits = unitsMapOf(await store.get(store.KEYS.poUnits, {}));
+  ctx.poRates = ratesMapOf(await store.get(store.KEYS.poRates, {}));
+  ctx.poNotes = notesMapOf(await store.get(store.KEYS.poNotes, {}));
+  ctx.renewHidden = renewHiddenMapOf(await store.get(store.KEYS.renewHidden, {}));
+  setLanguage(ctx.settings.lang || 'en');
+  applyFlags();
+  await loadActiveDraft();
+  ctx.route = routeFromHash();
+  renderChrome();
+  renderRoute();
+  window.addEventListener('hashchange', renderRoute);
+  // The first start (also the first after the update that brought views): Simplified or Advanced, asked once.
+  if (!hasChosenView(ctx.settings)) welcome = openWelcome(ctx);
+  await ctx.connect();
+})();
+
+// Development builds only (dev/scripts/build-dev.mjs): the browser tests drive PO Boost through it.
+if (CONFIG.environment === 'development') window.__poBoost = ctx;

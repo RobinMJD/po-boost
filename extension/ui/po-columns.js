@@ -1,0 +1,224 @@
+// The columns the Purchase orders page shows (views/orders.js): what each says of a PO, how it sorts, what an export
+// holds of it, and which ones each stage offers (lib/stages.js STAGE_COLUMNS). A row: { key, kind: 'order' | 'ledger' |
+// 'record', o (a Talentia list row, or one made from the ledger or from a send record), sent (PO Boost's send record, or
+// null), src (what the status cells read), life, stage }.
+// `env`: { ctx, lang, on(feature), marks(), periods, stage, open(row, focus), onCheck(row) }.
+import { h, icon, keepFocus } from './dom.js';
+import { openModal } from './components.js';
+import { t, tn } from '../lib/i18n.js';
+import { displayMoney, displayDate } from '../lib/format.js';
+import { favoriteButton, tagChips, managedChip } from './marks.js';
+import { attachmentFlag } from './attachments.js';
+import { orderMeter } from './pace.js';
+import { lifecycleCell, approvalCell, monthCell, closedCell, poBoostTag, progressRank, phaseText, whoText } from './lifecycle.js';
+
+import { STAGE_COLUMNS, FIXED_COLUMNS, columnsOf, withColumns } from '../lib/stages.js';
+import { noteFlag } from './po-notes.js';
+
+export { DEFAULT_COLUMNS } from '../lib/stages.js';
+
+const day = (v) => String(v || '').slice(0, 10);
+const num = (v) => Number(v) || 0;
+const share = (o) => (num(o.amount) > 0 ? num(o.received) / num(o.amount) : null);
+const approved = (r) => String(r.o.status) === '2';
+// What is left to receive of an approved PO.
+const remaining = (r) => (approved(r) && r.kind !== 'record' ? Math.max(0, Math.round((num(r.o.amount) - num(r.o.received)) * 100) / 100) : null);
+const lastReceipt = (r) => (num(r.o.received) > 0 ? day(r.o.raw?.dateReception) : '');
+const lastReceiptBy = (r) => (num(r.o.received) > 0 ? String(r.o.raw?.receptionBy || '') : '');
+// Days a PO waits at its stage: at its approval level, or for the supplier e-mail since its approval.
+function waitingDays(r) {
+  const since = r.life.phase === 'approval' ? r.life.byId?.approval?.since?.ts
+    : r.life.phase === 'email' && r.o.raw?.dateValidation ? new Date(`${day(r.o.raw.dateValidation)}T00:00:00`).getTime() : null;
+  return since ? Math.max(0, Math.floor((Date.now() - since) / 864e5)) : null;
+}
+// In approval: the user's turn first, then what needs attention, being entered, in approval, the supplier e-mail.
+const APPROVAL_RANKS = Object.freeze({ attention: 1, refused: 1, other: 1, entry: 2, approval: 3, email: 4 });
+const approvalRank = (life) => (life.tone === 'you' ? 0 : APPROVAL_RANKS[life.phase] ?? 5);
+// This month: what is missing or late first, then what is due (the most urgent first), then the rest.
+const MONTH_RANKS = Object.freeze({ missing: 0, blocked: 1, late: 2, due: 3, notRequired: 5, received: 6, notStarted: 7, complete: 8 });
+// A receipt still due: the more pressing first (1.57: red, orange, yellow, then green; overdue first of all, 1.58).
+const LEVEL_RANKS = Object.freeze({ overdue: 2.4, urgent: 2.5, soon: 2.6, prepare: 2.7 });
+const monthRank = (life) => LEVEL_RANKS[life.level] ?? MONTH_RANKS[life.month] ?? 9;
+
+const poLink = (po, open) => h('button', { type: 'button', class: 'po-link', 'aria-label': t('ra.open', { po }), 'data-testid': 'po-open', onclick: () => open() }, po);
+const muted = () => h('span', { class: 'muted' }, '—');
+// A plain column: its words (or a date, or an amount), "—" when there are none.
+const textCell = (value) => (r) => h('td', null, value(r) || muted());
+const dateCell = (value) => (r, env) => h('td', { class: 'nowrap' }, value(r) ? displayDate(value(r), env.lang) : muted());
+const moneyCell = (value) => (r, env) => h('td', { class: 'num' }, value(r) == null ? muted() : displayMoney(value(r), env.lang));
+const text = (value, label) => ({ label, sort: { type: 'text', value }, cell: textCell(value), export: { type: 'text', value } });
+const date = (value, label) => ({ label, sort: { type: 'date', value }, cell: dateCell(value), export: { type: 'date', value } });
+const money = (value, label) => ({ label, th: 'num', sort: { type: 'number', value }, cell: moneyCell(value), export: { type: 'money', value } });
+// Where a PO stands, as words (exports).
+// Whose a colleague's PO is: "Managed by me" (1.43) when the user manages it, then "for <name>" while covering for its
+// owner, else "by <name>".
+function whose(o, env) {
+  const covered = env.covered?.(o);
+  const managed = env.managed?.(o);
+  if (!covered && !managed) return h('div', { class: 'sub' }, t('or.by', { name: o.createdBy || o.requester }));
+  return h('div', { class: 'sub whose' }, managed ? managedChip() : null,
+    covered ? h('span', { class: 'cover-tag', 'data-testid': 'cover-tag', title: t('cv.tagTip', { name: covered }) }, icon('users', { size: 12 }), t('cv.tag', { name: covered }))
+      : h('span', { class: 'owner', title: t('or.by', { name: o.createdBy || o.requester }) }, t('or.by', { name: o.createdBy || o.requester })));
+}
+
+const stateText = (r, env) => [phaseText(r.life), r.life.who?.length ? whoText(env.ctx, r.life.who) : ''].filter(Boolean).join(' · ');
+
+export const COLUMNS = Object.freeze({
+  number: {
+    label: 'or.col.number', sort: { type: 'number', value: (r) => Number(r.o.number) || null }, export: { type: 'text', value: (r) => r.o.number },
+    cell: (r, env) => h('td', null, h('div', { class: 'po-cell' },
+      h('div', { class: 'po-num' }, env.on('marks') && r.o.number ? favoriteButton(r.o, env.marks()) : null,
+        r.o.number ? poLink(r.o.number, () => env.open(r)) : muted(), r.kind === 'order' ? attachmentFlag(r.o) : null, r.o.number ? noteFlag(env.ctx, r.o) : null),
+      h('span', { class: 'sub alt-date' }, displayDate(day(r.o.date), env.lang)), r.sent ? poBoostTag(r.sent) : null)),
+  },
+  description: {
+    label: 'or.col.description', sort: { type: 'text', value: (r) => r.o.description }, export: { type: 'text', value: (r) => r.o.description },
+    cell: (r, env) => h('td', { class: 'desc-cell' },
+      h('div', null, r.o.description || h('span', { class: 'muted' }, t('or.untitled'))),
+      r.o.mine === false ? whose(r.o, env) : null,
+      h('div', { class: 'sub alt-supplier' }, r.o.supplierName || r.o.supplierCode), env.on('marks') && r.o.number ? tagChips(env.marks(), r.o) : null),
+  },
+  supplier: {
+    label: 'or.col.supplier', th: 'col-supplier', sort: { type: 'text', value: (r) => r.o.supplierName || r.o.supplierCode },
+    export: { type: 'text', value: (r) => r.o.supplierName || r.o.supplierCode },
+    cell: (r) => h('td', { class: 'col-supplier' }, r.o.supplierName || r.o.supplierCode || '—'),
+  },
+  // In All, where no column says what is received unless chosen: also what is received, with its bar.
+  amount: {
+    label: 'or.col.amount', th: 'num col-amount', sort: { type: 'number', value: (r) => r.o.amount }, export: { type: 'money', value: (r) => num(r.o.amount) },
+    cell: (r, env) => h('td', { class: 'num col-amount' }, displayMoney(r.o.amount, env.lang),
+      ...(env.stage === 'all' && !env.shows('received') && r.kind === 'order' && (approved(r) || r.o.received > 0)
+        ? [r.o.received > 0 ? h('div', { class: 'sub' }, t('or.receivedAmount', { amount: displayMoney(r.o.received, env.lang) })) : null,
+          env.periods ? orderMeter(r.o, env.periods, { timed: env.on('pace') }) : null]
+        : [])),
+  },
+  date: {
+    label: 'or.col.date', th: 'col-date', sort: { type: 'date', value: (r) => day(r.o.date) }, export: { type: 'date', value: (r) => day(r.o.date) },
+    cell: (r, env) => h('td', { class: 'nowrap col-date' }, displayDate(day(r.o.date), env.lang)),
+  },
+  // What is received, with its share (against the PO's period, with the pace against time). In a narrow list, the amount
+  // column gives way: the PO's amount shows here.
+  received: {
+    label: 'or.col.received', th: 'num', sort: { type: 'number', value: (r) => share(r.o) }, export: { type: 'money', value: (r) => num(r.o.received) },
+    cell: (r, env) => {
+      const pct = share(r.o);
+      return h('td', { class: 'num' }, displayMoney(r.o.received, env.lang), h('div', { class: 'sub alt-amount' }, t('or.ofAmount', { amount: displayMoney(r.o.amount, env.lang) })),
+        r.kind === 'order' && env.periods ? orderMeter(r.o, env.periods, { timed: env.on('pace') })
+          : pct != null ? h('div', { class: 'sub' }, t('or.receivedPct', { pct: Math.round(pct * 100) })) : null);
+    },
+  },
+  approval: {
+    label: 'or.col.approval', sort: { type: 'number', first: 'asc', value: (r) => approvalRank(r.life) }, export: { type: 'text', value: stateText },
+    cell: (r, env) => h('td', null, approvalCell(env.ctx, r.src, { onCheck: env.onCheck(r) })),
+  },
+  month: {
+    label: 'or.col.month', sort: { type: 'number', first: 'asc', value: (r) => monthRank(r.life) }, export: { type: 'text', value: (r) => phaseText(r.life) },
+    cell: (r, env) => h('td', null, r.kind === 'order' ? monthCell(env.ctx, r.src) : lifecycleCell(env.ctx, r.src, { onCheck: env.onCheck(r) })),
+  },
+  closed: {
+    label: 'or.col.closed', sort: { type: 'number', value: (r) => r.o.goneAt || r.sent?.lastSeen?.at || r.sent?.sentAt || null },
+    export: { type: 'text', value: (r) => phaseText(r.life) },
+    cell: (r, env) => h('td', null, closedCell(env.ctx, r.kind === 'ledger' ? { ledger: r.o.ledger } : r.src, { onCheck: env.onCheck(r) })),
+  },
+  status: {
+    label: 'or.col.status', sort: { type: 'number', first: 'asc', value: (r) => (r.stage === 'closed' ? 10 : progressRank(r.life)) }, export: { type: 'text', value: stateText },
+    cell: (r, env) => h('td', null, r.kind === 'ledger' ? closedCell(env.ctx, { ledger: r.o.ledger }) : lifecycleCell(env.ctx, r.src, { onCheck: env.onCheck(r) })),
+  },
+  // Days a PO waits at its approval level, or for the supplier e-mail since it was approved.
+  waiting: {
+    label: 'or.col.waiting', th: 'num', sort: { type: 'number', value: waitingDays }, export: { type: 'int', value: waitingDays },
+    cell: (r) => {
+      const days = waitingDays(r);
+      return h('td', { class: `num${days >= 7 ? ' late' : ''}` }, days == null ? muted() : tn('lc.forDays', days));
+    },
+  },
+  approver: {
+    label: 'or.col.approver', sort: { type: 'text', value: (r) => (r.life.who || []).join(', ') }, export: { type: 'text', value: (r) => (r.life.who || []).join(', ') },
+    cell: (r, env) => h('td', null, r.life.who?.length ? whoText(env.ctx, r.life.who) : muted()),
+  },
+  remaining: money(remaining, 'or.col.remaining'),
+  invoiced: money((r) => (r.kind === 'record' ? null : num(r.o.invoiced)), 'or.col.invoiced'),
+  lastReceipt: date(lastReceipt, 'or.col.lastReceipt'),
+  lastReceiptBy: text(lastReceiptBy, 'or.col.lastReceiptBy'),
+  approvedOn: date((r) => day(r.o.raw?.dateValidation), 'or.col.approvedOn'),
+  realizationDate: date((r) => day(r.o.realizationDate), 'or.col.realizationDate'),
+  supplierCode: text((r) => r.o.supplierCode, 'or.col.supplierCode'),
+  createdBy: text((r) => r.o.createdBy, 'or.col.createdBy'),
+  requester: text((r) => r.o.requester, 'or.col.requester'),
+  department: text((r) => r.o.department, 'or.col.department'),
+  costCenter: text((r) => r.o.raw?.fkAxe0, 'or.col.costCenter'),
+  project: text((r) => r.o.raw?.fkAxe1, 'or.col.project'),
+  nature: text((r) => r.o.nature, 'or.col.nature'),
+});
+
+// A column's header: sortable (ui/sort.js `sorter`).
+export const columnHeader = (id, sorter) => sorter.th(id, t(COLUMNS[id].label), COLUMNS[id].th ? { class: COLUMNS[id].th } : {});
+
+// The sort definitions of `ids`, for ui/sort.js createSorter.
+export const sortsOf = (ids) => Object.fromEntries(ids.map((id) => [id, COLUMNS[id].sort]));
+
+export const actionsHeader = () => h('th', null, h('span', { class: 'sr-only' }, t('or.col.actions')));
+export const receiveIcon = () => icon('truck', { size: 14 });
+
+// The rows as a table to save (lib/xlsx.js, lib/csv.js): the columns shown, in their order, with their values.
+export function exportTable(name, rows, ids, env) {
+  return {
+    name, columns: ids.map((id) => ({ header: t(COLUMNS[id].label), type: COLUMNS[id].export.type })),
+    rows: rows.map((r) => ids.map((id) => {
+      const v = COLUMNS[id].export.value(r, env);
+      return v == null ? '' : v;
+    })),
+  };
+}
+
+// The columns stage `stage` shows, chosen: each ticked to show it, moved up or down among those shown, or all back to
+// the stage's own. Saved at once (settings.columns, in backups with the interface); `onChange()` draws the list again.
+// The PO, its description and where it stands at that stage always show.
+export function columnsDialog(ctx, stage, onChange) {
+  let ids = columnsOf(ctx.settings, stage);
+  const fixed = FIXED_COLUMNS[stage];
+  const list = h('ul', { class: 'cols-list', 'data-testid': 'columns-list' });
+  async function save(next) {
+    ids = next;
+    const settings = await ctx.saveSettings((s) => ({ columns: withColumns(s, stage, next).columns ?? null }));
+    ids = columnsOf(settings, stage);
+    draw();
+    onChange?.();
+  }
+  const move = (id, by) => {
+    const next = [...ids];
+    const i = next.indexOf(id);
+    const j = i + by;
+    if (j < 2 || j >= next.length) return;
+    [next[i], next[j]] = [next[j], next[i]];
+    save(next);
+  };
+  function draw() {
+    const hidden = STAGE_COLUMNS[stage].filter((id) => !ids.includes(id));
+    keepFocus(list, () => list.replaceChildren(...[...ids, ...hidden].map((id) => {
+      const shown = ids.includes(id);
+      const always = fixed.includes(id);
+      const i = ids.indexOf(id);
+      return h('li', { class: `cols-item${shown ? ' on' : ''}`, 'data-col': id },
+        h('label', { class: 'cols-check' },
+          h('input', {
+            type: 'checkbox', checked: shown, disabled: always, 'data-testid': `col-${id}`,
+            onchange: (e) => save(e.target.checked ? [...ids, id] : ids.filter((x) => x !== id)),
+          }),
+          h('span', null, t(COLUMNS[id].label)), always ? h('span', { class: 'muted cols-always' }, t('cols.always')) : null),
+        shown && i >= 2 ? h('span', { class: 'cols-move' },
+          h('button', { type: 'button', class: 'btn ghost sm icon-only', 'data-testid': `col-up-${id}`, disabled: i <= 2, title: t('cols.up'), 'aria-label': t('cols.upNamed', { name: t(COLUMNS[id].label) }), onclick: () => move(id, -1) }, icon('arrowUp', { size: 14 })),
+          h('button', { type: 'button', class: 'btn ghost sm icon-only', 'data-testid': `col-down-${id}`, disabled: i >= ids.length - 1, title: t('cols.down'), 'aria-label': t('cols.downNamed', { name: t(COLUMNS[id].label) }), onclick: () => move(id, 1) }, icon('arrowDown', { size: 14 }))) : null);
+    })));
+  }
+  draw();
+  const m = openModal({
+    title: t('cols.title', { stage: t(`or.stage.${stage}`) }), testId: 'columns-dialog',
+    content: h('div', null, h('p', { class: 'help', style: { marginTop: 0 } }, t('cols.help')), list),
+    footer: [
+      h('button', { type: 'button', class: 'btn ghost', 'data-testid': 'columns-reset', onclick: () => save(null) }, icon('refresh', { size: 14 }), t('cols.reset')),
+      h('button', { type: 'button', class: 'btn primary', 'data-testid': 'columns-done', onclick: () => m.close() }, t('cols.done')),
+    ],
+  });
+  return m;
+}

@@ -1,0 +1,101 @@
+// Shared notes (1.62): Talentia's texts of a PO ("Textes", its "Gestion des textes", observed 2026-12-02):
+// a title and a text anyone who opens the PO in Talentia (or in PO Boost) reads, unlike the user's own notes
+// (lib/po-notes.js, this browser only). Talentia keeps each one's dates (from, until: optional) and when it was created and
+// changed, never who wrote it ("unknown", observed). Pure functions.
+
+// The PO header, the captured entity, and its working copy: Talentia moves a PO's texts there whenever its view
+// ("Visualiser") is opened, their ids kept (observed 2026-12-04); its view's "Textes" then lists them, the PO's own none.
+// A text of anything else is never shown, changed or deleted.
+export const TEXT_ENTITY = 'EngEngagementEntete';
+export const COPY_TEXT_ENTITY = 'EngEngagementEnteteTravail';
+// Talentia's form limits (observed: maxlength 100 and 1000).
+export const MAX_TITLE = 100;
+export const MAX_TEXT = 1000;
+// Its only type and status (observed): "NOTE".
+export const NOTE_KIND = 'NOTE';
+// An end date left empty comes back as a day thousands of years ahead (observed: 190288306800000).
+const NO_END = Date.UTC(3000, 0, 1);
+const INVISIBLE = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g;
+const ID = /^\d{1,12}$/;
+
+// A day as Paris sees it (Talentia's dates are Paris midnights), "YYYY-MM-DD", or null.
+const PARIS = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Paris', year: 'numeric', month: '2-digit', day: '2-digit' });
+export function parisDay(ms) {
+  const n = Number(ms);
+  if (!Number.isFinite(n) || n <= 0 || n >= NO_END) return null;
+  return PARIS.format(new Date(n));
+}
+
+const stamp = (ms) => (Number.isFinite(Number(ms)) && Number(ms) > 0 ? Number(ms) : null);
+
+// A text as kept: line breaks as \n, no invisible characters, no trailing blank.
+export const cleanText = (text) => String(text ?? '').replace(/\r\n?/g, '\n').replace(INVISIBLE, '').replace(/\s+$/, '');
+// A title on one line, its spaces squeezed.
+export const cleanTitle = (title) => String(title ?? '').replace(INVISIBLE, '').replace(/\s+/g, ' ').trim();
+
+// A row of Talentia's list of texts (lib/talentia/parse.js tsweListRows): { id, title, text, from, until, createdAt,
+// modifiedAt, entityId, entityType, number and company (the PO its header names, when it does), type, status }, or null
+// when it is not understood (no id).
+export function sharedNoteOf(row) {
+  if (!row || typeof row !== 'object') return null;
+  const id = String(row.id ?? '');
+  if (!ID.test(id)) return null;
+  const headers = String(row.headers ?? '').split(';');
+  return {
+    id,
+    title: cleanTitle(row.name),
+    text: cleanText(row.textAttachment),
+    from: parisDay(row.dateDebut),
+    until: parisDay(row.dateFin),
+    createdAt: stamp(row.creationDate),
+    modifiedAt: stamp(row.lastModifiedDate),
+    entityId: String(row.entityId ?? ''),
+    entityType: String(row.entityType ?? ''),
+    number: headers.length >= 4 ? headers[3] : '',
+    company: headers.length >= 4 ? headers[0] : '',
+    // On the working copy, Talentia keys a text by its header ("100001;;2;90001" → "100001__2_90001", observed).
+    key: headers.length >= 4 ? headers.join('_') : '',
+    type: String(row.textAttachmentType ?? ''),
+    status: String(row.textAttachmentStatus ?? ''),
+  };
+}
+
+// Whether a text read is `order`'s, on its PO header or its working copy (`entity`: that one only). On the header: by the
+// PO's id, and by its number when its header says one. On the working copy, Talentia keys it by company, establishment,
+// level and number instead of the PO's id ("100001__2_90001", observed 2026-12-04): its key must be its own header's, and
+// that header this PO's (its number, and its company when known).
+export function isNoteOf(note, order, entity = null) {
+  if (!note || (entity && note.entityType !== entity)) return false;
+  const number = String(order?.number ?? '');
+  if (note.entityType === TEXT_ENTITY) return note.entityId === String(order?.id ?? '') && (!note.number || note.number === number);
+  if (note.entityType !== COPY_TEXT_ENTITY) return false;
+  return !!note.key && note.entityId === note.key && !!number && note.number === number && (!order?.company || note.company === String(order.company));
+}
+
+// A PO's notes from its two lists, read one after the other: one per id, as read last (a text moved between the reads is
+// in both).
+export function mergeNotes(...lists) {
+  const byId = new Map();
+  for (const list of lists) for (const note of list || []) byId.set(note.id, note);
+  return [...byId.values()];
+}
+
+// A text's length as Talentia gets it: its line breaks sent as a browser's form sends them (two characters each).
+export const sentLength = (text) => cleanText(text).replace(/\n/g, '\r\n').length;
+
+// A note as the user wrote it, ready to send: { title, text }, or { problem } ('title', 'text', 'titleLong', 'textLong').
+export function checkSharedNote({ title, text } = {}) {
+  const t = cleanTitle(title);
+  const x = cleanText(text);
+  if (!t) return { problem: 'title' };
+  if (t.length > MAX_TITLE) return { problem: 'titleLong' };
+  if (!x.trim()) return { problem: 'text' };
+  if (sentLength(x) > MAX_TEXT) return { problem: 'textLong' };
+  return { title: t, text: x };
+}
+
+// Whether Talentia kept `note` as sent (`sent`: checkSharedNote's), whatever its line breaks.
+export const keptAs = (note, sent) => !!note && note.title === sent.title && note.text === sent.text;
+
+// Newest changed first.
+export const byNewest = (a, b) => (b.modifiedAt || b.createdAt || 0) - (a.modifiedAt || a.createdAt || 0) || Number(b.id) - Number(a.id);

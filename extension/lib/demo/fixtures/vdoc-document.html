@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>{{REFERENCE}} - Commande No {{PO}} du {{DATE}} Fournisseur : {{SUPPLIER_SHORT}}</title>
+</head>
+<body>
+<div class="header">
+<div class="apps-menu"><a href="{{ORIGIN}}/vdoc/easysite/workplace">Accueil</a></div>
+<div class="user-menu"><strong class="username">{{USER}} <i class="icon-arrow"></i></strong></div>
+</div>
+<div class="panel-content">
+<h1><span class="document-label-task">{{STEP}}</span>
+<span class="document-label-process-name">{{PROCESS}}</span>
+<span class="document-label-reference">{{REFERENCE}}</span></h1>
+<div class="section">
+<div class="title">Commande N&deg; {{PO}} - {{TITLE}}</div>
+<div class="title">{{COST_CENTER_PROJECT}}</div>
+<p><strong>Soci&eacute;t&eacute; :</strong> {{COMPANY}}</p>
+<p><strong>Service :</strong> {{SERVICE}}</p>
+<p><strong>Montant de la commande HT :</strong> {{AMOUNT_TEXT}}</p>
+<div class="title">Budget Global</div>
+<table class="view-area"><tr><td class="cell-header">CostCenter/Projet</td><td class="cell-header">Budget</td><td class="cell-header">Committed/Actual</td><td class="cell-header">Budget used (%)</td><td class="cell-header">Available to be committed</td></tr>{{BUDGET_GLOBAL}}</table>
+<div class="title">Avancement budg&eacute;taire par cat&eacute;gorie</div>
+<table class="view-area"><tr><td class="cell-header">Category</td><td class="cell-header">Budget</td><td class="cell-header">Committed/Actual</td><td></td><td class="cell-header">Budget used (%)</td><td></td><td class="cell-header">Available to be committed</td></tr>{{BUDGET_CATEGORIES}}</table>
+<div class="title">Circuit de signature</div>
+<table class="table-border">{{CIRCUIT}}</table>
+<div class="title">Commentaires sur la commande</div>
+<div class="readonly-field" data-vdp-sysname="Texte_ENT">{{HEADER_NOTE}}</div>
+<div class="title">Commentaires Valideur Niveau 1</div>
+<div class="readonly-field" data-vdp-sysname="Commentaire_Valideur1">{{COMMENT_1}}</div>
+<div class="attachment">
+<a href="{{ORIGIN}}/vdoc/navigation?Controller=DownloadDBFile&amp;key={{PDF_KEY}}" class="postaction"><img src="/vdoc/images/pdf.png" alt=""/></a>
+<a href="{{ORIGIN}}/vdoc/navigation?Controller=DownloadDBFile&amp;key={{PDF_KEY}}" target="_self" class="postaction">{{PDF_NAME}}</a>
+</div>
+<div class="title">D&eacute;tail des lignes de commande</div>
+<table class="lines"><tr><td>Cost Center / Projet</td><td>Rubrique</td><td>Référence externe</td><td>Libellé</td><td>Date de réalisation</td><td>Montant HT en Euro</td></tr>{{LINES}}</table>
+</div>
+<div class="section">
+<h2><span>Détail de la commande</span></h2>
+<table class="details"><tbody>{{DETAILS}}</tbody></table>
+</div>
+<div class="section">
+<div class="action-history"><table class="table-border"><tbody>{{HISTORY}}</tbody></table></div>
+</div>
+<form name="throweventform" method="get" action="{{ORIGIN}}/vdoc/easysite/workplace/applications/purchase-orders-1/PurchaseProcess/edit-document/{{DOC_ID}}"></form>
+</div>
+</body>
+</html>

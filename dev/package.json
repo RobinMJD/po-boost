@@ -1,0 +1,19 @@
+{
+  "name": "po-boost-dev",
+  "version": "1.64.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "test": "node --test \"tests/unit/*.test.mjs\" \"tests/integration/*.test.mjs\"",
+    "test:e2e": "node --test --test-concurrency=1 \"tests/e2e/*.test.mjs\"",
+    "mock": "node mock-talentia/server.mjs --port 8787",
+    "package": "node scripts/package.mjs",
+    "store-assets": "node scripts/store-assets.mjs"
+  },
+  "devDependencies": {
+    "playwright-core": "1.62.1"
+  }
+}

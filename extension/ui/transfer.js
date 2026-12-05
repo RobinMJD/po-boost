@@ -1,0 +1,553 @@
+// Export and import of PO Boost files (lib/backup.js): downloads, the file chooser and the import dialog.
+// A file is untrusted: what it holds is only ever shown as text, and only what lib/backup.js accepted is saved.
+import { h, icon } from './dom.js';
+import { openModal, toast, busyClick } from './components.js';
+import { t, tn, getLanguage, errorText } from '../lib/i18n.js';
+import { displayMoney, displayDateTime } from '../lib/format.js';
+import * as store from '../lib/store.js';
+import { planImport, applyImport, ImportError, ExportError, MAX_FILE_BYTES, toJsonText } from '../lib/backup.js';
+import { matchFingerprints, mapTags, marksOf } from '../lib/marks.js';
+import { isProtected, readProtected, protectBackup, unprotectBackup, passwordProblem, PASSWORD_MAX } from '../lib/protect.js';
+import { interfaceOf } from '../lib/features.js';
+
+// Read and written in one go by an import, language included (journals only read: drafts with a send record never come
+// back).
+const IMPORT_KEYS = [
+  store.KEYS.templates, store.KEYS.drafts, store.KEYS.history, store.KEYS.periods, store.KEYS.marks, store.KEYS.receiptMonths, store.KEYS.budgets, store.KEYS.recent,
+  store.KEYS.poNotes, store.KEYS.settings, store.KEYS.journals,
+];
+
+export function downloadJson(fileName, file) {
+  const url = URL.createObjectURL(new Blob([toJsonText(file)], { type: 'application/json' }));
+  const a = h('a', { href: url, download: fileName, hidden: true });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
+}
+
+// Templates → Export: says what a shared file holds and lets the user leave out the prices, the lines' own references and
+// the header note (lib/backup.js buildTemplatesFile). The file is not encrypted, and the dialog says so. `count`: the
+// templates exported; `build(leaveOut)` returns { name, file, skipped } from the templates as stored when "Export" is
+// clicked. One file per "Export". Resolves once the dialog is closed.
+export function exportTemplatesDialog({ count, build }) {
+  return new Promise((resolve) => {
+    const include = { prices: true, references: true, note: true };
+    const option = (key) => h('label', { class: 'check-row' },
+      h('input', { type: 'checkbox', checked: true, 'data-testid': `templates-export-${key}`, onchange: (e) => { include[key] = e.target.checked; } }),
+      h('span', null, h('b', null, t(`xt.${key}`)), h('span', { class: 'sub' }, t(`xt.${key}Help`))));
+    const m = openModal({ title: tn('xt.title', count), size: 'sm', testId: 'templates-export-dialog', onClose: () => resolve() });
+    const cancelBtn = h('button', { type: 'button', class: 'btn', 'data-testid': 'templates-export-cancel', onclick: () => m.close() }, t('g.cancel'));
+    const goBtn = h('button', { type: 'button', class: 'btn primary', 'data-testid': 'templates-export-go', onclick: busyClick(run) }, icon('download', { size: 16 }), t('xp.go'));
+    m.setContent(h('div', { class: 'xp' },
+      h('p', { class: 'xp-text', 'data-testid': 'templates-export-holds' }, t('xt.holds')),
+      option('prices'), option('references'), option('note'),
+      h('p', { class: 'xp-note', 'data-testid': 'templates-export-plain' }, icon('alert', { size: 14 }), h('span', null, t('xt.plain')))));
+    m.setFooter([cancelBtn, goBtn]);
+
+    async function run() {
+      const controls = [...m.el.querySelectorAll('input[type="checkbox"]'), cancelBtn];
+      for (const c of controls) c.disabled = true;
+      m.setDismissible(false);
+      try {
+        const { name, file, skipped } = await build({ prices: !include.prices, references: !include.references, note: !include.note });
+        downloadJson(name, file);
+        m.setDismissible(true);
+        m.close();
+        if (skipped) toast(tn('xp.exportedSkipped', skipped, { file: name }), 'info', 9000);
+        else toast(t('xp.exported', { file: name }), 'ok', 4000);
+      } catch (err) {
+        for (const c of controls) c.disabled = false;
+        m.setDismissible(true);
+        toast(err instanceof ExportError ? t('xp.err.tooLarge') : errorText(err), 'bad', 10000);
+      }
+    }
+  });
+}
+
+// A password input with its show/hide button (`id` for its label).
+function passwordField({ id, testId, label, autocomplete, autofocus = false }) {
+  const input = h('input', {
+    class: 'input', type: 'password', id, autocomplete, autofocus, spellcheck: 'false', autocapitalize: 'off', maxlength: String(PASSWORD_MAX), 'data-testid': testId,
+  });
+  const toggle = h('button', {
+    type: 'button', class: 'pw-toggle', 'aria-controls': id, 'data-testid': `${testId}-show`,
+    onclick: () => {
+      input.type = input.type === 'password' ? 'text' : 'password';
+      paint();
+    },
+  });
+  function paint() {
+    const shown = input.type === 'text';
+    const name = t(shown ? 'xp.hide' : 'xp.show');
+    toggle.setAttribute('aria-pressed', String(shown));
+    toggle.setAttribute('aria-label', name);
+    toggle.title = name;
+    toggle.replaceChildren(icon(shown ? 'eyeOff' : 'eye', { size: 16 }));
+  }
+  paint();
+  const el = h('div', { class: 'field' }, h('label', { for: id }, label), h('div', { class: 'pw-wrap' }, input, toggle));
+  return { el, input };
+}
+
+// Settings → Export a backup: always protected by a password (the whole file encrypted, lib/protect.js). `build({ notes })`
+// returns { name, file, skipped }; `notes`: how many notes on POs this browser keeps, in the file unless the user unticks
+// them (1.55). One file per "Export"; the password is never kept. Resolves once the dialog is closed.
+export function exportBackupDialog({ build, notes = 0 }) {
+  return new Promise((resolve) => {
+    const touched = { password: false, confirm: false };
+    const pw = passwordField({ id: 'backup-password', testId: 'backup-password', label: t('xp.password'), autocomplete: 'new-password', autofocus: true });
+    const again = passwordField({ id: 'backup-password-confirm', testId: 'backup-password-confirm', label: t('xp.passwordConfirm'), autocomplete: 'new-password' });
+    const error = h('div', { class: 'error', role: 'alert', 'data-testid': 'backup-password-error', hidden: true });
+    const fields = h('div', { class: 'xp-fields' }, pw.el, h('div', { class: 'field' }, again.el, h('div', { class: 'help' }, t('xp.passwordHint')), error));
+    const notesBox = notes ? h('input', { type: 'checkbox', checked: true, 'data-testid': 'backup-notes' }) : null;
+    const notesPart = notesBox ? h('label', { class: 'check-row', 'data-testid': 'backup-notes-row' }, notesBox,
+      h('span', null, h('b', null, tn('xp.notes', notes)), h('span', { class: 'sub' }, t('xp.notesHelp')))) : null;
+    const m = openModal({ title: t('xp.dialogTitle'), size: 'sm', testId: 'backup-dialog', onClose: () => resolve() });
+    const cancelBtn = h('button', { type: 'button', class: 'btn', 'data-testid': 'backup-cancel', onclick: () => m.close() }, t('g.cancel'));
+    const goBtn = h('button', { type: 'button', class: 'btn primary', 'data-testid': 'backup-go', onclick: busyClick(run) }, icon('download', { size: 16 }), t('xp.go'));
+    m.setContent(h('div', { class: 'xp' },
+      h('p', { class: 'xp-note calm', 'data-testid': 'backup-protected' }, icon('lock', { size: 14 }), h('span', null, t('xp.protectHelp'))),
+      fields, notesPart));
+    m.setFooter([cancelBtn, goBtn]);
+
+    const same = () => pw.input.value.normalize('NFC') === again.input.value.normalize('NFC');
+    const problem = () => passwordProblem(pw.input.value) || (same() ? null : 'mismatch');
+    // Said once the user left a field, or typed as much in the second one: never while still typing the first.
+    function refresh() {
+      const now = problem();
+      if (!goBtn.dataset.busy) goBtn.disabled = !!now;
+      const shown = (now === 'short' && touched.password && pw.input.value) || now === 'long'
+        || (now === 'mismatch' && (touched.confirm || [...again.input.value].length >= [...pw.input.value].length)) ? now : null;
+      error.hidden = !shown;
+      error.textContent = shown ? t(`xp.err.${shown}`) : '';
+      pw.input.closest('.field').classList.toggle('invalid', shown === 'short' || shown === 'long');
+      again.input.closest('.field').classList.toggle('invalid', shown === 'mismatch');
+    }
+    for (const [field, key] of [[pw, 'password'], [again, 'confirm']]) {
+      field.input.addEventListener('input', refresh);
+      field.input.addEventListener('blur', () => { touched[key] = true; refresh(); });
+      field.input.addEventListener('keydown', (e) => {
+        if (e.key !== 'Enter') return;
+        e.preventDefault();
+        if (field === pw) again.input.focus();
+        else if (!goBtn.disabled) goBtn.click();
+      });
+    }
+    refresh();
+
+    async function run() {
+      if (problem()) return;
+      const password = pw.input.value;
+      const controls = [pw.input, again.input, cancelBtn, notesBox].filter(Boolean);
+      for (const c of controls) c.disabled = true;
+      m.setDismissible(false);
+      try {
+        const { name, file, skipped } = await build({ notes: notesBox ? notesBox.checked : false });
+        downloadJson(name, await protectBackup(file, password));
+        pw.input.value = '';
+        again.input.value = '';
+        m.setDismissible(true);
+        m.close();
+        if (skipped) toast(tn('xp.exportedSkipped', skipped, { file: name }), 'info', 9000);
+        else toast(t('xp.exportedProtected', { file: name }), 'ok', 5000);
+      } catch (err) {
+        for (const c of controls) c.disabled = false;
+        m.setDismissible(true);
+        toast(err instanceof ExportError ? t('xp.err.tooLarge') : errorText(err), 'bad', 10000);
+      }
+    }
+  });
+}
+
+// A backup protected by a password: asked for, as many times as needed. Resolves to the backup inside (still to be
+// checked like any file), or null.
+function unlockDialog(fileName, file) {
+  return new Promise((resolve) => {
+    let result = null;
+    const pw = passwordField({ id: 'unlock-password', testId: 'unlock-password', label: t('xp.password'), autocomplete: 'current-password', autofocus: true });
+    const error = h('div', { class: 'error', role: 'alert', 'data-testid': 'unlock-error', hidden: true });
+    pw.el.append(error);
+    const m = openModal({ title: t('im.unlockTitle'), size: 'sm', testId: 'unlock-dialog', onClose: () => resolve(result) });
+    const cancelBtn = h('button', { type: 'button', class: 'btn', 'data-testid': 'unlock-cancel', onclick: () => m.close() }, t('g.cancel'));
+    const goBtn = h('button', { type: 'button', class: 'btn primary', 'data-testid': 'unlock-go', disabled: true, onclick: busyClick(run) }, icon('lock', { size: 16 }), t('im.unlockGo'));
+    pw.input.addEventListener('input', () => {
+      if (!goBtn.dataset.busy) goBtn.disabled = !pw.input.value;
+      error.hidden = true;
+      pw.el.classList.remove('invalid');
+    });
+    pw.input.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter') return;
+      e.preventDefault();
+      if (!goBtn.disabled) goBtn.click();
+    });
+    m.setContent(h('div', { class: 'xp' },
+      h('div', { class: 'im-source' }, icon('lock', { size: 20 }), h('div', { class: 'grow' }, h('div', { class: 'nm' }, fileName), h('div', { class: 'sub' }, t('im.unlockText')))),
+      pw.el));
+    m.setFooter([cancelBtn, goBtn]);
+
+    async function run() {
+      if (!pw.input.value) return;
+      pw.input.disabled = true;
+      cancelBtn.disabled = true;
+      m.setDismissible(false);
+      try {
+        result = await unprotectBackup(file, pw.input.value);
+      } catch (err) {
+        pw.input.disabled = false;
+        cancelBtn.disabled = false;
+        m.setDismissible(true);
+        if (err instanceof ImportError && err.code === 'wrong_password') {
+          error.hidden = false;
+          error.textContent = t('im.err.wrongPassword');
+          pw.el.classList.add('invalid');
+          pw.input.focus();
+          pw.input.select();
+          return;
+        }
+        m.close();
+        toast(importErrorText(err), 'bad', 10000);
+        return;
+      }
+      pw.input.value = '';
+      m.setDismissible(true);
+      m.close();
+    }
+  });
+}
+
+// A hidden file input and a guarded way to open it: a double click opens one file chooser, one file is handled at a
+// time, and the same file can be chosen again.
+export function fileChooser({ testId, onFile }) {
+  let openedAt = 0;
+  let handling = false;
+  const input = h('input', {
+    type: 'file', accept: '.json,application/json', hidden: true, 'data-testid': testId,
+    onchange: async () => {
+      const file = input.files?.[0];
+      input.value = '';
+      if (!file || handling) return;
+      handling = true;
+      try {
+        await onFile(file);
+      } finally {
+        handling = false;
+      }
+    },
+  });
+  const open = () => {
+    if (handling || Date.now() - openedAt < 1000) return;
+    openedAt = Date.now();
+    input.click();
+  };
+  return { input, open };
+}
+
+const PART_NAMES = { templates: 'im.part.templates', drafts: 'im.part.drafts', sent: 'im.part.sent', marks: 'im.part.marks', notes: 'im.part.notes', recent: 'im.where.recent', preferences: 'im.where.preferences', file: 'im.where.file' };
+
+export function importErrorText(err) {
+  if (!(err instanceof ImportError)) return t('im.err.read');
+  if (err.code === 'newer') return t('im.err.newer');
+  if (err.code === 'locked') return t('im.err.locked');
+  if (err.code === 'wrong_password') return t('im.err.wrongPassword');
+  if (err.code === 'unprotected') return t('im.err.unprotected');
+  if (err.code !== 'damaged') return t('im.err.notPoBoost');
+  const { part, index } = err.detail || {};
+  const where = index ? t(`im.where.${part}`, { n: index }) : t(PART_NAMES[part] || 'im.where.file');
+  return t('im.err.damaged', { where });
+}
+
+// Reads a chosen file, checks it as a whole and asks what to import. `scope`: 'all' (Settings) or 'templates'.
+// Resolves to { added, language } once something was imported, else null.
+export async function importFromFile(ctx, file, { scope = 'all' } = {}) {
+  if (file.size > MAX_FILE_BYTES) {
+    toast(t('im.err.tooLarge'), 'bad', 9000);
+    return null;
+  }
+  let text;
+  try {
+    text = await file.text();
+  } catch {
+    toast(t('im.err.read'), 'bad', 9000);
+    return null;
+  }
+  let json;
+  try {
+    json = JSON.parse(text.replace(/^\uFEFF/, ''));
+  } catch {
+    toast(t('im.err.notJson'), 'bad', 9000);
+    return null;
+  }
+  // A backup protected by a password: its settings checked, then opened with the password, then checked like any file.
+  // A backup is only ever imported from such a file (lib/backup.js readExport).
+  let unlocked = false;
+  if (isProtected(json)) {
+    try {
+      readProtected(json);
+    } catch (err) {
+      toast(importErrorText(err), 'bad', 10000);
+      return null;
+    }
+    json = await unlockDialog(file.name, json);
+    if (!json) return null;
+    unlocked = true;
+  }
+  let plan;
+  let current;
+  try {
+    current = await store.getAll();
+    plan = planImport(json, current, { scope, language: getLanguage(), unlocked });
+  } catch (err) {
+    toast(importErrorText(err), 'bad', 10000);
+    return null;
+  }
+  // Favorites and tags travel as fingerprints: found again by fingerprinting the POs of Talentia's lists.
+  if (plan.marks) {
+    plan.marks.matches = await matchFingerprints(plan.marks.items, ctx.service?.orders || []);
+    const tags = mapTags(plan.marks.tags, marksOf(current[store.KEYS.marks]).tags);
+    plan.marks.newTags = tags.add.length;
+    plan.marks.tagsFull = tags.full.length;
+  }
+  const { inFile } = plan;
+  if (scope === 'templates' && !inFile.templates) {
+    toast(t('im.noTemplates'), 'info', 7000);
+    return null;
+  }
+  if (!inFile.templates && !inFile.drafts && !inFile.sent && !inFile.marks && !inFile.notes && !inFile.recent && !plan.language && !plan.startPage && !plan.interface) {
+    toast(t('im.empty'), 'info', 7000);
+    return null;
+  }
+  return importDialog(ctx, plan, { fileName: file.name });
+}
+
+function summary(added, language) {
+  const parts = [
+    added.templates.length ? tn('im.what.templates', added.templates.length) : null,
+    added.drafts ? tn('im.what.drafts', added.drafts) : null,
+    added.sent ? tn('im.what.sent', added.sent) : null,
+    added.marks ? tn('im.what.marks', added.marks) : null,
+    added.marksLater ? tn('im.marksLater', added.marksLater) : null,
+    added.tags ? tn('im.tagsNew', added.tags) : null,
+    added.budgets ? tn('im.what.budgets', added.budgets) : null,
+    added.notes ? tn('im.what.notes', added.notes) : null,
+    added.recent ? tn('im.what.recent', added.recent) : null,
+    language ? t('im.what.language') : null,
+    added.startPage ? t('im.what.startPage') : null,
+    added.interface ? t('im.what.interface') : null,
+  ].filter(Boolean);
+  return parts.length ? t('im.done', { what: parts.join(', ') }) : '';
+}
+
+// An interface in a few words: its view, how many features are off, the list preferences on.
+function interfaceText(v) {
+  return [v.view ? t(`vw.${v.view}`) : null, v.featuresOff.length ? tn('im.featuresOff', v.featuresOff.length) : t('im.featuresAll'),
+    v.includeColleagues ? t('st.colleagues') : null, v.compactLists ? t('st.dense') : null, v.createMode === 'page' ? t('st.createPage') : null].filter(Boolean).join(' · ');
+}
+
+// What PO Boost's limits kept out, or kept waiting for room (never dropped quietly).
+function limits(added) {
+  return [
+    added.tagsLeftOut ? tn('im.tagsFull', added.tagsLeftOut) : null,
+    added.marksNoRoom ? tn('im.marksNoRoom', added.marksNoRoom) : null,
+    added.marksLeftOut ? tn('im.marksLeftOut', added.marksLeftOut) : null,
+  ].filter(Boolean).join(' ');
+}
+
+// What the file adds, part by part, each with a box to leave it out; templates one by one. Nothing is written before
+// "Import", and then all of it at once.
+function importDialog(ctx, plan, { fileName }) {
+  return new Promise((resolve) => {
+    const lang = getLanguage();
+    const addable = plan.templates.filter((x) => x.status === 'new');
+    const choice = {
+      templates: new Set(addable.map((x) => x.key)),
+      drafts: plan.drafts.add.length > 0,
+      sent: plan.sent.kept > 0,
+      marks: !!plan.marks,
+      budgets: plan.budgets?.add.length > 0,
+      notes: plan.notes?.add.length > 0,
+      recent: plan.recent.count > 0,
+      language: !!plan.language?.suggested,
+      startPage: !!plan.startPage?.suggested,
+      interface: !!plan.interface?.suggested,
+    };
+    const selected = () => choice.templates.size + (choice.drafts ? plan.drafts.add.length : 0) + (choice.sent ? plan.sent.kept : 0)
+      + (choice.marks && plan.marks ? plan.marks.items.length + plan.marks.tags.length : 0)
+      + (choice.notes && plan.notes ? plan.notes.add.length : 0)
+      + (choice.recent ? plan.recent.count : 0) + (choice.language && plan.language ? 1 : 0) + (choice.startPage && plan.startPage ? 1 : 0)
+      + (choice.interface && plan.interface ? 1 : 0);
+    const anything = addable.length || plan.drafts.add.length || plan.sent.kept || plan.marks || plan.notes?.add.length
+      || plan.recent.count || plan.language
+      || plan.startPage || plan.interface;
+    let result = null;
+    let allBox = null;
+
+    const m = openModal({ title: t(plan.scope === 'templates' ? 'im.titleTemplates' : 'im.title'), testId: 'import-dialog', onClose: () => resolve(result) });
+    const cancelBtn = h('button', { type: 'button', class: 'btn', 'data-testid': 'import-cancel', onclick: () => m.close() }, t('g.cancel'));
+    const goBtn = h('button', { type: 'button', class: 'btn primary', 'data-testid': 'import-go', onclick: busyClick(run) }, icon('upload', { size: 16 }), t('im.go'));
+
+    function refresh() {
+      goBtn.disabled = selected() === 0;
+      if (allBox) {
+        allBox.checked = choice.templates.size === addable.length;
+        allBox.indeterminate = choice.templates.size > 0 && choice.templates.size < addable.length;
+      }
+    }
+
+    // Instead of a box, when a part adds nothing: all of it is here already, or what is left is left out on purpose.
+    const noBox = (left) => h('span', { class: `im-none${left ? ' left' : ''}`, 'aria-hidden': 'true' }, left ? icon('x', { size: 12 }) : icon('check', { size: 13 }));
+    const counts = (list) => h('span', { class: 'n' }, list.filter(Boolean).join(' · ') || t('im.noneToAdd'));
+
+    // A part of the file: what it adds (with its box) or why it adds nothing.
+    function part({ id, title, can, checked, onToggle, numbers, notes = [], left = false }) {
+      const box = can ? h('input', { type: 'checkbox', checked, 'data-testid': `import-${id}-box`, onchange: (e) => { onToggle(e.target.checked); refresh(); } }) : null;
+      return h('section', { class: `im-part${can ? '' : ' off'}`, 'data-part': id, 'data-testid': `import-${id}` },
+        h(can ? 'label' : 'div', { class: 'im-head' }, box || noBox(left), h('span', { class: 't' }, title), counts(numbers)),
+        ...notes.filter(Boolean).map((n) => h('p', { class: 'im-note' }, n)));
+    }
+
+    function templatesPart() {
+      const present = plan.templates.filter((x) => x.status === 'present').length;
+      const repeat = plan.templates.filter((x) => x.status === 'repeat').length;
+      const boxes = new Map();
+      const items = plan.templates.map((x) => {
+        const isNew = x.status === 'new';
+        const box = h('input', {
+          type: 'checkbox', checked: isNew, disabled: !isNew, 'aria-label': x.name, 'data-testid': 'import-template-box',
+          onchange: (e) => {
+            if (e.target.checked) choice.templates.add(x.key);
+            else choice.templates.delete(x.key);
+            refresh();
+          },
+        });
+        if (isNew) boxes.set(x.key, box);
+        const note = isNew && x.finalName !== x.name ? t('im.renamed', { name: x.finalName })
+          : x.status === 'present' && x.presentAs && x.presentAs !== x.name ? t('im.presentAs', { name: x.presentAs }) : '';
+        return h('li', { class: 'im-item', 'data-status': x.status, 'data-testid': 'import-template' },
+          h('label', null, box,
+            h('span', { class: 'nm' }, x.name),
+            h('span', { class: `im-badge ${isNew ? 'new' : 'old'}` }, t(`im.badge.${x.status}`)),
+            h('span', { class: 'meta' }, [x.supplier || t('im.noSupplier'), tn('im.lines', x.lines), displayMoney(x.total, lang)].join(' · ')),
+            note ? h('span', { class: `meta${isNew ? ' renamed' : ''}`, 'data-testid': isNew ? 'import-renamed' : 'import-present-as' }, note) : null));
+      });
+      allBox = addable.length ? h('input', {
+        type: 'checkbox', checked: true, 'data-testid': 'import-templates-box',
+        onchange: (e) => {
+          for (const [key, box] of boxes) {
+            box.checked = e.target.checked;
+            if (e.target.checked) choice.templates.add(key);
+            else choice.templates.delete(key);
+          }
+          refresh();
+        },
+      }) : null;
+      return h('section', { class: `im-part${allBox ? '' : ' off'}`, 'data-part': 'templates', 'data-testid': 'import-templates' },
+        h(allBox ? 'label' : 'div', { class: 'im-head' }, allBox || noBox(), h('span', { class: 't' }, t('im.part.templates')),
+          counts([addable.length ? t('im.toAdd', { n: addable.length }) : null, present ? tn('im.present', present) : null, repeat ? tn('im.repeat', repeat) : null])),
+        h('ul', { class: 'im-list' }, ...items));
+    }
+
+    function otherParts() {
+      const { drafts, sent, marks, budgets, notes, recent, language } = plan;
+      const found = marks ? marks.matches.filter(Boolean).length : 0;
+      return [
+        drafts.add.length || drafts.present || drafts.sent ? part({
+          id: 'drafts', title: t('im.part.drafts'), can: drafts.add.length > 0, checked: choice.drafts, onToggle: (v) => { choice.drafts = v; },
+          numbers: [drafts.add.length ? t('im.toAdd', { n: drafts.add.length }) : null, drafts.present ? tn('im.present', drafts.present) : null],
+          notes: [drafts.sent ? tn('im.draftsSent', drafts.sent) : null], left: !drafts.present,
+        }) : null,
+        sent.add.length || sent.present ? part({
+          id: 'sent', title: t('im.part.sent'), can: sent.kept > 0, checked: choice.sent, onToggle: (v) => { choice.sent = v; },
+          numbers: [sent.kept ? t('im.toAdd', { n: sent.kept }) : null, sent.present ? tn('im.present', sent.present) : null],
+          notes: [sent.kept ? t('im.sentNote') : null, sent.add.length > sent.kept ? tn('im.sentFull', sent.add.length - sent.kept) : null],
+          left: !sent.present,
+        }) : null,
+        marks ? part({
+          id: 'marks', title: t('im.part.marks'), can: true, checked: choice.marks, onToggle: (v) => { choice.marks = v; },
+          numbers: [found ? tn('im.marksFound', found) : null, marks.items.length - found ? tn('im.marksLater', marks.items.length - found) : null,
+            marks.newTags ? tn('im.tagsNew', marks.newTags) : null],
+          notes: [t('im.marksNote'), marks.tagsFull ? tn('im.tagsFull', marks.tagsFull) : null],
+        }) : null,
+        plan.inFile.budgets ? part({
+          id: 'budgets', title: t('im.part.budgets'), can: budgets.add.length > 0, checked: choice.budgets, onToggle: (v) => { choice.budgets = v; },
+          numbers: [budgets.add.length ? t('im.toAdd', { n: budgets.add.length }) : null, budgets.present ? tn('im.present', budgets.present) : null],
+          notes: [budgets.full ? tn('im.budgetsFull', budgets.full) : null],
+        }) : null,
+        plan.inFile.notes ? part({
+          id: 'notes', title: t('im.part.notes'), can: notes.add.length > 0, checked: choice.notes, onToggle: (v) => { choice.notes = v; },
+          numbers: [notes.add.length ? t('im.toAdd', { n: notes.add.length }) : null, notes.present ? tn('im.present', notes.present) : null,
+            notes.differ ? tn('im.notesDiffer', notes.differ) : null],
+          notes: [notes.differ ? t('im.notesKept') : null],
+        }) : null,
+        plan.inFile.recent ? part({
+          id: 'recent', title: t('im.part.recent'), can: recent.count > 0, checked: choice.recent, onToggle: (v) => { choice.recent = v; },
+          numbers: [recent.count ? t('im.toAdd', { n: recent.count }) : t('im.allPresent')], notes: [recent.count ? t('im.recentNote') : null],
+        }) : null,
+        plan.startPage ? part({
+          id: 'start-page', title: t('im.part.startPage'), can: true, checked: choice.startPage, onToggle: (v) => { choice.startPage = v; },
+          numbers: [t('im.startPageUse', { page: t(`nav.${plan.startPage.value}`) })],
+          notes: [t('im.startPageNow', { page: t(`nav.${store.startPageOf(ctx.settings)}`) })],
+        }) : null,
+        language ? part({
+          id: 'language', title: t('im.part.language'), can: true, checked: choice.language, onToggle: (v) => { choice.language = v; },
+          numbers: [t('im.languageUse', { lang: t(`lang.${language.value}`) })], notes: [t('im.languageNow', { lang: t(`lang.${lang}`) })],
+        }) : null,
+        plan.interface ? part({
+          id: 'interface', title: t('im.part.interface'), can: true, checked: choice.interface, onToggle: (v) => { choice.interface = v; },
+          numbers: [interfaceText(plan.interface.value)], notes: [t('im.interfaceNow', { what: interfaceText(interfaceOf(ctx.settings)) })],
+        }) : null,
+      ];
+    }
+
+    const source = [t(`im.kind.${plan.kind}`), plan.exportedAt ? t('im.exportedAt', { when: displayDateTime(plan.exportedAt, lang) }) : '', plan.exportedWith]
+      .filter(Boolean).join(' · ');
+    const onlyTemplates = plan.scope === 'templates' && (plan.inFile.drafts || plan.inFile.sent || plan.inFile.marks || plan.inFile.recent);
+    m.setContent(h('div', { class: 'im' },
+      h('div', { class: 'im-source', 'data-testid': 'import-source' }, icon('file', { size: 20 }),
+        h('div', { class: 'grow' }, h('div', { class: 'nm' }, fileName), h('div', { class: 'sub' }, source))),
+      onlyTemplates ? h('div', { class: 'banner info', 'data-testid': 'import-only-templates' }, icon('info'), h('div', { class: 'grow' }, t('im.onlyTemplates'))) : null,
+      anything ? null : h('div', { class: 'banner ok', 'data-testid': 'import-nothing' }, icon('check'), h('div', { class: 'grow' }, t('im.nothing'))),
+      plan.templates.length ? templatesPart() : null,
+      plan.scope === 'all' ? otherParts() : null,
+      h('p', { class: 'im-rules' }, icon('shield', { size: 14 }), h('span', null, t('im.rules')))));
+    m.setFooter(anything ? [cancelBtn, goBtn] : [h('button', { type: 'button', class: 'btn primary', 'data-testid': 'import-close', onclick: () => m.close() }, t('g.close'))]);
+    refresh();
+
+    async function run() {
+      if (!selected()) return;
+      // What was ticked when "Import" was clicked is what is imported: the boxes stay as they are until it is done.
+      const chosen = { ...choice, templates: new Set(choice.templates) };
+      const boxes = [...m.el.querySelectorAll('input[type="checkbox"]')].filter((b) => !b.disabled);
+      for (const b of boxes) b.disabled = true;
+      m.setDismissible(false);
+      cancelBtn.disabled = true;
+      let added;
+      try {
+        // Talentia's lists may have loaded since the dialog opened: what they show now is found now.
+        if (chosen.marks && plan.marks) plan.marks.matches = await matchFingerprints(plan.marks.items, ctx.service?.orders || []);
+        await store.updateMany(IMPORT_KEYS, (current) => {
+          const out = applyImport(plan, chosen, current);
+          added = out.added;
+          return out.updates;
+        });
+      } catch (err) {
+        for (const b of boxes) b.disabled = false;
+        m.setDismissible(true);
+        cancelBtn.disabled = false;
+        toast(t('im.err.write', { message: errorText(err) }), 'bad', 10000);
+        return;
+      }
+      result = { added, language: added.language };
+      m.close();
+      // Saved with the rest: only shown here.
+      if (added.language) ctx.showLanguage(added.language);
+      if (added.interface || added.startPage) await ctx.reloadSettings?.();
+      // Lists loading while this was written: their POs are matched now rather than at their next load.
+      if (added.marksLater) ctx.syncMarks?.().catch(() => {});
+      const text = summary(added, !!added.language);
+      const kept = limits(added);
+      if (text || !kept) toast(text || t('im.nothingNew'), text ? 'ok' : 'info', 6000);
+      if (kept) toast(kept, 'info', 12000);
+    }
+  });
+}

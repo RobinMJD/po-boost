@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Talentia Finance</title>
+</head>
+<body>
+<nav class="breadcrumb">
+<a class="breadcrumb-item" href="/talentiafinance/homepage.action?sessionId={{SID}}">Accueil</a>
+<a class="breadcrumb-item" href="/talentiafinance/engagement/enggestion/control.action?path=engEngde/criteresEngde&init=true&push=true&sessionId={{SID}}">ENGDE - Gestion des engagements</a>
+<a class="breadcrumb-item" href="/talentiafinance/engagement/enggestion/control.action?path=engEngagementEntete/search&push=true&sessionId={{SID}}">Recherche</a>
+<span class="breadcrumb-item active">Saisie des lignes d'engagements</span>
+</nav>
+<div class="container-fluid content-scrollable" id="tf-page-content">
+<div class="header-block">
+<input id="fkSociete" name="fkSociete" value="" type="text" readonly="true"/>
+<input id="fkEtablissement" name="fkEtablissement" value="" type="text" readonly="true"/>
+<input id="fkNature" name="fkNature" value="" type="text" readonly="true"/>&nbsp;<span class="inner-symbolkey">AUTRE</span>
+<input id="numeroEngagement" name="numeroEngagement" value="{{PO_NUMBER}}" type="text" readonly="true"/>
+<input id="fkDemandeur" name="fkDemandeur" value="" type="text" readonly="true"/>&nbsp;<span class="inner-symbolkey"></span>
+<input id="fkCodeService" name="fkCodeService" value="" type="text" readonly="true"/>
+<input id="comLsweEngagementEnggestionEngEngagementEnteteTravail" name="comLsweEngagementEnggestionEngEngagementEnteteTravail" value="" type="text" readonly="true"/>
+<input id="dateEngagement" name="dateEngagement" value="{{TODAY_FR}}" type="text" readonly="true"/>
+<input id="fkTypeTiers" name="fkTypeTiers" value="" type="text" readonly="true"/>
+<input id="fkFournisseur" name="fkFournisseur" value="" type="text" readonly="true"/>
+<input id="fkFicheTiers" name="fkFicheTiers" value="" type="text" readonly="true"/>
+<input id="raisonSocialeTiers" name="raisonSocialeTiers" value="" type="text" readonly="true"/>
+</div>
+<div id="c_table"></div>
+<form name="engEngagementLigneTravailForm" method="POST" action="/talentiafinance/engagement/enggestion/engEngagementLigne/table.action?sessionId={{SID}}" class="form" id="tsweHtml5FormId">
+<input type="hidden" name="sessionId" id="__com.lswe.sessionId__" value="{{SID}}"/>
+<input type="hidden" name="__formName" value="submitForm"/>
+<input id="CSRFTOKEN" type="hidden" name="CSRFTOKEN" value="{{CSRF}}"/>
+<input type="hidden" name="__formJveName" id="__formJveName" value="engEngagementLigneTravailForm"/>
+<button type="submit" id="abandon.engagement" name="abandon.engagement" value="Abandonner">Abandonner</button>
+<button type="submit" id="validEng" name="validEng" value="Valider l'engagement">Valider l'engagement</button>
+</form>
+</div>
+<script>
+$('#c_table').tsweKendoTable({
+  collectionName: 'com.lswe.engagement.enggestion.engEngagementLigneTravailList',
+  columns: [
+    { field: 'fkCategorie', type: 'combo', payload: {"page":0,"pageSize":0,"search":null,"criteriaKey":"ENGDE_fkCategorie","consultationId":"c2000000-0000-4000-8000-000000000001","cancellable":false,"function":"ENGDE","property":"fkCategorie","parameters":[],"contextParameters":{"listParametersValues":"5:$request|3:CONTEXT_DATA|4:AUTRE","entiteListCombo.id":"line.fkCategorie.1700000000201"},"allParameters":[]} },
+    { field: 'fkFamille', type: 'combo', payload: {"page":0,"pageSize":0,"search":null,"criteriaKey":"ENGDE_fkFamille","consultationId":"c2000000-0000-4000-8000-000000000002","cancellable":false,"function":"ENGDE","property":"fkFamille","parameters":[{"name":"fkCategorie","type":"dom","value":null}],"contextParameters":{"listParametersValues":"5:$request|3:CONTEXT_DATA|4:AUTRE|0:fkCategorie","entiteListCombo.id":"line.fkFamille.1700000000202"},"allParameters":[{"name":"fkCategorie","type":"dom","value":null}]} },
+    { field: 'fkArticle', type: 'combo',
+      parametersMap: function (options, operation, dataItem) { return {"reference": "fkArticle", "finderParams": "listParametersValues=5:$request|3:CONTEXT_DATA|4:AUTRE|0:fkCategorie|0:fkFamille,entiteListCombo.id=line.fkArticle.1700000000203", "contextParameters": 'fkCategorieValue='+(document.getElementById('fkCategorie') ? document.getElementById('fkCategorie').value : (null !== dataItem.fkCategorie ? dataItem.fkCategorie : ''))+','+'fkFamilleValue='+(document.getElementById('fkFamille') ? document.getElementById('fkFamille').value : (null !== dataItem.fkFamille ? dataItem.fkFamille : ''))+','+'fkCategorieValue='+(document.getElementById('fkCategorie') ? document.getElementById('fkCategorie').value : (null !== dataItem.fkCategorie ? dataItem.fkCategorie : ''))+','+'fkFamilleValue='+(document.getElementById('fkFamille') ? document.getElementById('fkFamille').value : (null !== dataItem.fkFamille ? dataItem.fkFamille : '')), "lineSelection": "fkArticle_content.ukCode:fkArticle", "columns": "ukCode:15,libelle:30,,", "maxElements": 10, "entityProperty": "fkArticle", "postOnSelect": false}; },
+      payload: {"page":0,"pageSize":0,"search":null,"criteriaKey":"ENGDE_fkArticle","consultationId":"c2000000-0000-4000-8000-000000000003","cancellable":false,"function":"ENGDE","property":"fkArticle","parameters":[{"name":"fkCategorie","type":"dom","value":null},{"name":"fkFamille","type":"dom","value":null}],"contextParameters":{"listParametersValues":"5:$request|3:CONTEXT_DATA|4:AUTRE|0:fkCategorie|0:fkFamille","entiteListCombo.id":"line.fkArticle.1700000000203"},"allParameters":[{"name":"fkCategorie","type":"dom","value":null},{"name":"fkFamille","type":"dom","value":null}]} },
+    { field: 'fkUniteOeuvre', type: 'combo',
+      parametersMap: function (options, operation, dataItem) { return {"reference": "fkUniteOeuvre", "finderParams": "entityName=UniteOeuvre,dateDebut=0:dateEngagement,dateFin=0:dateEngagement,entiteListCombo.id=line.fkUniteOeuvre.1700000000204", "canBeNull": true, "contextParameters": 'dateEngagementValue='+(document.getElementById('dateEngagement') ? document.getElementById('dateEngagement').value : (null !== dataItem.dateEngagement ? dataItem.dateEngagement : ''))+','+'dateEngagementValue='+(document.getElementById('dateEngagement') ? document.getElementById('dateEngagement').value : (null !== dataItem.dateEngagement ? dataItem.dateEngagement : '')), "lineSelection": "fkUniteOeuvre_content.ukCode:fkUniteOeuvre", "columns": "ukCode:5,libelleUniteOeuvre:50,,", "maxElements": 10, "entityProperty": "fkUniteOeuvre", "postOnSelect": false}; } },
+    { field: 'quantite', type: 'numeric', format: '#,##0.000' },
+    { field: 'prixUnitaire', type: 'numeric', format: '#,##0.00' },
+    { field: 'montantHT', type: 'numeric', format: '#,##0.00' }
+  ]
+});
+</script>
+</body>
+</html>

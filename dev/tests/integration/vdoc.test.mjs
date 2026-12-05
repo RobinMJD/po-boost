@@ -1,0 +1,277 @@
+// VdocService against the mock's VDoc (pages rendered from the synthetic templates): read-only; signed out, VDoc answers
+// its sign-in page (HTTP 200).
+import { describe, it, before, after, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+import { startMockTalentia } from '../../mock-talentia/server.mjs';
+import { createCookieFetch } from '../helpers/cookie-fetch.mjs';
+import { VdocService, pruneKnown } from '../../../extension/lib/vdoc/service.js';
+import { VDOC_STATES, MAIL_STEP } from '../../mock-talentia/vdoc.mjs';
+import { setVdocSettings } from '../../../extension/lib/vdoc/settings.js';
+import { mockOrganization } from '../../mock-talentia/organization.mjs';
+
+let mock;
+
+function memoryKnown(initial = {}) {
+  let data = { ...initial };
+  return { get: async () => ({ ...data }), merge: async (updates) => { data = pruneKnown({ ...data, ...updates }); }, peek: () => data };
+}
+
+function makeService(known = memoryKnown()) {
+  return { known, vdoc: new VdocService({ baseUrl: mock.url, fetchImpl: createCookieFetch().fetch, known }) };
+}
+
+const vdocRequests = (from = 0) => mock.state.requests.slice(from).filter((r) => r.path.startsWith('/vdoc/'));
+const listReads = (from) => vdocRequests(from).filter((r) => r.path.includes('/index?block=OrdersList')).length;
+const taskReads = (from) => vdocRequests(from).filter((r) => r.path.includes('/index?block=MyTasks')).length;
+const docReads = (from) => vdocRequests(from).filter((r) => r.path.includes('/edit-document/')).length;
+const find = (po) => mock.state.orders.find((o) => o.raw.numeroEngagement === po);
+
+describe('VdocService', () => {
+  before(async () => {
+    mock = await startMockTalentia({ autoSignedIn: true });
+    setVdocSettings(mockOrganization(mock.url).vdoc);
+  });
+  after(() => {
+    setVdocSettings(null);
+    return mock.close();
+  });
+  beforeEach(() => {
+    mock.reset();
+    mock.setScenario({ orders: [
+      { numeroEngagement: '96001', statusEngagement: '8', montantEngage: 21850 },
+      { numeroEngagement: '96004', statusEngagement: '8', montantEngage: 500 },
+      { numeroEngagement: '96002', statusEngagement: '2' },
+      { numeroEngagement: '96003', statusEngagement: '0' },
+    ] });
+  });
+
+  it('reads who each PO waits for from the order list, with GETs on VDoc only and no redirect followed', async () => {
+    const { vdoc, known } = makeService();
+    const st = await vdoc.refresh({ poNumbers: ['96001', '96004', '96002'] });
+    assert.equal(st.status, 'ok');
+    assert.equal(st.user, 'John DOE');
+    assert.equal(st.partial, true, 'VDoc hides the other categories');
+    assert.deepEqual(vdoc.approval('96001').waitingFor, ['Jane ROE']);
+    assert.equal(vdoc.approval('96001').docId, find('96001').docId);
+    assert.equal(vdoc.approval('96002'), null, 'in a category VDoc does not show, and never seen');
+    assert.equal(vdoc.approval('96003'), null);
+    assert.deepEqual(Object.keys(known.peek()).sort(), ['96001', '96004']);
+    const reqs = vdocRequests();
+    assert.ok(reqs.length >= 1);
+    assert.ok(reqs.every((r) => r.method === 'GET' && r.path.startsWith('/vdoc/easysite/workplace/applications/')), JSON.stringify(reqs.map((r) => r.path)));
+    assert.equal(vdoc.isMe('DOE John'), true);
+  });
+
+  it('follows a PO VDoc no longer lists through its own page, and does not read a sent one again', async () => {
+    const { vdoc } = makeService();
+    await vdoc.refresh({ poNumbers: ['96001', '96004'] });
+    // 96001 is sent to its supplier; 96004 waits for level 2: both leave the first category.
+    find('96001').vdoc = { state: 'Mail Commande envoyé', step: 'Mail Commande envoyé', waitingFor: [] };
+    find('96004').vdoc = { state: 'Validation Niveau 2 en attente', step: 'Validation Niveau 2', circuit: ['Jane ROE', 'Max POE'], waitingFor: ['Max POE'] };
+    find('96002').vdoc = null;
+    let from = mock.state.requests.length;
+    await vdoc.refresh({ poNumbers: ['96001', '96004'], force: true });
+    assert.equal(vdoc.state.status, 'ok');
+    assert.equal(vdoc.approval('96001').state, 'Mail Commande envoyé');
+    assert.equal(vdoc.approval('96001').source, 'list', 'now the first category');
+    assert.deepEqual([vdoc.approval('96004').source, vdoc.approval('96004').waitingFor], ['document', ['Max POE']]);
+    assert.equal(docReads(from), 1);
+    // Another PO Boost that only remembers 96001 as sent: VDoc no longer lists it, and its page is not read again.
+    mock.setScenario({ orders: [] });
+    from = mock.state.requests.length;
+    const fresh = makeService();
+    await fresh.known.merge({ 96001: { docId: '99999', state: 'Mail Commande envoyé', at: Date.now() } });
+    await fresh.vdoc.refresh({ poNumbers: ['96001'] });
+    assert.equal(docReads(from), 0, 'a PO sent to its supplier is not read again');
+    assert.deepEqual([fresh.vdoc.approval('96001').state, fresh.vdoc.approval('96001').source], ['Mail Commande envoyé', 'known']);
+  });
+
+  it('reads again only for new POs, an old read or Refresh; concurrent asks share one read', async () => {
+    const { vdoc } = makeService();
+    let from = mock.state.requests.length;
+    await Promise.all([vdoc.refresh({ poNumbers: ['96001'] }), vdoc.refresh({ poNumbers: ['96001'] })]);
+    assert.equal(listReads(from), 1);
+    await vdoc.refresh({ poNumbers: ['96001'] });
+    assert.equal(listReads(from), 1, 'fresh');
+    await vdoc.refresh({ poNumbers: ['96004'] });
+    assert.equal(listReads(from), 2, 'a PO never asked');
+    await vdoc.refresh({ poNumbers: ['96001'], maxAgeMs: 0 });
+    assert.equal(listReads(from), 3, 'too old');
+    await vdoc.refresh({ poNumbers: ['96001'], force: true });
+    assert.equal(listReads(from), 4, 'Refresh');
+    // A PO asked during a read is read right after it; one asked before the read started is part of it.
+    from = mock.state.requests.length;
+    const first = vdoc.refresh({ poNumbers: ['96001'], force: true });
+    const joined = vdoc.refresh({ poNumbers: ['96003'] });
+    await Promise.resolve();
+    const second = vdoc.refresh({ poNumbers: ['96002'] });
+    assert.ok(first === joined && first === second, 'one read in progress');
+    await second;
+    assert.equal(listReads(from), 2);
+  });
+
+  it('knows each waiting PO\'s approval circuit, reading its page once per change of its row', async () => {
+    const { vdoc, known } = makeService();
+    find('96001').vdoc = { circuit: ['Jane ROE', 'Max POE'] };
+    let from = mock.state.requests.length;
+    await vdoc.refresh({ poNumbers: ['96001', '96004'] });
+    assert.equal(docReads(from), 2, 'both listed POs wait for approval: their pages give step and circuit');
+    assert.deepEqual([vdoc.approval('96001').step, vdoc.approval('96001').approvers], ['Validation Niveau 1', [{ level: 1, name: 'Jane ROE' }, { level: 2, name: 'Max POE' }]]);
+    assert.equal(known.peek()['96001'].rowKey, 'Attente Validation Direct Report|Jane ROE');
+    from = mock.state.requests.length;
+    await vdoc.refresh({ poNumbers: ['96001', '96004'], force: true });
+    assert.equal(docReads(from), 0, 'same rows: nothing to read again');
+    assert.equal(vdoc.approval('96001').step, 'Validation Niveau 1', 'remembered');
+    // Level 1 approved: VDoc now waits for level 2 (same state name, another person).
+    find('96001').vdoc = { circuit: ['Jane ROE', 'Max POE'], step: 'Validation Niveau 2', waitingFor: ['Max POE'] };
+    from = mock.state.requests.length;
+    await vdoc.refresh({ poNumbers: ['96001', '96004'], force: true });
+    assert.equal(docReads(from), 1, 'only the PO whose row changed');
+    assert.deepEqual([vdoc.approval('96001').step, vdoc.approval('96001').waitingFor], ['Validation Niveau 2', ['Max POE']]);
+    // A fresh PO Boost (another tab) starts from what was remembered.
+    const other = new VdocService({ baseUrl: mock.url, fetchImpl: createCookieFetch().fetch, known });
+    from = mock.state.requests.length;
+    await other.refresh({ poNumbers: ['96001', '96004'] });
+    assert.equal(docReads(from), 0);
+    assert.equal(other.approval('96001').approvers.length, 2);
+  });
+
+  it('signed out of VDoc: its sign-in page (HTTP 200) is the answer; a read never starts a sign-in', async () => {
+    const { vdoc } = makeService();
+    await vdoc.refresh({ poNumbers: ['96001'] });
+    mock.expire('vdoc');
+    const from = mock.state.requests.length;
+    const st = await vdoc.refresh({ poNumbers: ['96001'], force: true });
+    assert.equal(st.status, 'signed_out');
+    assert.deepEqual(vdocRequests(from).map((r) => [r.status, r.path.split('?')[0]]), [[200, '/vdoc/easysite/workplace/applications/purchase-orders-1/index']]);
+    assert.deepEqual(vdoc.approval('96001').waitingFor, ['Jane ROE'], 'the last read stays until VDoc answers again');
+    const details = await vdoc.details('96001');
+    assert.deepEqual([details.status, details.found], ['signed_out', false]);
+    assert.ok(!mock.state.requests.slice(from).some((r) => r.path.includes('openid-connect')), 'never VDoc\'s sign-in');
+  });
+
+  it('budgets: one page per cost centre, project and nature, the newest PO of each, VDoc\'s list and known pages; GETs only', async () => {
+    const known = memoryKnown({ 96002: { docId: find('96002').docId, state: 'Mail commande envoyé', at: Date.now() } });
+    const seen = [];
+    const vdoc = new VdocService({ baseUrl: mock.url, fetchImpl: createCookieFetch().fetch, known, onDocument: async (doc) => { seen.push(doc.poNumber); } });
+    const progress = [];
+    const from = mock.state.requests.length;
+    const groupOf = (po) => ({ 96001: 'C90001|P90000|N1', 96004: 'C90001|P90000|N1' })[po] || null;
+    const res = await vdoc.readBudgets({ groupOf, onProgress: (p) => progress.push(p), pauseMs: 0 });
+    assert.deepEqual(res, { status: 'ok', read: 2, failed: 0, total: 2, left: 0 });
+    assert.deepEqual(seen, ['96004', '96002'], '96001 shows the same budgets as 96004, the newer one');
+    assert.deepEqual(progress, [{ done: 0, total: 2 }, { done: 1, total: 2 }, { done: 2, total: 2 }]);
+    assert.ok(vdocRequests(from).every((r) => r.method === 'GET'));
+    assert.equal(docReads(from), 2);
+    const capped = await vdoc.readBudgets({ groupOf, max: 1, pauseMs: 0 });
+    assert.deepEqual([capped.read, capped.left], [1, 1]);
+    mock.expire('vdoc');
+    const at = mock.state.requests.length;
+    assert.equal((await vdoc.readBudgets({ groupOf, pauseMs: 0 })).status, 'signed_out');
+    assert.equal(docReads(at), 0, 'signed out: no page read');
+  });
+
+  it('VDoc\'s own sign-in (Microsoft) ends on the order list, signed in', async () => {
+    const { vdoc } = makeService();
+    await vdoc.refresh({ poNumbers: ['96001'] });
+    mock.expire('vdoc');
+    assert.equal((await vdoc.refresh({ poNumbers: ['96001'], force: true })).status, 'signed_out');
+    const url = vdoc.signInUrl();
+    assert.equal(url, `${mock.url}/vdoc/navigation/openid-connect-auth?url=${encodeURIComponent(`${mock.url}/vdoc/easysite/workplace/applications/purchase-orders-1/index?block=OrdersList`)}`);
+    const { fetch } = createCookieFetch();
+    const res = await fetch(url);
+    assert.equal(new URL(res.url).pathname, '/vdoc/easysite/workplace/applications/purchase-orders-1/index');
+    assert.match(await res.text(), /Liste des Commandes où je suis intervenu/);
+    assert.equal((await vdoc.refresh({ force: true })).status, 'ok');
+  });
+
+  it('a PO waiting for the user carries their task, opened directly; others not', async () => {
+    const { vdoc } = makeService();
+    await vdoc.refresh({ poNumbers: ['96001', '96004'] });
+    // 96001 is approved: its e-mail is the creator's task (out of the group VDoc shows); 96004 gets a task for the user.
+    find('96001').vdoc = { state: VDOC_STATES.mail, step: MAIL_STEP, waitingFor: ['John DOE'] };
+    find('96004').vdoc = { task: { activityId: '812345' } };
+    const from = mock.state.requests.length;
+    await vdoc.refresh({ poNumbers: ['96001', '96004'], force: true });
+    assert.equal(taskReads(from), 1, 'one GET of "Mes tâches à traiter" per read');
+    const mine = vdoc.approval('96001');
+    assert.equal(mine.task.activityId, String(700000 + Number(find('96001').docId)));
+    assert.equal(vdoc.taskUrl(mine.task, mine.docId), `${mock.url}/vdoc/easysite/workplace/plugin:sys.process/edit-document/${find('96001').docId}?activity=${mine.task.activityId}`);
+    // A task on a PO the list says waits for someone else: the user is waiting too.
+    assert.deepEqual(vdoc.approval('96004').waitingFor, ['Jane ROE', 'John DOE']);
+    const details = await vdoc.details('96004');
+    assert.equal(details.taskUrl, `${mock.url}/vdoc/easysite/workplace/plugin:sys.process/edit-document/${find('96004').docId}?activity=812345`);
+    assert.equal(vdoc.taskUrl({ activityId: '1 OR 1' }, '5'), null, 'only numbers make a link');
+  });
+
+  it('a new PO Boost finds an approved PO through its task when VDoc shows another group', async () => {
+    // 96001 approved (its creator's e-mail task); VDoc's list shows the first group, where 96004 waits: not 96001.
+    find('96001').vdoc = { state: VDOC_STATES.mail, step: MAIL_STEP, waitingFor: ['John DOE'] };
+    const { vdoc } = makeService();
+    const from = mock.state.requests.length;
+    await vdoc.refresh({ poNumbers: ['96001'] });
+    const a = vdoc.approval('96001');
+    assert.deepEqual([a.source, a.state, a.step, a.waitingFor, a.task.activityId], ['document', 'Commande validée', 'Commande', ['John DOE'], String(700000 + Number(find('96001').docId))]);
+    assert.equal(docReads(from), 1, 'its page, through the task\'s document');
+  });
+
+  it('VDoc down or showing another page: unavailable, never an empty list', async () => {
+    const { vdoc } = makeService();
+    mock.setScenario({ vdoc: 'down' });
+    let st = await vdoc.refresh({ poNumbers: ['96001'] });
+    assert.equal(st.status, 'unavailable');
+    assert.match(st.message, /HTTP 503/);
+    mock.setScenario({ vdoc: 'other_page' });
+    st = await vdoc.refresh({ poNumbers: ['96001'], force: true });
+    assert.equal(st.status, 'unavailable');
+    assert.match(st.message, /Mes tâches à traiter/);
+    assert.equal(vdoc.approval('96001'), null);
+    const unreachable = new VdocService({ baseUrl: 'http://127.0.0.1:9', known: memoryKnown() });
+    assert.equal((await unreachable.refresh({ poNumbers: ['96001'] })).status, 'error');
+  });
+
+  it('a Refresh asked while a read fails still reads after it (VDoc may just have signed in)', async () => {
+    const { vdoc } = makeService();
+    mock.expire('vdoc');
+    mock.setScenario({ latencyMs: 150 });
+    const first = vdoc.refresh({ poNumbers: ['96001'] });
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    for (const s of mock.state.sessions.values()) s.vdoc = true;
+    const st = await vdoc.refresh({ poNumbers: ['96001'], force: true });
+    mock.setScenario({ latencyMs: 0 });
+    await first;
+    assert.equal(st.status, 'ok');
+  });
+
+  it('details: who it waits for comes from VDoc\'s list when the list shows the PO, else from the step', async () => {
+    const { vdoc } = makeService();
+    find('96001').vdoc = { state: VDOC_STATES.mail, step: MAIL_STEP, waitingFor: ['John DOE'] };
+    await vdoc.refresh({ poNumbers: ['96001'] });
+    let res = await vdoc.details('96001');
+    assert.deepEqual(res.waitingFor, ['John DOE'], 'approved: the creator sends the e-mail');
+    res = await vdoc.details('96001');
+    assert.deepEqual(res.waitingFor, ['John DOE'], 'the same when the details are opened again');
+    assert.equal(vdoc.isMe(res.waitingFor[0]), true);
+    find('96001').vdoc = { state: 'Attente Validation N2', step: 'Validation Niveau 2', circuit: ['Jane ROE', 'Max POE'], waitingFor: ['Max POE'] };
+    res = await vdoc.details('96001');
+    assert.deepEqual(res.waitingFor, ['Max POE'], 'another state: the list said something else, the step says who');
+  });
+
+  it('details: the whole order page, with links on VDoc only; unknown POs are said so', async () => {
+    const { vdoc } = makeService();
+    find('96001').vdoc = { comments: { 1: 'Fine' } };
+    const res = await vdoc.details('96001');
+    assert.equal(res.found, true);
+    assert.equal(res.doc.poNumber, '96001');
+    assert.deepEqual(res.waitingFor, ['Jane ROE']);
+    assert.deepEqual(res.doc.approverComments, [{ level: 1, text: 'Fine' }]);
+    assert.equal(res.url, `${mock.url}/vdoc/easysite/workplace/applications/purchase-orders-1/PurchaseProcess/edit-document/${find('96001').docId}`);
+    const pdf = await fetch(res.pdfUrl);
+    assert.equal(pdf.headers.get('content-type'), 'application/pdf');
+    const none = await vdoc.details('96003');
+    assert.deepEqual([none.status, none.found], ['ok', false]);
+    assert.equal(vdoc.documentUrl('1/../2'), null);
+    assert.equal(vdoc.fileUrl('a b'), null);
+    assert.equal(vdoc.fileUrl('1:-x&Controller=Other'), null);
+  });
+});

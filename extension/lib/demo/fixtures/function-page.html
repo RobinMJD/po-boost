@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Talentia Finance</title>
+</head>
+<body>
+<nav class="breadcrumb">
+<a class="breadcrumb-item" href="/talentiafinance/homepage.action?sessionId={{SID}}">Accueil</a>
+<span class="breadcrumb-item active">ENGDE - Gestion des engagements</span>
+</nav>
+<div class="container-fluid content-scrollable" id="tf-page-content">
+<form name="engCriteresSelectionForm" method="POST" action="/talentiafinance/engagement/enggestion/engagement/enggestion/engEngagementEntete/criteresENGDE.action?method=defaultAction&sessionId={{SID}}" id="tsweHtml5FormId">
+<input type="hidden" name="sessionId" id="__com.lswe.sessionId__" value="{{SID}}"/>
+<input type="hidden" name="CSRFTOKEN" value="{{CSRF}}"/>
+<input type="hidden" name="__formJveName" value="engCriteresSelectionForm"/>
+<input type="hidden" name="fkCodeFonction" value="ENGDE"/>
+<label for="fkSociete1">Société</label>
+<input id="fkSociete1" name="fkSociete1" value="" type="text" maxlength="6"/>
+<label for="fkDateEngagementDebut">Date d'engagement</label>
+<input id="fkDateEngagementDebut" name="fkDateEngagementDebut" value="" type="text"/>
+<input id="fkDateEngagementFin" name="fkDateEngagementFin" value="{{TODAY_ISO}}" type="text"/>
+<button type="submit" id="validate" name="validate" value="Valider">Valider</button>
+</form>
+</div>
+</body>
+</html>

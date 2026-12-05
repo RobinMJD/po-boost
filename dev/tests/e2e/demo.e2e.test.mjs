@@ -1,0 +1,158 @@
+// End-to-end test of the demo (1.64): from the setup, PO Boost runs against its built-in copy of Talentia and VDoc with
+// made-up purchase orders; nothing is asked of the browser and no request leaves it. As released: no organization built
+// in, no mock server.
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { buildDevExtension } from '../../scripts/build-dev.mjs';
+import { launchWithExtension } from '../../scripts/chromium.mjs';
+
+let context;
+let app;
+let extId;
+const scriptErrors = [];
+const outside = [];
+const shots = process.env.E2E_SHOTS;
+const shot = async (name) => { if (shots) await app.screenshot({ path: path.join(shots, `${name}.png`) }); };
+
+before(async () => {
+  const tmp = await mkdtemp(path.join(os.tmpdir(), 'po-boost-demo-'));
+  // A build for an address nothing listens on: the demo must not need one.
+  const extDir = await buildDevExtension({ base: 'http://127.0.0.1:9', out: path.join(tmp, 'ext'), org: null });
+  context = await launchWithExtension(extDir, path.join(tmp, 'profile'), { viewport: { width: 1440, height: 1000 } });
+  await context.route((url) => !url.protocol.startsWith('chrome-extension'), (route) => { outside.push(route.request().url()); return route.abort(); });
+  let [worker] = context.serviceWorkers();
+  if (!worker) worker = await context.waitForEvent('serviceworker');
+  extId = new URL(worker.url()).host;
+  app = context.pages().find((p) => p.url().includes(extId)) || await context.newPage();
+  app.on('pageerror', (err) => scriptErrors.push(`pageerror: ${err.message}`));
+  app.on('console', (msg) => { if (msg.type() === 'error' && !/Failed to load resource/.test(msg.text())) scriptErrors.push(`console: ${msg.text()}`); });
+  if (!app.url().includes(extId)) await app.goto(`chrome-extension://${extId}/app.html`);
+  if (process.env.E2E_MOTION) await app.emulateMedia({ reducedMotion: 'no-preference' });
+});
+
+after(async () => {
+  await context?.close();
+});
+
+test('the demo: made-up purchase orders from the built-in copy of Talentia and VDoc, said everywhere, nothing sent anywhere', async () => {
+  const setup = app.getByTestId('setup');
+  await setup.waitFor();
+  await setup.getByTestId('setup-demo').click();
+  const review = setup.getByTestId('setup-review');
+  await review.waitFor();
+  assert.equal(await review.getByTestId('setup-r-talentia').innerText(), 'Demo with made-up data');
+  assert.equal(await review.getByTestId('setup-warning').count(), 0);
+  await review.getByTestId('setup-use').click();
+  await app.getByTestId('welcome').waitFor({ timeout: 20000 });
+  await app.getByTestId('welcome-advanced').click();
+  await app.waitForFunction(() => document.querySelector('[data-testid="session-pill"]')?.dataset.status === 'connected', null, { timeout: 30000 });
+  assert.match(await app.getByTestId('demo-chip').innerText(), /Demo/);
+  // Its purchase orders: in approval (with VDoc's levels), to receive.
+  await app.getByTestId('nav-orders').click();
+  await app.getByTestId('stage-all').click();
+  const table = app.getByTestId('talentia-table');
+  await table.locator('tr[data-po="95984"]').waitFor({ timeout: 30000 });
+  await table.locator('tr[data-po="90100"]').waitFor({ timeout: 30000 });
+  await app.waitForFunction(() => document.querySelector('[data-testid="vdoc-status"]')?.dataset.status === 'ok', null, { timeout: 30000 });
+  await shot('92-demo-orders');
+  // A PO's page, its shared note from the demo's Talentia.
+  await table.locator('tr[data-po="90100"]').getByTestId('po-open').click();
+  const page = app.getByTestId('po-details');
+  await page.waitFor();
+  await app.waitForFunction(() => document.querySelector('[data-testid="pd-tab-notes-count"]')?.dataset.shared === '1', null, { timeout: 30000 });
+  await app.keyboard.press('Escape');
+  // A link into the demo's Talentia leads nowhere: said, not opened.
+  const before = context.pages().length;
+  await app.evaluate(() => { const a = document.createElement('a'); a.href = 'https://talentia.demo.invalid/talentiafinance/'; a.target = '_blank'; a.textContent = 'x'; a.id = 'demo-link'; document.body.append(a); });
+  await app.locator('#demo-link').click();
+  await app.locator('.toasts .toast', { hasText: 'In the demo, this leads nowhere' }).waitFor();
+  assert.equal(context.pages().length, before);
+  // What PO Boost writes, the demo's Talentia keeps: this month's receipts, a shared note, a file.
+  await app.getByTestId('nav-orders').click();
+  await app.getByTestId('stage-active').click();
+  await table.locator('tr[data-po="90100"]').waitFor({ timeout: 30000 });
+  await app.getByTestId('orders-receive-month').click();
+  const batch = app.getByTestId('batch-dialog');
+  const cards = batch.getByTestId('rb-card');
+  await cards.first().getByTestId('rb-qty').waitFor({ timeout: 30000 });
+  const due = await cards.evaluateAll((els) => els.map((e) => e.dataset.po));
+  assert.ok(due.length >= 2, `due this month: ${due}`);
+  for (const po of due) await batch.locator(`[data-testid="rb-card"][data-po="${po}"]`).getByTestId('rb-qty').fill('1');
+  await batch.getByTestId('rb-book').click();
+  await app.getByTestId('confirm-ok').click();
+  await batch.getByTestId('rb-report').waitFor({ timeout: 60000 });
+  assert.deepEqual(await batch.getByTestId('rb-outcome').evaluateAll((els) => [...new Set(els.map((e) => e.dataset.state))]), ['booked']);
+  await shot('93-demo-received');
+  await batch.getByTestId('rb-close').click();
+  await table.locator('tr[data-po="90100"]').getByTestId('po-open').click();
+  await page.waitFor();
+  await page.getByTestId('pd-tab-notes').click();
+  const shared = page.getByTestId('po-shared-notes');
+  await shared.getByTestId('po-shared-add').click();
+  await shared.getByTestId('po-shared-title').fill('Next review');
+  await shared.getByTestId('po-shared-input').fill('Monday 10:00');
+  await shared.getByTestId('po-shared-save').click();
+  await app.locator('.toasts .toast', { hasText: 'Note shared in Talentia on PO 90100' }).waitFor({ timeout: 30000 });
+  await app.keyboard.press('Escape');
+  await app.getByTestId('stage-approval').click();
+  await table.locator('tr[data-po="95980"]').getByTestId('po-open').click();
+  await page.waitFor();
+  await page.getByTestId('pd-tab-files').click();
+  const files = page.getByTestId('po-attachments');
+  await files.getByTestId('attachments-add').waitFor({ timeout: 30000 });
+  await files.getByTestId('attachments-input').setInputFiles([{ name: 'Quote.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4 quote') }]);
+  await files.locator('[data-state="kept"]').first().waitFor({ timeout: 30000 });
+  await app.keyboard.press('Escape');
+
+  // A new PO, on one page with the demo's live lists, created in the demo's Talentia.
+  const pick = async (testId, query, code) => {
+    const box = app.getByTestId(testId);
+    const input = box.getByTestId(`${testId}-input`);
+    await input.click();
+    if (query) await input.fill(query);
+    await box.locator(`.combo-opt[data-code="${code}"]`).click({ timeout: 15000 });
+    await box.getByTestId(`${testId}-selected`).waitFor();
+  };
+  await app.getByTestId('nav-new').click();
+  await app.getByTestId('create-mode-page').click();
+  await app.getByTestId('supplier').waitFor();
+  await pick('supplier', 'north', 'F900607');
+  await app.getByTestId('description').fill('PRJ-01004 - Data Engineer - Q1');
+  await pick('department', 'digital', 'IT_DIGITAL');
+  await pick('nature', '', 'AUTRE');
+  await pick('category', '', 'HONORAIRE');
+  await pick('subcategory', '', 'HONO_IT');
+  await pick('item', '', 'HONORAIREINFORMATIQUE');
+  await app.getByTestId('copy-description').click();
+  await app.getByTestId('quantity').fill('60');
+  await pick('unit', '', 'J');
+  await app.getByTestId('unitPrice').fill('720');
+  await app.getByTestId('unitPrice').blur();
+  await app.waitForFunction(() => !document.querySelector('[data-testid="review-button"]')?.disabled, null, { timeout: 30000 });
+  await app.getByTestId('review-button').click();
+  const sendBox = app.getByTestId('review-modal');
+  await sendBox.waitFor();
+  await sendBox.getByTestId('confirm-checkbox').check();
+  if (await sendBox.getByTestId('duplicate-ack').count()) await sendBox.getByTestId('duplicate-ack').check();
+  await sendBox.getByTestId('send-button').click();
+  await sendBox.getByTestId('send-result').waitFor({ timeout: 60000 });
+  assert.match((await sendBox.getByTestId('po-number').innerText()).trim(), /^\d{5}$/);
+  await shot('94-demo-created');
+  await app.keyboard.press('Escape');
+
+  // Settings: the demo, and the way to the organization's own settings.
+  await app.goto(`chrome-extension://${extId}/app.html#settings`);
+  const card = app.getByTestId('org-card');
+  await card.waitFor();
+  assert.match(await card.innerText(), /Demo: made-up purchase orders/);
+  assert.equal(await card.getByTestId('org-change').innerText(), 'Set up your organization');
+  assert.equal(await card.getByTestId('org-export').count(), 0);
+  // Nothing went out, and nothing of the demo went into this browser's own storage.
+  assert.deepEqual(outside, []);
+  const local = await app.evaluate(() => chrome.storage.local.get(null));
+  assert.deepEqual(Object.keys(local).sort(), ['orgSettings']);
+  assert.deepEqual(scriptErrors, []);
+});

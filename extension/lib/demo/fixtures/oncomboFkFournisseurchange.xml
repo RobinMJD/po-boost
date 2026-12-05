@@ -1,0 +1,14 @@
+<ajax-response>
+<response type="object" id="ajaxUpdater">
+<set-property id="fkFournisseur" property="value" value="F900607" />
+<set-property id="adresse1Tiers" property="value" value="1, rue de la Gare" />
+<set-property id="adresse2Tiers" property="value" value="" />
+<set-property id="adresse3Tiers" property="value" value="" />
+<set-property id="raisonSocialeTiers" property="value" value="NORTHWIND IT" />
+<set-property id="fkFichetiers" property="value" value="" />
+<set-property id="codePostalTiers" property="value" value="75002" />
+<set-property id="villeTiers" property="value" value="PARIS" />
+<set-property id="fkTypeTiers" property="value" value="FRS" />
+<set-property id="emailTiers" property="value" value="" />
+</response>
+</ajax-response>

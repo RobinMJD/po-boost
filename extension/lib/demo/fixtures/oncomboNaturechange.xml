@@ -1,0 +1,13 @@
+<ajax-response>
+<response type="object" id="ajaxUpdater">
+<set-style id="emailDiv" property="display" value="none" />
+<set-property id="natureLibelle" property="value" value="AUTRE"/>
+<set-property id="isReceptionManuelle" property="disabled" value="true" />
+<set-property id="isReceptionManuelle" property="value" value="1" />
+<set-property id="texteEmail" property="value" ><![CDATA[]]></set-property>
+<set-property id="texteEmail" property="disabled" value="true" />
+<set-property id="emailTiers" property="disabled" value="true" />
+<set-property id="emailTiers" property="value" value="" />
+<set-property id="texteEmail" property="value" value="" />
+</response>
+</ajax-response>

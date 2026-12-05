@@ -1,0 +1,702 @@
+import { h, icon, clear } from '../ui/dom.js';
+import { openExternal } from '../ui/open.js';
+import { openModal, toast, busyClick } from '../ui/components.js';
+import { t, tn, getLanguage, errorText } from '../lib/i18n.js';
+import { draftTotal, fingerprint, findPossibleDuplicates, cloneAsNewDraft, draftSignature, lineReference, ownReference } from '../lib/model.js';
+import { displayMoney, displayNumber, displayDate, lineTotal, todayIso } from '../lib/format.js';
+import * as store from '../lib/store.js';
+import {
+  submitPurchaseOrder, Phase, UNSAFE_TO_RESEND, assessOrder, findCreatedOrder, createdOrderCandidates, expectedCentsOf, supplierAddressText,
+} from '../lib/talentia/service.js';
+import { ErrorKind, TalentiaError } from '../lib/talentia/http.js';
+import { lifeOf, lifecycleTimeline } from '../ui/lifecycle.js';
+import { openPoDetails } from './po-details.js';
+import { attachmentsBlock, fileSize } from '../ui/attachments.js';
+import { isOn } from '../lib/features.js';
+import { insights, financeOf } from '../lib/insights.js';
+import { budgetLinesOf, budgetImpact } from '../lib/budgets.js';
+
+const STEPS = ['prepare', 'check', 'header', 'line', 'validate', 'verify'];
+
+export async function addHistory(entry) {
+  await store.update(store.KEYS.history, (all) => [entry, ...all.filter((e) => e.draftId !== entry.draftId)].slice(0, 300), []);
+}
+
+export async function patchHistory(draftId, patch) {
+  await store.update(store.KEYS.history, (all) => all.map((e) => (e.draftId === draftId ? { ...e, ...patch } : e)), []);
+}
+
+function snapshot(draft) {
+  return structuredClone(draft);
+}
+
+// Everything PO Boost knows was sent, for duplicate checks: the history, plus send records of other drafts that reached
+// Talentia but have no history entry yet (a tab closed during the send).
+export async function sendRecords(exceptDraftId) {
+  const history = await store.get(store.KEYS.history, []);
+  const journals = await store.get(store.KEYS.journals, {});
+  const known = new Set(history.map((e) => e.draftId));
+  const inFlight = Object.values(journals)
+    .filter((j) => j && j.draftId !== exceptDraftId && !known.has(j.draftId) && UNSAFE_TO_RESEND.has(j.phase) && j.draft)
+    .map((j) => ({
+      draftId: j.draftId, poNumber: j.poNumber || null, sentAt: j.headerSentAt || j.attemptAt || j.updatedAt || Date.now(), draft: j.draft,
+      fingerprint: j.fingerprint || fingerprint(j.draft), amount: expectedCentsOf(j) != null ? expectedCentsOf(j) / 100 : null,
+      statusLabel: '', phase: j.phase,
+    }));
+  return [...history.filter((e) => e.draftId !== exceptDraftId), ...inFlight];
+}
+
+// Same match, whenever it was found.
+const dupKey = (m) => [m.source, m.number || '', m.number ? '' : `${m.description}|${m.date}`].join('|');
+
+export function openReview(ctx, draft, { onFinished, onUseAgain }) {
+  const service = ctx.service;
+  const lang = getLanguage();
+  const total = draftTotal(draft);
+  // codes: null while Talentia checks them, then { live, problems, labels }. facts: Talentia's supplier and department.
+  const state = {
+    view: 'review', dup: 'checking', matches: [], dupError: '', ackDup: false, ackUnverified: false, ackIncomplete: false, confirmed: false,
+    sending: false, finished: null, rerenderResult: null, codes: null, facts: {}, sentRecord: null, rerenderNext: null,
+  };
+  // Codes Talentia could not check in advance (no PO of this nature to read them from) need the user's explicit word.
+  // Codes typed by hand are fine once Talentia checked them live.
+  const unverified = () => state.codes != null && !state.codes.live;
+  // Files chosen with the PO (1.32): listed here, so that confirming covers them; attached once Talentia created it.
+  const files = () => ctx.pendingFiles?.get(draft.id) || [];
+  let attachBlock = null;
+
+  // The dialog follows the session: Send is only offered while connected, and result screens update after a sign-in.
+  const onSession = () => {
+    if (state.view === 'review') renderFooter();
+    else if (state.view === 'result') state.rerenderResult?.();
+  };
+  // The next steps after a send follow what VDoc says (who approves), as soon as it says it.
+  const onVdoc = () => { if (state.view === 'result') state.rerenderNext?.(); };
+  service.addEventListener('state', onSession);
+  ctx.vdoc?.addEventListener('change', onVdoc);
+  const modal = openModal({
+    title: t('rv.title'), testId: 'review-modal', size: draft.lines.length > 1 ? 'lg' : '',
+    onClose: () => {
+      attachBlock?.dispose();
+      service.removeEventListener('state', onSession);
+      ctx.vdoc?.removeEventListener('change', onVdoc);
+      onFinished?.(state.finished || 'cancelled');
+    },
+  });
+
+  const kv = (rows) => h('div', { class: 'kv' }, ...rows.filter(([, v]) => v != null && v !== '').flatMap(([k, v]) => [h('div', { class: 'k' }, k), h('div', { class: 'v' }, v)]));
+
+  // Names as Talentia has them for these codes (what the PO will carry), and what the draft said when it differs.
+  function supplierView() {
+    const tal = state.facts.supplier;
+    const det = tal || draft.supplier?.details;
+    const name = tal?.name || draft.supplier?.label || '';
+    const differs = tal?.name && draft.supplier?.label && draft.supplier.label !== draft.supplier.code && normalize(tal.name) !== normalize(draft.supplier.label);
+    const address = supplierAddressText(det);
+    return {
+      name,
+      text: h('span', null, `${name} (${draft.supplier?.code})`, differs ? h('div', { class: 'warn-text', 'data-testid': 'supplier-name-differs' }, t('rv.nameInDraft', { name: draft.supplier.label })) : null),
+      address,
+    };
+  }
+  const normalize = (x) => String(x || '').trim().toUpperCase();
+
+  // Both checks under way: one banner says both (the duplicates' place shows it), one loading animation.
+  const bothChecking = () => state.codes == null && state.dup === 'checking';
+
+  function renderCodesCheck() {
+    if (bothChecking()) return null;
+    if (state.codes == null) return h('div', { class: 'banner info', style: { marginBottom: 0 }, 'data-testid': 'codes-checking' }, h('span', { class: 'spinner' }), h('div', { class: 'grow' }, t('rv.codesChecking')));
+    if (state.codes.problems.length) {
+      return h('div', { class: 'banner bad', style: { marginBottom: 0 }, 'data-testid': 'codes-refused' }, icon('alert'),
+        h('div', { class: 'grow' }, h('b', null, t('rv.codesProblems')), h('ul', { class: 'plain-list' }, ...state.codes.problems.map((p) => h('li', null, errorText(p))))));
+    }
+    if (!unverified()) return h('div', { class: 'banner ok', style: { marginBottom: 0 }, 'data-testid': 'codes-ok' }, icon('shield'), h('div', { class: 'grow' }, t('rv.codesOk')));
+    return h('div', { class: 'banner warn', style: { marginBottom: 0 } }, icon('alert'), h('div', { class: 'grow' }, t('rv.unverifiedLines'),
+      h('label', { class: 'check-row', style: { marginTop: '10px' } },
+        h('input', { type: 'checkbox', checked: state.ackUnverified, 'data-testid': 'ack-unverified', onchange: (e) => { state.ackUnverified = e.target.checked; renderFooter(); } }),
+        h('span', null, t('rv.unverifiedAck')))));
+  }
+
+  function renderReview() {
+    const { text: supplierText, address } = supplierView();
+    const dep = state.facts.department;
+    const axes = (dep?.axes || draft.department?.axes || []).map((a) => `${a.code} ${a.label}`).join(' · ');
+    const body = h('div', { class: 'stack', style: { gap: '14px' } },
+      h('div', { class: 'banner warn', style: { marginBottom: 0 } }, icon('alert'), h('div', { class: 'grow' }, t('rv.warning'))),
+      h('div', { class: draft.lines.length > 1 ? 'review-grid stacked' : 'review-grid' },
+        h('div', { class: 'review-block' }, h('h4', null, t('rv.header')), kv([
+          [t('f.supplier'), supplierText], [t('f.address'), address], [t('f.description'), draft.description.trim()],
+          [t('f.department'), `${dep?.label || draft.department.label} (${draft.department.code})`], [t('f.analytics'), axes],
+          [t('f.nature'), draft.nature.label], [t('f.realizationDate'), displayDate(draft.realizationDate, lang)],
+          [t('f.company'), draft.company], [t('f.requester'), service.state.requesterLabel], [t('f.headerNote'), draft.headerNote],
+        ])),
+        h('div', { class: 'review-block' }, h('h4', null, draft.lines.length > 1 ? t('np.lines', { n: draft.lines.length }) : t('rv.line')), renderLines(),
+          h('div', { class: 'total-box', style: { marginBottom: 0 } }, h('div', { class: 'k' }, t('sum.total')), h('div', { class: 'v', 'data-testid': 'review-total' }, displayMoney(total, lang))))),
+      files().length ? h('div', { class: 'review-block', 'data-testid': 'review-files' }, h('h4', null, icon('paperclip', { size: 14 }), t('rv.files')),
+        h('ul', { class: 'rv-files' }, ...files().map((f) => h('li', null, h('span', { class: 'rv-file-name' }, f.name), h('span', { class: 'muted' }, fileSize(f.size, lang))))),
+        h('p', { class: 'muted', style: { margin: '8px 0 0', fontSize: '12.5px' } }, t('rv.filesText'))) : null,
+      renderCodesCheck(),
+      renderDuplicates(),
+      renderBudgetCheck(),
+      h('label', { class: 'check-row' },
+        h('input', { type: 'checkbox', checked: state.confirmed, 'data-testid': 'confirm-checkbox', onchange: (e) => { state.confirmed = e.target.checked; renderFooter(); } }),
+        h('span', null, h('b', null, t('rv.confirm')))));
+    modal.setContent(body);
+    renderFooter();
+  }
+
+  const itemLabel = (i) => state.codes?.labels?.[i]?.item || draft.lines[i].item.label;
+  // The external reference as it will be printed on the PO (with the item's name Talentia gave when checking codes).
+  const reference = (i) => {
+    const l = draft.lines[i];
+    const text = lineReference(l, draft, itemLabel(i));
+    return h('span', { 'data-testid': 'review-reference' }, text,
+      ownReference(l) ? null : h('span', { class: 'muted', style: { fontSize: '12px' } }, ` · ${t('f.reference.auto')}`));
+  };
+
+  function renderLines() {
+    if (draft.lines.length === 1) {
+      const line = draft.lines[0];
+      return kv([
+        [t('f.category'), `${line.category.label} (${line.category.code})`], [t('f.subcategory'), `${line.subcategory.label} (${line.subcategory.code})`],
+        [t('f.item'), `${itemLabel(0)} (${line.item.code})`], [t('f.reference'), reference(0)], [t('f.lineDescription'), line.description.trim()],
+        [t('f.quantity'), `${displayNumber(line.quantity, lang)} ${line.unit.label}`], [t('f.unitPrice'), displayMoney(line.unitPrice, lang)],
+      ]);
+    }
+    const why = draft.linesSplit ? h('p', { class: 'muted', 'data-testid': 'review-split', style: { margin: '0 0 8px', fontSize: '12.5px' } },
+      icon(draft.linesSplit === 'year' ? 'calendar' : 'user', { size: 13 }), ` ${t(draft.linesSplit === 'year' ? 'np.split.year' : 'np.split.resource')}`) : null;
+    return h('div', null, why, h('div', { class: 'table-scroll' }, h('table', { class: 'table compact', 'data-testid': 'review-lines' },
+      h('thead', null, h('tr', null, h('th', null, '#'), h('th', null, t('f.item')), h('th', null, t('f.reference')), h('th', null, t('f.lineDescription')),
+        h('th', { class: 'num' }, t('f.quantity')), h('th', { class: 'num' }, t('f.unitPrice')), h('th', { class: 'num' }, t('or.col.amount')))),
+      h('tbody', null, ...draft.lines.map((l, i) => h('tr', null,
+        h('td', null, String(i + 1)), h('td', null, `${itemLabel(i)} (${l.item.code})`, h('div', { class: 'muted', style: { fontSize: '12px' } }, `${l.category.code} › ${l.subcategory.code}`)),
+        h('td', null, reference(i)), h('td', null, l.description.trim()), h('td', { class: 'num' }, `${displayNumber(l.quantity, lang)} ${l.unit.code}`),
+        h('td', { class: 'num' }, displayMoney(l.unitPrice, lang)), h('td', { class: 'num' }, displayMoney(lineTotal(l.quantity, l.unitPrice), lang))))))));
+  }
+
+  // Duplicate protection could not look everywhere: sending then needs the user's explicit word.
+  const approvedUnchecked = () => state.dup === 'done' && (service.receptionListOk === false || service.state.receptions === false);
+  const listsPartial = () => state.dup === 'done' && service.ordersComplete === false;
+  const dupIncomplete = () => state.dup === 'error' || approvedUnchecked() || listsPartial();
+
+  function renderDuplicates() {
+    const parts = [renderDuplicateResult()];
+    if (approvedUnchecked()) {
+      parts.push(h('div', { class: 'banner warn', style: { marginBottom: 0 }, 'data-testid': 'dup-no-approved' }, icon('alert'),
+        h('div', { class: 'grow' }, t(service.state.receptions === false ? 'rv.dupNoReceptionAccess' : 'rv.dupNoApproved'))));
+    }
+    if (listsPartial()) {
+      parts.push(h('div', { class: 'banner warn', style: { marginBottom: 0 }, 'data-testid': 'dup-partial' }, icon('alert'), h('div', { class: 'grow' }, t('rv.dupPartial'))));
+    }
+    if (dupIncomplete()) {
+      parts.push(h('label', { class: 'check-row' },
+        h('input', { type: 'checkbox', checked: state.ackIncomplete, 'data-testid': 'dup-incomplete-ack', onchange: (e) => { state.ackIncomplete = e.target.checked; renderFooter(); } }),
+        h('span', null, t('rv.dupIncompleteAck'))));
+    }
+    return h('div', { class: 'stack', style: { gap: '10px' } }, ...parts);
+  }
+
+  async function retryDuplicateCheck() {
+    state.dup = 'checking';
+    state.ackIncomplete = false;
+    renderReview();
+    await runDuplicateCheck();
+  }
+
+  function renderDuplicateResult() {
+    if (state.dup === 'checking') {
+      return h('div', { class: 'banner info', style: { marginBottom: 0 }, 'data-testid': 'dup-checking' }, h('span', { class: 'spinner' }),
+        h('div', { class: 'grow' }, t(bothChecking() ? 'rv.bothChecking' : 'rv.dupChecking')));
+    }
+    if (state.dup === 'error') {
+      return h('div', { class: 'banner warn', style: { marginBottom: 0, alignItems: 'center' }, 'data-testid': 'dup-error' }, icon('alert'), h('div', { class: 'grow' }, t('rv.dupError', { msg: state.dupError })),
+        h('button', { type: 'button', class: 'btn sm', 'data-testid': 'dup-retry', onclick: busyClick(retryDuplicateCheck) }, icon('refresh', { size: 14 }), t('res.checkAgain')));
+    }
+    if (!state.matches.length) return h('div', { class: 'banner ok', style: { marginBottom: 0 }, 'data-testid': 'dup-none' }, icon('shield'), h('div', { class: 'grow' }, t('rv.dupNone')));
+    return h('div', { class: 'banner bad', style: { marginBottom: 0 }, 'data-testid': 'duplicate-warning' }, icon('alert'),
+      h('div', { class: 'grow' }, h('b', null, t('rv.dupFound')), h('div', null, t('rv.dupFoundText')),
+        h('ul', { class: 'dup-list' }, ...state.matches.map((m) => h('li', null,
+          h('span', { class: 'code' }, m.number ? t('tl.poNumber', { po: m.number }) : '—'), h('span', { style: { flex: 1 } }, m.description || '',
+            m.by ? h('span', { class: 'muted' }, ` · ${t('rv.dupBy', { name: m.by })}`) : null),
+          h('span', { class: 'muted' }, m.supplier || ''), h('b', null, displayMoney(m.amount || 0, lang)),
+          h('span', { class: 'muted' }, m.date ? displayDate(m.date.slice(0, 10), lang) : ''), m.status ? h('span', { class: 'status' }, m.status) : null))),
+        h('label', { class: 'check-row', style: { marginTop: '10px' } },
+          h('input', { type: 'checkbox', checked: state.ackDup, 'data-testid': 'duplicate-ack', onchange: (e) => { state.ackDup = e.target.checked; renderFooter(); } }),
+          h('span', null, t('rv.dupAck')))));
+  }
+
+  // What still stands between the user and Send (also on the button, for support and tests).
+  function sendBlockers() {
+    return [
+      [!state.confirmed, 'confirm'], [state.dup === 'checking', 'duplicates'], [state.codes == null, 'codes'],
+      [!!state.codes?.problems.length, 'refused-codes'], [state.matches.length > 0 && !state.ackDup, 'ack-duplicate'],
+      [unverified() && !state.ackUnverified, 'ack-unverified'], [dupIncomplete() && !state.ackIncomplete, 'ack-incomplete'],
+      [service.state.status !== 'connected', 'session'], [!!ctx.sending || state.sending, 'sending'],
+    ].filter(([blocked]) => blocked).map(([, why]) => why);
+  }
+  const canSend = () => sendBlockers().length === 0;
+
+  function renderFooter() {
+    if (state.view !== 'review') return;
+    const st = service.state.status;
+    const connected = st === 'connected';
+    modal.setFooter([
+      connected ? null : h('span', { class: 'foot-note', 'data-testid': 'review-signed-out' }, icon('lock', { size: 14 }), t('rv.signInToSend')),
+      ['signed_out', 'expired'].includes(st) && !ctx.signInFlow?.state
+        ? h('button', { type: 'button', class: 'btn', 'data-testid': 'review-signin', onclick: busyClick(() => ctx.signIn(), { quiet: true }) }, icon('login', { size: 16 }), t('s.signInAgain')) : null,
+      h('button', { type: 'button', class: 'btn', 'data-testid': 'review-cancel', onclick: () => modal.close() }, t('rv.cancel')),
+      h('button', { type: 'button', class: 'btn primary', disabled: !canSend(), 'data-testid': 'send-button', 'data-blockers': sendBlockers().join(' '), onclick: busyClick(send) }, icon('send', { size: 16 }), t('rv.send')),
+    ]);
+  }
+
+  // Talentia's names and the line codes, read when the review opens (all reads; the send checks everything again).
+  async function runPreflight() {
+    const [codes, supplier, department] = await Promise.allSettled([
+      service.checkLineCodes(draft), service.supplierDetails(draft.supplier.code), service.departmentDetails(draft.department.code),
+    ]);
+    for (const r of [codes, supplier, department]) if (r.status === 'rejected') service.handleSignedOut(r.reason);
+    state.codes = codes.status === 'fulfilled' ? codes.value : { live: false, problems: [], labels: [] };
+    state.facts = { supplier: supplier.status === 'fulfilled' ? supplier.value : null, department: department.status === 'fulfilled' ? department.value : null };
+    if (state.view === 'review') renderReview();
+  }
+
+  async function runDuplicateCheck() {
+    try {
+      const orders = await service.refreshOrders(draft.company);
+      state.matches = findPossibleDuplicates(draft, { orders, history: await sendRecords(draft.id) });
+      state.dup = 'done';
+    } catch (err) {
+      state.dup = 'error';
+      state.dupError = errorText(err);
+    }
+    if (state.view === 'review') renderReview();
+  }
+
+  // ----- sending -----
+  const stepEls = {};
+  function renderProgress() {
+    state.view = 'progress';
+    modal.setTitle(t('rv.sending'));
+    const list = h('ol', { class: 'steps', 'data-testid': 'send-progress' }, ...STEPS.map((id) => {
+      const li = h('li', { 'data-step': id }, h('span', { class: 'st' }, icon('clock', { size: 14 })), h('span', null, t(`step.${id}`)), h('span', { class: 'detail' }));
+      stepEls[id] = li;
+      return li;
+    }));
+    modal.setContent(h('div', null, list, h('p', { class: 'muted', style: { textAlign: 'center', display: 'flex', gap: '6px', justifyContent: 'center' } }, icon('info', { size: 14 }), t('rv.doNotClose'))));
+    modal.setFooter([]);
+  }
+
+  function markStep({ id, status, detail }) {
+    const li = stepEls[id];
+    if (!li) return;
+    li.className = status;
+    const st = li.querySelector('.st');
+    clear(st).append(status === 'running' ? h('span', { class: 'spinner' }) : icon(status === 'done' ? 'check' : status === 'warning' ? 'alert' : status === 'failed' ? 'x' : 'clock', { size: 14 }));
+    const d = li.querySelector('.detail');
+    if (status === 'running' && detail?.count > 1) d.textContent = t('step.lineOf', { i: detail.index, n: detail.count });
+    else if (detail?.poNumber) d.textContent = t('tl.poNumber', { po: detail.poNumber });
+    else if (detail?.statusLabel) d.textContent = detail.statusLabel;
+    else if (detail?.amount != null) d.textContent = displayMoney(detail.amount, lang);
+  }
+
+  function failRunningStep() {
+    for (const id of STEPS) if (stepEls[id]?.className === 'running') markStep({ id, status: 'failed' });
+  }
+
+  async function send() {
+    if (!canSend()) return;
+    // Set before any await: a second click, or a footer redrawn meanwhile, can never start a second send.
+    state.sending = true;
+    renderFooter();
+    try {
+      const acquired = await navigator.locks.request('po-boost-send', { ifAvailable: true }, async (lock) => {
+        if (!lock) return false;
+        await doSend();
+        return true;
+      });
+      if (!acquired) toast(t('res.lockBusy'), 'bad', 6000);
+    } finally {
+      state.sending = false;
+      renderFooter();
+    }
+  }
+
+  async function doSend() {
+    const journal = store.journalFor(draft.id);
+    const existing = await journal.get();
+    if (existing && existing.phase === Phase.DONE) {
+      showAlreadySent(existing);
+      return;
+    }
+    if (existing && UNSAFE_TO_RESEND.has(existing.phase)) {
+      showAttention(existing);
+      return;
+    }
+    ctx.sending = true;
+    modal.setDismissible(false);
+    const snap = snapshot(draft);
+    const fp = fingerprint(draft);
+    await journal.update({ phase: Phase.PREPARING, attemptAt: Date.now(), fingerprint: fp, draft: snap, poNumber: null, error: null, reason: null });
+    renderProgress();
+    // Under the send lock, on the lists read just before writing: a similar PO that appeared since the review opened,
+    // or lists read only partly without the user's word, stop the send before anything is written.
+    const guard = async ({ orders, complete }) => {
+      const known = new Set(state.matches.map(dupKey));
+      const unseen = findPossibleDuplicates(draft, { orders, history: await sendRecords(draft.id) }).filter((m) => !known.has(dupKey(m)));
+      if (unseen.length) {
+        throw new TalentiaError(ErrorKind.VALIDATION, t('res.dupAppearedText', { po: unseen.map((m) => (m.number ? t('g.po', { po: m.number }) : m.description)).join(', ') }), { code: 'duplicate_appeared' });
+      }
+      if (!complete && !state.ackIncomplete) throw new TalentiaError(ErrorKind.VALIDATION, t('rv.dupPartial'), { code: 'lists_incomplete' });
+    };
+    try {
+      // Exactly what this review shows: sent as is, or nothing is written when Talentia now has other values.
+      const shown = supplierView();
+      const reviewed = {
+        references: draft.lines.map((l, i) => lineReference(l, draft, itemLabel(i))),
+        supplier: { name: shown.name, address: shown.address },
+        axes: (state.facts.department?.axes || draft.department?.axes || []).map((a) => a.code),
+      };
+      const res = await submitPurchaseOrder({ service, draft, journal, onStep: markStep, guard, lineCodesAcknowledged: unverified() && state.ackUnverified, reviewed });
+      const entry = {
+        id: 'h_' + Date.now().toString(36), draftId: draft.id, poNumber: res.poNumber, sentAt: Date.now(), draft: snap, fingerprint: fp,
+        amount: res.order?.amount ?? total, status: res.order?.status ?? null, statusLabel: res.order?.statusLabel ?? '',
+        phase: res.reason ? Phase.NEEDS_ATTENTION : Phase.DONE, reason: res.reason || null,
+      };
+      await addHistory(entry);
+      state.sentRecord = entry;
+      if (!res.reason) {
+        await ctx.deleteDraft(draft.id);
+        await ctx.startNewDraft();
+        state.finished = 'new';
+        showSuccess(res);
+      } else {
+        state.finished = 'attention';
+        showAttention(await journal.get());
+      }
+    } catch (err) {
+      failRunningStep();
+      const j = await journal.get();
+      if (!j || j.phase === Phase.PREPARING || j.phase === Phase.REJECTED) {
+        // Nothing was written: unlock the draft so it can be corrected and sent again.
+        await journal.clear();
+        state.finished = 'failed';
+        showNothingCreated(err, j?.phase === Phase.REJECTED);
+      } else {
+        await addHistory({
+          id: 'h_' + Date.now().toString(36), draftId: draft.id, poNumber: j.poNumber || err.poNumber || null, sentAt: Date.now(),
+          draft: snap, fingerprint: fp, amount: total, status: null, statusLabel: '', phase: Phase.NEEDS_ATTENTION, reason: j.reason || 'after_header',
+        });
+        state.finished = 'attention';
+        showAttention(j, err);
+      }
+    } finally {
+      ctx.sending = false;
+      modal.setDismissible(true);
+    }
+  }
+
+  // Result screens: `render` draws one and is kept so that a session change can redraw it (sign-in button, …).
+  function showResult(render) {
+    state.view = 'result';
+    state.rerenderResult = render;
+    render();
+  }
+
+  function resultView({ kind, title, text, extra = [], testId }) {
+    return h('div', { class: 'result', 'data-testid': testId },
+      h('div', { class: `big-icon ${kind}` }, icon(kind === 'ok' ? 'check' : kind === 'warn' ? 'alert' : 'x', { size: 30 })),
+      h('h3', null, title), text ? h('p', null, text) : null, ...extra);
+  }
+
+  function openTalentia() {
+    openExternal(`${ctx.config.baseUrl}/talentiafinance/`);
+  }
+
+  function showSuccess(res) {
+    showResult(() => renderSuccess(res));
+    // VDoc starts the approval the minute Talentia submits the PO: read it now to say who approves.
+    ctx.vdoc?.refresh({ poNumbers: [String(res.poNumber)], force: true });
+  }
+
+  // The PO as Talentia confirmed it, or as far as PO Boost knows it (a later check gives status and amount only).
+  function confirmedOrder(res) {
+    if (res.order?.number) return res.order;
+    return {
+      number: String(res.poNumber), company: draft.company, status: String(res.order?.status ?? '8'), statusLabel: res.order?.statusLabel || '',
+      amount: res.order?.amount ?? total, received: 0, mine: true, raw: {},
+    };
+  }
+
+  // What happens to the PO next, step by step, from what is done to who it now waits for.
+  function nextSteps(source) {
+    const box = h('div', { class: 'res-next', 'data-testid': 'next-steps' });
+    const connectBtn = ctx.connectVdoc ? h('button', { type: 'button', class: 'btn sm', 'data-testid': 'next-connect', onclick: busyClick(() => ctx.connectVdoc()) },
+      icon('login', { size: 14 }), t('vd.connect')) : null;
+    const render = () => {
+      const life = lifeOf(ctx, source());
+      const actions = connectBtn && life.note?.key === 'lc.note.vdocSignedOut' ? { approval: [connectBtn] } : {};
+      box.replaceChildren(h('h4', null, t('res.nextTitle')), lifecycleTimeline(ctx, life, { actions, testId: 'next-timeline' }));
+    };
+    state.rerenderNext = render;
+    render();
+    return box;
+  }
+
+  function renderSuccess(res) {
+    modal.setTitle('');
+    const copyBtn = h('button', {
+      type: 'button', class: 'btn ghost sm', title: t('res.copy'), 'aria-label': t('res.copy'), 'data-testid': 'copy-po-number',
+      onclick: busyClick(async () => {
+        try {
+          await navigator.clipboard.writeText(String(res.poNumber));
+          toast(t('res.copied'));
+        } catch {
+          toast(t('g.copyFailed'), 'bad', 6000);
+        }
+      }),
+    }, icon('copy', { size: 16 }));
+    modal.setContent(resultView({
+      kind: 'ok', testId: 'send-result', title: t('res.successTitle'), text: t('res.successText', { po: res.poNumber }),
+      extra: [
+        h('div', { class: 'po-number', 'data-testid': 'po-number' }, res.poNumber, copyBtn),
+        h('div', { class: 'result-facts' },
+          h('div', null, h('div', { class: 'k' }, t('res.status')), h('div', { class: 'v', 'data-testid': 'po-status' }, res.order?.statusLabel || '—')),
+          h('div', null, h('div', { class: 'k' }, t('res.amount')), h('div', { class: 'v' }, displayMoney(res.order?.amount ?? total, lang)))),
+        nextSteps(() => ({ order: confirmedOrder(res), sent: state.sentRecord })),
+        attachAfterSend(res),
+      ].filter(Boolean),
+    }));
+    modal.setFooter(footerButtons = [
+      h('button', { type: 'button', class: 'btn', 'data-testid': 'open-talentia', onclick: openTalentia }, icon('external', { size: 16 }), t('res.openTalentia')),
+      h('button', {
+        type: 'button', class: 'btn', 'data-testid': 'use-again-after-send', onclick: () => {
+          const copy = cloneAsNewDraft(draft, { copiedFrom: { kind: 'history', label: `PO ${res.poNumber}` } });
+          state.finished = 'reuse';
+          modal.close();
+          onUseAgain?.(copy);
+        },
+      }, icon('copy', { size: 16 }), t('res.useAgain')),
+      h('button', { type: 'button', class: 'btn primary', 'data-testid': 'new-po-after-send', onclick: () => modal.close() }, icon('plus', { size: 16 }), t('res.newPo')),
+    ]);
+    for (const button of footerButtons) button.disabled = !!attachBlock?.busy;
+  }
+
+  // Attachments, once the PO exists. Attaching needs the PO as Talentia lists it (its internal id). The files chosen
+  // with it are attached at once (the user confirmed them in the review), here, the dialog staying open meanwhile;
+  // without any, a way to the PO's attachments.
+  let footerButtons = [];
+  function attachAfterSend(res) {
+    const chosen = files();
+    if (chosen.length) ctx.pendingFiles.delete(draft.id);
+    if (attachBlock) {
+      return h('div', { class: 'res-files', 'data-testid': 'attach-chosen' }, h('h4', null, icon('paperclip', { size: 15 }), t('res.filesTitle')), attachBlock.el);
+    }
+    if (res.order?.id && chosen.length) {
+      attachBlock = attachmentsBlock(ctx, res.order, {
+        initialFiles: chosen,
+        onBusy: (busy) => {
+          modal.setDismissible(!busy);
+          for (const button of footerButtons) button.disabled = busy;
+        },
+      });
+      return h('div', { class: 'res-files', 'data-testid': 'attach-chosen' }, h('h4', null, icon('paperclip', { size: 15 }), t('res.filesTitle')), attachBlock.el);
+    }
+    if (chosen.length) {
+      return h('div', { class: 'banner warn', 'data-testid': 'attach-chosen-later' }, icon('alert'),
+        h('div', { class: 'grow' }, tn('res.filesLater', chosen.length, { po: res.poNumber, names: chosen.map((f) => f.name).join(', ') })));
+    }
+    return res.order?.id ? h('div', { class: 'res-attach', 'data-testid': 'attach-after-send' }, icon('paperclip', { size: 18 }),
+      h('div', { class: 'grow' }, h('b', null, t('res.attachTitle')), h('span', null, t('res.attachText'))),
+      h('button', { type: 'button', class: 'btn sm', 'data-testid': 'add-attachments-after-send', onclick: () => openPoDetails(ctx, res.order, { focus: 'attachments' }) },
+        icon('paperclip', { size: 14 }), t('res.attachGo'))) : null;
+  }
+
+  function showNothingCreated(err, rejected) {
+    showResult(() => renderNothingCreated(err, rejected));
+  }
+
+  function renderNothingCreated(err, rejected) {
+    // The words say what happened; the Sign in button only shows while the session is actually off.
+    const sessionEnded = err?.kind === ErrorKind.SIGNED_OUT;
+    const canSignIn = service.state.status !== 'connected' && ['signed_out', 'expired'].includes(service.state.status) && !ctx.signInFlow?.state;
+    const duplicate = err?.code === 'duplicate_appeared';
+    modal.setTitle('');
+    modal.setContent(resultView({
+      kind: 'bad', testId: 'send-result-error',
+      title: duplicate ? t('res.dupAppearedTitle') : rejected ? t('res.rejectedTitle') : sessionEnded ? t('res.signedOutTitle') : t('res.errorTitle'),
+      text: duplicate ? err.message : rejected ? t('res.rejectedText') : sessionEnded ? t('res.signedOutBefore') : t('res.errorBefore', { msg: errorText(err) }),
+      extra: rejected && err?.message ? [h('div', { class: 'banner bad', style: { marginTop: '14px', textAlign: 'left' } }, icon('alert'), h('div', { class: 'grow' }, errorText(err)))] : [],
+    }));
+    modal.setFooter([
+      canSignIn ? h('button', { type: 'button', class: 'btn', 'data-testid': 'result-signin', onclick: busyClick(() => ctx.signIn(), { quiet: true }) }, icon('login', { size: 16 }), t('s.signInAgain')) : null,
+      h('button', { type: 'button', class: 'btn primary', 'data-testid': 'result-back', onclick: () => modal.close() }, t('res.back')),
+    ]);
+  }
+
+  function showAttention(j, err) {
+    showResult(() => renderAttention(j, err));
+  }
+
+  function renderAttention(j, err) {
+    modal.setTitle('');
+    const reason = t(`reason.${j?.reason || 'after_header'}`);
+    const canSignIn = ['signed_out', 'expired'].includes(service.state.status) && !ctx.signInFlow?.state;
+    // Where the send stopped, from PO Boost's own record: Talentia is checked with "Check again".
+    const record = { poNumber: j?.poNumber || null, phase: Phase.NEEDS_ATTENTION, reason: j?.reason || 'after_header', sentAt: j?.headerSentAt || j?.attemptAt || Date.now(), draft };
+    modal.setContent(resultView({
+      kind: 'warn', testId: 'send-result-attention', title: t('res.attentionTitle'),
+      text: j?.poNumber ? t('res.attentionWithPo', { po: j.poNumber, reason }) : t('res.attentionNoPo'),
+      extra: [j?.poNumber ? h('div', { class: 'po-number', 'data-testid': 'po-number' }, j.poNumber) : null,
+        err?.message ? h('p', { class: 'muted', style: { marginTop: '8px' } }, errorText(err)) : null,
+        h('div', { class: 'res-next', 'data-testid': 'attention-steps' }, h('h4', null, t('res.whereStopped')),
+          lifecycleTimeline(ctx, lifeOf(ctx, { sent: record }), { testId: 'attention-timeline' }))],
+    }));
+    modal.setFooter([
+      canSignIn ? h('button', { type: 'button', class: 'btn', 'data-testid': 'result-signin', onclick: busyClick(() => ctx.signIn(), { quiet: true }) }, icon('login', { size: 16 }), t('s.signInAgain')) : null,
+      h('button', { type: 'button', class: 'btn', 'data-testid': 'open-talentia', onclick: openTalentia }, icon('external', { size: 16 }), t('res.openTalentia')),
+      h('button', {
+        type: 'button', class: 'btn primary', 'data-testid': 'result-check-again', onclick: busyClick(async () => {
+          const updated = await checkJournalStatus(ctx, draft);
+          if (updated?.phase === Phase.DONE && (!updated.draft || draftSignature(updated.draft) === draftSignature(draft))) {
+            await ctx.deleteDraft(draft.id);
+            await ctx.startNewDraft();
+            state.finished = 'new';
+            showSuccess({ poNumber: updated.poNumber, order: { status: updated.status, statusLabel: updated.statusLabel, amount: updated.amount } });
+          } else if (updated?.phase === Phase.DONE) {
+            showAlreadySent(updated);
+          } else {
+            showAttention(updated);
+          }
+        }),
+      }, icon('refresh', { size: 16 }), t('res.checkAgain')),
+    ]);
+  }
+
+  function showAlreadySent(j) {
+    state.finished = 'attention';
+    showResult(() => renderAlreadySent(j));
+  }
+
+  function renderAlreadySent(j) {
+    modal.setTitle('');
+    modal.setContent(resultView({
+      kind: 'warn', testId: 'send-result-already', title: t('res.alreadySentTitle'),
+      text: t('res.alreadySentText', { po: j.poNumber || '—', status: j.statusLabel || j.status || '—' }),
+      extra: [j.poNumber ? h('div', { class: 'po-number', 'data-testid': 'po-number' }, j.poNumber) : null],
+    }));
+    modal.setFooter([
+      h('button', { type: 'button', class: 'btn', 'data-testid': 'open-talentia', onclick: openTalentia }, icon('external', { size: 16 }), t('res.openTalentia')),
+      h('button', {
+        type: 'button', class: 'btn primary', 'data-testid': 'result-make-copy', onclick: () => {
+          const copy = cloneAsNewDraft(draft, { copiedFrom: { kind: 'draft', label: j.poNumber ? `PO ${j.poNumber}` : draft.description } });
+          state.finished = 'reuse';
+          modal.close();
+          onUseAgain?.(copy);
+        },
+      }, icon('copy', { size: 16 }), t('np.makeCopy')),
+    ]);
+  }
+
+  // Budget lines this PO would bring to the alert level or over (Budgets, an optional feature): said, never blocking.
+  async function checkBudgets() {
+    if (!isOn(ctx.settings, 'budgets')) return;
+    const [ledger, stored] = await Promise.all([store.get(store.KEYS.ledger, null), store.get(store.KEYS.budgets, null)]);
+    const lines = budgetLinesOf(stored);
+    if (!lines.length) return;
+    const prefs = financeOf(ctx.settings);
+    const today = todayIso();
+    const facts = insights(ledger, { today, scope: 'all', period: 'all', fyStart: prefs.fyStart, company: draft.company || '' }).facts;
+    // Cost centre and project: Talentia's axes 0 and 1 (a draft saved before 1.22 has them in that order, without `axis`).
+    const axes = state.facts.department?.axes || draft.department?.axes || [];
+    const axis = (n) => (axes.some((a) => a.axis != null) ? axes.find((a) => a.axis === n) : axes[n])?.code;
+    state.budget = budgetImpact(lines, facts, {
+      supplier: draft.supplier?.code, department: draft.department?.code, costCenter: axis(0), project: axis(1), nature: draft.nature?.code,
+      amount: total, date: today,
+    }, { fyStart: prefs.fyStart, today, alertPct: prefs.alertPct });
+    if (state.budget.length && state.view === 'review') renderReview();
+  }
+
+  function renderBudgetCheck() {
+    if (!state.budget?.length) return null;
+    const pct = (share) => new Intl.NumberFormat(lang === 'fr' ? 'fr-FR' : 'en-GB', { style: 'percent', maximumFractionDigits: 0 }).format(share);
+    return h('div', { class: `banner ${state.budget.some((b) => b.level === 'over') ? 'bad' : 'warn'}`, style: { marginBottom: 0 }, 'data-testid': 'budget-impact' }, icon('target'),
+      h('div', { class: 'grow' }, ...state.budget.map((b) => h('div', null,
+        t('rv.budget', { name: b.line.name, pct: pct(b.share), used: displayMoney(b.after, lang), amount: displayMoney(b.line.amount, lang) })))));
+  }
+
+  renderReview();
+  runDuplicateCheck();
+  runPreflight();
+  checkBudgets().catch(() => {});
+  return modal;
+}
+
+// Talentia never said which PO a send created: the POs that could be it, for the user to tell (resolves with the one
+// chosen, or null: none of them, or the dialog closed).
+function chooseCreatedOrder(candidates) {
+  const lang = getLanguage();
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = (order) => {
+      if (done) return;
+      done = true;
+      resolve(order);
+      m.close();
+    };
+    const m = openModal({
+      title: t('res.candidatesTitle'), testId: 'candidates-modal', onClose: () => finish(null),
+      content: h('div', null, h('p', { style: { marginTop: 0 } }, t('res.candidatesText')),
+        h('ul', { class: 'plain-list candidates' }, ...candidates.slice(0, 6).map((o) => h('li', { 'data-testid': 'candidate', 'data-po': o.number },
+          h('div', { class: 'grow' }, h('b', null, t('g.po', { po: o.number })), ' · ', o.description,
+            h('div', { class: 'muted', style: { fontSize: '12.5px' } }, [displayMoney(o.amount, lang), o.statusLabel || o.status].filter(Boolean).join(' · '))),
+          h('button', { type: 'button', class: 'btn sm', 'data-testid': 'candidate-confirm', onclick: () => finish(o) }, t('res.candidateIsMine')))))),
+    });
+    m.setFooter([h('button', { type: 'button', class: 'btn', 'data-testid': 'candidates-none', onclick: () => finish(null) }, t('res.candidatesNone'))]);
+  });
+}
+
+// Re-reads Talentia for a draft whose send was interrupted or unconfirmed. Never unlocks the draft:
+// without positive evidence it stays "needs attention" and the user decides (open Talentia, make a copy).
+export async function checkJournalStatus(ctx, draft) {
+  const service = ctx.service;
+  const journal = store.journalFor(draft.id);
+  const j = await journal.get();
+  if (!j) return null;
+  if (service.state.status !== 'connected') {
+    toast(t('or.signInToSee'), 'info');
+    return j;
+  }
+  try {
+    const company = j.company || j.draft?.company || draft.company;
+    const { orders } = await service.freshOrders(company);
+    let order = findCreatedOrder(orders, j);
+    const candidates = order ? [] : createdOrderCandidates(orders, j);
+    if (candidates.length) {
+      // Same supplier and description is no proof: the user tells which, if any, this send created.
+      order = await chooseCreatedOrder(candidates);
+      if (!order) {
+        const updated = await journal.update({ phase: Phase.NEEDS_ATTENTION, reason: j.reason || 'header_unknown', checkedAt: Date.now() });
+        toast(t('res.notConfirmedKeepLocked'), 'info', 9000);
+        return updated;
+      }
+      await journal.update({ poNumber: order.number, confirmedBy: 'user', confirmedAt: Date.now() });
+    }
+    if (!order) {
+      const updated = await journal.update({ phase: Phase.NEEDS_ATTENTION, reason: j.reason || 'not_found', checkedAt: Date.now() });
+      toast(t('res.notFoundKeepLocked'), 'bad', 9000);
+      return updated;
+    }
+    const verdict = assessOrder(order, expectedCentsOf(j), { company, requester: j.requester });
+    const updated = await journal.update({
+      poNumber: order.number, status: order.status, statusLabel: order.statusLabel, amount: order.amount, verifiedAt: Date.now(),
+      phase: verdict.phase, reason: verdict.reason,
+    });
+    await patchHistory(draft.id, { poNumber: order.number, status: order.status, statusLabel: order.statusLabel, amount: order.amount, phase: updated.phase, reason: updated.reason });
+    toast(t('g.poStatus', { po: order.number, status: order.statusLabel || order.status }), verdict.phase === Phase.DONE ? 'ok' : 'info', 6000);
+    return updated;
+  } catch (err) {
+    toast(errorText(err), 'bad', 6000);
+    return j;
+  }
+}

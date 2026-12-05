@@ -1,0 +1,17 @@
+// What changed in each version (lib/whats-new.js), as Home and Settings & help → Help show it (1.60): this version's
+// changes, the earlier ones folded. `heading`: the title's level ('h2' on a page, 'h3' in a card of a tab).
+import { h, icon } from './dom.js';
+import { t } from '../lib/i18n.js';
+import { whatsNew } from '../lib/whats-new.js';
+
+export function whatsNewSection(version, { testId, heading = 'h2' } = {}) {
+  const [latest, ...earlier] = whatsNew(version);
+  if (!latest) return null;
+  const sub = heading === 'h2' ? 'h3' : 'h4';
+  const list = (entry) => h('ul', { class: 'wn-list' }, ...entry.items.map((key) => h('li', null, icon('check', { size: 14, cls: 'ok' }), h('span', null, t(key)))));
+  return h('section', { class: 'card whats-new', 'data-testid': testId },
+    h(heading, null, icon('sparkles', { size: heading === 'h2' ? 18 : 16 }), t('hm.whatsNew', { version: latest.version })),
+    list(latest),
+    earlier.length ? h('details', null, h('summary', null, t('hm.earlier')),
+      ...earlier.map((e) => h('div', { class: 'wn-earlier' }, h(sub, null, `PO Boost ${e.version}`), list(e)))) : null);
+}

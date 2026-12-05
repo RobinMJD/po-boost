@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Talentia Finance</title>
+</head>
+<body>
+<nav class="breadcrumb">
+<a class="breadcrumb-item" href="/talentiafinance/homepage.action?sessionId={{SID}}">Accueil</a>
+<a class="breadcrumb-item" href="/talentiafinance/engagement/enggestion/control.action?path=engEngde/criteresEngde&init=true&push=true&sessionId={{SID}}">ENGDE - Gestion des engagements</a>
+<span class="breadcrumb-item active">Recherche</span>
+</nav>
+<div class="container-fluid content-scrollable" id="tf-page-content">
+<input type="hidden" name="CSRFTOKEN" value="{{CSRF}}"/>
+<div class="list-buttons">
+<button type="button" id="back" name="back" value="Retour">Retour</button>
+<button type="button" id="engEngagementEntete.selectAll" name="engEngagementEntete.selectAll" value="Tous" onclick="window.location='/talentiafinance/engagement/enggestion/engagement/enggestion/engEngagementEntete/criteresENGDE.action?method=allAction&sessionId={{SID}}&push=true'">Tous</button>
+<button type="button" id="engEngagementEntete.selectSolde" name="engEngagementEntete.selectSolde" value="Soldés" onclick="window.location='/talentiafinance/engagement/enggestion/engagement/enggestion/engEngagementEntete/criteresENGDE.action?method=soldeAction&sessionId={{SID}}&push=true'">Soldés</button>
+<button type="button" id="engEngagementEntete.selectRecept" name="engEngagementEntete.selectRecept" value="Réceptionnés" onclick="window.location='/talentiafinance/engagement/enggestion/engagement/enggestion/engEngagementEntete/criteresENGDE.action?method=receptAction&sessionId={{SID}}&push=true'">Réceptionnés</button>
+</div>
+<div id="engEngagementEnteteValue_parent"><div id="engEngagementEnteteValue"></div></div>
+</div>
+<script>
+var listOptions = { componentId: 'engEngagementEnteteValue', sessionId: '{{SID}}', headers: { 'CSRFTOKEN': 'AAAA\\-BBBB\\-CCCC\\-DDDD\\-EEEE\\-FFFF\\-GGGG\\-HHHH' } };
+</script>
+</body>
+</html>

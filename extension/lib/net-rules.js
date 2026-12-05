@@ -1,0 +1,36 @@
+// The network rules PO Boost installs (background.js, declarativeNetRequest): its own requests to Talentia and VDoc carry
+// the Origin and Referer of the application's own pages, so server-side origin checks behave as for the normal UI. Only
+// PO Boost's requests (initiator: its extension id), only XHR/fetch, only Talentia's paths PO Boost calls, and VDoc's
+// pages read (GET): no other site, page, extension or request is touched. Pure: checked by tests and by the release.
+export const HEADER_RULE_ID = 1;
+export const VDOC_RULE_ID = 2;
+
+const escapeRegex = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+const headerRule = (id, priority, extensionId, origin, referer, condition) => ({
+  id,
+  priority,
+  action: {
+    type: 'modifyHeaders',
+    requestHeaders: [
+      { header: 'Origin', operation: 'set', value: origin },
+      { header: 'Referer', operation: 'set', value: referer },
+    ],
+  },
+  condition: { initiatorDomains: [extensionId], resourceTypes: ['xmlhttprequest'], ...condition },
+});
+
+// The rules for `config` ({ baseUrl, vdocBaseUrl, vdocOrdersUrl }: the organization settings, lib/org-config.js) and this
+// extension's id.
+export function headerRules(config, extensionId) {
+  if (!/^[a-p]{32}$/.test(String(extensionId || ''))) throw new Error('not an extension id');
+  const origin = new URL(config.baseUrl).origin;
+  // Finance (/talentiafinance/) and its portal (/talentiaAdmin/).
+  const rules = [headerRule(HEADER_RULE_ID, 1, extensionId, origin, `${origin}/talentiafinance/`, { regexFilter: `^${escapeRegex(origin)}/(talentiafinance|talentiaAdmin)/` })];
+  if (config.vdocBaseUrl) {
+    // VDoc pages only (/vdoc/), which PO Boost only reads, so it also holds when VDoc shares Talentia's host (development mock).
+    const vdoc = new URL(config.vdocBaseUrl).origin;
+    rules.push(headerRule(VDOC_RULE_ID, 2, extensionId, vdoc, config.vdocOrdersUrl || `${vdoc}/vdoc/`, { urlFilter: `|${vdoc}/vdoc/`, requestMethods: ['get'] }));
+  }
+  return rules;
+}

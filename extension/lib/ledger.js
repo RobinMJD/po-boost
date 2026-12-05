@@ -1,0 +1,75 @@
+// PO Boost's ledger of purchase orders: what Talentia's lists said of each PO the user could see, kept after the PO leaves
+// them. Talentia lists only POs being entered or awaiting approval (ENGDE) and approved POs still to receive (ENRDE): a PO
+// received in full or closed is in neither. The Finance pages count POs from here.
+// Talentia's data: it stays in this browser and is never in backups. A PO is forgotten 3 years after Talentia last listed
+// it; 5,000 POs at most (those listed last).
+
+export const LEDGER_RETENTION = Object.freeze({ days: 1096, max: 5000 });
+// A PO Talentia lists unchanged is written again (its "last seen" time) at most this often.
+const REFRESH_MS = 12 * 3600 * 1000;
+const DAY = 24 * 3600 * 1000;
+
+const isMap = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
+const isoDay = (v) => (/^\d{4}-\d{2}-\d{2}/.test(String(v || '')) ? String(v).slice(0, 10) : '');
+const flag = (v) => v === true || v === 'true';
+const money = (v) => Math.round((Number(v) || 0) * 100) / 100;
+const text = (v, max = 200) => String(v ?? '').trim().slice(0, max);
+
+export const ledgerKey = (company, number) => `${company}|${number}`;
+export const ledgerOf = (stored) => (isMap(stored?.pos) ? stored.pos : {});
+
+// What the ledger keeps of a PO, from its row in Talentia's lists (lib/talentia/engde.js normalizeOrderRow, `mine` from
+// mergeOrderLists). Cost centre and project are the PO's first two analytics axes.
+export function ledgerValues(o) {
+  const raw = isMap(o?.raw) ? o.raw : {};
+  return {
+    company: text(o?.company, 20), number: text(o?.number, 20), description: text(o?.description),
+    supplierCode: text(o?.supplierCode, 40), supplierName: text(o?.supplierName, 120),
+    department: text(o?.department, 40), nature: text(o?.nature, 40), costCenter: text(raw.fkAxe0, 40), project: text(raw.fkAxe1, 40),
+    requester: text(o?.requester, 60), createdBy: text(o?.createdBy, 60), mine: o?.mine === true,
+    date: isoDay(o?.date), realizationDate: isoDay(o?.realizationDate), approvedOn: isoDay(raw.dateValidation),
+    amount: money(o?.amount), received: money(o?.received), invoiced: money(o?.invoiced),
+    status: text(o?.status, 4), closed: flag(raw.isSolde), blocked: flag(raw.isBloque),
+    lastReceipt: isoDay(raw.dateReception), lastReceiptBy: text(raw.receptionBy, 60),
+  };
+}
+const FIELDS = Object.freeze(Object.keys(ledgerValues({})));
+const sameValues = (a, b) => FIELDS.every((f) => a[f] === b[f]);
+
+// The ledger once Talentia listed `orders` (one company's lists, as TalentiaService.setOrders has them). `complete`: both
+// lists were read in full, so a PO of `company` they no longer show has left them (`goneAt`); listed again, it is back.
+// Returns null when nothing changes (nothing to write).
+export function recordOrders(stored, orders, { company = '', complete = false, now = Date.now() } = {}) {
+  const prev = ledgerOf(stored);
+  const pos = { ...prev };
+  const listed = new Set();
+  let changed = false;
+  for (const o of Array.isArray(orders) ? orders : []) {
+    const values = ledgerValues(o);
+    if (!values.company || !values.number) continue;
+    const key = ledgerKey(values.company, values.number);
+    listed.add(key);
+    const old = isMap(prev[key]) ? prev[key] : null;
+    if (old && !old.goneAt && sameValues(old, values) && now - (Number(old.lastSeen) || 0) < REFRESH_MS) continue;
+    pos[key] = { ...values, firstSeen: Number(old?.firstSeen) || now, lastSeen: now, goneAt: null };
+    changed = true;
+  }
+  if (complete && company) {
+    for (const [key, e] of Object.entries(prev)) {
+      if (!isMap(e) || e.company !== company || e.goneAt || listed.has(key)) continue;
+      pos[key] = { ...e, goneAt: now };
+      changed = true;
+    }
+  }
+  return changed ? { v: 1, pos } : null;
+}
+
+// The retention above (at start). Returns `stored` itself when nothing goes.
+export function compactLedger(stored, now = Date.now()) {
+  if (!isMap(stored?.pos)) return stored;
+  const all = Object.entries(stored.pos);
+  const kept = all.filter(([, e]) => isMap(e) && now - (Number(e.lastSeen) || 0) <= LEDGER_RETENTION.days * DAY)
+    .sort((a, b) => (Number(b[1].lastSeen) || 0) - (Number(a[1].lastSeen) || 0))
+    .slice(0, LEDGER_RETENTION.max);
+  return kept.length === all.length ? stored : { ...stored, pos: Object.fromEntries(kept) };
+}

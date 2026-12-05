@@ -1,0 +1,18 @@
+<ajax-response>
+<response type="object" id="ajaxUpdater">
+<set-property id="fkSociete" property="value" value="100001"/>
+<set-property id="niveauEngagement" property="value" value="2" />
+<set-property id="_tswe_niveauEngagement" property="value" value="Commande"/>
+<set-property id="receptionPanel" property="style.display" value="flex"/>
+<set-property id="fkDemandeur" property="value" value="jdoe"/>
+<set-property id="fkDemandeurLibelle" property="value" value="DOE John"/>
+<set-property id="fkCodeService" property="value" value=""/>
+<set-property id="fkCodeServiceLibelle" property="value" value="" />
+<set-property id="dateEngagement" property="value" value="{{TODAY_FR}}"/>
+<set-property id="dateRealisation" property="value" value="{{TODAY_FR}}"/>
+<set-property id="isReceptionManuelle" property="value" value="0" />
+<set-property id="_tswe_isReceptionManuelle" property="value" value="Non"/>
+<set-style id="emailDiv" property="display" value="none" />
+<set-property id="isReceptionManuelle" property="disabled" value="true" />
+</response>
+</ajax-response>

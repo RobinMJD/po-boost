@@ -1,0 +1,63 @@
+{
+  "format": "po-boost-organization",
+  "version": 1,
+  "name": "Your organization",
+  "talentia": {
+    "url": "https://yourcompany.finance.talentiacloud.com",
+    "signInName": "yourcompany"
+  },
+  "vdoc": {
+    "url": "https://vdoc-yourcompany.fr.saas-talentia.eu",
+    "ordersApp": "purchase-orders",
+    "process": "PurchaseProcess",
+    "listBlock": "OrdersList",
+    "tasksBlock": "MyTasks",
+    "listTitle": "Orders I took part in",
+    "tasksTitle": "My tasks",
+    "approvedState": "Order approved",
+    "sentState": "Order email sent",
+    "mailWord": "email"
+  },
+  "lineLists": [
+    {
+      "company": "100001",
+      "nature": "OTHER",
+      "field": "category",
+      "items": [
+        ["CONSULTING", "Consulting"],
+        ["SOFTWARE", "Software"],
+        ["TRAINING", "Training"]
+      ]
+    },
+    {
+      "company": "100001",
+      "nature": "OTHER",
+      "field": "subcategory",
+      "category": "CONSULTING",
+      "items": [
+        ["CONS_IT", "IT consulting"],
+        ["CONS_LEGAL", "Legal advice"]
+      ]
+    },
+    {
+      "company": "100001",
+      "nature": "OTHER",
+      "field": "item",
+      "category": "CONSULTING",
+      "subcategory": "CONS_IT",
+      "items": [
+        ["ITSERVICES", "IT services", "600000"]
+      ]
+    },
+    {
+      "company": "100001",
+      "nature": "OTHER",
+      "field": "unit",
+      "items": [
+        ["D", "Days"],
+        ["H", "Hours"],
+        ["U", "Units"]
+      ]
+    }
+  ]
+}

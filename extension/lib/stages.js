@@ -1,0 +1,249 @@
+// Purchase orders by stage (1.24): where each PO stands in its life, as the Purchase orders page groups them.
+//   drafts    started in PO Boost, not sent yet (this browser)
+//   approval  until the supplier has the PO: being entered in Talentia, VDoc's approval levels, refused, approved with
+//             the supplier e-mail still to send, and sends PO Boost could not confirm
+//   active    approved and with the supplier (or VDoc does not say whether the e-mail went): receipts happen here
+//   closed    received in full or closed: Talentia's lists no longer show it (the ledger, lib/ledger.js, kept what they
+//             said), or a send Talentia's lists do not show
+//   all       every PO but drafts
+// Pure: lib/lifecycle.js's view of a PO in, its stage and quick filters out. Texts are i18n keys.
+import { ledgerOf, ledgerKey, ledgerValues } from './ledger.js';
+
+export const STAGES = Object.freeze(['drafts', 'approval', 'active', 'closed', 'all']);
+// Each stage's quick filters, in the order shown. 'renew' (To renew) is set by the page (ui/renew.js renewalsOf).
+export const STAGE_FILTERS = Object.freeze({
+  approval: Object.freeze(['you', 'waiting', 'email', 'entry', 'attention']),
+  active: Object.freeze(['due', 'received', 'notRequired', 'blocked', 'later', 'renew']),
+});
+
+const APPROVAL_PHASES = new Set(['entry', 'attention', 'refused', 'approval', 'email', 'other']);
+const ACTIVE_PHASES = new Set(['approved', 'receipt', 'partial']);
+
+// The stage of a PO from its lifecycle (lib/lifecycle.js poLifecycle, or closedLife below). Sends Talentia's lists do
+// not show (unlisted, or not compared yet) are closed: what PO Boost last saw of them says more.
+export function stageOf(life) {
+  if (!life) return 'approval';
+  if (ACTIVE_PHASES.has(life.phase)) return 'active';
+  if (APPROVAL_PHASES.has(life.phase)) return 'approval';
+  return 'closed';
+}
+
+// The quick filters a PO is in.
+export function filtersOf(life) {
+  const out = new Set();
+  if (!life) return out;
+  if (life.tone === 'you') out.add('you');
+  if (life.phase === 'approval') out.add('waiting');
+  if (life.phase === 'email') out.add('email');
+  if (life.phase === 'entry') out.add('entry');
+  if (['attention', 'refused', 'other'].includes(life.phase)) out.add('attention');
+  if (['due', 'late', 'missing'].includes(life.month)) out.add('due');
+  if (life.month === 'received') out.add('received');
+  if (life.month === 'notRequired') out.add('notRequired');
+  if (life.month === 'blocked') out.add('blocked');
+  if (life.month === 'notStarted') out.add('later');
+  return out;
+}
+
+// What the page's address asks for (`params`: URLSearchParams): ?stage=active&filter=due, and the addresses of earlier
+// versions (?show=due, ?tab=local, #receipts). `fallback`: the stage when the address says none.
+const LEGACY_SHOWS = Object.freeze({
+  you: ['approval', 'you'], approval: ['approval', 'waiting'], entry: ['approval', 'entry'], attention: ['approval', 'attention'],
+  receive: ['active', null], due: ['active', 'due'],
+});
+export function routeOf(params, fallback = 'active') {
+  const get = (k) => (params && typeof params.get === 'function' ? params.get(k) : null);
+  const stage = get('stage');
+  if (STAGES.includes(stage)) {
+    const filter = get('filter');
+    return { stage, filter: STAGE_FILTERS[stage]?.includes(filter) ? filter : null };
+  }
+  const legacy = LEGACY_SHOWS[get('show')];
+  if (legacy) return { stage: legacy[0], filter: legacy[1] };
+  if (['local', 'drafts'].includes(get('tab'))) return { stage: 'drafts', filter: null };
+  return { stage: STAGES.includes(fallback) ? fallback : 'active', filter: null };
+}
+
+// ---------------------------------------------------------------- closed POs
+
+const isMap = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
+const num = (v) => Number(v) || 0;
+
+// How a PO Talentia's lists no longer show ended, as far as they said: 'beforeApproval' (it left them before approval:
+// refused, withdrawn or deleted), 'closed' (marked closed with something left to receive), 'received' (received in full),
+// or 'left' (it left the receipts list partly received: received in full or closed, which the lists do not say).
+// A PO Talentia lists among its POs received in full or closed (1.52, `listedAs`) is what that list says.
+export function closedStateOf(e) {
+  if (e?.listedAs === 'closed') return 'closed';
+  if (e?.listedAs === 'received') return 'received';
+  const status = String(e?.status ?? '');
+  if (status === '0' || status === '8') return 'beforeApproval';
+  if (e.closed && num(e.received) < num(e.amount) - 0.005) return 'closed';
+  if (num(e.received) >= num(e.amount) - 0.005) return 'received';
+  return 'left';
+}
+
+// The POs of `company` Talentia's lists no longer show (the ledger keeps them), the latest gone first.
+export function closedEntries(stored, { company = '' } = {}) {
+  return Object.values(ledgerOf(stored))
+    .filter((e) => isMap(e) && e.goneAt && e.number && (!company || e.company === company))
+    .sort((a, b) => num(b.goneAt) - num(a.goneAt) || String(b.number).localeCompare(String(a.number)));
+}
+
+export const closedKey = (e) => ledgerKey(e.company, e.number);
+
+// A PO of Talentia's lists of POs received in full or closed (1.52, lib/talentia/service.js loadClosedOrders) as a ledger
+// entry: what those lists say of it, which list (`listedAs`), and since when it is closed (`closedOn`, Talentia's
+// dateSolde).
+export function closedEntryOf(order) {
+  const raw = order?.raw || {};
+  return { ...ledgerValues(order), listedAs: order?.source === 'closed' ? 'closed' : 'received', closedOn: /^\d{4}-\d{2}-\d{2}/.test(String(raw.dateSolde || '')) ? String(raw.dateSolde).slice(0, 10) : '', goneAt: null };
+}
+
+// A ledger entry as a Talentia list row (lib/talentia/engde.js normalizeOrderRow's shape), for the screens that show
+// POs; `ledger` keeps the entry, `goneAt` when it left the lists.
+export function orderFromLedger(e) {
+  return {
+    id: '', number: String(e.number), description: e.description || '', date: e.date || '', realizationDate: e.realizationDate || '',
+    company: e.company || '', supplierCode: e.supplierCode || '', supplierName: e.supplierName || '', department: e.department || '', nature: e.nature || '',
+    headerNote: '', amount: num(e.amount), received: num(e.received), invoiced: num(e.invoiced), status: String(e.status ?? ''), statusLabel: '',
+    level: '', createdBy: e.createdBy || '', requester: e.requester || '', createdAt: '', hasAttachments: false, mine: e.mine === true,
+    raw: {
+      fkAxe0: e.costCenter || '', fkAxe1: e.project || '', dateValidation: e.approvedOn || '', dateReception: e.lastReceipt || '',
+      receptionBy: e.lastReceiptBy || '', isSolde: e.closed === true, isBloque: e.blocked === true, dateRealisation: e.realizationDate || '',
+    },
+    ledger: e, goneAt: num(e.goneAt) || null,
+  };
+}
+
+// The life of a closed PO, in lib/lifecycle.js's shape: every step done as far as the ledger says, its state, and since
+// when Talentia's lists no longer show it.
+export function closedLife(e) {
+  const state = closedStateOf(e);
+  const before = state === 'beforeApproval';
+  const day = (iso) => (iso ? { ts: new Date(`${iso}T00:00:00`).getTime(), time: false } : null);
+  const amount = num(e.amount);
+  const received = num(e.received);
+  const steps = [
+    { id: 'created', status: 'done', at: day(e.date), po: String(e.number), poBoost: false },
+    { id: 'submitted', status: String(e.status) === '0' ? 'unknown' : 'done' },
+    { id: 'approval', status: before ? 'unknown' : 'done', at: day(e.approvedOn), levels: [] },
+    { id: 'email', status: before ? 'unknown' : 'done' },
+    // Left partly received: received in full or closed, which the lists do not say.
+    { id: 'receipt', status: before || state === 'left' ? 'unknown' : 'done', received, amount, closed: state === 'closed' },
+  ];
+  // Said by Talentia's list of POs received in full or closed (1.52): its last receipt, or when it was closed.
+  const listed = e.listedAs === 'received' || e.listedAs === 'closed';
+  const params = { when: num(e.goneAt), received, amount, last: e.lastReceipt || '', by: e.lastReceiptBy || '', closedOn: e.closedOn || '' };
+  return {
+    phase: 'closed', state, tone: before || state === 'closed' ? 'muted' : 'ok', who: [], me: false, next: null, docId: null,
+    title: { key: `lc.closed.${state}` },
+    note: !listed ? { key: 'lc.closed.since', params: { when: num(e.goneAt) } }
+      : e.listedAs === 'closed' && e.closedOn ? { key: 'lc.closed.closedOn', params: { date: e.closedOn } }
+        : e.lastReceipt ? { key: 'lc.closed.lastOn', params: { date: e.lastReceipt } } : null,
+    hint: { key: listed ? `lc.closed.${state}Listed` : `lc.closed.${state}Hint`, params },
+    steps, byId: Object.fromEntries(steps.map((s) => [s.id, s])),
+  };
+}
+
+// ---------------------------------------------------------------- columns
+
+// The columns each stage can show (in the order offered), those it shows until the user chooses (settings.columns), and
+// those always shown: the PO, its description, and where it stands at that stage (its actions hang there).
+const COMMON = ['supplierCode', 'createdBy', 'requester', 'department', 'costCenter', 'project', 'nature'];
+export const STAGE_COLUMNS = Object.freeze({
+  approval: Object.freeze(['number', 'description', 'supplier', 'amount', 'date', 'approval', 'waiting', 'approver', 'realizationDate', ...COMMON]),
+  active: Object.freeze(['number', 'description', 'supplier', 'amount', 'received', 'month', 'remaining', 'invoiced', 'lastReceipt', 'lastReceiptBy', 'date',
+    'approvedOn', 'realizationDate', ...COMMON]),
+  closed: Object.freeze(['number', 'description', 'supplier', 'amount', 'received', 'closed', 'invoiced', 'lastReceipt', 'lastReceiptBy', 'date', 'approvedOn', ...COMMON]),
+  all: Object.freeze(['number', 'description', 'supplier', 'amount', 'date', 'status', 'received', 'remaining', 'invoiced', 'lastReceipt', 'lastReceiptBy',
+    'approvedOn', 'realizationDate', ...COMMON]),
+});
+export const DEFAULT_COLUMNS = Object.freeze({
+  approval: Object.freeze(['number', 'description', 'supplier', 'amount', 'date', 'approval']),
+  active: Object.freeze(['number', 'description', 'supplier', 'amount', 'received', 'month']),
+  closed: Object.freeze(['number', 'description', 'supplier', 'amount', 'received', 'closed']),
+  all: Object.freeze(['number', 'description', 'supplier', 'amount', 'date', 'status']),
+});
+export const FIXED_COLUMNS = Object.freeze({
+  approval: Object.freeze(['number', 'description', 'approval']), active: Object.freeze(['number', 'description', 'month']),
+  closed: Object.freeze(['number', 'description', 'closed']), all: Object.freeze(['number', 'description', 'status']),
+});
+export const COLUMN_STAGES = Object.freeze(Object.keys(STAGE_COLUMNS));
+
+// A stage's columns as chosen: known ones only, once each, the PO and its description first, where it stands always
+// there (appended when missing).
+function cleanColumns(stage, ids) {
+  const allowed = STAGE_COLUMNS[stage];
+  const out = [...new Set((Array.isArray(ids) ? ids : []).filter((id) => allowed.includes(id)))].filter((id) => id !== 'number' && id !== 'description');
+  for (const id of FIXED_COLUMNS[stage].slice(2)) if (!out.includes(id)) out.push(id);
+  return ['number', 'description', ...out];
+}
+
+// The columns stage `stage` shows (settings.columns, else its default ones).
+export function columnsOf(settings, stage) {
+  const saved = settings?.columns?.[stage];
+  return Array.isArray(saved) ? cleanColumns(stage, saved) : [...DEFAULT_COLUMNS[stage]];
+}
+
+// settings.columns as it can be kept or carried by a backup: only the stages chosen, each cleaned; null for none.
+export function columnsSetting(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const out = {};
+  for (const stage of COLUMN_STAGES) {
+    if (Array.isArray(value[stage]) && value[stage].length <= 60) out[stage] = cleanColumns(stage, value[stage].filter((id) => typeof id === 'string'));
+  }
+  return Object.keys(out).length ? out : null;
+}
+
+// Settings with stage `stage` showing `ids` (null: back to its default ones).
+export function withColumns(settings, stage, ids) {
+  const base = settings && typeof settings === 'object' ? settings : {};
+  const columns = { ...(columnsSetting(base.columns) || {}) };
+  if (ids) columns[stage] = cleanColumns(stage, ids);
+  else delete columns[stage];
+  const next = { ...base };
+  if (Object.keys(columns).length) next.columns = columns;
+  else delete next.columns;
+  return next;
+}
+
+// ---------------------------------------------------------------- export columns
+
+// What an export of a stage holds (1.46): the columns the list shows ('shown'), or columns of the user's choice
+// ('chosen'): any the stage offers, in any order, at least one, the PO and its description included only when ticked.
+// Kept per stage with the last choice (settings.exportColumns: { [stage]: { ids, use } }), in backups with the interface.
+const cleanExportIds = (stage, ids) => [...new Set((Array.isArray(ids) ? ids : []).filter((id) => typeof id === 'string' && STAGE_COLUMNS[stage].includes(id)))];
+
+// settings.exportColumns as it can be kept or carried by a backup: only the stages with columns chosen, cleaned; null for
+// none.
+export function exportColumnsSetting(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const out = {};
+  for (const stage of COLUMN_STAGES) {
+    const v = value[stage];
+    if (!v || typeof v !== 'object' || Array.isArray(v) || !Array.isArray(v.ids) || v.ids.length > 60) continue;
+    const ids = cleanExportIds(stage, v.ids);
+    if (ids.length) out[stage] = { ids, use: v.use === 'chosen' ? 'chosen' : 'shown' };
+  }
+  return Object.keys(out).length ? out : null;
+}
+
+// What an export of stage `stage` holds: { ids: the columns chosen (null until chosen), use: 'shown' | 'chosen' }.
+export function exportColumnsOf(settings, stage) {
+  const saved = exportColumnsSetting(settings?.exportColumns)?.[stage];
+  return saved ? { ids: [...saved.ids], use: saved.use } : { ids: null, use: 'shown' };
+}
+
+// Settings with stage `stage` exporting `use`, its chosen columns `ids` (none: forgotten, and the columns shown used).
+export function withExportColumns(settings, stage, { ids, use }) {
+  const base = settings && typeof settings === 'object' ? settings : {};
+  const all = { ...(exportColumnsSetting(base.exportColumns) || {}) };
+  const kept = cleanExportIds(stage, ids);
+  if (kept.length) all[stage] = { ids: kept, use: use === 'chosen' ? 'chosen' : 'shown' };
+  else delete all[stage];
+  const next = { ...base };
+  if (Object.keys(all).length) next.exportColumns = all;
+  else delete next.exportColumns;
+  return next;
+}

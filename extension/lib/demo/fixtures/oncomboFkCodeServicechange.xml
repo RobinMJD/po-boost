@@ -1,0 +1,34 @@
+<ajax-response>
+<response type="object" id="ajaxUpdater">
+<set-property id="adresse1Travaux" property="value" value="" />
+<set-property id="adresse2Travaux" property="value" value="" />
+<set-property id="adresse3Travaux" property="value" value="" />
+<set-property id="codePostalTravaux" property="value" value="" />
+<set-property id="villeTravaux" property="value" value="" />
+<set-property id="fkAxe0" property="value" value="C90010" />
+<set-property id="fkAxe1" property="value" value="P90000" />
+<set-property id="fkAxe2" property="value" value="IT500" />
+<set-property id="fkAxe3" property="value" value="" />
+<set-property id="fkAxe4" property="value" value="" />
+<set-property id="fkAxe5" property="value" value="" />
+<set-property id="fkAxe6" property="value" value="" />
+<set-property id="fkAxe7" property="value" value="" />
+<set-property id="fkAxe8" property="value" value="" />
+<set-property id="fkAxe9" property="value" value="" />
+<set-property id="fkCompte" property="value" value="" />
+<set-property id="fkRubrique" property="value" value="" />
+<set-property id="fkAxe0Libelle" property="value" value="IT DIGITAL SERVICES" />
+<set-property id="fkAxe1Libelle" property="value" value="Projet par d&#233;faut" />
+<set-property id="fkAxe2Libelle" property="value" value="Digital" />
+<set-property id="fkAxe3Libelle" property="value" value="" />
+<set-property id="fkAxe4Libelle" property="value" value="" />
+<set-property id="fkAxe5Libelle" property="value" value="" />
+<set-property id="fkAxe6Libelle" property="value" value="" />
+<set-property id="fkAxe7Libelle" property="value" value="" />
+<set-property id="fkAxe8Libelle" property="value" value="" />
+<set-property id="fkAxe9Libelle" property="value" value="" />
+<set-property id="fkCompteLibelle" property="value" value="" />
+<set-property id="fkRubriqueLibelle" property="value" value="" />
+<set-property id="fkCodeServiceLibelle" property="value" value="IT DIGITAL SERVICES" />
+</response>
+</ajax-response>

@@ -1,0 +1,708 @@
+import { h, icon, clear } from '../ui/dom.js';
+import { openModal, busyClick, linkButton, promptDialog, toast, dataWait } from '../ui/components.js';
+import { receiptHistory } from '../ui/receipt-history.js';
+import { t, tn, getLanguage, errorText } from '../lib/i18n.js';
+import { displayMoney, displayDate, displayNumber, lineTotal } from '../lib/format.js';
+import { draftTotal, cloneAsNewDraft, lineReference } from '../lib/model.js';
+import * as store from '../lib/store.js';
+import { lifeOf, lifecycleTimeline, phaseChip, phaseText, poBoostTag, whenText, vdocActionUrl, noteText } from '../ui/lifecycle.js';
+import { monthBox } from '../ui/receipt-months.js';
+import { budgetView } from '../ui/approval.js';
+import { paceCard, lineMeter } from '../ui/pace.js';
+import { markEditor, managedSwitch } from '../ui/marks.js';
+import { attachmentsBlock } from '../ui/attachments.js';
+import { createSorter } from '../ui/sort.js';
+import { isOn } from '../lib/features.js';
+import { closedLife, closedStateOf, stageOf, closedEntryOf } from '../lib/stages.js';
+import { openReceiptDialog, receivable } from '../ui/receipt.js';
+import { lastQuantities } from '../lib/receipts.js';
+import { lockBanner } from '../ui/receipt-lock.js';
+import { unitsOfLines } from '../lib/receipt-plan.js';
+import { linesOfUnits, unitsKey, draftUnitsLines } from '../lib/po-units.js';
+import { rateOf, estimatedUnits } from '../lib/po-rates.js';
+import { dayRateDialog } from '../ui/day-rate.js';
+import { notesPanel } from '../ui/po-notes.js';
+import { renewalReason, periodText, remindLaterDialog, hideRenewalDialog } from '../ui/renew.js';
+
+// Dialogs open per PO: opening the same one again (a second click, a double click) shows the one already open.
+const openDialogs = new Map();
+// The rate behind a PO's units shown (1.59): asked once, kept for the next PO pages of this tab.
+let rateShown = false;
+
+// A PO from A to Z: its timeline (Talentia, VDoc's approval levels, supplier e-mail, receipt) next to its header,
+// what is received against its period (ui/pace.js), VDoc budget and lines. Also shows PO Boost's own send records
+// Talentia does not show (`order` null).
+// Read-only: Talentia's view of the lines and VDoc's order page are reads.
+//   sent: PO Boost's send record; compared: how far Talentia could be compared (records only);
+//   onUseAgain(): starts a new draft from it; onCheck(): re-checks PO Boost's send record;
+//   onRenew(): a new draft for its next period (ui/renew.js); renewal: why renewing it is suggested now (ui/renew.js
+//   renewalsOf), shown under its key figures.
+// `focus`: 'attachments' to show them first (after a send).
+// `archived`: `order` is a PO Talentia's lists no longer show (lib/stages.js orderFromLedger): what PO Boost kept of it,
+// nothing read from Talentia (it would not find it).
+// The page follows the PO's stage (lib/stages.js, 1.28): its key figures first (who it waits for and since when; what
+// is received and still to receive; how it ended), its main action (Receive), then its sections in tabs (1.62), one at a
+// time: Overview (its progress, with the budget while in approval, what is received against time once approved),
+// Receipts, Lines, Notes (the user's own and the shared ones), Files and Details (its header, the budget once approved,
+// what PO Boost sent). Each figure shows once: the tabs say what is not in the key figures.
+export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUseAgain = null, onCheck = null, onRenew = null, renewal = null, focus = null, archived = false } = {}) {
+  const key = order ? `po:${order.company || ''}|${order.number}` : `rec:${sent?.id || sent?.draftId || ''}`;
+  if (openDialogs.get(key)?.open) return openDialogs.get(key);
+  const lang = getLanguage();
+  const raw = order?.raw || {};
+  const po = order?.number || sent?.poNumber || '';
+  let record = sent;
+  const draft = () => record?.draft || null;
+  // VDoc follows POs in its workflow (8) and approved ones (2); a PO being entered (0) is not there yet.
+  // A PO Talentia lists among those received in full or closed (1.52, lib/talentia/service.js loadClosedOrders): closed,
+  // and read from Talentia like any listed PO (its lines, receipts, invoices, attachments).
+  const closedListed = !!order && !archived && (order.source === 'received' || order.source === 'closed');
+  const closedEntry = () => (closedListed ? closedEntryOf(order) : order?.ledger);
+  const inVdoc = !!order && !archived && !closedListed && ['8', '2'].includes(String(order.status)) && !!ctx.vdoc?.enabled;
+  // A PO Talentia lists: its lines, attachments and what is received against its period are read from Talentia.
+  const listed = !!order && !archived;
+  let vdoc = inVdoc ? { status: 'loading', found: false } : null;
+  let generation = 0;
+  // Received against time: the lines are shown against the same period as the PO.
+  let paceBox = null;
+  let pace = null;
+  let lines = null;
+  // The facts as last drawn (drawn again once the lines, or the last receipt's quantities, are known).
+  let factsLife = null;
+  // Still being read: the last receipt's quantities from PO Boost's journal (the lines: linesPending).
+  let bookedPending = false;
+  // Its receipts (ui/receipt-history.js), once drawn.
+  let receiptsBox = null;
+  // Its units as remembered (lib/po-units.js), or as the PO PO Boost sent had them: the page counts in units at once,
+  // while Talentia's lines are read again (1.49).
+  const knownLines = () => (order ? linesOfUnits(ctx.poUnits?.[unitsKey(order)]) : null) || (record?.draft ? draftUnitsLines(record.draft) : null);
+  const unitLines = () => lines || knownLines();
+  let lastBooked = null;
+  // A Talentia PO can be a favorite and carry tags, and have attachments.
+  let markBox = null;
+  let linesPending = false;
+  // "Managed by me" (1.43), for a colleague's PO: it then counts as the user's own.
+  const managedBox = order?.mine === false && order.number ? managedSwitch(order) : null;
+  let attachBox = null;
+  let footer = [];
+  // The stage the page is laid out for, as when it opened (what VDoc says later updates the figures, not the layout).
+  const stage = archived || closedListed ? 'closed' : !order ? 'record' : stageOf(lifeOf(ctx, { order, sent }));
+
+  const onVdocChange = () => {
+    if (!modal.open) return;
+    // Signed in meanwhile (in the tab Connect opened, or in VDoc itself): read again. Otherwise show what VDoc says now.
+    if (vdoc?.status === 'signed_out' && ctx.vdoc.state.status === 'ok') loadVdoc();
+    else renderProgress();
+  };
+  const modal = openModal({
+    title: po ? t('pd.title', { po }) : t('pd.titleRecord'), testId: 'po-details', size: 'xl',
+    onClose: () => {
+      openDialogs.delete(key);
+      ctx.vdoc?.removeEventListener('change', onVdocChange);
+      ctx.lockEvents?.removeEventListener('change', onLocks);
+      ctx.clock?.removeEventListener('tick', onClock);
+      receiptsBox?.dispose();
+      notesBox?.dispose();
+      paceBox?.dispose();
+      markBox?.dispose();
+      managedBox?.dispose();
+      attachBox?.dispose();
+    },
+  });
+  openDialogs.set(key, modal);
+  // Talentia's lines, read once; their session then opens the PO's attachments without opening another.
+  const linesRead = listed ? ctx.service.orderLines(order) : null;
+  linesPending = !!linesRead;
+  if (listed) {
+    // Favorites and tags, when shown (Settings & help).
+    markBox = isOn(ctx.settings, 'marks') ? markEditor(order) : null;
+    // While files are being sent the dialog stays open, whatever closes it: it would lose what Talentia kept.
+    attachBox = attachmentsBlock(ctx, order, {
+      session: linesRead.then((r) => (r.lines ? r.session : false), () => null),
+      onLoaded: () => {
+        if (!modal.open) return;
+        renderVdocBox();
+        setCount('files', attachBox.count);
+      },
+      onBusy: (busy) => {
+        modal.setDismissible(!busy);
+        for (const button of footer) button.disabled = busy;
+        if (!busy) setCount('files', attachBox.count);
+      },
+    });
+    paceBox = makePace();
+  }
+
+  function makePace() {
+    return paceCard(order, {
+      timed: isOn(ctx.settings, 'pace'),
+      onRender: (p) => {
+        pace = p;
+        renderLines();
+      },
+    });
+  }
+
+  const date = (v) => (v ? displayDate(String(v).slice(0, 10), lang) : '');
+  const kv = (rows) => h('div', { class: 'kv' }, ...rows.filter(([, v]) => v != null && v !== '').flatMap(([k, v]) => [h('div', { class: 'k' }, k), h('div', { class: 'v' }, v)]));
+  const block = (title, ...children) => h('div', { class: 'review-block' }, h('h4', null, title), ...children);
+  const skeleton = (rows) => h('div', { class: 'pd-skeleton' }, h('span', { class: 'sr-only' }, t('pd.loadingLines')),
+    ...Array.from({ length: rows }, () => h('div', { class: 'skeleton', 'aria-hidden': 'true' })));
+
+  // Buttons made once: a running one stays busy whatever is redrawn around it.
+  const checkBtn = onCheck ? h('button', {
+    type: 'button', class: 'btn sm', 'data-testid': 'po-check',
+    onclick: busyClick(async () => {
+      await onCheck();
+      record = (await store.get(store.KEYS.history, [])).find((e) => e.id === record.id) || record;
+      renderProgress();
+    }),
+  }, icon('refresh', { size: 14 }), t('or.check')) : null;
+  const connectBtn = h('button', { type: 'button', class: 'btn sm primary', 'data-testid': 'po-approval-connect', onclick: busyClick(() => ctx.connectVdoc()) },
+    icon('login', { size: 14 }), t('vd.connect'));
+  const retryBtn = h('button', { type: 'button', class: 'btn sm', 'data-testid': 'po-approval-retry', onclick: busyClick(() => loadVdoc()) },
+    icon('refresh', { size: 14 }), t('vd.checkAgain'));
+  const saveTemplateBtn = draft() && isOn(ctx.settings, 'templates') ? h('button', {
+    type: 'button', class: 'btn sm', 'data-testid': 'po-save-template',
+    onclick: busyClick(async () => {
+      const name = await promptDialog({ title: t('np.saveTemplate'), label: t('tp.namePrompt'), value: draft().description || '' });
+      if (!name) return;
+      const tpl = { id: 't_' + Date.now().toString(36), name, createdAt: Date.now(), draft: cloneAsNewDraft(draft()) };
+      await store.update(store.KEYS.templates, (all) => [tpl, ...all], []);
+      toast(t('tp.saved'));
+    }),
+  }, icon('save', { size: 14 }), t('np.saveTemplate')) : null;
+
+  const head = h('div', { class: 'pd-head' });
+  const facts = h('div', { class: 'pd-facts', 'data-testid': 'po-facts', 'data-stage': stage });
+  // Locked in Talentia (1.48): said above the figures while it is known, and followed while the page is open.
+  const lockBox = h('div', { class: 'pd-lock' });
+  const renderLock = () => lockBox.replaceChildren(...[stage === 'active' && listed ? lockBanner(ctx, order, { onCheck: () => checkLock(true) }) : null].filter(Boolean));
+  // Still locked? Asked by the user (said whatever Talentia answers), or by itself as the page opens (1.56, quietly; a PO
+  // found free is said by the app, once).
+  async function checkLock(manual) {
+    try {
+      const out = await ctx.checkLock(order, { manual });
+      // Free: its banner (and the button pressed) gone, Receive takes the focus.
+      const lost = !document.activeElement || document.activeElement === document.body || lockBox.contains(document.activeElement);
+      if (manual && out === 'free' && lost && receiveBtn?.isConnected) receiveBtn.focus();
+      if (!manual || !out || out === 'free') return;
+      toast(t(`lock.${out === 'locked' ? 'still' : out}`, { po: order.number }), 'info', 7000);
+    } catch (err) {
+      if (manual) toast(t('lock.checkFailed', { po: order.number, error: errorText(err) }), 'bad', 10000);
+    }
+  }
+  // The month's last hours (1.54): its state says the time left, kept up to date.
+  const onClock = () => { if (modal.open) renderProgress(); };
+  const onLocks = () => {
+    if (!modal.open) return;
+    renderLock();
+    receiptsBox?.render();
+  };
+  // Its period ends soon (or it is almost all received): renewing it for the next one, suggested. Postponed to a day the
+  // user picks, or hidden for this PO or all of them (1.63, ui/renew.js): the banner then goes.
+  const answered = (done) => { if (done) renewNote?.remove(); };
+  const renewNote = onRenew && renewal && stage === 'active' && ctx.renewSuggested?.() !== false ? h('div', { class: 'banner info pd-renew', 'data-testid': 'po-renew-note' }, icon('calendar'),
+    h('div', { class: 'grow' }, h('b', null, renewalReason(renewal)), ' ', t('rn.suggest', { period: periodText(renewal.next) })),
+    h('div', { class: 'pd-renew-actions' },
+      h('button', { type: 'button', class: 'btn sm ghost', 'data-testid': 'po-renew-hide', onclick: busyClick(async () => answered(await hideRenewalDialog(ctx, order, renewal)), { quiet: true }) },
+        icon('eyeOff', { size: 14 }), t('rn.hide')),
+      h('button', { type: 'button', class: 'btn sm', 'data-testid': 'po-renew-later', onclick: busyClick(async () => answered(await remindLaterDialog(ctx, order, renewal)), { quiet: true }) },
+        icon('clock', { size: 14 }), t('rn.later')),
+      h('button', { type: 'button', class: 'btn sm primary', 'data-testid': 'po-renew', onclick: () => { modal.close(); onRenew(); } }, icon('calendar', { size: 14 }), t('rn.renewShort')))) : null;
+  // Receive, right here, for an approved PO with something left to receive; the page follows what it booked.
+  const receiveBtn = order && !archived ? h('button', {
+    type: 'button', class: 'btn sm primary', 'data-testid': 'po-receive', title: t('rc.receiveTip', { po: order.number }),
+    onclick: () => openReceiptDialog(ctx, order, { onDone: afterReceipt }),
+  }, icon('truck', { size: 14 }), t('rc.receive')) : null;
+  const vdocBox = h('div');
+  const progressBody = h('div');
+  const progress = h('section', { class: 'pd-progress', 'data-testid': 'po-approval', 'data-status': vdoc ? 'loading' : 'none' },
+    h('h4', null, t('pd.progress')), vdocBox, progressBody);
+  const budgetBox = h('div', { class: 'review-block', hidden: true, 'data-testid': 'po-budget-block' });
+  const linesBox = h('div', { 'data-testid': 'po-lines' }, skeleton(3));
+  // Drawn once the tabs exist (1.62).
+  let fitOverview = () => {};
+
+  function renderProgress() {
+    const found = vdoc?.found ? vdoc : null;
+    const life = archived || closedListed ? closedLife(closedEntry()) : lifeOf(ctx, { order, sent: record, history: found?.doc.history || null, compared });
+    const actions = {};
+    if (life.next === 'email' || life.next === 'approve') {
+      const href = found?.taskUrl || vdocActionUrl(ctx, life);
+      if (href) {
+        actions[life.next === 'email' ? 'email' : 'approval'] = [linkButton({
+          href, label: t(`lc.next.${life.next}`), iconName: life.next === 'email' ? 'send' : 'check', cls: 'btn sm primary', title: t(`lc.next.${life.next}Tip`), testId: 'po-next',
+        })];
+      }
+    }
+    if (checkBtn && (life.next === 'check' || life.recordNeedsCheck || (!order && record))) {
+      actions[life.byId.created.status === 'attention' ? 'created' : 'submitted'] = [checkBtn];
+    }
+    const receipt = archived || closedListed ? h('div', { class: 'tl-detail', 'data-testid': 'po-closed-hint' }, closedHint(life)) : order ? monthBox(ctx, order, life, { onChange: renderProgress }) : null;
+    progressBody.replaceChildren(lifecycleTimeline(ctx, life, { actions, comments: found?.doc.approverComments || [], extra: { receipt }, amounts: !order }));
+    head.replaceChildren(
+      h('div', { class: 'pd-head-main' }, phaseChip(life), record ? poBoostTag(record) : null,
+        h('span', { class: 'pd-desc' }, order?.description || draft()?.description || '')),
+      h('div', { class: 'pd-links' },
+        managedBox?.el || null,
+        receiveBtn && receivable(order) ? receiveBtn : null,
+        found?.url ? linkButton({ href: found.url, label: t('vd.openDoc'), testId: 'po-approval-open' }) : null,
+        found?.pdfUrl ? linkButton({ href: found.pdfUrl, label: t('vd.pdf'), iconName: 'file', testId: 'po-approval-pdf' }) : null));
+    renderFacts(life);
+    renderVdocBox();
+  }
+
+  // The PO's latest receipt, as Talentia's list says it (the month's state is the header's chip).
+  // Its units, when PO Boost booked it (the quantities it entered, on the same day as Talentia's latest receipt).
+  function lastReceipt(units, wait = null) {
+    const last = String(order?.raw?.dateReception || '').slice(0, 10);
+    const by = String(order?.raw?.receptionBy || '');
+    const known = /^\d{4}-\d{2}-\d{2}$/.test(last) && (Number(order?.received) || 0) > 0;
+    const booked = units && lastBooked && String(lastBooked.date).slice(0, 10) === last;
+    const qty = !booked ? 0 : units.estimated ? units.of(lastBooked.amount)
+      : Object.values(lastBooked.quantities).reduce((s, q) => s + (Number(q) || 0), 0);
+    let sub = !known ? null : qty > 0 ? (by ? t('pd.fact.unitsBy', { units: units.text(qty), by }) : units.text(qty)) : by ? t('pd.fact.by', { by }) : null;
+    // Its units may still come: a small turning icon before "by …" until the lines and the journal are read.
+    if (known && !qty && wait) sub = h('span', null, wait(), ' ', sub || '');
+    return h('div', { class: 'pd-fact', 'data-testid': 'po-fact-last' },
+      h('div', { class: 'k' }, t('pd.fact.lastReceipt')), h('div', { class: 'v' }, known ? displayDate(last, lang) : t('lc.noReceiptYet')),
+      sub ? h('div', { class: 's' }, sub) : null);
+  }
+
+  // The PO in units (lib/receipt-plan.js unitsOfLines), with `text(n)`: "12.5 J" (Talentia's unit code, as the lines
+  // show it). Without units in its lines, in estimated days at the day rate the user entered (1.50, lib/po-rates.js):
+  // "≈ 57.9 J". Null otherwise, and only percentages show.
+  function unitsOf(rows) {
+    const u = unitsOfLines(rows);
+    if (u) return { ...u, text: (n) => `${displayNumber(n, lang)} ${u.unit}` };
+    const e = order ? estimatedUnits(order.amount, rateOf(ctx.poRates, order)) : null;
+    return e && { ...e, text: (n) => `≈ ${displayNumber(n, lang, 1)} ${e.unit}` };
+  }
+
+  // A PO whose lines have no units can be counted in days at a rate the user enters (1.50, ui/day-rate.js): offered
+  // under its ordered amount once its lines are known; the estimate shown there changes it.
+  const editRate = () => dayRateDialog(ctx, order, {
+    onSaved: () => {
+      if (!modal.open) return;
+      if (factsLife) renderFacts(factsLife);
+      receiptsBox?.render();
+    },
+  });
+  const rateButton = (label, testId, tip, set) => h('button', {
+    type: 'button', class: set ? 'pd-rate' : 'pd-rate est', 'data-testid': testId, 'data-tip': tip, onclick: editRate,
+  }, set ? icon('calendar', { size: 12 }) : null, label, set ? null : icon('edit', { size: 12 }));
+
+  // The rate behind the units (1.59), on request: the unit price of its lines (Talentia's), or the user's day rate (changed
+  // from here). Once shown, shown on every PO page of this tab.
+  function rateParts(units, rateable) {
+    if (!units?.price) return { toggle: null, line: null };
+    const toggle = h('button', {
+      type: 'button', class: 'pd-rate pd-rate-toggle', 'data-testid': 'po-rate-show', 'aria-expanded': String(rateShown),
+      'data-tip': t(rateShown ? 'pd.rate.hideTip' : 'pd.rate.showTip'),
+      onclick: () => {
+        rateShown = !rateShown;
+        if (factsLife) renderFacts(factsLife);
+        facts.querySelector('[data-testid="po-rate-show"]')?.focus();
+      },
+    }, icon(rateShown ? 'eyeOff' : 'eye', { size: 12 }), t('pd.rate.button'));
+    const line = rateShown ? h('div', { class: 's pd-rate-line', 'data-testid': 'po-rate-value' },
+      h('b', null, t('pd.rate.value', { rate: displayMoney(units.price, lang), unit: units.unit })),
+      h('span', { class: 'pd-rate-src' }, t(units.estimated ? 'pd.rate.mine' : 'pd.rate.lines'),
+        units.estimated && rateable ? h('button', { type: 'button', class: 'pd-rate', 'data-testid': 'po-rate-change', onclick: editRate }, icon('edit', { size: 12 }), t('pd.rate.change')) : null))
+      : null;
+    return { toggle, line };
+  }
+
+  // A note of the PO's state; VDoc being read: with a small turning icon (1.49).
+  const noteWithWait = (note) => (note.key === 'lc.note.vdocLoading' ? h('span', null, dataWait(noteText(note), { testId: 'po-fact-wait' }), ' ', noteText(note)) : noteText(note));
+
+  // The PO's key figures, for its stage.
+  function renderFacts(life) {
+    factsLife = life;
+    const units = unitsOf(unitLines());
+    // While the lines are read and nothing is known of them, a small turning icon where their units will show (gone once
+    // read, units or not).
+    const waitLines = linesPending && !unitLines();
+    const wait = () => dataWait(t('pd.loadingLines'), { testId: 'po-fact-wait' });
+    const withUnits = (text, n) => (!text ? text : units ? `${text} / ${units.text(n)}` : waitLines ? h('span', null, `${text} / `, wait()) : text);
+    const money = (n) => displayMoney(n, lang);
+    const fact = (id, label, value, sub = null, tone = '', more = null) => (value == null || value === '' ? null
+      : h('div', { class: `pd-fact${tone ? ` ${tone}` : ''}`, 'data-testid': `po-fact-${id}` },
+        h('div', { class: 'k' }, label), h('div', { class: 'v' }, value), sub ? h('div', { class: 's' }, sub) : null, more));
+    const amount = Number(order?.amount) || 0;
+    const received = Number(order?.received) || 0;
+    const pct = amount > 0 ? Math.round((received / amount) * 100) : null;
+    const receivedUnits = units ? units.of(received) : 0;
+    const rateable = listed && !!order?.number && amount > 0;
+    const rate = rateParts(units, rateable);
+    const unitsShown = units?.estimated && rateable ? rateButton(units.text(units.ordered), 'po-rate-edit', t('pd.rate.tip', { rate: money(units.price) }), false)
+      : units ? units.text(units.ordered)
+        : waitLines ? wait()
+          : rateable && unitLines() ? rateButton(t('pd.rate.set'), 'po-rate-set', t('pd.rate.setTip'), true) : null;
+    const orderedUnits = rate.toggle ? h('span', { class: 'pd-units' }, unitsShown, rate.toggle) : unitsShown;
+    const ordered = () => fact('ordered', t('pd.ordered'), money(order.amount), orderedUnits, '', rate.line);
+    const receivedSub = pct != null ? withUnits(t('or.receivedPct', { pct }), receivedUnits) : null;
+    let list;
+    if (stage === 'approval') {
+      const step = life.byId?.approval;
+      const levels = step?.levels || [];
+      const days = step?.since?.ts ? Math.max(0, Math.floor((Date.now() - step.since.ts) / 864e5)) : null;
+      const mine = life.who.filter((n) => ctx.vdoc?.isMe(n));
+      const who = [...(mine.length ? [t('vd.you')] : []), ...life.who.filter((n) => !mine.includes(n))].join(', ');
+      list = [
+        ordered(),
+        life.who.length
+          ? fact('waiting', t('pd.fact.waitingFor'), who, days == null ? null : days ? t('pd.fact.since', { days: tn('lc.forDays', days) }) : t('pd.fact.today'), life.me ? 'you' : 'info')
+          : fact('where', t('pd.fact.where'), phaseText(life), life.note ? noteWithWait(life.note) : null, life.tone),
+        levels.length ? fact('levels', t('pd.fact.levels'), tn('pd.fact.levelsValue', levels.filter((l) => l.status === 'done').length, { total: levels.length }))
+          : vdoc?.status === 'loading' ? fact('levels', t('pd.fact.levels'), dataWait(t('vd.reading'), { testId: 'po-fact-wait' })) : null,
+        fact('created', t('pd.fact.created'), date(order.date)),
+      ];
+    } else if (stage === 'active') {
+      list = [
+        ordered(),
+        fact('received', t('rc.received'), money(received), receivedSub, received > 0 ? 'ok' : ''),
+        fact('remaining', t('or.col.remaining'), money(Math.max(0, amount - received)),
+          pct != null ? withUnits(t('pd.fact.leftPct', { pct: Math.max(0, 100 - pct) }), units ? Math.max(0, units.ordered - receivedUnits) : 0) : null),
+        lastReceipt(units, waitLines || bookedPending ? wait : null),
+      ];
+    } else if (stage === 'closed') {
+      const ledger = closedEntry() || {};
+      const endedOn = ledger.goneAt ? t('lc.closed.since', { when: displayDate(new Date(ledger.goneAt).toISOString().slice(0, 10), lang) })
+        : ledger.listedAs === 'closed' && ledger.closedOn ? t('lc.closed.closedOn', { date: displayDate(ledger.closedOn, lang) })
+          : ledger.listedAs && ledger.lastReceipt ? t('lc.closed.lastOn', { date: displayDate(ledger.lastReceipt, lang) }) : null;
+      list = [
+        ordered(),
+        fact('received', t('rc.received'), money(received), receivedSub),
+        fact('invoiced', t('rc.invoiced'), money(order.invoiced)),
+        fact('ended', t('pd.fact.ended'), t(`lc.closed.${closedStateOf(ledger)}`), endedOn),
+      ];
+    } else {
+      list = [
+        fact('ordered', t('pd.ordered'), money(record?.amount ?? draftTotal(draft() || { lines: [] }))),
+        fact('sent', t('pd.sentOn'), record?.sentAt ? whenText({ ts: record.sentAt, time: true }) : ''),
+      ];
+    }
+    facts.replaceChildren(...list.filter(Boolean));
+  }
+
+  // After a receipt: Talentia's list read again, and the page shows the PO as it is now.
+  async function afterReceipt() {
+    await Promise.all([ctx.service.refreshOrders().catch(() => {}), closedListed ? ctx.service.loadClosedOrders?.().catch(() => {}) : null]);
+    const same = (o) => o.number === order.number && (o.company || '') === (order.company || '');
+    const fresh = (ctx.service.orders || []).find(same) || (closedListed ? (ctx.service.closedOrders?.orders || []).find(same) : null);
+    if (!fresh || !modal.open) return;
+    // Received in full, its latest receipt cancelled: Talentia lists it with the POs to receive again, where its page is
+    // laid out otherwise (1.52).
+    if (closedListed && fresh.source === 'reception') {
+      modal.close();
+      openPoDetails(ctx, fresh, { sent: record, onUseAgain, onCheck });
+      return;
+    }
+    Object.assign(order, fresh);
+    if (paceBox) {
+      const old = paceBox;
+      paceBox = makePace();
+      paceBox.el.dataset.section = 'amounts';
+      old.el.replaceWith(paceBox.el);
+      old.dispose();
+    }
+    renderProgress();
+    readLastBooked();
+    receiptsBox?.reload();
+  }
+
+  // How a PO Talentia's lists no longer show ended, as far as they said.
+  function closedHint(life) {
+    const p = life.hint.params;
+    const day = (ts) => (ts ? displayDate(new Date(ts).toISOString().slice(0, 10), lang) : '');
+    return t(life.hint.key, { ...p, when: day(p.when), received: displayMoney(p.received, lang), amount: displayMoney(p.amount, lang), last: p.last ? displayDate(p.last, lang) : '—', by: p.by || '—', closedOn: p.closedOn ? displayDate(p.closedOn, lang) : '—' });
+  }
+
+  // What VDoc could not say, and what the user can do about it.
+  function renderVdocBox() {
+    const notice = (status, iconName, text, message, ...buttons) => h('div', { class: `pd-vdoc ${status}` }, icon(iconName, { size: 16 }),
+      h('div', { class: 'grow' }, h('div', null, text), message ? h('div', { class: 'muted', style: { fontSize: '12px' } }, message) : null),
+      h('div', { class: 'head-actions' }, ...buttons.filter(Boolean)));
+    let status = 'none';
+    let node = null;
+    if (vdoc?.found) status = 'ok';
+    else if (vdoc?.status === 'loading') {
+      status = 'loading';
+      // What VDoc says shows here: a small turning icon until it answers (1.49).
+      node = h('div', { class: 'pd-vdoc loading' }, dataWait(t('vd.reading'), { testId: 'po-vdoc-wait' }), h('span', null, t('vd.reading')));
+    } else if (vdoc?.status === 'signed_out') {
+      status = 'signed_out';
+      node = notice('warn', 'lock', t('vd.signedOutShort'), '', connectBtn, retryBtn);
+    } else if (vdoc?.status === 'ok') {
+      status = 'not_found';
+      // A colleague's PO: VDoc's list holds the orders the user took part in, so looking again will not find it (1.49).
+      const theirs = order?.mine === false;
+      node = notice('info', 'info', t(theirs ? 'vd.notFoundTheirs' : 'vd.notFound'), t(theirs ? 'vd.notFoundTheirsHint' : 'vd.notFoundHint'),
+        ctx.config.vdocOrdersUrl ? linkButton({ href: ctx.config.vdocOrdersUrl, label: t('res.openVdoc') }) : null, theirs ? null : retryBtn);
+    } else if (vdoc) {
+      status = vdoc.status === 'error' ? 'error' : 'unavailable';
+      node = notice('warn', 'alert', t(status === 'error' ? 'vd.error' : 'vd.unavailable'), vdoc.message ? errorText(vdoc) : '', retryBtn);
+    }
+    progress.dataset.status = status;
+    vdocBox.replaceChildren(...(node ? [node] : []));
+  }
+
+  async function loadVdoc() {
+    const mine = ++generation;
+    vdoc = { status: 'loading', found: false };
+    // Its budget comes from VDoc: where it will show, a small turning icon until VDoc answers (1.49).
+    budgetBox.replaceChildren(h('h4', null, t('pd.budget')), h('div', { class: 'muted pd-wait-row' }, dataWait(t('pd.budgetReading'), { testId: 'po-budget-wait' }), h('span', null, t('pd.budgetReading'))));
+    budgetBox.hidden = false;
+    fitOverview();
+    renderProgress();
+    const res = await ctx.vdoc.details(order.number).catch((err) => ({ status: 'error', found: false, message: err?.message || String(err), i18n: err?.i18n || null }));
+    if (mine !== generation || !modal.open) return;
+    vdoc = res;
+    const budget = res.found ? budgetView(res.doc) : null;
+    budgetBox.replaceChildren(h('h4', null, t('pd.budget')), ...(budget ? [budget] : []));
+    budgetBox.hidden = !budget;
+    fitOverview();
+    renderProgress();
+  }
+
+  function headerBlock() {
+    if (order) {
+      const address = [raw.adresse1Tiers, raw.adresse2Tiers, raw.adresse3Tiers, [raw.codePostalTiers, raw.villeTiers].filter(Boolean).join(' ')].filter(Boolean).join(', ');
+      return block(t('rv.header'), kv([
+        [t('f.supplier'), [order.supplierName, order.supplierCode ? `(${order.supplierCode})` : ''].filter(Boolean).join(' ')],
+        [t('f.address'), address], [t('f.department'), order.department], [t('f.nature'), order.nature],
+        [t('f.poDate'), date(order.date)], [t('f.realizationDate'), date(raw.dateRealisation)],
+        [t('f.requester'), raw.fkDemandeur || order.requester || order.createdBy],
+        [t('pd.talentiaStatus'), archived ? t(`lc.closed.${closedStateOf(order.ledger)}`) : order.statusLabel || order.status],
+        [t('f.headerNote'), raw.texteEntete],
+      ]));
+    }
+    const d = draft() || {};
+    const named = (v) => (v ? (v.label && v.label !== v.code ? `${v.label} (${v.code})` : v.code) : '');
+    return block(t('rv.header'), kv([
+      [t('f.supplier'), named(d.supplier)], [t('f.department'), named(d.department)], [t('f.nature'), named(d.nature)],
+      [t('f.company'), d.company], [t('f.realizationDate'), d.realizationDate ? displayDate(d.realizationDate, lang) : ''], [t('f.headerNote'), d.headerNote],
+    ]));
+  }
+
+  function amountsBlock() {
+    if (paceBox) return paceBox.el;
+    if (archived) {
+      return block(t('pd.amounts'), kv([
+        [t('pd.ordered'), displayMoney(order.amount, lang)], [t('rc.received'), displayMoney(order.received, lang)], [t('rc.invoiced'), displayMoney(order.invoiced, lang)],
+        [t('or.col.lastReceipt'), raw.dateReception ? [date(raw.dateReception), raw.receptionBy].filter(Boolean).join(' · ') : ''],
+      ]));
+    }
+    return block(t('pd.amounts'), kv([[t('pd.ordered'), displayMoney(record?.amount ?? draftTotal(draft() || { lines: [] }), lang)]]));
+  }
+
+  function sentBlock() {
+    if (!record) return null;
+    const lines = draft()?.lines?.length || 0;
+    return block(t(record.importedAt ? 'pd.sentWithPoBoostImported' : 'pd.sentWithPoBoost'), kv([
+      [t('pd.sentOn'), record.sentAt ? whenText({ ts: record.sentAt, time: true }) : ''],
+      [t('pd.linesSent'), lines ? String(lines) : ''],
+      [t('pd.record'), record.phase === 'needs_attention' ? t('pd.recordAttention', { reason: t(`reason.${record.reason || 'after_header'}`) }) : t('pd.recordDone')],
+    ]), saveTemplateBtn ? h('div', { class: 'vd-actions', style: { marginTop: '12px' } }, saveTemplateBtn) : null);
+  }
+
+  // A line's texts share one column, in the order printed on the PO (reference, description), then its item, so the
+  // amounts and what is received stay in view beside the progress. In a narrow window, quantity × unit price go there too.
+  // Sortable by any column (ui/sort.js); each line keeps its number.
+  const linesSort = createSorter('po.lines', {
+    n: { type: 'number', first: 'asc', value: (x) => x.n },
+    line: { type: 'text', value: (x) => x.l.reference || x.l.description },
+    quantity: { type: 'number', value: (x) => x.l.quantity },
+    price: { type: 'number', value: (x) => x.l.unitPrice },
+    amount: { type: 'number', value: (x) => x.l.amount },
+    received: { type: 'number', value: (x) => x.l.receivedAmount },
+  }, () => renderLines());
+  const linesTable = (lines) => h('div', { class: 'table-scroll pd-lines-wrap' }, h('table', { class: 'table compact pd-lines', 'data-testid': 'po-lines-table' },
+    h('thead', null, h('tr', null, linesSort.th('n', '#'), linesSort.th('line', `${t('f.reference')} · ${t('pd.col.lineDescription')} · ${t('f.item')}`, { class: 'pd-line' }),
+      linesSort.th('quantity', t('f.quantity'), { class: 'num pd-col-qty' }), linesSort.th('price', t('pd.col.unitPrice'), { class: 'num pd-col-qty' }),
+      linesSort.th('amount', t('or.col.amount'), { class: 'num' }), listed ? linesSort.th('received', t('rc.received'), { class: 'num' }) : null)),
+    h('tbody', null, ...linesSort.apply(lines.map((l, i) => ({ l, n: i + 1 }))).map(({ l, n }) => {
+      const quantity = `${displayNumber(l.quantity, lang)} ${l.unit || ''}`.trim();
+      return h('tr', null,
+        h('td', null, String(n)),
+        h('td', { class: 'pd-line' },
+          h('div', { class: 'pd-line-ref', title: t('f.reference'), 'data-testid': 'po-line-reference' }, l.reference || '—'),
+          l.description ? h('div', { title: t('pd.col.lineDescription') }, l.description) : null,
+          h('div', { class: 'pd-line-item', title: t('f.item') }, [l.item || '—', [l.category, l.subcategory].filter(Boolean).join(' › ')].filter(Boolean).join(' · ')),
+          h('div', { class: 'pd-line-qty', title: `${t('f.quantity')} × ${t('pd.col.unitPrice')}` }, `${quantity} × ${displayMoney(l.unitPrice, lang)}`)),
+        h('td', { class: 'num pd-col-qty' }, quantity),
+        h('td', { class: 'num pd-col-qty' }, displayMoney(l.unitPrice, lang)),
+        h('td', { class: 'num' }, displayMoney(l.amount, lang)),
+        listed ? h('td', { class: 'num' }, displayMoney(l.receivedAmount, lang), pace ? lineMeter(l, pace) : null) : null);
+    }))));
+
+  // Talentia's lines, drawn again once the PO's period is known or changes.
+  function renderLines() {
+    if (!lines || !modal.open) return;
+    clear(linesBox).append(linesTable(lines));
+  }
+
+  // The user's note on it (1.55) and its shared notes (1.62, ui/po-notes.js): a PO with a number, in Talentia or sent with
+  // PO Boost; shared ones for a PO Talentia lists, kept in Talentia once its receipts list holds it (approved).
+  // The tabs' buttons, panels and counts (a count said before its tab is drawn waits in `pending`).
+  const tabButtons = {};
+  const panels = {};
+  const countEls = {};
+  const pending = {};
+  const noteOrder = order?.number ? order : record?.poNumber ? { company: record.draft?.company || record.company || ctx.service.company || '', number: String(record.poNumber) } : null;
+  const notesBox = noteOrder ? notesPanel(ctx, noteOrder, {
+    listed, shareable: listed && stage !== 'approval',
+    onCount: (c) => setCount('notes', c),
+  }) : null;
+  // Its receipts (1.49): an approved PO's, Talentia's list or what PO Boost kept of it.
+  receiptsBox = listed && (stage === 'active' || stage === 'closed')
+    ? receiptHistory(ctx, order, { units: () => unitsOf(unitLines()), onChanged: () => afterReceipt(), invoiced: stage !== 'closed', onCount: (n) => setCount('receipts', n) }) : null;
+  // The tabs (1.62): what each shows, by the PO's stage. Overview: its progress beside what matters most at that stage.
+  const overviewSide = stage === 'approval' ? budgetBox : stage === 'record' ? sentBlock() : paceBox?.el || null;
+  const overview = h('div', { class: 'pd-grid' }, progress, overviewSide);
+  // One column when there is nothing beside the progress (no budget from VDoc while in approval).
+  fitOverview = () => overview.classList.toggle('single', !overviewSide || overviewSide.hidden);
+  fitOverview();
+  const sections = {
+    overview,
+    receipts: receiptsBox ? h('div', { class: 'review-block', 'data-testid': 'po-receipts-block' }, receiptsBox.el) : null,
+    lines: h('div', { class: 'review-block' }, linesBox),
+    notes: notesBox?.el || null,
+    files: attachBox ? h('div', { class: 'review-block', id: `pd-attachments-${key.replace(/[^A-Za-z0-9_-]/g, '-')}`, 'data-testid': 'po-attachments-block' }, attachBox.el) : null,
+    details: h('div', { class: 'pd-details' }, headerBlock(), stage === 'approval' ? null : budgetBox, stage === 'record' ? null : sentBlock()),
+  };
+  const TABS = {
+    approval: ['overview', 'lines', 'notes', 'files', 'details'],
+    active: ['overview', 'receipts', 'lines', 'notes', 'files', 'details'],
+    closed: ['overview', 'receipts', 'lines', 'notes', 'files', 'details'],
+    record: ['overview', 'lines', 'notes', 'details'],
+  };
+  const TAB_ICONS = { overview: 'activity', receipts: 'truck', lines: 'list', notes: 'fileText', files: 'paperclip', details: 'info' };
+  const tabIds = TABS[stage].filter((id) => sections[id]);
+  const uid = key.replace(/[^A-Za-z0-9_-]/g, '-');
+  let current = focus === 'attachments' && sections.files ? 'files' : 'overview';
+  function select(id, { focusTab = false } = {}) {
+    if (!panels[id]) return;
+    current = id;
+    for (const tid of tabIds) {
+      const on = tid === id;
+      tabButtons[tid].setAttribute('aria-selected', String(on));
+      tabButtons[tid].tabIndex = on ? 0 : -1;
+      tabButtons[tid].classList.toggle('on', on);
+      panels[tid].hidden = !on;
+    }
+    if (focusTab) tabButtons[id].focus();
+  }
+  const tabBar = h('div', {
+    class: 'pd-tabs', role: 'tablist', 'aria-label': t('pd.tabs'), 'data-testid': 'pd-tabs',
+    onkeydown: (e) => {
+      const i = tabIds.indexOf(current);
+      const next = e.key === 'ArrowRight' ? tabIds[(i + 1) % tabIds.length] : e.key === 'ArrowLeft' ? tabIds[(i - 1 + tabIds.length) % tabIds.length]
+        : e.key === 'Home' ? tabIds[0] : e.key === 'End' ? tabIds[tabIds.length - 1] : null;
+      if (!next) return;
+      e.preventDefault();
+      select(next, { focusTab: true });
+    },
+  }, ...tabIds.map((id) => {
+    countEls[id] = h('span', { class: 'pd-tab-count', 'data-testid': `pd-tab-${id}-count`, hidden: true });
+    tabButtons[id] = h('button', {
+      type: 'button', role: 'tab', class: 'pd-tab', id: `pd-tab-${uid}-${id}`, 'aria-controls': `pd-panel-${uid}-${id}`, 'aria-selected': 'false', tabIndex: -1,
+      'data-testid': `pd-tab-${id}`, onclick: () => select(id),
+    }, icon(TAB_ICONS[id], { size: 14 }), h('span', null, t(`pd.tab.${id}`)), countEls[id]);
+    return tabButtons[id];
+  }));
+  for (const id of tabIds) {
+    const el = sections[id];
+    el.dataset.section = id;
+    panels[id] = h('div', { class: 'pd-panel', role: 'tabpanel', id: `pd-panel-${uid}-${id}`, 'aria-labelledby': `pd-tab-${uid}-${id}`, 'data-testid': `pd-panel-${id}`, hidden: true }, el);
+  }
+  // What a tab holds, once known: a number (receipts, lines, files), or the notes' (yours, shared).
+  function setCount(id, value) {
+    const el = countEls[id];
+    if (!el) {
+      pending[id] = value;
+      return;
+    }
+    if (id === 'notes') {
+      const { mine = 0, shared = null } = value || {};
+      const parts = [mine ? icon('lock', { size: 11 }) : null, shared ? h('span', { class: 'pd-tab-shared' }, icon('users', { size: 11 }), String(shared)) : null].filter(Boolean);
+      el.replaceChildren(...parts);
+      el.hidden = !parts.length;
+      el.dataset.mine = String(mine);
+      el.dataset.shared = shared == null ? '' : String(shared);
+      tabButtons.notes.setAttribute('aria-label', [t('pd.tab.notes'), mine ? t('pd.tab.notesMine') : null, shared ? tn('pd.tab.notesShared', shared) : null].filter(Boolean).join(', '));
+      return;
+    }
+    el.textContent = value == null ? '' : String(value);
+    el.hidden = value == null;
+  }
+  const main = h('div', { class: 'pd-main', 'data-testid': 'po-sections' }, tabBar, ...tabIds.map((id) => panels[id]));
+  for (const [id, value] of Object.entries(pending)) setCount(id, value);
+  select(current);
+  renderLock();
+  ctx.lockEvents?.addEventListener('change', onLocks);
+  if (stage === 'active' && listed && ctx.lockOf?.(order)) checkLock(false);
+  ctx.clock?.addEventListener('tick', onClock);
+  modal.setContent(h('div', { class: 'pd', 'data-stage': stage }, head, lockBox, facts, renewNote, markBox?.el || null, main));
+  footer = [
+    onUseAgain ? h('button', { type: 'button', class: 'btn', 'data-testid': 'po-details-use', onclick: () => { modal.close(); onUseAgain(); } }, icon('copy', { size: 16 }), t('or.useAgain')) : null,
+    onRenew && stage === 'active' ? h('button', { type: 'button', class: 'btn', 'data-testid': 'po-details-renew', title: t('rn.renewTipShort'), onclick: () => { modal.close(); onRenew(); } }, icon('calendar', { size: 16 }), t('rn.renew')) : null,
+    h('button', { type: 'button', class: 'btn primary', 'data-testid': 'po-details-close', onclick: () => modal.close() }, t('g.close')),
+  ].filter(Boolean);
+  modal.setFooter(footer);
+  renderProgress();
+
+  // The last receipt's quantities, when PO Boost booked it.
+  const readLastBooked = () => {
+    if (!order) return null;
+    bookedPending = true;
+    return lastQuantities(order.company || ctx.service.company, order.id).then((q) => { lastBooked = q; }).catch(() => {}).finally(() => {
+      bookedPending = false;
+      if (modal.open && factsLife) renderFacts(factsLife);
+    });
+  };
+  if (listed) readLastBooked();
+
+  if (listed) {
+    linesRead.finally(() => {
+      linesPending = false;
+      if (!modal.open) return;
+      renderVdocBox();
+      // Units or not, the waiting icons go.
+      if (factsLife) renderFacts(factsLife);
+    }).catch(() => {});
+    linesRead.then(({ lines: read }) => {
+      if (!modal.open) return;
+      if (!read) {
+        clear(linesBox).append(h('div', { class: 'muted', 'data-testid': 'po-lines-none' }, t('pd.noLines')));
+        return;
+      }
+      lines = read;
+      ctx.rememberUnits?.(order, read);
+      setCount('lines', read.length);
+      renderLines();
+      receiptsBox?.render();
+      // The finally above ran first (it was attached first): draw the facts again, now with the lines.
+      if (factsLife) renderFacts(factsLife);
+    }).catch((err) => {
+      if (modal.open) clear(linesBox).append(h('div', { class: 'banner warn', style: { marginBottom: 0 } }, icon('alert'), h('div', { class: 'grow' }, errorText(err))));
+    });
+  } else if (archived && !draft()) {
+    clear(linesBox).append(h('div', { class: 'muted', 'data-testid': 'po-lines-none' }, t('pd.archivedNoLines')));
+  } else {
+    const code = (v) => v?.code || '';
+    setCount('lines', (draft()?.lines || []).length);
+    clear(linesBox).append(linesTable((draft()?.lines || []).map((l) => ({
+      item: l.item?.label || code(l.item), category: code(l.category), subcategory: code(l.subcategory), reference: lineReference(l, draft()),
+      description: l.description,
+      quantity: l.quantity, unit: code(l.unit), unitPrice: l.unitPrice, amount: lineTotal(l.quantity, l.unitPrice),
+    }))));
+  }
+  if (inVdoc) {
+    ctx.vdoc.addEventListener('change', onVdocChange);
+    loadVdoc();
+  }
+  return modal;
+}

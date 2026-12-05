@@ -1,0 +1,15 @@
+PURPOSE: PO Boost creates, follows and receives purchase orders in an organization's Talentia Finance (a company ERP), through the user's own Talentia session.
+
+ACCESS: Real use needs a Talentia Finance account in an organization that uses Talentia; none can be shared with reviewers. Please test with the BUILT-IN DEMO: a copy of Talentia and VDoc inside the extension, with made-up purchase orders. In the demo nothing is sent to any server, no permission is asked, and what you do stays in its tab.
+
+TEST (Edge, submitted package):
+1. Install, then click the PO Boost toolbar icon: it opens in a full tab on "Set up PO Boost".
+2. Click "Start the demo", then "Start the demo" again on "Check these settings". Choose "Use the advanced view". The top bar shows "Demo" and "Connected to Talentia".
+3. Purchase orders > All: six made-up POs. Two are in approval, with their VDoc levels and who they wait for; four are approved, to receive.
+4. Active > "Receive this month (3)": type a quantity (for example 1) on each card, click the book button, confirm. Each receipt is booked once in the demo Talentia, then read back ("booked").
+5. Open PO 90100 (row click): tabs Overview, Receipts, Lines, Notes, Files, Details. Notes > "Add a shared note": the box says it is shared before sending; "My note" stays in this browser.
+6. In approval > open PO 95980 > Files: add any PDF; it is listed as kept.
+7. "New purchase order": guided steps with live lists (supplier, department, nature, category, item, unit), then "Create purchase order" sends it to the demo Talentia, which returns a PO number.
+8. Settings & help > General > Organization > "Set up your organization": the setup for a real organization (a settings file, a link, or its Talentia and VDoc addresses).
+
+PERMISSIONS: Optional host access (https://*/*) is never asked in the demo. With a real organization, the setup first shows the Talentia and VDoc addresses, then asks for exactly those origins. "cookies" only hashes Talentia's session cookies (SHA-256) to recognise a session after a crash; nothing is sent elsewhere. No remote code. No developer server, analytics or tracking.

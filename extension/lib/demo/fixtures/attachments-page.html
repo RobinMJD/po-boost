@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Talentia Finance</title>
+</head>
+<body>
+<nav class="breadcrumb">
+<a class="breadcrumb-item" href="/talentiafinance/homepage.action?sessionId={{SID}}">Accueil</a>
+<a class="breadcrumb-item" href="/talentiafinance/engagement/enggestion/control.action?path=engEngde/criteresEngde&init=true&push=true&sessionId={{SID}}">ENGDE - Gestion des engagements</a>
+<a class="breadcrumb-item" href="/talentiafinance/engagement/enggestion/control.action?path=engEngagementLigne/viewSaisie&push=true&sessionId={{SID}}">Visualisation des lignes d'engagements</a>
+<span class="breadcrumb-item active">Gestion des pièces jointes</span>
+</nav>
+<div class="container-fluid content-scrollable" id="tf-page-content">
+<label for="orgApacheStrutsTaglibHtmlBEAN">Numéro</label>
+<input id="orgApacheStrutsTaglibHtmlBEAN" name="orgApacheStrutsTaglibHtmlBEAN" value="{{PO_NUMBER}}" type="text" readonly="true"/>
+<button type="button" id="back" name="back" value="Retour">Retour</button>
+<button type="button" id="action.attach" name="action.attach" value="Attacher un fichier local">Attacher un fichier local</button>
+<button type="button" id="downloadSelectedBtn" name="downloadSelectedBtn" value="Télécharger" disabled="disabled">Télécharger</button>
+<button type="button" id="deleteSelectedBtn" name="deleteSelectedBtn" value="Supprimer" disabled="disabled">Supprimer</button>
+<input type="hidden" id="selectedListParams" name="selectedListParams" value="[]"/>
+<div id="attachments"></div>
+<div id="upload"><input type="file" name="file" id="file"/></div>
+<input id="CSRFTOKEN" type="hidden" name="CSRFTOKEN" value="{{CSRF}}"/>
+</div>
+<script>
+$('#attachments').tsweKendoList({ collectionName: 'LIST_ATTACHMENTS', sessionId: '{{SID}}', columns: ['selection', 'name'] });
+$('#file').kendoUpload({ async: { saveUrl: 'services/private/api/attachment/upload?entity=EngEngagementEntete&ref={{PO_ID}}', autoUpload: true } });
+</script>
+</body>
+</html>

@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PO Boost</title>
+  <link rel="icon" type="image/png" sizes="16x16" href="icons/icon16.png">
+  <link rel="icon" type="image/png" sizes="32x32" href="icons/icon32.png">
+  <link rel="stylesheet" href="styles/app.css">
+</head>
+<body>
+  <div class="app">
+    <aside class="sidebar" aria-label="PO Boost">
+      <div class="brand" id="brand"></div>
+      <nav class="nav" id="nav"></nav>
+      <div class="sidebar-foot" id="sidebar-foot"></div>
+    </aside>
+    <div class="main">
+      <header class="topbar" id="topbar"></header>
+      <div class="signin-help" id="signin-help" aria-live="polite"></div>
+      <div class="signin-help" id="vdoc-help" aria-live="polite"></div>
+      <main class="content" id="content" tabindex="-1"></main>
+    </div>
+  </div>
+  <script type="module" src="boot.js"></script>
+</body>
+</html>

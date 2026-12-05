@@ -1,0 +1,69 @@
+import { h, icon } from './dom.js';
+import { t, getLanguage } from '../lib/i18n.js';
+
+// A list sorted by any of its columns, the user's way. Each sortable header is a button: a first click sorts by that
+// column its natural way (words A to Z; numbers, amounts and dates largest or newest first, unless the column says
+// otherwise), another click the other way. The choice stays for this browser tab, per list (sessionStorage). Rows equal
+// on that column keep the list's own order; empty values come last either way.
+//   columns: { [id]: { type: 'text' | 'number' | 'date', value: (row) => value, first?: 'asc' | 'desc' } }
+//   onChange(): draws the list again.
+export function createSorter(listId, columns, onChange) {
+  const key = `sort.${listId}`;
+  let state = read();
+
+  function read() {
+    try {
+      const s = JSON.parse(sessionStorage.getItem(key) || 'null');
+      return s && Object.hasOwn(columns, s.by) && (s.dir === 'asc' || s.dir === 'desc') ? { by: s.by, dir: s.dir } : null;
+    } catch {
+      return null;
+    }
+  }
+  const natural = (id) => columns[id].first || (columns[id].type === 'text' ? 'asc' : 'desc');
+
+  function sortBy(id) {
+    state = { by: id, dir: state?.by === id ? (state.dir === 'asc' ? 'desc' : 'asc') : natural(id) };
+    try {
+      sessionStorage.setItem(key, JSON.stringify(state));
+    } catch { /* kept for this page only */ }
+    onChange?.();
+  }
+
+  // A sortable header: its name, an arrow saying whether the list is sorted by it and how, and on hover what a click does.
+  function th(id, label, attrs = {}) {
+    const on = state?.by === id ? state.dir : null;
+    const next = on ? (on === 'asc' ? 'desc' : 'asc') : natural(id);
+    return h('th', { ...attrs, 'aria-sort': on ? (on === 'asc' ? 'ascending' : 'descending') : null },
+      h('button', {
+        type: 'button', class: `th-sort${on ? ' on' : ''}`, 'data-testid': `sort-${id}`, 'data-dir': on, title: t(`sort.${next}`, { column: label }),
+        onclick: () => sortBy(id),
+      }, h('span', null, label), icon(on === 'asc' ? 'arrowUp' : on === 'desc' ? 'arrowDown' : 'arrowUpDown', { size: 12 })));
+  }
+
+  // `rows` in the order chosen (a new array), or as given while none is.
+  function apply(rows) {
+    if (!state) return rows;
+    const col = columns[state.by];
+    const cmp = comparator(col.type);
+    const sign = state.dir === 'asc' ? 1 : -1;
+    return rows.map((row, i) => ({ row, i, v: col.value(row) }))
+      .sort((a, b) => {
+        const ea = isEmpty(a.v);
+        const eb = isEmpty(b.v);
+        if (ea || eb) return ea === eb ? a.i - b.i : ea ? 1 : -1;
+        return sign * cmp(a.v, b.v) || a.i - b.i;
+      })
+      .map((x) => x.row);
+  }
+
+  return { th, apply, get state() { return state; } };
+}
+
+const isEmpty = (v) => v == null || v === '' || (typeof v === 'number' && Number.isNaN(v));
+
+// Words as people sort them in the user's language (accents, case and numbers inside words: "PO 9" before "PO 10").
+export function comparator(type) {
+  if (type === 'number' || type === 'date') return (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+  const words = new Intl.Collator(getLanguage() === 'fr' ? 'fr' : 'en', { numeric: true, sensitivity: 'base' });
+  return (a, b) => words.compare(String(a), String(b));
+}

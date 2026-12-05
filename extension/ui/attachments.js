@@ -1,0 +1,493 @@
+// A Talentia PO's attachments ("Pièces jointes") in PO details: what Talentia holds, and files to add. Talentia answers
+// every upload in the same way, kept or not (observed: an Outlook .msg left out after "uploaded"), so a file is only
+// called added once Talentia's own list shows it; otherwise the user is told why, and what to do instead.
+import { h, icon } from './dom.js';
+import { toast } from './components.js';
+import { t, tn, getLanguage, errorSummary } from '../lib/i18n.js';
+import { displayDateTime } from '../lib/format.js';
+import { settleUploads } from '../lib/talentia/service.js';
+import * as store from '../lib/store.js';
+
+// Over this size a file left out is more likely too large than of the wrong format (Talentia's limit is not known).
+const LARGE = 10 * 1024 * 1024;
+
+export function fileSize(bytes, lang = getLanguage()) {
+  if (!Number.isFinite(bytes) || bytes < 0) return '';
+  const fr = lang === 'fr';
+  if (bytes < 1024) return `${bytes} ${fr ? 'o' : 'B'}`;
+  const fmt = (v, digits) => new Intl.NumberFormat(fr ? 'fr-FR' : 'en-GB', { maximumFractionDigits: digits }).format(v);
+  if (bytes < 1024 * 1024) return `${fmt(bytes / 1024, 0)} ${fr ? 'Ko' : 'KB'}`;
+  return `${fmt(bytes / (1024 * 1024), 1)} ${fr ? 'Mo' : 'MB'}`;
+}
+
+const extOf = (name) => (/\.([A-Za-z0-9]{1,8})$/.exec(String(name || ''))?.[1] || '').toLowerCase();
+
+// Why Talentia did not keep a file, and what to do instead.
+export function refusedText(file) {
+  const ext = extOf(file.name);
+  if (ext === 'msg') return t('att.refusedMsg');
+  if (file.size > LARGE) return t('att.refusedLarge', { size: fileSize(file.size) });
+  return ext ? t('att.refusedFormat', { ext: `.${ext}` }) : t('att.refusedNoExt');
+}
+
+// A paperclip by the PO number of a PO with attachments (Talentia's list says so), or null.
+export const attachmentFlag = (order) => (order?.hasAttachments
+  ? h('span', { class: 'att-flag', role: 'img', title: t('att.has'), 'aria-label': t('att.has'), 'data-testid': 'po-has-attachments' }, icon('paperclip', { size: 13 }))
+  : null);
+
+// What went wrong, in one line; the text of Talentia's error page, if any, one click away.
+const summaryOf = (err) => errorSummary(err);
+const detailsOf = (err) => (err?.detail
+  ? h('details', { class: 'att-detail' }, h('summary', null, t('att.details')), h('p', null, err.detail))
+  : null);
+
+export const kindIcon = (name) => (['png', 'jpg', 'jpeg', 'gif', 'bmp', 'webp'].includes(extOf(name)) ? 'image' : 'file');
+
+// What the browser shows in a tab, by extension, with the type it is shown as (never what Talentia says: a page or a
+// script would run). Anything else is downloaded.
+const VIEWABLE = {
+  pdf: 'application/pdf', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', bmp: 'image/bmp',
+  txt: 'text/plain;charset=utf-8', csv: 'text/plain;charset=utf-8', log: 'text/plain;charset=utf-8',
+};
+export const viewTypeOf = (name) => VIEWABLE[extOf(name)] || null;
+
+// A file shown in a new tab: its address lives as long as this page, or ten minutes (enough to read it, or save it from
+// the browser's viewer).
+function showInTab(blob, name) {
+  const url = URL.createObjectURL(new File([blob], name, { type: viewTypeOf(name) }));
+  setTimeout(() => URL.revokeObjectURL(url), 10 * 60 * 1000);
+  if (globalThis.chrome?.tabs?.create) return chrome.tabs.create({ url });
+  window.open(url, '_blank', 'noopener');
+  return undefined;
+}
+
+// A file saved by the browser under its name, as any download.
+function saveAs(blob, name) {
+  const url = URL.createObjectURL(new Blob([blob], { type: 'application/octet-stream' }));
+  const a = h('a', { href: url, download: name, hidden: true });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60 * 1000);
+}
+
+// A file of a batch: [mark, label, tone].
+const STATES = {
+  waiting: [null, 'att.waiting', 'muted'],
+  sending: ['spinner', 'att.sending', 'muted'],
+  checking: ['spinner', 'att.checking', 'muted'],
+  kept: ['check', 'att.kept', 'ok'],
+  refused: ['alert', 'att.refused', 'warn'],
+  missing: ['alert', 'att.missing', 'warn'],
+  duplicate: ['info', 'att.duplicate', 'muted'],
+  twice: ['info', 'att.twice', 'muted'],
+  skipped: ['x', 'att.notSent', 'bad'],
+  unconfirmed: ['alert', 'att.unchecked', 'warn'],
+  recent: ['info', 'att.recent', 'muted'],
+};
+
+// Why a file of a batch was not added, and what to do.
+function whyText(p, order) {
+  switch (p.state) {
+    case 'refused': return refusedText(p.file);
+    case 'missing': return p.error ? t('att.failedWhy', { error: summaryOf(p.error) }) : t('att.missingWhy');
+    case 'duplicate': return t('att.duplicateWhy');
+    case 'twice': return t('att.twiceWhy');
+    case 'skipped': return p.error ? t('att.notSentWhy', { error: reasonOf(p.error, order) }) : t('att.skippedWhy');
+    case 'unconfirmed': return p.noAnswer ? t('att.uncheckedWait') : t('att.uncheckedWhy');
+    case 'recent': return t('att.recentWhy', { when: displayDateTime(p.previous?.sentAt, getLanguage()) });
+    default: return '';
+  }
+}
+
+const reasonOf = (err, order) => (err?.busy ? t('att.lockBusy', { po: order.number }) : summaryOf(err));
+
+// Files sent and not listed by Talentia, kept in this browser (their name, size and times, never their content): those
+// whose outcome is not known yet, until a read of Talentia's list settles them, whether the dialog was closed, the page
+// reloaded or another tab sent them; and, for a week, those Talentia did not list (it may still: they are credited then,
+// and sending one of them again needs the user's word).
+const MAX_CHECKS = 50;
+const NOT_LISTED_DAYS = 7;
+const NOT_LISTED = ['refused', 'missing'];
+const entryOf = (r) => ({
+  id: r.id, name: r.file.name, size: r.file.size, known: [...(r.known || [])], sentAt: r.sentAt, endedAt: r.endedAt ?? null,
+  noAnswer: !!r.noAnswer, error: r.error ? summaryOf(r.error) : null, state: NOT_LISTED.includes(r.state) ? r.state : 'unconfirmed',
+});
+// A file still being sent (no end time: another tab, or a page closed meanwhile) is one Talentia has not answered yet.
+const rowOf = (e) => ({
+  id: e.id, file: { name: String(e.name ?? ''), size: Number(e.size) }, state: NOT_LISTED.includes(e.state) ? e.state : 'unconfirmed', kept: null,
+  existing: null, known: new Set(Array.isArray(e.known) ? e.known.map(String) : []), sentAt: e.sentAt, endedAt: e.endedAt ?? e.sentAt,
+  noAnswer: !!e.noAnswer || e.endedAt == null, error: e.error ? { message: String(e.error) } : null,
+});
+const fresher = (e, now) => !NOT_LISTED.includes(e.state) || now - Number(e.sentAt || 0) < NOT_LISTED_DAYS * 24 * 3600 * 1000;
+
+function changeChecks(key, change) {
+  return store.update(store.KEYS.attachmentChecks, (all) => {
+    const now = Date.now();
+    const list = change(Array.isArray(all?.[key]) ? all[key] : []).filter((e) => fresher(e, now)).slice(-MAX_CHECKS);
+    const next = { ...(all || {}) };
+    if (list.length) next[key] = list;
+    else delete next[key];
+    return next;
+  }, {});
+}
+
+// `session`: a promise of the Talentia session that has just viewed this PO (to read without opening another); null to
+// open one; false when Talentia offered no view of this PO (so no attachments either).
+// `onBusy(busy)`: while files are being sent (the dialog must stay open). `onLoaded()`: Talentia's list read (or not).
+// `loading`: the list is still awaited.
+// `initialFiles`: files the user chose before the PO existed (New purchase order, 1.32) and confirmed in the review: sent
+// as soon as Talentia's list is read, as if added here.
+export function attachmentsBlock(ctx, order, { session = null, onBusy = () => {}, onLoaded = () => {}, initialFiles = null } = {}) {
+  const lang = getLanguage();
+  const key = `${order.company || ctx.service.company || ''}:${order.id}`;
+  const el = h('div', { class: 'att', 'data-testid': 'po-attachments', 'aria-busy': 'true' });
+  const status = h('p', { class: 'sr-only', role: 'status', 'aria-live': 'polite' });
+  // 'waiting' for the PO's view (its lines' read, which PO details shows), then 'loading' Talentia's list.
+  let phase = session ? 'waiting' : 'loading';
+  let items = [];
+  // The last batch: every file while it is sent, then those not added (and files sent before whose outcome is not known
+  // yet). What it added is marked in Talentia's list.
+  let batch = [];
+  let fresh = new Set();
+  let stopped = null;
+  let reading = false;
+  let failure = null;
+  let busy = false;
+  let disposed = false;
+  // The attachment being fetched from Talentia ({ id, how: 'open' | 'save' }): one at a time.
+  let fetching = null;
+  let queued = initialFiles?.length ? [...initialFiles] : null;
+  // A file sent whose outcome is not known yet: no other file goes until Talentia's list tells (adding it again could
+  // add it twice).
+  const unsettled = () => batch.some((p) => p.state === 'unconfirmed');
+  const keepOf = (r) => (['unconfirmed', ...NOT_LISTED].includes(r.state) ? [{ ...entryOf(r), state: r.state }] : []);
+  const journal = {
+    pending: async () => (await readStored()).map(rowOf),
+    settled: (rows) => changeChecks(key, (list) => list.flatMap((e) => {
+      const r = rows.find((x) => x.id === e.id);
+      return r ? keepOf(r) : [e];
+    })),
+    start: (r) => changeChecks(key, (list) => [...list.filter((e) => e.id !== r.id), entryOf(r)]),
+    finish: (results) => changeChecks(key, (list) => list.flatMap((e) => {
+      const r = results.find((x) => x.id === e.id);
+      return r ? keepOf(r) : [e];
+    })),
+  };
+  // Credited on Talentia's evidence only: an attachment of this name and exact size appeared since the file was sent.
+  // When more than one did, which one it is cannot be told.
+  let unsure = new Set();
+
+  const input = h('input', {
+    type: 'file', multiple: true, hidden: true, 'data-testid': 'attachments-input',
+    onchange: () => {
+      const files = [...input.files];
+      input.value = '';
+      add(files);
+    },
+  });
+  const choose = () => { if (!busy && !unsettled()) input.click(); };
+  const addBtn = h('button', { type: 'button', class: 'btn sm', 'data-testid': 'attachments-add', onclick: choose }, icon('paperclip', { size: 14 }), t('att.add'));
+
+  function say(text) {
+    status.textContent = text;
+  }
+
+  function fileRow(name, meta, extra = {}) {
+    return h('li', { class: `att-item${extra.cls ? ` ${extra.cls}` : ''}`, 'data-testid': extra.testId || 'attachment' },
+      h('span', { class: 'att-icon' }, icon(kindIcon(name), { size: 16 })),
+      h('span', { class: 'att-main' }, extra.title || h('span', { class: 'att-name' }, name), meta ? h('span', { class: 'att-meta' }, meta) : null, extra.note || null),
+      extra.state || null, extra.actions || null);
+  }
+
+  // An attachment of Talentia's list: its name opens it (in a new tab when the browser can show it, else as a download),
+  // the download button saves it. While it is fetched, its row says so (one spinner): the buttons only wait.
+  function heldRow(a) {
+    const viewable = !!viewTypeOf(a.name);
+    const mine = fetching?.id === a.id;
+    const off = !!fetching || busy;
+    const meta = [fileSize(a.size, lang), a.createdBy, a.createdAt ? displayDateTime(a.createdAt, lang) : ''].filter(Boolean).join(' · ');
+    const title = h('button', {
+      type: 'button', class: 'att-name att-open', 'data-testid': 'attachment-open', disabled: off, 'aria-busy': mine && fetching.how === 'open' ? 'true' : null,
+      title: t(viewable ? 'att.openTip' : 'att.saveTip', { name: a.name }), onclick: () => fetchFile(a, viewable ? 'open' : 'save'),
+    }, a.name, viewable ? icon('external', { size: 12, cls: 'att-ext' }) : null);
+    const saveBtn = h('button', {
+      type: 'button', class: 'btn sm ghost att-save', 'data-testid': 'attachment-save', disabled: off, 'aria-busy': mine && fetching.how === 'save' ? 'true' : null,
+      'aria-label': t('att.saveTip', { name: a.name }), title: t('att.save'), onclick: () => fetchFile(a, 'save'),
+    }, icon('download', { size: 15 }));
+    const state = mine ? h('span', { class: 'att-state muted', 'data-state': 'fetching' }, h('span', { class: 'spinner sm', 'aria-hidden': 'true' }), t('att.fetching'))
+      : fresh.has(a.id) ? (unsure.has(a.id)
+        ? h('span', { class: 'att-state warn', 'data-state': 'kept-unsure', title: t('att.keptUnsureTitle') }, icon('info', { size: 14 }), t('att.keptUnsure'))
+        : h('span', { class: 'att-state ok', 'data-state': 'kept', title: t('att.keptTitle') }, icon('check', { size: 14 }), t('att.kept')))
+        : null;
+    return fileRow(a.name, meta, { cls: fresh.has(a.id) ? 'new' : '', title, state, actions: saveBtn });
+  }
+
+  // Fetches an attachment from Talentia (reads only), then shows or saves it; what went wrong is said.
+  async function fetchFile(a, how) {
+    if (fetching || busy || disposed) return;
+    fetching = { id: a.id, how };
+    render();
+    say(t('att.fetching'));
+    try {
+      const file = await ctx.service.downloadAttachment(order, a);
+      if (disposed) return;
+      if (how === 'open') await showInTab(file.blob, a.name);
+      else saveAs(file.blob, a.name);
+      say(t(how === 'open' ? 'att.opened' : 'att.saved', { name: a.name }));
+    } catch (err) {
+      const text = t('att.fetchFailed', { name: a.name, error: summaryOf(err) });
+      toast(text, 'bad', 10000);
+      say(text);
+    } finally {
+      fetching = null;
+      render();
+    }
+  }
+
+  // Files sent one at a time, then checked together: the spinner goes to the first file Talentia is working on, the
+  // others waiting with it show a clock.
+  function batchRow(p) {
+    const [mark, label, tone] = STATES[p.state] || STATES.waiting;
+    const first = batch.find((x) => (STATES[x.state] || STATES.waiting)[0] === 'spinner') === p;
+    const glyph = mark === 'spinner' ? (first ? h('span', { class: 'spinner sm', 'aria-hidden': 'true' }) : icon('clock', { size: 14 })) : mark ? icon(mark, { size: 14 }) : null;
+    const why = whyText(p, order);
+    const again = p.state === 'recent' && p.file instanceof Blob
+      ? h('button', { type: 'button', class: 'link-btn', 'data-testid': 'attachment-send-again', disabled: busy, onclick: () => add([p.file], { resend: true }) }, t('att.sendAgain'))
+      : null;
+    return fileRow(p.file.name, fileSize(p.file.size, lang), {
+      cls: `pending ${p.state}`, testId: 'attachment-sent',
+      note: why ? h('span', { class: `att-why${p.state === 'skipped' ? ' bad' : ['duplicate', 'twice', 'recent'].includes(p.state) ? ' muted' : ''}`, 'data-testid': 'attachment-why' }, why, again ? ' ' : null, again) : null,
+      state: h('span', { class: `att-state ${tone}`, 'data-state': p.state }, glyph, t(label)),
+    });
+  }
+
+  function render() {
+    if (disposed) return;
+    if (phase === 'loading' || phase === 'waiting' || busy) el.setAttribute('aria-busy', 'true');
+    else el.removeAttribute('aria-busy');
+    const parts = [];
+    if (phase === 'loading' || phase === 'waiting') {
+      // Still while the PO's lines are read (their placeholder shows that wait), then a spinner for the list itself.
+      parts.push(h('div', { class: 'att-loading', 'data-testid': 'attachments-loading' }, phase === 'waiting' ? icon('clock', { size: 16 }) : h('span', { class: 'spinner' }), t('att.loading')));
+    } else if (phase === 'unavailable') {
+      parts.push(h('p', { class: 'muted', 'data-testid': 'attachments-unavailable' }, t('att.unavailable')));
+    } else if (phase === 'error') {
+      parts.push(h('div', { class: 'banner warn', 'data-testid': 'attachments-error' }, icon('alert'), h('div', { class: 'grow' }, h('div', null, summaryOf(failure)), detailsOf(failure)),
+        h('button', { type: 'button', class: 'btn sm', 'data-testid': 'attachments-retry', onclick: () => load() }, icon('refresh', { size: 14 }), t('s.retry'))));
+    } else {
+      const held = !busy && unsettled();
+      addBtn.disabled = busy || held;
+      addBtn.title = held ? t('att.checkFirst') : '';
+      parts.push(h('div', { class: 'att-head' }, h('span', { class: 'muted' }, items.length ? tn('att.count', items.length) : t('att.none')), addBtn));
+      if (items.length) {
+        parts.push(h('ul', { class: 'att-list', 'data-testid': 'attachments-list' }, ...items.map(heldRow)));
+      }
+      if (held) {
+        parts.push(h('div', { class: 'banner warn', 'data-testid': 'attachments-stopped' }, icon('alert'),
+          h('div', { class: 'grow' }, h('div', null, stopped ? t('att.stopped', { error: summaryOf(stopped) }) : t('att.unsettled')), stopped ? detailsOf(stopped) : null),
+          h('button', { type: 'button', class: 'btn sm', 'data-testid': 'attachments-check-again', onclick: () => load() }, icon('refresh', { size: 14 }), t('att.checkAgain'))));
+      }
+      if (batch.length) {
+        parts.push(h('ul', { class: 'att-list sent', 'data-testid': 'attachments-sent', 'aria-label': t(busy ? 'att.sentTitle' : 'att.leftTitle') }, ...batch.map(batchRow)));
+      }
+      const drop = h('div', { class: `att-drop${busy || held ? ' busy' : ''}`, 'data-testid': 'attachments-drop' },
+        icon('upload', { size: 18 }),
+        h('span', null, t('att.drop'), ' ', h('button', { type: 'button', class: 'link-btn', disabled: busy || held, onclick: choose }, t('att.choose'))),
+        h('span', { class: 'att-hint' }, held ? t('att.checkFirst') : t('att.hint')));
+      for (const type of ['dragenter', 'dragover']) {
+        drop.addEventListener(type, (e) => {
+          if (![...(e.dataTransfer?.types || [])].includes('Files')) return;
+          e.preventDefault();
+          if (!busy && !unsettled()) drop.classList.add('over');
+        });
+      }
+      drop.addEventListener('dragleave', (e) => { if (!drop.contains(e.relatedTarget)) drop.classList.remove('over'); });
+      drop.addEventListener('drop', (e) => {
+        e.preventDefault();
+        drop.classList.remove('over');
+        add([...(e.dataTransfer?.files || [])]);
+      });
+      parts.push(drop);
+    }
+    el.replaceChildren(...parts, input, status);
+  }
+
+  // What a batch (or a check, for the files it checked: `of`) came to, in a message and for screen readers.
+  function report({ added = 0, lead = null, of = batch } = {}) {
+    const n = (state) => of.filter((p) => p.state === state).length;
+    const text = [
+      lead,
+      added ? tn('att.added', added, { po: order.number }) : null,
+      n('refused') ? tn('att.leftOut', n('refused')) : null,
+      n('missing') ? tn('att.missingN', n('missing')) : null,
+      n('duplicate') ? tn('att.already', n('duplicate')) : null,
+      n('twice') ? tn('att.twiceN', n('twice')) : null,
+      n('recent') ? tn('att.recentN', n('recent')) : null,
+      n('unconfirmed') ? tn('att.uncheckedN', n('unconfirmed')) : null,
+      n('skipped') ? tn('att.notSentN', n('skipped')) : null,
+    ].filter(Boolean).join(' ');
+    if (!text) return;
+    const bad = lead || n('refused') + n('missing') + n('unconfirmed') + n('skipped') > 0;
+    toast(text, bad ? 'bad' : 'ok', bad ? 12000 : 5000);
+    say(text);
+  }
+
+  async function readStored() {
+    const all = await store.get(store.KEYS.attachmentChecks, {});
+    const now = Date.now();
+    return (Array.isArray(all?.[key]) ? all[key] : []).filter((e) => e && typeof e === 'object' && fresher(e, now));
+  }
+
+  // Files sent before whose outcome is not known (another dialog, another tab, before a reload), added to this one's.
+  async function mergeStored() {
+    let stored = [];
+    try {
+      stored = await readStored();
+    } catch {
+      // only what this dialog knows
+    }
+    const before = batch.length;
+    for (const e of stored) if (!NOT_LISTED.includes(e.state) && !batch.some((p) => p.id === e.id)) batch.push(rowOf(e));
+    return batch.length > before;
+  }
+
+  // Files sent and not listed yet, checked against Talentia's list just read: those it lists now are added (even late);
+  // those whose outcome was not known are settled; those not listed stay recorded (hidden).
+  async function settleStored() {
+    let rows = [];
+    try {
+      rows = (await readStored()).map((e) => batch.find((p) => p.id === e.id) || rowOf(e));
+    } catch {
+      return;
+    }
+    if (!rows.length) return;
+    const was = new Map(rows.map((p) => [p.id, p.state]));
+    settleUploads(rows, items, { claimed: fresh, recheckMs: ctx.service.attachmentRecheckMs, late: true });
+    try {
+      await journal.settled(rows);
+    } catch {
+      // settled again at the next read
+    }
+    const kept = rows.filter((p) => p.state === 'kept');
+    for (const p of kept) {
+      fresh.add(p.kept.id);
+      if (p.ambiguous) unsure.add(p.kept.id);
+    }
+    if (kept.length) order.hasAttachments = true;
+    const shown = new Set(batch.map((p) => p.id));
+    batch = [...batch.filter((p) => p.state !== 'kept'), ...rows.filter((p) => p.state === 'unconfirmed' && !shown.has(p.id))];
+    if (!unsettled()) stopped = null;
+    report({ added: kept.length, of: rows.filter((p) => p.state !== was.get(p.id)) });
+  }
+
+  async function load(viewed = null) {
+    if (reading || busy || disposed) return;
+    reading = true;
+    phase = 'loading';
+    render();
+    try {
+      const opened = await ctx.service.openAttachments(order, { session: viewed });
+      if (disposed) return;
+      phase = opened.available ? 'ready' : 'unavailable';
+      items = opened.items || [];
+      if (opened.available) await settleStored();
+    } catch (err) {
+      failure = err;
+      phase = 'error';
+    } finally {
+      reading = false;
+    }
+    render();
+    if (!disposed) onLoaded();
+    // The files chosen before the PO existed: sent now, or said not sent when Talentia offers no attachments for it.
+    if (queued && !disposed) {
+      const files = queued;
+      queued = null;
+      if (phase === 'ready') add(files);
+      else {
+        const text = tn('att.queuedNotSent', files.length, { po: order.number, names: files.map((f) => f.name).join(', ') });
+        toast(text, 'bad', 12000);
+        say(text);
+      }
+    }
+  }
+
+  // One batch at a time; each file is sent, then looked for in Talentia's list. `resend`: the user's word to send again
+  // files sent before that Talentia has not listed.
+  async function add(files, { resend = false } = {}) {
+    if (!files.length || busy || reading || disposed || fetching || phase !== 'ready') return;
+    if (unsettled()) {
+      toast(t('att.checkFirst'), 'bad', 6000);
+      return;
+    }
+    busy = true;
+    // Files another tab sent meanwhile and could not confirm come first.
+    const others = await mergeStored();
+    if (others || disposed) {
+      busy = false;
+      render();
+      if (others && !disposed) toast(t('att.checkFirst'), 'bad', 6000);
+      return;
+    }
+    ctx.attaching = (ctx.attaching || 0) + 1;
+    onBusy(true);
+    stopped = null;
+    fresh = new Set();
+    unsure = new Set();
+    batch = files.map((file) => ({ file, state: 'waiting' }));
+    render();
+    say(t('att.sendingN', { n: files.length }));
+    try {
+      const out = await ctx.service.addAttachments(order, files, {
+        journal, resend,
+        onFile: (i, state) => {
+          batch[i].state = state;
+          render();
+        },
+      });
+      items = out.items;
+      stopped = out.stopped;
+      const credited = [...out.results, ...(out.earlier || [])].filter((r) => r.kept);
+      fresh = new Set(credited.map((r) => r.kept.id));
+      unsure = new Set(credited.filter((r) => r.ambiguous).map((r) => r.kept.id));
+      if (fresh.size) order.hasAttachments = true;
+      batch = out.results.filter((r) => r.state !== 'kept');
+      report({ added: fresh.size, lead: stopped ? `${t('att.stopped', { error: summaryOf(stopped) })}.` : null });
+    } catch (err) {
+      // Nothing was sent. Files sent before and still not confirmed come first: they are shown, to be checked again.
+      if (err?.pending) {
+        batch = [];
+        await mergeStored();
+        toast(t('att.checkFirst'), 'bad', 8000);
+        say(t('att.checkFirst'));
+      } else {
+        batch = batch.map((p) => ({ ...p, state: 'skipped', error: err }));
+        const text = t('att.notSentWhy', { error: reasonOf(err, order) });
+        toast(text, 'bad', 10000);
+        say(text);
+      }
+    } finally {
+      busy = false;
+      ctx.attaching -= 1;
+      onBusy(false);
+      render();
+    }
+  }
+
+  render();
+  Promise.resolve(session).then((s) => {
+    if (s !== false) return load(s || null);
+    phase = 'unavailable';
+    render();
+    return onLoaded();
+  }, () => load());
+  return {
+    el,
+    get busy() { return busy; },
+    get loading() { return phase === 'waiting' || phase === 'loading'; },
+    // How many files Talentia lists for the PO, once read (null before, or when it could not tell).
+    get count() { return ['waiting', 'loading', 'error', 'unavailable'].includes(phase) ? null : items.length; },
+    dispose() { disposed = true; },
+  };
+}

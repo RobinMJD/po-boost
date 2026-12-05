@@ -1,0 +1,65 @@
+# PO Boost Store Listing (en-US)
+
+## Identity
+
+- Product name: `PO Boost`
+- Category: `Productivity`
+- Language: `English (United States)` (French listing: `listing.fr-FR.md`)
+- Website: `https://github.com/RobinMJD/po-boost`
+- Support URL: `https://github.com/RobinMJD/po-boost/issues`
+- Privacy policy: `https://github.com/RobinMJD/po-boost/blob/main/PRIVACY.md`
+- Pricing: Free
+- Visibility: Hidden (installed from its listing link)
+- Markets: All available markets
+- Mature content: No
+
+## Short Description
+
+Create and receive Talentia purchase orders in a few clicks, with live checks, duplicate protection and approval tracking.
+
+## Full Description
+
+PO Boost creates, follows and receives your Talentia Finance purchase orders from clean, full-page screens, through your own Talentia session.
+
+- Talentia's lists while you type: suppliers, departments, natures, categories, items and units. Every code is checked with Talentia before anything is sent, and you confirm what is sent.
+- Drafts saved as you type. Start from a template, from a purchase order you sent, or from any of your purchase orders in Talentia.
+- Duplicate protection: a possible duplicate is shown before sending, and a send interrupted halfway is never repeated blindly.
+- Each purchase order followed from creation to receipt: its status, every approval level and who it waits for (from VDoc), your next action, and how much is received against the time gone.
+- Receipts: enter what was received, line by line, or this month's receipts of all your purchase orders in one screen. PO Boost checks the quantities first, books each receipt once, then checks it on Talentia's list.
+- Finance pages: where the money stands, spend analysis, your budget lines, and the reports finance asks for, as Excel or CSV.
+- Quick search, renewals, covering for a colleague, favorites and tags, attachments, notes (your own, and shared ones kept in Talentia), encrypted backups and shared templates.
+- English and French.
+
+At first start, PO Boost is set up for your organization: from a settings file or a link your organization provides, by typing in its Talentia (and VDoc) addresses, or as a demo with made-up data. Your browser then asks to let PO Boost reach those addresses, and no others.
+
+PO Boost needs a Talentia Finance account. It has no server of its own: what it keeps stays in your browser, and it talks only to your organization's Talentia and VDoc. No analytics, no tracking, no advertising. PO Boost is an independent project, not affiliated with Talentia Software.
+
+## Single Purpose
+
+PO Boost creates, follows and receives the user's purchase orders in their organization's Talentia Finance: it fills, checks and sends a purchase order and books its receipts through the user's own Talentia session, after the user confirmed each write, and shows each order's progress from Talentia and its approvals from VDoc.
+
+## Permission Justifications
+
+| Permission | Justification |
+| --- | --- |
+| `storage` | Keeps, in this browser only, the organization settings, the user's drafts, templates, the purchase orders sent with PO Boost (to prevent duplicates), the receipts entered, notes, favorites, tags and preferences. |
+| `declarativeNetRequestWithHostAccess` | Sets the Origin and Referer headers of PO Boost's own requests to the organization's Talentia (paths `/talentiafinance/` and `/talentiaAdmin/`) and VDoc (`/vdoc/`, reads only), so that these servers accept them as they accept their own pages. The rules apply only to the extension's own requests: no web page's request is changed. |
+| `cookies` | Reads, in the browser, the session cookies the browser already sends to Talentia Finance, only to compute a one-way digest of them (SHA-256): a receipt PO Boost opens locks the purchase order until it is left in the same Talentia session, and the digest tells, after a crash, whether the session is still that one. The cookies are never kept, changed or sent anywhere. |
+| `tabGroups` | Puts the tabs PO Boost opens to sign the user in to Talentia or VDoc into a collapsed group named "PO Boost", in the background. PO Boost names and folds only its own group. |
+| Optional host access `https://*/*` | No website is reachable until the user grants it. At setup, PO Boost asks for exactly the Talentia Finance and VDoc addresses of the organization settings the user confirmed, and, while it reads it, the address of a settings file the user loads from a link (let go afterwards). Talentia runs on each organization's own address, so no fixed host can be declared. |
+
+**Remote code:** No. All of PO Boost's code is in the package; its security policy runs scripts from the package only.
+
+## Privacy Disclosure
+
+PO Boost handles, and sends only to the organization's Talentia and VDoc for its single purpose: the user's name and login as Talentia shows them, approvers' names and comments as VDoc shows them (personally identifiable information); purchase orders and their receipts: suppliers, amounts, budget use (company financial data, not the user's own finances); what Talentia's and VDoc's pages show about the user's purchase orders (website content). It never sees a password, and keeps only a one-way digest of Talentia's session cookies (authentication information). No personal communications, location, web history, user activity or health data. Nothing is sold or transferred; no use unrelated to the single purpose; no use to determine creditworthiness.
+
+## Certification Notes
+
+Use the text in [certification-notes.txt](certification-notes.txt) for Partner Center's **Notes for certification**. Reviewers test with the built-in demo (made-up data, nothing sent anywhere): a Talentia Finance account cannot be provided.
+
+## Assets
+
+- Store logo: `assets/logo-300.png` (300 × 300); store icon: `assets/icon-128.png`
+- Screenshots (1280 × 800, `assets/en/`): 1 purchase orders by stage; 2 a purchase order's page; 3 receiving the month's purchase orders; 4 a new purchase order; 5 the finance overview
+- Small promotional tile: `assets/en/promo-440x280.png` (440 × 280)

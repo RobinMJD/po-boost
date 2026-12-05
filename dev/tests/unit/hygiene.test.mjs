@@ -1,0 +1,82 @@
+// Data hygiene: nothing captured in production may come back into the project (docs, fixtures, tests, mock, scripts,
+// extension). Every person, supplier, order, amount and reference in them is synthetic (README, "Test data"). Reports name
+// the file, line and rule, never the value. With PO_BOOST_REDACTIONS (the redaction map, kept outside the project), the
+// real values it lists are looked for too.
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+// The repository (po-boost/): what it holds, nothing outside it. docs/ only when there is one.
+const PROJECT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
+const SCANNED = ['README.md', 'extension', 'dev/fixtures', 'dev/tests', 'dev/mock-talentia', 'dev/scripts', 'dev/package.json',
+  ...(existsSync(path.join(PROJECT, 'docs')) ? ['docs'] : [])];
+const BINARY = /\.(png|jpe?g|gif|webp|ico|zip|crx|pem)$/i;
+const CAPTURE = /\.(har|saz|pcapng?|qlog)$/i;
+// Reserved example domains (RFC 2606) only.
+const EXAMPLE_MAIL = /@(?:[a-z0-9-]+\.)*(?:example|example\.(?:com|org|net))$/i;
+const RULES = {
+  'e-mail outside example.com': /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/g,
+  'JWT-like token': /eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\./g,
+  'session cookie or credential': /(JSESSIONID|__DASHBOARDSESSION|pac4jCsrfToken|x-ms-RefreshTokenCredential)\s*[=:]\s*"?[A-Za-z0-9]/gi,
+  'SSO parameter': /\b(jwtoken|parm|SAMLRequest|SAMLResponse|RelayState)=(?!REDACTED)[A-Za-z0-9%+/_-]{12,}/g,
+  // Real tokens are random letters and digits; placeholders (AAAA-BBBB-…, XXXX-…) have no digit.
+  'CSRF token': /\b(?=[0-9A-Z-]*\d)[0-9A-Z]{4}(?:-[0-9A-Z]{4}){7}\b/g,
+  // A GUID naming an identity (a tenant, a user, an app, an account). Talentia's random ids of a lookup or a grid row
+  // ("consultationId", "gridId", row uids) are not identities.
+  'identity GUID': /(?:tenant|tid|oid|user|login|microsoftonline|client_?id|app_?id|subscription|account|directory)[^\n]{0,40}?\b(?!00000000-0000-0000-0000-000000000000\b)[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b/gi,
+  'phone number': /(?<![\w.])(?:\+33\s?|0)[1-9](?:[ .-]?\d{2}){4}(?![\w.])/g,
+  IBAN: /\b[A-Z]{2}\d{2}(?: ?[0-9A-Z]{4}){4,7}(?: ?[0-9A-Z]{1,3})?\b/g,
+};
+
+function* walk(rel) {
+  const abs = path.join(PROJECT, rel);
+  if (statSync(abs).isFile()) {
+    yield rel;
+    return;
+  }
+  for (const entry of readdirSync(abs, { withFileTypes: true })) {
+    if (entry.name === 'node_modules' || entry.name === '.DS_Store') continue;
+    yield* walk(path.join(rel, entry.name));
+  }
+}
+
+const lineOf = (text, at) => text.slice(0, at).split('\n').length;
+
+describe('data hygiene', () => {
+  it('keeps no raw browser or network capture in the project', () => {
+    const captures = [...walk('.')].filter((f) => CAPTURE.test(f));
+    assert.deepEqual(captures, [], 'captures hold session cookies and personal data: delete them once used');
+  });
+
+  it('holds no e-mail, token, session cookie, SSO parameter, identity GUID, phone number or IBAN from production', () => {
+    const found = [];
+    for (const rel of SCANNED.flatMap((r) => [...walk(r)])) {
+      if (BINARY.test(rel) || rel.endsWith('hygiene.test.mjs')) continue;
+      const text = readFileSync(path.join(PROJECT, rel), 'utf8');
+      for (const [rule, rx] of Object.entries(RULES)) {
+        for (const m of text.matchAll(rx)) {
+          if (rule.startsWith('e-mail') && EXAMPLE_MAIL.test(m[0])) continue;
+          found.push(`${rel}:${lineOf(text, m.index)}: ${rule}`);
+        }
+      }
+    }
+    assert.deepEqual(found, []);
+  });
+
+  it('holds none of the real values of the redaction map, when one is given', { skip: !process.env.PO_BOOST_REDACTIONS }, () => {
+    const map = JSON.parse(readFileSync(process.env.PO_BOOST_REDACTIONS, 'utf8'));
+    const real = [...(map.replace || []), ...(map.template || [])].map(([value]) => String(value).toLowerCase()).filter((v) => v.length >= 4);
+    const found = [];
+    for (const rel of SCANNED.flatMap((r) => [...walk(r)])) {
+      if (BINARY.test(rel)) continue;
+      const text = readFileSync(path.join(PROJECT, rel), 'utf8').toLowerCase();
+      real.forEach((value, i) => {
+        const at = text.indexOf(value);
+        if (at >= 0) found.push(`${rel}:${lineOf(text, at)}: redaction map entry #${i + 1}`);
+      });
+    }
+    assert.deepEqual(found, []);
+  });
+});
