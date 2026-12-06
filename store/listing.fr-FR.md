@@ -4,6 +4,8 @@ Identity, permissions, privacy and certification notes: see `listing.en-US.md`. 
 
 ## Short Description
 
+From `extension/_locales/fr/messages.json` (`description`); the store shows it as is.
+
 Créez et réceptionnez vos commandes Talentia en quelques clics, avec contrôles en direct, anti-doublons et suivi des validations.
 
 ## Full Description

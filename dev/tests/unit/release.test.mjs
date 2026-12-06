@@ -13,7 +13,7 @@ describe('release', () => {
   it('extension/ passes every release check: no organization built in, access asked for at setup', async () => {
     const { files, version, problems } = await checkRelease(EXTENSION, { changelog: await readFile(CHANGELOG, 'utf8') });
     assert.deepEqual(problems, []);
-    for (const name of ['THIRD_PARTY_NOTICES.txt', 'manifest.json', 'boot.js', 'org.js']) assert.ok(files.has(name), name);
+    for (const name of ['THIRD_PARTY_NOTICES.txt', 'manifest.json', 'boot.js', 'org.js', '_locales/en_US/messages.json', '_locales/fr/messages.json']) assert.ok(files.has(name), name);
     assert.deepEqual({ ...CONFIG }, { environment: 'production', org: null });
     const manifest = JSON.parse(files.get('manifest.json').toString('utf8'));
     assert.deepEqual([manifest.host_permissions, manifest.optional_host_permissions], [undefined, ['https://*/*']]);
@@ -80,8 +80,14 @@ describe('release', () => {
         permissions: manifest.permissions.filter((p) => p !== 'unlimitedStorage').concat('downloads'),
       }));
       await rm(path.join(tmp, 'org.js'));
+      // The store lists PO Boost in the languages of _locales (1.64.3): each one complete, its description within 132 characters.
+      await rm(path.join(tmp, '_locales/fr'), { recursive: true });
+      const english = JSON.parse(files.get('_locales/en_US/messages.json').toString('utf8'));
+      await writeFile(path.join(tmp, '_locales/en_US/messages.json'), JSON.stringify({ description: { message: 'x'.repeat(133) } }));
       const { problems } = await checkRelease(tmp);
+      assert.ok(english.description.message.length <= 132);
       for (const expected of ['manifest.json: options_page is not expected', 'manifest.json: commands is not expected', 'manifest.json: host_permissions is not expected',
+        '_locales/fr/messages.json: missing', '_locales/en_US/messages.json: no actionTitle', '_locales/en_US/messages.json: description over 132 characters',
         'manifest.json: optional host permissions are not https://*/*', 'org.js: missing',
         'manifest.json: permissions are not storage, unlimitedStorage, declarativeNetRequestWithHostAccess, cookies, tabGroups']) {
         assert.ok(problems.includes(expected), `${expected} in ${JSON.stringify(problems)}`);

@@ -4,6 +4,7 @@ Where each part of PO Boost lives, for contributors. Paths are from the reposito
 
 | Path | Role |
 |---|---|
+| `extension/_locales/` | The manifest's short description and toolbar tooltip in English (`en_US`, the default) and French: the store lists PO Boost in these languages |
 | `extension/boot.js`, `extension/org.js` | Start: the organization settings saved in this browser (or a development build's), then the application, or the setup when there are none |
 | `extension/lib/org-config.js` | Organization settings, without UI: read from a file, a link or typed in, checked, normalized, exported; the demo's |
 | `extension/views/setup.js` | The setup: a settings file, a link, the addresses typed in, or the demo; shown before used; the browser's permission for those addresses only |

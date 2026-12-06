@@ -4,7 +4,7 @@
 
 PO Boost is a Microsoft Edge extension for people who buy through Talentia Finance. It works through your own Talentia session and Talentia's own pages, with checks and shortcuts around them: the same work, just faster and nicer.
 
-Current version: **v1.64.2**
+Current version: **v1.64.3**
 
 ![PO Boost's purchase orders, by stage](store/assets/en/1-purchase-orders.png)
 

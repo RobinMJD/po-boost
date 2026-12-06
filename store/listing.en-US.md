@@ -15,6 +15,8 @@
 
 ## Short Description
 
+From `extension/_locales/en_US/messages.json` (`description`); the store shows it as is.
+
 Create and receive Talentia purchase orders in a few clicks, with live checks, duplicate protection and approval tracking.
 
 ## Full Description

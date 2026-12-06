@@ -1,0 +1,10 @@
+{
+  "description": {
+    "message": "Create and receive Talentia purchase orders in a few clicks, with live checks, duplicate protection and approval tracking.",
+    "description": "The extension's short description, in the browser and the store."
+  },
+  "actionTitle": {
+    "message": "Open PO Boost",
+    "description": "Tooltip of the toolbar button."
+  }
+}

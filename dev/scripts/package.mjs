@@ -31,8 +31,14 @@ const FILES = [
   /^icons\/[a-z][a-z0-9-]*\.(png|svg)$/,
   // The demo's copy of Talentia (1.64): its synthetic pages and answers.
   /^lib\/demo\/fixtures\/[a-z][A-Za-z0-9-]*\.(html|json|xml|tswe)$/,
+  // The manifest's texts in each language the store lists PO Boost in (1.64.3).
+  /^_locales\/(en_US|fr)\/messages\.json$/,
 ];
-const REQUIRED = ['manifest.json', 'app.html', 'app.js', 'boot.js', 'org.js', 'background.js', 'config.js', 'THIRD_PARTY_NOTICES.txt'];
+// The languages of the manifest's texts (1.64.3): the store offers a listing in each, and only in those.
+const LOCALES = ['en_US', 'fr'];
+const MESSAGES = ['description', 'actionTitle'];
+const REQUIRED = ['manifest.json', 'app.html', 'app.js', 'boot.js', 'org.js', 'background.js', 'config.js', 'THIRD_PARTY_NOTICES.txt',
+  ...LOCALES.map((locale) => `_locales/${locale}/messages.json`)];
 // unlimitedStorage: what PO Boost keeps can outgrow the 10 MB the browser gives an extension otherwise (the ledger alone
 // is about 3 MB at its 5,000 POs), past which saving fails, and sending with it (1.64.1).
 // cookies: only to tell whether Finance's session is the one a receipt page was opened in (a digest, never kept as is).
@@ -41,7 +47,7 @@ const PERMISSIONS = ['storage', 'unlimitedStorage', 'declarativeNetRequestWithHo
 const UNEXPECTED_KEYS = ['content_scripts', 'web_accessible_resources', 'optional_permissions', 'host_permissions', 'update_url', 'key', 'sandbox',
   'declarative_net_request', 'chrome_url_overrides', 'devtools_page', 'side_panel', 'oauth2', 'commands'];
 // The manifest's keys: any other one stops a release (1.47.1).
-const MANIFEST_KEYS = ['manifest_version', 'name', 'short_name', 'version', 'description', 'minimum_chrome_version', 'icons', 'action', 'background',
+const MANIFEST_KEYS = ['manifest_version', 'name', 'short_name', 'version', 'description', 'default_locale', 'minimum_chrome_version', 'icons', 'action', 'background',
   'permissions', 'optional_host_permissions', 'content_security_policy', 'externally_connectable', 'incognito'];
 // The extension pages' security policy, directive by directive.
 const POLICY = Object.freeze({
@@ -162,6 +168,23 @@ export async function checkRelease(dir = EXTENSION, { changelog = null } = {}) {
   if (manifest.manifest_version !== 3) say('manifest.json: manifest_version is not 3');
   if (!/^\d+\.\d+\.\d+$/.test(version)) say('manifest.json: version is not x.y.z');
   if (manifest.name !== 'PO Boost') say('manifest.json: name is not "PO Boost"');
+  if (manifest.default_locale !== LOCALES[0]) say(`manifest.json: default_locale is not ${LOCALES[0]}`);
+  if (manifest.description !== '__MSG_description__' || manifest.action?.default_title !== '__MSG_actionTitle__') {
+    say('manifest.json: description and action title are not the _locales messages');
+  }
+  for (const locale of LOCALES) {
+    const name = `_locales/${locale}/messages.json`;
+    if (!files.has(name)) continue;
+    let messages = {};
+    try {
+      messages = JSON.parse(text(name));
+    } catch {
+      say(`${name}: not JSON`);
+    }
+    for (const key of MESSAGES) if (typeof messages[key]?.message !== 'string' || !messages[key].message.trim()) say(`${name}: no ${key}`);
+    // The store and the browser show at most 132 characters of a description.
+    if ((messages.description?.message || '').length > 132) say(`${name}: description over 132 characters`);
+  }
   if (!same(manifest.permissions, PERMISSIONS)) say(`manifest.json: permissions are not ${PERMISSIONS.join(', ')}`);
   if (!same(manifest.optional_host_permissions, OPTIONAL_HOSTS)) say(`manifest.json: optional host permissions are not ${OPTIONAL_HOSTS.join(', ')}`);
   for (const key of UNEXPECTED_KEYS) if (key in manifest) say(`manifest.json: ${key} is not expected`);

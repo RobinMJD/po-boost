@@ -1,0 +1,10 @@
+{
+  "description": {
+    "message": "Créez et réceptionnez vos commandes Talentia en quelques clics, avec contrôles en direct, anti-doublons et suivi des validations.",
+    "description": "The extension's short description, in the browser and the store."
+  },
+  "actionTitle": {
+    "message": "Ouvrir PO Boost",
+    "description": "Tooltip of the toolbar button."
+  }
+}
