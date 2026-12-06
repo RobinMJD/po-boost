@@ -54,15 +54,20 @@ export function roundMoney(n) {
   return toCents(n) / 100;
 }
 
-// quantity (≤3 decimals) × unit price (≤2 decimals), rounded half-up on the exact decimal
-// product like Talentia's BigDecimal (0.5 × 300.03 = 150.015 → 150.02).
+// quantity × unit price in cents, rounded half-up on the exact decimal product like Talentia's BigDecimal
+// (0.5 × 300.03 = 150.015 → 150.02), each factor taken at its own decimals (up to 6: float noise beyond).
 export function lineTotalCents(quantity, unitPrice) {
   const q = Number(quantity);
   const p = Number(unitPrice);
   if (!Number.isFinite(q) || !Number.isFinite(p)) return 0;
-  const product = BigInt(Math.round(q * 1000)) * BigInt(Math.round(p * 100));
+  const qd = Math.min(decimalsOf(q), 6);
+  const pd = Math.min(decimalsOf(p), 6);
+  const product = BigInt(Math.round(q * 10 ** qd)) * BigInt(Math.round(p * 10 ** pd));
+  const shift = qd + pd - 2;
+  if (shift <= 0) return Number(product * 10n ** BigInt(-shift));
+  const scale = 10n ** BigInt(shift);
   const negative = product < 0n;
-  const cents = ((negative ? -product : product) + 500n) / 1000n;
+  const cents = ((negative ? -product : product) + scale / 2n) / scale;
   return Number(negative ? -cents : cents);
 }
 
@@ -106,21 +111,39 @@ export function daysBetween(isoA, isoB) {
   return Math.round((b - a) / 86400000);
 }
 
+// Intl formatters take tens of microseconds to build and long lists format every cell: one is kept per kind, locale
+// and options (a bounded set: options come from the code, currencies and time zones from a short list).
+const formatters = new Map();
+function formatter(Kind, locale, options) {
+  const key = `${Kind === Intl.NumberFormat ? 'n' : 'd'}|${locale}|${JSON.stringify(options || {})}`;
+  let f = formatters.get(key);
+  if (!f) {
+    if (formatters.size >= 500) formatters.clear();
+    f = new Kind(locale, options);
+    formatters.set(key, f);
+  }
+  return f;
+}
+export const numberFormat = (locale, options) => formatter(Intl.NumberFormat, locale, options);
+export const dateFormat = (locale, options) => formatter(Intl.DateTimeFormat, locale, options);
+// The locale of PO Boost's UI language.
+export const localeOf = (lang) => (lang === 'fr' ? 'fr-FR' : 'en-GB');
+
 // Display helpers (UI language aware).
 export function displayMoney(n, lang = 'en', currency = 'EUR') {
-  return new Intl.NumberFormat(lang === 'fr' ? 'fr-FR' : 'en-GB', { style: 'currency', currency }).format(Number(n) || 0);
+  return numberFormat(localeOf(lang), { style: 'currency', currency }).format(Number(n) || 0);
 }
 
 export function displayNumber(n, lang = 'en', maxDecimals = 3) {
-  return new Intl.NumberFormat(lang === 'fr' ? 'fr-FR' : 'en-GB', { maximumFractionDigits: maxDecimals }).format(Number(n) || 0);
+  return numberFormat(localeOf(lang), { maximumFractionDigits: maxDecimals }).format(Number(n) || 0);
 }
 
 export function displayDate(iso, lang = 'en') {
   if (!isValidIso(iso)) return '';
   const [y, m, d] = iso.split('-').map(Number);
-  return new Intl.DateTimeFormat(lang === 'fr' ? 'fr-FR' : 'en-GB', { day: '2-digit', month: 'short', year: 'numeric' }).format(new Date(y, m - 1, d));
+  return dateFormat(localeOf(lang), { day: '2-digit', month: 'short', year: 'numeric' }).format(new Date(y, m - 1, d));
 }
 
 export function displayDateTime(ts, lang = 'en') {
-  return new Intl.DateTimeFormat(lang === 'fr' ? 'fr-FR' : 'en-GB', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(ts));
+  return dateFormat(localeOf(lang), { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(ts));
 }

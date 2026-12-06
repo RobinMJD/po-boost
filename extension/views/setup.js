@@ -9,12 +9,13 @@ import {
   ORG_KEY, MAX_ORG_BYTES, parseOrgSettings, addressOf, isTalentiaCloud, isVdocCloud, orgOrigins, demoOrgSettings,
 } from '../lib/org-config.js';
 import { INSECURE } from '../org.js';
+import { patternOf, reconcileOrigins } from '../lib/host-access.js';
+import { dateFormat, localeOf } from '../lib/format.js';
 
 const VDOC_FIELDS = ['url', 'ordersApp', 'process', 'listBlock', 'listTitle', 'tasksBlock', 'tasksTitle', 'approvedState', 'sentState', 'mailWord'];
 const LOAD_TIMEOUT_MS = 15000;
 
 const permissions = () => globalThis.chrome?.permissions;
-const patternOf = (origin) => `${origin}/*`;
 
 // First start: the setup, on its own page; PO Boost starts once settings are saved.
 export async function renderSetup() {
@@ -29,12 +30,16 @@ export async function renderSetup() {
 // (Settings & help), whose addresses PO Boost stops using once others are saved. `candidate`: settings to show at once
 // (loaded again from their link).
 export function openSetup({ first = false, current = null, candidate = null } = {}) {
-  const m = openModal({ title: t('setup.title'), size: first ? 'lg welcome setup' : 'lg setup', dismissible: !first, testId: 'setup' });
+  const m = openModal({ title: t('setup.title'), size: first ? 'lg welcome setup' : 'lg setup', dismissible: !first, testId: 'setup', onClose: () => letGo() });
   let step = candidate ? 'review' : 'choose';
   let pending = candidate;
   let problems = [];
   let busy = false;
   let manual = null;
+
+  // Settings not used (Back from their review, or the dialog closed) leave only the sites of those in use reachable
+  // (1.64.1): a site a link's settings named is let go, once no link is being read (its site is needed until then).
+  const letGo = () => Promise.allSettled([...linkReads]).then(() => reconcileOrigins(orgOrigins(current)));
 
   const fileInput = h('input', {
     type: 'file', accept: '.json,application/json', hidden: true, 'data-testid': 'setup-file-input',
@@ -130,7 +135,7 @@ export function openSetup({ first = false, current = null, candidate = null } = 
     busy = true;
     draw();
     // No await before: the browser asks for the site as the click allows (readOrgLink).
-    const result = await readOrgLink(urlInput.value);
+    const result = await readOrgLink(urlInput.value, { keep: orgOrigins(current) });
     busy = false;
     take(result);
   }
@@ -216,15 +221,17 @@ export function openSetup({ first = false, current = null, candidate = null } = 
       ...warnings.map((w) => h('div', { class: 'banner warn', 'data-testid': 'setup-warning' }, icon('alert'), h('div', { class: 'grow' }, w))),
       h('p', { class: 'wl-foot' }, icon(s.demo ? 'info' : 'shield', { size: 14 }), h('span', null, s.demo ? t('setup.demo.note') : t('setup.permission', { hosts: orgOrigins(s).map((o) => new URL(o).host).join(', ') }))),
       h('div', { class: 'modal-foot setup-foot' },
-        candidate && !first ? null : h('button', { type: 'button', class: 'btn', 'data-testid': 'setup-back', disabled: busy, onclick: () => { problems = []; step = 'choose'; pending = null; draw(); } }, t('setup.back')),
+        candidate && !first ? null : h('button', { type: 'button', class: 'btn', 'data-testid': 'setup-back', disabled: busy, onclick: () => { problems = []; step = 'choose'; pending = null; draw(); letGo(); } }, t('setup.back')),
         h('button', { type: 'button', class: 'btn primary', 'data-testid': 'setup-use', disabled: busy, onclick: use }, icon('check', { size: 16 }), t(s.demo ? 'setup.demo.use' : 'setup.use'))));
   }
 
   // Saved once the browser lets PO Boost reach the addresses (asked as the click allows); the page then starts with them.
+  // The dialog stays open meanwhile (closing it lets go of the sites being asked for).
   async function use() {
     if (busy || !pending) return;
     const s = pending;
     busy = true;
+    m.setDismissible(false);
     const origins = s.demo ? [] : orgOrigins(s);
     const secure = origins.filter((o) => o.startsWith('https:'));
     let granted = true;
@@ -235,15 +242,15 @@ export function openSetup({ first = false, current = null, candidate = null } = 
         granted = false;
       }
     }
-    if (!granted) return show([{ key: 'org.err.permission' }]);
+    const fail = (key) => { m.setDismissible(!first); return show([{ key }]); };
+    if (!granted) return fail('org.err.permission');
     try {
       await globalThis.chrome.storage.local.set({ [ORG_KEY]: s });
     } catch {
-      return show([{ key: 'org.err.save' }]);
+      return fail('org.err.save');
     }
-    // The addresses of the settings no longer used are let go.
-    const dropped = orgOrigins(current).filter((o) => !origins.includes(o) && o.startsWith('https:'));
-    if (dropped.length) await permissions()?.remove({ origins: dropped.map(patternOf) }).catch(() => {});
+    // Every other site is let go: those of the settings no longer used, and any a settings link left (1.64.1).
+    await reconcileOrigins(origins);
     if (!first) toast(t('setup.saved'), 'ok', 4000);
     location.reload();
   }
@@ -252,10 +259,22 @@ export function openSetup({ first = false, current = null, candidate = null } = 
   return m;
 }
 
+// Settings links being read: the sites they need stay reachable until they are read.
+const linkReads = new Set();
+
 // A settings file at a link: read once the browser let PO Boost reach that site (asked first, as the click that called
 // this allows: no await may come before), with the user's own session there (an intranet page). The site is let go
-// again unless the settings use it. Resolves to { settings } or { problems }.
-export async function readOrgLink(raw) {
+// again unless the settings read or `keep` (the origins of the settings in use) name it. Resolves to { settings } or
+// { problems }.
+export function readOrgLink(raw, { keep = [] } = {}) {
+  const read = readLink(raw, keep);
+  linkReads.add(read);
+  const done = () => linkReads.delete(read);
+  read.then(done, done);
+  return read;
+}
+
+async function readLink(raw, keep) {
   let url;
   try {
     url = new URL(String(raw || '').trim());
@@ -282,7 +301,7 @@ export async function readOrgLink(raw) {
   } catch (err) {
     result = { problems: [err?.large ? { key: 'org.err.tooLarge' } : err?.status ? { key: 'org.err.fetch', params: { status: err.status } } : { key: 'org.err.fetchNet' }] };
   }
-  if (url.protocol === 'https:' && !(result.settings && orgOrigins(result.settings).includes(url.origin))) {
+  if (url.protocol === 'https:' && !keep.includes(url.origin) && !(result.settings && orgOrigins(result.settings).includes(url.origin))) {
     permissions()?.remove({ origins: [patternOf(url.origin)] }).catch(() => {});
   }
   return result;
@@ -294,7 +313,8 @@ export const problemText = (p) => t(p.key, { ...(p.params || {}), path: p.path |
 export const listsText = (s) => tn('org.lists', s.lineLists.length, { values: s.lineLists.reduce((n, l) => n + l.items.length, 0) });
 
 export function sourceText(s) {
-  const at = s.source?.at ? new Date(s.source.at).toLocaleDateString(getLanguage() === 'fr' ? 'fr-FR' : 'en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '';
+  const when = s.source?.at ? new Date(s.source.at) : null;
+  const at = when && !Number.isNaN(when.getTime()) ? dateFormat(localeOf(getLanguage()), { day: 'numeric', month: 'short', year: 'numeric' }).format(when) : '';
   const how = { file: t('org.from.file', { name: s.source.label }), url: t('org.from.url', { url: s.source.url }), manual: t('org.from.manual'), demo: t('org.demo'), build: t('org.from.build') }[s.source?.kind] || '';
   return at ? `${how} · ${at}` : how;
 }

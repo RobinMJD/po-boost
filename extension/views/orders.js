@@ -1,6 +1,6 @@
 import { h, icon, keepFocus } from '../ui/dom.js';
 import { toast, confirmDialog, busyClick, progressPanel, connectPanel, copyText, attachMenu, menuItem, dataWait } from '../ui/components.js';
-import { rowMenu, rowOpener } from '../ui/row-menu.js';
+import { rowMenu, rowOpener, followRowMenu } from '../ui/row-menu.js';
 import { poMenu, managedItem } from '../ui/po-actions.js';
 import { t, tn, getLanguage, relativeTime, errorText } from '../lib/i18n.js';
 import { draftTotal, cloneAsNewDraft, isEmptyDraft, copiedFromOrder } from '../lib/model.js';
@@ -29,6 +29,7 @@ import { poSummary } from '../lib/po-text.js';
 import { bulkBar } from '../ui/bulk.js';
 import { openBatchReceipt } from '../ui/receipt-batch.js';
 import { coveringOf, coveredFor, colleaguesOf, withCovering, coveredPeople, matchesWhose } from '../lib/cover.js';
+import { poKey, orderKey } from '../lib/po-key.js';
 
 // Purchase orders (1.24): every PO in one place, by stage (lib/stages.js), each stage showing what matters there.
 //   Drafts       started in PO Boost, not sent yet (this browser)
@@ -58,12 +59,17 @@ export function renderOrders(ctx, root) {
   // Show only favorites and/or some tags, the POs managed, those of some colleagues covered for (kept for this browser tab).
   let marksFilter = null;
   let renderSeq = 0;
+  // When renderAll last began reading the browser's data (performance.now()).
+  let readAt = 0;
   // POs whose approval the page shows (asked to VDoc after each render), and whether the next ask is forced.
   let shownPos = [];
   let forceVdoc = false;
   // The rows drawn last (for Export), and what decided each PO's stage (VDoc changing it redraws the page).
   let shownRows = [];
   let stagesSeen = '';
+  // Every row the page can show, and what they were built from: kept while only how they are shown changes (the search,
+  // a quick filter, the stage, the order), built again once anything they come from does (1.64.1).
+  let built = null;
   // The rows ticked (their keys), and the last one ticked or unticked (Shift extends from it). A new stage starts with
   // none; rows the list no longer shows leave the selection.
   let selected = new Set();
@@ -180,9 +186,19 @@ export function renderOrders(ctx, root) {
     return on('marks') && marksFilter ? { ...marksFilter, covered } : { favorites: false, tags: [], managed: !!marksFilter?.managed, covered };
   };
   const words = () => search.trim().toLowerCase();
-  const matches = (...parts) => !words() || parts.filter(Boolean).join(' ').toLowerCase().includes(words());
-  const rowMatches = (r) => matches(r.o.number, r.o.description, r.o.supplierName, r.o.supplierCode, r.o.createdBy, r.o.requester, r.sent ? 'PO Boost' : '',
-    ...tagsOfOrder(marks(), r.o).map((tg) => tg.name));
+  const matches = (...parts) => {
+    const w = words();
+    return !w || parts.filter(Boolean).join(' ').toLowerCase().includes(w);
+  };
+  // A row's words, lowercased once for all the searches of its list (1.64.1).
+  const textOf = (r) => (r.text ??= [r.o.number, r.o.description, r.o.supplierName, r.o.supplierCode, r.o.createdBy, r.o.requester, r.sent ? 'PO Boost' : '',
+    ...tagsOfOrder(marks(), r.o).map((tg) => tg.name)].filter(Boolean).join(' ').toLowerCase());
+  const rowMatches = (r) => {
+    const w = words();
+    return !w || textOf(r).includes(w);
+  };
+  // Mine (with those followed, covered for or managed), or everyone's; `extra`: shown anyway (a send of the user's).
+  const scoped = (o, extra = false) => scope === 'all' || o.mine || extra || isFollowed(marks(), o) || !!coveredFor(o, covering()) || managedOf(o);
 
   // How far Talentia's lists can tell which sends they hold.
   function compared() {
@@ -206,6 +222,21 @@ export function renderOrders(ctx, root) {
     date: e.sentAt ? todayIso(new Date(e.sentAt)) : '', mine: true, raw: {}, record: e,
   });
 
+  // renewalsOf reads every PO's period (in its description): once for the same POs, data and Active POs (1.64.1).
+  let renewals = null;
+  function renewalsFor(orders, active) {
+    const from = [orders, local, ctx.renewHidden, ctx.renewSuggested?.() !== false, todayIso()];
+    const same = renewals && from.every((x, i) => x === renewals.from[i]) && renewals.active.size === active.size && [...active].every((o) => renewals.active.has(o));
+    if (!same) {
+      renewals = {
+        from, active, map: renewalsOf(orders, {
+          drafts: local.drafts, history: local.history, periods: local.periods, active: (o) => active.has(o), hidden: ctx.renewHidden, enabled: from[3],
+        }),
+      };
+    }
+    return renewals.map;
+  }
+
   // Every PO the page can show (drafts apart), each with its life and stage: Talentia's lists (when read), the POs
   // they no longer show (the ledger), and sends they do not show. Mine (and followed) or everyone's; favorites and tags
   // as filtered.
@@ -214,7 +245,6 @@ export function renderOrders(ctx, root) {
     const comp = compared();
     const orders = connected() ? service.orders || [] : [];
     const { byOrder, unmatched } = matchSentRecords(local.history, orders);
-    const scoped = (o, extra = false) => scope === 'all' || o.mine || extra || isFollowed(marks(), o) || !!coveredFor(o, covering()) || managedOf(o);
     const filters = shownFilter();
     const whose = { covering: covering(), marks: allMarks() };
     const marked = (o) => matchesWhose(o, filters, whose) && matchesMarks(allMarks(), o, { ...filters, managed: false });
@@ -227,14 +257,14 @@ export function renderOrders(ctx, root) {
       rows.push({ key: `o:${o.company}|${o.number}|${o.id}`, kind: 'order', o, sent, src, life, stage: stageOf(life), filters: filtersOf(life) });
     }
     const company = service.company || ctx.settings.company || '';
-    const listed = new Set(orders.map((o) => `${o.company}|${o.number}`));
+    const listed = new Set(orders.map(orderKey));
     // A send to check stays one (In approval), whatever the lists said before.
-    const byKey = new Map(unmatched.filter((e) => e.poNumber && e.phase !== Phase.NEEDS_ATTENTION).map((e) => [`${e.draft?.company || e.company || company}|${e.poNumber}`, e]));
+    const byKey = new Map(unmatched.filter((e) => e.poNumber && e.phase !== Phase.NEEDS_ATTENTION).map((e) => [poKey(e.draft?.company || e.company || company, e.poNumber), e]));
     const used = new Set();
     // Talentia's POs received in full and closed POs (1.52): what its lists of them say (read when Closed or All shows).
     const closedListed = connected() && service.closedOrders?.company === company ? service.closedOrders.orders : [];
     for (const c of closedListed) {
-      const key = `${c.company}|${c.number}`;
+      const key = orderKey(c);
       if (listed.has(key)) continue;
       listed.add(key);
       const entry = closedEntryOf(c);
@@ -263,9 +293,7 @@ export function renderOrders(ctx, root) {
     }
     // Active POs whose period ends soon (or almost all received), not renewed yet: To renew.
     const active = new Set(rows.filter((r) => r.kind === 'order' && r.stage === 'active').map((r) => r.o));
-    const renewals = renewalsOf(orders, {
-      drafts: local.drafts, history: local.history, periods: local.periods, active: (o) => active.has(o), hidden: ctx.renewHidden, enabled: ctx.renewSuggested?.() !== false,
-    });
+    const renewals = renewalsFor(orders, active);
     for (const r of rows) {
       if (r.kind !== 'order' || !renewals.has(r.o)) continue;
       r.renew = renewals.get(r.o);
@@ -789,12 +817,22 @@ export function renderOrders(ctx, root) {
   // Which stage and quick filters each PO is in: VDoc saying more can move a PO (approved, then e-mailed).
   const stageSignature = (rows) => rows.map((r) => `${r.key}:${r.stage}:${[...r.filters].join('+')}`).join(',');
 
-  // Everything drawn at once from one read of the browser's data: two overlapping redraws never mix.
-  function paint() {
-    if (!local || destroyed) return;
-    const rows = buildRows();
+  // What the rows come from: the browser's data, Talentia's lists, the settings, the scope and filters, the day.
+  const rowSources = () => [local, ctx.settings, ctx.receiptMonths, ctx.renewHidden, service.orders, service.closedOrders, service.state, service.company,
+    service.ordersComplete, service.receptionListOk, loading, scope, marksFilter, todayIso()];
+  function keepRows(rows) {
+    built = { rows, from: rowSources() };
     stagesSeen = stageSignature(rows);
-    if (listsReady()) askVdoc((connected() ? service.orders || [] : []).filter((o) => (scope === 'all' || o.mine || isFollowed(marks(), o) || coveredFor(o, covering()) || managedOf(o)) && ['8', '2'].includes(String(o.status))).map((o) => o.number));
+    return rows;
+  }
+  const rowsNow = () => (built && rowSources().every((x, i) => x === built.from[i]) ? built.rows : keepRows(buildRows()));
+
+  // Everything drawn at once from one read of the browser's data: two overlapping redraws never mix. `fresh`: rows just
+  // built (VDoc moved a PO).
+  function paint(fresh = null) {
+    if (!local || destroyed) return;
+    const rows = fresh ? keepRows(fresh) : rowsNow();
+    if (listsReady()) askVdoc((connected() ? service.orders || [] : []).filter((o) => scoped(o) && ['8', '2'].includes(String(o.status))).map((o) => o.number));
     keepFocus(root, () => {
       renderTabs(rows);
       renderToolbar();
@@ -802,6 +840,8 @@ export function renderOrders(ctx, root) {
       placeHelp();
       renderNotices();
       body.replaceChildren(...stageBody(rows));
+      // A row's ⋮ menu open stays open on its row drawn again, acting on it as it is now; closed if no longer shown.
+      followRowMenu(body);
       syncSelection();
       renderVdocState();
     });
@@ -828,6 +868,7 @@ export function renderOrders(ctx, root) {
   async function renderAll() {
     if (destroyed) return;
     const my = ++renderSeq;
+    readAt = performance.now();
     const [history, drafts, journals, periods, marksValue, ledger] = await Promise.all([
       store.get(store.KEYS.history, []), store.get(store.KEYS.drafts, {}), store.get(store.KEYS.journals, {}), store.get(store.KEYS.periods, {}),
       store.get(store.KEYS.marks, null), store.get(store.KEYS.ledger, null),
@@ -850,10 +891,21 @@ export function renderOrders(ctx, root) {
   }
 
   // What VDoc says can move POs between stages and filters (whose turn it is, the supplier e-mail sent): the page is
-  // drawn again then; otherwise the cells are updated in place (rows and their buttons stay as they are).
+  // drawn again then; otherwise the cells are updated in place (rows and their buttons stay as they are). Each row keeps
+  // what VDoc said (sorting, export); the Approver and Waiting columns, which say it too, are drawn again when shown or
+  // sorting the list (1.64.1).
+  const VDOC_COLUMNS = ['approver', 'waiting'];
   const onVdocChange = () => {
     if (destroyed || !local) return;
-    if (stageSignature(buildRows()) !== stagesSeen) {
+    const fresh = buildRows();
+    if (!built || stageSignature(fresh) !== stagesSeen) {
+      paint(fresh);
+      return;
+    }
+    const lives = new Map(fresh.map((r) => [r.key, r.life]));
+    for (const r of built.rows) if (lives.has(r.key)) r.life = lives.get(r.key);
+    const sortedBy = sorters[stage]?.state?.by;
+    if (stage !== 'drafts' && VDOC_COLUMNS.some((id) => sortedBy === id || columnsOf(ctx.settings, stage).includes(id))) {
       paint();
       return;
     }
@@ -867,14 +919,27 @@ export function renderOrders(ctx, root) {
   // A renewal hidden or postponed (1.63): To renew follows.
   const onRenewHidden = () => { if (!destroyed && !loading) renderAll(); };
   ctx.renewEvents?.addEventListener('change', onRenewHidden);
-  let localTimer = null;
+  // Talentia's lists read: drawn once what PO Boost keeps of them is saved too (each send's latest view, the ledger, this
+  // month's receipts), in one redraw rather than two (1.64.1).
+  let ordersTimer = null;
+  // What this page shows of the browser's data (kept, or held by app.js), and when it last began reading it.
+  const READS = new Set([store.KEYS.history, store.KEYS.drafts, store.KEYS.journals, store.KEYS.periods, store.KEYS.marks, store.KEYS.ledger,
+    store.KEYS.receiptMonths, store.KEYS.receiptLocks]);
   ctx.onSessionChange = () => renderAll();
-  ctx.onOrdersChange = () => { if (!loading) renderAll(); };
+  ctx.onOrdersChange = () => {
+    if (loading) return;
+    clearTimeout(ordersTimer);
+    ordersTimer = setTimeout(() => {
+      ordersTimer = null;
+      if (!loading) renderAll();
+    }, 300);
+  };
   // Drafts, send records, PO periods or the ledger changed (another PO Boost tab, Talentia's latest view saved, a period
-  // set in a PO's details): redrawn once things settle.
-  ctx.onLocalDataChange = () => {
-    clearTimeout(localTimer);
-    localTimer = setTimeout(() => renderAll(), 300);
+  // set in a PO's details; app.js waits for things to settle): drawn again, unless a redraw reading them is on its way,
+  // one read them since, or nothing this page shows changed (budgets): a ⋮ menu just opened stays as it is (1.64.1).
+  ctx.onLocalDataChange = (change = null) => {
+    if (ordersTimer || (change && (readAt > change.at || ![...change.keys].some((key) => READS.has(key))))) return;
+    renderAll();
   };
   ctx.onLedgerChange = ctx.onLocalDataChange;
   keepAddress();
@@ -886,7 +951,7 @@ export function renderOrders(ctx, root) {
     destroy() {
       destroyed = true;
       headObserver?.disconnect();
-      clearTimeout(localTimer);
+      clearTimeout(ordersTimer);
       ctx.onSessionChange = null;
       ctx.onOrdersChange = null;
       ctx.onLocalDataChange = null;

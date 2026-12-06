@@ -5,11 +5,16 @@
 // { "company|PO number": { since, seen } }, each for LOCK_MS from when it was first seen, and forgotten as soon as a
 // receipt page of the PO opens. `seen`: when Talentia last said so, on a receipt or a check (1.56: PO Boost asks again by
 // itself, at most once every LOCK_RECHECK_MS, as the PO's page opens and as Talentia's list is read). Pure functions.
+import { poKey } from './po-key.js';
+
 export const LOCK_MS = 24 * 3600 * 1000;
 export const LOCK_RECHECK_MS = 2 * 60 * 1000;
 const MAX_LOCKS = 200;
+// Any company code, as earlier versions kept them (lib/po-key.js isPoKey takes fewer): a lock Talentia reported is never
+// lost to a stricter reading.
+const LOCK_KEY = /^[^|]*\|\d{1,12}$/;
 
-export const lockKey = (company, po) => `${String(company || '')}|${String(po || '')}`;
+export const lockKey = poKey;
 const time = (v) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : null);
 
 // The locks as kept, without those over a day old or not understood.
@@ -18,7 +23,7 @@ export function locksOf(value, now = Date.now()) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return out;
   for (const [key, v] of Object.entries(value).slice(0, MAX_LOCKS)) {
     const since = time(v?.since);
-    if (!/^[^|]*\|\d{1,12}$/.test(key) || !since || since > now + 60000 || now - since >= LOCK_MS) continue;
+    if (!LOCK_KEY.test(key) || !since || since > now + 60000 || now - since >= LOCK_MS) continue;
     out[key] = { since, seen: Math.max(since, time(v?.seen) || since) };
   }
   return out;

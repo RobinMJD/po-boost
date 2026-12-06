@@ -4,8 +4,7 @@ import { h, icon, clear } from './dom.js';
 import { busyClick } from './components.js';
 import { t, getLanguage, errorText } from '../lib/i18n.js';
 import { displayMoney } from '../lib/format.js';
-
-const timeOf = (ts) => new Intl.DateTimeFormat(getLanguage() === 'fr' ? 'fr-FR' : 'en-GB', { hour: '2-digit', minute: '2-digit' }).format(ts);
+import { timeOf } from './lifecycle.js';
 
 // Small VDoc state next to the page's tools. `calm`: another part of the page shows the wait, so no spinner here.
 export function renderVdocChip(ctx, el, { calm = false } = {}) {

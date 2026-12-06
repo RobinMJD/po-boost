@@ -5,12 +5,13 @@
 import { h, icon } from './dom.js';
 import { dataWait } from './components.js';
 import { t, getLanguage } from '../lib/i18n.js';
+import { dateFormat, localeOf } from '../lib/format.js';
 
 // When Talentia first said so: its time today, else its day and time.
 export function lockSince(lock) {
   const d = new Date(lock.since);
   const today = d.toDateString() === new Date().toDateString();
-  return new Intl.DateTimeFormat(getLanguage() === 'fr' ? 'fr-FR' : 'en-GB', today ? { hour: '2-digit', minute: '2-digit' }
+  return dateFormat(localeOf(getLanguage()), today ? { hour: '2-digit', minute: '2-digit' }
     : { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }).format(d);
 }
 

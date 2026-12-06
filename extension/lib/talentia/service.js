@@ -2,7 +2,7 @@
 // guarded PO submission with a persistent journal, and verification.
 import { TalentiaClient } from './client.js';
 import { Receipt } from './receipt.js';
-import { EngdeSession, LINE_AJAX, uuid } from './engde.js';
+import { EngdeSession, LINE_AJAX, uuid, sameOrder } from './engde.js';
 import { TalentiaError, ErrorKind, readOnceMore, staleRead } from './http.js';
 import { isoToFr, frToIso, todayIso, lineTotalCents, toCents, fmtMoney, fmtQty, parseUserNumber } from '../format.js';
 import { normalizeText, draftTotal, LIMITS, referenceToSend } from '../model.js';
@@ -10,7 +10,7 @@ import { lineListKey, seededLineList } from './line-seed.js';
 import { isZip, unzipEntries, zipEntryBytes } from '../zip.js';
 import { historyOf } from '../order-history.js';
 import { invoicedBeyond } from '../receipt-history.js';
-import { sharedNoteOf, isNoteOf, checkSharedNote, keptAs, byNewest, mergeNotes, NOTE_KIND, TEXT_ENTITY, COPY_TEXT_ENTITY } from '../shared-notes.js';
+import { sharedNoteOf, isNoteOf, checkSharedNote, keptAs, byNewest, mergeNotes, NOTE_KIND, TEXT_ENTITY, COPY_TEXT_ENTITY, MAX_TITLE } from '../shared-notes.js';
 
 export const Phase = Object.freeze({
   PREPARING: 'preparing', // no write sent yet
@@ -98,6 +98,16 @@ export async function attachmentBytes(blob, item) {
   }
 }
 
+// attachmentBytes as a Blob of `type`: the download itself when it is the file, never copied (1.64.1: a file of up to
+// 100 MB read once, not three times); the archive's entry otherwise.
+export async function attachmentBlob(blob, item, type) {
+  const zipped = isZip(new Uint8Array(await blob.slice(0, 4).arrayBuffer()));
+  if ((!zipped || /\.zip$/i.test(item.name)) && (!Number.isFinite(item.size) || blob.size === item.size)) return blob.slice(0, blob.size, type);
+  if (!zipped) return null;
+  const bytes = await attachmentBytes(blob, item);
+  return bytes ? new Blob([bytes], { type }) : null;
+}
+
 // The receipts function's list a PO was read from (1.52): its POs received in full ('received') or closed ('closed'),
 // else null (the usual list). Their reads go through the same list (EngdeSession.showList).
 export const listModeOf = (order) => (order?.source === 'received' || order?.source === 'closed' ? order.source : null);
@@ -165,6 +175,9 @@ function mergeRow(row, updates, rowIndex = 0) {
   return info;
 }
 
+// A line list kept for later sessions is written again when it changed, or once a day (1.64.1).
+const LINE_LIST_FRESH_MS = 24 * 3600 * 1000;
+
 const exact = (rows, key, code) => rows.find((r) => String(r[key] ?? '').toUpperCase() === String(code).toUpperCase());
 
 function memoryCache() {
@@ -207,6 +220,13 @@ export class TalentiaService extends EventTarget {
     this.sessionMark = async () => null;
     this.orders = [];
     this.connecting = null;
+    // Each connection's number (1.64.1): a read begun before a connect() leaves what that connection set alone.
+    this.generation = 0;
+    // Reads of the lists not started yet, by company, behind the one in progress (refreshOrders).
+    this.refreshQueued = new Map();
+    this.refreshTail = Promise.resolve();
+    // Line lookups being opened, by connection, company and nature (ensureLineLookups).
+    this.linesOpening = new Map();
     this.progressState = {};
     // How long after the last upload Talentia's list is read again before a file is called not kept (see RECHECK_MS).
     this.attachmentRecheckMs = RECHECK_MS;
@@ -252,31 +272,37 @@ export class TalentiaService extends EventTarget {
   }
 
   async _connect(company) {
+    const generation = ++this.generation;
     this.setState({ status: 'connecting', message: '' });
     this.client = this.newClient();
     this.header = null;
     this.lines = null;
     this.listSession = null;
     this.receptionSession = null;
+    this.receptionLoading = false;
     let step = 'session';
     try {
       this.progress('connect', 'session', 'running');
       await this.client.allocateWindow();
-      const access = await this.client.checkAccess('ENGDE');
-      this.progress('connect', 'session', 'done');
-      step = 'user';
+      // The window's read-only services (not function sessions), asked at once (1.64.1): the access to both functions and
+      // the user. The receipts function's is not required: only a sign-out there stops connecting.
       this.progress('connect', 'user', 'running');
-      const user = await this.client.context();
+      const [access, user, receptions] = await Promise.all([
+        this.client.checkAccess('ENGDE'),
+        this.client.context().catch((err) => {
+          step = 'user';
+          throw err;
+        }),
+        this.client.checkAccess('ENRDE').then((a) => a.allowed, (err) => {
+          if (err instanceof TalentiaError && err.kind === ErrorKind.SIGNED_OUT) throw err;
+          return null;
+        }),
+      ]);
+      this.progress('connect', 'session', 'done');
       this.progress('connect', 'user', 'done');
       if (!access.allowed) {
         this.setState({ status: 'no_access', user, message: '' });
         return this.state;
-      }
-      let receptions = null;
-      try {
-        receptions = (await this.client.checkAccess('ENRDE')).allowed;
-      } catch (err) {
-        if (err instanceof TalentiaError && err.kind === ErrorKind.SIGNED_OUT) throw err;
       }
       const chosen = company || user.company;
       step = 'form';
@@ -301,7 +327,9 @@ export class TalentiaService extends EventTarget {
       this.setOrders(mergeOrderLists(entryOrders, [], requester), true);
       // Approved POs (receipts list) load in the background so that connecting stays fast.
       this.receptionLoad = receptions === false ? Promise.resolve()
-        : this.loadReceptionOrders(chosen).catch((err) => this.handleSignedOut(err)).finally(() => this.receptionsSettled());
+        : this.loadReceptionOrders(chosen).catch((err) => this.handleSignedOut(err)).finally(() => {
+          if (generation === this.generation) this.receptionsSettled();
+        });
       return this.state;
     } catch (err) {
       this.progress('connect', step, 'failed');
@@ -324,25 +352,50 @@ export class TalentiaService extends EventTarget {
     if (err instanceof TalentiaError && err.kind === ErrorKind.SIGNED_OUT) this.handleError(err);
   }
 
-  // Runs a read with the header session; re-renders the form once on a server error
-  // (consultationIds can go stale, see docs §5.2).
+  // Runs a read with the header session. Refused as an old page's read is: the form rendered again in its window
+  // (consultationIds can go stale, see docs §5.2), then, refused again, opened in a new window (1.64.1); the read done
+  // once more each time. One rendering (one window) for every read refused meanwhile.
   async withHeader(fn) {
-    if (!this.header) throw new TalentiaError(ErrorKind.SIGNED_OUT, 'Not connected', { i18n: { key: 'err.notConnected' } });
+    const header = this.header;
+    if (!header) throw new TalentiaError(ErrorKind.SIGNED_OUT, 'Not connected', { i18n: { key: 'err.notConnected' } });
     const signedOut = (err) => {
       this.handleSignedOut(err);
       return err;
     };
     try {
-      return await fn(this.header);
+      return await fn(header);
     } catch (err) {
       if (!staleRead(err)) throw signedOut(err);
     }
     try {
-      await this.header.openCreateForm();
-      return await fn(this.header);
+      return await fn(await this.shared('headerRender', header, () => header.openCreateForm().then(() => header)));
+    } catch (err) {
+      if (!staleRead(err)) throw signedOut(err);
+    }
+    try {
+      return await fn(await this.shared('headerReopen', header, () => this.reopenHeader(header)));
     } catch (err) {
       throw signedOut(err);
     }
+  }
+
+  // `open()` once for `of` while it runs: every caller asking meanwhile shares it (kept as this[slot]).
+  shared(slot, of, open) {
+    if (this[slot]?.of === of) return this[slot].promise;
+    const promise = open();
+    this[slot] = { of, promise };
+    promise.finally(() => { if (this[slot]?.promise === promise) this[slot] = null; }).catch(() => {});
+    return promise;
+  }
+
+  // The new-PO form in a new window, for the company connected to, in place of `old` (unless connected again meanwhile).
+  async reopenHeader(old) {
+    const generation = this.generation;
+    const header = await this.openSession();
+    await header.selectCompany(this.company);
+    await header.openCreateForm();
+    if (generation === this.generation && this.header === old) this.header = header;
+    return header;
   }
 
   async searchSuppliers(text) {
@@ -385,26 +438,59 @@ export class TalentiaService extends EventTarget {
     return rows.map((r) => ({ code: r.ukCode, label: r.libelleSociete || r.ukCode }));
   }
 
-  // Line lookups come from a read-only view of one of the user's POs with the same nature.
+  // Line lookups come from a read-only view of one of the user's POs with the same nature. Opened once for every caller
+  // asking meanwhile (1.64.1).
   async ensureLineLookups(natureCode, company = this.company) {
     const l = this.lines;
     if (l && l.nature === natureCode && l.company === company && (l.session || l.reason)) return l;
     if (!this.client) throw new TalentiaError(ErrorKind.SIGNED_OUT, 'Not connected', { i18n: { key: 'err.notConnected' } });
+    const key = `${this.generation}|${company}|${natureCode}`;
+    if (!this.linesOpening.has(key)) {
+      this.linesOpening.set(key, this.openLineLookups(natureCode, company).finally(() => this.linesOpening.delete(key)));
+    }
+    return this.linesOpening.get(key);
+  }
+
+  async openLineLookups(natureCode, company) {
+    const generation = this.generation;
+    const keep = (lines) => {
+      if (generation === this.generation) this.lines = lines;
+      return lines;
+    };
     const session = await this.openSession();
     await session.selectCompany(company);
     const orders = await session.listOrders();
     const sample = orders.filter((o) => o.nature === natureCode).sort(newestFirst)[0];
     if (sample) {
       await session.openView(sample);
-      this.lines = { nature: natureCode, company, session, sample: sample.number };
-      return this.lines;
+      return keep({ nature: natureCode, company, session, sample: sample.number });
     }
     // Usually the nature's POs are approved already: view the user's latest approved one, if Talentia offers a view.
     const approved = await this.viewOwnApproved(natureCode, company);
-    this.lines = approved
+    return keep(approved
       ? { nature: natureCode, company, session: approved.session, sample: approved.order.number }
-      : { nature: natureCode, company, session: null, reason: 'no_sample' };
-    return this.lines;
+      : { nature: natureCode, company, session: null, reason: 'no_sample' });
+  }
+
+  // Runs a read with the line lookups of `natureCode` (ensureLineLookups; `fn(lines)`, its session null when there is no
+  // PO to view). Refused as an old page's read is: the view opened again in a new window and the read done once more
+  // (1.64.1).
+  async withLines(natureCode, company, fn) {
+    const lines = await this.ensureLineLookups(natureCode, company);
+    if (!lines.session) return fn(lines);
+    try {
+      return await fn(lines);
+    } catch (err) {
+      if (!staleRead(err)) throw err;
+    }
+    if (this.lines === lines) this.lines = null;
+    return fn(await this.ensureLineLookups(natureCode, company));
+  }
+
+  // A PO of `natureCode` sent in `company`: line lookups found without a PO to view are looked for again (1.64.1).
+  lineSampleSent(natureCode, company) {
+    const l = this.lines;
+    if (l && !l.session && l.nature === natureCode && l.company === company) this.lines = null;
   }
 
   async viewOwnApproved(natureCode, company) {
@@ -454,7 +540,7 @@ export class TalentiaService extends EventTarget {
     return readOnceMore(async (session) => {
       await session.selectCompany(order.company || this.company);
       const { orders } = await session.listAllOrders();
-      const row = orders.find((o) => o.number === po);
+      const row = orders.find((o) => sameOrder(o, order));
       const mark = await this.sessionMark().catch(() => null);
       if (!row || !(await this.openReceiptPage(session, row, order.company || this.company))) return null;
       this.recordReceipt(session.sid, po, order.company || this.company, mark);
@@ -478,7 +564,7 @@ export class TalentiaService extends EventTarget {
     try {
       return await readOnceMore(async (session) => {
         const orders = await this.listedIn(session, order);
-        const row = orders.find((o) => o.number === po);
+        const row = orders.find((o) => sameOrder(o, order));
         if (!row) return null;
         const mark = await this.sessionMark().catch(() => null);
         let page;
@@ -501,12 +587,18 @@ export class TalentiaService extends EventTarget {
 
   // A receipt page of `row` opened in `session` (EngdeSession.openReceipt): whether Talentia said the PO is locked, or
   // opened it (no longer locked), told to `onReceiptLock({ company, po, locked })` (1.48: kept and shown by the app).
+  // Another receipt form answered and not left (its Abandonner failed) is recorded as a page left open, tried again
+  // (recoverReceipts) as one whose Abandonner failed is (1.64.1).
   async openReceiptPage(session, row, company) {
     let page;
     try {
       page = await session.openReceipt(row);
     } catch (err) {
       if (err?.code === 'locked') this.onReceiptLock?.({ company, po: String(row.number), locked: true });
+      if (err?.receiptLeft === false) {
+        this.recordReceipt(session.sid, String(row.number), company, await this.sessionMark().catch(() => null));
+        this.forgetReceipt(session.sid, { left: false });
+      }
       throw err;
     }
     if (page) this.onReceiptLock?.({ company, po: String(row.number), locked: false });
@@ -781,14 +873,21 @@ export class TalentiaService extends EventTarget {
         throw Object.assign(new Error('sent'), { sending: { listed: false }, cause: err });
       }
     }, (after, sent, failure) => {
-      // As sent; or, for a new note, the one note that appeared meanwhile (Talentia may have trimmed it): its own.
+      // As sent; or, for a new note, the one note that appeared meanwhile when Talentia answered its list without a word,
+      // and only as Talentia could have cut it (the same title, the text sent starting with the one kept): never a note a
+      // colleague added meanwhile (1.64.1).
       const fresh = note ? [] : after.filter((n) => !known.has(n.id));
-      const kept = note ? after.find((n) => n.id === note.id && keptAs(n, wrote)) : fresh.find((n) => keptAs(n, wrote)) || (fresh.length === 1 ? fresh[0] : null);
+      const cut = (n) => n.title === wrote.title.slice(0, MAX_TITLE) && !!n.text && wrote.text.startsWith(n.text);
+      const alone = !failure && !sent.alerts?.length && sent.listed === true && fresh.length === 1 && cut(fresh[0]);
+      const kept = note ? after.find((n) => n.id === note.id && keptAs(n, wrote)) : fresh.find((n) => keptAs(n, wrote)) || (alone ? fresh[0] : null);
       if (kept) return { note: kept, notes: after, unchanged: !!sent.unchanged };
-      // Its answer lost (a timeout, the connection cut): Talentia may still keep it; said not known, the list as it is.
-      if (failure && (failure.outcome === 'unknown' || failure.kind === ErrorKind.TIMEOUT || failure.kind === ErrorKind.NETWORK)) {
-        throw new TalentiaError(ErrorKind.PROTOCOL, `Talentia did not answer about the note of PO ${order.number}: whether it was kept is not known.`, {
-          outcome: 'unknown', cause: failure, notes: after, i18n: { key: 'err.noteUnknown', params: { po: order.number } },
+      // Its answer lost (a timeout, the connection cut), or a note appeared that cannot be told to be this one: Talentia
+      // may still keep it; said not known, the list as it is.
+      if (fresh.length || (failure && (failure.outcome === 'unknown' || failure.kind === ErrorKind.TIMEOUT || failure.kind === ErrorKind.NETWORK))) {
+        const message = fresh.length ? `A note PO Boost cannot tell is this one appeared on PO ${order.number}: whether Talentia kept this one is not known.`
+          : `Talentia did not answer about the note of PO ${order.number}: whether it was kept is not known.`;
+        throw new TalentiaError(ErrorKind.PROTOCOL, message, {
+          outcome: 'unknown', cause: failure, notes: after, i18n: { key: fresh.length ? 'err.noteUnclear' : 'err.noteUnknown', params: { po: order.number } },
         });
       }
       // Talentia's list, read after it, does not hold it: not kept.
@@ -872,14 +971,14 @@ export class TalentiaService extends EventTarget {
       } finally {
         await session.tickAttachment(item, false).catch(() => {});
       }
-      const bytes = await attachmentBytes(file.blob, item);
-      if (!bytes) {
+      const type = item.mimeType || (file.type === 'application/zip' ? '' : file.type);
+      const blob = await attachmentBlob(file.blob, item, type || 'application/octet-stream');
+      if (!blob) {
         throw new TalentiaError(ErrorKind.PROTOCOL, `Talentia sent ${file.blob.size} bytes (${file.type || 'no type'}) for "${item.name}" (${item.size} bytes): not this file alone.`, {
           label: 'download attachment', i18n: { key: 'err.attOther', params: { name: item.name } },
         });
       }
-      const type = item.mimeType || (file.type === 'application/zip' ? '' : file.type);
-      return { blob: new Blob([bytes], { type: type || 'application/octet-stream' }), type, name: item.name };
+      return { blob, type, name: item.name };
     } catch (err) {
       this.handleSignedOut(err);
       throw err;
@@ -1038,13 +1137,14 @@ export class TalentiaService extends EventTarget {
   }
 
   async lineLookup(natureCode, property, text, params) {
-    const lines = await this.ensureLineLookups(natureCode);
-    const key = lineListKey(lines.company, natureCode, property, params);
-    if (!lines.session) return this.cachedLineList(key, text);
-    const { rows, total } = await lines.session.consult(lines.session.lineForm, property, text, { params });
-    const items = rows.map((r) => ({ code: r.ukCode, label: r.libelle || r.ukCode, account: r.fkCompte || '', unit: r.fkUniteOeuvre || '' }));
-    if (!String(text ?? '').trim()) await this.rememberLineList(key, items, total);
-    return { total, items };
+    return this.withLines(natureCode, this.company, async (lines) => {
+      const key = lineListKey(lines.company, natureCode, property, params);
+      if (!lines.session) return this.cachedLineList(key, text);
+      const { rows, total } = await lines.session.consult(lines.session.lineForm, property, text, { params });
+      const items = rows.map((r) => ({ code: r.ukCode, label: r.libelle || r.ukCode, account: r.fkCompte || '', unit: r.fkUniteOeuvre || '' }));
+      if (!String(text ?? '').trim()) this.rememberLineList(key, items, total);
+      return { total, items };
+    });
   }
 
   // Without a live lines session: the last complete list seen in Talentia, flagged `unavailable` so that
@@ -1059,37 +1159,52 @@ export class TalentiaService extends EventTarget {
     return { total: items.length, items, unavailable: true, cachedAt: cached.at };
   }
 
+  // A complete live list kept, never awaited by the picker; not written again while it is the same and less than a day
+  // old (1.64.1). Never throws.
   async rememberLineList(key, items, total) {
     if (!items.length || items.length < total) return;
-    try { await this.lineCache.set(key, { at: new Date().toISOString(), items }); } catch { /* storage unavailable */ }
+    try {
+      const cached = await this.lineCache.get(key);
+      const age = Date.now() - Date.parse(cached?.at);
+      if (age >= 0 && age < LINE_LIST_FRESH_MS && JSON.stringify(cached.items) === JSON.stringify(items)) return;
+      await this.lineCache.set(key, { at: new Date().toISOString(), items });
+    } catch { /* storage unavailable */ }
   }
 
   // Every line code checked against a read-only view of a PO with the same nature, before anything is written.
   // `live: false` when no such view exists: Talentia then checks the codes only while the lines are entered.
   // `labels[i].item` is Talentia's name for line i's item.
   async checkLineCodes(draft) {
-    const lines = await this.ensureLineLookups(draft.nature.code, draft.company);
-    if (!lines.session) return { live: false, problems: [], labels: [] };
-    const s = lines.session;
-    const lf = s.lineForm;
-    const problems = [];
-    const labels = [];
-    const units = await s.dropdown(lf, 'fkUniteOeuvre', { dateEngagement: isoToFr(this.state.poDate || todayIso()) });
-    for (const [i, line] of draft.lines.entries()) {
-      const n = i + 1;
-      const miss = (f, message, key, params) => problems.push({ field: `lines.${i}.${f}`, message: `Line ${n}: ${message}`, i18n: { key, params: { n, ...params } } });
-      labels.push({});
-      const cat = await s.consult(lf, 'fkCategorie', line.category.code, { cancellable: false });
-      if (!exact(cat.rows, 'ukCode', line.category.code)) { miss('category', `category ${line.category.code} is not allowed for nature ${draft.nature.code}.`, 'err.lineCategory', { code: line.category.code, nature: draft.nature.code }); continue; }
-      const fam = await s.consult(lf, 'fkFamille', line.subcategory.code, { params: { fkCategorie: line.category.code }, cancellable: false });
-      if (!exact(fam.rows, 'ukCode', line.subcategory.code)) { miss('subcategory', `subcategory ${line.subcategory.code} does not belong to ${line.category.code}.`, 'err.lineSubcategory', { code: line.subcategory.code, parent: line.category.code }); continue; }
-      const art = await s.consult(lf, 'fkArticle', line.item.code, { params: { fkCategorie: line.category.code, fkFamille: line.subcategory.code }, cancellable: false });
-      const item = exact(art.rows, 'ukCode', line.item.code);
-      if (!item) miss('item', `item ${line.item.code} does not belong to ${line.subcategory.code}.`, 'err.lineItem', { code: line.item.code, parent: line.subcategory.code });
-      else labels[i].item = item.libelle || '';
-      if (!exact(units, 'ukCode', line.unit.code)) miss('unit', `unit ${line.unit.code} is not available.`, 'err.lineUnit', { code: line.unit.code });
-    }
-    return { live: true, problems, labels };
+    return this.withLines(draft.nature.code, draft.company, async (lines) => {
+      if (!lines.session) return { live: false, problems: [], labels: [] };
+      const s = lines.session;
+      const lf = s.lineForm;
+      const problems = [];
+      const labels = [];
+      // One lookup per code and parameters, however many lines use it (1.64.1).
+      const asked = new Map();
+      const consult = (property, code, params = {}) => {
+        const key = JSON.stringify([property, code, params]);
+        if (!asked.has(key)) asked.set(key, s.consult(lf, property, code, { params, cancellable: false }));
+        return asked.get(key);
+      };
+      const units = await s.dropdown(lf, 'fkUniteOeuvre', { dateEngagement: isoToFr(this.state.poDate || todayIso()) });
+      for (const [i, line] of draft.lines.entries()) {
+        const n = i + 1;
+        const miss = (f, message, key, params) => problems.push({ field: `lines.${i}.${f}`, message: `Line ${n}: ${message}`, i18n: { key, params: { n, ...params } } });
+        labels.push({});
+        const cat = await consult('fkCategorie', line.category.code);
+        if (!exact(cat.rows, 'ukCode', line.category.code)) { miss('category', `category ${line.category.code} is not allowed for nature ${draft.nature.code}.`, 'err.lineCategory', { code: line.category.code, nature: draft.nature.code }); continue; }
+        const fam = await consult('fkFamille', line.subcategory.code, { fkCategorie: line.category.code });
+        if (!exact(fam.rows, 'ukCode', line.subcategory.code)) { miss('subcategory', `subcategory ${line.subcategory.code} does not belong to ${line.category.code}.`, 'err.lineSubcategory', { code: line.subcategory.code, parent: line.category.code }); continue; }
+        const art = await consult('fkArticle', line.item.code, { fkCategorie: line.category.code, fkFamille: line.subcategory.code });
+        const item = exact(art.rows, 'ukCode', line.item.code);
+        if (!item) miss('item', `item ${line.item.code} does not belong to ${line.subcategory.code}.`, 'err.lineItem', { code: line.item.code, parent: line.subcategory.code });
+        else labels[i].item = item.libelle || '';
+        if (!exact(units, 'ukCode', line.unit.code)) miss('unit', `unit ${line.unit.code} is not available.`, 'err.lineUnit', { code: line.unit.code });
+      }
+      return { live: true, problems, labels };
+    });
   }
 
   searchCategories(nature, text) { return this.lineLookup(nature, 'fkCategorie', text, {}); }
@@ -1097,13 +1212,14 @@ export class TalentiaService extends EventTarget {
   searchItems(nature, category, subcategory, text) { return this.lineLookup(nature, 'fkArticle', text, { fkCategorie: category, fkFamille: subcategory }); }
 
   async listUnits(nature) {
-    const lines = await this.ensureLineLookups(nature);
-    const key = lineListKey(lines.company, nature, 'fkUniteOeuvre');
-    if (!lines.session) return this.cachedLineList(key);
-    const rows = await lines.session.dropdown(lines.session.lineForm, 'fkUniteOeuvre', { dateEngagement: isoToFr(this.state.poDate || todayIso()) });
-    const items = rows.map((r) => ({ code: r.ukCode, label: r.libelleUniteOeuvre || r.ukCode }));
-    await this.rememberLineList(key, items, items.length);
-    return { items };
+    return this.withLines(nature, this.company, async (lines) => {
+      const key = lineListKey(lines.company, nature, 'fkUniteOeuvre');
+      if (!lines.session) return this.cachedLineList(key);
+      const rows = await lines.session.dropdown(lines.session.lineForm, 'fkUniteOeuvre', { dateEngagement: isoToFr(this.state.poDate || todayIso()) });
+      const items = rows.map((r) => ({ code: r.ukCode, label: r.libelleUniteOeuvre || r.ukCode }));
+      this.rememberLineList(key, items, items.length);
+      return { items };
+    });
   }
 
   // The approved POs read in the background after connecting: done, read or not (a sign-out, another company chosen
@@ -1148,6 +1264,7 @@ export class TalentiaService extends EventTarget {
   }
 
   async loadReceptionOrders(company = this.company) {
+    const generation = this.generation;
     this.progress('reception', 'reception', 'running');
     let reception;
     try {
@@ -1159,6 +1276,8 @@ export class TalentiaService extends EventTarget {
     }
     this.progress('reception', 'reception', reception.skipped ? 'skipped' : reception.ok ? 'done' : 'failed', { count: reception.orders.length });
     this.progress('reception', 'end', 'done');
+    // Connected again meanwhile: that connection's window and lists are its own (1.64.1).
+    if (generation !== this.generation) return;
     this.receptionSession = reception.session;
     if (company !== this.company) return;
     const entry = (this.orders || []).filter((o) => o.source !== 'reception');
@@ -1187,8 +1306,8 @@ export class TalentiaService extends EventTarget {
         }
       };
       try {
-        const received = await read('received');
-        const closed = await read('closed');
+        // Each in a window of its own: read at once (1.64.1).
+        const [received, closed] = await Promise.all([read('received'), read('closed')]);
         const seen = new Set();
         const orders = [...received.orders, ...closed.orders].filter((o) => {
           const key = o.id || `#${o.number}`;
@@ -1209,37 +1328,69 @@ export class TalentiaService extends EventTarget {
     return this.closedLoading;
   }
 
-  async refreshOrders(company = this.company) {
+  // Talentia's lists (entry, then receipts) of `company` read again, applied when it is the company connected to; resolves
+  // to them. One read at a time (1.64.1): a call while a read is in progress queues one more read after it (that read may
+  // have started before what the caller wants to see, as a receipt just booked), shared by every call made meanwhile.
+  refreshOrders(company = this.company) {
+    if (!this.client) return Promise.reject(new TalentiaError(ErrorKind.SIGNED_OUT, 'Not connected', { i18n: { key: 'err.notConnected' } }));
+    const queued = this.refreshQueued.get(company);
+    if (queued) return queued;
+    const read = this.refreshTail.then(() => {
+      this.refreshQueued.delete(company);
+      return this.readOrders(company);
+    });
+    this.refreshQueued.set(company, read);
+    this.refreshTail = read.catch(() => {});
+    return read;
+  }
+
+  // One read of the lists (refreshOrders). Connected again meanwhile (another company, or the same one): what that
+  // connection set is left alone, nothing read is applied (1.64.1).
+  async readOrders(company) {
     if (!this.client) throw new TalentiaError(ErrorKind.SIGNED_OUT, 'Not connected', { i18n: { key: 'err.notConnected' } });
+    const generation = this.generation;
+    const current = () => generation === this.generation;
     let step = 'window';
+    let list = this.listSession;
     try {
       this.progress('orders', 'window', 'running');
-      if (!this.listSession) this.listSession = await this.openSession();
+      if (!list) {
+        list = await this.openSession();
+        if (current()) this.listSession = list;
+      }
       this.progress('orders', 'window', 'done');
       step = 'entry';
       this.progress('orders', 'entry', 'running');
       // A list page kept open for long may be refused (docs §3.5): read once more from a new window.
       const entry = await readOnceMore(async (s) => {
-        this.listSession = s;
+        list = s;
+        if (current()) this.listSession = s;
         await s.selectCompany(company);
         return s.listAllOrders();
-      }, () => this.openSession(), this.listSession);
+      }, () => this.openSession(), list);
       this.progress('orders', 'entry', 'done', { count: entry.orders.length });
       step = 'reception';
       this.progress('orders', 'reception', 'running');
-      const reception = await this.readReceptionList(null, company, this.receptionSession);
+      const reception = await this.readReceptionList(null, company, current() ? this.receptionSession : null);
       this.progress('orders', 'reception', reception.skipped ? 'skipped' : reception.ok ? 'done' : 'failed', { count: reception.orders.length });
-      this.receptionSession = reception.session;
-      this.receptionLoading = false;
-      this.setOrders(mergeOrderLists(entry.orders, reception.orders, this.state.requester), entry.complete && reception.complete, receptionOk(reception));
+      const orders = mergeOrderLists(entry.orders, reception.orders, this.state.requester);
+      if (current()) {
+        this.receptionSession = reception.session;
+        if (company === this.company) {
+          this.receptionLoading = false;
+          this.setOrders(orders, entry.complete && reception.complete, receptionOk(reception));
+        }
+      }
       this.progress('orders', 'end', 'done');
-      return this.orders;
+      return orders;
     } catch (err) {
       this.progress('orders', step, 'failed');
       this.progress('orders', 'end', 'failed');
-      this.listSession = null;
-      this.receptionSession = null;
-      this.handleSignedOut(err);
+      if (current()) {
+        this.listSession = null;
+        this.receptionSession = null;
+        this.handleSignedOut(err);
+      }
       throw err;
     }
   }
@@ -1336,7 +1487,7 @@ export class TalentiaService extends EventTarget {
         await session.selectCompany(company);
         if (mode) await session.showList(mode);
         const { orders } = await session.listAllOrders();
-        const row = orders.find((o) => o.number === po);
+        const row = orders.find((o) => sameOrder(o, order));
         if (!row) throw new TalentiaError(ErrorKind.VALIDATION, `PO ${po} is no longer in Talentia's list of POs to receive.`, { i18n: { key: mode ? 'err.receiptNotListedReceived' : 'err.receiptNotListed', params: { po } } });
         if (Math.abs((Number(row.received) || 0) - (Number(shown.total) || 0)) > 0.005 || dayOf(row) !== shown.day || String(row.raw?.receptionBy || '') !== String(shown.by || '')) {
           throw new TalentiaError(ErrorKind.VALIDATION, `The latest receipt of PO ${po} is no longer the one shown.`, { code: 'changed', i18n: { key: 'err.cancelChanged', params: { po } } });
@@ -1373,14 +1524,15 @@ export class TalentiaService extends EventTarget {
     let after = null;
     let last = null;
     try {
-      const list = await this.readReceptionList(null, company);
-      let now = list.ok ? list.orders.find((o) => o.number === po) : null;
+      // Read in the window that asked for it, once Talentia answered it (1.64.1); else in a new one.
+      const list = await this.readReceptionList(null, company, failure ? null : found.session);
+      let now = list.ok ? list.orders.find((o) => sameOrder(o, order)) : null;
       if (!now && mode && list.ok) {
         now = await readOnceMore(async (s) => {
           await s.selectCompany(company);
           await s.showList(mode);
-          return (await s.listAllOrders()).orders.find((o) => o.number === po) || null;
-        }, () => this.openSession('ENRDE'));
+          return (await s.listAllOrders()).orders.find((o) => sameOrder(o, order)) || null;
+        }, () => this.openSession('ENRDE'), list.session);
       }
       if (now) {
         after = Number(now.received) || 0;
@@ -1404,13 +1556,13 @@ export class TalentiaService extends EventTarget {
     }
   }
 
+  // The new-PO form's window kept alive. A ping refused as an old page's read is: the form opened again, as for a lookup
+  // (withHeader, 1.64.1). Never throws.
   async keepAlive() {
     if (this.state.status !== 'connected' || !this.header) return;
     try {
-      await this.header.ping();
-    } catch (err) {
-      this.handleSignedOut(err);
-    }
+      await this.withHeader((s) => s.ping());
+    } catch { /* a sign-out is said by withHeader */ }
   }
 }
 
@@ -1831,6 +1983,8 @@ async function sendPurchaseOrder({ service, draft, journal, onStep, guard, lineC
     await journal.update({ phase: Phase.NEEDS_ATTENTION, reason: 'verify_failed', error: err.message });
     throw Object.assign(err, { poNumber });
   }
+  // Talentia lists a PO of this nature now: line lookups found without one are looked for again.
+  if (order) service.lineSampleSent(draft.nature.code, draft.company);
   const verdict = assessOrder(order, lineCents, { company: draft.company, requester });
   await journal.update({
     phase: verdict.phase, poNumber, reason: verdict.reason, status: order?.status ?? null, statusLabel: order?.statusLabel || '',

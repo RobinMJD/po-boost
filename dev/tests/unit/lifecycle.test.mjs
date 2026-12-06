@@ -198,7 +198,8 @@ describe('lifecycle helpers', () => {
 });
 
 describe('this month\'s receipt of an approved PO', () => {
-  const approved = (extra = {}, raw = {}) => order('2', { amount: 19440, received: 0, description: 'Data Engineer', ...extra, raw: { dateValidation: '2026-11-02', ...raw } });
+  // Dated: a description's period is read around its PO's year, not today's.
+  const approved = (extra = {}, raw = {}) => order('2', { amount: 19440, received: 0, description: 'Data Engineer', date: '2026-11-01', ...extra, raw: { dateValidation: '2026-11-02', ...raw } });
   // Mid-month: due without urgency (the last working days are tested in receipt-months.test.mjs).
   const at = (o, extra = {}) => poLifecycle({ order: o, today: '2026-11-18', ...extra });
   const month = (life) => [life.phase, life.month, life.tone, life.title.key];

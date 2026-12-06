@@ -40,9 +40,9 @@ describe('extractCsrf', () => {
 
 describe('attachments ("Pièces jointes")', () => {
   it('finds the view\'s attachments page, where uploads go, and each attachment Talentia lists', () => {
-    assert.equal(P.extractAttachmentsPath(loadFixture('view-page.html', { PO_ID: '90000134', SID: '16.1' })),
-      '/talentiafinance/engagement/enggestion/engagement/enggestion/visualisationEngagement/piecesJointes.action?entityName=EngEngagementEnteteTravail&id=90000134&sessionId=16.1&TEMP_ATTACHMENT=false&push=true');
-    assert.equal(P.extractAttachmentsPath(loadFixture('lines-page.html')), null, 'a PO being entered: no attachments page to open');
+    assert.deepEqual(P.extractAttachmentsPaths(loadFixture('view-page.html', { PO_ID: '90000134', SID: '16.1' })),
+      ['/talentiafinance/engagement/enggestion/engagement/enggestion/visualisationEngagement/piecesJointes.action?entityName=EngEngagementEnteteTravail&id=90000134&sessionId=16.1&TEMP_ATTACHMENT=false&push=true']);
+    assert.deepEqual(P.extractAttachmentsPaths(loadFixture('lines-page.html')), [], 'a PO being entered: no attachments page to open');
     assert.deepEqual(P.extractAttachmentTarget(loadFixture('attachments-page.html', { PO_ID: '90000134' })), { entity: 'EngEngagementEntete', ref: '90000134' });
     const [pdf] = loadJsonFixture('attachments-list.json').data.map(P.attachmentOf);
     assert.deepEqual(pdf, { id: '72219', name: 'Signed quote.pdf', size: 80096, mimeType: 'application/pdf', createdBy: 'JDOE', createdAt: Date.UTC(2026, 10, 27, 10, 53, 28, 83), entityId: '90000100', link: null });
@@ -212,6 +212,26 @@ describe('pages', () => {
     for (const page of PAGES) assert.equal(P.detectErrorPage(loadFixture(page)), null, page);
   });
 
+  it('finds an error page only where Talentia or JBoss say it, never in what users typed (1.64.1)', () => {
+    // JSON, x-tswe and <ajax-response> answers carry PO descriptions, notes, file names: never error pages.
+    const typed = 'Reprise erreur 404 : lien facture (Etat HTTP 500, JBossWeb)';
+    for (const body of [JSON.stringify({ total: 1, data: { rows: [typed] } }), `{"total":1,"data":{"fields":["libelle"],"rows":["${typed}"]}}`,
+      `<ajax-response><response type="object" id="x"><set-property id="libelle" property="value" value="${typed}" /></response></ajax-response>`]) {
+      assert.equal(P.detectErrorPage(body), null, body);
+    }
+    // A page whose field, title or text holds it.
+    const view = loadFixture('view-page.html').replace('</body>', `<input id="libelle" name="libelle" value="${typed}"/><p>Erreur 500 : ${typed}</p><title>${typed}</title></body>`);
+    assert.equal(P.detectErrorPage(view), null);
+    // Talentia's error page whose message quotes a field: its code and its own words only.
+    const quoted = loadFixture('table-action-500.html').replace('<br/>', `<br/><input name="libelle" value="Erreur 404: x"/>`);
+    assert.deepEqual(P.detectErrorPage(quoted), { code: 500, message: 'Erreur interne serveur.' });
+    // JBoss's page: its code and its own text.
+    const jboss = P.detectErrorPage(loadFixture('consultation-500.html').replace('Etat HTTP 500', 'Etat HTTP 404'));
+    assert.equal(jboss.code, 404);
+    assert.match(jboss.message, /Etat HTTP 404/);
+    assert.equal(P.detectErrorPage('<html><head><title>JBossWeb/2.0.1.GA - Rapport d\'erreur</title></head><body></body></html>').code, 500);
+  });
+
   it('reads .alert-danger validation messages, ignoring the scripts that mention the class', () => {
     const page = loadFixture('create-page.html');
     assert.deepEqual(P.extractAlerts(page), []);
@@ -267,5 +287,15 @@ describe('a page that is not the receipt page asked for', () => {
     assert.deepEqual([P.receiptPageProblem(page({ po: '95726' }), '7.1', '90100').why, P.receiptPageProblem(page({ po: '95726' }), '7.1', '90100').number], ['otherPo', 'other']);
     assert.ok(!JSON.stringify(other).includes('SECRET-TOKEN'));
     assert.deepEqual(['7.1', '7.2', '8.1', null].map((seen) => P.sessionRelation(seen, '7.1')), ['same', 'sameWindow', 'otherWindow', 'none']);
+  });
+
+  it('names the session most of a page\'s links name, the first named of those, at once however many links (1.64.1)', () => {
+    const links = (sids) => sids.map((sid) => `<a href="/x?sessionId=${sid}">x</a>`).join('');
+    assert.equal(P.receiptPageProblem(links(['3.1', '4.1', '4.1', '3.1', '5.1']), '7.1', '1').seen, '3.1');
+    assert.equal(P.receiptPageProblem(links(['3.1', '4.1', '4.1']), '7.1', '1').seen, '4.1');
+    const many = links(Array.from({ length: 5000 }, (_, i) => `${i % 50}.1`));
+    const started = performance.now();
+    assert.equal(P.receiptPageProblem(many, '7.1', '1').seen, '0.1');
+    assert.ok(performance.now() - started < 200, 'counted once, not sorted by counting');
   });
 });

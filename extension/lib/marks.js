@@ -16,7 +16,8 @@
 // drafts copied from a PO). The salt only stops lookups prepared in advance; the file is not encrypted. PO Boost finds
 // the POs again by fingerprinting the POs in Talentia's lists with the file's salt.
 import { checkPeriod } from './pace.js';
-import { receiptMonthsOf, monthsForFile, readMonthsData, mergeMonths, isMonth } from './receipt-months.js';
+import { receiptMonthsOf, monthsForFile, readMonthsData, monthsMerger, isMonth } from './receipt-months.js';
+import { orderKey, parsePoKey } from './po-key.js';
 
 export const TAG_COLORS = Object.freeze(['blue', 'green', 'amber', 'red', 'violet', 'pink', 'teal', 'slate']);
 // `salts`: files whose marks wait for their PO (a backup has one salt; each file imported brings its own).
@@ -25,8 +26,6 @@ export const FINGERPRINT = 'sha256(salt, company, PO number, description)';
 const REF = /^[0-9a-f]{64}$/;
 const SALT = /^[A-Za-z0-9_-]{16,64}$/;
 const TAG_ID = /^[A-Za-z0-9_-]{1,64}$/;
-const COMPANY = /^[A-Za-z0-9_.-]{0,20}$/;
-const NUMBER = /^\d{1,12}$/;
 // Characters that change how text shows without being seen (tab and line breaks become spaces).
 const INVISIBLE = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g;
 
@@ -37,16 +36,11 @@ const holds = (m) => !!m && (m.fav === true || m.tags.length > 0 || m.managed ==
 // `managed` is kept only when true: records and files without it stay as earlier versions wrote them.
 const managedPart = (on) => (on === true ? { managed: true } : {});
 
-export const markKey = (order) => `${order?.company || ''}|${order?.number || ''}`;
+export const markKey = orderKey;
 export const emptyMarks = () => ({ tags: [], pos: {}, pending: [] });
 
 // "100001|90001" → ['100001', '90001'], or null for a key that is not a PO's.
-export function splitKey(key) {
-  const i = String(key).lastIndexOf('|');
-  const company = String(key).slice(0, Math.max(0, i));
-  const number = String(key).slice(i + 1);
-  return i >= 0 && COMPANY.test(company) && NUMBER.test(number) ? [company, number] : null;
-}
+export const splitKey = parsePoKey;
 
 export const isTagId = (id) => typeof id === 'string' && TAG_ID.test(id) && !(id in Object.prototype);
 
@@ -391,7 +385,7 @@ export function mapTags(fileTags, localTags, { newId = newTagId } = {}) {
 // changed, full }: `changed` counts the POs that gained something, `full` lists the entries whose favorite, tags or managed found no room (PO Boost marks
 // MARK_LIMITS.pos POs at most; their period and months, if any, are kept all the same).
 export function mergeMarks(marks, periods, entries, monthsValue = null) {
-  let rm = receiptMonthsOf(monthsValue);
+  const months = monthsMerger(receiptMonthsOf(monthsValue));
   const pos = { ...marks.pos };
   const nextPeriods = { ...(isMap(periods) ? periods : {}) };
   const ids = new Set(marks.tags.map((tg) => tg.id));
@@ -418,14 +412,10 @@ export function mergeMarks(marks, periods, entries, monthsValue = null) {
       nextPeriods[e.key] = { start: e.period.start, end: e.period.end, at: e.at || Date.now(), desc: e.desc || '' };
       gained = true;
     }
-    if (e.months) {
-      const merged = mergeMonths(rm, e.key, e.desc || '', e.months);
-      rm = merged.rm;
-      if (merged.changed) gained = true;
-    }
+    if (e.months && months.merge(e.key, e.desc || '', e.months)) gained = true;
     if (gained) changed += 1;
   }
-  return { marks: { ...marks, pos }, periods: nextPeriods, months: rm, changed, full };
+  return { marks: { ...marks, pos }, periods: nextPeriods, months: months.done(), changed, full };
 }
 
 // Adds marks waiting for their PO (entries: { salt, ref, fav, tags, managed, period, at }). One already waiting for the

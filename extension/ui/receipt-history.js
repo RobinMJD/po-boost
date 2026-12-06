@@ -8,7 +8,7 @@
 import { h, icon } from './dom.js';
 import { confirmDialog, toast, busyClick, dataWait, openModal } from './components.js';
 import { t, getLanguage, errorText } from '../lib/i18n.js';
-import { displayMoney, displayDate, displayNumber, todayIso } from '../lib/format.js';
+import { displayMoney, displayDate, displayNumber, todayIso, dateFormat, localeOf } from '../lib/format.js';
 import { receiptRows, cancellableOf } from '../lib/receipt-history.js';
 import { monthsOfOrder, validationDayOf, dayOfMonthText } from '../lib/receipt-months.js';
 import { receiptsOf, receiptJournal, unconfirmedCancel } from '../lib/receipts.js';
@@ -104,7 +104,7 @@ export function receiptHistory(ctx, order, { units = () => null, onChanged = nul
     if (row.state === 'cancelling') return h('span', { class: 'rh-state warn', 'data-testid': 'rh-cancelling', 'data-tip': t('rh.cancellingTip') }, icon('alert', { size: 12 }), t('rh.cancelling'));
     if (can.ok) {
       // Past finance's day, still offered (1.61.1): finance locks a month by an action of its own; Talentia says if it did.
-      const month = new Intl.DateTimeFormat(lang === 'fr' ? 'fr-FR' : 'en-GB', { month: 'long' }).format(new Date(`${row.day}T00:00:00`));
+      const month = dateFormat(localeOf(lang), { month: 'long' }).format(new Date(`${row.day}T00:00:00`));
       return h('button', {
         type: 'button', class: 'btn sm rh-cancel', 'data-testid': 'rh-cancel', disabled: busy, 'data-may-be-booked': can.mayBeBooked ? '1' : null,
         'data-tip': can.mayBeBooked ? t('rh.cancelTipBooked', { month, date: displayDate(row.validatedOn, lang) }) : t('rh.cancelTip'),
@@ -113,7 +113,7 @@ export function receiptHistory(ctx, order, { units = () => null, onChanged = nul
     }
     // Talentia's refusal (its own words): grayed, yet it can be tried again (finance may reopen a month), after the confirmation.
     if (can.reason === 'refused') {
-      const when = can.at ? displayDate(new Date(can.at).toISOString().slice(0, 10), lang) : '';
+      const when = can.at ? displayDate(todayIso(new Date(can.at)), lang) : '';
       return h('button', {
         type: 'button', class: 'btn sm rh-off rh-retry', 'data-testid': 'rh-refused', 'data-reason': 'refused', disabled: busy,
         'data-tip': t('rh.why.refused', { date: when, message: can.message || '' }), 'data-tip-foot': t('rh.refusedRetry'),

@@ -7,7 +7,7 @@ import {
   NO_ANSWER_MS, supplierAddressText,
 } from '../../../extension/lib/talentia/service.js';
 import { EngdeSession, PATHS, viewActionPath, attachmentsPagePath } from '../../../extension/lib/talentia/engde.js';
-import { ErrorKind, createTransport } from '../../../extension/lib/talentia/http.js';
+import { ErrorKind, TalentiaError, createTransport } from '../../../extension/lib/talentia/http.js';
 import { extractCsrf, extractAttachmentsPaths } from '../../../extension/lib/talentia/parse.js';
 import { todayIso, isoToFr } from '../../../extension/lib/format.js';
 import { cloneAsNewDraft, copiedFromOrder, withBudgetYears } from '../../../extension/lib/model.js';
@@ -645,7 +645,8 @@ describe('attachments', () => {
     assert.equal(zipped.status, 200);
     // Sent as itself, it is taken as it is.
     mock.state.scenario.attachmentDownload = 'raw';
-    assert.equal((await service.downloadAttachment(order, plan)).blob.size, 900);
+    const raw = await service.downloadAttachment(order, plan);
+    assert.deepEqual([raw.blob.size, raw.blob.type, [...new Uint8Array(await raw.blob.arrayBuffer())].slice(0, 3)], [900, 'application/pdf', [2, 2, 2]]);
     mock.state.scenario.attachmentDownload = null;
     const mark = mock.state.requests.length;
     await service.downloadAttachment(order, plan);
@@ -1235,5 +1236,180 @@ describe('mock: captured formats', () => {
     const anyGridId = (text) => text.replace(/^(\{.*?"rows":\[\["\d+",")[0-9a-f-]{36}"/, '$1GRID"');
     assert.equal(anyGridId(await api(mock, session, 'table/engde/ligneEng/read', loadJsonFixture('lines-read.req.json', { SID: session.sid }))),
       anyGridId(loadFixture('lines-read-new.tswe', { ID_TEMP: '103478', TODAY_ISO: todayIso() })));
+  });
+});
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const refusing = () => async () => { throw new TalentiaError(ErrorKind.SERVER, 'refused', { status: 500 }); };
+
+describe('answers that hold what users typed (1.64.1)', () => {
+  it('connects, lists and sends POs whose texts read like Talentia\'s error page ("erreur 404 : …")', async (t) => {
+    const { service } = await connectedService(t, { orders: [
+      { numeroEngagement: '90100', libelle: 'Maintenance - erreur 404 : lien facture', statusEngagement: '8' },
+      approved({ numeroEngagement: '95950', libelle: 'Etat HTTP 500 - Erreur 500 : rapport', montantEngage: 100 }),
+    ] });
+    assert.equal(service.state.status, 'connected');
+    assert.deepEqual(service.orders.map((o) => o.number).sort(), ['90100', '95950']);
+    assert.equal(service.receptionListOk, true);
+    const draft = testDraft({ description: 'TEST-002 - erreur 404 : lien facture' });
+    draft.lines[0].description = 'Reprise erreur 500 : migration';
+    const result = await submitPurchaseOrder({ service, draft, journal: testJournal() });
+    assert.equal(result.order?.status, '8');
+  });
+});
+
+describe('the lists read again (refreshOrders, 1.64.1)', () => {
+  it('applies nothing of a read begun before connecting to another company: that connection\'s lists and flags stay', async (t) => {
+    const { mock, service } = await connectedService(t, { orders: [
+      { numeroEngagement: '90100', fkSociete: '100001', statusEngagement: '8' }, approved({ numeroEngagement: '90101', fkSociete: '100001' }),
+      { numeroEngagement: '90200', fkSociete: '100002', statusEngagement: '8' }, approved({ numeroEngagement: '90201', fkSociete: '100002' }),
+    ] });
+    mock.setScenario({ receptionListDelayMs: 300 });
+    const told = [];
+    service.addEventListener('orders', () => told.push(service.orders.map((o) => o.number)));
+    const refresh = service.refreshOrders();
+    await sleep(100);
+    assert.equal((await service.connect({ company: '100002' })).status, 'connected');
+    assert.deepEqual((await refresh).map((o) => o.number).sort(), ['90100', '90101'], 'what it read, to its caller only');
+    assert.deepEqual([service.company, service.orders.map((o) => o.number), service.receptionLoading], ['100002', ['90200'], true]);
+    await service.receptionLoad;
+    assert.deepEqual(service.orders.map((o) => o.number).sort(), ['90200', '90201']);
+    assert.ok(told.flat().every((n) => n.startsWith('902')), JSON.stringify(told));
+  });
+
+  it('one read at a time: calls made together share it, a call during a read gets one more read after it', async (t) => {
+    const { mock, service } = await connectedService(t);
+    const reads = () => requestsTo(mock, 'criteresENGDE.action').length;
+    let from = reads();
+    const together = [service.refreshOrders(), service.refreshOrders(), service.refreshOrders()];
+    assert.ok(together.every((p) => p === together[0]));
+    await Promise.all(together);
+    assert.equal(reads() - from, 1);
+    mock.setScenario({ receptionListDelayMs: 100 });
+    from = reads();
+    const first = service.refreshOrders();
+    await sleep(30);
+    const [second, third] = [service.refreshOrders(), service.refreshOrders()];
+    assert.ok(second === third && second !== first);
+    await Promise.all([first, second]);
+    assert.equal(reads() - from, 2, 'one more, not one per call');
+  });
+
+  it('asks the window\'s read-only services at once when connecting, and reads the closed lists at once', async (t) => {
+    const mock = await startMock(t, { autoSignedIn: true, latencyMs: 40 });
+    const service = new TalentiaService({ baseUrl: mock.url });
+    assert.equal((await service.connect()).status, 'connected');
+    await service.receptionLoad;
+    const at = (re) => mock.state.requests.filter((r) => re.test(r.path)).map((r) => Date.parse(r.time));
+    const asked = at(/services\/private\/(menu\/function|portal\/context)/);
+    assert.equal(asked.length, 3);
+    assert.ok(Math.max(...asked) - Math.min(...asked) < 40, `${Math.max(...asked) - Math.min(...asked)} ms apart`);
+    await service.loadClosedOrders();
+    const lists = at(/method=(receptAction|soldeAction)/);
+    assert.equal(lists.length, 2);
+    assert.ok(Math.abs(lists[1] - lists[0]) < 120, `${Math.abs(lists[1] - lists[0])} ms apart`);
+  });
+});
+
+describe('the windows PO Boost keeps, refused as an old page\'s are (1.64.1)', () => {
+  it('line lookups and the codes\' check: the PO view opened again in a new window', async (t) => {
+    const { mock, service } = await connectedService(t);
+    const kept = (await service.ensureLineLookups('AUTRE')).session;
+    mock.setScenario({ consultation500Once: true });
+    const categories = await service.searchCategories('AUTRE', '');
+    assert.deepEqual([categories.items.some((c) => c.code === 'HONORAIRE'), categories.unavailable], [true, undefined]);
+    assert.notEqual(service.lines.session, kept, 'a new window');
+    mock.setScenario({ consultation500Once: true });
+    const codes = await service.checkLineCodes(testDraft());
+    assert.deepEqual([codes.live, codes.problems], [true, []]);
+    service.lines.session.http.request = refusing();
+    assert.ok((await service.listUnits('AUTRE')).items.some((u) => u.code === 'J'));
+  });
+
+  it('the new-PO form: rendered again in its window, then opened in a new one when the window itself is refused; the keep-alive too', async (t) => {
+    const { service } = await connectedService(t);
+    const old = service.header;
+    old.http.request = refusing();
+    assert.deepEqual((await service.searchDepartments('digital')).items.map((d) => d.code), ['IT_DIGITAL']);
+    assert.notEqual(service.header, old);
+    assert.equal(service.header.defaults.fkDemandeur, 'jdoe');
+    const second = service.header;
+    second.http.request = refusing();
+    await service.keepAlive();
+    assert.notEqual(service.header, second);
+    assert.equal(service.state.status, 'connected');
+  });
+
+  it('one rendering of the form for every read refused meanwhile', async (t) => {
+    const { mock, service } = await connectedService(t);
+    const real = service.header.http.request.bind(service.header.http);
+    let refusals = 2;
+    service.header.http.request = async (path, opts = {}) => {
+      if (refusals > 0 && /\.jsp$/.test(String(path))) {
+        refusals -= 1;
+        throw new TalentiaError(ErrorKind.SERVER, 'refused', { status: 500 });
+      }
+      return real(path, opts);
+    };
+    const from = mock.state.requests.length;
+    const [supplier, department] = await Promise.all([service.supplierDetails('F900607'), service.departmentDetails('IT_DIGITAL')]);
+    assert.deepEqual([supplier.code, department.axes.length > 0], ['F900607', true]);
+    assert.equal(mock.state.requests.slice(from).filter((r) => decodeURIComponent(r.path).includes('path=engEngagementEntete/create')).length, 1);
+  });
+
+  it('line lists found without a PO to view are looked for again once a PO of that nature is sent', async (t) => {
+    const { service } = await connectedService(t, { orders: [] });
+    assert.equal((await service.ensureLineLookups('AUTRE')).reason, 'no_sample');
+    const result = await submitPurchaseOrder({ service, draft: testDraft(), journal: testJournal(), lineCodesAcknowledged: true });
+    assert.equal((await service.ensureLineLookups('AUTRE')).sample, result.poNumber);
+  });
+
+  it('opens the PO view once for lookups asked together', async (t) => {
+    const { mock, service } = await connectedService(t);
+    await Promise.all([service.searchCategories('AUTRE', ''), service.listUnits('AUTRE'), service.checkLineCodes(testDraft())]);
+    assert.equal(requestsTo(mock, 'initSaisie.action').length, 1);
+  });
+});
+
+describe('line codes and lists (1.64.1)', () => {
+  it('checks each code once however many lines use it', async (t) => {
+    const { mock, service } = await connectedService(t);
+    await service.ensureLineLookups('AUTRE');
+    const draft = testDraft();
+    draft.lines = [draft.lines[0], { ...draft.lines[0] }, { ...draft.lines[0] }];
+    const from = mock.state.requests.length;
+    const codes = await service.checkLineCodes(draft);
+    assert.deepEqual([codes.live, codes.problems, codes.labels.map((l) => l.item)], [true, [], Array(3).fill('Prestations informatiques')]);
+    assert.equal(mock.state.requests.slice(from).filter((r) => r.path.includes('consultation/all')).length, 3);
+  });
+
+  it('writes a line list again only when it changed, or once a day; a lookup never waits for it', async (t) => {
+    const saved = new Map();
+    let writes = 0;
+    let release;
+    const lineCache = {
+      get: async (k) => saved.get(k),
+      set: (k, v) => {
+        writes += 1;
+        saved.set(k, v);
+        return new Promise((resolve) => { release = resolve; });
+      },
+    };
+    const mock = await startMock(t, { autoSignedIn: true });
+    const service = new TalentiaService({ baseUrl: mock.url, lineCache });
+    await service.connect();
+    await service.ensureLineLookups('AUTRE');
+    assert.notEqual(await Promise.race([service.searchCategories('AUTRE', ''), sleep(1000).then(() => 'waited')]), 'waited');
+    await sleep(10);
+    release();
+    await service.searchCategories('AUTRE', '');
+    await sleep(10);
+    assert.equal(writes, 1, 'the same list, read again');
+    const [key] = saved.keys();
+    saved.set(key, { ...saved.get(key), at: new Date(Date.now() - 25 * 3600 * 1000).toISOString() });
+    await service.searchCategories('AUTRE', '');
+    await sleep(10);
+    release();
+    assert.equal(writes, 2, 'a day later');
   });
 });

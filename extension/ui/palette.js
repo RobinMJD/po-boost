@@ -15,6 +15,7 @@ import { searchPalette } from '../lib/palette.js';
 import { lifeOf, phaseText } from './lifecycle.js';
 import { coveringOf, ownOrCovered } from '../lib/cover.js';
 import { marksOf } from '../lib/marks.js';
+import { orderKey } from '../lib/po-key.js';
 
 let current = null;
 let seq = 0;
@@ -52,18 +53,18 @@ async function itemsOf(ctx) {
   const company = service.company || ctx.settings.company || '';
   for (const { o, life, show } of lives) {
     items.push({
-      kind: 'po', key: `o:${o.company}|${o.number}`, icon: 'file', number: String(o.number), label: `${t('tl.poNumber', { po: o.number })} · ${o.description || ''}`,
+      kind: 'po', key: `o:${orderKey(o)}`, icon: 'file', number: String(o.number), label: `${t('tl.poNumber', { po: o.number })} · ${o.description || ''}`,
       sub: [o.supplierName || o.supplierCode, displayMoney(o.amount, lang), phaseText(life)].filter(Boolean).join(' · '),
       text: [o.supplierName, o.supplierCode, o.createdBy, o.requester].filter(Boolean).join(' '),
       idle: mine(o) && (show.has('due') || show.has('you')),
       run: () => ctx.navigate('orders', { stage: stageOf(life), po: o.number }),
     });
   }
-  const listed = new Set(orders.map((o) => `${o.company}|${o.number}`));
+  const listed = new Set(orders.map(orderKey));
   // Talentia's POs received in full and closed POs (1.52), once read.
   const closedListed = service.closedOrders?.company === company ? service.closedOrders.orders : [];
   for (const o of closedListed) {
-    const key = `${o.company}|${o.number}`;
+    const key = orderKey(o);
     if (listed.has(key)) continue;
     listed.add(key);
     items.push({

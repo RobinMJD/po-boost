@@ -15,8 +15,7 @@
 // invoiced (invoicedBeyond), or refused before in its own words (kept, `refused`; cancellableOf). Cancellations are journaled with the receipts (kind 'cancel'): a cancelled receipt stays in
 // the list, said cancelled. Pure functions.
 import { validationDate, ymOf } from './receipt-months.js';
-
-const isoDay = (v) => (/^\d{4}-\d{2}-\d{2}/.test(String(v || '')) ? String(v).slice(0, 10) : '');
+import { isoDay } from './days.js';
 
 // The PO's journal entries (receipts entered with PO Boost), newest first: those Talentia booked, or whose outcome is
 // not known.

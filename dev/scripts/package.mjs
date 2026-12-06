@@ -33,9 +33,11 @@ const FILES = [
   /^lib\/demo\/fixtures\/[a-z][A-Za-z0-9-]*\.(html|json|xml|tswe)$/,
 ];
 const REQUIRED = ['manifest.json', 'app.html', 'app.js', 'boot.js', 'org.js', 'background.js', 'config.js', 'THIRD_PARTY_NOTICES.txt'];
+// unlimitedStorage: what PO Boost keeps can outgrow the 10 MB the browser gives an extension otherwise (the ledger alone
+// is about 3 MB at its 5,000 POs), past which saving fails, and sending with it (1.64.1).
 // cookies: only to tell whether Finance's session is the one a receipt page was opened in (a digest, never kept as is).
 // tabGroups: sign-in tabs in a "PO Boost" group of their own (1.44).
-const PERMISSIONS = ['storage', 'declarativeNetRequestWithHostAccess', 'cookies', 'tabGroups'];
+const PERMISSIONS = ['storage', 'unlimitedStorage', 'declarativeNetRequestWithHostAccess', 'cookies', 'tabGroups'];
 const UNEXPECTED_KEYS = ['content_scripts', 'web_accessible_resources', 'optional_permissions', 'host_permissions', 'update_url', 'key', 'sandbox',
   'declarative_net_request', 'chrome_url_overrides', 'devtools_page', 'side_panel', 'oauth2', 'commands'];
 // The manifest's keys: any other one stops a release (1.47.1).
@@ -64,6 +66,14 @@ const FORBIDDEN = [
 // An image that runs nothing and loads nothing.
 const ACTIVE_SVG = /<script\b|\son[a-z]+\s*=|javascript:|<foreignObject\b|\bhref\s*=\s*["'](?!#)/i;
 const HOOK = /^if \(CONFIG\.environment === 'development'\) window\.__poBoost = ctx;$/m;
+// config.js as released, to the byte (1.64.1): nothing can ride along in it (development builds write their own).
+export const RELEASED_CONFIG = `// Build configuration. Development builds overwrite this file (dev/scripts/build-dev.mjs) with the local mock's
+// organization settings; a released PO Boost has none: its first start asks for them (views/setup.js, lib/org-config.js).
+export const CONFIG = Object.freeze({
+  environment: 'production',
+  org: null,
+});
+`;
 
 async function filesOf(dir, base, out, odd) {
   for (const entry of await readdir(dir, { withFileTypes: true })) {
@@ -173,6 +183,7 @@ export async function checkRelease(dir = EXTENSION, { changelog = null } = {}) {
   if (!config || config.environment !== 'production' || config.org !== null || Object.keys(config).length !== 2) {
     say('config.js: not the production configuration (no organization built in)');
   }
+  if (text('config.js') !== RELEASED_CONFIG) say('config.js: not the released file, to the byte');
   // The network rules: made only by lib/net-rules.js, and only for PO Boost's own XHR to the organization's servers' paths.
   for (const problem of netRuleProblems(text('background.js'), await moduleOf(text('lib/net-rules.js')), EXAMPLE_ORG)) say(problem);
 

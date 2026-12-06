@@ -1,6 +1,7 @@
 // CSV from the same tables as lib/xlsx.js (one table per file), the way a spreadsheet of the reader's language opens it:
 // a byte order mark (Excel then reads UTF-8), lines ending in CR LF, the separator and the decimal mark of the language
-// (French: ";" and ","; English: "," and "."), dates as YYYY-MM-DD, shares as percentages.
+// (French: ";" and ","; English: "," and "."), dates as YYYY-MM-DD, shares as percentages, amounts with 2 decimals and
+// quantities with 2 or 3 (Talentia takes 3).
 //   Text a spreadsheet would take for a formula (starting with = + - @, a tab or a carriage return) gets an apostrophe
 // first (OWASP, CSV injection): a PO's description comes from Talentia and could hold anything.
 
@@ -20,7 +21,9 @@ function valueText(type, value, decimal) {
   if (value == null || value === '') return '';
   const n = typeof value === 'number' ? value : null;
   if (n != null && Number.isFinite(n)) {
-    if (type === 'money' || type === 'number') return n.toFixed(2).replace('.', decimal);
+    if (type === 'money') return n.toFixed(2).replace('.', decimal);
+    // A quantity's third decimal kept (1.64.1: 2.125 was written 2.13).
+    if (type === 'number') return n.toFixed(3).replace(/0$/, '').replace('.', decimal);
     if (type === 'int') return String(Math.round(n));
     if (type === 'percent') return `${(Math.round(n * 1000) / 10).toFixed(1).replace('.', decimal)}%`;
   }

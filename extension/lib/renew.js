@@ -4,6 +4,7 @@
 import { periodParts, checkPeriod, isoDay } from './pace.js';
 import { cloneAsNewDraft } from './model.js';
 import { todayIso } from './format.js';
+import { orderKey, isPoKey } from './po-key.js';
 
 // A PO is offered for renewal from this many days before its period ends, until this many days after.
 export const RENEW_BEFORE_DAYS = 45;
@@ -253,17 +254,16 @@ export function renewedBy(order, next, { drafts = [], history = [], others = [] 
 // postponed to the day `until` (it shows again that day). Each one is for the period whose last day is `end`: once the
 // PO's period changes, it is suggested again. Kept in this browser (store.KEYS.renewHidden).
 export const MAX_RENEW_HIDDEN = 2000;
-const HIDE_KEY = /^[A-Za-z0-9_.-]{0,20}\|\d{1,12}$/;
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
 const isMap = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
-export const renewKey = (order) => `${order?.company || ''}|${order?.number || ''}`;
+export const renewKey = orderKey;
 
 // What this browser keeps, read strictly: a postponement passed is gone.
 export function renewHiddenMapOf(value, today = todayIso()) {
   const out = {};
   if (!isMap(value)) return out;
   for (const [key, e] of Object.entries(value)) {
-    if (!HIDE_KEY.test(key) || !isMap(e) || !ISO.test(String(e.end)) || (e.until != null && !ISO.test(String(e.until)))) continue;
+    if (!isPoKey(key) || !isMap(e) || !ISO.test(String(e.end)) || (e.until != null && !ISO.test(String(e.until)))) continue;
     if (e.until && e.until <= today) continue;
     out[key] = { end: e.end, until: e.until || null, at: Number(e.at) || 0 };
   }
@@ -281,7 +281,7 @@ export function renewHiddenOf(map, order, period, today = todayIso()) {
 // The kept answers with `order`'s set (`entry`: { end, until }) or removed (null); the latest MAX_RENEW_HIDDEN kept.
 export function withRenewHidden(value, order, entry, now = Date.now(), today = todayIso()) {
   const key = renewKey(order);
-  if (!HIDE_KEY.test(key)) return value;
+  if (!isPoKey(key)) return value;
   const map = renewHiddenMapOf(value, today);
   if (entry) map[key] = { end: entry.end, until: entry.until || null, at: now };
   else delete map[key];

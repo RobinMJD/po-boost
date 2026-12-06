@@ -1,5 +1,6 @@
 // chrome.storage.local wrapper. All PO Boost data stays in the browser profile.
 import { LEDGER_KEY } from './receipt-ledger.js';
+import { MARKS_KEY } from './talentia/session-mark.js';
 import { compactLedger } from './ledger.js';
 import { compactReceiptMonths } from './receipt-months.js';
 import { compactVdocBudgets } from './budgets.js';
@@ -229,10 +230,13 @@ export function resetAll() {
     if (isUploading((await globalThis.navigator?.locks?.query?.())?.held || [])) throw new BusyError();
     return withLock('po-boost-data', async () => {
       await area().clear();
-      try {
-        globalThis.localStorage?.removeItem(LEDGER_KEY);
-        globalThis.localStorage?.removeItem('po-boost.sessionMarks');
-      } catch { /* unavailable: nothing kept there */ }
+      // The demo's receipt pages are in its own page storage (lib/demo/engine.js): this browser's are the user's (1.64.1).
+      if (areaName !== 'memory') {
+        try {
+          globalThis.localStorage?.removeItem(LEDGER_KEY);
+          globalThis.localStorage?.removeItem(MARKS_KEY);
+        } catch { /* unavailable: nothing kept there */ }
+      }
       await area().set({ [GENERATION]: generation });
       adopted = generation;
     }, { mode: 'exclusive' });
@@ -242,7 +246,9 @@ export function resetAll() {
 // ---------------------------------------------------------------- what is kept, and for how long (README "Data kept")
 
 const DAY = 24 * 3600 * 1000;
-export const RETENTION = Object.freeze({ snapshotDays: 30, doneDays: 365, nothingSentDays: 30, periods: 2000, attachmentPos: 200, uncheckedDays: 30 });
+export const RETENTION = Object.freeze({
+  snapshotDays: 30, doneDays: 365, nothingSentDays: 30, periods: 2000, attachmentPos: 200, uncheckedDays: 30, lineLists: 300, lineListDays: 365,
+});
 
 // Send records: one confirmed more than 30 days ago keeps only what proves it (number, company, fingerprint, dates; no
 // copy of the PO) and is forgotten after a year; one where nothing was sent (preparing, refused) after 30 days. A send not
@@ -293,9 +299,23 @@ export function compactChecks(checks, now = Date.now()) {
   return changed || lists.length !== Object.keys(checks).length ? Object.fromEntries(lists.slice(0, RETENTION.attachmentPos)) : checks;
 }
 
+// Line lists read in Talentia (KEYS.lineLists: one per company, nature and field, { at, items }, offered when Talentia's
+// own cannot be read): one not read again for RETENTION.lineListDays is forgotten, and only the RETENTION.lineLists read
+// last are kept (1.64.1).
+export function compactLineLists(lists, now = Date.now()) {
+  if (!lists || typeof lists !== 'object' || Array.isArray(lists)) return lists;
+  const all = Object.entries(lists);
+  const readAt = (e) => Date.parse(e?.at) || 0;
+  const kept = all.filter(([, e]) => e && typeof e === 'object' && Array.isArray(e.items) && now - readAt(e) <= RETENTION.lineListDays * DAY);
+  if (kept.length === all.length && kept.length <= RETENTION.lineLists) return lists;
+  return Object.fromEntries(kept.sort((a, b) => readAt(b[1]) - readAt(a[1])).slice(0, RETENTION.lineLists));
+}
+
 // Applies the retention rules above, and the ledger's (lib/ledger.js), at start.
 export function compact(now = Date.now()) {
-  return updateMany([KEYS.journals, KEYS.periods, KEYS.attachmentChecks, KEYS.ledger, KEYS.receiptMonths, KEYS.vdocBudgets, KEYS.poUnits, KEYS.poRates, KEYS.poNotes], (current) => ({
+  const keys = [KEYS.journals, KEYS.periods, KEYS.attachmentChecks, KEYS.ledger, KEYS.receiptMonths, KEYS.vdocBudgets, KEYS.poUnits, KEYS.poRates, KEYS.poNotes,
+    KEYS.lineLists];
+  return updateMany(keys, (current) => ({
     [KEYS.journals]: compactJournals(current[KEYS.journals], now),
     [KEYS.periods]: compactPeriods(current[KEYS.periods]),
     [KEYS.attachmentChecks]: compactChecks(current[KEYS.attachmentChecks], now),
@@ -305,6 +325,7 @@ export function compact(now = Date.now()) {
     [KEYS.poUnits]: compactPoUnits(current[KEYS.poUnits]),
     [KEYS.poRates]: compactPoRates(current[KEYS.poRates]),
     [KEYS.poNotes]: compactPoNotes(current[KEYS.poNotes]),
+    [KEYS.lineLists]: compactLineLists(current[KEYS.lineLists], now),
   }));
 }
 

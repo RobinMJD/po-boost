@@ -2,9 +2,10 @@
 // every upload in the same way, kept or not (observed: an Outlook .msg left out after "uploaded"), so a file is only
 // called added once Talentia's own list shows it; otherwise the user is told why, and what to do instead.
 import { h, icon } from './dom.js';
-import { toast } from './components.js';
+import { toast, confirmDialog } from './components.js';
+import { downloadBlob } from './exports.js';
 import { t, tn, getLanguage, errorSummary } from '../lib/i18n.js';
-import { displayDateTime } from '../lib/format.js';
+import { displayDateTime, numberFormat, localeOf } from '../lib/format.js';
 import { settleUploads } from '../lib/talentia/service.js';
 import * as store from '../lib/store.js';
 
@@ -15,7 +16,7 @@ export function fileSize(bytes, lang = getLanguage()) {
   if (!Number.isFinite(bytes) || bytes < 0) return '';
   const fr = lang === 'fr';
   if (bytes < 1024) return `${bytes} ${fr ? 'o' : 'B'}`;
-  const fmt = (v, digits) => new Intl.NumberFormat(fr ? 'fr-FR' : 'en-GB', { maximumFractionDigits: digits }).format(v);
+  const fmt = (v, digits) => numberFormat(localeOf(lang), { maximumFractionDigits: digits }).format(v);
   if (bytes < 1024 * 1024) return `${fmt(bytes / 1024, 0)} ${fr ? 'Ko' : 'KB'}`;
   return `${fmt(bytes / (1024 * 1024), 1)} ${fr ? 'Mo' : 'MB'}`;
 }
@@ -62,14 +63,7 @@ function showInTab(blob, name) {
 }
 
 // A file saved by the browser under its name, as any download.
-function saveAs(blob, name) {
-  const url = URL.createObjectURL(new Blob([blob], { type: 'application/octet-stream' }));
-  const a = h('a', { href: url, download: name, hidden: true });
-  document.body.append(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 60 * 1000);
-}
+const saveAs = (blob, name) => downloadBlob(name, new Blob([blob], { type: 'application/octet-stream' }));
 
 // A file of a batch: [mark, label, tone].
 const STATES = {
@@ -137,7 +131,7 @@ function changeChecks(key, change) {
 // `onBusy(busy)`: while files are being sent (the dialog must stay open). `onLoaded()`: Talentia's list read (or not).
 // `loading`: the list is still awaited.
 // `initialFiles`: files the user chose before the PO existed (New purchase order, 1.32) and confirmed in the review: sent
-// as soon as Talentia's list is read, as if added here.
+// as soon as Talentia's list is read, as if added here (not asked again).
 export function attachmentsBlock(ctx, order, { session = null, onBusy = () => {}, onLoaded = () => {}, initialFiles = null } = {}) {
   const lang = getLanguage();
   const key = `${order.company || ctx.service.company || ''}:${order.id}`;
@@ -404,7 +398,7 @@ export function attachmentsBlock(ctx, order, { session = null, onBusy = () => {}
     if (queued && !disposed) {
       const files = queued;
       queued = null;
-      if (phase === 'ready') add(files);
+      if (phase === 'ready') add(files, { confirmed: true });
       else {
         const text = tn('att.queuedNotSent', files.length, { po: order.number, names: files.map((f) => f.name).join(', ') });
         toast(text, 'bad', 12000);
@@ -414,11 +408,16 @@ export function attachmentsBlock(ctx, order, { session = null, onBusy = () => {}
   }
 
   // One batch at a time; each file is sent, then looked for in Talentia's list. `resend`: the user's word to send again
-  // files sent before that Talentia has not listed.
-  async function add(files, { resend = false } = {}) {
+  // files sent before that Talentia has not listed. `confirmed`: the user already agreed to share these files.
+  async function add(files, { resend = false, confirmed = resend } = {}) {
     if (!files.length || busy || reading || disposed || fetching || phase !== 'ready') return;
     if (unsettled()) {
       toast(t('att.checkFirst'), 'bad', 6000);
+      return;
+    }
+    // Talentia shows an attachment to everyone who can open the PO, and PO Boost cannot take it back: said first (1.64.1).
+    if (!confirmed) {
+      if (await confirmShare(files)) await add(files, { resend, confirmed: true });
       return;
     }
     busy = true;
@@ -473,6 +472,15 @@ export function attachmentsBlock(ctx, order, { session = null, onBusy = () => {}
       onBusy(false);
       render();
     }
+  }
+
+  function confirmShare(files) {
+    return confirmDialog({
+      title: tn('att.shareTitle', files.length, { po: order.number }),
+      text: h('span', null, tn('att.shareText', files.length, { po: order.number }),
+        h('ul', { class: 'rb-confirm', 'data-testid': 'attachments-confirm-list' }, ...files.map((f) => h('li', null, h('b', null, f.name), ` · ${fileSize(f.size, lang)}`)))),
+      confirmLabel: t('att.shareConfirm'),
+    });
   }
 
   render();

@@ -61,7 +61,7 @@ function listOf(raw, i, problems) {
   const nature = text(raw?.nature, 20);
   const category = text(raw?.category ?? '', 40);
   const subcategory = text(raw?.subcategory ?? '', 40);
-  if (!FIELDS[field]) return problems.push({ key: 'org.err.listField', path: where }), null;
+  if (!Object.hasOwn(FIELDS, field)) return problems.push({ key: 'org.err.listField', path: where }), null;
   if (!company || !CODE_RE.test(company) || !nature || !CODE_RE.test(nature)) return problems.push({ key: 'org.err.listOwner', path: where }), null;
   if (category == null || subcategory == null) return problems.push({ key: 'org.err.listParent', path: where }), null;
   if ((field === 'subcategory' || field === 'item') && !category) return problems.push({ key: 'org.err.listParent', path: where }), null;

@@ -36,6 +36,11 @@ describe('day rates', () => {
     const map = { ...withPoRate({}, po('1'), 500, 1), ...withPoRate({}, po('2'), 600, 2) };
     assert.deepEqual(Object.keys(prunePoRates(map, [po('2')])), ['100001|2']);
     assert.equal(prunePoRates(map, [po('1'), po('2')]), map);
+    // Another company's lists read in full (1.64.1): this company's rates stay.
+    const two = { ...map, ...withPoRate({}, po('9', '100002'), 700, 3) };
+    assert.deepEqual(prunePoRates(two, [po('8', '100002')]), prunePoRates(two, [po('8', '100002')], '100002'), 'the company: the rows\' own');
+    assert.deepEqual(Object.keys(prunePoRates(two, [po('8', '100002')])), ['100001|1', '100001|2']);
+    assert.deepEqual(Object.keys(prunePoRates(two, [], '100002')), ['100001|1', '100001|2'], 'a company without POs left');
     const many = Object.fromEntries(Array.from({ length: MAX_RATES + 3 }, (_, i) => [`100001|${i + 1}`, { r: 100, at: i }]));
     const kept = compactPoRates(many);
     assert.equal(Object.keys(kept).length, MAX_RATES);

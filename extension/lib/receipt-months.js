@@ -12,24 +12,19 @@
 // the 1st, confirmed by finance in 2026-11; 5 before 1.52):
 // until then a receipt of that month can be cancelled in Talentia, and a missing one still entered; Talentia shows no
 // date or flag for it.
+import { orderKey, isPoKey } from './po-key.js';
+import { isoDay, zonedMidnight, PARIS } from './days.js';
 
 export const RM_LIMITS = Object.freeze({ months: 24, pos: 3000 });
 export const VALIDATION_DAY = 1;
 const YM = /^\d{4}-(0[1-9]|1[0-2])$/;
 const DAY = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
-const COMPANY = /^[A-Za-z0-9_.-]{0,20}$/;
-const NUMBER = /^\d{1,12}$/;
 
 const isMap = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
 const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
 const pad = (n) => String(n).padStart(2, '0');
-const isoDay = (v) => (/^\d{4}-\d{2}-\d{2}/.test(String(v || '')) ? String(v).slice(0, 10) : '');
 
-export const rmKey = (order) => `${order?.company || ''}|${order?.number || ''}`;
-const validKey = (key) => {
-  const i = String(key).lastIndexOf('|');
-  return i >= 0 && COMPANY.test(key.slice(0, i)) && NUMBER.test(key.slice(i + 1));
-};
+export const rmKey = orderKey;
 export const isMonth = (v) => typeof v === 'string' && YM.test(v);
 export const ymOf = (iso) => (/^\d{4}-\d{2}/.test(String(iso || '')) ? String(iso).slice(0, 7) : '');
 
@@ -104,22 +99,9 @@ export const inValidationWindow = (today, vd = VALIDATION_DAY) => Number(String(
 // year's earlier one, 1.58): what is left of day `day` (ISO) once less than a day remains (1.54), from `now` (ms):
 // { unit: 'hours', n } (whole hours, rounded down), then { unit: 'minutes', n } (rounded up: never 0) under an hour; null
 // otherwise.
-export const RECEIPT_TIME_ZONE = 'Europe/Paris';
+export const RECEIPT_TIME_ZONE = PARIS;
 const HOUR = 3600e3;
-// `timeZone`'s calendar day and offset from UTC (ms) at instant `ms`.
-function zoned(ms, timeZone) {
-  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-US', {
-    timeZone, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric',
-  }).formatToParts(new Date(ms)).filter((p) => p.type !== 'literal').map((p) => [p.type, Number(p.value)]));
-  const asUtc = Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute, parts.second);
-  return { y: parts.year, m: parts.month, d: parts.day, offset: asUtc - (ms - (ms % 1000)) };
-}
-// The instant `timeZone`'s day y-m-d starts (its local midnight).
-function zonedMidnight(y, m, d, timeZone) {
-  let at = Date.UTC(y, m - 1, d);
-  for (let i = 0; i < 3; i += 1) at = Date.UTC(y, m - 1, d) - zoned(at, timeZone).offset;
-  return at;
-}
+// The day's end is the next day's midnight there (lib/days.js zonedMidnight: kept once known, the same for every PO).
 export function dayTimeLeft(day, now = Date.now(), timeZone = RECEIPT_TIME_ZONE) {
   const [y, m, d] = String(day).split('-').map(Number);
   const next = new Date(Date.UTC(y, m - 1, d + 1));
@@ -152,7 +134,7 @@ function entryOf(e, keepFrom = '') {
 export function receiptMonthsOf(value) {
   const pos = {};
   for (const [key, e] of Object.entries(isMap(value?.pos) ? value.pos : {})) {
-    if (!validKey(key)) continue;
+    if (!isPoKey(key)) continue;
     const entry = entryOf(e);
     if (entry) pos[key] = entry;
   }
@@ -172,24 +154,47 @@ export function monthStatus(entry, ym) {
 }
 
 const blank = (order) => ({ desc: String(order?.description || ''), nr: {}, got: {}, none: [], at: 0 });
-const withEntry = (rm, key, entry) => {
-  const pos = { ...rm.pos };
-  if (entry && (Object.keys(entry.nr).length || Object.keys(entry.got).length || entry.none.length)) pos[key] = entry;
-  else delete pos[key];
-  return { ...rm, pos };
-};
+const holdsMonths = (e) => !!e && (Object.keys(e.nr).length > 0 || Object.keys(e.got).length > 0 || e.none.length > 0);
+
+// The record changed PO by PO (1.64.1): its POs copied once, at the first change, and counted once, as they change (a copy
+// and a count at each PO made a month's rollover quadratic: over a second for 3,000 POs). `done()`: the record, `rm`
+// itself when nothing changed.
+function editorOf(rm) {
+  let pos = null;
+  let count = -1;
+  return {
+    get: (key) => (own(pos || rm.pos, key) ? (pos || rm.pos)[key] : null),
+    full() {
+      if (count < 0) count = Object.keys(pos || rm.pos).length;
+      return count >= RM_LIMITS.pos;
+    },
+    // A PO's record as it is now; one holding nothing goes.
+    put(key, entry) {
+      const had = own(pos || rm.pos, key);
+      const keep = holdsMonths(entry);
+      if (!had && !keep) return;
+      pos ||= { ...rm.pos };
+      if (keep) pos[key] = entry;
+      else delete pos[key];
+      if (count >= 0) count += (keep ? 1 : 0) - (had ? 1 : 0);
+    },
+    done: () => (pos ? { ...rm, pos } : rm),
+  };
+}
 
 // Month `ym` of a PO marked not required (`on`), or not any more. Returns `rm` itself when nothing changes.
 export function setNotRequired(rm, order, ym, on, now = Date.now()) {
   const key = rmKey(order);
-  if (!validKey(key) || !isMonth(ym)) return rm;
-  const before = own(rm.pos, key) ? rm.pos[key] : blank(order);
+  if (!isPoKey(key) || !isMonth(ym)) return rm;
+  const ed = editorOf(rm);
+  const before = ed.get(key) || blank(order);
   if (!!before.nr[ym] === !!on) return rm;
-  if (on && !own(rm.pos, key) && Object.keys(rm.pos).length >= RM_LIMITS.pos) return rm;
+  if (on && !own(rm.pos, key) && ed.full()) return rm;
   const nr = { ...before.nr };
   if (on) nr[ym] = now;
   else delete nr[ym];
-  return withEntry(rm, key, { ...before, desc: String(order.description || before.desc || ''), nr, at: now });
+  ed.put(key, { ...before, desc: String(order.description || before.desc || ''), nr, at: now });
+  return ed.done();
 }
 
 // The record once Talentia's lists showed `orders` on `today`: for each approved PO, the month of its latest receipt
@@ -198,13 +203,13 @@ export function setNotRequired(rm, order, ym, on, now = Date.now()) {
 export function observe(rm, orders, today, now = Date.now()) {
   const month = ymOf(today);
   const from = addMonths(month, -RM_LIMITS.months + 1);
-  let next = rm;
+  const ed = editorOf(rm);
   for (const o of Array.isArray(orders) ? orders : []) {
     if (String(o?.status ?? '') !== '2') continue;
     const key = rmKey(o);
-    if (!validKey(key)) continue;
-    const before = own(next.pos, key) ? next.pos[key] : null;
-    if (!before && Object.keys(next.pos).length >= RM_LIMITS.pos) continue;
+    if (!isPoKey(key)) continue;
+    const before = ed.get(key);
+    if (!before && ed.full()) continue;
     const entry = before ? { ...before, got: { ...before.got }, none: [...before.none] } : blank(o);
     const last = isoDay(o.raw?.dateReception);
     const received = (Number(o.received) || 0) > 0;
@@ -229,24 +234,31 @@ export function observe(rm, orders, today, now = Date.now()) {
     const same = before && JSON.stringify({ ...before, at: 0 }) === JSON.stringify({ ...entry, at: 0 });
     if (same) continue;
     entry.at = now;
-    next = withEntry(next, key, entry);
+    ed.put(key, entry);
   }
+  const next = ed.done();
   return next === rm ? null : next;
 }
 
 // Months older than RM_LIMITS.months go, and past RM_LIMITS.pos POs, those changed longest ago (at start). Returns the
-// value itself when nothing goes.
+// value itself when nothing goes: in any order (1.64.1: sorting it again rewrote it at every start once a PO was added).
 export function compactReceiptMonths(value, today) {
   if (!isMap(value?.pos)) return value;
   const from = addMonths(ymOf(today), -RM_LIMITS.months + 1);
   const pos = {};
+  let count = 0;
+  let changed = value.v !== 1 || Object.keys(value).length !== 2;
   for (const [key, e] of Object.entries(value.pos)) {
-    const entry = validKey(key) ? entryOf(e, from) : null;
-    if (entry) pos[key] = entry;
+    const entry = isPoKey(key) ? entryOf(e, from) : null;
+    if (entry) {
+      pos[key] = entry;
+      count += 1;
+    }
+    if (!changed && (!entry || JSON.stringify(entry) !== JSON.stringify(e))) changed = true;
   }
+  if (!changed && count <= RM_LIMITS.pos) return value;
   const kept = Object.entries(pos).sort((a, b) => b[1].at - a[1].at).slice(0, RM_LIMITS.pos);
-  const out = { v: 1, pos: Object.fromEntries(kept) };
-  return JSON.stringify(out) === JSON.stringify(value) ? value : out;
+  return { v: 1, pos: Object.fromEntries(kept) };
 }
 
 // ---------------------------------------------------------------- backups (lib/marks.js carries it per PO)
@@ -284,14 +296,29 @@ export function readMonthsData(v, { fail, readDate }) {
 // A backup's months added to this browser's record of PO `key`: what this browser knows stays (a receipt day seen here,
 // a mark set here); the file adds the rest. Returns { rm, changed }.
 export function mergeMonths(rm, key, desc, data, now = Date.now()) {
-  if (!data || !validKey(key)) return { rm, changed: false };
-  const before = own(rm.pos, key) ? rm.pos[key] : null;
-  if (!before && Object.keys(rm.pos).length >= RM_LIMITS.pos) return { rm, changed: false };
-  const entry = before ? { ...before, nr: { ...before.nr }, got: { ...before.got }, none: [...before.none] } : { desc: desc || '', nr: {}, got: {}, none: [], at: 0 };
-  for (const [ym, at] of Object.entries(data.nr || {})) if (!entry.nr[ym]) entry.nr[ym] = at;
-  for (const [ym, r] of Object.entries(data.got || {})) if (!entry.got[ym]) entry.got[ym] = { day: r.day, by: r.by || '' };
-  for (const ym of data.none || []) if (!entry.got[ym] && !entry.none.includes(ym)) entry.none.push(ym);
-  entry.none = entry.none.filter((ym) => !entry.got[ym]).sort();
-  if (before && JSON.stringify(before) === JSON.stringify({ ...entry, at: before.at })) return { rm, changed: false };
-  return { rm: withEntry(rm, key, { ...entry, desc: entry.desc || desc || '', at: now }), changed: true };
+  const months = monthsMerger(rm);
+  const changed = months.merge(key, desc, data, now);
+  return { rm: months.done(), changed };
+}
+
+// mergeMonths for many POs in a row (an import): `merge(key, desc, data, now)` says whether PO `key` gained something;
+// `done()` gives the record (`rm` itself when nothing changed), copied once whatever the number of POs (1.64.1).
+export function monthsMerger(rm) {
+  const ed = editorOf(rm);
+  return {
+    merge(key, desc, data, now = Date.now()) {
+      if (!data || !isPoKey(key)) return false;
+      const before = ed.get(key);
+      if (!before && ed.full()) return false;
+      const entry = before ? { ...before, nr: { ...before.nr }, got: { ...before.got }, none: [...before.none] } : { desc: desc || '', nr: {}, got: {}, none: [], at: 0 };
+      for (const [ym, at] of Object.entries(data.nr || {})) if (!entry.nr[ym]) entry.nr[ym] = at;
+      for (const [ym, r] of Object.entries(data.got || {})) if (!entry.got[ym]) entry.got[ym] = { day: r.day, by: r.by || '' };
+      for (const ym of data.none || []) if (!entry.got[ym] && !entry.none.includes(ym)) entry.none.push(ym);
+      entry.none = entry.none.filter((ym) => !entry.got[ym]).sort();
+      if (before && JSON.stringify(before) === JSON.stringify({ ...entry, at: before.at })) return false;
+      ed.put(key, { ...entry, desc: entry.desc || desc || '', at: now });
+      return true;
+    },
+    done: () => ed.done(),
+  };
 }

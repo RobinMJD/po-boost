@@ -5,9 +5,9 @@ import * as store from '../lib/store.js';
 import { GROUPS, visiblePages, hrefOf, isOn, viewOf } from '../lib/features.js';
 import { isEmptyDraft } from '../lib/model.js';
 import { matchSentRecords, showOf } from '../lib/lifecycle.js';
-import { lifeOf, receiptDueOf } from '../ui/lifecycle.js';
+import { lifeOf, receiptDueOf, monthName, dayMonth } from '../ui/lifecycle.js';
 import { whatsNewSection } from '../ui/whats-new.js';
-import { todayIso } from '../lib/format.js';
+import { todayIso, dateFormat, numberFormat, localeOf } from '../lib/format.js';
 import { addMonths, validationDate, validationDayOf, receiptDueDay, dayBefore } from '../lib/receipt-months.js';
 import { insights, financeOf } from '../lib/insights.js';
 import { budgetLinesOf, budgetAlerts } from '../lib/budgets.js';
@@ -27,7 +27,7 @@ export function renderHome(ctx, root) {
   let seq = 0;
 
   const hour = new Date().getHours();
-  const today = new Intl.DateTimeFormat(lang === 'fr' ? 'fr-FR' : 'en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }).format(new Date());
+  const today = dateFormat(localeOf(lang), { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }).format(new Date());
   const subtitle = h('p', { 'data-testid': 'home-date' });
   const standNote = h('div');
   const tiles = h('div', { class: 'home-tiles', 'data-testid': 'home-tiles' });
@@ -56,10 +56,6 @@ export function renderHome(ctx, root) {
     h('span', { class: 'tile-sub' }, sub));
   }
 
-  const locale = () => (getLanguage() === 'fr' ? 'fr-FR' : 'en-GB');
-  const monthName = (ym) => new Intl.DateTimeFormat(locale(), { month: 'long' }).format(new Date(`${ym}-01T00:00:00`));
-  const dayMonth = (iso) => new Intl.DateTimeFormat(locale(), { day: 'numeric', month: 'short' }).format(new Date(`${iso}T00:00:00`));
-
   // Budget lines at the alert level or over (Budgets, an optional feature): how many, the most used first.
   function budgetTile() {
     if (!isOn(ctx.settings, 'budgets') || !local.budgets) return null;
@@ -68,7 +64,7 @@ export function renderHome(ctx, root) {
     const facts = insights(local.ledger, { today, scope: 'all', period: 'all', fyStart: prefs.fyStart, company: service.company || ctx.settings.company || '' }).facts;
     const alerts = budgetAlerts(budgetLinesOf(local.budgets), facts, { fyStart: prefs.fyStart, today, alertPct: prefs.alertPct });
     if (!alerts.length) return null;
-    const pct = new Intl.NumberFormat(locale(), { style: 'percent', maximumFractionDigits: 0 }).format(alerts[0].share);
+    const pct = numberFormat(localeOf(getLanguage()), { style: 'percent', maximumFractionDigits: 0 }).format(alerts[0].share);
     return tile({
       id: 'budgets', iconName: 'target', count: alerts.length, label: tn('hm.budgets', alerts.length), href: hrefOf('budgets'),
       sub: t('hm.budgetsSub', { name: alerts[0].line.name, pct }), tone: alerts.some((a) => a.level === 'over') ? 'bad' : 'warn',
@@ -190,7 +186,7 @@ export function renderHome(ctx, root) {
         h('div', { class: 'cap-grid' }, ...list.map((p) => h('a', { class: 'card cap', href: hrefOf(p.id), 'data-testid': `home-cap-${p.id}` },
           h('span', { class: 'cap-icon' }, icon(p.icon, { size: 20 })),
           h('span', { class: 'cap-body' },
-            h('span', { class: 'cap-title' }, t(p.label), p.soon ? h('span', { class: 'soon' }, t('nav.soon')) : null),
+            h('span', { class: 'cap-title' }, t(p.label)),
             h('span', { class: 'cap-text' }, t(`hm.cap.${p.id}`))),
           h('span', { class: 'cap-go', 'aria-hidden': 'true' }, icon('arrowRight', { size: 16 }))))))));
   }

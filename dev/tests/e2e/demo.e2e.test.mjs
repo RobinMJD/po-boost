@@ -3,38 +3,29 @@
 // in, no mock server.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp } from 'node:fs/promises';
-import os from 'node:os';
 import path from 'node:path';
-import { buildDevExtension } from '../../scripts/build-dev.mjs';
-import { launchWithExtension } from '../../scripts/chromium.mjs';
+import { openPoBoost } from '../helpers/e2e.mjs';
 
 let context;
 let app;
 let extId;
+let closeBrowser;
 const scriptErrors = [];
 const outside = [];
 const shots = process.env.E2E_SHOTS;
 const shot = async (name) => { if (shots) await app.screenshot({ path: path.join(shots, `${name}.png`) }); };
 
 before(async () => {
-  const tmp = await mkdtemp(path.join(os.tmpdir(), 'po-boost-demo-'));
   // A build for an address nothing listens on: the demo must not need one.
-  const extDir = await buildDevExtension({ base: 'http://127.0.0.1:9', out: path.join(tmp, 'ext'), org: null });
-  context = await launchWithExtension(extDir, path.join(tmp, 'profile'), { viewport: { width: 1440, height: 1000 } });
-  await context.route((url) => !url.protocol.startsWith('chrome-extension'), (route) => { outside.push(route.request().url()); return route.abort(); });
-  let [worker] = context.serviceWorkers();
-  if (!worker) worker = await context.waitForEvent('serviceworker');
-  extId = new URL(worker.url()).host;
-  app = context.pages().find((p) => p.url().includes(extId)) || await context.newPage();
-  app.on('pageerror', (err) => scriptErrors.push(`pageerror: ${err.message}`));
-  app.on('console', (msg) => { if (msg.type() === 'error' && !/Failed to load resource/.test(msg.text())) scriptErrors.push(`console: ${msg.text()}`); });
-  if (!app.url().includes(extId)) await app.goto(`chrome-extension://${extId}/app.html`);
+  ({ context, app, extId, close: closeBrowser } = await openPoBoost({
+    name: 'demo', build: { base: 'http://127.0.0.1:9', org: null }, errors: scriptErrors,
+    ready: (browser) => browser.route((url) => !url.protocol.startsWith('chrome-extension'), (route) => { outside.push(route.request().url()); return route.abort(); }),
+  }));
   if (process.env.E2E_MOTION) await app.emulateMedia({ reducedMotion: 'no-preference' });
 });
 
 after(async () => {
-  await context?.close();
+  await closeBrowser?.();
 });
 
 test('the demo: made-up purchase orders from the built-in copy of Talentia and VDoc, said everywhere, nothing sent anywhere', async () => {
@@ -104,6 +95,8 @@ test('the demo: made-up purchase orders from the built-in copy of Talentia and V
   const files = page.getByTestId('po-attachments');
   await files.getByTestId('attachments-add').waitFor({ timeout: 30000 });
   await files.getByTestId('attachments-input').setInputFiles([{ name: 'Quote.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4 quote') }]);
+  // Sent once agreed: Talentia shows a PO's files to everyone who can open it.
+  await app.getByTestId('confirm-ok').click();
   await files.locator('[data-state="kept"]').first().waitFor({ timeout: 30000 });
   await app.keyboard.press('Escape');
 

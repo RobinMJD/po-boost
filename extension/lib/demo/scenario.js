@@ -1,13 +1,14 @@
 // The demo's purchase orders, approvals and templates (1.64): made up, dated from today. The store screenshots show the
 // same ones (dev/scripts/store-assets.mjs). Plain data: no fixture needed to read it.
-const isoDay = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+import { todayIso, dateFormat } from '../format.js';
 
 // The purchase orders as Talentia and VDoc show them (lib/demo/talentia.js makeOrder), as of `now`.
 export function demoOrders(now = new Date()) {
-  const today = new Intl.DateTimeFormat('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric' }).format(now);
-  const daysAgo = (n) => isoDay(new Date(now.getTime() - n * 86400000));
-  const lastMonth = (day) => isoDay(new Date(now.getFullYear(), now.getMonth() - 1, day));
-  const thisMonth = (day) => isoDay(new Date(now.getFullYear(), now.getMonth(), Math.min(day, now.getDate())));
+  const today = dateFormat('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric' }).format(now);
+  const daysAgo = (n) => todayIso(new Date(now.getTime() - n * 86400000));
+  // Within last month (1.64.1: its 30th, in a February, was in March).
+  const lastMonth = (day) => todayIso(new Date(now.getFullYear(), now.getMonth() - 1, Math.min(day, new Date(now.getFullYear(), now.getMonth(), 0).getDate())));
+  const thisMonth = (day) => todayIso(new Date(now.getFullYear(), now.getMonth(), Math.min(day, now.getDate())));
   return [
     { numeroEngagement: '95984', libelle: 'PRJ-01149 - SOC monitoring 2027', statusEngagement: '8', montantEngage: 64000,
       texteEntete: 'Contract C-2027-04 - 24/7 monitoring of the SOC',

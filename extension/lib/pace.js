@@ -7,7 +7,8 @@
 //   description  named in its description: "Q4 2026", "T1 2027", "S2 2026", "H1-26", "Oct 2026", "octobre à décembre 2026",
 //                "10/2026", "01/10/2026 - 31/12/2026", "Maintenance 2026"...
 //   dates        from its PO date to its expected delivery date (Talentia's "date de réalisation"), when that is later
-import { isValidIso, daysBetween, todayIso } from './format.js';
+import { isValidIso, daysBetween, todayIso, numberFormat, localeOf } from './format.js';
+import { orderKey } from './po-key.js';
 
 // Received within 10 points of the time elapsed: on pace (a hair more, so that floating point never moves the line).
 export const ON_PACE = 0.1;
@@ -45,12 +46,12 @@ export function checkPeriod(p) {
   return null;
 }
 
-export const periodKey = (order) => `${order?.company || ''}|${order?.number || ''}`;
+export const periodKey = orderKey;
 
 // "30 %": never "100 %" for what is not all received, nor "0 %" for something received.
 export function pctText(share, lang = 'en') {
   if (share == null || !Number.isFinite(share)) return '—';
-  const f = new Intl.NumberFormat(lang === 'fr' ? 'fr-FR' : 'en-GB', { style: 'percent', maximumFractionDigits: 0 });
+  const f = numberFormat(localeOf(lang), { style: 'percent', maximumFractionDigits: 0 });
   if (share > 0 && share < 0.01) return `< ${f.format(0.01)}`;
   if (share > 0.99 && share < 1) return f.format(0.99);
   if (share > 1 && share < 1.01) return `> ${f.format(1)}`;
@@ -185,9 +186,21 @@ export function periodFromText(text, options) {
 
 // As periodFromText(), with `parts`: each period named, { start, end, span, groups: [{ role, at, end }] } (`span`:
 // [from, to] where in `text` it is written; `groups`: where each of its days, months, quarters, halves and years is,
-// roles as in RULES).
+// roles as in RULES). Frozen: the same text and year give the same answer, kept (1.64.1: every paint asks it of every PO,
+// two or three times).
+const READ_LIMIT = 5000;
+const known = new Map();
 export function periodParts(text, { year = new Date().getFullYear() } = {}) {
   const source = String(text ?? '');
+  const key = `${year}|${source}`;
+  if (known.has(key)) return known.get(key);
+  const found = readParts(source, year);
+  if (known.size >= READ_LIMIT) known.clear();
+  known.set(key, found);
+  return found;
+}
+
+function readParts(source, year) {
   const { text: norm, map } = normalize(source);
   let rest = norm;
   const found = [];
@@ -218,8 +231,10 @@ export function periodParts(text, { year = new Date().getFullYear() } = {}) {
   const end = found.map((f) => f.range[1]).sort().at(-1);
   if (checkPeriod({ start, end })) return null;
   const label = found.map((f) => source.slice(map[f.at], Math.max(map[f.end], map[f.at] + 1)).trim()).join(' + ');
-  const parts = found.map((f) => ({ start: f.range[0], end: f.range[1], span: [map[f.at], map[f.end]], groups: f.groups }));
-  return { start, end, label, parts };
+  const parts = found.map((f) => Object.freeze({
+    start: f.range[0], end: f.range[1], span: Object.freeze([map[f.at], map[f.end]]), groups: Object.freeze(f.groups.map((g) => Object.freeze(g))),
+  }));
+  return Object.freeze({ start, end, label, parts: Object.freeze(parts) });
 }
 
 // The period of a Talentia PO (`saved`: the user's own, { start, end, at }), as { start, end, source, label }, or null.

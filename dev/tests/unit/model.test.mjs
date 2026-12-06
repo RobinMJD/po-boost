@@ -71,6 +71,12 @@ describe('format.js', () => {
     assert.equal(lineTotal(0.5, 300.03), 150.02);
     assert.equal(lineTotal(1.5, 341.71), 512.57);
     assert.equal(lineTotal(0.25, 16.74), 4.19);
+    // Each factor at its own decimals: a price of 4 decimals, a quantity of 1, negatives, whole numbers.
+    assert.equal(lineTotal(3, 0.0125), 0.04);
+    assert.equal(lineTotal(0.125, 10.0004), 1.25);
+    assert.equal(lineTotal(-0.5, 300.03), -150.02);
+    assert.equal(lineTotal(2, 3), 6);
+    assert.equal(lineTotal(0.1 + 0.2, 10), 3);
   });
 });
 
@@ -283,6 +289,9 @@ describe('findPossibleDuplicates', () => {
     const sent = { fingerprint: fingerprint(d), poNumber: '90100', sentAt: Date.parse('2026-11-19T09:00:00Z'), amount: 19440, draft: d, phase: 'done' };
     assert.deepEqual(findPossibleDuplicates(d, { history: [sent], today: TODAY }).map((f) => [f.source, f.number, f.reason]), [['po-boost', '90100', 'sameDraft']]);
     assert.deepEqual(findPossibleDuplicates(d, { orders: [capturedOrder()], history: [sent], today: TODAY }).map((f) => f.source), ['talentia']);
+    // Sent at 00:30 here: that day, not the day before as UTC has it east of Greenwich (1.64.1).
+    const night = { ...sent, sentAt: new Date(2026, 10, 20, 0, 30).getTime() };
+    assert.equal(findPossibleDuplicates(d, { history: [night], today: TODAY })[0].date, '2026-11-20');
   });
 });
 

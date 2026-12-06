@@ -124,6 +124,9 @@ export function withBudgetLine(stored, line, { id = line?.id, now = Date.now() }
 const covers = (line, f) => line.dim === 'all'
   || line.values.includes(line.dim === 'supplier' ? f.supplierCode || f.supplier : String(f[line.dim] || ''));
 
+// Whether `used` is `alertPct` % of `amount` or more, in cents: 570 of 1,000 is 57 % (as a share, 56.99999999999999).
+const atAlert = (used, amount, alertPct) => Math.round(used * 100) * 100 >= alertPct * Math.round(amount * 100);
+
 // A line's fiscal year: its days, and how much of it is gone on `today`.
 export function lineYear(line, fyStart, today) {
   const year = fiscalYear(`${line.fy}-${String(fyStart).padStart(2, '0')}-01`, fyStart);
@@ -150,7 +153,7 @@ export function budgetUse(line, facts, { fyStart = 1, today, alertPct = ALERT_DE
   const share = used / line.amount;
   return {
     line, year, ordered: round(ordered), pending: round(pending), used, remaining: round(line.amount - used), share, count,
-    level: share > 1 + 1e-9 ? 'over' : share * 100 >= alertPct ? 'alert' : 'ok',
+    level: share > 1 + 1e-9 ? 'over' : atAlert(used, line.amount, alertPct) ? 'alert' : 'ok',
   };
 }
 
@@ -169,7 +172,7 @@ export function budgetImpact(lines, facts, po, options) {
     // Sent, it awaits approval: it counts for a line that counts those, and for the others once approved.
     const after = round(before.ordered + (l.pending ? before.pending : 0) + Number(po.amount || 0));
     const share = after / l.amount;
-    const level = share > 1 + 1e-9 ? 'over' : share * 100 >= (options?.alertPct ?? ALERT_DEFAULT) ? 'alert' : 'ok';
+    const level = share > 1 + 1e-9 ? 'over' : atAlert(after, l.amount, options?.alertPct ?? ALERT_DEFAULT) ? 'alert' : 'ok';
     return level === 'ok' ? null : { line: l, before, after, share, level };
   }).filter(Boolean);
 }

@@ -5,7 +5,8 @@
 import { ledgerOf } from './ledger.js';
 import { monthState } from './lifecycle.js';
 import { poPeriod, periodKey } from './pace.js';
-import { daysBetween } from './format.js';
+import { daysBetween, todayIso } from './format.js';
+import { poKey } from './po-key.js';
 
 export const SCOPES = Object.freeze(['mine', 'all']);
 export const PERIODS = Object.freeze(['fy', 'lastFy', '12m', 'all']);
@@ -38,11 +39,7 @@ const round = (n) => Math.round(n * 100) / 100;
 const pad = (n) => String(n).padStart(2, '0');
 const lastDay = (y, m) => new Date(y, m, 0).getDate();
 const monthOf = (iso) => (/^\d{4}-\d{2}/.test(iso || '') ? iso.slice(0, 7) : '');
-const dayOf = (ts) => {
-  if (!ts) return '';
-  const d = new Date(ts);
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-};
+const dayOf = (ts) => (ts ? todayIso(new Date(ts)) : '');
 
 // Where a PO stands for the figures:
 //   entry: being entered (Talentia status 0); approval: awaiting approval (8); open: approved, something left to receive;
@@ -69,7 +66,7 @@ export function factsOf(e) {
   const assumed = state === 'completed' && !!e.goneAt && !e.closed && seen < amount - 0.005;
   const received = !approved ? 0 : assumed ? amount : seen;
   return {
-    key: `${e.company}|${e.number}`, company: String(e.company || ''), number: String(e.number || ''), description: String(e.description || ''),
+    key: poKey(e.company, e.number), company: String(e.company || ''), number: String(e.number || ''), description: String(e.description || ''),
     supplier: e.supplierName || e.supplierCode || '', supplierCode: e.supplierCode || '', department: e.department || '', costCenter: e.costCenter || '',
     project: e.project || '', nature: e.nature || '', requester: e.requester || e.createdBy || '', mine: e.mine === true,
     date: e.date || '', month: monthOf(e.date), state, amount,

@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "PO Boost",
   "short_name": "PO Boost",
-  "version": "1.64.0",
+  "version": "1.64.1",
   "description": "Create and receive Talentia purchase orders in a few clicks, with live checks, duplicate protection and approval tracking.",
   "minimum_chrome_version": "116",
   "icons": {
@@ -25,6 +25,7 @@
   },
   "permissions": [
     "storage",
+    "unlimitedStorage",
     "declarativeNetRequestWithHostAccess",
     "cookies",
     "tabGroups"

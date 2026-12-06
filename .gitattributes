@@ -1,0 +1,4 @@
+# Line endings stay LF on every checkout: a release is reproducible byte for byte, and its config.js is checked exactly.
+* text=auto eol=lf
+*.png binary
+*.zip binary

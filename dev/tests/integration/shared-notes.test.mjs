@@ -157,6 +157,26 @@ describe('shared notes: a PO\'s texts in Talentia', () => {
     assert.deepEqual(orderOf(mock, '96101').texts.map((x) => x.name), ['Mine', 'Late']);
   });
 
+  it('never takes a note a colleague added meanwhile for the one saved: not known, the text written kept (1.64.1)', async (t) => {
+    const { mock, service } = await connected(t, { orders: [approved({ numeroEngagement: '96101', texts: [{ name: 'Mine', text: 'A' }] })] });
+    await service.refreshOrders();
+    const order = service.orders.find((o) => o.number === '96101');
+    await service.sharedNotes(order);
+    const texts = orderOf(mock, '96101').texts;
+    const colleague = () => texts.push({ ...texts[0], id: 900 + texts.length, name: 'Colleague', textAttachment: 'Added meanwhile', creationDate: Date.now(), lastModifiedDate: Date.now() });
+    // Talentia refuses the save (nothing kept) while a colleague adds a note; or answers without a word, the note another one.
+    for (const textSave of ['fail', 'ignore']) {
+      mock.setScenario({ textSave, textWriteDelayMs: 100 });
+      const writes = mock.state.textWrites || 0;
+      const saving = service.saveSharedNote(order, { title: 'Mine too', text: 'Not kept' });
+      while ((mock.state.textWrites || 0) === writes) await new Promise((resolve) => setTimeout(resolve, 5));
+      colleague();
+      await assert.rejects(saving, (err) => err.outcome === 'unknown' && err.i18n.key === 'err.noteUnclear' && err.notes.some((n) => n.title === 'Colleague'), textSave);
+    }
+    mock.setScenario({ textSave: null, textWriteDelayMs: 0 });
+    assert.equal((await service.saveSharedNote(order, { title: 'Mine too', text: 'Kept' })).note.title, 'Mine too');
+  });
+
   it('one write per PO at a time across tabs', async (t) => {
     const { service } = await connected(t, { orders: [approved({ numeroEngagement: '96101' })] });
     await service.refreshOrders();

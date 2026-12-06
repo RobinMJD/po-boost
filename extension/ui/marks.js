@@ -120,8 +120,6 @@ export async function setManagedOf(order, next, { quiet = false } = {}) {
   }
 }
 
-export const toggleManaged = async (order) => setManagedOf(order, !isManaged(await readMarks(), order));
-
 // The "Managed by me" mark of a colleague's PO in a list or on its page.
 export const managedChip = () => h('span', { class: 'managed-tag', 'data-testid': 'managed-tag', title: t('mg.chipTip') },
   icon('userCheck', { size: 12 }), t('mg.chip'));

@@ -1,7 +1,7 @@
 // Excel workbooks (Office Open XML, SpreadsheetML), written from tables without any library: what PO Boost's exports
 // and reports save. A table: { name, columns: [{ header, type, width? }], rows: [[value]], total?: [value] }; `type`:
-// 'text', 'money' (€, 2 decimals), 'number' (2 decimals), 'int', 'percent' (a share: 0.94 is 94 %) or 'date'
-// ('YYYY-MM-DD'). Text is written as inline strings, never as formulas. Each sheet: a bold header row kept in view,
+// 'text', 'money' (€, 2 decimals), 'number' (2 or 3 decimals: a quantity), 'int', 'percent' (a share: 0.94 is 94 %) or
+// 'date' ('YYYY-MM-DD'). Text is written as inline strings, never as formulas. Each sheet: a bold header row kept in view,
 // filters on it (unless `filter: false`), columns as wide as their content, and the total row in bold.
 import { zip } from './zip.js';
 
@@ -18,10 +18,12 @@ export const xmlText = (v) => String(v ?? '').replace(INVALID, '').replace(/&/g,
 
 // Number formats per type (164 and on: PO Boost's own), and the styles: 0 default, 1 header, then each type plain and bold.
 const TYPES = ['text', 'money', 'number', 'int', 'percent', 'date'];
-const FORMAT = { text: 0, money: 164, number: 4, int: 3, percent: 9, date: 165 };
+const FORMAT = { text: 0, money: 164, number: 166, int: 3, percent: 9, date: 165 };
 const styleOf = (type, bold = false) => 2 + TYPES.indexOf(TYPES.includes(type) ? type : 'text') * 2 + (bold ? 1 : 0);
 const STYLES = `${HEAD}<styleSheet xmlns="${MAIN}">`
-  + '<numFmts count="2"><numFmt numFmtId="164" formatCode="#,##0.00\\ &quot;€&quot;"/><numFmt numFmtId="165" formatCode="yyyy\\-mm\\-dd"/></numFmts>'
+  + '<numFmts count="3"><numFmt numFmtId="164" formatCode="#,##0.00\\ &quot;€&quot;"/><numFmt numFmtId="165" formatCode="yyyy\\-mm\\-dd"/>'
+  // A quantity's third decimal shown, when it has one (1.64.1: built-in format 4 showed 2).
+  + '<numFmt numFmtId="166" formatCode="#,##0.00#"/></numFmts>'
   + '<fonts count="2"><font><sz val="11"/><name val="Calibri"/><family val="2"/></font><font><b/><sz val="11"/><name val="Calibri"/><family val="2"/></font></fonts>'
   + '<fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>'
   + '<fill><patternFill patternType="solid"><fgColor rgb="FFE8EEF8"/><bgColor indexed="64"/></patternFill></fill></fills>'

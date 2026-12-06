@@ -113,11 +113,7 @@ export const LINE_AJAX = Object.freeze({
 });
 
 export function uuid() {
-  if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID();
-  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
-    const r = (Math.random() * 16) | 0;
-    return (c === 'x' ? r : (r & 0x3) | 0x8).toString(16);
-  });
+  return globalThis.crypto.randomUUID();
 }
 
 export function normalizeOrderRow(r) {
@@ -146,6 +142,10 @@ export function normalizeOrderRow(r) {
     raw: r,
   };
 }
+
+// Whether `row` (of a list read now) is `order`: the same number and, when both say it, the same id (1.64.1).
+export const sameOrder = (row, order) => !!row && row.number === String(order?.number ?? '')
+  && (!row.id || !order?.id || row.id === String(order.id));
 
 const DATE_FIELDS = ['dateEngagement', 'dateRealisation', 'creationDate'];
 const BOOL_FIELDS = ['isBloque', 'isSolde', 'isEmail', 'hasPieceJointe', 'hasTexte'];
@@ -659,7 +659,9 @@ export class EngdeSession {
   // "Réception partielle" of `order`, a row of this session's receipts list: the receipt page, checked to be that PO's
   // (its number, its form posting to tableENRDE.action of this session, its button Réceptionner), with the receipt date
   // and totals it opens with. Talentia then keeps a working copy of the lines for it. Null when Talentia does not offer
-  // a partial receipt for the PO (`offeredActions` says what it offers).
+  // a partial receipt for the PO (`offeredActions` says what it offers). Another page throws (receiptPageError): a receipt
+  // form among them (another PO's or session's, without Réceptionner, its number unreadable) may have locked the PO all
+  // the same, and is left at once in this window, PO Boost's own (1.64.1); `receiptLeft` on the error says whether it was.
   async openReceipt(order) {
     if (this.fn !== 'ENRDE') throw new Error('A receipt is entered from the receipts list (ENRDE).');
     const actions = await this.rowActions(order);
@@ -670,7 +672,11 @@ export class EngdeSession {
     this.check(res, 'open receipt');
     this.absorb(res.text, 'receipt');
     const page = P.receiptPageOf(res.text, this.sid);
-    if (!page || page.number !== String(order.number)) throw this.receiptPageError(order, res.text);
+    if (!page || page.number !== String(order.number)) {
+      const err = this.receiptPageError(order, res.text);
+      if (err.receiptPage.form === 'receipt' || err.receiptPage.button) err.receiptLeft = await this.abandonReceipt().then(() => true, () => false);
+      throw err;
+    }
     return page;
   }
 

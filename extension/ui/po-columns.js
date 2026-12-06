@@ -15,8 +15,6 @@ import { lifecycleCell, approvalCell, monthCell, closedCell, poBoostTag, progres
 import { STAGE_COLUMNS, FIXED_COLUMNS, columnsOf, withColumns } from '../lib/stages.js';
 import { noteFlag } from './po-notes.js';
 
-export { DEFAULT_COLUMNS } from '../lib/stages.js';
-
 const day = (v) => String(v || '').slice(0, 10);
 const num = (v) => Number(v) || 0;
 const share = (o) => (num(o.amount) > 0 ? num(o.received) / num(o.amount) : null);
@@ -158,7 +156,6 @@ export const columnHeader = (id, sorter) => sorter.th(id, t(COLUMNS[id].label), 
 export const sortsOf = (ids) => Object.fromEntries(ids.map((id) => [id, COLUMNS[id].sort]));
 
 export const actionsHeader = () => h('th', null, h('span', { class: 'sr-only' }, t('or.col.actions')));
-export const receiveIcon = () => icon('truck', { size: 14 });
 
 // The rows as a table to save (lib/xlsx.js, lib/csv.js): the columns shown, in their order, with their values.
 export function exportTable(name, rows, ids, env) {

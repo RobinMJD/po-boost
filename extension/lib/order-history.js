@@ -4,8 +4,8 @@
 // does not show there (said by the user). Talentia's lists give only the latest receipt.
 // An invoice's file is not in Talentia: its attachment is a link to Yooz, where the invoice was captured (observed on
 // every invoice seen, 2026-11-30); Talentia's download of it is an empty archive. Pure functions.
+import { isoDay } from './days.js';
 
-const isoDay = (v) => (/^\d{4}-\d{2}-\d{2}/.test(String(v ?? '')) ? String(v).slice(0, 10) : '');
 const money = (v) => {
   const n = Number(v);
   return Number.isFinite(n) ? Math.round(n * 100) / 100 : null;

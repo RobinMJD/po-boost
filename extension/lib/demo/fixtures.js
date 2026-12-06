@@ -1,18 +1,16 @@
 // The test copy of Talentia's pages and answers (./fixtures, synthetic, templated with {{CSRF}}, {{SID}}, {{PO_ID}}, …),
 // read through the reader the host sets: the files in Node (dev/mock-talentia), the package's own in the demo
 // (lib/demo/engine.js). Every value in them is made up.
+import { todayIso } from '../format.js';
 
 // Every fixture, for a host that cannot list a folder (the demo reads them all before it starts).
 export const FIXTURE_NAMES = Object.freeze([
-  "attachments-list.json",
   "attachments-page.html",
   "consultation-500.html",
   "consultation-articles.json",
   "consultation-categories.json",
-  "consultation-services-search.json",
   "consultation-services.json",
   "consultation-subcategories.json",
-  "consultation-suppliers-search.json",
   "consultation-suppliers.json",
   "create-page.html",
   "dropdown-isReceptionManuelle.json",
@@ -24,7 +22,6 @@ export const FIXTURE_NAMES = Object.freeze([
   "lines-page.html",
   "lines-read-new.tswe",
   "lines-read-view.tswe",
-  "list-empty.tswe",
   "list-one.tswe",
   "list-page.html",
   "listaction.json",
@@ -35,16 +32,8 @@ export const FIXTURE_NAMES = Object.freeze([
   "oncomboFkFournisseurchange.xml",
   "oncomboNaturechange.xml",
   "portal-context.json",
-  "portal-myapps.html",
   "table-action-500.html",
-  "updates-article.json",
-  "updates-category.json",
-  "updates-family.json",
-  "updates-libelle.json",
   "updates-price.json",
-  "updates-quantity.json",
-  "updates-submit.json",
-  "updates-unit.json",
   "vdoc-document.html",
   "vdoc-list-row.html",
   "vdoc-list-table.html",
@@ -76,9 +65,7 @@ export function fixture(name) {
 const pad = (n, w = 2) => String(n).padStart(w, '0');
 
 export function dateParts(d = new Date()) {
-  const y = d.getFullYear();
-  const m = pad(d.getMonth() + 1);
-  const day = pad(d.getDate());
+  const [y, m, day] = todayIso(d).split('-');
   return {
     iso: `${y}-${m}-${day}`,
     fr: `${day}/${m}/${y}`,

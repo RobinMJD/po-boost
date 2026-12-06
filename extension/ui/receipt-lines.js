@@ -3,7 +3,7 @@
 // its receipt page locks the PO, so it is opened only to book (lib/talentia/receipt.js receive()).
 import { h, icon } from './dom.js';
 import { t, getLanguage } from '../lib/i18n.js';
-import { displayMoney, displayNumber, displayDate, todayIso, isValidIso, roundMoney } from '../lib/format.js';
+import { displayMoney, displayNumber, displayDate, todayIso, isValidIso, roundMoney, dateFormat, numberFormat, localeOf } from '../lib/format.js';
 import { checkReceipt, parseQuantity } from '../lib/receipt-plan.js';
 import { unitsText } from '../lib/po-rates.js';
 import { addMonths, monthEnd, validationDate, validationDayOf } from '../lib/receipt-months.js';
@@ -26,7 +26,7 @@ export function receiptDateField(ctx, { id, prefix, help, lastMonth = null, tipK
   let current = todayIso();
   const input = h('input', { type: 'date', class: 'input', id, value: current, min: '2000-01-01', max: '2099-12-31', 'data-testid': `${prefix}-date`, 'aria-describedby': `${id}-help` });
   const end = lastMonth ? monthEnd(lastMonth) : null;
-  const month = lastMonth ? new Intl.DateTimeFormat(lang === 'fr' ? 'fr-FR' : 'en-GB', { month: 'long' }).format(new Date(`${lastMonth}-01T00:00:00`)) : '';
+  const month = lastMonth ? dateFormat(localeOf(lang), { month: 'long' }).format(new Date(`${lastMonth}-01T00:00:00`)) : '';
   const until = lastMonth ? displayDate(validationDate(lastMonth, validationDayOf(ctx.settings)), lang) : '';
   const btn = end ? h('button', {
     type: 'button', class: 'link-btn rd-last-month', 'data-testid': `${prefix}-last-month`, title: t(tipKey, { month, until }),
@@ -64,7 +64,7 @@ export function receiptLines(plan, { prefix = 'rd', po = null, last = null, empt
   const money = (n) => displayMoney(n, lang);
   const entries = new Map();
   let disabled = false;
-  const plain = (n, decimals) => new Intl.NumberFormat(lang === 'fr' ? 'fr-FR' : 'en-GB', { useGrouping: false, maximumFractionDigits: decimals }).format(n);
+  const plain = (n, decimals) => numberFormat(localeOf(lang), { useGrouping: false, maximumFractionDigits: decimals }).format(n);
   // An amount in units, small, under it.
   const inUnits = (amount) => (units && Number(amount) > 0 ? h('div', { class: 'sub rd-units', 'data-testid': `${prefix}-units` }, unitsText(units, units.of(amount), lang)) : null);
   // The days a line's amount comes to, in its days box (three decimals at most, as Talentia takes quantities).

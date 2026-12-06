@@ -1,6 +1,6 @@
 # PO Boost Privacy Policy
 
-Effective date: December 5, 2026
+Effective date: December 6, 2026
 
 PO Boost is a browser extension that creates, follows and receives purchase orders in Talentia Finance, through the user's own Talentia session. It has no server of its own.
 
@@ -20,7 +20,7 @@ PO Boost may process the following data in your browser profile:
 
 PO Boost uses this data only to:
 
-- Fill in, check and send your purchase orders, and enter and check their receipts, after you confirm each write.
+- Fill in, check and send your purchase orders, and enter and check their receipts, after you confirm each write (a purchase order, a receipt, a cancellation, a file, a shared note). A few reads change Talentia's state as its own pages do, without asking, and save nothing (checking whether a locked purchase order still is, for instance, opens its receipt page and leaves it at once): the [security notes](SECURITY.md#design) list them.
 - Show each purchase order's progress from Talentia and its approvals from VDoc, and summarize them on its finance pages and reports.
 - Keep your drafts, templates, sent purchase orders (to prevent duplicates), receipts entered, notes, favorites, tags, periods, recently used values and preferences.
 - Tell, after a crash, whether a receipt page it opened is still in the same Talentia session, so that it can be left (the cookie digest).
@@ -41,6 +41,7 @@ A backup you export is encrypted with a password you choose (AES-256-GCM), which
 ## Permissions
 
 - `storage`: keeps the data above in your browser.
+- `unlimitedStorage`: lets that data grow past the 10 MB the browser otherwise gives an extension (what Talentia's lists said of your purchase orders alone can reach about 3 MB), past which PO Boost could save nothing more, not even a purchase order being sent. It still stays in your browser, and gives no access to anything.
 - `declarativeNetRequestWithHostAccess`: sets the Origin and Referer headers of PO Boost's own requests to Talentia and VDoc, so that they accept them as they accept their own pages. No web page's request is changed.
 - `cookies`: reads, in the browser, Talentia Finance's session cookies only to compute the one-way digest above.
 - `tabGroups`: puts the sign-in tabs PO Boost opens into a collapsed "PO Boost" group, in the background.

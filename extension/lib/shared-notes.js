@@ -2,6 +2,7 @@
 // a title and a text anyone who opens the PO in Talentia (or in PO Boost) reads, unlike the user's own notes
 // (lib/po-notes.js, this browser only). Talentia keeps each one's dates (from, until: optional) and when it was created and
 // changed, never who wrote it ("unknown", observed). Pure functions.
+import { zonedDay } from './days.js';
 
 // The PO header, the captured entity, and its working copy: Talentia moves a PO's texts there whenever its view
 // ("Visualiser") is opened, their ids kept (observed 2026-12-04); its view's "Textes" then lists them, the PO's own none.
@@ -19,11 +20,10 @@ const INVISIBLE = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u200b-\u
 const ID = /^\d{1,12}$/;
 
 // A day as Paris sees it (Talentia's dates are Paris midnights), "YYYY-MM-DD", or null.
-const PARIS = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Paris', year: 'numeric', month: '2-digit', day: '2-digit' });
 export function parisDay(ms) {
   const n = Number(ms);
   if (!Number.isFinite(n) || n <= 0 || n >= NO_END) return null;
-  return PARIS.format(new Date(n));
+  return zonedDay(n);
 }
 
 const stamp = (ms) => (Number.isFinite(Number(ms)) && Number(ms) > 0 ? Number(ms) : null);

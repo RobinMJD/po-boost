@@ -14,7 +14,7 @@ function s(tag, attrs = {}, ...children) {
 }
 
 // A round top for an axis holding `n`: 1, 2, 2.5 or 5 times a power of ten.
-export function niceMax(n) {
+function niceMax(n) {
   if (!(n > 0)) return 1;
   const p = 10 ** Math.floor(Math.log10(n));
   return [1, 2, 2.5, 5, 10].map((m) => m * p).find((v) => n <= v + 1e-9);

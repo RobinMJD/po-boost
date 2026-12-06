@@ -35,7 +35,7 @@ export function busyClick(fn, { quiet = false } = {}) {
 }
 
 // Removes the messages `drop` selects (all by default).
-export function dismissToasts(drop = () => true) {
+function dismissToasts(drop = () => true) {
   for (const el of [...(toastHost?.children || [])]) if (drop(el)) el.remove();
 }
 
@@ -183,13 +183,14 @@ export function dataWait(label, { testId = 'data-wait' } = {}) {
 export function promptDialog({ title, label, value = '', maxLength = 80 }) {
   return new Promise((resolve) => {
     let done = false;
-    const input = h('input', { class: 'input', value, maxLength, autofocus: true, 'data-testid': 'prompt-input' });
+    const id = `prompt-input-${++modalSeq}`;
+    const input = h('input', { id, class: 'input', value, maxLength, autofocus: true, 'data-testid': 'prompt-input' });
     const finish = (v) => { if (!done) { done = true; resolve(v); m.close(); } };
     input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && input.value.trim()) finish(input.value.trim()); });
     // Save is only offered for a non-empty value.
     input.addEventListener('input', () => { saveBtn.disabled = !input.value.trim(); });
     const m = openModal({
-      title, size: 'sm', content: h('div', { class: 'field' }, h('label', null, label), input),
+      title, size: 'sm', content: h('div', { class: 'field' }, h('label', { for: id }, label), input),
       onClose: () => { if (!done) { done = true; resolve(null); } },
     });
     const saveBtn = h('button', { type: 'button', class: 'btn primary', 'data-testid': 'prompt-save', disabled: !String(value).trim(), onclick: () => input.value.trim() && finish(input.value.trim()) }, t('g.save'));
@@ -275,17 +276,11 @@ export function menuItem({ iconName, title, subtitle, onClick, testId, tag }) {
     h('span', { class: 'grow' }, head, subtitle ? h('span', { class: 's' }, subtitle) : null));
 }
 
-export function statusBadge(order) {
-  const label = order.statusLabel || order.phaseLabel || order.status || '—';
-  const s = String(order.status ?? '');
-  const cls = s === '2' ? 'ok' : s === '8' || /workflow|valid|confirm/i.test(label) ? 'info' : s === '0' ? 'warn' : /attention|refus|reject/i.test(label) ? 'bad' : '';
-  return h('span', { class: `status ${cls}` }, label);
-}
-
 // Waiting for Talentia: the steps it goes through (live, from the service's progress events for `task`), the time
 // spent, a progress bar and placeholder rows of what is coming. Opened midway, it shows the steps already done. One
 // animation: the title's spinner; the step running is marked, the bar fills, the placeholder rows stay still.
-// `steps`: [[id, label]]. Stops by itself once removed from the page.
+// `steps`: [[id, label]]. Stops by itself once removed from the page, or when never put on it (a list drawn again
+// meanwhile).
 export function progressPanel({ service, task, title, steps, testId, rows = 4, framed = true }) {
   const known = service.progressState?.[task];
   const startedAt = known && !known.finished ? known.startedAt : Date.now();
@@ -320,8 +315,10 @@ export function progressPanel({ service, task, title, steps, testId, rows = 4, f
 
   const onProgress = (e) => { if (e.detail.task === task) set(e.detail.step, e.detail.status, e.detail); };
   service.addEventListener('progress', onProgress);
+  // The first tick runs before the panel is put on the page: any later one where it is not there stops it (1.64.1).
+  let ticks = 0;
   const tick = () => {
-    if (!el.isConnected && el.dataset.mounted) return stop();
+    if (!el.isConnected && (el.dataset.mounted || ticks++ > 0)) return stop();
     if (el.isConnected) el.dataset.mounted = '1';
     const s = Math.floor((Date.now() - startedAt) / 1000);
     clock.textContent = elapsed(s);

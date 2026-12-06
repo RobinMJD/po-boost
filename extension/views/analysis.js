@@ -11,7 +11,7 @@ import * as store from '../lib/store.js';
 import {
   insights, pivot, financeOf, periodRange, PARTS, PERIODS, SCOPES, GROUPINGS, SPLITS, MEASURES, measureOf,
 } from '../lib/insights.js';
-import { displayMoney, displayDate, todayIso } from '../lib/format.js';
+import { displayMoney, displayDate, todayIso, numberFormat, dateFormat, localeOf } from '../lib/format.js';
 import { hrefOf, isOn } from '../lib/features.js';
 import { openPoDetails } from './po-details.js';
 import { exportButton } from '../ui/exports.js';
@@ -19,14 +19,14 @@ import { analysisTable } from '../lib/reports.js';
 
 export function renderAnalysis(ctx, root) {
   const lang = getLanguage();
-  const locale = lang === 'fr' ? 'fr-FR' : 'en-GB';
+  const locale = localeOf(lang);
   const service = ctx.service;
-  const compact = new Intl.NumberFormat(locale, { style: 'currency', currency: 'EUR', notation: 'compact', maximumFractionDigits: 1 });
-  const whole = new Intl.NumberFormat(locale, { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 });
+  const compact = numberFormat(locale, { style: 'currency', currency: 'EUR', notation: 'compact', maximumFractionDigits: 1 });
+  const whole = numberFormat(locale, { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 });
   const full = (n) => displayMoney(n, lang);
   const big = (n) => (financeOf(ctx.settings).thousands ? compact.format(n) : whole.format(n));
-  const pct = (share) => new Intl.NumberFormat(locale, { style: 'percent', maximumFractionDigits: 0 }).format(share);
-  const monthName = (m, opts) => new Intl.DateTimeFormat(locale, opts).format(new Date(Number(m.slice(0, 4)), Number(m.slice(5, 7)) - 1, 1));
+  const pct = (share) => numberFormat(locale, { style: 'percent', maximumFractionDigits: 0 }).format(share);
+  const monthName = (m, opts) => dateFormat(locale, opts).format(new Date(Number(m.slice(0, 4)), Number(m.slice(5, 7)) - 1, 1));
   // The address first (a link, a reload), then what this browser tab chose last, then the defaults.
   const params = ctx.routeParams || new URLSearchParams();
   const pick = (name, list, fallback) => [params.get(name), sessionStorage.getItem(`analysis.${name}`)].find((v) => list.includes(v)) || fallback;

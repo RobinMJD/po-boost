@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { checkRelease, zip, unzip, netRuleProblems, EXTENSION, CHANGELOG, EXAMPLE_ORG } from '../../scripts/package.mjs';
+import { checkRelease, zip, unzip, netRuleProblems, EXTENSION, CHANGELOG, EXAMPLE_ORG, RELEASED_CONFIG } from '../../scripts/package.mjs';
 import { headerRules } from '../../../extension/lib/net-rules.js';
 import { CONFIG } from '../../../extension/config.js';
 import { buildDevExtension } from '../../scripts/build-dev.mjs';
@@ -17,6 +17,9 @@ describe('release', () => {
     assert.deepEqual({ ...CONFIG }, { environment: 'production', org: null });
     const manifest = JSON.parse(files.get('manifest.json').toString('utf8'));
     assert.deepEqual([manifest.host_permissions, manifest.optional_host_permissions], [undefined, ['https://*/*']]);
+    // unlimitedStorage (1.64.1): what PO Boost keeps is not cut at the browser's 10 MB.
+    assert.deepEqual(manifest.permissions, ['storage', 'unlimitedStorage', 'declarativeNetRequestWithHostAccess', 'cookies', 'tabGroups']);
+    assert.equal(files.get('config.js').toString('utf8'), RELEASED_CONFIG);
     assert.match(manifest.content_security_policy.extension_pages, /(^|; )connect-src 'self' https:(;|$)/);
     assert.ok((await checkRelease(EXTENSION, { changelog: '| 0.0.1 | x |' })).problems.includes(`CHANGELOG.md: no line for ${version}`));
   });
@@ -74,13 +77,36 @@ describe('release', () => {
       const manifest = JSON.parse(files.get('manifest.json').toString('utf8'));
       await writeFile(path.join(tmp, 'manifest.json'), JSON.stringify({
         ...manifest, options_page: 'app.html', commands: {}, host_permissions: ['https://*/*'], optional_host_permissions: ['https://*/*', 'http://*/*'],
+        permissions: manifest.permissions.filter((p) => p !== 'unlimitedStorage').concat('downloads'),
       }));
       await rm(path.join(tmp, 'org.js'));
       const { problems } = await checkRelease(tmp);
       for (const expected of ['manifest.json: options_page is not expected', 'manifest.json: commands is not expected', 'manifest.json: host_permissions is not expected',
-        'manifest.json: optional host permissions are not https://*/*', 'org.js: missing']) {
+        'manifest.json: optional host permissions are not https://*/*', 'org.js: missing',
+        'manifest.json: permissions are not storage, unlimitedStorage, declarativeNetRequestWithHostAccess, cookies, tabGroups']) {
         assert.ok(problems.includes(expected), `${expected} in ${JSON.stringify(problems)}`);
       }
+    } finally {
+      await rm(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it('refuses a config.js that is not the released one to the byte, even when its configuration is', async () => {
+    const tmp = await mkdtemp(path.join(os.tmpdir(), 'po-boost-release-'));
+    try {
+      const { files } = await checkRelease(EXTENSION);
+      for (const [name, data] of files) {
+        await mkdir(path.dirname(path.join(tmp, name)), { recursive: true });
+        await writeFile(path.join(tmp, name), data);
+      }
+      // The same CONFIG, with something else beside it.
+      await writeFile(path.join(tmp, 'config.js'), `${RELEASED_CONFIG}export const EXTRA = 'https://example.com/';\n`);
+      const { problems } = await checkRelease(tmp);
+      assert.deepEqual(problems, ['config.js: not the released file, to the byte']);
+      await writeFile(path.join(tmp, 'config.js'), RELEASED_CONFIG.replace('});\n', '});'));
+      assert.deepEqual((await checkRelease(tmp)).problems, ['config.js: not the released file, to the byte'], 'one byte off');
+      await writeFile(path.join(tmp, 'config.js'), RELEASED_CONFIG);
+      assert.deepEqual((await checkRelease(tmp)).problems, []);
     } finally {
       await rm(tmp, { recursive: true, force: true });
     }

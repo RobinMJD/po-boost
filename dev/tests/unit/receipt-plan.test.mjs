@@ -43,6 +43,9 @@ describe('receipt plan', () => {
     const unknown = receiptPlan({ amount: 2000, received: 1500 }, lines);
     const total = checkReceipt(unknown, entries({ 0: '3', 1: '3' }), 'en');
     assert.deepEqual([total.lines.some((l) => l.over), total.overTotal, total.ready], [false, true, false], 'per line unknown, the PO\'s left still counts');
+    // Each line's amount as Talentia rounds it (1.64.1): half-up on the exact product, 0.5 × 300.03 = 150.015 → 150.02.
+    const half = checkReceipt(receiptPlan({ amount: 300.03, received: 0 }, [line({ quantity: 1, unitPrice: 300.03, amount: 300.03 })]), entries({ 0: '0.5' }), 'en');
+    assert.deepEqual([half.lines[0].amount, half.amount], [150.02, 150.02]);
   });
 
   it('receives a line of quantity 0 by its amount: what is expected of it, an amount typed in €, two decimals, more than expected said', () => {

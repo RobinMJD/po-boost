@@ -61,6 +61,10 @@ describe('organization settings', () => {
     assert.deepEqual(keys(parseOrgSettings({ ...minimal, lineLists: [{ company: '100001', nature: 'OTHER', field: 'item', category: 'C', items: [['I', 'Item']] }] })),
       ['org.err.listParent']);
     assert.deepEqual(keys(parseOrgSettings({ ...minimal, lineLists: [{ company: '100001', nature: 'OTHER', field: 'colour', items: [['I', 'Item']] }] })), ['org.err.listField']);
+    // Names every object has (1.64.1): not a field either.
+    for (const field of ['constructor', '__proto__', 'toString']) {
+      assert.deepEqual(keys(parseOrgSettings({ ...minimal, lineLists: [{ company: '100001', nature: 'OTHER', field, items: [['I', 'Item']] }] })), ['org.err.listField'], field);
+    }
     // What is stored is checked again as it is read.
     assert.equal(storedOrgSettings({ talentia: { url: 'http://acme.example', signInName: 'acme' } }), null);
     assert.equal(storedOrgSettings(null), null);

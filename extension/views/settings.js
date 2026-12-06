@@ -18,12 +18,14 @@ import {
 import { createModeOf, DEFAULT_CREATE_MODE } from '../lib/wizard.js';
 import { receiptDueOf } from '../ui/lifecycle.js';
 import { whatsNewSection } from '../ui/whats-new.js';
-import { todayIso } from '../lib/format.js';
+import { todayIso, dateFormat, localeOf } from '../lib/format.js';
 import { notesMapOf } from '../lib/po-notes.js';
 import { RENEW_BEFORE_DAYS, RENEW_AFTER_DAYS, RENEW_USED } from '../lib/renew.js';
-import { exportOrgSettings, formatOrgSettings } from '../lib/org-config.js';
+import { exportOrgSettings, formatOrgSettings, orgOrigins } from '../lib/org-config.js';
 import { openSetup, readOrgLink, listsText, sourceText, problemText } from './setup.js';
 import { downloadBlob } from '../ui/exports.js';
+import { reconcileOrigins } from '../lib/host-access.js';
+import { MARKS_KEY } from '../lib/talentia/session-mark.js';
 
 // Settings & help, in tabs (the address keeps the one shown: #settings?tab=data), each setting in one of them (1.60):
 // General, Features, Lists, Receipts, Finance (while a Finance page shows), Data & backups, Help. Each choice says its
@@ -49,7 +51,7 @@ export function renderSettings(ctx, root) {
   let report = null;
   // A choice that is the default says so.
   const dflt = (label, isDefault) => (isDefault ? t('st.default', { label }) : label);
-  const monthName = (m) => new Intl.DateTimeFormat(getLanguage() === 'fr' ? 'fr-FR' : 'en-GB', { month: 'long' }).format(new Date(2026, m - 1, 1));
+  const monthName = (m) => dateFormat(localeOf(getLanguage()), { month: 'long' }).format(new Date(2026, m - 1, 1));
 
   // Same in-place switch as the sidebar's EN/FR buttons (no reload: a sign-in in progress keeps going).
   const langSelect = h('select', { class: 'input', id: 'pref-language', 'data-testid': 'language-select', onchange: (e) => ctx.changeLanguage(e.target.value) },
@@ -376,7 +378,7 @@ export function renderSettings(ctx, root) {
     const due = receiptDueDay(month, receiptDueOf(ctx.settings));
     const days = alertDaysOf(ctx.settings);
     const dueN = Number(due.slice(8, 10));
-    const day = (iso) => new Intl.DateTimeFormat(getLanguage() === 'fr' ? 'fr-FR' : 'en-GB', { day: 'numeric', month: 'short' }).format(new Date(`${iso}T00:00:00`));
+    const day = (iso) => dateFormat(localeOf(getLanguage()), { day: 'numeric', month: 'short' }).format(new Date(`${iso}T00:00:00`));
     // The first day with fewer than `n` days left (today included).
     const from = (n) => day(`${month}-${String(Math.max(1, dueN - n + 2)).padStart(2, '0')}`);
     const params = {
@@ -703,7 +705,7 @@ export function renderSettings(ctx, root) {
     if (pages.length) report.pages = pages;
     // Whether Finance's session digest changed at each connection, and after what (a start, a sign-in): never a digest.
     try {
-      const marks = JSON.parse(localStorage.getItem('po-boost.sessionMarks') || 'null');
+      const marks = JSON.parse(localStorage.getItem(MARKS_KEY) || 'null');
       if (Array.isArray(marks?.events) && marks.events.length) report.sessionMarks = marks.events.map(({ at, kind, change }) => ({ at, kind, change }));
     } catch { /* not kept */ }
   }
@@ -727,10 +729,15 @@ export function renderSettings(ctx, root) {
       toast(errorText(err), 'bad', 7000);
       return;
     }
-    // The menu's state too (this browser's page storage for PO Boost): nothing is left.
-    try {
-      localStorage.clear();
-    } catch { /* no page storage */ }
+    // No site stays reachable: the organization settings that needed them are gone (1.64.1).
+    await reconcileOrigins([]);
+    // The menu's state too (this browser's page storage for PO Boost): nothing is left. Not in the demo, whose data lives
+    // in the page: that storage holds the user's own (the receipt pages left open in Talentia, 1.64.1).
+    if (store.areaInUse() !== 'memory') {
+      try {
+        localStorage.clear();
+      } catch { /* no page storage */ }
+    }
     location.reload();
   }
 
@@ -777,7 +784,7 @@ function organizationCard(ctx) {
   const reloadBtn = h('button', {
     type: 'button', class: 'btn', 'data-testid': 'org-reload',
     onclick: busyClick(async () => {
-      const read = await readOrgLink(org.source.url);
+      const read = await readOrgLink(org.source.url, { keep: orgOrigins(org) });
       if (read.problems) return toast(read.problems.map(problemText).join(' '), 'bad', 9000);
       if (JSON.stringify(exportOrgSettings(read.settings)) === JSON.stringify(exportOrgSettings(org))) return toast(t('org.unchanged'), 'info', 5000);
       openSetup({ current: org, candidate: read.settings });

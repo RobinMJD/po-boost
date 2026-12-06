@@ -10,7 +10,7 @@ import { writeMarks, readMarks } from './marks.js';
 import { monthsOfOrder } from '../lib/receipt-months.js';
 import { poSummary, poTable } from '../lib/po-text.js';
 import { phaseText } from './lifecycle.js';
-import { todayIso } from '../lib/format.js';
+import { todayIso, dateFormat, localeOf } from '../lib/format.js';
 import { receivable } from './receipt.js';
 
 // Months a receipt can be marked not required for (lib/receipt-months.js), as the ⋮ menu offers it.
@@ -23,7 +23,7 @@ export function bulkBar(ctx, rows, { marks, managedMarks = null, on, exportRows 
   const orders = rows.map((r) => r.o).filter((o) => o?.number);
   const n = rows.length;
   const month = todayIso().slice(0, 7);
-  const monthName = new Intl.DateTimeFormat(getLanguage() === 'fr' ? 'fr-FR' : 'en-GB', { month: 'long' }).format(new Date(`${month}-01T00:00:00`));
+  const monthName = dateFormat(localeOf(getLanguage()), { month: 'long' }).format(new Date(`${month}-01T00:00:00`));
   const MonthName = monthName.charAt(0).toUpperCase() + monthName.slice(1);
   const btn = (testId, iconName, label, onclick, extra = {}) => h('button', { type: 'button', class: 'btn sm', 'data-testid': testId, onclick: busyClick(onclick), ...extra },
     icon(iconName, { size: 14 }), h('span', { class: 'lbl' }, label));

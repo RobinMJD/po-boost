@@ -257,6 +257,41 @@ describe('VdocService', () => {
     assert.deepEqual(res.waitingFor, ['Max POE'], 'another state: the list said something else, the step says who');
   });
 
+  it('details: a PO never asked is looked for by a read of its own, even right after another read (1.64.1)', async () => {
+    // 96001 approved: VDoc's list shows another group; its page is found through the user's task.
+    find('96001').vdoc = { state: VDOC_STATES.mail, step: MAIL_STEP, waitingFor: ['John DOE'] };
+    const { vdoc } = makeService();
+    await vdoc.refresh({ poNumbers: ['96004'] });
+    const from = mock.state.requests.length;
+    const res = await vdoc.details('96001');
+    assert.deepEqual([res.status, res.found, res.doc?.poNumber], ['ok', true, '96001']);
+    assert.equal(listReads(from), 1);
+    // Asked now: no read of its own again.
+    const again = mock.state.requests.length;
+    assert.equal((await vdoc.details('96001')).found, true);
+    assert.equal(listReads(again), 0);
+  });
+
+  it('remembers a listed PO\'s document when it changed, or once a day: not at every read (1.64.1)', async () => {
+    const known = memoryKnown();
+    const merged = [];
+    const merge = known.merge;
+    known.merge = async (updates) => { merged.push(Object.keys(updates).sort()); return merge(updates); };
+    const { vdoc } = makeService(known);
+    await vdoc.refresh({ poNumbers: ['96001', '96004'] });
+    assert.ok(merged.length >= 1);
+    merged.length = 0;
+    await vdoc.refresh({ poNumbers: ['96001', '96004'], force: true });
+    assert.deepEqual(merged, [], 'nothing changed');
+    find('96004').vdoc = { state: 'Validation Niveau 2 en attente', step: 'Validation Niveau 2', circuit: ['Jane ROE', 'Max POE'], waitingFor: ['Max POE'] };
+    const day = Date.now() - 25 * 3600 * 1000;
+    await merge({ 96001: { ...known.peek()['96001'], at: day } });
+    await vdoc.refresh({ poNumbers: ['96001', '96004'], force: true });
+    assert.ok(merged.flat().includes('96001'), 'a day old');
+    assert.ok(merged.flat().includes('96004'), 'its state changed');
+    assert.ok(known.peek()['96001'].at > day);
+  });
+
   it('details: the whole order page, with links on VDoc only; unknown POs are said so', async () => {
     const { vdoc } = makeService();
     find('96001').vdoc = { comments: { 1: 'Fine' } };

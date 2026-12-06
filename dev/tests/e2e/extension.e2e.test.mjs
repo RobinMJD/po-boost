@@ -2,21 +2,20 @@
 // Run: node --test tests/e2e   (from po-boost/dev). Screenshots go to $E2E_SHOTS (optional).
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, readFile } from 'node:fs/promises';
-import os from 'node:os';
+import { mkdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { startMockTalentia } from '../../mock-talentia/server.mjs';
-import { buildDevExtension } from '../../scripts/build-dev.mjs';
-import { launchWithExtension } from '../../scripts/chromium.mjs';
 import { unprotectBackup } from '../../../extension/lib/protect.js';
 import { daysLeftUntil, alertLevel, dayTimeLeft, receiptDueDay } from '../../../extension/lib/receipt-months.js';
 import { unzip } from '../helpers/unzip.mjs';
+import { openPoBoost, localDay, localMonth } from '../helpers/e2e.mjs';
 import { EARLIER_FORMATS } from '../../../extension/lib/backup.js';
 
 let mock;
 let context;
 let extId;
 let app;
+let closeBrowser;
 const shots = process.env.E2E_SHOTS || '';
 // Every script error of the PO Boost page during the whole run (checked by the last test).
 const scriptErrors = [];
@@ -51,11 +50,14 @@ async function pick(page, testId, query, code) {
   await box.getByTestId(`${testId}-selected`).waitFor();
 }
 
-// Start over: an empty draft is replaced without a question, any other one after a confirmation.
+// Start over: an empty draft (or one already sent) is replaced without a question, any other one after a confirmation.
+// Done once another draft is the one edited.
 async function startOver(page) {
+  const draft = await page.evaluate(() => window.__poBoost.draft.id);
   await page.getByTestId('clear-draft').click();
-  const ok = page.getByTestId('confirm-ok');
-  if (await ok.waitFor({ timeout: 1500 }).then(() => true, () => false)) await ok.click();
+  await page.waitForFunction((id) => document.querySelector('[data-testid="confirm-ok"]') || window.__poBoost.draft.id !== id, draft);
+  if (await page.getByTestId('confirm-ok').count()) await page.getByTestId('confirm-ok').click();
+  await page.waitForFunction((id) => window.__poBoost.draft.id !== id, draft);
 }
 
 // Leaves no dialog open (a failed test must not block the next ones).
@@ -127,19 +129,7 @@ const SPINNER_WATCH = `(() => {
 
 before(async () => {
   mock = await startMockTalentia({ port: 0 });
-  const tmp = await mkdtemp(path.join(os.tmpdir(), 'po-boost-e2e-'));
-  const extDir = await buildDevExtension({ base: mock.url, out: path.join(tmp, 'ext') });
-  context = await launchWithExtension(extDir, path.join(tmp, 'profile'), { viewport: { width: 1440, height: 1000 } });
-  let [worker] = context.serviceWorkers();
-  if (!worker) worker = await context.waitForEvent('serviceworker');
-  extId = new URL(worker.url()).host;
-  app = context.pages().find((p) => p.url().includes(extId)) || await context.newPage();
-  app.on('pageerror', (err) => scriptErrors.push(`pageerror: ${err.message}`));
-  app.on('console', (msg) => {
-    // Chrome logs every HTTP error answer (the mock answers 500 like production); only script errors count.
-    if (msg.type() === 'error' && !/Failed to load resource/.test(msg.text())) scriptErrors.push(`console: ${msg.text()}`);
-  });
-  if (!app.url().includes(extId)) await app.goto(`chrome-extension://${extId}/app.html`);
+  ({ context, app, extId, close: closeBrowser } = await openPoBoost({ name: 'e2e', build: { base: mock.url }, errors: scriptErrors }));
   await app.waitForSelector('[data-testid="session-pill"]');
   // Once PO Boost is open (it would otherwise open a tab of its own as it installs). E2E_MOTION=1: animations as on most
   // computers (headless Chromium may ask for reduced motion).
@@ -153,7 +143,7 @@ beforeEach(async (t) => {
 });
 
 after(async () => {
-  await context?.close();
+  await closeBrowser?.();
   await mock?.close();
 });
 
@@ -181,8 +171,8 @@ test('first start: PO Boost asks once for the simplified or the advanced view, i
   await welcome.waitFor({ state: 'detached' });
   assert.equal((await storage(app, ['settings'])).settings.view, 'advanced');
   await app.reload();
-  await app.waitForSelector('[data-testid="session-pill"]');
-  await app.waitForTimeout(300);
+  // Started (the welcome is opened, or not, before connecting).
+  await waitStatus(app, 'signed_out');
   assert.equal(await app.getByTestId('welcome').count(), 0, 'asked once');
 });
 
@@ -579,7 +569,11 @@ test('a second PO Boost tab locks the draft as soon as the first tab sends it', 
   await app.getByTestId('locked-banner').getByRole('button', { name: /Make a copy|Faire une copie/ }).click();
   await app.getByTestId('copied-banner').waitFor();
   await app.getByTestId('description').fill('TEST-005 - two tabs');
-  await app.waitForTimeout(600);
+  // Saved (a moment after typing), as the draft being edited: what the second tab opens.
+  await waitUntil(app, async () => {
+    const { drafts = {}, activeDraftId } = await chrome.storage.local.get(['drafts', 'activeDraftId']);
+    return drafts[activeDraftId]?.description === 'TEST-005 - two tabs';
+  });
   const second = await context.newPage();
   await second.goto(`chrome-extension://${extId}/app.html#new`);
   await waitStatus(second, 'connected', 30000);
@@ -820,12 +814,30 @@ test('a purchase order with two lines: add a line, review both and send', async 
     el.querySelector('.att-head').dispatchEvent(drop);
     return drop.defaultPrevented;
   }), true);
+  // Files chosen are sent once the user agrees, as Talentia shows them to everyone who can open the PO (1.64.1): Cancel
+  // sends nothing.
+  const uploads = () => mock.state.requests.filter((r) => r.path.includes('attachment/upload')).length;
+  const confirmBox = app.locator('.modal', { has: app.getByTestId('confirm-ok') });
+  const choose = async (files) => {
+    await attachments.getByTestId('attachments-input').setInputFiles(files);
+    await confirmBox.waitFor();
+    const asked = await confirmBox.innerText();
+    for (const f of files) assert.ok(asked.includes(f.name), `${f.name} named before it is sent`);
+  };
+  await choose([{ name: 'Quote.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4 quote') }]);
+  await confirmBox.getByTestId('confirm-cancel').click();
+  await confirmBox.waitFor({ state: 'detached' });
+  assert.equal(uploads(), 0, 'nothing sent when cancelled');
+  assert.match(await attachments.innerText(), /No attachment yet/);
   await mock.setScenario({ latencyMs: 250 });
-  await attachments.getByTestId('attachments-input').setInputFiles([
+  await choose([
     { name: 'Quote.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4 quote') },
     { name: 'Validation manager.msg', mimeType: 'application/vnd.ms-outlook', buffer: Buffer.alloc(3000, 1) },
     { name: 'Screenshot.png', mimeType: 'image/png', buffer: Buffer.alloc(800, 2) },
   ]);
+  assert.equal(await confirmBox.locator('h2').textContent(), `Add 3 files to PO ${po}?`);
+  assert.deepEqual(await confirmBox.getByTestId('attachments-confirm-list').locator('li').allInnerTexts(), ['Quote.pdf · 14 B', 'Validation manager.msg · 3 KB', 'Screenshot.png · 800 B']);
+  await confirmBox.getByTestId('confirm-ok').click();
   // A batch has ended once the block is no longer busy.
   const settled = () => app.waitForFunction(() => {
     const block = document.querySelector('[data-testid="po-attachments"]');
@@ -862,7 +874,9 @@ test('a purchase order with two lines: add a line, review both and send', async 
   await app.locator('.toast').filter({ hasText: new RegExp(`2 files added to PO ${po}\\. 1 file not kept by Talentia`) }).click();
 
   // The same file again (same name and size) is not sent twice.
-  await attachments.getByTestId('attachments-input').setInputFiles([{ name: 'Quote.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4 quote') }]);
+  await choose([{ name: 'Quote.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4 quote') }]);
+  await confirmBox.getByTestId('confirm-ok').click();
+  await attachments.getByTestId('attachments-sent').locator('[data-state="duplicate"]').waitFor();
   await settled();
   assert.deepEqual(await statesIn('attachments-sent'), ['duplicate']);
   assert.match(await attachments.getByTestId('attachment-why').innerText(), /already has a file of this name and size: not sent again/);
@@ -870,14 +884,19 @@ test('a purchase order with two lines: add a line, review both and send', async 
   await app.locator('.toast').filter({ hasText: '1 file already attached: not sent again.' }).click();
 
   // The file Talentia left out, chosen again: not sent again unasked (Talentia may still list it), sent on the user's word.
-  await attachments.getByTestId('attachments-input').setInputFiles([{ name: 'Validation manager.msg', mimeType: 'application/vnd.ms-outlook', buffer: Buffer.alloc(3000, 1) }]);
+  await choose([{ name: 'Validation manager.msg', mimeType: 'application/vnd.ms-outlook', buffer: Buffer.alloc(3000, 1) }]);
+  await confirmBox.getByTestId('confirm-ok').click();
+  await attachments.getByTestId('attachments-sent').locator('[data-state="recent"]').waitFor();
   await settled();
   assert.deepEqual(await statesIn('attachments-sent'), ['recent']);
   assert.match(await attachments.getByTestId('attachment-why').innerText(), /^Sent on .+ and not listed by Talentia yet: it may still be, and sending it again could add it twice\. Send it again$/);
   assert.equal(mock.state.requests.filter((r) => r.path.includes('attachment/upload')).length, 3, 'not sent again unasked');
   await app.locator('.toast').filter({ hasText: '1 file sent before and not listed yet: not sent again.' }).click();
+  // Sent again on the user's word: not asked again.
   await attachments.getByTestId('attachment-send-again').click();
+  await attachments.getByTestId('attachments-sent').locator('[data-state="refused"]').waitFor();
   await settled();
+  assert.equal(await confirmBox.count(), 0);
   assert.deepEqual(await statesIn('attachments-sent'), ['refused']);
   assert.equal(mock.state.requests.filter((r) => r.path.includes('attachment/upload')).length, 4, 'sent again on the user\'s word');
   await app.locator('.toast').filter({ hasText: '1 file not kept by Talentia' }).click();
@@ -885,7 +904,9 @@ test('a purchase order with two lines: add a line, review both and send', async 
   // Sending stops once the file is sent (Talentia's list cannot be read, twice): "not checked", never "not sent" (adding it
   // again could add it twice). Nothing more is added until Talentia's list is read.
   await mock.setScenario({ attachmentCheckFailures: 2 });
-  await attachments.getByTestId('attachments-input').setInputFiles([{ name: 'Delivery note.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4 note') }]);
+  await choose([{ name: 'Delivery note.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4 note') }]);
+  await confirmBox.getByTestId('confirm-ok').click();
+  await attachments.getByTestId('attachments-sent').locator('[data-state="unconfirmed"]').waitFor({ timeout: 30000 });
   await settled();
   assert.deepEqual(await statesIn('attachments-sent'), ['unconfirmed']);
   // In one line; Talentia's error page text stays one click away.
@@ -930,7 +951,7 @@ test('a purchase order with two lines: add a line, review both and send', async 
   assert.equal(await app.evaluate((u) => fetch(u).then((r) => r.text()), tab.url()), '%PDF-1.4 quote', 'the file itself');
   await tab.close();
   await app.bringToFront();
-  const [savedFile, ...more] = await downloadsOf(app, () => held.locator('li').filter({ hasText: 'Screenshot.png' }).getByTestId('attachment-save').dblclick());
+  const [savedFile, ...more] = await downloadsOf(app, () => held.locator('li').filter({ hasText: 'Screenshot.png' }).getByTestId('attachment-save').dblclick(), { settle: SECOND_DOWNLOAD_MS });
   assert.equal(more.length, 0, 'a double click downloads once');
   assert.equal(savedFile.suggestedFilename(), 'Screenshot.png');
   assert.deepEqual(await readFile(await savedFile.path()), Buffer.alloc(800, 2));
@@ -997,6 +1018,13 @@ async function waitUntil(page, fn, arg, { timeout = 20000 } = {}) {
     if (Date.now() > until) throw new Error(`waitUntil: still false after ${timeout} ms: ${String(fn).slice(0, 160)}`);
     await page.waitForTimeout(100);
   }
+}
+
+// The window `width` px wide, the page laid out for it (its resize observers run, a frame drawn).
+async function resizeTo(page, width) {
+  await page.setViewportSize({ width, height: 1000 });
+  await page.waitForFunction((w) => window.innerWidth === w, width);
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
 }
 
 // Settings & help, on one of its tabs (general, features, lists, receipts, finance, data, help).
@@ -1073,16 +1101,23 @@ test('every button on every screen and dialog has a type, a name and, when icon-
   await app.bringToFront();
   const found = [];
   const audit = async (where) => found.push(...(await auditUi(app)).map((p) => `${where}: ${p}`));
+  // What each page shows first, once drawn (New purchase order: its start, or its form).
+  const drawn = { home: '[data-testid="home-tiles"]', new: '[data-testid="np-start"], [data-testid="supplier"]', settings: '[data-testid="settings-tabs"]' };
   for (const route of ['home', 'new', 'templates', 'settings']) {
     if (route === 'templates') await openTemplates(app);
-    else await app.getByTestId(`nav-${route}`).click();
-    await app.waitForTimeout(400);
+    else {
+      await app.getByTestId(`nav-${route}`).click();
+      await app.locator(drawn[route]).first().waitFor({ state: 'attached' });
+    }
     await audit(route);
   }
   await app.getByTestId('nav-orders').click();
   for (const stage of ['drafts', 'approval', 'active', 'closed', 'all']) {
     await app.getByTestId(`stage-${stage}`).click();
-    await app.waitForTimeout(400);
+    // The stage chosen, its list (or that it has none) drawn, nothing still on its way (Closed reads Talentia's lists of
+    // its own).
+    await app.waitForFunction((s) => document.querySelector(`[data-testid="stage-${s}"]`)?.getAttribute('aria-selected') === 'true'
+      && document.querySelector('.orders-body > *') && !document.querySelector('[data-testid="orders-progress"], [data-testid="closed-wait"]'), stage, { timeout: 30000 });
     await audit(`orders/${stage}`);
   }
   await app.getByTestId('talentia-table').getByTestId('po-open').first().click();
@@ -1331,33 +1366,34 @@ test('Start over asks only when something would be lost, with a danger confirmat
   assert.match(await app.getByTestId('confirm-ok').getAttribute('class'), /danger/);
   await app.getByTestId('confirm-ok').click();
   await app.waitForFunction(() => document.querySelector('[data-testid="description"]')?.value === '', null, { timeout: 10000 });
+  const empty = await app.evaluate(() => window.__poBoost.draft.id);
   await app.getByTestId('clear-draft').click();
-  await app.waitForTimeout(400);
+  await app.waitForFunction((id) => window.__poBoost.draft.id !== id, empty);
   assert.equal(await app.getByTestId('confirm-ok').count(), 0, 'an empty draft is replaced without a question');
 });
 
 // ----- Backups and shared templates
 
-const localDay = () => {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-};
 const jsonFile = (name, data) => ({ name, mimeType: 'application/json', buffer: Buffer.from(typeof data === 'string' ? data : JSON.stringify(data)) });
 
-// The downloads `act` starts (waiting a moment more, so that a second one would be seen).
-async function downloadsOf(page, act) {
+// The downloads `act` starts: once the first one came (10 s at most), and `settle` ms more where a second one must not
+// come (a double click).
+async function downloadsOf(page, act, { settle = 0 } = {}) {
   const seen = [];
   const onDownload = (d) => seen.push(d);
   page.on('download', onDownload);
   try {
+    const first = page.waitForEvent('download', { timeout: 10000 }).catch(() => null);
     await act();
-    for (let i = 0; i < 100 && !seen.length; i++) await page.waitForTimeout(100);
-    await page.waitForTimeout(1500);
+    await first;
+    if (settle) await page.waitForTimeout(settle);
   } finally {
     page.off('download', onDownload);
   }
   return seen;
 }
+// Long enough for the download of a second click to start.
+const SECOND_DOWNLOAD_MS = 1500;
 const contentOf = async (download) => JSON.parse(await readFile(await download.path(), 'utf8'));
 
 const BACKUP_PASSWORD = 'blue truck orders';
@@ -1374,7 +1410,7 @@ async function exportBackup(page, { password = BACKUP_PASSWORD, double = false }
     await dialog.getByTestId('backup-password-confirm').fill(password);
     await click(dialog.getByTestId('backup-go'));
     await dialog.waitFor({ state: 'detached', timeout: 20000 });
-  });
+  }, { settle: double ? SECOND_DOWNLOAD_MS : 0 });
 }
 
 // A saved backup: the protected file, and the backup it holds (opened here as PO Boost opens it).
@@ -1428,7 +1464,7 @@ test('templates: Export says what the file holds, then saves one clean file name
     await shot(app, '28-export-template');
     await dialog.getByTestId('templates-export-go').dblclick();
     await dialog.waitFor({ state: 'detached' });
-  });
+  }, { settle: SECOND_DOWNLOAD_MS });
   assert.ok(download, 'a file was saved');
   assert.equal(more.length, 0, 'a double click saves one file');
   assert.match(download.suggestedFilename(), new RegExp(`^E2E share - Licences 2026-2027_${localDay()}_\\d{2}-\\d{2}-\\d{2}\\.json$`), 'the date, then the time to the second');
@@ -1813,6 +1849,7 @@ test('Home: where the POs stand, each count opening its stage and filter in Purc
   await app.waitForFunction(() => document.querySelector('[data-testid="stage-active"]')?.getAttribute('aria-selected') === 'true');
   // A card opens its page.
   await app.getByTestId('nav-home').click();
+  await app.getByTestId('home-cap-new').waitFor();
   assert.equal(await app.getByTestId('home-cap-templates').count(), 0, 'templates are part of New purchase order');
   await app.getByTestId('home-cap-new').click();
   await app.waitForFunction(() => location.hash === '#new');
@@ -1986,7 +2023,7 @@ test('VDoc: not available is said with its reason, the last read stays marked as
 const dayIn = (days) => {
   const d = new Date();
   d.setDate(d.getDate() + days);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  return localDay(d);
 };
 const frDay = (iso) => iso.split('-').reverse().join('/');
 // Screenshots without the messages earlier tests left on screen.
@@ -2048,12 +2085,10 @@ test('received against time: each PO\'s bar with today on its period, the number
   assert.ok(await linesFit(), 'lines fit at 1440 px');
   assert.ok(!(await details.locator('.pd-line-qty').first().isVisible()), 'quantity and unit price in their columns');
   try {
-    await app.setViewportSize({ width: 960, height: 1000 });
-    await app.waitForTimeout(300);
+    await resizeTo(app, 960);
     assert.ok(await linesFit(), 'lines fit at 960 px');
     // Their tab has the page's width (1.62): their columns stay, down to a narrow window.
-    await app.setViewportSize({ width: 700, height: 1000 });
-    await app.waitForTimeout(300);
+    await resizeTo(app, 700);
     assert.ok(await linesFit(), 'lines fit at 700 px');
     assert.ok(await details.locator('.pd-line-qty').first().isVisible(), 'quantity × unit price under the texts');
   } finally {
@@ -2718,7 +2753,6 @@ test('a PO locked in Talentia: said in the list, on its page and in its receipt,
   await dialog.getByTestId('rd-locked').waitFor({ timeout: 20000 });
   await dialog.getByTestId('rd-qty').fill('1');
   await dialog.getByTestId('rd-line-ok').waitFor();
-  await app.waitForTimeout(450);
   await dialog.getByTestId('rd-submit').click();
   await app.getByTestId('confirm-ok').click();
   await dialog.getByTestId('rd-booked').waitFor({ timeout: 20000 });
@@ -2957,7 +2991,7 @@ test('a PO\'s receipts on its page: the latest one cancelled (Talentia takes bac
   const today = localDay();
   const [y, m] = today.split('-').map(Number);
   const old = new Date(y, m - 3, 28);
-  const oldDay = `${old.getFullYear()}-${String(old.getMonth() + 1).padStart(2, '0')}-28`;
+  const oldDay = `${localMonth(old)}-28`;
   await mock.setScenario({ orders: [
     { numeroEngagement: '97301', libelle: 'Consulting - receipts', statusEngagement: '2', montantEngage: 7200, montantReception: 1440, dateReception: oldDay, receptionBy: 'adam',
       lines: [{ libelle: 'Consulting - days', quantite: 10, prixUnitaire: 720, montantHT: 7200, fkUniteOeuvre: 'J' }] },
@@ -2997,7 +3031,6 @@ test('a PO\'s receipts on its page: the latest one cancelled (Talentia takes bac
   await dialog.getByTestId('rd-lines').waitFor({ timeout: 20000 });
   await dialog.getByTestId('rd-qty').fill('2');
   await dialog.getByTestId('rd-line-ok').waitFor();
-  await app.waitForTimeout(450);
   await dialog.getByTestId('rd-submit').click();
   await app.getByTestId('confirm-ok').click();
   await dialog.getByTestId('rd-booked').waitFor({ timeout: 20000 });
@@ -3020,7 +3053,6 @@ test('a PO\'s receipts on its page: the latest one cancelled (Talentia takes bac
   await confirm.waitFor();
   assert.equal(await app.getByTestId('confirm-cancel').innerText(), 'Keep it');
   assert.match(await app.locator('.modal').last().innerText(), /Talentia cancels PO 97301's latest receipt at once: €1,440\.00 dated/);
-  await app.waitForTimeout(450);
   await confirm.click();
   await receipts.getByTestId('rh-cancelled').waitFor({ timeout: 20000 });
   assert.match(await app.locator('.toasts .toast', { hasText: 'Receipt cancelled' }).innerText(), /Receipt cancelled: €1,440\.00 taken back from PO 97301\. Received in all: €1,440\.00; its latest receipt is now the one of .*, by adam\./);
@@ -3039,7 +3071,6 @@ test('a PO\'s receipts on its page: the latest one cancelled (Talentia takes bac
   await mock.setScenario({ receiptCancel: 'closed' });
   await offered.click();
   await confirm.waitFor();
-  await app.waitForTimeout(450);
   await confirm.click();
   const refused = receipts.getByTestId('rh-refused');
   await refused.waitFor({ timeout: 20000 });
@@ -3080,7 +3111,7 @@ test('a PO without days in Talentia (a line entered as an amount) is counted in 
   await waitStatus(app, 'connected', 30000);
   const old = new Date();
   old.setMonth(old.getMonth() - 2, 28);
-  const oldDay = `${old.getFullYear()}-${String(old.getMonth() + 1).padStart(2, '0')}-28`;
+  const oldDay = `${localMonth(old)}-28`;
   // As observed: consulting days entered as one amount (quantity 0), received in Talentia by a colleague.
   await mock.setScenario({ orders: [
     { numeroEngagement: '97302', libelle: 'Consulting Q4 - one amount', statusEngagement: '2', montantEngage: 55000, montantReception: 19000, dateReception: oldDay, receptionBy: 'kmiller',
@@ -3111,7 +3142,6 @@ test('a PO without days in Talentia (a line entered as an amount) is counted in 
   assert.equal(await dialog.getByTestId('dr-remove').count(), 0, 'nothing to remove yet');
   assert.deepEqual(await auditUi(app), [], 'day rate dialog');
   await shot(app, '76-day-rate');
-  await app.waitForTimeout(450);
   await dialog.getByTestId('dr-save').click();
   await dialog.waitFor({ state: 'detached' });
   assert.match(await app.locator('.toasts .toast', { hasText: 'counted in days' }).innerText(), /PO 97302 is counted in days at €950\.00 a day \(an estimate\)\./);
@@ -3150,7 +3180,6 @@ test('a PO without days in Talentia (a line entered as an amount) is counted in 
   await receipt.getByTestId('rd-days').fill('2');
   assert.deepEqual(await auditUi(app), [], 'a receipt in days');
   await shot(app, '80-receipt-in-days');
-  await app.waitForTimeout(450);
   await receipt.getByTestId('rd-submit').click();
   await app.getByTestId('confirm-ok').click();
   await receipt.getByTestId('rd-booked').waitFor({ timeout: 20000 });
@@ -3175,7 +3204,6 @@ test('a PO without days in Talentia (a line entered as an amount) is counted in 
   await page.getByTestId('po-rate-edit').click();
   await dialog.waitFor();
   assert.equal(await rate.inputValue(), '950');
-  await app.waitForTimeout(450);
   await dialog.getByTestId('dr-remove').click();
   await dialog.waitFor({ state: 'detached' });
   await page.getByTestId('po-rate-set').waitFor({ timeout: 20000 });
@@ -3192,10 +3220,7 @@ test('a PO\'s receipts as Talentia keeps them (its Révision), each with the inv
   await waitStatus(app, 'connected', 30000);
   const today = localDay();
   const [y, m] = today.split('-').map(Number);
-  const day = (back, d) => {
-    const x = new Date(y, m - 1 - back, d);
-    return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`;
-  };
+  const day = (back, d) => localDay(new Date(y, m - 1 - back, d));
   // As observed on a PO: receipts month after month by colleagues, two invoices on the first one, the last one not invoiced yet.
   await mock.setScenario({ orders: [
     { numeroEngagement: '97303', libelle: 'Managed SOC - monthly', statusEngagement: '2', montantEngage: 118578.8, montantReception: 37378.1, montantFacture: 23200.17,
@@ -3268,10 +3293,7 @@ test('Closed: Talentia\'s POs received in full and closed POs, read from its own
   await waitStatus(app, 'connected', 30000);
   const today = localDay();
   const [y, m] = today.split('-').map(Number);
-  const day = (back, d) => {
-    const x = new Date(y, m - 1 - back, d);
-    return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`;
-  };
+  const day = (back, d) => localDay(new Date(y, m - 1 - back, d));
   await mock.setScenario({ orders: [
     // As observed on a PO: received in full, its first receipt invoiced, its latest one not.
     { numeroEngagement: '97401', libelle: 'Data run - received in full', statusEngagement: '3', valueSatut: 'Réceptionné', montantEngage: 11400, montantReception: 11400, montantFacture: 8930,
@@ -3318,7 +3340,6 @@ test('Closed: Talentia\'s POs received in full and closed POs, read from its own
   assert.deepEqual(await receipts.getByTestId('rh-row').evaluateAll((els) => els.map((e) => e.dataset.n)), ['2', '1']);
   assert.equal(await receipts.getByTestId('rh-invoice').count(), 1);
   await receipts.getByTestId('rh-cancel').click();
-  await app.waitForTimeout(450);
   await app.getByTestId('confirm-ok').click();
   // Cancelled (its toast is the 1.49 test's): sent once, and the PO is to receive again: its page opens again as an
   // active PO's.
@@ -3484,29 +3505,32 @@ test('connecting, the approved POs read in the background: Active says they are 
   await app.getByTestId('orders-refresh').click();
   const row = app.getByTestId('talentia-table').locator('tr[data-po="97500"]');
   await row.waitFor({ timeout: 20000 });
-  // Connected again (as when PO Boost opens), Talentia slow to list the approved POs.
-  await mock.setScenario({ receptionListDelayMs: 2500 });
-  await app.evaluate(() => { window.__poBoost.service.connect(); });
+  // Connected again (as when PO Boost opens), Talentia slow to list the approved POs: its answers held until checked.
+  const release = mock.hold(({ method, fn }) => method === 'POST' && fn === 'ENRDE');
   const progress = app.getByTestId('orders-progress');
-  await app.waitForFunction(() => window.__poBoost.service.state.status === 'connected' && window.__poBoost.service.receptionLoading === true, null, { timeout: 20000 });
-  await progress.waitFor({ timeout: 10000 });
-  assert.match(await progress.innerText(), /Approved purchase orders still to receive/);
-  assert.equal(await progress.locator('li[data-step="entry"]').getAttribute('data-status'), 'done');
-  assert.doesNotMatch(await app.locator('body').innerText(), /No PO to receive/);
-  assert.doesNotMatch(await app.getByTestId('stage-active').innerText(), /\d/, 'no count until they are read');
-  assert.equal(await app.getByTestId('quick-all').count(), 0, 'no filter counts either');
-  assert.equal(await app.getByTestId('orders-receive-month').isVisible(), false, 'nor a count of POs to receive');
-  await shot(app, '15b-orders-approved-loading');
-  // Home neither: the PO to receive are being counted.
-  await app.getByTestId('nav-home').click();
-  assert.equal(await app.getByTestId('home-tile-receive').getAttribute('data-count'), '');
-  assert.equal(await app.getByTestId('home-tile-receive').getAttribute('aria-busy'), 'true');
+  try {
+    await app.evaluate(() => { window.__poBoost.service.connect(); });
+    await app.waitForFunction(() => window.__poBoost.service.state.status === 'connected' && window.__poBoost.service.receptionLoading === true, null, { timeout: 20000 });
+    await progress.waitFor({ timeout: 10000 });
+    assert.match(await progress.innerText(), /Approved purchase orders still to receive/);
+    assert.equal(await progress.locator('li[data-step="entry"]').getAttribute('data-status'), 'done');
+    assert.doesNotMatch(await app.locator('body').innerText(), /No PO to receive/);
+    assert.doesNotMatch(await app.getByTestId('stage-active').innerText(), /\d/, 'no count until they are read');
+    assert.equal(await app.getByTestId('quick-all').count(), 0, 'no filter counts either');
+    assert.equal(await app.getByTestId('orders-receive-month').isVisible(), false, 'nor a count of POs to receive');
+    await shot(app, '15b-orders-approved-loading');
+    // Home neither: the PO to receive are being counted.
+    await app.getByTestId('nav-home').click();
+    assert.equal(await app.getByTestId('home-tile-receive').getAttribute('data-count'), '');
+    assert.equal(await app.getByTestId('home-tile-receive').getAttribute('aria-busy'), 'true');
+  } finally {
+    release();
+  }
   await app.getByTestId('nav-orders').click();
   // Read: listed.
   await row.waitFor({ timeout: 20000 });
   assert.equal(await progress.count(), 0);
   assert.match(await app.getByTestId('stage-active').innerText(), /\d/);
-  await mock.setScenario({ receptionListDelayMs: 0 });
 });
 
 test('shared notes on a PO: Talentia\'s texts, read on its page beside the user\'s own, each said for whom; added, changed and deleted for everyone after saying so; none for a PO in approval', async () => {
@@ -3582,7 +3606,6 @@ test('shared notes on a PO: Talentia\'s texts, read on its page beside the user\
   await confirm.waitFor();
   assert.match(await confirm.innerText(), /Delete this shared note for everyone\?[\s\S]*“Contact” is deleted from Talentia for PO 97330/);
   assert.equal(await confirm.getByTestId('confirm-ok').innerText(), 'Delete for everyone');
-  await app.waitForTimeout(450);
   await confirm.getByTestId('confirm-ok').click();
   const deleting = items.first().getByTestId('po-shared-delete');
   await app.waitForFunction(() => document.querySelector('[data-testid="po-shared-delete"][aria-busy="true"]'), null, { timeout: 5000 });
@@ -3622,7 +3645,7 @@ test('lists: a header sorts by its column one way then the other; approved POs s
   const lastMonth = (() => {
     const d = new Date();
     d.setDate(0);
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    return localDay(d);
   })();
   const nextYear = new Date().getFullYear() + 1;
   await mock.setScenario({ orders: [
@@ -3759,6 +3782,7 @@ test('columns: each stage shows the columns chosen, in the order chosen, each so
   // In approval, its own columns: what it offers (days waiting, who it waits for), not what Active shows.
   await app.getByTestId('stage-approval').click();
   await app.getByTestId('orders-columns').click();
+  await dialog.getByTestId('col-approval').waitFor();
   assert.equal(await dialog.getByTestId('col-lastReceiptBy').count(), 0, 'not offered in approval');
   assert.deepEqual([await dialog.getByTestId('col-waiting').isChecked(), await dialog.getByTestId('col-approval').isChecked()], [false, true]);
   await dialog.getByTestId('columns-done').click();
@@ -4009,8 +4033,7 @@ test('receipt months: received, to receive, last month missing, not required; ma
   const today = localDay();
   const monthOf = (n) => {
     const [y, m] = today.split('-').map(Number);
-    const d = new Date(y, m - 1 + n, 1);
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+    return localMonth(new Date(y, m - 1 + n, 1));
   };
   const longAgo = `${monthOf(-3)}-02`;
   await app.evaluate(() => chrome.storage.local.remove('receiptMonths'));
@@ -4077,7 +4100,7 @@ test('receipt months: received, to receive, last month missing, not required; ma
   if (window) {
     // Last month still open: dated today, or its last day in one click, and back (1.37).
     const [y, m] = monthOf(-1).split('-').map(Number);
-    const lastDay = `${monthOf(-1)}-${String(new Date(y, m, 0).getDate()).padStart(2, '0')}`;
+    const lastDay = localDay(new Date(y, m, 0));
     await app.locator('tr[data-po="96601"]').getByTestId('receipt-open').click();
     const switchTo = dialog.getByTestId('rd-last-month');
     await switchTo.waitFor({ timeout: 20000 });
@@ -4405,9 +4428,9 @@ test('selection: POs ticked at once (a range with Shift), starred, tagged and ma
   // A box ticks its PO without opening it; Shift ticks every one in between.
   await box(order[0]).click();
   await box(order[2]).click({ modifiers: ['Shift'] });
-  assert.equal(await app.getByTestId('po-details').count(), 0);
   const bar = app.getByTestId('bulk-bar');
-  assert.match(await bar.getByTestId('bulk-count').innerText(), /3 ticked/);
+  await bar.getByTestId('bulk-count').filter({ hasText: /3 ticked/ }).waitFor();
+  assert.equal(await app.getByTestId('po-details').count(), 0);
   assert.equal(await table.getByTestId('select-all').isChecked(), true);
   await box(order[1]).click();
   assert.equal(await table.getByTestId('select-all').evaluate((b) => b.indeterminate), true, 'some of them');
@@ -4725,6 +4748,7 @@ test('the quote with the PO: chosen while creating it, listed in the review, att
   // Attached at once, then found in Talentia's list.
   const block = modal.getByTestId('attach-chosen');
   await block.locator('[data-state="kept"]').waitFor({ timeout: 30000 });
+  assert.equal(await app.getByTestId('confirm-ok').count(), 0, 'confirmed with the PO: not asked again');
   const po = (await modal.getByTestId('po-number').innerText()).trim();
   assert.deepEqual(mock.state.orders.find((o) => o.raw.numeroEngagement === po).attachments.map((a) => a.name), ['Quote 2026-118.pdf']);
   assert.equal(uploads(), uploadsBefore + 1, 'sent once');
@@ -4995,9 +5019,9 @@ test('guided start: a template or a PO bought before, found with one search, ope
     await shot(app, '01d-start-search');
     await po.click();
     await app.waitForFunction(() => location.hash === '#new?step=order');
-    await app.waitForFunction(() => document.activeElement?.dataset.testid === 'description', null, { timeout: 5000 }).catch(() => {});
+    // The PO's draft drawn (the template's, before it, has a description too).
+    await app.getByTestId('copied-banner').filter({ hasText: '95962' }).waitFor();
     assert.equal(await app.getByTestId('description').inputValue(), 'TEST-002 - Data Engineer - A. MARTIN');
-    await app.getByTestId('copied-banner').waitFor();
     // The draft left is kept: offered on the start.
     await app.getByTestId('wizard-step-start').click();
     await start.getByTestId('start-draft').filter({ hasText: 'E2E second' }).first().waitFor();
@@ -5037,8 +5061,7 @@ test('layout: lists keep to the screen at any width, the logo sits level with it
       await app.getByTestId(`stage-${stage}`).click();
       await app.getByTestId('talentia-table').locator('tr[data-po="95837"]').waitFor({ timeout: 20000 });
       for (const width of [1440, 1100, 900]) {
-        await app.setViewportSize({ width, height: 1000 });
-        await app.waitForTimeout(300);
+        await resizeTo(app, width);
         assert.deepEqual(await fits(), { page: true, buttons: true }, `${stage}, ${width} px wide`);
         // This month's few words, and its badge, never break inside (a word alone on a line).
         const broken = await app.evaluate(() => [...document.querySelectorAll('.lc-month .lc-text, .lc-month .lc-badge, .lc-last > span')]
@@ -5095,7 +5118,9 @@ test('layout: lists keep to the screen at any width, the logo sits level with it
 
 test('no receipt page left open in Talentia: every one PO Boost opened was left (Réceptionner or Abandonner), no PO locked', async () => {
   await closeDialogs(app);
-  await app.waitForTimeout(500);
+  // A receipt page being left (Abandonner on its way) is given the time to be.
+  const until = Date.now() + 10000;
+  while (Date.now() < until && (mock.state.locks.size || await app.evaluate(() => localStorage.getItem('po-boost.openReceipts')) !== null)) await app.waitForTimeout(100);
   assert.deepEqual([...mock.state.locks.keys()], []);
   assert.equal(await app.evaluate(() => localStorage.getItem('po-boost.openReceipts')), null, 'none recorded as open');
   // Which Finance session this is: a digest of its session cookie, read with the cookies permission (1.39), never kept. Finance's

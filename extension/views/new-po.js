@@ -6,7 +6,7 @@ import {
   validateDraft, blockingIssues, draftTotal, cloneAsNewDraft, newLine, isEmptyDraft, LIMITS, lineReference, ownReference, referencePrefix,
   splitByYear, withBudgetYears, currentYear,
 } from '../lib/model.js';
-import { parseUserNumber, lineTotal, displayMoney, displayNumber, displayDate, displayDateTime, todayIso } from '../lib/format.js';
+import { parseUserNumber, lineTotal, displayMoney, displayNumber, displayDate, displayDateTime, todayIso, numberFormat, localeOf } from '../lib/format.js';
 import * as store from '../lib/store.js';
 import { UNSAFE_TO_RESEND, Phase } from '../lib/talentia/service.js';
 import { openReview, checkJournalStatus } from './review.js';
@@ -116,7 +116,7 @@ export function renderNewPo(ctx, root) {
     // An amount (€) is blurred while amounts are hidden for a demo (ui/money-mask.js).
     const el = h('input', { class: affix ? 'input money-input' : 'input', id: `f-${testId}`, inputmode: 'decimal', autocomplete: 'off', 'data-testid': testId });
     // No thousands grouping inside the field, so what is shown always parses back to the same value.
-    const fmt = new Intl.NumberFormat(lang === 'fr' ? 'fr-FR' : 'en-GB', { useGrouping: false, minimumFractionDigits: affix ? decimals : 0, maximumFractionDigits: decimals });
+    const fmt = numberFormat(localeOf(lang), { useGrouping: false, minimumFractionDigits: affix ? decimals : 0, maximumFractionDigits: decimals });
     const show = (v) => { el.value = v == null || Number.isNaN(v) ? '' : fmt.format(v); };
     show(value);
     el.addEventListener('input', () => onValue(el.value.trim() === '' ? null : parseUserNumber(el.value, lang)));
@@ -350,8 +350,8 @@ export function renderNewPo(ctx, root) {
       }
     },
   });
-  const requesterInput = h('input', { class: 'input', readOnly: true, tabIndex: -1, 'data-testid': 'requester' });
-  const poDateInput = h('input', { class: 'input', readOnly: true, tabIndex: -1, 'data-testid': 'poDate' });
+  const requesterInput = h('input', { class: 'input', id: 'f-requester', readOnly: true, tabIndex: -1, 'data-testid': 'requester' });
+  const poDateInput = h('input', { class: 'input', id: 'f-poDate', readOnly: true, tabIndex: -1, 'data-testid': 'poDate' });
 
   async function onNatureChosen(v, { silent } = {}) {
     const prev = silent ? lineState.nature : draft.nature?.code;
@@ -1156,6 +1156,7 @@ export function renderNewPo(ctx, root) {
   ctx.onJournalChange = async () => {
     if (destroyed) return;
     journal = await store.journalFor(draft.id).get();
+    if (destroyed) return;
     refresh();
   };
 
@@ -1166,6 +1167,8 @@ export function renderNewPo(ctx, root) {
       // unless another PO Boost tab is sending right now.
       if (await store.forgetJournal(draft.id, UNSAFE_TO_RESEND)) journal = null;
     }
+    // The page left meanwhile: ctx.onSessionChange is the next page's now (1.64.1).
+    if (destroyed) return;
     refresh();
     if (isConnected()) ctx.onSessionChange?.();
     // The step's first field gets the focus once the page is shown (the page itself takes it first).

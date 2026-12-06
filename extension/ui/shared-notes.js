@@ -8,19 +8,18 @@ import { t, errorText, getLanguage } from '../lib/i18n.js';
 import { displayDate } from '../lib/format.js';
 import { MAX_TITLE, MAX_TEXT, checkSharedNote, sentLength } from '../lib/shared-notes.js';
 import { whenText } from './lifecycle.js';
+import { orderKey } from '../lib/po-key.js';
 
 // The notes last read per PO, shown at once when its page opens again (read again behind).
 const known = new Map();
 // What is being written, per PO and note ('new' for a new one), while this tab is open.
 const drafts = new Map();
 
-const keyOf = (order) => `${order?.company || ''}|${order?.number || ''}`;
-
 // `order`: a PO Talentia lists. `available`: false for a PO Talentia's receipts list does not hold (in approval): said,
 // nothing read. `onCount(n)`: how many notes it has, once known (null while not).
 export function sharedNotes(ctx, order, { available = true, onCount = null } = {}) {
   const lang = getLanguage();
-  const key = keyOf(order);
+  const key = orderKey(order);
   const el = h('section', { class: 'notes-col shared', 'data-testid': 'po-shared-notes', 'aria-labelledby': `sn-title-${order.id}` });
   let state = !available ? 'unavailable' : known.has(key) ? 'ready' : 'loading';
   let notes = known.get(key) || [];

@@ -3,20 +3,16 @@
 // choice: not required this month (or last month, while finance has not validated it), or required again.
 import { h, icon } from './dom.js';
 import { busyClick, toast } from './components.js';
-import { t, getLanguage } from '../lib/i18n.js';
+import { t } from '../lib/i18n.js';
 import { todayIso } from '../lib/format.js';
+import { isoDay } from '../lib/days.js';
 import {
   addMonths, monthStatus, monthsOfOrder, validationDate, validationDayOf, inValidationWindow, ymOf,
 } from '../lib/receipt-months.js';
-import { phaseText, hintText, adviceText } from './lifecycle.js';
+import { phaseText, hintText, adviceText, monthName, dayMonth } from './lifecycle.js';
 
 // Months the strip shows: this one and the five before (never before the PO was approved).
 const STRIP = 6;
-const isoDay = (v) => (/^\d{4}-\d{2}-\d{2}/.test(String(v || '')) ? String(v).slice(0, 10) : '');
-
-const locale = () => (getLanguage() === 'fr' ? 'fr-FR' : 'en-GB');
-const monthName = (ym, month = 'long') => new Intl.DateTimeFormat(locale(), { month }).format(new Date(`${ym}-01T00:00:00`));
-const dayMonth = (iso) => new Intl.DateTimeFormat(locale(), { day: 'numeric', month: 'short' }).format(new Date(`${iso}T00:00:00`));
 
 // Each month of the strip: { ym, kind ('received', 'notRequired', 'missed', 'missing', 'unknown', 'current'), day,
 // locked, until }. `period`: the PO's ({ start, end }) when known.

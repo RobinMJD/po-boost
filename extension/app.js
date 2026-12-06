@@ -71,7 +71,8 @@ const ctx = {
     fetchImpl,
     lineCache: {
       get: async (key) => (await store.get(store.KEYS.lineLists, {}))[key],
-      set: (key, value) => store.update(store.KEYS.lineLists, (all) => ({ ...all, [key]: value }), {}),
+      // Saved in the background: a picker showing what Talentia gave never waits for it (1.64.1).
+      set: (key, value) => { store.update(store.KEYS.lineLists, (all) => ({ ...all, [key]: value }), {}).catch(() => {}); },
     },
     log: (entry) => {
       httpLog.push({ at: Date.now(), ...entry });
@@ -116,6 +117,31 @@ ctx.moneyMask = createMoneyMask({
     ctx.onMaskChange?.();
   },
 });
+
+// The browser's data changed (another tab, what Talentia's lists said saved, a month marked, a lock): the page shown
+// reads it again once things settle, once for all the keys written together (1.64.1). `kind`: 'local' (drafts, sends,
+// periods, marks, receipt months, locks) or 'ledger' (the ledger, budgets); `keys`: the stored keys written. The page is
+// told what changed, { keys (a Set), at (performance.now() when the last change was told) }: one reading its data since
+// has it already.
+const dataPending = { local: false, ledger: false, keys: new Set(), at: 0 };
+function dropDataChanges() {
+  dataSettled.cancel();
+  Object.assign(dataPending, { local: false, ledger: false, keys: new Set() });
+}
+const dataSettled = debounce(() => {
+  const change = { keys: dataPending.keys, at: dataPending.at };
+  const onLocal = dataPending.local ? ctx.onLocalDataChange : null;
+  const onLedger = dataPending.ledger ? ctx.onLedgerChange : null;
+  dropDataChanges();
+  onLocal?.(change);
+  if (onLedger !== onLocal) onLedger?.(change);
+}, 150);
+const dataChanged = (kind, keys) => {
+  dataPending[kind] = true;
+  for (const key of keys) dataPending.keys.add(key);
+  dataPending.at = performance.now();
+  dataSettled();
+};
 
 // ---------- drafts ----------
 const persistDraft = debounce(async () => {
@@ -218,10 +244,10 @@ function renderNav() {
       if (section) nav.append(h('div', { class: 'nav-group', 'data-group': group }, h('span', { class: 'lbl' }, t(section.label))));
     }
     if (page.last) nav.append(h('div', { class: 'nav-sep', 'aria-hidden': 'true' }));
-    const name = page.soon ? `${t(page.label)} · ${t('nav.soon')}` : t(page.label);
+    const name = t(page.label);
     nav.append(h('a', {
       href: `#${page.id}`, 'aria-current': current === page.id ? 'page' : null, 'data-testid': `nav-${page.id}`, title: sidebarCollapsed ? name : null,
-    }, icon(page.icon), h('span', { class: 'lbl' }, t(page.label)), page.soon ? h('span', { class: 'soon' }, t('nav.soon')) : null));
+    }, icon(page.icon), h('span', { class: 'lbl' }, name)));
   }
 }
 
@@ -304,6 +330,8 @@ function renderRoute() {
   if (off) history.replaceState(null, '', hrefOf(ctx.route));
   renderNav();
   hideTooltip();
+  // The page drawn next reads the browser's data as it is now.
+  dropDataChanges();
   currentView?.destroy?.();
   const content = clear(document.getElementById('content'));
   currentView = RENDER[ctx.route](ctx, content) || null;
@@ -573,17 +601,20 @@ ctx.service.addEventListener('closed', () => ctx.onOrdersChange?.());
 ctx.service.addEventListener('orders', () => {
   ctx.onOrdersChange?.();
   recheckLocks();
+  // The lists and their company as told (the service tells only its current company's): read now, not once the writes
+  // below run (another company may be chosen meanwhile, 1.64.1).
   const orders = ctx.service.orders || [];
+  const company = ctx.service.company;
   if (orders.length) store.update(store.KEYS.history, (all) => withLastSeen(all, orders) || all, []).catch(() => {});
   if (orders.length) syncMarks(orders).catch(() => {});
   // Each approved PO's latest receipt, month by month (lib/receipt-months.js): Talentia's lists only show the latest.
   if (orders.length) store.update(store.KEYS.receiptMonths, (v) => observe(receiptMonthsOf(v), orders, todayIso()) || v, null).catch(() => {});
   const complete = ctx.service.ordersComplete === true && ctx.service.receptionListOk === true;
   // A PO Talentia's lists, read in full, no longer show: its units are forgotten.
-  if (complete) store.update(store.KEYS.poUnits, (v) => prunePoUnits(v, orders), {}).catch(() => {});
-  if (complete) store.update(store.KEYS.poRates, (v) => prunePoRates(v, orders), {}).catch(() => {});
+  if (complete) store.update(store.KEYS.poUnits, (v) => prunePoUnits(v, orders, company), {}).catch(() => {});
+  if (complete) store.update(store.KEYS.poRates, (v) => prunePoRates(v, orders, company), {}).catch(() => {});
   if (orders.length || complete) {
-    store.update(store.KEYS.ledger, (stored) => recordOrders(stored, orders, { company: ctx.service.company, complete }) || stored, null).catch(() => {});
+    store.update(store.KEYS.ledger, (stored) => recordOrders(stored, orders, { company, complete }) || stored, null).catch(() => {});
   }
 });
 
@@ -598,7 +629,7 @@ const saveLock = (company, po, locked) => {
   return store.update(store.KEYS.receiptLocks, (v) => withLock(v, company, po, locked), {}).then((saved) => {
     ctx.receiptLocks = locksOf(saved);
     ctx.lockEvents.dispatchEvent(new Event('change'));
-    ctx.onLocalDataChange?.();
+    dataChanged('local', [store.KEYS.receiptLocks]);
   }).catch(() => {});
 };
 ctx.service.onReceiptLock = ({ company, po, locked }) => { saveLock(company, po, locked); };
@@ -697,7 +728,7 @@ ctx.setNotRequiredMany = async (orders, ym, on) => {
     return next === rm ? v : next;
   }, null);
   ctx.receiptMonths = receiptMonthsOf(stored);
-  ctx.onLocalDataChange?.();
+  dataChanged('local', [store.KEYS.receiptMonths]);
 };
 
 ctx.setNotRequired = async (order, ym, on) => {
@@ -707,7 +738,7 @@ ctx.setNotRequired = async (order, ym, on) => {
     return next === rm ? v : next;
   }, null);
   ctx.receiptMonths = receiptMonthsOf(stored);
-  ctx.onLocalDataChange?.();
+  dataChanged('local', [store.KEYS.receiptMonths]);
 };
 
 // Favorites, tags and periods against Talentia's lists (lib/marks.js): those imported from a file before Talentia showed
@@ -790,10 +821,12 @@ store.onChange((changes) => {
     return;
   }
   if (changes[store.KEYS.journals]) ctx.onJournalChange?.();
-  if (changes[store.KEYS.ledger] || changes[store.KEYS.vdocBudgets] || changes[store.KEYS.budgets]) ctx.onLedgerChange?.();
+  const written = (keys) => keys.filter((key) => changes[key]);
+  const ledgerKeys = written([store.KEYS.ledger, store.KEYS.vdocBudgets, store.KEYS.budgets]);
+  if (ledgerKeys.length) dataChanged('ledger', ledgerKeys);
   if (changes[store.KEYS.receiptMonths]) {
     ctx.receiptMonths = receiptMonthsOf(changes[store.KEYS.receiptMonths].newValue);
-    ctx.onLocalDataChange?.();
+    dataChanged('local', [store.KEYS.receiptMonths]);
   }
   if (changes[store.KEYS.poUnits]) ctx.poUnits = unitsMapOf(changes[store.KEYS.poUnits].newValue);
   if (changes[store.KEYS.poRates]) ctx.poRates = ratesMapOf(changes[store.KEYS.poRates].newValue);
@@ -805,9 +838,10 @@ store.onChange((changes) => {
   if (changes[store.KEYS.receiptLocks]) {
     ctx.receiptLocks = locksOf(changes[store.KEYS.receiptLocks].newValue);
     ctx.lockEvents.dispatchEvent(new Event('change'));
-    ctx.onLocalDataChange?.();
+    dataChanged('local', [store.KEYS.receiptLocks]);
   }
-  if (changes[store.KEYS.history] || changes[store.KEYS.drafts] || changes[store.KEYS.journals] || changes[store.KEYS.periods] || changes[store.KEYS.marks]) ctx.onLocalDataChange?.();
+  const localKeys = written([store.KEYS.history, store.KEYS.drafts, store.KEYS.journals, store.KEYS.periods, store.KEYS.marks]);
+  if (localKeys.length) dataChanged('local', localKeys);
   // Settings changed in another tab (or by an import): this tab follows, so that it never writes back older ones.
   const settings = changes[store.KEYS.settings]?.newValue;
   if (settings && typeof settings === 'object') applySettings(settings);

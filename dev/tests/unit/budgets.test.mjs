@@ -104,6 +104,12 @@ describe('budgets: lines', () => {
     assert.equal(budgetUse(line({ dim: 'all' }), facts, options).ordered, 13000, 'every PO of the year');
     assert.equal(budgetUse(line({ dim: 'supplier', values: ['F2'] }), facts, options).ordered, 5000, 'a supplier by its code');
     assert.equal(budgetUse(line({ fy: 2025 }), facts, options).ordered, 4000);
+    // Exactly at the alert level (1.64.1): 570 of 1,000 is 57 %, though 570 / 1000 * 100 is 56.99999999999999.
+    const exact = { ...options, alertPct: 57 };
+    assert.equal(budgetUse(line({ dim: 'all', fy: 2024, amount: 1000 }), [fact(9, { amount: 570, date: '2024-05-01' })], exact).level, 'alert');
+    assert.equal(budgetUse(line({ dim: 'all', fy: 2024, amount: 1000 }), [fact(9, { amount: 569.99, date: '2024-05-01' })], exact).level, 'ok');
+    const po = { supplier: 'F1', amount: 570, date: '2024-05-01' };
+    assert.equal(budgetImpact([line({ dim: 'all', fy: 2024, amount: 1000 })], [], po, exact)[0]?.level, 'alert', 'a PO about to be sent too');
   });
 
   it('a fiscal year starting in April runs to March, and says how much of it is gone', () => {

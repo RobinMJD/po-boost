@@ -2,7 +2,7 @@ import { h, icon, clear } from '../ui/dom.js';
 import { openModal, busyClick, linkButton, promptDialog, toast, dataWait } from '../ui/components.js';
 import { receiptHistory } from '../ui/receipt-history.js';
 import { t, tn, getLanguage, errorText } from '../lib/i18n.js';
-import { displayMoney, displayDate, displayNumber, lineTotal } from '../lib/format.js';
+import { displayMoney, displayDate, displayNumber, lineTotal, todayIso } from '../lib/format.js';
 import { draftTotal, cloneAsNewDraft, lineReference } from '../lib/model.js';
 import * as store from '../lib/store.js';
 import { lifeOf, lifecycleTimeline, phaseChip, phaseText, poBoostTag, whenText, vdocActionUrl, noteText } from '../ui/lifecycle.js';
@@ -23,11 +23,15 @@ import { rateOf, estimatedUnits } from '../lib/po-rates.js';
 import { dayRateDialog } from '../ui/day-rate.js';
 import { notesPanel } from '../ui/po-notes.js';
 import { renewalReason, periodText, remindLaterDialog, hideRenewalDialog } from '../ui/renew.js';
+import { orderKey } from '../lib/po-key.js';
 
 // Dialogs open per PO: opening the same one again (a second click, a double click) shows the one already open.
 const openDialogs = new Map();
 // The rate behind a PO's units shown (1.59): asked once, kept for the next PO pages of this tab.
 let rateShown = false;
+
+// Label and value pairs, those without a value left out (also the review's: views/review.js).
+export const kv = (rows) => h('div', { class: 'kv' }, ...rows.filter(([, v]) => v != null && v !== '').flatMap(([k, v]) => [h('div', { class: 'k' }, k), h('div', { class: 'v' }, v)]));
 
 // A PO from A to Z: its timeline (Talentia, VDoc's approval levels, supplier e-mail, receipt) next to its header,
 // what is received against its period (ui/pace.js), VDoc budget and lines. Also shows PO Boost's own send records
@@ -46,7 +50,7 @@ let rateShown = false;
 // Receipts, Lines, Notes (the user's own and the shared ones), Files and Details (its header, the budget once approved,
 // what PO Boost sent). Each figure shows once: the tabs say what is not in the key figures.
 export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUseAgain = null, onCheck = null, onRenew = null, renewal = null, focus = null, archived = false } = {}) {
-  const key = order ? `po:${order.company || ''}|${order.number}` : `rec:${sent?.id || sent?.draftId || ''}`;
+  const key = order ? `po:${orderKey(order)}` : `rec:${sent?.id || sent?.draftId || ''}`;
   if (openDialogs.get(key)?.open) return openDialogs.get(key);
   const lang = getLanguage();
   const raw = order?.raw || {};
@@ -144,7 +148,6 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
   }
 
   const date = (v) => (v ? displayDate(String(v).slice(0, 10), lang) : '');
-  const kv = (rows) => h('div', { class: 'kv' }, ...rows.filter(([, v]) => v != null && v !== '').flatMap(([k, v]) => [h('div', { class: 'k' }, k), h('div', { class: 'v' }, v)]));
   const block = (title, ...children) => h('div', { class: 'review-block' }, h('h4', null, title), ...children);
   const skeleton = (rows) => h('div', { class: 'pd-skeleton' }, h('span', { class: 'sr-only' }, t('pd.loadingLines')),
     ...Array.from({ length: rows }, () => h('div', { class: 'skeleton', 'aria-hidden': 'true' })));
@@ -369,7 +372,7 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
       ];
     } else if (stage === 'closed') {
       const ledger = closedEntry() || {};
-      const endedOn = ledger.goneAt ? t('lc.closed.since', { when: displayDate(new Date(ledger.goneAt).toISOString().slice(0, 10), lang) })
+      const endedOn = ledger.goneAt ? t('lc.closed.since', { when: displayDate(todayIso(new Date(ledger.goneAt)), lang) })
         : ledger.listedAs === 'closed' && ledger.closedOn ? t('lc.closed.closedOn', { date: displayDate(ledger.closedOn, lang) })
           : ledger.listedAs && ledger.lastReceipt ? t('lc.closed.lastOn', { date: displayDate(ledger.lastReceipt, lang) }) : null;
       list = [
@@ -416,7 +419,8 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
   // How a PO Talentia's lists no longer show ended, as far as they said.
   function closedHint(life) {
     const p = life.hint.params;
-    const day = (ts) => (ts ? displayDate(new Date(ts).toISOString().slice(0, 10), lang) : '');
+    // A time PO Boost noted: its day here, not UTC's (1.64.1).
+    const day = (ts) => (ts ? displayDate(todayIso(new Date(ts)), lang) : '');
     return t(life.hint.key, { ...p, when: day(p.when), received: displayMoney(p.received, lang), amount: displayMoney(p.amount, lang), last: p.last ? displayDate(p.last, lang) : '—', by: p.by || '—', closedOn: p.closedOn ? displayDate(p.closedOn, lang) : '—' });
   }
 
@@ -485,17 +489,6 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
       [t('f.supplier'), named(d.supplier)], [t('f.department'), named(d.department)], [t('f.nature'), named(d.nature)],
       [t('f.company'), d.company], [t('f.realizationDate'), d.realizationDate ? displayDate(d.realizationDate, lang) : ''], [t('f.headerNote'), d.headerNote],
     ]));
-  }
-
-  function amountsBlock() {
-    if (paceBox) return paceBox.el;
-    if (archived) {
-      return block(t('pd.amounts'), kv([
-        [t('pd.ordered'), displayMoney(order.amount, lang)], [t('rc.received'), displayMoney(order.received, lang)], [t('rc.invoiced'), displayMoney(order.invoiced, lang)],
-        [t('or.col.lastReceipt'), raw.dateReception ? [date(raw.dateReception), raw.receptionBy].filter(Boolean).join(' · ') : ''],
-      ]));
-    }
-    return block(t('pd.amounts'), kv([[t('pd.ordered'), displayMoney(record?.amount ?? draftTotal(draft() || { lines: [] }), lang)]]));
   }
 
   function sentBlock() {

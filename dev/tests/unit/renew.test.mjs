@@ -99,9 +99,10 @@ describe('when renewing is offered', () => {
     assert.equal(renewedBy(order, next, { others: [{ order: later, period: { start: '2027-01-01', end: '2027-03-31' } }] }).order, later);
     const other = { ...later, description: 'Run Q1 2027 - Backup' };
     assert.equal(renewedBy(order, next, { others: [{ order: other, period: { start: '2027-01-01', end: '2027-03-31' } }] }), null, 'another purchase');
-    assert.equal(purchaseStem('Run Q4 2026 - Cloud licences'), purchaseStem('RUN Q1 2027 – cloud licences'));
-    assert.ok(samePurchase(purchaseStem('Run 2026 - SOC monitoring'), purchaseStem('SOC monitoring 2027')), 'worded a little differently');
-    assert.ok(!samePurchase(purchaseStem('PRJ-01001 - Data Engineer - A. MARTIN'), purchaseStem('PRJ-01002 - Data Engineer - B. DURAND')), 'another consultant');
+    const stem = (text) => purchaseStem(text, { year: 2026 });
+    assert.equal(stem('Run Q4 2026 - Cloud licences'), stem('RUN Q1 2027 – cloud licences'));
+    assert.ok(samePurchase(stem('Run 2026 - SOC monitoring'), stem('SOC monitoring 2027')), 'worded a little differently');
+    assert.ok(!samePurchase(stem('PRJ-01001 - Data Engineer - A. MARTIN'), stem('PRJ-01002 - Data Engineer - B. DURAND')), 'another consultant');
   });
 });
 

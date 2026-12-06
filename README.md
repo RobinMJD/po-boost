@@ -4,7 +4,7 @@
 
 PO Boost is a Chrome and Edge extension for people who buy through Talentia Finance. It works through your own Talentia session and Talentia's own pages, with checks and shortcuts around them: the same work, just faster and nicer.
 
-Current version: **v1.64.0**
+Current version: **v1.64.1**
 
 ![PO Boost's purchase orders, by stage](store/assets/en/1-purchase-orders.png)
 
@@ -68,7 +68,7 @@ See [`docs/organization-settings.sample.json`](docs/organization-settings.sample
 - It talks only to the addresses in your organization settings, through your own session, and to the address of a settings file when you load one from a link.
 - What it keeps (drafts, templates, purchase orders sent, receipts entered, notes, preferences) stays in your browser. Backups are encrypted with a password you choose.
 - It never sees a password. It reads Talentia's session cookies only to keep a one-way digest of them, so that a receipt page left open after a crash is closed in the right session.
-- Every write to Talentia (a purchase order, a receipt, a cancellation, a file, a shared note) happens only after you confirm it, and is checked on Talentia's own lists afterwards.
+- Every write to Talentia (a purchase order, a receipt, a cancellation, a file, a shared note) happens only after you confirm it, and is checked on Talentia's own lists afterwards. A few reads change Talentia's state as its own pages do, without asking, and save nothing: checking whether a locked purchase order still is (or reading its lines when Talentia offers no view of it) opens its receipt page and leaves it at once (*Abandonner*); a receipt page left open by a crash is left at the next start; opening a purchase order's view makes Talentia keep its shared notes there. [SECURITY.md](SECURITY.md) says when, and why.
 - The demo runs a built-in copy of Talentia and VDoc in its tab: nothing is sent anywhere, and what you do in it stays apart from your own data.
 
 Read the complete [privacy policy](PRIVACY.md).
@@ -110,7 +110,7 @@ The mock is the extension's own copy of Talentia Finance and VDoc (`extension/li
 
 1. Set `version` in `extension/manifest.json`, add its line to [CHANGELOG.md](CHANGELOG.md), and write `docs/releases/vX.Y.Z.md`.
 2. `npm test`, then `npm run test:e2e`, from `dev/`.
-3. `npm run package` writes `dist/po-boost-X.Y.Z.zip`, with its SHA-256 and the SHA-256 of each file in it. It refuses, and says why, when the extension holds a file a release does not, a server is built in, the permissions, security policy or manifest keys are not the expected ones, the network rules would touch anything but PO Boost's own requests, a development hook or console output is reachable, or a backup could be saved or read without its password. The same files give the same archive, byte for byte.
+3. `npm run package` writes `dist/po-boost-X.Y.Z.zip`, with its SHA-256 and the SHA-256 of each file in it. It refuses, and says why, when the extension holds a file a release does not, a server is built in (`config.js` must be the released one, to the byte), the permissions, security policy or manifest keys are not the expected ones, the network rules would touch anything but PO Boost's own requests, a development hook or console output is reachable, or a backup could be saved or read without its password. The same files give the same archive, byte for byte.
 4. The same archive goes to the GitHub release and to the stores; [`store/`](store/README.md) holds the listing texts and images.
 
 ### Repository Layout

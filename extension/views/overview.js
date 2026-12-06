@@ -8,7 +8,7 @@ import { t, tn, getLanguage, errorText } from '../lib/i18n.js';
 import * as store from '../lib/store.js';
 import { insights, groupBy, topOf, financeOf, periodRange, PARTS, DIMENSIONS, PERIODS, SCOPES, WATCH } from '../lib/insights.js';
 import { columnChart, barList, ring, legend } from '../ui/charts.js';
-import { displayMoney, displayDate, displayDateTime, todayIso } from '../lib/format.js';
+import { displayMoney, displayDate, displayDateTime, todayIso, numberFormat, dateFormat, localeOf } from '../lib/format.js';
 import { hrefOf, isOn } from '../lib/features.js';
 import { openPoDetails } from './po-details.js';
 import { budgetLinesOf, budgetAlerts } from '../lib/budgets.js';
@@ -21,14 +21,14 @@ const WATCH_ROWS = 5;
 
 export function renderOverview(ctx, root) {
   const lang = getLanguage();
-  const locale = lang === 'fr' ? 'fr-FR' : 'en-GB';
+  const locale = localeOf(lang);
   const service = ctx.service;
-  const compact = new Intl.NumberFormat(locale, { style: 'currency', currency: 'EUR', notation: 'compact', maximumFractionDigits: 1 });
-  const whole = new Intl.NumberFormat(locale, { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 });
+  const compact = numberFormat(locale, { style: 'currency', currency: 'EUR', notation: 'compact', maximumFractionDigits: 1 });
+  const whole = numberFormat(locale, { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 });
   const full = (n) => displayMoney(n, lang);
   const big = (n) => (financeOf(ctx.settings).thousands ? compact.format(n) : whole.format(n));
-  const pct = (share) => new Intl.NumberFormat(locale, { style: 'percent', maximumFractionDigits: 0 }).format(share);
-  const monthName = (m, opts) => new Intl.DateTimeFormat(locale, opts).format(new Date(Number(m.slice(0, 4)), Number(m.slice(5, 7)) - 1, 1));
+  const pct = (share) => numberFormat(locale, { style: 'percent', maximumFractionDigits: 0 }).format(share);
+  const monthName = (m, opts) => dateFormat(locale, opts).format(new Date(Number(m.slice(0, 4)), Number(m.slice(5, 7)) - 1, 1));
   // The scope, period and second dimension chosen stay for this browser tab; Settings gives the scope shown first.
   const kept = (key, list, fallback) => (list.includes(sessionStorage.getItem(key)) ? sessionStorage.getItem(key) : fallback);
   let scope = kept('overview.scope', SCOPES, financeOf(ctx.settings).scope);

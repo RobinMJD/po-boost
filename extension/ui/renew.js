@@ -3,7 +3,7 @@
 import { t, getLanguage, errorText } from '../lib/i18n.js';
 import { poPeriod } from '../lib/pace.js';
 import { renewalOf, renewedBy, renewDraft, nextPeriod, renewHiddenOf, remindOn } from '../lib/renew.js';
-import { todayIso, displayDate } from '../lib/format.js';
+import { todayIso, displayDate, numberFormat, localeOf } from '../lib/format.js';
 import { savedPeriodOf } from './pace.js';
 import { toast, openModal, busyClick } from './components.js';
 import { h, icon } from './dom.js';
@@ -37,7 +37,7 @@ export function periodText({ start, end }) {
 // Why renewing is offered: "Its period ends on 31 Dec", "… ended on …", "95% received".
 export function renewalReason(r) {
   const lang = getLanguage();
-  if (r.reason === 'used') return t('rn.why.used', { pct: new Intl.NumberFormat(lang === 'fr' ? 'fr-FR' : 'en-GB', { style: 'percent', maximumFractionDigits: 0 }).format(Math.min(1, r.share)) });
+  if (r.reason === 'used') return t('rn.why.used', { pct: numberFormat(localeOf(lang), { style: 'percent', maximumFractionDigits: 0 }).format(Math.min(1, r.share)) });
   return t(r.reason === 'ended' ? 'rn.why.ended' : 'rn.why.ending', { end: displayDate(r.period.end, lang) });
 }
 

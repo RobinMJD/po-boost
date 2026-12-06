@@ -36,13 +36,14 @@ PO Boost needs a Talentia Finance account. It has no server of its own: what it 
 
 ## Single Purpose
 
-PO Boost creates, follows and receives the user's purchase orders in their organization's Talentia Finance: it fills, checks and sends a purchase order and books its receipts through the user's own Talentia session, after the user confirmed each write, and shows each order's progress from Talentia and its approvals from VDoc.
+PO Boost creates, follows and receives the user's purchase orders in their organization's Talentia Finance: it fills, checks and sends a purchase order and books its receipts through the user's own Talentia session, after the user confirmed each write (a purchase order, a receipt, a cancellation, a file, a shared note), and shows each order's progress from Talentia and its approvals from VDoc.
 
 ## Permission Justifications
 
 | Permission | Justification |
 | --- | --- |
 | `storage` | Keeps, in this browser only, the organization settings, the user's drafts, templates, the purchase orders sent with PO Boost (to prevent duplicates), the receipts entered, notes, favorites, tags and preferences. |
+| `unlimitedStorage` | Lets what PO Boost keeps in this browser grow past the 10 MB an extension is otherwise given: the record of what Talentia's lists said of the user's purchase orders alone reaches about 3 MB at its limit of 5,000, and past 10 MB nothing more could be saved, not even a purchase order being sent. The data stays in this browser; the permission gives access to nothing else. |
 | `declarativeNetRequestWithHostAccess` | Sets the Origin and Referer headers of PO Boost's own requests to the organization's Talentia (paths `/talentiafinance/` and `/talentiaAdmin/`) and VDoc (`/vdoc/`, reads only), so that these servers accept them as they accept their own pages. The rules apply only to the extension's own requests: no web page's request is changed. |
 | `cookies` | Reads, in the browser, the session cookies the browser already sends to Talentia Finance, only to compute a one-way digest of them (SHA-256): a receipt PO Boost opens locks the purchase order until it is left in the same Talentia session, and the digest tells, after a crash, whether the session is still that one. The cookies are never kept, changed or sent anywhere. |
 | `tabGroups` | Puts the tabs PO Boost opens to sign the user in to Talentia or VDoc into a collapsed group named "PO Boost", in the background. PO Boost names and folds only its own group. |

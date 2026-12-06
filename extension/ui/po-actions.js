@@ -8,7 +8,7 @@ import { lifeOf, phaseText } from './lifecycle.js';
 import { toggleFavorite, setManagedOf } from './marks.js';
 import { rowMenu } from './row-menu.js';
 import { isOn, hrefOf } from '../lib/features.js';
-import { todayIso } from '../lib/format.js';
+import { todayIso, dateFormat, localeOf } from '../lib/format.js';
 import { addMonths, monthsOfOrder, inValidationWindow, validationDayOf } from '../lib/receipt-months.js';
 import { poTables } from '../lib/reports.js';
 import { saveTables } from './exports.js';
@@ -25,7 +25,7 @@ function monthItems(ctx, o, life) {
   const month = today.slice(0, 7);
   const prev = addMonths(month, -1);
   const entry = monthsOfOrder(ctx.receiptMonths, o);
-  const name = (ym) => new Intl.DateTimeFormat(getLanguage() === 'fr' ? 'fr-FR' : 'en-GB', { month: 'long' }).format(new Date(`${ym}-01T00:00:00`));
+  const name = (ym) => dateFormat(localeOf(getLanguage()), { month: 'long' }).format(new Date(`${ym}-01T00:00:00`));
   const mark = (ym, on) => async () => {
     await ctx.setNotRequired(o, ym, on);
     toast(t(on ? 'rm.marked' : 'rm.unmarked', { month: name(ym), po: o.number }));

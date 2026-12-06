@@ -168,6 +168,15 @@ describe('receipt months: the record kept in this browser', () => {
     assert.deepEqual(compactReceiptMonths(old, '2026-12-03').pos['100001|96301'], { desc: 'x', nr: {}, got: { '2026-11': { day: '2026-11-03', by: '' } }, none: [], at: 1 });
   });
 
+  it('writes nothing when nothing changes: a PO with nothing to record yet, a record in any order (1.64.1)', () => {
+    assert.equal(observe(receiptMonthsOf(null), [po({}, { dateValidation: '2026-12-01' })], '2026-12-03', NOW), null, 'approved this month, nothing received');
+    const entry = (at) => ({ desc: 'x', nr: { '2026-11': at }, got: {}, none: [], at });
+    const kept = { v: 1, pos: { '100001|96301': entry(1), '100001|96302': entry(2) } };
+    assert.equal(compactReceiptMonths(kept, '2026-12-03'), kept, 'the latest changed last: not sorted again');
+    const over = { v: 1, pos: { ...kept.pos, bad: entry(3) } };
+    assert.deepEqual(Object.keys(compactReceiptMonths(over, '2026-12-03').pos), ['100001|96302', '100001|96301'], 'a change: the latest first, as before');
+  });
+
   it('travels in backups with favorites and tags, as fingerprints, without who entered a receipt', async () => {
     const rm = setNotRequired(observe(receiptMonthsOf(null), [po({ received: 7200 }, { dateReception: '2026-09-30', receptionBy: 'jdoe' })], '2026-11-27', NOW), po(), '2026-11', true, NOW);
     const { section } = await exportMarks({ marks: null, periods: {}, months: rm, orders: [po()] }, { salt: 'abcdefghijklmnop' });

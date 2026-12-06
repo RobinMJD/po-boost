@@ -9,7 +9,7 @@ import { insights, financeOf, periodRange, PERIODS, SCOPES } from '../lib/insigh
 import { budgetLinesOf } from '../lib/budgets.js';
 import { REPORTS, reportTable, summaryTable } from '../lib/reports.js';
 import { saveTables } from '../ui/exports.js';
-import { displayDate, displayDateTime, todayIso } from '../lib/format.js';
+import { displayDate, displayDateTime, todayIso, numberFormat, localeOf } from '../lib/format.js';
 import { hrefOf, isOn } from '../lib/features.js';
 
 const ICONS = Object.freeze({ pos: 'list', open: 'truck', notInvoiced: 'fileText', approval: 'clock', supplierMonths: 'barChart', budgets: 'target' });
@@ -48,9 +48,8 @@ export function financePack(ctx, { ledger, budgets, scope, period }) {
 
 export function renderReports(ctx, root) {
   const lang = getLanguage();
-  const locale = lang === 'fr' ? 'fr-FR' : 'en-GB';
   const service = ctx.service;
-  const whole = new Intl.NumberFormat(locale, { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 });
+  const whole = numberFormat(localeOf(lang), { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 });
   const kept = (key, list, fallback) => (list.includes(sessionStorage.getItem(key)) ? sessionStorage.getItem(key) : fallback);
   let scope = kept('reports.scope', SCOPES, financeOf(ctx.settings).scope);
   let period = kept('reports.period', PERIODS, 'fy');

@@ -3,7 +3,7 @@
 // sent to Talentia while entering: opening Talentia's receipt page locks the PO (observed 2026-11-28), so it is opened
 // only once the user confirmed, entered, checked by Talentia and booked in one go (lib/talentia/receipt.js receive()).
 // Lines are received by quantity, or by amount (1.41).
-import { parseUserNumber, decimalsOf, roundMoney } from './format.js';
+import { parseUserNumber, decimalsOf, roundMoney, lineTotal } from './format.js';
 
 const n = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
 const round3 = (v) => Math.round(v * 1000) / 1000;
@@ -73,7 +73,8 @@ export function checkReceipt(plan, entries, lang) {
       return { index: line.index, error: null, qty, amount: roundMoney(qty), over };
     }
     const over = qty > 0 && line.expectedQuantity != null && qty > line.expectedQuantity + 1e-9;
-    return { index: line.index, error: null, qty, amount: roundMoney(qty * line.unitPrice), over };
+    // As Talentia counts it: half-up on the exact product (0.5 × 300.03 = 150.02).
+    return { index: line.index, error: null, qty, amount: lineTotal(qty, line.unitPrice), over };
   });
   const amount = roundMoney(lines.reduce((s, l) => s + l.amount, 0));
   const overTotal = amount > plan.left + 0.01;

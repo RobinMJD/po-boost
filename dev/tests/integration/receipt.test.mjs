@@ -9,6 +9,7 @@ import { yoozLink } from '../../../extension/lib/order-history.js';
 import { ErrorKind, readOnceMore, TalentiaError } from '../../../extension/lib/talentia/http.js';
 import { todayIso } from '../../../extension/lib/format.js';
 import { createReceiptLedger } from '../../../extension/lib/receipt-ledger.js';
+import { Receipt } from '../../../extension/lib/talentia/receipt.js';
 import { receiptPlan } from '../../../extension/lib/receipt-plan.js';
 
 const approved = (fields) => ({ statusEngagement: '2', montantReception: 0, ...fields });
@@ -62,8 +63,10 @@ describe('receipts: entering one (ENRDE, Réception partielle)', () => {
     assert.equal(orderOf(mock, '90100').raw.montantReception, 0, 'nothing saved while entering');
 
     const journal = [];
+    const windows = requests(mock, 'dashboardFunction.action').length;
     const result = await receipt.submit({ journal: { start: (e) => journal.push(e), finish: (e) => journal.push(e) } });
     assert.deepEqual([result.outcome, result.amount, result.before, result.after, result.by, result.date], ['booked', 3600, 0, 3600, 'jdoe', todayIso()]);
+    assert.equal(requests(mock, 'dashboardFunction.action').length - windows, 1, 'the list read before the write and after it in one window (1.64.1)');
     assert.deepEqual(journal.map((e) => [e.po, e.amount, e.outcome]), [['90100', 3600, 'sending'], ['90100', 3600, 'booked']]);
     assert.equal(requests(mock, 'tableENRDE.action').length, 1, 'one write');
     const write = requests(mock, 'tableENRDE.action')[0];
@@ -232,8 +235,10 @@ describe('receipts: entering one (ENRDE, Réception partielle)', () => {
     await assert.rejects(service.cancelReceipt(order, { shown: { ...shownOf(order), total: 3600 }, journal: record }), (err) => err.code === 'changed' && err.i18n.key === 'err.cancelChanged');
     assert.equal(requests(mock, 'receptionAnnulation').length, 0);
     assert.equal(journal.length, 0, 'nothing written, nothing recorded');
-    // The latest only: the day received before it stays.
+    // The latest only: the day received before it stays. Read again in the window that asked for it (1.64.1).
+    const windows = requests(mock, 'dashboardFunction.action').length;
     const first = await service.cancelReceipt(order, { shown: shownOf(order), target: { day: todayIso(), by: 'jdoe', amount: 720, entryId: 'x' }, journal: record });
+    assert.equal(requests(mock, 'dashboardFunction.action').length - windows, 1);
     assert.deepEqual([first.outcome, first.before, first.after, first.amount, first.last], ['cancelled', 4320, 3600, 720, { day: todayIso(), by: 'jdoe' }]);
     assert.deepEqual(journal.map((e) => [e.kind, e.outcome, e.target.amount]), [['cancel', 'sending', 720], ['cancel', 'cancelled', 720]]);
     assert.equal(requests(mock, 'receptionAnnulation').length, 1);
@@ -418,6 +423,57 @@ describe('receipts: entering one (ENRDE, Réception partielle)', () => {
     const { service } = await connected(t, { orders: [days()] });
     const err = await service.openReceipt({ number: '12345', company: '100001' }).catch((e) => e);
     assert.equal(err.i18n?.key, 'err.receiptNotListed');
+    // The same number, another PO (its id known): not that one (1.64.1).
+    const po = service.orders.find((o) => o.number === '90100');
+    assert.equal((await service.openReceipt({ ...po, id: '1' }).catch((e) => e)).i18n?.key, 'err.receiptNotListed');
+  });
+
+  it('leaves a receipt form Talentia answered instead of the PO\'s receipt page, which may lock the PO: never left locked (1.64.1)', async (t) => {
+    const { mock, service } = await connected(t, { orders: [days()], receiptPage: 'otherWindow' });
+    const m = new Map();
+    const storage = { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, v), removeItem: (k) => m.delete(k) };
+    service.receiptLedger = createReceiptLedger({ storage, owner: 'this', held: async () => [] });
+    const po = service.orders.find((o) => o.number === '90100');
+    const err = await service.openReceipt(po).catch((e) => e);
+    assert.deepEqual([err.receiptPage.why, err.receiptLeft], ['otherSession', true]);
+    assert.deepEqual([mock.state.locks.size, mock.state.receiptAbandons, m.size], [0, 1, 0], 'left in its own window at once');
+    // Its Abandonner failing: recorded as a page left open, and left on the next try.
+    const real = EngdeSession.prototype.abandonReceipt;
+    t.after(() => { EngdeSession.prototype.abandonReceipt = real; });
+    EngdeSession.prototype.abandonReceipt = async function () {
+      EngdeSession.prototype.abandonReceipt = real;
+      throw new TalentiaError(ErrorKind.NETWORK, 'offline');
+    };
+    const again = await service.openReceipt(po).catch((e) => e);
+    assert.deepEqual([again.receiptPage.why, again.receiptLeft, mock.state.locks.size], ['otherSession', false, 1]);
+    assert.deepEqual(JSON.parse(m.get('po-boost.openReceipts')).map((e) => e.po), ['90100']);
+    assert.deepEqual(await service.recoverReceipts(), { left: ['90100'], stuck: [] });
+    assert.deepEqual([mock.state.locks.size, m.size], [0, 0]);
+    // A PO locked by someone else's page (Talentia's list and its words): nothing to leave.
+    mock.setScenario({ receiptPage: 'ok' });
+    const theirs = await service.openReceipt(po);
+    const abandons = mock.state.receiptAbandons;
+    assert.equal((await service.openReceipt(po).catch((e) => e)).code, 'locked');
+    assert.equal(mock.state.receiptAbandons, abandons);
+    await theirs.close();
+  });
+
+  it('takes Talentia\'s answer for a line only from that line\'s row, and its amount as Talentia rounds it (1.64.1)', async (t) => {
+    const { service } = await connected(t, { orders: [days()] });
+    const receipt = await service.openReceipt(service.orders.find((o) => o.number === '90100'));
+    t.after(() => receipt.close());
+    const real = receipt.session.lineUpdates.bind(receipt.session);
+    for (const [why, change] of [['another place', (u) => ({ ...u, rowIndex: 3 })], ['another line', (u) => ({ ...u, row: u.row && { ...u.row, idTemp: '1' } })]]) {
+      receipt.session.lineUpdates = async (...args) => (await real(...args)).map(change);
+      const line = await receipt.check(0, 2);
+      assert.deepEqual([line.status, line.error?.i18n?.key], ['failed', 'err.receiptLine'], why);
+    }
+    receipt.session.lineUpdates = real;
+    assert.equal((await receipt.check(0, 2)).status, null);
+    // 0.5 × 300.03 = 150.015: 150.02, half-up on the exact product, as Talentia computes it.
+    const line = { byAmount: false, unitPrice: 300.03, row: {} };
+    Receipt.prototype.take.call(receipt, line, { montantReceptionne: 150.02, tsweRowInfo: { status: null, accesses: { quantiteRecu: true } } }, 0.5);
+    assert.deepEqual([line.status, line.received], [null, 150.02]);
   });
 });
 

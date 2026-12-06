@@ -7,8 +7,11 @@ export const SAMPLE = Object.freeze({
 });
 
 // Talentia's answers are in the test copy of Talentia (extension/lib/demo/fixtures, which the demo ships); the requests
-// PO Boost must send, in dev/fixtures.
-const where = (name) => new URL(/\.req\./.test(name) ? `../../fixtures/${name}` : `../../../extension/lib/demo/fixtures/${name}`, import.meta.url);
+// PO Boost must send, and the answers only the tests read, in dev/fixtures.
+const where = (name) => {
+  const dev = new URL(`../../fixtures/${name}`, import.meta.url);
+  return fs.existsSync(dev) ? dev : new URL(`../../../extension/lib/demo/fixtures/${name}`, import.meta.url);
+};
 
 export function loadFixture(name, vars = {}) {
   const text = fs.readFileSync(where(name), 'utf8');

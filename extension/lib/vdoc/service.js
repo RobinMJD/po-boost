@@ -18,6 +18,8 @@ const MAX_DOCUMENTS = 12;
 export const MAX_BUDGET_PAGES = 60;
 const BUDGET_PAUSE_MS = 150;
 const KEEP_MS = 180 * 24 * 3600 * 1000;
+// A listed PO's document is remembered again when its document or state changed, or once a day (1.64.1): not every read.
+const RECALL_MS = 24 * 3600 * 1000;
 const MAX_KNOWN = 500;
 
 // Two spellings of one person ("DOE John" in Talentia, "John DOE" in VDoc).
@@ -167,7 +169,10 @@ export class VdocService extends EventTarget {
       const rows = new Map(list.rows.map((row) => [row.poNumber, row]));
       for (const row of list.rows) {
         next.set(row.poNumber, fromRow(row, known[row.poNumber]));
-        if (row.docId) remember(row.poNumber, { ...known[row.poNumber], docId: row.docId, state: row.state, at: Date.now() });
+        const k = known[row.poNumber];
+        if (row.docId && (k?.docId !== row.docId || k.state !== row.state || !(Date.now() - (Number(k.at) || 0) < RECALL_MS))) {
+          remember(row.poNumber, { ...k, docId: row.docId, state: row.state, at: Date.now() });
+        }
       }
       // A task names its PO's document: an asked PO the list does not show can be followed through it.
       for (const task of tasks || []) {
@@ -305,10 +310,12 @@ export class VdocService extends EventTarget {
   async details(poNumber) {
     if (!this.enabled) return { status: 'disabled', found: false };
     const po = String(poNumber);
-    this.asked.add(po);
     const docIdOf = async () => this.approvals.get(po)?.docId || (await this.known.get().catch(() => ({})))[po]?.docId || null;
     let docId = await docIdOf();
-    if (!docId) {
+    // Asked from here on; a PO never asked is looked for by a read of its own (1.64.1: asked first, the read would have
+    // found nothing new to read).
+    if (docId) this.asked.add(po);
+    else {
       await this.refresh({ poNumbers: [po] });
       if (this.state.status !== 'ok') return { status: this.state.status, found: false, message: this.state.message, i18n: this.state.i18n || null };
       docId = await docIdOf();

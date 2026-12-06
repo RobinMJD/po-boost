@@ -23,6 +23,11 @@ describe('remembered units', () => {
     const map = { ...withPoUnits({}, po('1'), [line(1)], 1), ...withPoUnits({}, po('2'), [line(2)], 2) };
     assert.deepEqual(Object.keys(prunePoUnits(map, [po('2')])), ['100001|2']);
     assert.equal(prunePoUnits(map, [po('1'), po('2')]), map);
+    // Another company's lists read in full (1.64.1): this company's units stay.
+    const two = { ...map, ...withPoUnits({}, po('9', '100002'), [line(9)], 3) };
+    assert.deepEqual(Object.keys(prunePoUnits(two, [po('8', '100002')])), ['100001|1', '100001|2']);
+    assert.deepEqual(Object.keys(prunePoUnits(two, [], '100002')), ['100001|1', '100001|2'], 'a company without POs left');
+    assert.deepEqual(Object.keys(prunePoUnits(two, [po('2')], '100001')), ['100001|2', '100002|9']);
     const many = Object.fromEntries(Array.from({ length: MAX_UNITS + 5 }, (_, i) => [`100001|${i + 1}`, { at: i, l: [[1, 'J', 1, 1]] }]));
     const kept = compactPoUnits(many);
     assert.equal(Object.keys(kept).length, MAX_UNITS);
@@ -34,6 +39,7 @@ describe('remembered units', () => {
   it('starts from the lines of a PO PO Boost sent', () => {
     const draft = { lines: [{ quantity: 10, unit: { code: 'J', label: 'Jour' }, unitPrice: 720 }] };
     assert.deepEqual(draftUnitsLines(draft), [{ quantity: 10, unit: 'J', unitPrice: 720, amount: 7200 }]);
+    assert.equal(draftUnitsLines({ lines: [{ quantity: 0.5, unit: { code: 'J' }, unitPrice: 300.03 }] })[0].amount, 150.02, 'rounded as Talentia does');
     assert.equal(draftUnitsLines({ lines: [] }), null);
   });
 });

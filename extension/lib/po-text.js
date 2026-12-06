@@ -2,6 +2,7 @@
 // spreadsheet. `order`: a Talentia list row (lib/talentia/engde.js normalizeOrderRow); `status`: its progress as shown.
 import { t, getLanguage } from './i18n.js';
 import { displayMoney, displayDate } from './format.js';
+import { guardFormula } from './csv.js';
 
 const day = (v) => String(v || '').slice(0, 10);
 const oneLine = (v) => String(v ?? '').replace(/[\t\r\n]+/g, ' ').trim();
@@ -24,14 +25,16 @@ export function poSummary(order, { status = '', lang = getLanguage() } = {}) {
 }
 
 // Tab-separated, one header line and one line per PO: a spreadsheet splits it into columns. Amounts with the
-// decimal separator of the reader's language, dates as YYYY-MM-DD.
+// decimal separator of the reader's language, dates as YYYY-MM-DD. Text a spreadsheet would take for a formula gets an
+// apostrophe first, as in CSV files (1.64.1, lib/csv.js guardFormula: a PO's description could hold anything).
 export function poTable(orders, { status = () => '', lang = getLanguage() } = {}) {
   const num = (n) => (Number(n) || 0).toFixed(2).replace('.', lang === 'fr' ? ',' : '.');
+  const text = (v) => guardFormula(oneLine(v));
   const columns = [
     [t('or.col.number'), (o) => o.number], [t('or.col.description'), (o) => o.description], [t('cp.supplierCode'), (o) => o.supplierCode],
     [t('f.supplier'), (o) => o.supplierName], [t('f.department'), (o) => o.department], [t('f.nature'), (o) => o.nature],
-    [t('f.poDate'), (o) => day(o.date)], [t('cp.amount'), (o) => num(o.amount)], [t('rc.received'), (o) => num(o.received)],
-    [t('rc.invoiced'), (o) => num(o.invoiced)], [t('or.col.status'), (o) => status(o) || o.statusLabel], [t('f.requester'), (o) => o.requester || o.createdBy],
+    [t('f.poDate'), (o) => day(o.date)], [t('cp.amount'), (o) => o.amount, num], [t('rc.received'), (o) => o.received, num],
+    [t('rc.invoiced'), (o) => o.invoiced, num], [t('or.col.status'), (o) => status(o) || o.statusLabel], [t('f.requester'), (o) => o.requester || o.createdBy],
   ];
-  return [columns.map(([name]) => name), ...orders.map((o) => columns.map(([, get]) => get(o)))].map((cells) => cells.map(oneLine).join('\t')).join('\n');
+  return [columns.map(([name]) => text(name)), ...orders.map((o) => columns.map(([, get, as = text]) => as(get(o))))].map((cells) => cells.join('\t')).join('\n');
 }

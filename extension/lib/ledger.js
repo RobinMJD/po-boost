@@ -3,6 +3,8 @@
 // received in full or closed is in neither. The Finance pages count POs from here.
 // Talentia's data: it stays in this browser and is never in backups. A PO is forgotten 3 years after Talentia last listed
 // it; 5,000 POs at most (those listed last).
+import { poKey } from './po-key.js';
+import { isoDay } from './days.js';
 
 export const LEDGER_RETENTION = Object.freeze({ days: 1096, max: 5000 });
 // A PO Talentia lists unchanged is written again (its "last seen" time) at most this often.
@@ -10,12 +12,11 @@ const REFRESH_MS = 12 * 3600 * 1000;
 const DAY = 24 * 3600 * 1000;
 
 const isMap = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
-const isoDay = (v) => (/^\d{4}-\d{2}-\d{2}/.test(String(v || '')) ? String(v).slice(0, 10) : '');
 const flag = (v) => v === true || v === 'true';
 const money = (v) => Math.round((Number(v) || 0) * 100) / 100;
 const text = (v, max = 200) => String(v ?? '').trim().slice(0, max);
 
-export const ledgerKey = (company, number) => `${company}|${number}`;
+export const ledgerKey = poKey;
 export const ledgerOf = (stored) => (isMap(stored?.pos) ? stored.pos : {});
 
 // What the ledger keeps of a PO, from its row in Talentia's lists (lib/talentia/engde.js normalizeOrderRow, `mine` from

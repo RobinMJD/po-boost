@@ -2,6 +2,7 @@
 // A file is untrusted: what it holds is only ever shown as text, and only what lib/backup.js accepted is saved.
 import { h, icon } from './dom.js';
 import { openModal, toast, busyClick } from './components.js';
+import { downloadBlob } from './exports.js';
 import { t, tn, getLanguage, errorText } from '../lib/i18n.js';
 import { displayMoney, displayDateTime } from '../lib/format.js';
 import * as store from '../lib/store.js';
@@ -17,14 +18,7 @@ const IMPORT_KEYS = [
   store.KEYS.poNotes, store.KEYS.settings, store.KEYS.journals,
 ];
 
-export function downloadJson(fileName, file) {
-  const url = URL.createObjectURL(new Blob([toJsonText(file)], { type: 'application/json' }));
-  const a = h('a', { href: url, download: fileName, hidden: true });
-  document.body.append(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 30000);
-}
+export const downloadJson = (fileName, file) => downloadBlob(fileName, new Blob([toJsonText(file)], { type: 'application/json' }));
 
 // Templates → Export: says what a shared file holds and lets the user leave out the prices, the lines' own references and
 // the header note (lib/backup.js buildTemplatesFile). The file is not encrypted, and the dialog says so. `count`: the

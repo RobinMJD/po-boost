@@ -8,6 +8,7 @@ import { rateOf, unitsOfPo, unitsText } from '../lib/po-rates.js';
 import { receiptLines, receiptDateField, openLastMonth } from './receipt-lines.js';
 import { TalentiaError, ErrorKind } from '../lib/talentia/http.js';
 import { lockBanner } from './receipt-lock.js';
+import { orderKey } from '../lib/po-key.js';
 
 // Entering a receipt of an approved PO (1.36). Its lines come from Talentia's view (read-only); PO Boost checks the
 // quantities itself as they are typed, and nothing is sent to Talentia meanwhile: opening Talentia's receipt page locks
@@ -17,7 +18,7 @@ import { lockBanner } from './receipt-lock.js';
 const open = new Map();
 
 export function openReceiptDialog(ctx, order, { onDone = null } = {}) {
-  const key = `${order.company || ''}|${order.number}`;
+  const key = orderKey(order);
   if (open.get(key)?.open) return open.get(key);
   const lang = getLanguage();
   const money = (n) => displayMoney(n, lang);

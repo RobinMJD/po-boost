@@ -6,7 +6,7 @@
 import { h, icon } from './dom.js';
 import { openModal, confirmDialog, toast, busyClick } from './components.js';
 import { t, tn, getLanguage, errorText } from '../lib/i18n.js';
-import { displayMoney, displayDate, todayIso, roundMoney } from '../lib/format.js';
+import { displayMoney, displayDate, todayIso, roundMoney, dateFormat, localeOf } from '../lib/format.js';
 import { receiptJournal, unconfirmedReceipt, lastQuantities } from '../lib/receipts.js';
 import { receiptPlan } from '../lib/receipt-plan.js';
 import { receiptLines, receiptDateField, openLastMonth } from './receipt-lines.js';
@@ -117,7 +117,7 @@ export function openBatchReceipt(ctx, orders, { onDone = null } = {}) {
     await ctx.setNotRequired(it.order, month, true);
     it.state = 'skipped';
     it.lines = null;
-    toast(t('rm.marked', { month: new Intl.DateTimeFormat(lang === 'fr' ? 'fr-FR' : 'en-GB', { month: 'long' }).format(new Date(`${month}-01T00:00:00`)), po: it.order.number }));
+    toast(t('rm.marked', { month: dateFormat(localeOf(lang), { month: 'long' }).format(new Date(`${month}-01T00:00:00`)), po: it.order.number }));
     it.el.querySelector('[data-testid="rb-not-required"]')?.remove();
     drawBody(it);
     paint();

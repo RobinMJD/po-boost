@@ -8,6 +8,7 @@
 //   all       every PO but drafts
 // Pure: lib/lifecycle.js's view of a PO in, its stage and quick filters out. Texts are i18n keys.
 import { ledgerOf, ledgerKey, ledgerValues } from './ledger.js';
+import { isoDay } from './days.js';
 
 export const STAGES = Object.freeze(['drafts', 'approval', 'active', 'closed', 'all']);
 // Each stage's quick filters, in the order shown. 'renew' (To renew) is set by the page (ui/renew.js renewalsOf).
@@ -97,7 +98,7 @@ export const closedKey = (e) => ledgerKey(e.company, e.number);
 // dateSolde).
 export function closedEntryOf(order) {
   const raw = order?.raw || {};
-  return { ...ledgerValues(order), listedAs: order?.source === 'closed' ? 'closed' : 'received', closedOn: /^\d{4}-\d{2}-\d{2}/.test(String(raw.dateSolde || '')) ? String(raw.dateSolde).slice(0, 10) : '', goneAt: null };
+  return { ...ledgerValues(order), listedAs: order?.source === 'closed' ? 'closed' : 'received', closedOn: isoDay(raw.dateSolde), goneAt: null };
 }
 
 // A ledger entry as a Talentia list row (lib/talentia/engde.js normalizeOrderRow's shape), for the screens that show

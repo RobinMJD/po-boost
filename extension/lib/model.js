@@ -271,8 +271,12 @@ export function findPossibleDuplicates(draft, { orders = [], history = [], today
   const fp = fingerprint(draft);
   for (const h of history) {
     if (h.poNumber && seen.has(String(h.poNumber))) continue;
-    if (h.fingerprint === fp && recent(new Date(h.sentAt).toISOString())) {
-      out.push({ source: 'po-boost', number: h.poNumber || null, description: h.draft?.description, supplier: h.draft?.supplier?.label, amount: h.amount, date: new Date(h.sentAt).toISOString().slice(0, 10), status: h.statusLabel || h.phase, reason: 'sameDraft' });
+    if (h.fingerprint !== fp) continue;
+    // The day it was sent here, not in UTC (1.64.1: one sent before 2:00 in Paris was dated the day before).
+    const sent = new Date(h.sentAt);
+    const date = Number.isNaN(sent.getTime()) ? '' : todayIso(sent);
+    if (recent(date)) {
+      out.push({ source: 'po-boost', number: h.poNumber || null, description: h.draft?.description, supplier: h.draft?.supplier?.label, amount: h.amount, date, status: h.statusLabel || h.phase, reason: 'sameDraft' });
     }
   }
   return out;

@@ -8,11 +8,10 @@
 import { h, icon } from './dom.js';
 import { busyClick, toast } from './components.js';
 import { t, tn, getLanguage } from '../lib/i18n.js';
-import { displayMoney, displayDate, displayNumber, todayIso, isValidIso } from '../lib/format.js';
+import { displayMoney, displayDate, displayNumber, todayIso, isValidIso, numberFormat, localeOf } from '../lib/format.js';
 import * as store from '../lib/store.js';
 import { poPeriod, periodKey, receivedPace, checkPeriod, isoDay, pctText } from '../lib/pace.js';
 
-const locale = (lang) => (lang === 'fr' ? 'fr-FR' : 'en-GB');
 const isMap = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
 const at = (share) => `${(Math.max(0, Math.min(1, share || 0)) * 100).toFixed(2)}%`;
 // Where today's mark means something: not once everything is received, closed, or nothing was ordered.
@@ -29,11 +28,6 @@ const closedOf = (order) => order?.raw?.isSolde === true || order?.raw?.isSolde 
 export function paceOf(order, saved = null, today = todayIso(), { withPeriod = true } = {}) {
   return receivedPace({ amount: order?.amount, received: order?.received, invoiced: order?.invoiced, closed: closedOf(order), approved: approvedOf(order) },
     withPeriod ? poPeriod(order, saved) : null, today);
-}
-
-export async function readPeriods() {
-  const all = await store.get(store.KEYS.periods, {});
-  return isMap(all) ? all : {};
 }
 
 export function savedPeriodOf(periods, order) {
@@ -136,7 +130,7 @@ function amounts(p, lang) {
 // What the numbers mean, in a sentence or two. Estimates (against time, at this pace) are in whole euros.
 function meaning(p, lang) {
   const money = (n) => displayMoney(n, lang);
-  const about = (n) => new Intl.NumberFormat(locale(lang), { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 }).format(Math.round(n));
+  const about = (n) => numberFormat(localeOf(lang), { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 }).format(Math.round(n));
   const pct = (n) => pctText(n, lang);
   const date = (d) => displayDate(d, lang);
   const elapsed = p.time ? pct(p.time.share) : '';

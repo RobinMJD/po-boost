@@ -7,6 +7,7 @@ Where each part of PO Boost lives, for contributors. Paths are from the reposito
 | `extension/boot.js`, `extension/org.js` | Start: the organization settings saved in this browser (or a development build's), then the application, or the setup when there are none |
 | `extension/lib/org-config.js` | Organization settings, without UI: read from a file, a link or typed in, checked, normalized, exported; the demo's |
 | `extension/views/setup.js` | The setup: a settings file, a link, the addresses typed in, or the demo; shown before used; the browser's permission for those addresses only |
+| `extension/lib/host-access.js` | The browser's access to sites: the permission pattern of an address, and access no longer needed by the settings removed (after a setup, a review left, all data deleted) |
 | `extension/lib/vdoc/settings.js` | VDoc's application as the organization names it: its pages, list titles and final states |
 | `extension/lib/talentia/line-seed.js` | The organization's starter line lists, offered before Talentia's own are read |
 | `extension/lib/demo/engine.js`, `extension/lib/demo/scenario.js` | The demo: the test copy of Talentia and VDoc answering PO Boost's requests in the page, with made-up purchase orders and templates; its data kept in the page (`lib/store.js` `useDemoArea`) |
@@ -66,7 +67,7 @@ Where each part of PO Boost lives, for contributors. Paths are from the reposito
 | `extension/lib/receipt-months.js` | Receipts month by month, without UI: the months marked not required, the record of receipts by month, finance's validation day, the day a month's receipts are due (the fiscal year's last month earlier), the time left and how pressing a receipt still due is (the user's days) |
 | `extension/ui/receipt-months.js` | This month's receipt on a PO's page: its state, the months before one by one, not required or required again |
 | `extension/lib/ledger.js` | What Talentia's lists said of each PO, kept once the PO leaves them, for the Finance pages |
-| `extension/lib/reports.js` | Reports, without UI: each report as a table (columns typed: text, amount, date, share), the summary, a PO list, a PO and its lines, the spend analysis as shown |
+| `extension/lib/reports.js` | Reports, without UI: each report as a table (columns typed: text, amount, date, share), the summary, a PO and its lines, the spend analysis as shown |
 | `extension/lib/xlsx.js` | Excel workbooks (Office Open XML) from tables, without any library: inline text, number formats, header kept in view, filters, widths |
 | `extension/lib/csv.js` | CSV from the same tables, in the reader's conventions, with formulas guarded |
 | `extension/lib/zip.js` | ZIP archives (for Excel files): CRC-32, deflated by the browser or stored; read (Talentia's attachments) with each entry never inflated past its size, 100 MB at most |
@@ -92,10 +93,13 @@ Where each part of PO Boost lives, for contributors. Paths are from the reposito
 | `extension/lib/talentia/service.js` | Connection state, live lookups, saved line lists, guarded `submitPurchaseOrder` with journal |
 | `extension/ui/components.js` | Dialogs (stacked: Escape closes the top one; a double click or a held Enter never answers one unread), `busyClick` (every async button runs once, with a spinner), menus, toasts |
 | `extension/lib/model.js` | Draft model, validation, fingerprint and duplicate detection |
+| `extension/lib/po-key.js` | A PO's key in what PO Boost keeps (`company|number`): built, checked and read in one place |
+| `extension/lib/days.js` | Days and Paris time, without UI: a timestamp's day, Paris midnights and dates |
 | `extension/views/*` | Screens (new PO, review & send, purchase orders by stage, templates, settings) |
-| `dev/mock-talentia/server.mjs` | The test copy of Talentia (`extension/lib/demo/talentia.js`) as an HTTP server on this computer, for the tests |
+| `dev/mock-talentia/server.mjs` | The test copy of Talentia (`extension/lib/demo/talentia.js`) as an HTTP server on this computer, for the tests; it can hold answers until a test lets them go (`hold`) |
+| `dev/tests/helpers/e2e.mjs` | What the end-to-end tests share: the browser with PO Boost loaded (removed with its folder afterwards), local days and months |
 | `dev/scripts/package.mjs` | The release archive: the files a release holds, its checks, a reproducible zip read back before it is kept |
-| `dev/fixtures/` | The requests PO Boost must send, as the tests check them |
+| `dev/fixtures/` | The requests PO Boost must send, as the tests check them, and the answers only the tests read |
 
 
 Icons are adapted from [Feather Icons](https://feathericons.com) (MIT); the release carries their licence in `extension/THIRD_PARTY_NOTICES.txt`.

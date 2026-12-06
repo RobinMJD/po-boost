@@ -3,13 +3,15 @@
 // Talentia's lines are read again (and replace them when they changed). Kept in this browser only (store.KEYS.poUnits),
 // never in backups: { "company|PO number": { at, l: [[quantity, unit, unitPrice, amount], …] } }. A PO Talentia's lists
 // no longer show is forgotten, and MAX_UNITS POs at most are kept. Pure functions.
+import { orderKey, isPoKey, stillListed } from './po-key.js';
+import { lineTotal } from './format.js';
+
 export const MAX_UNITS = 1000;
 const MAX_LINES = 200;
-const KEY = /^[A-Za-z0-9_.-]{0,20}\|\d{1,12}$/;
 const isMap = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
 const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
 
-export const unitsKey = (order) => `${order?.company || ''}|${order?.number || ''}`;
+export const unitsKey = orderKey;
 
 // Lines (Talentia's, lib/talentia/service.js lineOfRow) as kept: only what units need.
 const keptLines = (lines) => (Array.isArray(lines) ? lines : []).slice(0, MAX_LINES)
@@ -23,7 +25,7 @@ export function linesOfUnits(entry) {
 
 // A draft's lines (one PO Boost sent), as Talentia would list them.
 export const draftUnitsLines = (draft) => (Array.isArray(draft?.lines) && draft.lines.length
-  ? draft.lines.map((l) => ({ quantity: num(l.quantity), unit: String(l.unit?.code || ''), unitPrice: num(l.unitPrice), amount: Math.round(num(l.quantity) * num(l.unitPrice) * 100) / 100 }))
+  ? draft.lines.map((l) => ({ quantity: num(l.quantity), unit: String(l.unit?.code || ''), unitPrice: num(l.unitPrice), amount: lineTotal(num(l.quantity), num(l.unitPrice)) }))
   : null);
 
 // What this browser keeps, read strictly.
@@ -31,7 +33,7 @@ export function unitsMapOf(value) {
   const out = {};
   if (!isMap(value)) return out;
   for (const [key, e] of Object.entries(value)) {
-    if (!KEY.test(key) || !isMap(e) || !Array.isArray(e.l) || !e.l.length || e.l.length > MAX_LINES) continue;
+    if (!isPoKey(key) || !isMap(e) || !Array.isArray(e.l) || !e.l.length || e.l.length > MAX_LINES) continue;
     const l = e.l.filter((x) => Array.isArray(x) && x.length === 4 && typeof x[1] === 'string' && [x[0], x[2], x[3]].every((n) => Number.isFinite(n)));
     if (l.length === e.l.length) out[key] = { at: Number(e.at) || 0, l };
   }
@@ -42,18 +44,19 @@ export function unitsMapOf(value) {
 export function withPoUnits(value, order, lines, now = Date.now()) {
   const key = unitsKey(order);
   const l = keptLines(lines);
-  if (!KEY.test(key) || !l.length) return value;
+  if (!isPoKey(key) || !l.length) return value;
   const map = unitsMapOf(value);
   if (map[key] && JSON.stringify(map[key].l) === JSON.stringify(l)) return value;
   map[key] = { at: now, l };
   return compactPoUnits(map);
 }
 
-// Without the POs Talentia's lists no longer show (`orders`: both lists, read in full).
-export function prunePoUnits(value, orders) {
+// Without the POs Talentia's lists no longer show (`orders`: both lists of `company`, read in full; `company`: their
+// rows' when not given). Another company's POs stay (1.64.1: reading one company's lists forgot the others').
+export function prunePoUnits(value, orders, company = '') {
   const map = unitsMapOf(value);
-  const listed = new Set((orders || []).map(unitsKey));
-  const kept = Object.fromEntries(Object.entries(map).filter(([key]) => listed.has(key)));
+  const keep = stillListed(orders, company);
+  const kept = Object.fromEntries(Object.entries(map).filter(([key]) => keep(key)));
   return Object.keys(kept).length === Object.keys(map).length ? value : kept;
 }
 

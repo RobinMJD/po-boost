@@ -61,9 +61,13 @@ export function createSorter(listId, columns, onChange) {
 
 const isEmpty = (v) => v == null || v === '' || (typeof v === 'number' && Number.isNaN(v));
 
-// Words as people sort them in the user's language (accents, case and numbers inside words: "PO 9" before "PO 10").
-export function comparator(type) {
+// Words as people sort them in the user's language (accents, case and numbers inside words: "PO 9" before "PO 10"); one
+// collator per language (1.64.1).
+const collators = new Map();
+function comparator(type) {
   if (type === 'number' || type === 'date') return (a, b) => (a < b ? -1 : a > b ? 1 : 0);
-  const words = new Intl.Collator(getLanguage() === 'fr' ? 'fr' : 'en', { numeric: true, sensitivity: 'base' });
+  const lang = getLanguage() === 'fr' ? 'fr' : 'en';
+  if (!collators.has(lang)) collators.set(lang, new Intl.Collator(lang, { numeric: true, sensitivity: 'base' }));
+  const words = collators.get(lang);
   return (a, b) => words.compare(String(a), String(b));
 }

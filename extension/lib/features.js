@@ -65,7 +65,8 @@ export function isOn(settings, id) {
   return !(features && typeof features === 'object' && features[id] === false);
 }
 
-// A page's address, with what it should show first (`params`, e.g. { show: 'approval' }): #orders?show=approval.
+// A page's address, with what it should show first (`params`, e.g. { stage: 'approval', filter: 'you' }):
+// #orders?stage=approval&filter=you.
 export function hrefOf(page, params = null) {
   const query = params ? new URLSearchParams(Object.entries(params).filter(([, v]) => v != null && v !== '')).toString() : '';
   return `#${page}${query ? `?${query}` : ''}`;
@@ -89,7 +90,7 @@ export const featuresOff = (settings) => FEATURES.filter((f) => isMap(settings?.
 export const sameInterface = (a, b) => viewOf(a) === viewOf(b) && featuresOff(a).join() === featuresOff(b).join();
 
 // The `features` setting with only `ids` turned off (the ones PO Boost knows: a backup of a newer PO Boost may name others).
-export const featuresWithOff = (ids) => Object.fromEntries(FEATURES.filter((f) => (ids || []).includes(f.id)).map((f) => [f.id, false]));
+const featuresWithOff = (ids) => Object.fromEntries(FEATURES.filter((f) => (ids || []).includes(f.id)).map((f) => [f.id, false]));
 
 // The interface chosen, as a backup holds it (lib/backup.js): the view (null until chosen), the features turned off for
 // the advanced view, the list preferences (colleagues' POs shown when a list opens, compact lists, the columns each

@@ -25,6 +25,7 @@ import { readMarksSection, mapTags, mergeMarks, addPending, marksOf, newSalt, FI
 import { receiptMonthsOf } from './receipt-months.js';
 import { budgetLinesOf, budgetLinesForFile, readBudgetLines, planBudgetLines } from './budgets.js';
 import { notesMapOf, compactPoNotes, MAX_NOTES, MAX_NOTE } from './po-notes.js';
+import { poKey, isPoKey, parsePoKey } from './po-key.js';
 
 export const FORMATS = Object.freeze({ backup: 'po-boost-backup', templates: 'po-boost-templates' });
 // Files written before the extension took its name (1.41 and earlier) say these: still read, never written. `app`: the
@@ -234,8 +235,8 @@ function readable(items, reader, part, check) {
 // The user's notes on POs as a file holds them, the latest written first: [{ company, number, text, at }].
 function notesForFile(value) {
   return Object.entries(notesMapOf(value)).sort((a, b) => b[1].at - a[1].at).map(([key, e]) => {
-    const i = key.lastIndexOf('|');
-    return { company: key.slice(0, i), number: key.slice(i + 1), text: e.text, at: isoOf(e.at) };
+    const [company, number] = parsePoKey(key);
+    return { company, number, text: e.text, at: isoOf(e.at) };
   });
 }
 
@@ -532,17 +533,16 @@ function readInterface(prefs) {
 }
 
 // The notes on POs a backup holds (1.55): [{ company, number, text, at }], one per PO.
-const NOTE_COMPANY = /^[A-Za-z0-9_.-]{0,20}$/;
 function readNotes(v, now) {
   const out = [];
   const seen = new Set();
   list(v, 'notes', MAX_NOTES).forEach((x, i) => {
     const where = { part: 'notes', index: i + 1 };
-    if (!isObj(x) || typeof x.company !== 'string' || !NOTE_COMPANY.test(x.company)) fail(where);
+    if (!isObj(x) || typeof x.company !== 'string') fail(where);
     const number = readPoNumber(x.number, where);
-    if (!number || typeof x.text !== 'string' || x.text.length > MAX_NOTE) fail(where);
-    const text = notesMapOf({ [`${x.company}|${number}`]: { text: x.text } })[`${x.company}|${number}`]?.text || '';
-    const key = `${x.company}|${number}`;
+    const key = poKey(x.company, number);
+    if (!number || !isPoKey(key) || typeof x.text !== 'string' || x.text.length > MAX_NOTE) fail(where);
+    const text = notesMapOf({ [key]: { text: x.text } })[key]?.text || '';
     if (!text || seen.has(key)) return;
     seen.add(key);
     out.push({ company: x.company, number, text, at: readDate(x.at, where, now) ?? now });
@@ -708,7 +708,7 @@ export function planImport(file, current = {}, { scope = 'all', language = null,
 
   const notesHere = notesMapOf(current[KEYS.poNotes]);
   for (const n of data.notes) {
-    const here = notesHere[`${n.company}|${n.number}`];
+    const here = notesHere[poKey(n.company, n.number)];
     if (!here) plan.notes.add.push(n);
     else if (here.text === n.text) plan.notes.present += 1;
     else plan.notes.differ += 1;
@@ -845,7 +845,7 @@ export function applyImport(plan, choice, current, { now = Date.now(), newId = r
     const cur = notesMapOf(current[KEYS.poNotes]);
     const next = { ...cur };
     for (const n of plan.notes.add) {
-      const key = `${n.company}|${n.number}`;
+      const key = poKey(n.company, n.number);
       if (next[key]) continue;
       next[key] = { text: n.text, at: n.at };
       added.notes += 1;

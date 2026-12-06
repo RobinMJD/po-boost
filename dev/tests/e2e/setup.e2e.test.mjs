@@ -3,40 +3,29 @@
 // help shows them, exports them for colleagues and changes them. Against the local Talentia mock, in Chrome for Testing.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile } from 'node:fs/promises';
-import os from 'node:os';
+import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { startMockTalentia } from '../../mock-talentia/server.mjs';
 import { mockOrganization } from '../../mock-talentia/organization.mjs';
-import { buildDevExtension } from '../../scripts/build-dev.mjs';
-import { launchWithExtension } from '../../scripts/chromium.mjs';
+import { openPoBoost, pressHandled } from '../helpers/e2e.mjs';
 
 let mock;
-let context;
 let app;
 let extId;
+let closeBrowser;
 const scriptErrors = [];
 const shots = process.env.E2E_SHOTS;
 const shot = async (name) => { if (shots) await app.screenshot({ path: path.join(shots, `${name}.png`) }); };
 
 before(async () => {
   mock = await startMockTalentia({ port: 0, autoSignedIn: true });
-  const tmp = await mkdtemp(path.join(os.tmpdir(), 'po-boost-setup-'));
   // As released: no organization settings in the build.
-  const extDir = await buildDevExtension({ base: mock.url, out: path.join(tmp, 'ext'), org: null });
-  context = await launchWithExtension(extDir, path.join(tmp, 'profile'), { viewport: { width: 1440, height: 1000 }, acceptDownloads: true });
-  let [worker] = context.serviceWorkers();
-  if (!worker) worker = await context.waitForEvent('serviceworker');
-  extId = new URL(worker.url()).host;
-  app = context.pages().find((p) => p.url().includes(extId)) || await context.newPage();
-  app.on('pageerror', (err) => scriptErrors.push(`pageerror: ${err.message}`));
-  app.on('console', (msg) => { if (msg.type() === 'error' && !/Failed to load resource/.test(msg.text())) scriptErrors.push(`console: ${msg.text()}`); });
-  if (!app.url().includes(extId)) await app.goto(`chrome-extension://${extId}/app.html`);
+  ({ app, extId, close: closeBrowser } = await openPoBoost({ name: 'setup', build: { base: mock.url, org: null }, launch: { acceptDownloads: true }, errors: scriptErrors }));
   if (process.env.E2E_MOTION) await app.emulateMedia({ reducedMotion: 'no-preference' });
 });
 
 after(async () => {
-  await context?.close();
+  await closeBrowser?.();
   await mock?.close();
 });
 
@@ -45,7 +34,7 @@ test('first start without organization settings: the setup asks for them, says w
   await setup.waitFor();
   assert.equal(await app.locator('.app').isVisible(), false, 'nothing else before the settings');
   // Nothing closes it but settings.
-  await app.keyboard.press('Escape');
+  await pressHandled(app, 'Escape');
   assert.equal(await setup.count(), 1);
   assert.equal(await setup.getByTestId('modal-close').isVisible(), false);
   assert.deepEqual(await setup.locator('[data-choice]').evaluateAll((els) => els.map((e) => e.dataset.choice)), ['file', 'url', 'manual', 'demo']);
@@ -60,6 +49,8 @@ test('first start without organization settings: the setup asks for them, says w
   await setup.getByTestId('setup-file-input').setInputFiles({ name: 'notes.json', mimeType: 'application/json', buffer: Buffer.from('{oops') });
   assert.match(await setup.getByTestId('setup-problems').innerText(), /This file is not readable JSON\./);
   await setup.getByTestId('setup-file-input').setInputFiles({ name: 'other.json', mimeType: 'application/json', buffer: Buffer.from('{"talentia":{"url":"ftp://x"}}') });
+  // The file is read after it is chosen: the first one's problem shows until then.
+  await setup.getByTestId('setup-problems').filter({ hasText: /address is missing/ }).waitFor();
   assert.match(await setup.getByTestId('setup-problems').innerText(), /Talentia Finance’s address is missing[\s\S]*sign-in name is missing/);
 
   // Typed in: a sign-in link pasted gives the sign-in name too; shown before used, with a warning for a host that is not

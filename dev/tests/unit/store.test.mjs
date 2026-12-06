@@ -14,6 +14,8 @@ function memoryArea() {
 const area = memoryArea();
 globalThis.chrome = { storage: { local: area } };
 const store = await import('../../../extension/lib/store.js');
+const { LEDGER_KEY } = await import('../../../extension/lib/receipt-ledger.js');
+const { MARKS_KEY } = await import('../../../extension/lib/talentia/session-mark.js');
 
 const DAY = 24 * 3600 * 1000;
 const NOW = Date.parse('2026-11-27T12:00:00Z');
@@ -81,5 +83,38 @@ describe('store', () => {
     const many = Object.fromEntries(Array.from({ length: store.RETENTION.attachmentPos + 1 }, (_, i) => [`a:${i}`, [{ ...entry(1), sentAt: NOW - i }]]));
     assert.deepEqual(Object.keys(store.compactChecks(many, NOW)).length, store.RETENTION.attachmentPos);
     assert.ok(!(`a:${store.RETENTION.attachmentPos}` in store.compactChecks(many, NOW)), 'the PO sent to first goes');
+  });
+
+  it('keeps the line lists read last, for a year (1.64.1)', () => {
+    const list = (days) => ({ at: new Date(NOW - days * DAY).toISOString(), items: [{ code: 'A', label: 'A' }] });
+    const lists = { a: list(1), b: list(400), c: { items: 'x' } };
+    assert.deepEqual(store.compactLineLists(lists, NOW), { a: list(1) });
+    const kept = { a: list(1), d: list(300) };
+    assert.equal(store.compactLineLists(kept, NOW), kept, 'nothing to forget: nothing written');
+    const many = Object.fromEntries(Array.from({ length: store.RETENTION.lineLists + 2 }, (_, i) => [`k${i}`, list(i)]));
+    const out = store.compactLineLists(many, NOW);
+    assert.equal(Object.keys(out).length, store.RETENTION.lineLists);
+    assert.ok(!(`k${store.RETENTION.lineLists + 1}` in out), 'the one read longest ago goes');
+  });
+});
+
+// Last: the demo's area stays for the rest of this file.
+describe('store: the demo', () => {
+  it('deletes its own data only: this browser\'s receipt pages stay (1.64.1)', async () => {
+    const removed = [];
+    globalThis.localStorage = { removeItem: (key) => removed.push(key) };
+    try {
+      await store.resetAll();
+      assert.deepEqual(removed, [LEDGER_KEY, MARKS_KEY], 'the user\'s own reset');
+      removed.length = 0;
+      await store.useDemoArea({ seed: { settings: { lang: 'fr' } } });
+      assert.equal(store.areaInUse(), 'memory');
+      await store.adoptGeneration();
+      await store.resetAll();
+      assert.deepEqual(removed, [], 'the demo\'s reset');
+      assert.deepEqual(Object.keys(await store.getAll()), ['dataGeneration']);
+    } finally {
+      delete globalThis.localStorage;
+    }
   });
 });

@@ -33,7 +33,8 @@ export async function startDemo({ origin = DEMO_ORIGIN } = {}) {
   await loadFixtures();
   const { createState, handle } = await import('./talentia.js');
   const { demoOrders } = await import('./scenario.js');
-  const state = createState({ autoSignedIn: true, latencyMs: LATENCY_MS, vdoc: 'ok', orders: demoOrders() });
+  // No log of the requests: the demo never reads it (1.64.1).
+  const state = createState({ autoSignedIn: true, latencyMs: LATENCY_MS, vdoc: 'ok', orders: demoOrders() }, { log: false });
   const jar = new Map();
 
   async function answer(url, init) {

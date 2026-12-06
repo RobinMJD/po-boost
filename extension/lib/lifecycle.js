@@ -14,6 +14,8 @@
 import { isFinalVdocState, isMailVdocStage, samePerson } from './vdoc/service.js';
 import { normalizeText } from './model.js';
 import { poPeriod } from './pace.js';
+import { todayIso } from './format.js';
+import { isoDay } from './days.js';
 import {
   addMonths, monthEnd, validationDate, inValidationWindow, daysLeftUntil, alertLevel, dayTimeLeft, receiptDueDay, dayBefore, VALIDATION_DAY, ALERT_DAYS, YEAR_END_DAY,
 } from './receipt-months.js';
@@ -252,10 +254,10 @@ function describes(e, o) {
     && normalizeText(o.description) === normalizeText(d.description) && amountOk;
 }
 
-// The groups My purchase orders can show alone (its "show" filter), and the ones a PO's lifecycle puts it in: waiting
-// for the user ('you': their approval or the supplier e-mail), in approval, being entered in Talentia, approved and still
-// to receive, or needing attention (refused, or a send to check).
 // ---------------------------------------------------------------- this month's receipt
+
+const APPROVED_PHASES = new Set(['approved', 'email', 'receipt', 'partial', 'done']);
+const flag = (v) => v === true || v === 'true';
 
 // Where an approved PO stands for this month's receipt (`today`: ISO day; `period`: { start, end } or null), from
 // Talentia's list row and the PO's receipt months (`months`, lib/receipt-months.js), in this order:
@@ -269,11 +271,6 @@ function describes(e, o) {
 //   'late'        its period ended before this month, something still to receive
 //   'due'         nothing received yet this month
 // Null before approval, and while sending it to the supplier is the next step.
-export const MONTH_STATES = Object.freeze(['blocked', 'complete', 'received', 'missing', 'notRequired', 'notStarted', 'late', 'due']);
-const APPROVED_PHASES = new Set(['approved', 'email', 'receipt', 'partial', 'done']);
-const isoDay = (v) => (/^\d{4}-\d{2}-\d{2}/.test(String(v || '')) ? String(v).slice(0, 10) : '');
-const flag = (v) => v === true || v === 'true';
-
 export function monthState({ phase, order, period = null, today, months = null, validationDay = VALIDATION_DAY }) {
   if (!APPROVED_PHASES.has(phase) || !order) return null;
   if (flag(order.raw?.isBloque)) return 'blocked';
@@ -335,7 +332,7 @@ function applyMonth(life, order, period, today, months, validationDay, now = Dat
     month, mon: month, prev, prevMon: prev, received, amount, left: Math.max(0, Math.round((amount - received) * 100) / 100),
     last: isoDay(order.raw?.dateReception), by: String(order.raw?.receptionBy || ''), start: p?.start || '', end: p?.end || '',
     dueBy, yearEnd: dueBy !== monthEnd(month), until: validationDate(life.month === 'missing' ? prev : month, validationDay), from: `${addMonths(month, 1)}-01`,
-    marked: marked ? `${marked.getFullYear()}-${String(marked.getMonth() + 1).padStart(2, '0')}-${String(marked.getDate()).padStart(2, '0')}` : '',
+    marked: marked ? todayIso(marked) : '',
     n: daysLeft, daysLeft,
   };
   // Last month's receipt missing (1.61): said due by the day before finance's (`safe`), overdue after it (`late`); what
@@ -361,7 +358,9 @@ function applyMonth(life, order, period, today, months, validationDay, now = Dat
   life.advice = counted ? { key: `lc.advice.${life.level}`, params } : null;
 }
 
-export const SHOWS = Object.freeze(['you', 'approval', 'entry', 'receive', 'due', 'attention']);
+// The groups a PO's lifecycle puts it in (Home's counts, quick search): waiting for the user ('you': their approval or the
+// supplier e-mail), in approval, being entered in Talentia, approved and still to receive, its receipt due, or needing
+// attention (refused, or a send to check).
 export function showOf(life) {
   const out = new Set();
   if (life?.tone === 'you') out.add('you');

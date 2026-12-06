@@ -1,9 +1,10 @@
 // Reports (1.23), without UI: the tables views/reports.js and the export buttons save as Excel (lib/xlsx.js) or CSV
 // (lib/csv.js). They come from what PO Boost already keeps: the POs Talentia's lists showed (lib/insights.js facts), the
-// budget lines (lib/budgets.js), a PO list as shown, or a PO and its lines as Talentia gave them. Nothing is read here.
+// budget lines (lib/budgets.js), or a PO and its lines as Talentia gave them. Nothing is read here.
 import { t, getLanguage } from './i18n.js';
 import { pivot } from './insights.js';
 import { budgetUse } from './budgets.js';
+import { dateFormat, localeOf } from './format.js';
 
 export const REPORTS = Object.freeze(['pos', 'open', 'notInvoiced', 'approval', 'supplierMonths', 'budgets']);
 
@@ -15,12 +16,13 @@ const days = (from, to) => (from && to ? Math.max(0, Math.round((Date.parse(`${t
 const newestFirst = (a, b) => String(b.date).localeCompare(String(a.date)) || String(b.number).localeCompare(String(a.number));
 const stateText = (s) => t(`ana.state.${s}`);
 
-// The total row: its label first, then the sum of each amount column (and of the columns listed in `also`).
-function totalRow(columns, rows, also = []) {
-  return columns.map((c, i) => (i === 0 ? t('rp.total') : c.type === 'money' || also.includes(i) ? sumOf(rows, i) : ''));
+// The total row: its label first, then the sum of each amount column, but those a sum means nothing of (`total: false`:
+// unit prices, 1.64.1).
+function totalRow(columns, rows) {
+  return columns.map((c, i) => (i === 0 ? t('rp.total') : c.type === 'money' && c.total !== false ? sumOf(rows, i) : ''));
 }
 
-const monthLabel = (ym, lang) => new Intl.DateTimeFormat(lang === 'fr' ? 'fr-FR' : 'en-GB', { month: 'short', year: 'numeric' })
+const monthLabel = (ym, lang) => dateFormat(localeOf(lang), { month: 'short', year: 'numeric' })
   .format(new Date(Number(ym.slice(0, 4)), Number(ym.slice(5, 7)) - 1, 1));
 
 // One report. `facts`: the POs of the period and scope chosen; `budgetFacts`: everyone's, whatever their date (a budget
@@ -105,15 +107,6 @@ export function summaryTable({ totals, periodText, scopeText, madeAt, coverageTe
   return { id: 'summary', name: t('rp.summary.sheet'), columns, rows, filter: false };
 }
 
-// A PO list as shown (My purchase orders): `status(o)`, its progress as the list says it.
-export function ordersTable(orders, { status = () => '', name = t('rp.orders.sheet') } = {}) {
-  const columns = [col('po'), col('description'), col('supplierCode'), col('supplier'), col('department'), col('nature'), col('requester'), col('date', 'date'),
-    col('amount', 'money'), col('received', 'money'), col('invoiced', 'money'), col('status')];
-  const rows = orders.map((o) => [o.number, o.description, o.supplierCode, o.supplierName, o.department, o.nature, o.requester || o.createdBy, day(o.date),
-    Number(o.amount) || 0, Number(o.received) || 0, Number(o.invoiced) || 0, status(o) || o.statusLabel || '']);
-  return { id: 'orders', name, columns, rows, total: totalRow(columns, rows) };
-}
-
 // One PO: its header, field by field, and its lines when Talentia gave them (`lines`: lib/talentia/service.js lineOfRow).
 export function poTables(order, lines, { status = '' } = {}) {
   const header = {
@@ -127,7 +120,7 @@ export function poTables(order, lines, { status = '' } = {}) {
   };
   if (!lines?.length) return [header];
   const columns = [col('line', 'int'), col('description'), col('category'), col('subcategory'), col('item'), col('reference'), col('quantity', 'number'), col('unit'),
-    col('unitPrice', 'money'), col('amount', 'money'), col('receivedQuantity', 'number'), col('receivedAmount', 'money'), col('account'), col('budgetHeading'),
+    { ...col('unitPrice', 'money'), total: false }, col('amount', 'money'), col('receivedQuantity', 'number'), col('receivedAmount', 'money'), col('account'), col('budgetHeading'),
     col('realizationDate', 'date')];
   const rows = lines.map((l, i) => [i + 1, l.description, l.category, l.subcategory, l.item, l.reference, l.quantity, l.unit, l.unitPrice, l.amount,
     l.receivedQuantity, l.receivedAmount, l.account, l.budgetHeading, day(l.realizationDate)]);

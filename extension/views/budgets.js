@@ -10,7 +10,7 @@ import { insights, groupBy, financeOf, fiscalYear } from '../lib/insights.js';
 import {
   budgetLinesOf, budgetUse, vdocBudgetsOf, withBudgetLine, BUDGET_DIMS, BUDGET_LIMITS,
 } from '../lib/budgets.js';
-import { displayMoney, displayDate, parseUserNumber, todayIso } from '../lib/format.js';
+import { displayMoney, displayDate, parseUserNumber, todayIso, numberFormat, localeOf } from '../lib/format.js';
 import { isOn } from '../lib/features.js';
 import { exportButton } from '../ui/exports.js';
 import { reportTable } from '../lib/reports.js';
@@ -18,11 +18,11 @@ import { ledgerOf } from '../lib/ledger.js';
 
 export function renderBudgets(ctx, root) {
   const lang = getLanguage();
-  const locale = lang === 'fr' ? 'fr-FR' : 'en-GB';
-  const compact = new Intl.NumberFormat(locale, { style: 'currency', currency: 'EUR', notation: 'compact', maximumFractionDigits: 1 });
-  const whole = new Intl.NumberFormat(locale, { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 });
+  const locale = localeOf(lang);
+  const compact = numberFormat(locale, { style: 'currency', currency: 'EUR', notation: 'compact', maximumFractionDigits: 1 });
+  const whole = numberFormat(locale, { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 });
   const big = (n) => (financeOf(ctx.settings).thousands ? compact.format(n) : whole.format(n));
-  const pct = (share) => new Intl.NumberFormat(locale, { style: 'percent', maximumFractionDigits: 0 }).format(share);
+  const pct = (share) => numberFormat(locale, { style: 'percent', maximumFractionDigits: 0 }).format(share);
   let ledger = null;
   let stored = null;
   let vdoc = null;

@@ -4,7 +4,7 @@
 import { h, icon } from './dom.js';
 import { busyClick, linkButton, dataWait } from './components.js';
 import { t, tn, getLanguage } from '../lib/i18n.js';
-import { displayMoney, displayDate, todayIso } from '../lib/format.js';
+import { displayMoney, displayDate, todayIso, dateFormat, localeOf } from '../lib/format.js';
 import { poLifecycle } from '../lib/lifecycle.js';
 import { isOn } from '../lib/features.js';
 import { monthsOfOrder, validationDayOf, alertDaysOf, yearEndDayOf } from '../lib/receipt-months.js';
@@ -12,7 +12,7 @@ import { financeOf } from '../lib/insights.js';
 import { stageOf, closedLife } from '../lib/stages.js';
 import { lockMark } from './receipt-lock.js';
 
-const locale = () => (getLanguage() === 'fr' ? 'fr-FR' : 'en-GB');
+const dates = (opts) => dateFormat(localeOf(getLanguage()), opts);
 const money = (n) => displayMoney(n, getLanguage());
 
 // "26 Nov, 18:34" (with the year when it is not this one), or "27 Nov 2026" for a date without time.
@@ -23,8 +23,15 @@ export function whenText(at) {
   const opts = at.time
     ? { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', ...(thisYear ? {} : { year: 'numeric' }) }
     : { day: 'numeric', month: 'short', year: 'numeric' };
-  return new Intl.DateTimeFormat(locale(), opts).format(date);
+  return dates(opts).format(date);
 }
+
+// "18:34": the time of day of `ts`.
+export const timeOf = (ts) => dates({ hour: '2-digit', minute: '2-digit' }).format(ts);
+// A month ('yyyy-mm') by its name, in full or short ("November", "Nov").
+export const monthName = (ym, month = 'long') => dates({ month }).format(new Date(`${ym}-01T00:00:00`));
+// A day ('yyyy-mm-dd') as "5 Dec".
+export const dayMonth = (iso) => dates({ day: 'numeric', month: 'short' }).format(new Date(`${iso}T00:00:00`));
 
 // What lib/lifecycle.js needs from VDoc for this PO. VDoc only knows POs the user takes part in: for a colleague's PO
 // it is not asked, unless it said something.
@@ -48,21 +55,24 @@ export const receiptDueOf = (settings) => ({ fyStart: financeOf(settings).fyStar
 
 // A title's or hint's values as shown: a month by its name, days as dates, amounts in the user's money format.
 // Months ('yyyy-mm') by name: `month`, `prev` in full, `mon`, `prevMon` short; days of the month's receipt ("5 Dec").
+// One cell reads the same values some ten times (its title, tooltip, advice): each object is shown once per language
+// (1.64.1), frozen as it is shared.
+const shownOf = new WeakMap();
 function shown(params = {}) {
+  const lang = getLanguage();
+  const keep = params && typeof params === 'object';
+  const kept = keep ? shownOf.get(params) : null;
+  if (kept?.lang === lang) return kept.out;
   const out = { ...params };
-  const monthName = (ym, month) => {
-    const [y, m] = ym.split('-').map(Number);
-    return new Intl.DateTimeFormat(locale(), { month }).format(new Date(y, m - 1, 1));
-  };
   for (const [k, form] of [['month', 'long'], ['prev', 'long'], ['mon', 'short'], ['prevMon', 'short']]) {
     if (/^\d{4}-\d{2}$/.test(out[k] || '')) out[k] = monthName(out[k], form);
   }
   for (const k of ['received', 'amount', 'left']) if (typeof out[k] === 'number') out[k] = money(out[k]);
-  for (const k of ['last', 'start', 'end', 'closedOn', 'date']) if (/^\d{4}-\d{2}-\d{2}/.test(out[k] || '')) out[k] = displayDate(out[k], getLanguage());
-  for (const k of ['dueBy', 'until', 'from', 'marked', 'safe']) {
-    if (/^\d{4}-\d{2}-\d{2}$/.test(out[k] || '')) out[k] = new Intl.DateTimeFormat(locale(), { day: 'numeric', month: 'short' }).format(new Date(`${out[k]}T00:00:00`));
-  }
+  for (const k of ['last', 'start', 'end', 'closedOn', 'date']) if (/^\d{4}-\d{2}-\d{2}/.test(out[k] || '')) out[k] = displayDate(out[k], lang);
+  for (const k of ['dueBy', 'until', 'from', 'marked', 'safe']) if (/^\d{4}-\d{2}-\d{2}$/.test(out[k] || '')) out[k] = dayMonth(out[k]);
   if (out.by === '') out.by = '—';
+  Object.freeze(out);
+  if (keep) shownOf.set(params, { lang, out });
   return out;
 }
 
@@ -315,7 +325,7 @@ function monthTitle(life, said) {
 function shortDay(iso) {
   const date = new Date(`${iso}T00:00:00`);
   const sameYear = date.getFullYear() === new Date().getFullYear();
-  return new Intl.DateTimeFormat(locale(), { day: 'numeric', month: 'short', ...(sameYear ? {} : { year: 'numeric' }) }).format(date);
+  return dates({ day: 'numeric', month: 'short', ...(sameYear ? {} : { year: 'numeric' }) }).format(date);
 }
 
 // Closed (Purchase orders): how the PO ended as far as Talentia's lists said, and since when they no longer show it; a
@@ -339,8 +349,6 @@ function fillClosed(ctx, el) {
   const next = keepNext(ctx, el, life, onCheck);
   el.replaceChildren(cellTitle(life, tip), ...(note ? [h('div', { class: 'lc-note', 'data-testid': 'lc-note' }, note)] : []), ...(next ? [next] : []));
 }
-
-const timeOf = (ts) => new Intl.DateTimeFormat(locale(), { hour: '2-digit', minute: '2-digit' }).format(ts);
 
 function fillCell(ctx, el) {
   const { src, onCheck } = cells.get(el);

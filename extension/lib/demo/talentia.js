@@ -89,6 +89,7 @@ import { fixture, render, dateParts, isoToFr, frToIso, isValidFrDate, escapeHtml
 import * as D from './data.js';
 import { utf8, textOf, randomBytes, hex, base64, concat, indexOf, block, sameText } from './bytes.js';
 import { crc32 } from '../zip.js';
+import { zonedMidnight, zonedDay } from '../days.js';
 import { VDOC, vdocRecord, renderVdocList, renderVdocTasks, renderVdocOtherPage, renderVdocDocument, renderVdocSignedOut, renderIdpSignIn, pdfKey, MOCK_PDF, documentPath } from './vdoc.js';
 import { MOCK_SIGN_IN } from './organization.js';
 
@@ -183,10 +184,12 @@ export const DEFAULT_SCENARIO = Object.freeze({
 
 // ---------------------------------------------------------------- state
 
-export function createState(initial) {
+export function createState(initial, { log = true } = {}) {
   const state = {
     initial, scenario: {}, orders: [], sessions: new Map(), defaultSession: null, autoSuspended: false,
     counters: {}, requests: [], loggedBytes: 0, expireMatches: 0,
+    // Whether requests are logged (state.requests, /__mock/requests): the demo never reads them (1.64.1).
+    log,
     // POs whose receipt page is open (observed 2026-11-28: opening Réception partielle locks the PO until Réceptionner or
     // Abandonner): order id → the function session holding it.
     locks: new Map(),
@@ -307,7 +310,7 @@ function makeOrder(state, spec = {}) {
 // A PO's text as Talentia lists it (observed 2026-12-02): its dates as epoch ms (Paris midnights), no end as a far-future
 // day, who wrote it "unknown"; ids count for every text of Talentia.
 const NO_TEXT_END = 190288306800000;
-const parisMidnight = (iso) => new Date(`${iso}T00:00:00+01:00`).getTime();
+const parisMidnight = (iso) => zonedMidnight(...iso.split('-').map(Number));
 // A PO's texts are on it, or on its working copy once its view was opened (observed 2026-12-04).
 const TEXT_OWN = 'EngEngagementEntete';
 const TEXT_COPY = 'EngEngagementEnteteTravail';
@@ -319,7 +322,7 @@ const copyKey = (order) => `${order?.raw.fkSociete || D.COMPANIES[0].ukCode}__2_
 function makeText(state, order, { name = 'Note', text = '', from, until = null, at = Date.now(), entityType = TEXT_OWN } = {}) {
   state.counters.nextTextId ??= 1;
   return {
-    id: state.counters.nextTextId++, name, textAttachment: text, dateDebut: parisMidnight(from || new Date().toISOString().slice(0, 10)),
+    id: state.counters.nextTextId++, name, textAttachment: text, dateDebut: parisMidnight(from || dateParts().iso),
     dateFin: until ? parisMidnight(until) : NO_TEXT_END, textAttachmentType: 'NOTE', textAttachmentStatus: 'NOTE', creationDate: at, lastModifiedDate: at,
     createdBy: 'unknown', lastModifiedBy: 'unknown', entityType, entityId: order.raw.id, filter: MANAGEMENT_UNIT,
     headers: `${order.raw.fkSociete || D.COMPANIES[0].ukCode};;2;${order.raw.numeroEngagement}`,
@@ -487,12 +490,14 @@ export async function handle(state, req, res, secret) {
   }
   if (STATIC_RE.test(ctx.path)) return send(ctx, 200, '', STATIC_TYPES[ctx.path.split('.').pop().toLowerCase()]);
 
-  const headers = {};
-  for (const h of LOGGED_HEADERS) if (req.headers[h] !== undefined) headers[h] = h === 'csrftoken' ? REDACTED : req.headers[h];
-  ctx.entry = { seq: ++state.counters.seq, time: new Date().toISOString(), method: req.method, path: req.url, headers, body: loggedBody(type, body), status: null };
-  state.requests.push(ctx.entry);
-  state.loggedBytes += ctx.entry.body.length;
-  while (state.requests.length > MAX_LOGGED || (state.loggedBytes > LOGGED_BYTES && state.requests.length > 1)) state.loggedBytes -= state.requests.shift().body.length;
+  if (state.log) {
+    const headers = {};
+    for (const h of LOGGED_HEADERS) if (req.headers[h] !== undefined) headers[h] = h === 'csrftoken' ? REDACTED : req.headers[h];
+    ctx.entry = { seq: ++state.counters.seq, time: new Date().toISOString(), method: req.method, path: req.url, headers, body: loggedBody(type, body), status: null };
+    state.requests.push(ctx.entry);
+    state.loggedBytes += ctx.entry.body.length;
+    while (state.requests.length > MAX_LOGGED || (state.loggedBytes > LOGGED_BYTES && state.requests.length > 1)) state.loggedBytes -= state.requests.shift().body.length;
+  }
 
   const expiry = state.scenario.expireAfter;
   if (expiry && expiry.path && (req.url.includes(expiry.path) || safeDecode(req.url).includes(expiry.path))) {
@@ -1683,7 +1688,7 @@ function updateReceiptLines(ctx, f) {
     }
     if (!Number.isFinite(qty) || qty < 0) return jboss(ctx);
     if (amountLine) Object.assign(row, { montantRecu: round2(qty), quantiteRecu: 0, montantReceptionne: round2(qty) });
-    else Object.assign(row, { quantiteRecu: qty, quantiteReceptionne: qty, montantReceptionne: round2(qty * (Number(row.prixUnitaire) || 0)) });
+    else Object.assign(row, { quantiteRecu: qty, quantiteReceptionne: qty, montantReceptionne: lineAmount(qty, Number(row.prixUnitaire) || 0) });
     const over = row.montantReceptionne > row.montantSolde + 0.001;
     Object.assign(row, { status: over ? 'error' : null, message: over ? OVER_RECEIPT : '' });
     updates.push({
@@ -1896,8 +1901,8 @@ const allTexts = (state) => state.orders.flatMap((o) => (o.texts || []).map((x) 
 const textPath = (sid, page) => `/talentiafinance/dashboard/control.action?path=manageTextAttachment/${page}&amp;push=true&amp;sessionId=${sid}`;
 const frDay = (ms) => {
   if (!ms || ms >= NO_TEXT_END) return '';
-  const d = new Date(ms + 3600000);
-  return `${String(d.getUTCDate()).padStart(2, '0')}/${String(d.getUTCMonth() + 1).padStart(2, '0')}/${d.getUTCFullYear()}`;
+  const [y, m, d] = zonedDay(ms).split('-');
+  return `${d}/${m}/${y}`;
 };
 const fromFr = (v) => {
   const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(String(v || ''));

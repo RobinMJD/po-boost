@@ -3,14 +3,14 @@ import { openExternal } from '../ui/open.js';
 import { openModal, toast, busyClick } from '../ui/components.js';
 import { t, tn, getLanguage, errorText } from '../lib/i18n.js';
 import { draftTotal, fingerprint, findPossibleDuplicates, cloneAsNewDraft, draftSignature, lineReference, ownReference } from '../lib/model.js';
-import { displayMoney, displayNumber, displayDate, lineTotal, todayIso } from '../lib/format.js';
+import { displayMoney, displayNumber, displayDate, lineTotal, todayIso, numberFormat, localeOf } from '../lib/format.js';
 import * as store from '../lib/store.js';
 import {
   submitPurchaseOrder, Phase, UNSAFE_TO_RESEND, assessOrder, findCreatedOrder, createdOrderCandidates, expectedCentsOf, supplierAddressText,
 } from '../lib/talentia/service.js';
 import { ErrorKind, TalentiaError } from '../lib/talentia/http.js';
 import { lifeOf, lifecycleTimeline } from '../ui/lifecycle.js';
-import { openPoDetails } from './po-details.js';
+import { openPoDetails, kv } from './po-details.js';
 import { attachmentsBlock, fileSize } from '../ui/attachments.js';
 import { isOn } from '../lib/features.js';
 import { insights, financeOf } from '../lib/insights.js';
@@ -83,8 +83,6 @@ export function openReview(ctx, draft, { onFinished, onUseAgain }) {
       onFinished?.(state.finished || 'cancelled');
     },
   });
-
-  const kv = (rows) => h('div', { class: 'kv' }, ...rows.filter(([, v]) => v != null && v !== '').flatMap(([k, v]) => [h('div', { class: 'k' }, k), h('div', { class: 'v' }, v)]));
 
   // Names as Talentia has them for these codes (what the PO will carry), and what the draft said when it differs.
   function supplierView() {
@@ -619,7 +617,7 @@ export function openReview(ctx, draft, { onFinished, onUseAgain }) {
 
   function renderBudgetCheck() {
     if (!state.budget?.length) return null;
-    const pct = (share) => new Intl.NumberFormat(lang === 'fr' ? 'fr-FR' : 'en-GB', { style: 'percent', maximumFractionDigits: 0 }).format(share);
+    const pct = (share) => numberFormat(localeOf(lang), { style: 'percent', maximumFractionDigits: 0 }).format(share);
     return h('div', { class: `banner ${state.budget.some((b) => b.level === 'over') ? 'bad' : 'warn'}`, style: { marginBottom: 0 }, 'data-testid': 'budget-impact' }, icon('target'),
       h('div', { class: 'grow' }, ...state.budget.map((b) => h('div', null,
         t('rv.budget', { name: b.line.name, pct: pct(b.share), used: displayMoney(b.after, lang), amount: displayMoney(b.line.amount, lang) })))));

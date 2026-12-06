@@ -3,15 +3,14 @@
 // counts it in estimated days (its amounts ÷ the rate). Kept in this browser only (store.KEYS.poRates), never in backups:
 // { "company|PO number": { r: rate, at } }. A PO Talentia's lists no longer show is forgotten, and MAX_RATES POs at most
 // are kept. Pure functions.
-import { unitsKey } from './po-units.js';
 import { unitsOfLines } from './receipt-plan.js';
 import { displayNumber } from './format.js';
+import { orderKey, isPoKey, stillListed } from './po-key.js';
 
 export const MAX_RATES = 1000;
 export const MAX_RATE = 10_000_000;
 // Talentia's code for days (its lines show it, "23 J"): estimated days read the same as counted ones.
 export const DAY_UNIT = 'J';
-const KEY = /^[A-Za-z0-9_.-]{0,20}\|\d{1,12}$/;
 const isMap = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
 
 // A day rate as kept: above zero, at most MAX_RATE, in cents; null otherwise.
@@ -28,18 +27,18 @@ export function ratesMapOf(value) {
   if (!isMap(value)) return out;
   for (const [key, e] of Object.entries(value)) {
     const r = isMap(e) ? validRate(e.r) : null;
-    if (KEY.test(key) && r != null && r === e.r) out[key] = { r, at: Number(e.at) || 0 };
+    if (isPoKey(key) && r != null && r === e.r) out[key] = { r, at: Number(e.at) || 0 };
   }
   return out;
 }
 
 // `order`'s day rate, or null.
-export const rateOf = (map, order) => (order ? map?.[unitsKey(order)]?.r ?? null : null);
+export const rateOf = (map, order) => (order ? map?.[orderKey(order)]?.r ?? null : null);
 
 // The kept rates with `order`'s set to `rate` (null: removed); the value as it was when nothing changes.
 export function withPoRate(value, order, rate, now = Date.now()) {
-  const key = unitsKey(order);
-  if (!KEY.test(key)) return value;
+  const key = orderKey(order);
+  if (!isPoKey(key)) return value;
   const map = ratesMapOf(value);
   const r = rate == null ? null : validRate(rate);
   if (rate != null && r == null) return value;
@@ -49,11 +48,12 @@ export function withPoRate(value, order, rate, now = Date.now()) {
   return compactPoRates(map);
 }
 
-// Without the POs Talentia's lists no longer show (`orders`: both lists, read in full).
-export function prunePoRates(value, orders) {
+// Without the POs Talentia's lists no longer show (`orders`: both lists of `company`, read in full; `company`: their
+// rows' when not given). Another company's POs stay (1.64.1: reading one company's lists forgot the others').
+export function prunePoRates(value, orders, company = '') {
   const map = ratesMapOf(value);
-  const listed = new Set((orders || []).map(unitsKey));
-  const kept = Object.fromEntries(Object.entries(map).filter(([key]) => listed.has(key)));
+  const keep = stillListed(orders, company);
+  const kept = Object.fromEntries(Object.entries(map).filter(([key]) => keep(key)));
   return Object.keys(kept).length === Object.keys(map).length ? value : kept;
 }
 

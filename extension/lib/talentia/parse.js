@@ -105,9 +105,12 @@ export function receiptPageProblem(html, sid, po) {
   const formTag = /<form\b[^>]*\bname="engEngagementLigneTravailForm"[^>]*>/i.exec(text)?.[0] || '';
   const anyForm = formTag || /<form\b[^>]*\baction="[^"]*sessionId=[^"]*"[^>]*>/i.exec(text)?.[0] || '';
   const action = decodeEntities(/\baction="([^"]*)"/i.exec(anyForm)?.[1] || '');
-  // The session the page belongs to: its form's, else the one it names, else the one most of its links name.
-  const linked = [...text.matchAll(/[?&](?:amp;)?sessionId=([0-9]+\.[0-9]+)/g)].map((m) => m[1]);
-  const most = linked.sort((a, b) => linked.filter((x) => x === b).length - linked.filter((x) => x === a).length)[0];
+  // The session the page belongs to: its form's, else the one it names, else the one most of its links name (the first
+  // named of those).
+  const counts = new Map();
+  for (const m of text.matchAll(/[?&](?:amp;)?sessionId=([0-9]+\.[0-9]+)/g)) counts.set(m[1], (counts.get(m[1]) || 0) + 1);
+  let most;
+  for (const [id, n] of counts) if (most === undefined || n > counts.get(most)) most = id;
   const seen = /[?&]sessionId=([0-9]+(?:\.[0-9]+)?)/.exec(action)?.[1] || extractInputValue(text, '__com.lswe.sessionId__') || most || null;
   const number = extractInputValue(text, 'numeroEngagement');
   const out = {
@@ -152,10 +155,6 @@ export function extractTextsPaths(html) {
   return [...String(html || '').matchAll(TEXTS_LINK)].map((m) => decodeEntities(m[1]));
 }
 
-export function extractAttachmentsPath(html) {
-  return extractAttachmentsPaths(html)[0] || null;
-}
-
 // Where the attachments page uploads files (its upload widget's saveUrl): { entity, ref }.
 export function extractAttachmentTarget(html) {
   const m = /attachment\/upload\?entity=([A-Za-z]+)(?:&|&amp;)ref=(\d+)/.exec(html || '');
@@ -196,11 +195,6 @@ export function extractPoNumber(html) {
   return v && /^\d+$/.test(v.trim()) ? v.trim() : null;
 }
 
-export function extractTitle(html) {
-  const m = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(html || '');
-  return m ? stripTags(m[1]) : '';
-}
-
 export function isLoginPage(html) {
   const t = html || '';
   return /id="login-form"/i.test(t) && /name="password"/i.test(t);
@@ -210,20 +204,23 @@ export function isLinesEntryPage(html) {
   return /engEngagementLigneTravailForm/.test(html || '') && /\$\('#c_table'\)\.tsweKendoTable\(/.test(html || '');
 }
 
-// Returns null when the page is not a known error page.
+// An HTML document: only a page can be an error page, never a JSON, x-tswe or <ajax-response> answer (1.64.1: those
+// carry what users typed, "erreur 404 : …" included).
+const HTML_DOCUMENT = /^\s*(?:<!doctype html|<html)/i;
+
+// Talentia's or JBoss's error page: { code, message }, else null. Only where those pages say it (1.64.1): JBoss's by its
+// title or heading (its page's text, shown one click away), Talentia's "Erreur NNN: …" inside its error-page block (its
+// message). Never what a field of a page holds.
 export function detectErrorPage(html) {
-  const t = html || '';
-  const jboss = /JBossWeb[^<]*Rapport d'erreur|Etat HTTP (\d{3})/i.exec(t);
-  if (jboss) {
-    const code = /Etat HTTP (\d{3})/i.exec(t);
-    return { code: code ? Number(code[1]) : 500, message: stripTags(t).slice(0, 300) };
-  }
-  const tal = /Erreur (\d{3})\s*:\s*([^<]{0,200})/i.exec(t);
+  const t = String(html || '');
+  if (!HTML_DOCUMENT.test(t)) return null;
+  const heading = /<h1\b[^>]*>\s*Etat HTTP (\d{3})/i.exec(t);
+  if (heading || /<title\b[^>]*>\s*JBossWeb\b/i.test(t)) return { code: heading ? Number(heading[1]) : 500, message: stripTags(t).slice(0, 300) };
+  const open = /<([a-z][a-z0-9]*)\b[^>]*\bclass=(["'])[^"']*\berror-page\b[^"']*\2[^>]*>/i.exec(t);
+  const tal = open ? /(?:^|>)\s*Erreur (\d{3})\s*:\s*([^<]{0,200})/i.exec(innerOf(t, open[1], open.index + open[0].length)) : null;
   if (tal) return { code: Number(tal[1]), message: decodeEntities(tal[2]).trim() };
-  if (/contentPage=\/error\/(\d{3})\.jsp/.test(t)) {
-    return { code: Number(/contentPage=\/error\/(\d{3})\.jsp/.exec(t)[1]), message: '' };
-  }
-  return null;
+  const page = /contentPage=\/error\/(\d{3})\.jsp/.exec(t);
+  return page ? { code: Number(page[1]), message: '' } : null;
 }
 
 // Validation messages rendered by Struts/Talentia (".alert-danger").
