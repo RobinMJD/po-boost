@@ -1,5 +1,6 @@
 // What the end-to-end tests share: PO Boost built for the tests and opened in Chrome for Testing, its script errors
-// collected, everything removed once closed; a key the page has handled; days as the browser counts them.
+// collected, everything removed once closed; a key the page has handled; a state waited for; days as the browser counts
+// them.
 import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -38,14 +39,25 @@ export async function openPoBoost({ name, build, launch = {}, errors, ready = nu
   }
 }
 
-// Presses `key`, then waits until the page has handled it: its keyup seen, and the task after it run (a check that
-// nothing happened then holds).
-export async function pressHandled(page, key) {
+// Runs `act` (keys pressed or let go), then waits until the page has handled its last key: its keyup seen, and the task
+// after it run (a check that nothing happened then holds).
+export async function keyHandled(page, act) {
   await page.evaluate(() => {
     window.__e2eKeyHandled = new Promise((resolve) => window.addEventListener('keyup', () => setTimeout(resolve), { once: true, capture: true }));
   });
-  await page.keyboard.press(key);
+  await act();
   await page.evaluate(() => window.__e2eKeyHandled);
+}
+export const pressHandled = (page, key) => keyHandled(page, () => page.keyboard.press(key));
+
+// Waits until `check()` (async or not) gives a truthy value, for a state only a check from here can see (the mock's, the
+// browser's storage, what the page logged): checked every 100 ms, `timeout` ms at most.
+export async function until(check, { timeout = 20000, what = String(check) } = {}) {
+  const end = Date.now() + timeout;
+  while (!(await check())) {
+    if (Date.now() > end) throw new Error(`still false after ${timeout} ms: ${what.slice(0, 160)}`);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
 }
 
 const two = (n) => String(n).padStart(2, '0');

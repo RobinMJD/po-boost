@@ -2,9 +2,9 @@
 
 **Create, follow and receive Talentia Finance purchase orders from clean, full-page screens.**
 
-PO Boost is a Chrome and Edge extension for people who buy through Talentia Finance. It works through your own Talentia session and Talentia's own pages, with checks and shortcuts around them: the same work, just faster and nicer.
+PO Boost is a Microsoft Edge extension for people who buy through Talentia Finance. It works through your own Talentia session and Talentia's own pages, with checks and shortcuts around them: the same work, just faster and nicer.
 
-Current version: **v1.64.1**
+Current version: **v1.64.2**
 
 ![PO Boost's purchase orders, by stage](store/assets/en/1-purchase-orders.png)
 
@@ -35,7 +35,7 @@ Screenshots use the built-in demo: every name, supplier and amount is made up.
 
 ## Get Started
 
-1. Install PO Boost in Microsoft Edge or Google Chrome (or [load it from source](#build-and-load-locally)).
+1. Install PO Boost in Microsoft Edge (or [load it from source](#build-and-load-locally)).
 2. Click its toolbar icon. PO Boost opens in a full browser tab.
 3. **Set it up for your organization** (asked once, changed later in *Settings & help → General*):
    - **Settings file**: the `.json` file your organization gives you;
@@ -75,7 +75,7 @@ Read the complete [privacy policy](PRIVACY.md).
 
 ## Requirements And Limits
 
-- Microsoft Edge or Google Chrome 116 or later (not in private windows).
+- Microsoft Edge 116 or later (not in private windows).
 - A Talentia Finance account with access to purchase orders (*engagements*); VDoc for approvals, if your organization uses it.
 - PO Boost follows Talentia's own pages and rules: it cannot do what your Talentia account cannot. Talentia's pages can change; PO Boost then says what it could not read rather than guess.
 - [Limitations](docs/user-guide.md#limitations) lists what is inferred rather than observed.
@@ -86,7 +86,7 @@ Read the complete [privacy policy](PRIVACY.md).
 
 PO Boost is plain JavaScript modules, with no build step. Development tooling lives in `dev/` and needs Node.js 24 or later.
 
-1. Open `edge://extensions` or `chrome://extensions` and turn on **Developer mode**.
+1. Open `edge://extensions` and turn on **Developer mode**.
 2. **Load unpacked**, and choose the `extension/` folder.
 3. Pin **PO Boost** and click it.
 

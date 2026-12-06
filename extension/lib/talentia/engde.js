@@ -335,7 +335,7 @@ export class EngdeSession {
   }
 
   check(res, label) {
-    const err = P.detectErrorPage(res.text);
+    const err = P.errorPageOf(res);
     if (res.status >= 400 || err) {
       const code = err?.code || res.status;
       const kind = code === 403 ? ErrorKind.FORBIDDEN : ErrorKind.SERVER;
@@ -505,7 +505,7 @@ export class EngdeSession {
     }
     this.absorb(res.text);
     const alerts = P.extractAlerts(res.text);
-    const err = P.detectErrorPage(res.text);
+    const err = P.errorPageOf(res);
     const headerFormAgain = /engEngagementEnteteIdentificationForm/.test(res.text) && !P.isLinesEntryPage(res.text);
     const rejected = res.status === 200 && !poNumber && headerFormAgain && alerts.length > 0;
     const detail = alerts.length ? alerts.join(' • ') : err?.message || '';
@@ -651,7 +651,7 @@ export class EngdeSession {
       throw err;
     }
     this.absorb(res.text);
-    return { status: res.status, error: P.detectErrorPage(res.text), alerts: P.extractAlerts(res.text), url: res.url };
+    return { status: res.status, error: P.errorPageOf(res), alerts: P.extractAlerts(res.text), url: res.url };
   }
 
   // ---------------------------------------------------------------- receipts (ENRDE, observed 2026-11-27)
@@ -783,7 +783,7 @@ export class EngdeSession {
       throw err;
     }
     this.absorb(res.text, 'list');
-    return { status: res.status, error: P.detectErrorPage(res.text), alerts: P.extractAlerts(res.text), list: res.text.includes('engEngagementEnteteValue') };
+    return { status: res.status, error: P.errorPageOf(res), alerts: P.extractAlerts(res.text), list: res.text.includes('engEngagementEnteteValue') };
   }
 
   async rowActions(order) {

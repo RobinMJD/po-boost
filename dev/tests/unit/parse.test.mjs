@@ -222,6 +222,14 @@ describe('pages', () => {
     // A page whose field, title or text holds it.
     const view = loadFixture('view-page.html').replace('</body>', `<input id="libelle" name="libelle" value="${typed}"/><p>Erreur 500 : ${typed}</p><title>${typed}</title></body>`);
     assert.equal(P.detectErrorPage(view), null);
+    // Talentia's error page as served (its warning box in a card, no class of its own); a warning box saying something else,
+    // or quoting an error further on, is not one.
+    assert.deepEqual(P.detectErrorPage(loadFixture('view-page.html').replace('</body>', '<div class="card"><span class="alert alert-warning">Erreur 403: Vous n&#39;avez pas la permission.</span><br/></div></body>')),
+      { code: 403, message: "Vous n'avez pas la permission." });
+    assert.equal(P.detectErrorPage(loadFixture('view-page.html').replace('</body>', `<span class="alert alert-warning">Attention : ${typed}</span></body>`)), null);
+    // Sent to Talentia's error page: an error whatever the page says; another address with the same words in its query is not.
+    assert.deepEqual(P.errorPageOf({ url: 'https://talentia.example/talentiafinance//dashboard-layout/wrapper.jsp?contentPage=/error/403.jsp', text: '<html><body></body></html>' }), { code: 403, message: '' });
+    assert.equal(P.errorPageOf({ url: 'https://talentia.example/talentiafinance/x.action?q=contentPage%3D%2Ferror%2F403.jsp', text: '{}' }), null);
     // Talentia's error page whose message quotes a field: its code and its own words only.
     const quoted = loadFixture('table-action-500.html').replace('<br/>', `<br/><input name="libelle" value="Erreur 404: x"/>`);
     assert.deepEqual(P.detectErrorPage(quoted), { code: 500, message: 'Erreur interne serveur.' });

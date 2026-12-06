@@ -8,7 +8,7 @@ import { startMockTalentia } from '../../mock-talentia/server.mjs';
 import { unprotectBackup } from '../../../extension/lib/protect.js';
 import { daysLeftUntil, alertLevel, dayTimeLeft, receiptDueDay } from '../../../extension/lib/receipt-months.js';
 import { unzip } from '../helpers/unzip.mjs';
-import { openPoBoost, localDay, localMonth } from '../helpers/e2e.mjs';
+import { openPoBoost, localDay, localMonth, keyHandled, pressHandled, until } from '../helpers/e2e.mjs';
 import { EARLIER_FORMATS } from '../../../extension/lib/backup.js';
 
 let mock;
@@ -62,10 +62,7 @@ async function startOver(page) {
 
 // Leaves no dialog open (a failed test must not block the next ones).
 async function closeDialogs(page) {
-  for (let i = 0; i < 5 && await page.locator('.modal-backdrop').count(); i++) {
-    await page.keyboard.press('Escape');
-    await page.waitForTimeout(100);
-  }
+  for (let i = 0; i < 5 && await page.locator('.modal-backdrop').count(); i++) await pressHandled(page, 'Escape');
 }
 
 // A PO's page shows one section at a time (1.62): its tab, chosen.
@@ -219,8 +216,13 @@ test('the page builds its DOM without markup: no inline handler accepted, icons 
 test('the page runs under its security policy: other servers and markup are refused', async () => {
   const from = scriptErrors.length;
   const out = await app.evaluate(async () => {
-    const seen = [];
-    const note = (e) => seen.push(e.effectiveDirective);
+    const seen = new Set();
+    let reported;
+    const both = new Promise((resolve) => { reported = resolve; });
+    const note = (e) => {
+      seen.add(e.effectiveDirective);
+      if (seen.size === 2) reported();
+    };
     document.addEventListener('securitypolicyviolation', note);
     const fetched = await fetch('https://example.invalid/').then(() => 'loaded', (err) => err.name);
     let markup = 'assigned';
@@ -229,13 +231,14 @@ test('the page runs under its security policy: other servers and markup are refu
     } catch (err) {
       markup = err.name;
     }
-    await new Promise((resolve) => setTimeout(resolve, 300));
+    // Each refusal is reported as an event, after it: both are waited for (5 s at most, then what came is said).
+    await Promise.race([both, new Promise((resolve) => setTimeout(resolve, 5000))]);
     document.removeEventListener('securitypolicyviolation', note);
-    return { fetched, markup, violations: [...new Set(seen)].sort() };
+    return { fetched, markup, violations: [...seen].sort() };
   });
-  // Chrome reports both refusals on the console: expected here, so they are not script errors.
-  await app.waitForTimeout(500);
+  // Chrome reports both refusals on the console too, a moment after: expected here, so they are not script errors.
   const expected = (e) => /example\.invalid|TrustedHTML/.test(e);
+  await until(() => [/example\.invalid/, /TrustedHTML/].every((re) => scriptErrors.slice(from).some((e) => re.test(e))), { timeout: 10000, what: 'both refusals on the console' });
   scriptErrors.splice(from, scriptErrors.length - from, ...scriptErrors.slice(from).filter((e) => !expected(e)));
   assert.deepEqual(out, { fetched: 'TypeError', markup: 'TypeError', violations: ['connect-src', 'require-trusted-types-for'] });
 });
@@ -706,8 +709,9 @@ test('POs Talentia no longer lists are under Closed, saying how they ended; a se
   // A double click on its number opens one dialog, and the second click does not close it.
   await row.getByTestId('po-open').dblclick();
   const details = app.getByTestId('po-details');
+  // Both clicks are handled as they come (the dialog opens on the first, nothing waits before it): what they did shows
+  // once the dialog has read its PO.
   await details.getByTestId('po-timeline').waitFor();
-  await app.waitForTimeout(600);
   assert.equal(await app.locator('[data-testid="po-details"]').count(), 1);
   // Closed: how it ended and its amounts first.
   assert.equal(await details.locator('.pd').getAttribute('data-stage'), 'closed');
@@ -1013,11 +1017,7 @@ async function rowAction(row, id, menu = 'row-menu') {
 // Waits until `fn`, run in the page (async or not), gives a truthy value. page.waitForFunction takes the promise an async
 // function returns for a truthy value, and returns at once: an async check needs this.
 async function waitUntil(page, fn, arg, { timeout = 20000 } = {}) {
-  const until = Date.now() + timeout;
-  while (!(await page.evaluate(fn, arg))) {
-    if (Date.now() > until) throw new Error(`waitUntil: still false after ${timeout} ms: ${String(fn).slice(0, 160)}`);
-    await page.waitForTimeout(100);
-  }
+  await until(() => page.evaluate(fn, arg), { timeout, what: `waitUntil: ${String(fn)}` });
 }
 
 // The window `width` px wide, the page laid out for it (its resize observers run, a frame drawn).
@@ -1163,7 +1163,8 @@ test('double clicks open one review and create exactly one purchase order', asyn
   await review.dblclick();
   const modal = app.getByTestId('review-modal');
   await modal.waitFor();
-  await app.waitForTimeout(500);
+  // Review & send runs once at a time: done once its button is no longer busy, a second run would have opened its dialog.
+  await app.waitForFunction(() => !document.querySelector('[data-testid="review-button"][data-busy]'));
   assert.equal(await app.getByTestId('review-modal').count(), 1, 'one review dialog');
   await acknowledgeReview(modal);
   await modal.getByTestId('codes-ok').waitFor({ timeout: 30000 });
@@ -1274,7 +1275,8 @@ test('a page left never writes its draft back: a PO used as a starting point sta
     await draftFromSentPo();
     const started = await app.evaluate(() => window.__poBoost.draft.id);
     assert.notEqual(started, left);
-    // Long enough for the page left to have read the supplier and written back, if it could.
+    // Long enough for the page left to have read the supplier and written back, if it could: a sleep, as what must not
+    // happen (that page writing, if it reads at all once left) is the subject, and has no sign of its own.
     await app.waitForTimeout(2000);
     assert.ok(!(await app.evaluate(() => window.__poBoost.savedIds)).includes(left), 'the page left wrote its draft back');
     assert.equal(await app.evaluate(() => window.__poBoost.draft.id), started);
@@ -1392,7 +1394,8 @@ async function downloadsOf(page, act, { settle = 0 } = {}) {
   }
   return seen;
 }
-// Long enough for the download of a second click to start.
+// Long enough for the download of a second click to start: a sleep, as no second download (nothing to wait for) is what
+// these checks are about.
 const SECOND_DOWNLOAD_MS = 1500;
 const contentOf = async (download) => JSON.parse(await readFile(await download.path(), 'utf8'));
 
@@ -1790,12 +1793,22 @@ test('VDoc: signed out at first, connects through VDoc\'s own sign-in, then show
   assert.equal(await send.getAttribute('rel'), 'noopener');
   assert.equal(await cell(table, '95982').getAttribute('data-phase'), 'approval', 'read from its own page now');
   await shot(app, '22-vdoc-your-turn');
-  // A double click opens VDoc once.
+  // A double click opens VDoc once: its first click opens the tab, the second one is refused (its default prevented).
   const pagesBefore = context.pages().length;
+  await app.evaluate(() => {
+    window.__linkClicks = [];
+    window.__onLinkClick = (e) => { if (e.target.closest?.('[data-testid="lc-next"]')) window.__linkClicks.push(e.defaultPrevented); };
+    document.addEventListener('click', window.__onLinkClick);
+  });
+  const tabOpened = context.waitForEvent('page');
   await send.dblclick();
-  await app.waitForTimeout(1200);
+  const vdocTab = await tabOpened;
+  assert.deepEqual(await app.evaluate(() => {
+    document.removeEventListener('click', window.__onLinkClick);
+    return window.__linkClicks;
+  }), [false, true], 'the second click opens nothing');
   assert.equal(context.pages().length, pagesBefore + 1, 'one VDoc tab');
-  await context.pages().at(-1).close();
+  await vdocTab.close();
   await app.bringToFront();
 
   // PO Boost's VDoc requests (the order list and order pages; the tabs' own page loads aside) were reads, with VDoc's
@@ -2177,8 +2190,11 @@ test('favorites and tags: a colleague\'s PO followed, tagged and filtered; in ba
     const el = document.querySelector('tr[data-po="90100"] [data-testid="po-favorite"]');
     return el?.getAttribute('aria-pressed') === 'true' && el.getAttribute('aria-busy') !== 'true';
   });
-  await row('90100').getByTestId('po-favorite').evaluate((el) => el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 2 })));
-  await app.waitForTimeout(500);
+  // The star answers a click at once: one it took would be saving (busy) as the event returns.
+  assert.equal(await row('90100').getByTestId('po-favorite').evaluate((el) => {
+    el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 2 }));
+    return el.getAttribute('aria-busy');
+  }), null, 'the second click is not taken');
   assert.equal(await row('90100').getByTestId('po-favorite').getAttribute('aria-pressed'), 'true');
   assert.equal((await storage(app, ['poMarks'])).poMarks.pos['100001|90100']?.fav, true);
   await row('90100').getByTestId('po-favorite').click();
@@ -2610,15 +2626,15 @@ test('receipts: entered without opening anything in Talentia, more than expected
   await dialog.getByTestId('rd-qty').fill('1');
   await dialog.getByTestId('rd-line-ok').waitFor();
   // Enter held on Receive opens the confirmation, and never answers it (a dialog ignores the keyboard in its first 400 ms:
-  // waited here, as a quantity is typed first).
+  // waited here, as a quantity is typed first; a sleep, as that time is the guard's own).
   await app.waitForTimeout(450);
   await dialog.getByTestId('rd-submit').focus();
   await app.keyboard.down('Enter');
   await app.getByTestId('confirm-ok').waitFor();
   await app.waitForFunction(() => document.activeElement?.dataset.testid === 'confirm-ok');
   for (let i = 0; i < 3; i++) await app.keyboard.down('Enter');
-  await app.keyboard.up('Enter');
-  await app.waitForTimeout(300);
+  // Answered, the confirmation would close as the key is handled.
+  await keyHandled(app, () => app.keyboard.up('Enter'));
   assert.deepEqual([await app.getByTestId('confirm-ok').isVisible(), writes()], [true, 0], 'still asked, nothing booked');
   await app.getByTestId('confirm-cancel').click();
   await app.getByTestId('confirm-ok').waitFor({ state: 'detached' });
@@ -3872,7 +3888,7 @@ test('export: the columns shown, or columns of the user\'s choice in the order t
   await dialog.getByTestId('xc-clear').click();
   await dialog.getByTestId('xc-use-shown').check();
   await dialog.getByTestId('xc-cancel').click();
-  for (let i = 0; i < 20 && (await storage(app, ['settings'])).settings.exportColumns; i++) await app.waitForTimeout(100);
+  await waitUntil(app, () => chrome.storage.local.get('settings').then(({ settings }) => settings?.exportColumns === null));
   assert.equal((await storage(app, ['settings'])).settings.exportColumns, null);
 });
 
@@ -4458,7 +4474,9 @@ test('selection: POs ticked at once (a range with Shift), starred, tagged and ma
   const tagged = await marksOf();
   const tag = tagged.tags.find((x) => x.name === 'Q4 review');
   assert.ok(order.every((po) => tagged.pos[keyOf(po)].tags.includes(tag.id)));
-  await app.waitForTimeout(600);
+  // The list drawn again with the tag (a menu opened before that would close with it).
+  await app.waitForFunction((pos) => pos.every((po) => [...document.querySelectorAll(`[data-testid="talentia-table"] tr[data-po="${po}"] [data-testid="po-tag"]`)]
+    .some((chip) => chip.textContent === 'Q4 review')), order);
   // Given to all of them, the same choice takes it off.
   await app.getByTestId('bulk-bar').getByTestId('bulk-tag').click();
   await app.getByTestId('bulk-tag-item').filter({ hasText: 'Q4 review' }).click();
@@ -5119,8 +5137,8 @@ test('layout: lists keep to the screen at any width, the logo sits level with it
 test('no receipt page left open in Talentia: every one PO Boost opened was left (Réceptionner or Abandonner), no PO locked', async () => {
   await closeDialogs(app);
   // A receipt page being left (Abandonner on its way) is given the time to be.
-  const until = Date.now() + 10000;
-  while (Date.now() < until && (mock.state.locks.size || await app.evaluate(() => localStorage.getItem('po-boost.openReceipts')) !== null)) await app.waitForTimeout(100);
+  await until(async () => !mock.state.locks.size && await app.evaluate(() => localStorage.getItem('po-boost.openReceipts')) === null,
+    { timeout: 10000, what: 'no PO locked in the mock, no receipt page recorded as open' });
   assert.deepEqual([...mock.state.locks.keys()], []);
   assert.equal(await app.evaluate(() => localStorage.getItem('po-boost.openReceipts')), null, 'none recorded as open');
   // Which Finance session this is: a digest of its session cookie, read with the cookies permission (1.39), never kept. Finance's

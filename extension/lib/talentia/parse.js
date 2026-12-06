@@ -208,19 +208,33 @@ export function isLinesEntryPage(html) {
 // carry what users typed, "erreur 404 : …" included).
 const HTML_DOCUMENT = /^\s*(?:<!doctype html|<html)/i;
 
+// Talentia says an error in a warning box opening with it: <span class="alert alert-warning">Erreur 403: Vous n'avez pas…
+// (observed; its 403 page comes with HTTP 200, after a redirect to wrapper.jsp?contentPage=/error/403.jsp).
+const WARNING_BOX = /<([a-z][a-z0-9]*)\b[^>]*\bclass=(["'])[^"']*\balert-warning\b[^"']*\2[^>]*>/gi;
+
 // Talentia's or JBoss's error page: { code, message }, else null. Only where those pages say it (1.64.1): JBoss's by its
-// title or heading (its page's text, shown one click away), Talentia's "Erreur NNN: …" inside its error-page block (its
-// message). Never what a field of a page holds.
+// title or heading (its page's text, shown one click away), Talentia's by a warning box whose text starts with
+// "Erreur NNN:" (its message). Never what a field or the text of a page holds.
 export function detectErrorPage(html) {
   const t = String(html || '');
   if (!HTML_DOCUMENT.test(t)) return null;
   const heading = /<h1\b[^>]*>\s*Etat HTTP (\d{3})/i.exec(t);
   if (heading || /<title\b[^>]*>\s*JBossWeb\b/i.test(t)) return { code: heading ? Number(heading[1]) : 500, message: stripTags(t).slice(0, 300) };
-  const open = /<([a-z][a-z0-9]*)\b[^>]*\bclass=(["'])[^"']*\berror-page\b[^"']*\2[^>]*>/i.exec(t);
-  const tal = open ? /(?:^|>)\s*Erreur (\d{3})\s*:\s*([^<]{0,200})/i.exec(innerOf(t, open[1], open.index + open[0].length)) : null;
-  if (tal) return { code: Number(tal[1]), message: decodeEntities(tal[2]).trim() };
+  for (const box of t.matchAll(WARNING_BOX)) {
+    const said = /^Erreur (\d{3})\s*:\s*(.{0,200})/i.exec(stripTags(innerOf(t, box[1], box.index + box[0].length)));
+    if (said) return { code: Number(said[1]), message: said[2].trim() };
+  }
   const page = /contentPage=\/error\/(\d{3})\.jsp/.exec(t);
   return page ? { code: Number(page[1]), message: '' } : null;
+}
+
+// An answer that is Talentia's error page: by its text, or by where Talentia sent the request (a redirect to
+// wrapper.jsp?contentPage=/error/403.jsp, followed for reads) whatever the page says.
+export function errorPageOf(res) {
+  const page = detectErrorPage(res?.text);
+  if (page) return page;
+  const sent = /[?&]contentPage=\/error\/(\d{3})\.jsp/.exec(res?.url || '');
+  return sent ? { code: Number(sent[1]), message: '' } : null;
 }
 
 // Validation messages rendered by Struts/Talentia (".alert-danger").
