@@ -1,8 +1,9 @@
-// Store images of PO Boost (Chrome Web Store, Edge Add-ons), taken from the real extension against the mock Talentia and
-// VDoc: synthetic data only. Writes po-boost/store/assets/: per language (en, fr) five screenshots of 1280 × 800; the small
-// promotional tile (440 × 280, per language), the Edge logo (300 × 300) and the store icon (128 × 128).
+// Store images of PO Boost (Edge Add-ons), taken from the real extension against the mock Talentia and VDoc: synthetic
+// data only. Writes po-boost/store/assets/: per language (en, fr) the six screenshots of 1280 × 800 the store takes, the
+// small promotional tile (440 × 280) and the large one (1400 × 560, 1.64.4); the Edge logo (300 × 300) and the store icon
+// (128 × 128).
 // Usage (from po-boost/dev): node scripts/store-assets.mjs
-import { copyFile, mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -16,6 +17,11 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const out = path.resolve(here, '../../store/assets');
 const VIEWPORT = { width: 1280, height: 800 };
 const TAGLINE = { en: 'The same work, just faster and nicer', fr: 'Le même travail, en plus rapide et plus beau' };
+// What the large promotional tile says PO Boost does, in a few words each.
+const POINTS = {
+  en: ['Purchase orders with live checks', 'Approvals followed from VDoc', 'Month-end receipts in one screen'],
+  fr: ['Des commandes contrôlées en direct', 'Les validations suivies depuis VDoc', 'Les réceptions du mois en un écran'],
+};
 
 // The demo's purchase orders and templates (extension/lib/demo/scenario.js): made up, the same the demo shows.
 const ORDERS = demoOrders();
@@ -135,6 +141,12 @@ async function screens() {
       await app.getByTestId('nav-overview').click();
       await app.locator('.kpis').first().waitFor({ timeout: 30000 });
       await screenshot(app, path.join(dir, '5-finance-overview.png'));
+
+      // Home: what needs the user, each count leading to its list.
+      await app.getByTestId('nav-home').click();
+      await app.waitForFunction(() => [...document.querySelectorAll('[data-testid^="home-tile-"][data-count]')].some((el) => el.dataset.count !== ''), null, { timeout: 30000 });
+      await app.waitForFunction(() => !document.querySelector('[data-testid="home-tile-wait"]'), null, { timeout: 30000 });
+      await screenshot(app, path.join(dir, '6-home.png'));
     }
   } finally {
     await context?.close();
@@ -155,11 +167,33 @@ async function artwork() {
     await shot(`<html><body style="margin:0">${logoSvg({ size: 300 })}</body></html>`, { width: 300, height: 300 }, path.join(out, 'logo-300.png'));
     for (const lang of ['en', 'fr']) {
       await shot(`<html><body style="margin:0;width:440px;height:280px;display:flex;align-items:center;gap:22px;padding:0 34px;box-sizing:border-box;
-        background:linear-gradient(135deg,#4b30a6,#25135f);font-family:-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif">
+        background:radial-gradient(circle at 18% 20%,#5b3cc4 0,#3a2390 45%,#1d0f52 100%);font-family:-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif">
         <div style="flex:none;width:112px;height:112px">${logoSvg({ size: 112 })}</div>
         <div><div style="color:#fff;font-size:44px;font-weight:750;letter-spacing:-0.5px">PO Boost</div>
         <div style="margin-top:8px;color:#ddd4f5;font-size:19px;line-height:1.3">${TAGLINE[lang]}</div></div></body></html>`,
       { width: 440, height: 280 }, path.join(out, lang, 'promo-440x280.png'));
+      // The large tile: what PO Boost is, beside its purchase orders as this language's first screenshot shows them.
+      const list = (await readFile(path.join(out, lang, '1-purchase-orders.png'))).toString('base64');
+      const points = POINTS[lang].map((p) => `<li style="display:flex;align-items:center;gap:12px;margin-top:14px">
+        <span style="flex:none;width:26px;height:26px;border-radius:50%;background:#20c9a6;display:flex;align-items:center;justify-content:center">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#12073f" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></span>
+        <span>${p}</span></li>`).join('');
+      await shot(`<html><body style="margin:0;width:1400px;height:560px;overflow:hidden;position:relative;
+        background:radial-gradient(circle at 18% 20%,#5b3cc4 0,#3a2390 38%,#1d0f52 100%);font-family:-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif">
+        <div style="position:absolute;left:70px;top:0;bottom:0;width:560px;display:flex;flex-direction:column;justify-content:center">
+          <div style="display:flex;align-items:center;gap:24px"><div style="flex:none;width:104px;height:104px">${logoSvg({ size: 104 })}</div>
+          <div style="color:#fff;font-size:64px;font-weight:780;letter-spacing:-1px">PO Boost</div></div>
+          <div style="margin-top:18px;color:#e4dcfb;font-size:28px;line-height:1.3">${TAGLINE[lang]}</div>
+          <ul style="list-style:none;margin:16px 0 0;padding:0;color:#fff;font-size:22px;font-weight:550">${points}</ul>
+        </div>
+        <div style="position:absolute;left:690px;top:64px;width:900px;border-radius:14px;overflow:hidden;
+          box-shadow:0 30px 70px rgba(8,2,30,.55),0 0 0 1px rgba(255,255,255,.18)">
+          <div style="height:30px;background:#ece9f6;display:flex;align-items:center;gap:8px;padding-left:14px">
+            <span style="width:11px;height:11px;border-radius:50%;background:#f26d6d"></span><span style="width:11px;height:11px;border-radius:50%;background:#f5c04d"></span>
+            <span style="width:11px;height:11px;border-radius:50%;background:#5ccf6b"></span></div>
+          <img src="data:image/png;base64,${list}" style="display:block;width:900px;height:562px">
+        </div></body></html>`,
+      { width: 1400, height: 560 }, path.join(out, lang, 'promo-1400x560.png'));
     }
   } finally {
     await browser.close();

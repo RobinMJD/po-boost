@@ -65,5 +65,5 @@ Use the text in [certification-notes.txt](certification-notes.txt) for Partner C
 ## Assets
 
 - Store logo: `assets/logo-300.png` (300 × 300); store icon: `assets/icon-128.png`
-- Screenshots (1280 × 800, `assets/en/`): 1 purchase orders by stage; 2 a purchase order's page; 3 receiving the month's purchase orders; 4 a new purchase order; 5 the finance overview
-- Small promotional tile: `assets/en/promo-440x280.png` (440 × 280)
+- Screenshots (1280 × 800, `assets/en/`, French in `assets/fr/`): 1 purchase orders by stage; 2 a purchase order's page; 3 receiving the month's purchase orders; 4 a new purchase order; 5 the finance overview; 6 Home
+- Small promotional tile: `assets/en/promo-440x280.png` (440 × 280); large promotional tile: `assets/en/promo-1400x560.png` (1400 × 560); French ones in `assets/fr/`
