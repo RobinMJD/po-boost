@@ -14,7 +14,8 @@ Current version: **v1.64.4**
 - **Duplicate protection.** A possible duplicate is shown before sending, and a send interrupted halfway is never repeated blindly.
 - **Each purchase order followed to the end.** Its status in one line, every approval level and who it waits for (from VDoc), your next action, and what is received against the time gone.
 - **Receipts.** Enter what was received line by line, or this month's receipts of all your purchase orders in one screen. PO Boost checks the quantities first, books each receipt once, then checks it on Talentia's list. The latest receipt can be cancelled while finance has not validated its month.
-- **Finance pages.** Where the money stands, spend analysis, your budget lines, and the reports finance asks for, as Excel or CSV.
+- **Every purchase order, closed ones too.** Talentia's full list (*Tous*): purchase orders received in full or closed, however old, with quick filters and a period.
+- **Finance pages.** Where the money stands, spend analysis, your budget lines, and the reports finance asks for, as Excel or CSV, counting every purchase order Talentia lists you, with a status filter.
 - **Notes.** Your own follow-up on a purchase order, kept in this browser, and shared notes kept in Talentia for everyone who opens it, each clearly said for whom.
 - **Everyday shortcuts.** Quick search (Ctrl+K), renewing a purchase order for its next period, covering for a colleague, favorites and tags, attachments, encrypted backups and shared templates.
 - **English and French.**

@@ -177,6 +177,11 @@ export const DEFAULT_SCENARIO = Object.freeze({
   listaction500: 0,
   financeSso: 'tile',
   listFailures: null,
+  // The receipts list's "Tous" (1.65): true, Talentia answers it with the usual list (its buttons say so).
+  allListBroken: false,
+  // "Valider" (the company selected) in a window showing another list of the receipts function: true, it stays on it
+  // (not known; false: back to the usual list).
+  validerKeepsMode: false,
   vdoc: 'ok',
   vdocCategory: null,
   vdocSso: 'silent',
@@ -765,13 +770,15 @@ function listPage(ctx, f) {
 }
 
 // The receipts list's "Réceptionnés" and "Soldés" buttons (observed 2026-11-30): each shows the POs received in full, or
-// the closed ones, in this window, and back to the usual list when pressed again.
+// the closed ones, in this window, and back to the usual list when pressed again. "Tous" (observed 2026-12-08) shows the
+// three lists at once, the same way.
 function listModeToggle(ctx) {
   const f = fnSession(ctx.session, ctx.query.get('sessionId'));
-  const mode = { receptAction: 'received', soldeAction: 'closed' }[ctx.query.get('method')];
+  const mode = { receptAction: 'received', soldeAction: 'closed', allAction: 'all' }[ctx.query.get('method')];
   if ((f.fn || 'ENGDE') !== 'ENRDE' || !f.company || !mode || ctx.query.get('push') !== 'true') return talentia500(ctx);
   ctx.state.listModeToggles = (ctx.state.listModeToggles || 0) + 1;
-  Object.assign(f, { listMode: f.listMode === mode ? null : mode, page: 'list', entry: null, viewOrderId: null });
+  const next = f.listMode === mode || (mode === 'all' && ctx.state.scenario.allListBroken) ? null : mode;
+  Object.assign(f, { listMode: next, page: 'list', entry: null, viewOrderId: null });
   return html(ctx, 200, listPage(ctx, f));
 }
 const isSolde = (o) => String(o.raw.isSolde) === 'true';
@@ -908,7 +915,7 @@ function selectCriteria(ctx) {
   if (!D.findCompany(company)) {
     return html(ctx, 200, injectAlerts(page(ctx, 'function-page.html', f), [`L'unité comptable ${company || '(vide)'} n'existe pas.`]));
   }
-  Object.assign(f, { company, page: 'list', entry: null, viewOrderId: null, listMode: null });
+  Object.assign(f, { company, page: 'list', entry: null, viewOrderId: null, listMode: ctx.state.scenario.validerKeepsMode ? f.listMode : null });
   return html(ctx, 200, listPage(ctx, f));
 }
 
@@ -959,11 +966,14 @@ async function listOrders(ctx) {
   }
   // The list only exists after the selection criteria (company) were applied in this function session.
   // ENGDE lists POs being entered or approved (0, 8); ENRDE lists approved POs still to receive (2).
-  // In ENRDE, its POs received in full (status 3) and its closed ones are lists of their own (f.listMode).
+  // In ENRDE, its POs received in full (status 3) and its closed ones are lists of their own (f.listMode); "Tous" is
+  // the three at once.
   const toReceive = (o) => o.raw.statusEngagement === '2' && !isSolde(o) && Number(o.raw.montantReception || 0) < Number(o.raw.montantEngage || 0);
+  const receivedInFull = (o) => o.raw.statusEngagement === '3' && !isSolde(o);
   const inScope = (f.fn || 'ENGDE') !== 'ENRDE' ? (o) => ['0', '8'].includes(o.raw.statusEngagement)
-    : f.listMode === 'received' ? (o) => o.raw.statusEngagement === '3' && !isSolde(o)
-      : f.listMode === 'closed' ? isSolde : toReceive;
+    : f.listMode === 'received' ? receivedInFull
+      : f.listMode === 'closed' ? isSolde
+        : f.listMode === 'all' ? (o) => toReceive(o) || receivedInFull(o) || isSolde(o) : toReceive;
   let orders = f.company ? ctx.state.orders.filter((o) => o.raw.fkSociete === f.company && inScope(o)) : [];
   for (const sort of [...(request.isort || [])].reverse()) {
     const dir = sort?.dir === 'desc' ? -1 : 1;

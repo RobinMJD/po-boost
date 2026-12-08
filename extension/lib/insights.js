@@ -2,7 +2,7 @@
 // being entered, for a period, a scope (the user's POs, or all those PO Boost saw) and a dimension; and the POs worth a
 // look. Amounts are Talentia's, in the company's currency. A PO counts in the period of its date (Talentia's
 // dateEngagement).
-import { ledgerOf } from './ledger.js';
+import { ledgerOf, fullListAt } from './ledger.js';
 import { monthState } from './lifecycle.js';
 import { poPeriod, periodKey } from './pace.js';
 import { daysBetween, todayIso } from './format.js';
@@ -43,27 +43,29 @@ const dayOf = (ts) => (ts ? todayIso(new Date(ts)) : '');
 
 // Where a PO stands for the figures:
 //   entry: being entered (Talentia status 0); approval: awaiting approval (8); open: approved, something left to receive;
-//   completed: approved, nothing left to receive (received in full or closed), which includes a PO that left Talentia's
-//   receipts list; gone: left Talentia's lists before it was approved (deleted or refused: not counted);
+//   completed: approved, nothing left to receive (received in full, status 3, or closed), which includes a PO that left
+//   Talentia's receipts list; gone: left Talentia's lists before it was approved (deleted or refused: not counted);
 //   other: a status PO Boost does not know (not counted).
 export function stateOf(e) {
   const status = String(e?.status ?? '');
-  if (e?.goneAt) return status === '2' ? 'completed' : 'gone';
+  if (e?.goneAt) return status === '2' || status === '3' ? 'completed' : 'gone';
   if (status === '0') return 'entry';
   if (status === '8') return 'approval';
+  if (status === '3') return 'completed';
   if (status === '2') return e.closed || num(e.received) >= num(e.amount) - 0.005 ? 'completed' : 'open';
   return 'other';
 }
 
 // One PO's figures. `ordered`: what an approved PO commits (received + toReceive + released). A PO that left the receipts
-// list after PO Boost last saw it partly received was received in full or closed, which Talentia's lists do not say: it is
-// counted as received in full (`assumed`).
+// list after PO Boost last saw it partly received (status 2) was received in full or closed, which the usual lists do not
+// say: unless the lists of POs received in full or closed say which (`listedAs`, 1.65), it is counted as received in full
+// (`assumed`).
 export function factsOf(e) {
   const state = stateOf(e);
   const amount = round(num(e.amount));
   const seen = round(Math.min(num(e.received), amount));
   const approved = state === 'open' || state === 'completed';
-  const assumed = state === 'completed' && !!e.goneAt && !e.closed && seen < amount - 0.005;
+  const assumed = state === 'completed' && !!e.goneAt && !e.listedAs && String(e.status ?? '') === '2' && !e.closed && seen < amount - 0.005;
   const received = !approved ? 0 : assumed ? amount : seen;
   return {
     key: poKey(e.company, e.number), company: String(e.company || ''), number: String(e.number || ''), description: String(e.description || ''),
@@ -82,6 +84,7 @@ export function factsOf(e) {
     blocked: e.blocked === true, lastReceipt: e.lastReceipt || '', lastReceiptBy: e.lastReceiptBy || '',
     approvedOn: e.approvedOn || '', realizationDate: e.realizationDate || '',
     firstSeen: num(e.firstSeen), lastSeen: num(e.lastSeen), goneAt: num(e.goneAt) || null,
+    listedAs: e.listedAs || '', closed: e.closed === true, closedOn: e.closedOn || '',
   };
 }
 
@@ -234,12 +237,14 @@ export function watchList(facts, { today, periods = {} } = {}) {
 }
 
 // Everything the Finance overview shows for `company` ('' = all), on day `today`. `periods`: the periods the user set
-// (store KEYS.periods). `coverage`: how much of it PO Boost knows (POs seen since when, counted as received in full, with
-// no date).
-export function insights(stored, { today, scope = 'mine', period = 'fy', fyStart = 1, company = '', periods = {} } = {}) {
+// (store KEYS.periods). `state` (1.65): the POs counted, all or those in one state (STATE_FILTERS). `coverage`: how much of
+// it PO Boost knows (POs seen since when, counted as received in full, with no date; when Talentia's lists of POs received
+// in full and closed POs were last read in full, `full`).
+export function insights(stored, { today, scope = 'mine', period = 'fy', fyStart = 1, company = '', periods = {}, state = 'all' } = {}) {
   const entries = Object.values(ledgerOf(stored)).filter((e) => isMap(e) && (!company || e.company === company));
   const range = periodRange(PERIODS.includes(period) ? period : 'fy', today, fyStart);
-  const counted = entries.map(factsOf).filter((f) => f.state !== 'gone' && f.state !== 'other' && (scope === 'all' || f.mine));
+  const only = STATES.includes(state) ? state : null;
+  const counted = entries.map(factsOf).filter((f) => f.state !== 'gone' && f.state !== 'other' && (scope === 'all' || f.mine) && (!only || f.state === only));
   const facts = counted.filter((f) => inRange(f.date, range));
   const months = monthsOf(range, facts);
   const seen = entries.map((e) => num(e.firstSeen)).filter(Boolean);
@@ -249,6 +254,7 @@ export function insights(stored, { today, scope = 'mine', period = 'fy', fyStart
     coverage: {
       pos: entries.length, since: seen.length ? Math.min(...seen) : null, at: last.length ? Math.max(...last) : null,
       undated: range.from ? counted.filter((f) => !f.date).length : 0,
+      full: fullListAt(stored, company),
     },
   };
 }
@@ -260,6 +266,8 @@ export const GROUPINGS = Object.freeze([...DIMENSIONS, 'month', 'quarter', 'stat
 export const SPLITS = Object.freeze(['parts', 'quarter', 'month', 'none']);
 export const MEASURES = Object.freeze(['total', 'ordered', 'received', 'toReceive', 'approval', 'invoiced', 'notInvoiced']);
 export const STATES = Object.freeze(['entry', 'approval', 'open', 'completed']);
+// The POs the Finance pages can count (insights `state`, 1.65): all, or those in one state.
+export const STATE_FILTERS = Object.freeze(['all', ...STATES]);
 
 // The fiscal quarter of day `iso`, as 'yyyy-Qn' (yyyy: the year its fiscal year starts in).
 export function fiscalQuarter(iso, start = 1) {

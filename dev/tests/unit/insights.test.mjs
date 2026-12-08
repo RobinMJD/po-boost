@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { recordOrders, compactLedger, ledgerOf, LEDGER_RETENTION } from '../../../extension/lib/ledger.js';
+import { recordOrders, compactLedger, ledgerOf, fullListAt, LEDGER_RETENTION } from '../../../extension/lib/ledger.js';
 import { insights, factsOf, fiscalYear, periodRange, groupBy, topOf, pivot, fiscalQuarter } from '../../../extension/lib/insights.js';
 
 const DAY = 864e5;
@@ -38,6 +38,35 @@ describe('PO ledger', () => {
     assert.deepEqual([ledgerOf(stored)['100001|1'].goneAt, ledgerOf(stored)['100001|1'].received], [null, 500]);
   });
 
+  it('keeps what Talentia\'s lists of POs received in full and closed POs say (1.65): only those lists say one left them', () => {
+    const inFull = (n, extra = {}) => po(n, { status: '3', received: 1000, source: 'received', ...extra });
+    const shut = (n) => po(n, { received: 600, source: 'closed' }, { isSolde: 'true', dateSolde: '2026-11-20' });
+    const closed = (stored, orders, now, company = '100001') => recordOrders(stored, orders, { company, complete: true, now, lists: 'closed' });
+    let stored = recordOrders(null, [po(1, { received: 300 })], { company: '100001', now: NOW });
+    stored = closed(stored, [inFull(1), inFull(2), shut(3)], NOW);
+    const e = ledgerOf(stored);
+    assert.deepEqual([e['100001|1'].listedAs, e['100001|1'].status, e['100001|3'].listedAs, e['100001|3'].closedOn, e['100001|3'].goneAt], ['received', '3', 'closed', '2026-11-20', null]);
+    assert.equal(fullListAt(stored, '100001'), NOW);
+    // The usual lists, read in full, do not show them, by design: they stay as their lists say.
+    const open = recordOrders(stored, [po(4)], { company: '100001', complete: true, now: NOW + 1000 });
+    assert.deepEqual(['1', '2', '3'].map((n) => ledgerOf(open)[`100001|${n}`].goneAt), [null, null, null]);
+    assert.equal(fullListAt(open, '100001'), NOW, 'kept by every write');
+    // Read again within 12 hours, unchanged: nothing written; a day later, when they were last read in full too.
+    assert.equal(closed(open, [inFull(1), inFull(2), shut(3)], NOW + 3600e3), null);
+    const later = closed(open, [inFull(1), inFull(2), shut(3)], NOW + DAY);
+    assert.equal(fullListAt(later, '100001'), NOW + DAY);
+    // No longer in those lists, read in full: it left them; the POs of the usual lists are not theirs to say.
+    const left = closed(later, [inFull(1), shut(3)], NOW + 2 * DAY);
+    assert.deepEqual([ledgerOf(left)['100001|2'].goneAt, ledgerOf(left)['100001|4'].goneAt], [NOW + 2 * DAY, null]);
+    // In the usual lists again (its latest receipt cancelled): to receive.
+    const back = recordOrders(left, [po(1, { received: 800 }), po(4)], { company: '100001', complete: true, now: NOW + 3 * DAY });
+    assert.deepEqual([ledgerOf(back)['100001|1'].listedAs, ledgerOf(back)['100001|1'].status, ledgerOf(back)['100001|3'].goneAt], ['', '2', null]);
+    const two = closed(back, [], NOW + 4 * DAY, '100002');
+    assert.deepEqual([fullListAt(two, '100001'), fullListAt(two, '100002'), fullListAt(two), fullListAt(null)], [NOW + 2 * DAY, NOW + 4 * DAY, NOW + 4 * DAY, null]);
+    const old = { number: 'old', lastSeen: NOW - (LEDGER_RETENTION.days + 1) * DAY };
+    assert.deepEqual(compactLedger({ ...two, pos: { ...two.pos, 'c|old': old } }, NOW + 4 * DAY).full, two.full, 'the retention keeps it');
+  });
+
   it('forgets a PO 3 years after it was last listed, and keeps the 5,000 listed last', () => {
     const pos = { 'c|old': { number: 'old', lastSeen: NOW - (LEDGER_RETENTION.days + 1) * DAY } };
     for (let i = 0; i < LEDGER_RETENTION.max + 2; i += 1) pos[`c|${i}`] = { number: String(i), lastSeen: NOW - i * 1000 };
@@ -68,6 +97,31 @@ describe('Finance insights', () => {
     assert.equal(t.ordered, t.received + t.toReceive + t.released);
     assert.deepEqual([t.ordered, t.received, t.toReceive, t.released, t.approval, t.entry, t.count.all, t.count.assumed, t.assumedAmount],
       [4000, 3000, 600, 400, 2000, 1000, 6, 1, 750], 'a PO that left before approval is not counted');
+  });
+
+  it('POs received in full and closed POs as Talentia\'s lists of them say (1.65), and the POs of one state', () => {
+    let stored = recordOrders(null, [po(1, { received: 300 }), po(2, { status: '8' }), po(6, { received: 250 })], { company: '100001', now: NOW });
+    // 6 leaves the usual lists partly received: received in full or closed, which they do not say.
+    stored = recordOrders(stored, [po(1, { received: 300 }), po(2, { status: '8' })], { company: '100001', complete: true, now: NOW + DAY });
+    stored = recordOrders(stored, [
+      po(3, { status: '3', received: 950, source: 'received' }),
+      po(4, { received: 600, source: 'closed' }, { isSolde: 'true', dateSolde: '2026-11-20' }),
+      po(5, { status: '3', received: 1000, source: 'closed' }, { isSolde: 'true' }),
+    ], { company: '100001', complete: true, now: NOW + DAY, lists: 'closed' });
+    const f = factsByNumber(stored);
+    assert.deepEqual(['3', '4', '5', '6'].map((n) => [f[n].state, f[n].received, f[n].released, f[n].assumed]),
+      [['completed', 950, 50, false], ['completed', 600, 400, false], ['completed', 1000, 0, false], ['completed', 1000, 0, true]]);
+    assert.deepEqual([f[4].listedAs, f[4].closed, f[4].closedOn], ['closed', true, '2026-11-20']);
+    const base = { company: '100001', number: '7', amount: 1000, received: 900 };
+    assert.deepEqual([factsOf({ ...base, status: '3' }).state, factsOf({ ...base, status: '3', goneAt: NOW }).state, factsOf({ ...base, status: '3', goneAt: NOW }).assumed],
+      ['completed', 'completed', false], 'status 3 (Réceptionné): received in full, gone or not');
+    assert.equal(factsOf({ ...base, status: '2', goneAt: NOW, listedAs: 'received' }).assumed, false, 'its list said how it ended');
+    const all = insights(stored, { today: TODAY, scope: 'all' });
+    assert.deepEqual(all.totals.count, { all: 6, entry: 0, approval: 1, open: 1, completed: 4, assumed: 1 });
+    assert.deepEqual(insights(stored, { today: TODAY, scope: 'all', state: 'completed' }).facts.map((x) => x.number).sort(), ['3', '4', '5', '6']);
+    assert.deepEqual(insights(stored, { today: TODAY, scope: 'all', state: 'open' }).facts.map((x) => x.number), ['1']);
+    assert.equal(insights(stored, { today: TODAY, scope: 'all', state: 'bogus' }).facts.length, 6, 'all');
+    assert.deepEqual([all.coverage.full, insights(stored, { today: TODAY, company: '100002' }).coverage.full], [NOW + DAY, null]);
   });
 
   it('fiscal years starting in any month, the previous one, and the last 12 months', () => {

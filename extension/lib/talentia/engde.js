@@ -64,20 +64,26 @@ export const LIST_COLLECTION = 'com.lswe.engagement.enggestion.engEngagementEnte
 export const REVISION_COLLECTION = 'com.lswe.engagement.enggestion.itemRevision';
 // The receipts list's other lists (observed 2026-11-30): its "Réceptionnés" button shows the POs
 // received in full (status 3), its "Soldés" button the closed ones; each toggles, per window, and the button then offers
-// the way back ("Non réceptionnés", "Non soldés": its id changes too).
+// the way back ("Non réceptionnés", "Non soldés": its id changes too). Its "Tous" button (observed 2026-12-08) shows the
+// three lists at once (the usual one, received in full, closed), and becomes "Défaut" (selectDefault), the other two
+// buttons unchanged.
 export const LIST_MODES = Object.freeze({
   received: { method: 'receptAction', on: 'engEngagementEntete.selectNotRecept', off: 'engEngagementEntete.selectSolde' },
   closed: { method: 'soldeAction', on: 'engEngagementEntete.selectNotSolde', off: 'engEngagementEntete.selectRecept' },
+  all: { method: 'allAction', on: 'engEngagementEntete.selectDefault' },
 });
-// Which of those lists a receipts list page shows: 'received', 'closed', 'default', or null when it cannot be told.
+// Which of those lists a receipts list page shows: 'received', 'closed', 'all', 'default', or null when it cannot be told.
 export function listModeOf(html) {
   const ids = new Set([...String(html || '').matchAll(/<button\b[^<>]*\bid="(engEngagementEntete\.select\w+)"/g)].map((m) => m[1]));
   const has = (id) => ids.has(id);
+  const both = has('engEngagementEntete.selectRecept') && has('engEngagementEntete.selectSolde');
   if (has(LIST_MODES.received.on) && has(LIST_MODES.received.off)) return 'received';
   if (has(LIST_MODES.closed.on) && has(LIST_MODES.closed.off)) return 'closed';
-  if (has('engEngagementEntete.selectRecept') && has('engEngagementEntete.selectSolde')) return 'default';
+  if (both && has(LIST_MODES.all.on)) return 'all';
+  if (both) return 'default';
   return null;
 }
+const LIST_NAMES = Object.freeze({ received: 'POs received in full', closed: 'closed POs', all: 'all POs' });
 const REVISION_COLUMNS = ['niveau', 'identifier', 'date', 'nature', 'montant1', 'montant2', 'montant3', 'solde', 'pieceJointe', 'texte'];
 // A PO's history is read 100 rows at a time (receipts and invoices): at most 1,000.
 const REVISION_PAGES = 10;
@@ -371,7 +377,9 @@ export class EngdeSession {
     const res = await this.http.request(conf.criteria, { method: 'POST', query: { method: 'defaultAction', sessionId: sid }, form, label: `select company (${fn})` });
     this.check(res, 'select company');
     this.absorb(res.text, 'list');
-    this.listMode = null;
+    // The list a window shows stays its own (observed 2026-11-30); whether "Valider" goes back to the usual one is not
+    // known: its page's buttons say (1.65).
+    this.listMode = fn === 'ENRDE' ? listModeOf(res.text) : null;
     const alerts = P.extractAlerts(res.text);
     if (alerts.length) throw new TalentiaError(ErrorKind.VALIDATION, alerts.join(' • '), { field: 'company', outcome: 'rejected' });
     // Without the list grid the selection was not applied, and the list would come back empty instead of failing.
@@ -845,9 +853,10 @@ export class EngdeSession {
     return { alerts: P.extractAlerts(res.text) };
   }
 
-  // The receipts list's POs received in full ('received') or closed ('closed') in this window, as its buttons show them
-  // (a read: Talentia keeps which list a window shows, observed): the list read next (listAllOrders) is that one. The
-  // company must be selected first (selectCompany: the usual list). Throws when the page does not say it shows that list.
+  // The receipts list's POs received in full ('received'), closed ('closed') or all of them ('all', "Tous", 1.65) in this
+  // window, as its buttons show them (a read: Talentia keeps which list a window shows, observed): the list read next
+  // (listAllOrders) is that one. The company must be selected first (selectCompany). Throws when the page does not say it
+  // shows that list.
   async showList(mode) {
     if (this.fn !== 'ENRDE') throw new Error('Those lists are in the receipts function (ENRDE).');
     const conf = LIST_MODES[mode];
@@ -858,9 +867,24 @@ export class EngdeSession {
     this.absorb(res.text, 'list');
     const shown = listModeOf(res.text);
     if (shown !== mode || !res.text.includes('engEngagementEnteteValue')) {
-      throw new TalentiaError(ErrorKind.PROTOCOL, `Talentia did not show its list of ${mode === 'received' ? 'POs received in full' : 'closed POs'}.`, { label: `PO list (${mode})`, i18n: { key: 'err.listMode' } });
+      throw new TalentiaError(ErrorKind.PROTOCOL, `Talentia did not show its list of ${LIST_NAMES[mode]}.`, { label: `PO list (${mode})`, i18n: { key: 'err.listMode' } });
     }
     this.listMode = mode;
+  }
+
+  // The receipts list's usual list (POs still to receive) in this window (1.65): a list its buttons say it shows instead
+  // ('received', 'closed', 'all') is switched back by its button pressed again (each toggles: "Non soldés" is soldeAction
+  // again, "Défaut" allAction, observed). Nothing sent when it shows the usual one or cannot be told. Throws when the page
+  // does not then say it shows the usual list.
+  async showUsualList() {
+    if (!Object.hasOwn(LIST_MODES, this.listMode ?? '')) return;
+    const res = await this.http.request(PATHS.criteriaReception, { query: { method: LIST_MODES[this.listMode].method, sessionId: this.sid, push: 'true' }, label: 'PO list (default)' });
+    this.check(res, 'PO list (default)');
+    this.absorb(res.text, 'list');
+    this.listMode = listModeOf(res.text);
+    if (this.listMode !== 'default' || !res.text.includes('engEngagementEnteteValue')) {
+      throw new TalentiaError(ErrorKind.PROTOCOL, 'Talentia did not show its list of POs to receive.', { label: 'PO list (default)', i18n: { key: 'err.listMode' } });
+    }
   }
 
   // ---------------------------------------------------------------- "Révision" (observed 2026-11-30)

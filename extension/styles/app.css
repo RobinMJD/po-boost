@@ -1345,6 +1345,13 @@ button.att-open:disabled { cursor: progress; color: var(--text-2); }
 .ov-period { display: inline-flex; align-items: center; gap: 8px; color: var(--muted); }
 .ov-period .input { width: auto; min-width: 230px; padding-top: 7px; padding-bottom: 7px; }
 .ov-span { color: var(--muted); font-size: 13px; }
+/* The status filter beside the period (1.65); the period in Purchase orders' toolbar (Closed and All) as wide as its name.
+   Talentia's full list: being read, or not read (ui/full-list.js). */
+.ov-period.ov-state .input { min-width: 170px; }
+.toolbar .ov-period .input { min-width: 0; }
+.fl-status.bad { color: var(--danger); }
+.fl-status.bad .icon { vertical-align: -2px; }
+.empty > .fl-status { display: block; margin-top: 8px; font-size: 13px; }
 .kpis { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px; }
 @media (max-width: 900px) { .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 600px) { .kpis { grid-template-columns: minmax(0, 1fr); } }

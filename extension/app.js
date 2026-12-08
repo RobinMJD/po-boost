@@ -598,8 +598,14 @@ setInterval(() => {
   ctx.clock.dispatchEvent(new Event('tick'));
 }, 30e3);
 
-// Talentia's POs received in full and closed POs, read (1.52): the pages showing them follow.
-ctx.service.addEventListener('closed', () => ctx.onOrdersChange?.());
+// Talentia's POs received in full and closed POs, read (1.52): the pages showing them follow. The ledger keeps what those
+// lists say, for the Finance pages (1.65): they follow its change.
+ctx.service.addEventListener('closed', (e) => {
+  ctx.onOrdersChange?.();
+  const { company, orders, complete, ok } = e.detail || {};
+  if (!ok || !company) return;
+  store.update(store.KEYS.ledger, (stored) => recordOrders(stored, orders, { company, complete, lists: 'closed' }) || stored, null).catch(() => {});
+});
 ctx.service.addEventListener('orders', () => {
   ctx.onOrdersChange?.();
   recheckLocks();

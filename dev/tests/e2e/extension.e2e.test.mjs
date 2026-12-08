@@ -3328,12 +3328,17 @@ test('Closed: Talentia\'s POs received in full and closed POs, read from its own
   ] });
   const cancels = () => mock.state.requests.filter((r) => r.path.includes('receptionAnnulation')).length;
   const cancelsBefore = cancels();
+  const modeLists = () => mock.state.requests.filter((r) => /method=(receptAction|soldeAction)/.test(r.path)).length;
+  const modeListsBefore = modeLists();
   await app.getByTestId('nav-orders').click();
   await app.getByTestId('stage-closed').click();
   await app.getByTestId('orders-refresh').click();
   const table = app.getByTestId('talentia-table');
   const full = table.locator('tr[data-po="97401"]');
   await full.waitFor({ timeout: 20000 });
+  // Read from Talentia's full list (its "Tous", 1.65): its "Réceptionnés" and "Soldés" lists are not needed.
+  assert.equal(await app.evaluate(() => window.__poBoost.service.closedOrders?.via), 'all');
+  assert.equal(modeLists() - modeListsBefore, 0);
   assert.equal(await full.getByTestId('lc').getAttribute('data-state'), 'received');
   assert.match(await full.getByTestId('lc-note').innerText(), /^Last receipt /);
   assert.match(await full.getByTestId('lc').getAttribute('data-tip'), /Talentia lists it as received in full/);
@@ -3396,6 +3401,101 @@ test('Closed: Talentia\'s POs received in full and closed POs, read from its own
   await app.mouse.move(0, 0);
   await app.keyboard.press('Escape');
   await page.waitFor({ state: 'detached' });
+});
+
+test('Closed and All: Talentia\'s full list ("Tous"), its POs received in full and closed ones too; quick filters by how each ended or where it stands, and a period by its date, kept for the tab and in the address', async () => {
+  await closeDialogs(app);
+  await app.bringToFront();
+  await waitStatus(app, 'connected', 30000);
+  const today = localDay();
+  // Dated three years ago: in no period but All.
+  const old = `${Number(today.slice(0, 4)) - 3}-03-15`;
+  await mock.setScenario({ orders: [
+    { numeroEngagement: '97601', libelle: 'Tous - to receive', statusEngagement: '2', dateEngagement: today, montantEngage: 1200, montantReception: 0 },
+    { numeroEngagement: '97602', libelle: 'Tous - received in full', statusEngagement: '3', valueSatut: 'Réceptionné', dateEngagement: today, montantEngage: 2400, montantReception: 2400,
+      dateReception: today, receptionBy: 'jdoe' },
+    { numeroEngagement: '97603', libelle: 'Tous - closed long ago', statusEngagement: '2', isSolde: 'true', dateSolde: old, dateEngagement: old, montantEngage: 3600, montantReception: 1800,
+      dateReception: old, receptionBy: 'jdoe' },
+    { numeroEngagement: '97604', libelle: 'Tous - in approval', statusEngagement: '8', dateEngagement: today, montantEngage: 600 },
+  ] });
+  const modeLists = () => mock.state.requests.filter((r) => /method=(receptAction|soldeAction)/.test(r.path)).length;
+  const modeListsBefore = modeLists();
+  // Only these POs: the ledger forgets those of the tests before (Purchase orders opened afterwards reads it anew).
+  await app.getByTestId('nav-home').click();
+  await app.waitForFunction(() => !window.__poBoost.service.closedLoading, null, { timeout: 30000 });
+  await app.evaluate(() => chrome.storage.local.remove('poLedger'));
+  await app.evaluate(() => sessionStorage.removeItem('orders.period'));
+  await app.getByTestId('nav-orders').click();
+  await app.getByTestId('stage-active').click();
+  await app.getByTestId('orders-refresh').click();
+  const table = app.getByTestId('talentia-table');
+  await table.locator('tr[data-po="97601"]').waitFor({ timeout: 20000 });
+  await app.waitForFunction(() => !document.querySelector('[data-testid="orders-progress"]') && !window.__poBoost.service.closedLoading, null, { timeout: 30000 });
+  assert.equal(await app.getByTestId('orders-period').count(), 0, 'Active: no period');
+  // All reads Talentia's full list itself (one list, "Tous"), then shows its POs received in full and closed ones too.
+  await app.evaluate(() => { window.__poBoost.service.closedOrders = null; });
+  await app.getByTestId('stage-all').click();
+  await table.locator('tr[data-po="97602"]').waitFor({ timeout: 20000 });
+  await table.locator('tr[data-po="97603"]').waitFor();
+  assert.equal(await app.evaluate(() => window.__poBoost.service.closedOrders?.via), 'all');
+  assert.equal(modeLists() - modeListsBefore, 0, 'no "Réceptionnés" or "Soldés" list of its own');
+  await app.waitForFunction(() => !document.querySelector('[data-testid="closed-wait"]'), null, { timeout: 30000 });
+  const shown = () => table.locator('tbody tr').evaluateAll((trs) => trs.map((tr) => tr.dataset.po));
+  const chip = (id) => app.getByTestId(`quick-${id}`);
+  // Its quick filters: where each PO stands, each with how many it holds.
+  assert.deepEqual(await app.getByTestId('orders-filters').locator('.show-chip').evaluateAll((els) => els.map((e) => e.dataset.filter)),
+    ['all', 'inApproval', 'toReceive', 'inFull', 'closedOut']);
+  await chip('toReceive').click();
+  await table.locator('tr[data-po="97602"]').waitFor({ state: 'detached' });
+  assert.ok((await shown()).includes('97601'));
+  assert.ok(!(await shown()).includes('97604'));
+  await chip('inFull').click();
+  await table.locator('tr[data-po="97602"]').waitFor();
+  assert.deepEqual(await shown(), ['97602']);
+  assert.equal(await chip('inFull').locator('.n').innerText(), '1');
+  assert.equal(await app.evaluate(() => location.hash), '#orders?stage=all&filter=inFull');
+  await chip('inApproval').click();
+  await table.locator('tr[data-po="97604"]').waitFor();
+  assert.ok(!(await shown()).includes('97601'));
+  await chip('all').click();
+  // The period (Closed and All): the POs dated in it; undated ones under All periods only.
+  const period = app.getByTestId('orders-period');
+  assert.equal(await period.inputValue(), 'all');
+  assert.deepEqual(await period.locator('option').evaluateAll((els) => els.map((e) => e.value)), ['fy', 'lastFy', '12m', 'all']);
+  assert.match(await period.locator('option[value="fy"]').innerText(), /^This fiscal year \(\d{4}(\/\d{2})?\)$/);
+  await period.selectOption('fy');
+  await table.locator('tr[data-po="97603"]').waitFor({ state: 'detached' });
+  assert.ok((await shown()).includes('97602'));
+  assert.equal(await chip('closedOut').count(), 0, 'its count follows: none left in the period');
+  assert.equal(await app.evaluate(() => sessionStorage.getItem('orders.period')), 'fy');
+  // Closed: the same period, kept for the tab; what the period hides is said, All periods one click away.
+  await app.getByTestId('stage-closed').click();
+  await table.locator('tr[data-po="97602"]').waitFor({ timeout: 20000 });
+  assert.equal(await period.inputValue(), 'fy');
+  assert.equal(await table.locator('tr[data-po="97603"]').count(), 0);
+  await app.getByTestId('orders-filter').fill('closed long ago');
+  await app.getByTestId('period-all-empty').click();
+  await table.locator('tr[data-po="97603"]').waitFor();
+  assert.equal(await period.inputValue(), 'all');
+  await app.getByTestId('orders-filter').fill('');
+  // Its quick filters: how each PO ended, said by Talentia's full list.
+  await chip('closedOut').click();
+  await table.locator('tr[data-po="97602"]').waitFor({ state: 'detached' });
+  assert.deepEqual(await shown(), ['97603']);
+  assert.equal(await table.locator('tr[data-po="97603"]').getByTestId('lc').getAttribute('data-state'), 'closed');
+  assert.equal(await app.evaluate(() => location.hash), '#orders?stage=closed&filter=closedOut');
+  await chip('inFull').click();
+  await table.locator('tr[data-po="97602"]').waitFor();
+  assert.deepEqual(await shown(), ['97602']);
+  assert.equal(await table.locator('tr[data-po="97602"]').getByTestId('lc').getAttribute('data-state'), 'received');
+  assert.match(await app.getByTestId('closed-note').innerText(), /Talentia's full list \(its “Tous”\) gives as received in full or closed \(its Réceptionnés and Soldés\)/);
+  assert.deepEqual(await auditUi(app), [], 'Closed, its quick filters and period');
+  await shot(app, '79b-closed-full-list');
+  // The address opens a stage on its quick filter.
+  await app.evaluate(() => { location.hash = '#orders?stage=all&filter=toReceive'; });
+  await app.waitForFunction(() => document.querySelector('[data-testid="quick-toReceive"]')?.getAttribute('aria-pressed') === 'true', null, { timeout: 20000 });
+  assert.equal(await app.getByTestId('stage-all').getAttribute('aria-selected'), 'true');
+  await chip('all').click();
 });
 
 test('notes on a PO: written on its page (Ctrl+Enter saves) and kept as written; text not saved yet kept while the tab is open; the list\'s mark shows it on hover; cleared after asking; in backups unless unticked', async () => {
@@ -3972,6 +4072,97 @@ test('Finance overview: ordered, received and still to receive by month, supplie
   await app.getByTestId('settings-tab-finance').waitFor();
   const writes = mock.state.requests.slice(from).filter((r) => /table(ENRDE)?\.action|createEntete|receptionAnnulation|ligneEng\/updates/.test(r.path));
   assert.deepEqual(writes.map((r) => r.path), [], 'the overview only reads');
+});
+
+test('Finance pages count Talentia\'s full list: a PO received in full PO Boost never saw open counts once it is read, as the figures say; a status filter narrows the overview, the analysis and the reports', async () => {
+  await closeDialogs(app);
+  await app.bringToFront();
+  await waitStatus(app, 'connected', 30000);
+  const today = localDay();
+  const po = (n, extra) => ({
+    numeroEngagement: n, libelle: `Tous ${n}`, statusEngagement: '2', dateEngagement: today, fkFournisseur: 'F900607', raisonSocialeTiers: 'NORTHWIND IT',
+    fkCodeService: 'IT_DIGITAL', montantReception: 0, montantFacture: '0', ...extra,
+  });
+  await mock.setScenario({ orders: [
+    po('96901', { montantEngage: 10000, montantReception: 4000, dateReception: today, receptionBy: 'jdoe' }),
+    // Received in full before PO Boost saw it: in Talentia's full list only.
+    po('96902', { statusEngagement: '3', valueSatut: 'Réceptionné', montantEngage: 5000, montantReception: 5000, dateReception: today, receptionBy: 'jdoe' }),
+    po('96903', { montantEngage: 3000, statusEngagement: '8' }),
+  ] });
+  const from = mock.state.requests.length;
+  for (const key of ['overview.state', 'analysis.state', 'reports.state']) await app.evaluate((k) => sessionStorage.removeItem(k), key);
+  // Nothing counted yet, Talentia's full list not read: it is read as the overview opens (held here, to see it said).
+  await app.evaluate(() => chrome.storage.local.remove('poLedger'));
+  await app.evaluate(() => { window.__poBoost.service.closedOrders = null; });
+  const release = mock.hold(({ fn }) => fn === 'ENRDE');
+  try {
+    await app.getByTestId('nav-overview').click();
+    await app.getByTestId('ov-empty').getByTestId('full-list-reading').waitFor({ timeout: 20000 });
+    assert.match(await app.getByTestId('ov-empty').innerText(), /Reading Talentia's full list…/);
+  } finally {
+    release();
+  }
+  await app.getByTestId('ov-scope-mine').click();
+  const kpi = (id) => app.getByTestId(`ov-kpi-${id}`).getAttribute('data-value');
+  const kpis = async () => Object.fromEntries(await Promise.all(['ordered', 'received', 'toReceive', 'approval'].map(async (id) => [id, Number(await kpi(id))])));
+  await waitUntil(app, () => document.querySelector('[data-testid="ov-kpi-received"]')?.dataset.value === '5000');
+  assert.deepEqual(await kpis(), { ordered: 5000, received: 5000, toReceive: 0, approval: 0 });
+  const coverage = app.getByTestId('ov-coverage');
+  assert.match(await coverage.getByTestId('full-list-at').innerText(), /^Includes every PO Talentia lists you, received in full and closed ones too \(its full list, read .+\)\.$/);
+  assert.equal(await coverage.getByTestId('full-list-reading').count(), 0);
+  // Its usual lists read too (Refresh: both): every PO counted.
+  await app.getByTestId('ov-refresh').click();
+  await waitUntil(app, () => document.querySelector('[data-testid="ov-kpi-ordered"]')?.dataset.value === '15000');
+  assert.deepEqual(await kpis(), { ordered: 15000, received: 9000, toReceive: 6000, approval: 3000 });
+  // The status filter: the figures of the POs in one state; Spend analysis opened from here keeps it.
+  const state = app.getByTestId('ov-state');
+  assert.equal(await state.inputValue(), 'all');
+  assert.deepEqual(await state.locator('option').allInnerTexts(), ['All statuses', 'Being entered', 'Awaiting approval', 'Approved, to receive', 'Received or closed']);
+  await state.selectOption('completed');
+  await waitUntil(app, () => document.querySelector('[data-testid="ov-kpi-ordered"]')?.dataset.value === '5000');
+  assert.deepEqual(await kpis(), { ordered: 5000, received: 5000, toReceive: 0, approval: 0 });
+  assert.match(await coverage.innerText(), /Status: only the POs “Received or closed”\./);
+  await state.selectOption('open');
+  await waitUntil(app, () => document.querySelector('[data-testid="ov-kpi-ordered"]')?.dataset.value === '10000');
+  assert.deepEqual(await kpis(), { ordered: 10000, received: 4000, toReceive: 6000, approval: 0 });
+  assert.match(await app.getByTestId('ov-analyse-months').getAttribute('href'), /[?&]state=open(&|$)/);
+  assert.equal(await app.evaluate(() => sessionStorage.getItem('overview.state')), 'open');
+  assert.deepEqual(await auditUi(app), [], 'Finance overview, its status filter');
+  await shot(app, '82b-overview-full-list');
+  await state.selectOption('all');
+  await waitUntil(app, () => document.querySelector('[data-testid="ov-kpi-ordered"]')?.dataset.value === '15000');
+  // Spend analysis: the same filter, in its address unless every status.
+  await app.getByTestId('nav-analysis').click();
+  await app.getByTestId('ana-scope-mine').click();
+  await app.getByTestId('ana-period').selectOption('fy');
+  const totals = () => app.getByTestId('ana-totals').locator('td').first().innerText();
+  await app.getByTestId('ana-table').waitFor({ timeout: 20000 });
+  assert.equal(await totals(), '3');
+  await app.getByTestId('ana-state').selectOption('completed');
+  await waitUntil(app, () => document.querySelector('[data-testid="ana-totals"] td')?.textContent === '1');
+  assert.match(await app.evaluate(() => location.hash), /[?&]state=completed(&|$)/);
+  assert.match(await app.getByTestId('ana-coverage').innerText(), /Includes every PO Talentia lists you/);
+  assert.deepEqual(await auditUi(app), [], 'Spend analysis, its status filter');
+  await app.getByTestId('ana-state').selectOption('all');
+  await waitUntil(app, () => document.querySelector('[data-testid="ana-totals"] td')?.textContent === '3');
+  assert.doesNotMatch(await app.evaluate(() => location.hash), /state=/);
+  // Reports: each report of the POs in that state.
+  await app.getByTestId('nav-reports').click();
+  const page = app.getByTestId('reports');
+  await page.getByTestId('rp-scope-mine').click();
+  await page.getByTestId('rp-period').selectOption('fy');
+  await page.getByTestId('rp-pos').waitFor({ timeout: 20000 });
+  const count = (id) => page.getByTestId(`rp-${id}`).getAttribute('data-count');
+  assert.deepEqual(await Promise.all(['pos', 'open', 'approval'].map(count)), ['3', '1', '1']);
+  await page.getByTestId('rp-state').selectOption('completed');
+  await waitUntil(app, () => document.querySelector('[data-testid="rp-pos"]')?.dataset.count === '1');
+  assert.deepEqual(await Promise.all(['pos', 'open', 'approval'].map(count)), ['1', '0', '0']);
+  assert.match(await page.getByTestId('rp-coverage').innerText(), /Includes every PO Talentia lists you, received in full and closed ones too[\s\S]*Status: only the POs “Received or closed”\./);
+  assert.deepEqual(await auditUi(app), [], 'Reports, its status filter');
+  await page.getByTestId('rp-state').selectOption('all');
+  await waitUntil(app, () => document.querySelector('[data-testid="rp-pos"]')?.dataset.count === '3');
+  const writes = mock.state.requests.slice(from).filter((r) => /table(ENRDE)?\.action|createEntete|receptionAnnulation|ligneEng\/updates/.test(r.path));
+  assert.deepEqual(writes.map((r) => r.path), [], 'they only read');
 });
 
 test('Spend analysis: the POs grouped and split as chosen, a group opening its POs; the address keeps the view; a PO\'s menu and the overview lead there', async () => {

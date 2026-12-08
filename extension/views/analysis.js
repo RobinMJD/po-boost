@@ -2,20 +2,22 @@
 // by supplier, department, cost centre, project, nature, requester, month, fiscal quarter or state, and split by what the
 // amounts are made of, by month or by quarter. A group opens its POs. The address keeps the choices
 // (#analysis?by=supplier&split=quarter&measure=received…, and `open`: a group to open), so a link can open a view: the
-// Finance overview's, a PO's ⋮ menu. It only reads: "Refresh" reads Talentia's lists again.
+// Finance overview's, a PO's ⋮ menu. A status filter narrows it to POs in one state (1.65, `state` in the address unless
+// all). It only reads: "Refresh" reads Talentia's lists again, its full list too (ui/full-list.js).
 import { h, icon, keepFocus } from '../ui/dom.js';
 import { busyClick, toast, openModal } from '../ui/components.js';
 import { createSorter } from '../ui/sort.js';
 import { t, tn, getLanguage, errorText } from '../lib/i18n.js';
 import * as store from '../lib/store.js';
 import {
-  insights, pivot, financeOf, periodRange, PARTS, PERIODS, SCOPES, GROUPINGS, SPLITS, MEASURES, measureOf,
+  insights, pivot, financeOf, periodRange, PARTS, PERIODS, SCOPES, GROUPINGS, SPLITS, MEASURES, STATE_FILTERS, measureOf,
 } from '../lib/insights.js';
 import { displayMoney, displayDate, todayIso, numberFormat, dateFormat, localeOf } from '../lib/format.js';
 import { hrefOf, isOn } from '../lib/features.js';
 import { openPoDetails } from './po-details.js';
 import { exportButton } from '../ui/exports.js';
 import { analysisTable } from '../lib/reports.js';
+import { followFullList, fullListNote, fullListStatus, stateLabel } from '../ui/full-list.js';
 
 export function renderAnalysis(ctx, root) {
   const lang = getLanguage();
@@ -30,9 +32,12 @@ export function renderAnalysis(ctx, root) {
   // The address first (a link, a reload), then what this browser tab chose last, then the defaults.
   const params = ctx.routeParams || new URLSearchParams();
   const pick = (name, list, fallback) => [params.get(name), sessionStorage.getItem(`analysis.${name}`)].find((v) => list.includes(v)) || fallback;
+  // The status filter: an address naming a view says it (none: every status).
+  const linked = ['by', 'split', 'scope', 'period'].some((k) => params.has(k));
   const view = {
     by: pick('by', GROUPINGS, 'supplier'), split: pick('split', SPLITS, 'parts'), measure: pick('measure', MEASURES, 'total'),
     scope: pick('scope', SCOPES, financeOf(ctx.settings).scope), period: pick('period', PERIODS, 'fy'),
+    state: linked ? (STATE_FILTERS.includes(params.get('state')) ? params.get('state') : 'all') : pick('state', STATE_FILTERS, 'all'),
   };
   let toOpen = params.get('open');
   let stored = null;
@@ -46,7 +51,7 @@ export function renderAnalysis(ctx, root) {
   function choose(name, value) {
     view[name] = value;
     sessionStorage.setItem(`analysis.${name}`, value);
-    history.replaceState(null, '', hrefOf('analysis', view));
+    history.replaceState(null, '', hrefOf('analysis', { ...view, state: view.state === 'all' ? null : view.state }));
     render();
   }
 
@@ -74,11 +79,14 @@ export function renderAnalysis(ctx, root) {
   function render() {
     keepFocus(page, draw);
   }
+  // Talentia's full list read when the page shows and it is old (1.65): the ledger keeping it draws the page again.
+  const fullList = followFullList(ctx, () => { if (!destroyed) render(); });
 
   function draw() {
     if (destroyed) return;
+    fullList();
     const company = service.company || ctx.settings.company || '';
-    const data = insights(stored, { today: todayIso(), scope: view.scope, period: view.period, fyStart: fyStart(), company, periods });
+    const data = insights(stored, { today: todayIso(), scope: view.scope, period: view.period, fyStart: fyStart(), company, periods, state: view.state });
     const table = pivot(data.facts, { by: view.by, split: view.split, measure: view.measure, fyStart: fyStart(), months: data.months.map((m) => m.month) });
     // The dates the period covers end the table's summary line; with no table, the controls' line (1.35: no line of its own).
     const inSummary = loaded && data.coverage.pos > 0 && table.rows.length > 0;
@@ -98,7 +106,7 @@ export function renderAnalysis(ctx, root) {
           type: 'button', class: 'btn', 'data-testid': 'ana-refresh', disabled: !connected, title: connected ? t('ov.refreshTip') : t('ov.refreshSignedOut'),
           onclick: busyClick(async () => {
             try {
-              await service.refreshOrders();
+              await Promise.all([service.refreshOrders(), fullList({ force: true })]);
               toast(t('ov.refreshed'));
             } catch (err) {
               toast(errorText(err), 'bad', 6000);
@@ -112,7 +120,7 @@ export function renderAnalysis(ctx, root) {
   // The table as shown (Reports on): its groups, columns and totals.
   function exportTable() {
     const company = service.company || ctx.settings.company || '';
-    const data = insights(stored, { today: todayIso(), scope: view.scope, period: view.period, fyStart: fyStart(), company, periods });
+    const data = insights(stored, { today: todayIso(), scope: view.scope, period: view.period, fyStart: fyStart(), company, periods, state: view.state });
     const table = pivot(data.facts, { by: view.by, split: view.split, measure: view.measure, fyStart: fyStart(), months: data.months.map((m) => m.month) });
     const many = table.columns.length > 12 || new Set(table.columns.map((k) => k.slice(0, 4))).size > 1;
     const name = t('rp.analysis.file', { by: groupName(view.by) });
@@ -144,6 +152,7 @@ export function renderAnalysis(ctx, root) {
         const range = periodRange(p, today, fyStart());
         return [p, t(`ov.period.${p}`, { name: range.first ? fyName(range.first) : '' })];
       }), 'ov.period'),
+      select('state', 'ana-state', STATE_FILTERS.map((s) => [s, stateLabel(s)]), 'ov.state'),
       select('by', 'ana-by', GROUPINGS.map((g) => [g, groupName(g)]), 'ana.by'),
       select('split', 'ana-split', SPLITS.map((s) => [s, t(`ana.split.${s}`)]), 'ana.split'),
       // What is counted: with months or quarters only (the parts already say what the amount is made of).
@@ -154,15 +163,17 @@ export function renderAnalysis(ctx, root) {
   function body(data, table) {
     if (!data.coverage.pos) {
       return [h('div', { class: 'card empty', 'data-testid': 'ana-empty' }, icon('barChart', { size: 36 }),
-        h('div', null, t(service.state.status === 'connected' ? 'ov.emptyConnected' : 'ov.empty')),
+        h('div', null, t(service.state.status === 'connected' ? 'ov.emptyConnected' : 'ov.empty')), fullListStatus(ctx),
         h('div', { class: 'empty-actions' }, h('a', { class: 'btn sm', href: hrefOf('orders') }, icon('list', { size: 14 }), t('nav.orders'))))];
     }
     if (!table.rows.length) {
-      return [h('div', { class: 'card empty', 'data-testid': 'ana-none' }, icon('search', { size: 32 }), h('div', null, t(data.facts.length ? 'ana.none' : `ov.none.${view.scope}`)))];
+      const none = data.facts.length ? t('ana.none') : view.state === 'all' ? t(`ov.none.${view.scope}`) : t('ov.noneState', { state: stateLabel(view.state) });
+      return [h('div', { class: 'card empty', 'data-testid': 'ana-none' }, icon('search', { size: 32 }), h('div', null, none))];
     }
     return [h('section', { class: 'card ana-card' },
       h('p', { class: 'help ana-summary', 'data-testid': 'ana-summary' }, [tn('ana.groups', table.rows.length), tn('ov.k.pos', table.totals.count), full(table.totals.total)].join(' · '), spanOf(data.range)),
-      grid(table))];
+      grid(table)),
+    h('p', { class: 'rp-note muted', 'data-testid': 'ana-coverage' }, icon('info', { size: 14 }), fullListNote(ctx, data.coverage.full))];
   }
 
   // The table: a row per group (its name opens its POs), its POs, a column per part (those holding something), month or

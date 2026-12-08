@@ -17,6 +17,7 @@ Where each part of PO Boost lives, for contributors. Paths are from the reposito
 | `extension/lib/cover.js` | Covering for colleagues, without UI: whom the user covers for, whether a PO counts as theirs (covered, or managed by them), the colleagues the lists show; **Show only**'s colleagues covered for, and whose POs it keeps |
 | `extension/lib/palette.js` | Quick search, without UI: what matches a query (a PO number first), best first, in groups |
 | `extension/ui/palette.js` | Quick search: the box (Ctrl+K, the top bar's Search), what it finds in PO Boost's data, the keyboard |
+| `extension/ui/full-list.js` | Talentia's full list (*Tous*) for the Finance pages: read when signed in and older than 10 minutes, its status and what the figures cover; their status filter |
 | `extension/lib/renew.js` | Renewing a PO, without UI: the next period, a description's periods rewritten for it as they were written, the renewal draft, when renewing is suggested (unless hidden or postponed) and whether it was done |
 | `extension/ui/renew.js` | Renew in the pages: the POs to renew (Active's *To renew*, Home), the action (a draft opened on Order), its menu entry, why it is suggested, and its suggestion postponed or hidden (*Remind me later*, *Hide*) |
 | `extension/ui/receipt-batch.js` | Month-end receipts: several POs' receipts in one screen, one confirmation, entered and booked one at a time (`receive`), stopping at the first not booked |
@@ -67,7 +68,7 @@ Where each part of PO Boost lives, for contributors. Paths are from the reposito
 | `extension/lib/receipt-ledger.js` | Receipt pages open in Talentia, recorded until left (extension localStorage, written at once even as the page closes): each page's own, and those a dead tab left behind |
 | `extension/lib/receipt-months.js` | Receipts month by month, without UI: the months marked not required, the record of receipts by month, finance's validation day, the day a month's receipts are due (the fiscal year's last month earlier), the time left and how pressing a receipt still due is (the user's days) |
 | `extension/ui/receipt-months.js` | This month's receipt on a PO's page: its state, the months before one by one, not required or required again |
-| `extension/lib/ledger.js` | What Talentia's lists said of each PO, kept once the PO leaves them, for the Finance pages |
+| `extension/lib/ledger.js` | What Talentia's lists said of each PO (its full list *Tous* included: received in full or closed, and when it was last read), kept once the PO leaves them, for the Finance pages |
 | `extension/lib/reports.js` | Reports, without UI: each report as a table (columns typed: text, amount, date, share), the summary, a PO and its lines, the spend analysis as shown |
 | `extension/lib/xlsx.js` | Excel workbooks (Office Open XML) from tables, without any library: inline text, number formats, header kept in view, filters, widths |
 | `extension/lib/csv.js` | CSV from the same tables, in the reader's conventions, with formulas guarded (also behind spaces, invisible characters and quotes); its quoting is reused by Copy for Excel |

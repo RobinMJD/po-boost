@@ -8,7 +8,8 @@ import { displayMoney, displayDate, todayIso } from '../lib/format.js';
 import * as store from '../lib/store.js';
 import { Phase, UNSAFE_TO_RESEND } from '../lib/talentia/service.js';
 import { matchSentRecords } from '../lib/lifecycle.js';
-import { STAGES, STAGE_FILTERS, STAGE_COLUMNS, stageOf, filtersOf, routeOf, closedEntries, closedKey, orderFromLedger, closedLife, columnsOf, closedEntryOf } from '../lib/stages.js';
+import { STAGES, STAGE_FILTERS, STAGE_COLUMNS, stageOf, filtersOf, closedFiltersOf, routeOf, closedEntries, closedKey, orderFromLedger, closedLife, columnsOf, closedEntryOf } from '../lib/stages.js';
+import { financeOf, periodRange, PERIODS } from '../lib/insights.js';
 import { hrefOf, isOn } from '../lib/features.js';
 import { checkJournalStatus } from './review.js';
 import { openPoDetails } from './po-details.js';
@@ -36,12 +37,14 @@ import { poKey, orderKey } from '../lib/po-key.js';
 //   In approval  until the supplier has the PO: being entered, VDoc's approval levels, the supplier e-mail; sends PO
 //                Boost could not confirm
 //   Active       approved and with the supplier: receipts, month by month ("Receive" on each)
-//   Closed       received in full or closed: what Talentia's lists said before they stopped showing them (the ledger),
-//                and sends they do not show
-//   All          every PO but drafts
-// Talentia is the truth for the POs it lists; Drafts and Closed come from this browser, and show signed out too.
+//   Closed       received in full or closed: Talentia's full list (its "Tous", 1.65: its POs received in full and closed
+//                ones), what its lists said of others before they stopped showing them (the ledger), and sends they do
+//                not show
+//   All          every PO but drafts, those of Talentia's full list included
+// Talentia is the truth for the POs it lists; Drafts and Closed come from this browser too, and show signed out.
 // The address says the stage and its quick filter (#orders?stage=active&filter=due); those of earlier versions
-// (?show=…, ?tab=local, #receipts) open the matching stage.
+// (?show=…, ?tab=local, #receipts) open the matching stage. Closed and All show the POs of one period (1.65: by their
+// date, kept for this browser tab).
 export function renderOrders(ctx, root) {
   const service = ctx.service;
   const lang = getLanguage();
@@ -52,6 +55,7 @@ export function renderOrders(ctx, root) {
   // Mine (and the ones followed) or everyone's: for this browser tab once changed; else as Settings & help says.
   const keptScope = sessionStorage.getItem('orders.scope') || (sessionStorage.getItem('orders.colleagues') === '1' ? 'all' : null);
   let scope = keptScope === 'all' || keptScope === 'mine' ? keptScope : ctx.settings.colleagues === true ? 'all' : 'mine';
+  let period = PERIODS.includes(sessionStorage.getItem('orders.period')) ? sessionStorage.getItem('orders.period') : 'all';
   let search = '';
   let loading = false;
   let destroyed = false;
@@ -147,6 +151,26 @@ export function renderOrders(ctx, root) {
     onclick: () => columnsDialog(ctx, stage, () => paint()),
   }, icon('columns', { size: 16 }));
   const scopeSeg = h('div', { class: 'seg', role: 'group', 'aria-label': t('ov.scope'), 'data-testid': 'orders-scope' });
+  // Closed and All: the period their POs are dated in (1.65), as the Finance pages choose it.
+  const periodSelect = h('select', { class: 'input', id: 'orders-period', 'data-testid': 'orders-period', onchange: (e) => setPeriod(e.target.value) });
+  const periodEl = h('label', { class: 'ov-period orders-period', title: t('or.periodTip') }, h('span', { class: 'sr-only' }, t('ov.period')), icon('calendar', { size: 16 }), periodSelect);
+  let periodSig = '';
+  // Each period named as in the Finance overview ("This fiscal year (2026)"): its options drawn again when a name changes.
+  function syncPeriod() {
+    const today = todayIso();
+    const fyStart = financeOf(ctx.settings).fyStart;
+    const fyName = (r) => (r.first === r.last ? String(r.first) : `${r.first}/${String(r.last).slice(2)}`);
+    const labels = PERIODS.map((p) => {
+      const r = periodRange(p, today, fyStart);
+      return t(`ov.period.${p}`, { name: r.first ? fyName(r) : '' });
+    });
+    const sig = labels.join('|');
+    if (sig !== periodSig) {
+      periodSig = sig;
+      periodSelect.replaceChildren(...PERIODS.map((p, i) => h('option', { value: p }, labels[i])));
+    }
+    if (periodSelect.value !== period) periodSelect.value = period;
+  }
   const vdocChip = h('span', { class: 'vd-chip', 'data-testid': 'vdoc-status', hidden: true });
   const vdocBanner = h('div', { 'data-testid': 'vdoc-banner', hidden: true });
   const signInBtn = h('button', { type: 'button', class: 'btn primary', 'data-testid': 'orders-signin', onclick: busyClick(() => ctx.signIn(), { quiet: true }) }, icon('login', { size: 16 }), t('s.signIn'));
@@ -261,7 +285,8 @@ export function renderOrders(ctx, root) {
     // A send to check stays one (In approval), whatever the lists said before.
     const byKey = new Map(unmatched.filter((e) => e.poNumber && e.phase !== Phase.NEEDS_ATTENTION).map((e) => [poKey(e.draft?.company || e.company || company, e.poNumber), e]));
     const used = new Set();
-    // Talentia's POs received in full and closed POs (1.52): what its lists of them say (read when Closed or All shows).
+    // Talentia's POs received in full and closed POs (1.52): what its full list says of them (1.65, read when Closed or All
+    // shows).
     const closedListed = connected() && service.closedOrders?.company === company ? service.closedOrders.orders : [];
     for (const c of closedListed) {
       const key = orderKey(c);
@@ -273,7 +298,8 @@ export function renderOrders(ctx, root) {
       const day = entry.closedOn || entry.lastReceipt;
       const o = { ...c, ledger: entry, goneAt: day ? new Date(`${day}T00:00:00`).getTime() : null };
       if (!scoped(o, !!sent) || !marked(o)) continue;
-      rows.push({ key: `c:${key}|${c.id}`, kind: 'ledger', listed: true, o, sent, src: { ledger: entry }, life: closedLife(entry), stage: 'closed', filters: new Set() });
+      const life = closedLife(entry);
+      rows.push({ key: `c:${key}|${c.id}`, kind: 'ledger', listed: true, o, sent, src: { ledger: entry }, life, stage: 'closed', filters: closedFiltersOf(life) });
     }
     for (const e of closedEntries(local.ledger, { company })) {
       if (listed.has(closedKey(e))) continue;
@@ -281,7 +307,8 @@ export function renderOrders(ctx, root) {
       if (sent) used.add(sent);
       const o = orderFromLedger(e);
       if (!scoped(o, !!sent) || !marked(o)) continue;
-      rows.push({ key: `l:${closedKey(e)}`, kind: 'ledger', o, sent, src: { ledger: e }, life: closedLife(e), stage: 'closed', filters: new Set() });
+      const life = closedLife(e);
+      rows.push({ key: `l:${closedKey(e)}`, kind: 'ledger', o, sent, src: { ledger: e }, life, stage: 'closed', filters: closedFiltersOf(life) });
     }
     for (const e of unmatched) {
       if (used.has(e)) continue;
@@ -304,7 +331,21 @@ export function renderOrders(ctx, root) {
 
   const otherDrafts = () => Object.values(local?.drafts || {}).filter((d) => d.id !== ctx.draft?.id && !isEmptyDraft(d)).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
   const draftsShown = () => otherDrafts().filter((d) => matches(d.description, d.supplier?.label, d.supplier?.code));
-  const inStage = (rows, id) => (id === 'all' ? rows : rows.filter((r) => r.stage === id));
+  // Closed and All: the POs dated in the period chosen (1.65; undated ones under All periods only); `dated` false: every
+  // date.
+  const periodOn = (id) => (id === 'closed' || id === 'all') && period !== 'all';
+  let rangeOf = null;
+  const inPeriod = (r) => {
+    const today = todayIso();
+    const fyStart = financeOf(ctx.settings).fyStart;
+    if (rangeOf?.today !== today || rangeOf.period !== period || rangeOf.fyStart !== fyStart) rangeOf = { today, period, fyStart, ...periodRange(period, today, fyStart) };
+    const d = r.o.date || '';
+    return !!d && (!rangeOf.from || d >= rangeOf.from) && (!rangeOf.to || d <= rangeOf.to);
+  };
+  const inStage = (rows, id, dated = true) => {
+    const shown = id === 'all' ? rows : rows.filter((r) => r.stage === id);
+    return dated && periodOn(id) ? shown.filter(inPeriod) : shown;
+  };
   // What a stage shows from Talentia's lists is known once they are read; Drafts and Closed come from this browser.
   const fromTalentia = (id) => id === 'approval' || id === 'active' || id === 'all';
 
@@ -320,11 +361,12 @@ export function renderOrders(ctx, root) {
     readClosed();
   }
 
-  // Talentia's lists of POs received in full and closed POs (1.52): read when Closed shows, again after 10 minutes or on a
-  // refresh there; All shows them once read.
+  // Talentia's full list (1.65, its "Tous": its POs received in full and closed ones too): read when Closed or All shows,
+  // again after 10 minutes or on a refresh there.
   let closedReading = false;
+  const readsClosed = (id) => id === 'closed' || id === 'all';
   function readClosed({ force = false } = {}) {
-    if (!connected() || closedReading || stage !== 'closed' || !service.loadClosedOrders) return null;
+    if (!connected() || closedReading || !readsClosed(stage) || !service.loadClosedOrders) return null;
     const known = service.closedOrders;
     if (!force && known && known.company === service.company && Date.now() - known.at < 10 * 60e3) return null;
     closedReading = true;
@@ -348,6 +390,11 @@ export function renderOrders(ctx, root) {
   const setScope = (next) => {
     scope = next;
     sessionStorage.setItem('orders.scope', next);
+    paint();
+  };
+  const setPeriod = (next) => {
+    period = next;
+    sessionStorage.setItem('orders.period', next);
     paint();
   };
 
@@ -618,7 +665,9 @@ export function renderOrders(ctx, root) {
     const n = covering().length;
     coverBtn.lastChild.textContent = n ? tn('cv.buttonOn', n) : t('cv.button');
     coverBtn.classList.toggle('on', n > 0);
-    toolbar.replaceChildren(...[searchInput, talentia ? scopeSeg : null, talentia && stage !== 'closed' ? coverMenu.wrap : null, talentia ? refreshBtn : null, talentia ? columnsBtn : null,
+    const dated = readsClosed(stage);
+    if (dated) syncPeriod();
+    toolbar.replaceChildren(...[searchInput, talentia ? scopeSeg : null, dated ? periodEl : null, talentia && stage !== 'closed' ? coverMenu.wrap : null, talentia ? refreshBtn : null, talentia ? columnsBtn : null,
       talentia && on('reports') ? exportBtn : null, stage === 'approval' || stage === 'all' ? vdocChip : null, stage === 'active' ? receiveMonthBtn : null].filter(Boolean));
     coverFilter.update(coveredPeople(connected() ? service.orders || [] : [], covering()), shownFilter().covered);
     keepFocus(marksBar, () => marksBar.replaceChildren(...[stage !== 'drafts' && local
@@ -629,7 +678,7 @@ export function renderOrders(ctx, root) {
   // The stage's quick filters, each with how many POs it holds (those holding none are left out, but the one shown).
   function renderFilters(rows) {
     const ids = STAGE_FILTERS[stage];
-    if (!ids || !stageReady(stage)) {
+    if (!ids || (fromTalentia(stage) && !stageReady(stage))) {
       filterBar.replaceChildren();
       return;
     }
@@ -732,7 +781,12 @@ export function renderOrders(ctx, root) {
     receiveMonthBtn.lastChild.textContent = t('rb.receiveMonth', { n: dueRows.length });
     const parts = [];
     if (!visible.length) {
-      if (quick && all.length) {
+      // What the period hides (1.65): said, All periods one click away.
+      const hidden = periodOn(stage) ? inStage(rows, stage, false).filter((r) => !quick || r.filters.has(quick)).filter(rowMatches).length : 0;
+      if (hidden) {
+        parts.push(card(empty(t('or.periodNone', { period: periodSelect.selectedOptions[0]?.textContent || t(`ov.period.${period}`, { name: '' }) }), 'calendar',
+          h('button', { type: 'button', class: 'btn sm', 'data-testid': 'period-all-empty', onclick: () => setPeriod('all') }, t('or.periodAll')))));
+      } else if (quick && all.length) {
         parts.push(card(empty(t('or.filterNone', { filter: t(`or.f.${quick}`) }), 'filter',
           h('button', { type: 'button', class: 'btn sm', 'data-testid': 'quick-all-empty', onclick: () => setQuick(null) }, t('or.f.all')))));
       } else if (words() && all.length) {
@@ -746,16 +800,18 @@ export function renderOrders(ctx, root) {
     } else {
       parts.push(poTable(stage, visible));
     }
-    if (stage === 'closed') parts.push(closedNote());
-    return parts;
+    if (readsClosed(stage)) parts.push(closedNote({ status: stage === 'all' }));
+    return parts.filter(Boolean);
   }
 
-  // Where the closed POs come from: what Talentia's lists said before they stopped showing them.
-  function closedNote() {
-    const since = Object.values(local?.ledger?.pos || {}).reduce((m, e) => Math.min(m, Number(e?.firstSeen) || Infinity), Infinity);
-    const known = service.closedOrders;
+  // Where the closed POs come from: Talentia's full list (1.65), and what its lists said of others before they stopped
+  // showing them; whether it is being read, or could not be. All (`status`): only those last two.
+  function closedNote({ status = false } = {}) {
+    const known = connected() && service.closedOrders?.company === service.company ? service.closedOrders : null;
     const read = closedReading ? h('span', { class: 'rp-note-read' }, ' ', dataWait(t('or.closedReading'), { testId: 'closed-wait' }), ' ', t('or.closedReading'))
       : known && known.ok === false ? h('span', { class: 'rp-note-read', 'data-testid': 'closed-failed' }, ' ', t('or.closedFailed')) : null;
+    if (status) return read ? h('p', { class: 'rp-note muted', 'data-testid': 'closed-note' }, icon('info', { size: 14 }), read) : null;
+    const since = Object.values(local?.ledger?.pos || {}).reduce((m, e) => Math.min(m, Number(e?.firstSeen) || Infinity), Infinity);
     return h('p', { class: 'rp-note muted', 'data-testid': 'closed-note' }, icon('info', { size: 14 }),
       Number.isFinite(since) ? t('or.closedNote', { since: displayDate(todayIso(new Date(since)), lang) }) : t('or.closedNoteNone'), read);
   }

@@ -12,7 +12,7 @@ PO Boost may process the following data in your browser profile:
 - The purchase orders you prepare and send: supplier, description, amounts, analytic codes, notes, and the files you attach.
 - The receipts you enter or cancel: quantities, amounts and dates, and Talentia's words when it refuses a cancellation; the day rates you enter to count a purchase order in days.
 - Your own notes on purchase orders, and the shared notes on them (Talentia's texts of a purchase order), which PO Boost shows, and adds, changes or deletes in Talentia when you ask.
-- What Talentia and VDoc show about your purchase orders: statuses, receipts, invoiced amounts, invoice numbers and their links to Yooz, who created each and who last received it, approval steps, approvers' names and comments, and budget use.
+- What Talentia and VDoc show about your purchase orders, and about your colleagues' purchase orders that Talentia's lists show you (received in full and closed ones included): statuses, receipts, invoiced amounts, invoice numbers and their links to Yooz, who created each and who last received it, approval steps, approvers' names and comments, and budget use.
 - Your name and login as Talentia shows them.
 - A one-way digest (SHA-256) of the session cookies your browser sends to Talentia Finance, never the cookies themselves.
 

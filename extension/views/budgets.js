@@ -15,6 +15,7 @@ import { isOn } from '../lib/features.js';
 import { exportButton } from '../ui/exports.js';
 import { reportTable } from '../lib/reports.js';
 import { ledgerOf } from '../lib/ledger.js';
+import { readFullList } from '../ui/full-list.js';
 
 export function renderBudgets(ctx, root) {
   const lang = getLanguage();
@@ -52,6 +53,9 @@ export function renderBudgets(ctx, root) {
 
   function draw() {
     if (destroyed) return;
+    // Talentia's full list read when it is old (1.65): POs received in full or closed count against the lines once the
+    // ledger keeps them (drawn again then).
+    readFullList(ctx);
     const lines = budgetLinesOf(stored);
     page.replaceChildren(
       h('div', { class: 'page-head' }, h('div', null, h('h1', null, t('bd.title')), h('p', null, t('bd.subtitle'))),

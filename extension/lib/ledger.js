@@ -1,6 +1,7 @@
 // PO Boost's ledger of purchase orders: what Talentia's lists said of each PO the user could see, kept after the PO leaves
-// them. Talentia lists only POs being entered or awaiting approval (ENGDE) and approved POs still to receive (ENRDE): a PO
-// received in full or closed is in neither. The Finance pages count POs from here.
+// them. Talentia's usual lists show only POs being entered or awaiting approval (ENGDE) and approved POs still to receive
+// (ENRDE): a PO received in full or closed is in neither, but in the receipts function's lists of them (1.65: read with
+// its "Tous" list, lib/talentia/service.js loadClosedOrders; `listedAs` says which). The Finance pages count POs from here.
 // Talentia's data: it stays in this browser and is never in backups. A PO is forgotten 3 years after Talentia last listed
 // it; 5,000 POs at most (those listed last).
 import { poKey } from './po-key.js';
@@ -20,7 +21,9 @@ export const ledgerKey = poKey;
 export const ledgerOf = (stored) => (isMap(stored?.pos) ? stored.pos : {});
 
 // What the ledger keeps of a PO, from its row in Talentia's lists (lib/talentia/engde.js normalizeOrderRow, `mine` from
-// mergeOrderLists). Cost centre and project are the PO's first two analytics axes.
+// mergeOrderLists). Cost centre and project are the PO's first two analytics axes. Read from the lists of POs received in
+// full or closed (its `source`, 1.65): which one (`listedAs`), and since when it is closed (`closedOn`, Talentia's
+// dateSolde).
 export function ledgerValues(o) {
   const raw = isMap(o?.raw) ? o.raw : {};
   return {
@@ -32,17 +35,28 @@ export function ledgerValues(o) {
     amount: money(o?.amount), received: money(o?.received), invoiced: money(o?.invoiced),
     status: text(o?.status, 4), closed: flag(raw.isSolde), blocked: flag(raw.isBloque),
     lastReceipt: isoDay(raw.dateReception), lastReceiptBy: text(raw.receptionBy, 60),
+    listedAs: o?.source === 'received' || o?.source === 'closed' ? o.source : '', closedOn: isoDay(raw.dateSolde),
   };
 }
 const FIELDS = Object.freeze(Object.keys(ledgerValues({})));
-const sameValues = (a, b) => FIELDS.every((f) => a[f] === b[f]);
+// A field an older version did not keep is the same as none.
+const sameValues = (a, b) => FIELDS.every((f) => (a[f] ?? '') === (b[f] ?? ''));
+const fullOf = (stored) => (isMap(stored?.full) ? stored.full : {});
+const shaped = (pos, full) => (Object.keys(full).length ? { v: 1, pos, full } : { v: 1, pos });
 
-// The ledger once Talentia listed `orders` (one company's lists, as TalentiaService.setOrders has them). `complete`: both
-// lists were read in full, so a PO of `company` they no longer show has left them (`goneAt`); listed again, it is back.
+// The ledger once Talentia listed `orders` (one company's lists). `lists`: which lists they are:
+//   'open'    Talentia's usual lists, as TalentiaService.setOrders has them. `complete`: both were read in full, so a PO of
+//             `company` they no longer show has left them (`goneAt`); listed again, it is back. A PO the lists of POs
+//             received in full or closed show (`listedAs`) is not in them by design: it stays as those said (1.65).
+//   'closed'  the receipts function's lists of POs received in full and closed POs (1.65, TalentiaService.closedOrders).
+//             `complete`: read in full, so a PO they showed and no longer show has left them; and when they were last
+//             read in full is kept (`full`, by company: what the Finance pages count is all Talentia shows since).
 // Returns null when nothing changes (nothing to write).
-export function recordOrders(stored, orders, { company = '', complete = false, now = Date.now() } = {}) {
+export function recordOrders(stored, orders, { company = '', complete = false, now = Date.now(), lists = 'open' } = {}) {
   const prev = ledgerOf(stored);
   const pos = { ...prev };
+  let full = fullOf(stored);
+  const closedLists = lists === 'closed';
   const listed = new Set();
   let changed = false;
   for (const o of Array.isArray(orders) ? orders : []) {
@@ -57,12 +71,25 @@ export function recordOrders(stored, orders, { company = '', complete = false, n
   }
   if (complete && company) {
     for (const [key, e] of Object.entries(prev)) {
-      if (!isMap(e) || e.company !== company || e.goneAt || listed.has(key)) continue;
+      if (!isMap(e) || e.company !== company || e.goneAt || listed.has(key) || !!e.listedAs !== closedLists) continue;
       pos[key] = { ...e, goneAt: now };
       changed = true;
     }
+    // Read every 10 minutes while shown: written again at most every REFRESH_MS, not each time.
+    if (closedLists && !(now - (Number(full[company]) || 0) < REFRESH_MS)) {
+      full = { ...full, [company]: now };
+      changed = true;
+    }
   }
-  return changed ? { v: 1, pos } : null;
+  return changed ? shaped(pos, full) : null;
+}
+
+// When `company`'s lists of POs received in full and closed POs were last read in full (1.65; '' = the latest of any
+// company), or null.
+export function fullListAt(stored, company = '') {
+  const full = fullOf(stored);
+  const times = (company ? [full[company]] : Object.values(full)).map(Number).filter((n) => Number.isFinite(n) && n > 0);
+  return times.length ? Math.max(...times) : null;
 }
 
 // The retention above (at start). Returns `stored` itself when nothing goes.

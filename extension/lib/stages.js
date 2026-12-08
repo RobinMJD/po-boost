@@ -3,18 +3,20 @@
 //   approval  until the supplier has the PO: being entered in Talentia, VDoc's approval levels, refused, approved with
 //             the supplier e-mail still to send, and sends PO Boost could not confirm
 //   active    approved and with the supplier (or VDoc does not say whether the e-mail went): receipts happen here
-//   closed    received in full or closed: Talentia's lists no longer show it (the ledger, lib/ledger.js, kept what they
-//             said), or a send Talentia's lists do not show
+//   closed    received in full or closed: Talentia's usual lists no longer show it (the ledger, lib/ledger.js, kept what
+//             they said), its lists of POs received in full and closed POs do (1.52), or a send Talentia's lists do not show
 //   all       every PO but drafts
 // Pure: lib/lifecycle.js's view of a PO in, its stage and quick filters out. Texts are i18n keys.
 import { ledgerOf, ledgerKey, ledgerValues } from './ledger.js';
-import { isoDay } from './days.js';
 
 export const STAGES = Object.freeze(['drafts', 'approval', 'active', 'closed', 'all']);
-// Each stage's quick filters, in the order shown. 'renew' (To renew) is set by the page (ui/renew.js renewalsOf).
+// Each stage's quick filters, in the order shown. 'renew' (To renew) is set by the page (ui/renew.js renewalsOf). Closed
+// POs' (1.65): closedFiltersOf.
 export const STAGE_FILTERS = Object.freeze({
   approval: Object.freeze(['you', 'waiting', 'email', 'entry', 'attention']),
   active: Object.freeze(['due', 'received', 'notRequired', 'blocked', 'later', 'renew']),
+  closed: Object.freeze(['inFull', 'closedOut', 'notApproved']),
+  all: Object.freeze(['inApproval', 'toReceive', 'inFull', 'closedOut']),
 });
 
 const APPROVAL_PHASES = new Set(['entry', 'attention', 'refused', 'approval', 'email', 'other']);
@@ -33,6 +35,9 @@ export function stageOf(life) {
 export function filtersOf(life) {
   const out = new Set();
   if (!life) return out;
+  const stage = stageOf(life);
+  if (stage === 'approval') out.add('inApproval');
+  if (stage === 'active') out.add('toReceive');
   if (life.tone === 'you') out.add('you');
   if (life.phase === 'approval') out.add('waiting');
   if (life.phase === 'email') out.add('email');
@@ -73,7 +78,8 @@ const num = (v) => Number(v) || 0;
 // How a PO Talentia's lists no longer show ended, as far as they said: 'beforeApproval' (it left them before approval:
 // refused, withdrawn or deleted), 'closed' (marked closed with something left to receive), 'received' (received in full),
 // or 'left' (it left the receipts list partly received: received in full or closed, which the lists do not say).
-// A PO Talentia lists among its POs received in full or closed (1.52, `listedAs`) is what that list says.
+// A PO Talentia lists among its POs received in full or closed (1.52, `listedAs`) is what that list says; one in status 3
+// (Réceptionné, 1.65) is received in full, as Talentia says.
 export function closedStateOf(e) {
   if (e?.listedAs === 'closed') return 'closed';
   if (e?.listedAs === 'received') return 'received';
@@ -81,14 +87,27 @@ export function closedStateOf(e) {
   if (status === '0' || status === '8') return 'beforeApproval';
   if (e.closed && num(e.received) < num(e.amount) - 0.005) return 'closed';
   if (num(e.received) >= num(e.amount) - 0.005) return 'received';
+  if (status === '3') return 'received';
   return 'left';
 }
 
-// The POs of `company` Talentia's lists no longer show (the ledger keeps them), the latest gone first.
+// The quick filters a closed PO is in (1.65; `life`: closedLife's).
+export function closedFiltersOf(life) {
+  const filter = { received: 'inFull', closed: 'closedOut', beforeApproval: 'notApproved' }[life?.state];
+  return new Set(filter ? [filter] : []);
+}
+
+const dayStart = (iso) => (iso ? new Date(`${iso}T00:00:00`).getTime() || 0 : 0);
+// Since when a PO is closed, as far as the ledger says: when it left Talentia's lists, else (listed among the POs received
+// in full or closed, 1.65) when Talentia closed it or received it last.
+const closedAt = (e) => num(e.goneAt) || (e.listedAs ? dayStart(e.closedOn || e.lastReceipt) : 0);
+
+// The POs of `company` Talentia's usual lists no longer show (the ledger keeps them), and those its lists of POs received
+// in full and closed POs show (1.65), the latest gone first.
 export function closedEntries(stored, { company = '' } = {}) {
   return Object.values(ledgerOf(stored))
-    .filter((e) => isMap(e) && e.goneAt && e.number && (!company || e.company === company))
-    .sort((a, b) => num(b.goneAt) - num(a.goneAt) || String(b.number).localeCompare(String(a.number)));
+    .filter((e) => isMap(e) && (e.goneAt || e.listedAs) && e.number && (!company || e.company === company))
+    .sort((a, b) => closedAt(b) - closedAt(a) || String(b.number).localeCompare(String(a.number)));
 }
 
 export const closedKey = (e) => ledgerKey(e.company, e.number);
@@ -97,12 +116,12 @@ export const closedKey = (e) => ledgerKey(e.company, e.number);
 // entry: what those lists say of it, which list (`listedAs`), and since when it is closed (`closedOn`, Talentia's
 // dateSolde).
 export function closedEntryOf(order) {
-  const raw = order?.raw || {};
-  return { ...ledgerValues(order), listedAs: order?.source === 'closed' ? 'closed' : 'received', closedOn: isoDay(raw.dateSolde), goneAt: null };
+  return { ...ledgerValues(order), listedAs: order?.source === 'closed' ? 'closed' : 'received', goneAt: null };
 }
 
 // A ledger entry as a Talentia list row (lib/talentia/engde.js normalizeOrderRow's shape), for the screens that show
-// POs; `ledger` keeps the entry, `goneAt` when it left the lists.
+// POs; `ledger` keeps the entry, `goneAt` when it left the lists (listed among the POs received in full or closed, 1.65:
+// the day Talentia closed it or received it last).
 export function orderFromLedger(e) {
   return {
     id: '', number: String(e.number), description: e.description || '', date: e.date || '', realizationDate: e.realizationDate || '',
@@ -113,7 +132,7 @@ export function orderFromLedger(e) {
       fkAxe0: e.costCenter || '', fkAxe1: e.project || '', dateValidation: e.approvedOn || '', dateReception: e.lastReceipt || '',
       receptionBy: e.lastReceiptBy || '', isSolde: e.closed === true, isBloque: e.blocked === true, dateRealisation: e.realizationDate || '',
     },
-    ledger: e, goneAt: num(e.goneAt) || null,
+    ledger: e, goneAt: closedAt(e) || null,
   };
 }
 

@@ -9,6 +9,7 @@ export function demoOrders(now = new Date()) {
   // Within last month (1.64.1: its 30th, in a February, was in March).
   const lastMonth = (day) => todayIso(new Date(now.getFullYear(), now.getMonth() - 1, Math.min(day, new Date(now.getFullYear(), now.getMonth(), 0).getDate())));
   const thisMonth = (day) => todayIso(new Date(now.getFullYear(), now.getMonth(), Math.min(day, now.getDate())));
+  const lastYear = (month, day) => todayIso(new Date(now.getFullYear() - 1, month - 1, day));
   return [
     { numeroEngagement: '95984', libelle: 'PRJ-01149 - SOC monitoring 2027', statusEngagement: '8', montantEngage: 64000,
       texteEntete: 'Contract C-2027-04 - 24/7 monitoring of the SOC',
@@ -21,22 +22,44 @@ export function demoOrders(now = new Date()) {
         budget: { global: [{ name: 'C90001 / P90000', budget: 500000, committed: 284000 }], categories: [{ name: '7) Honoraires', budget: 180000, committed: 112000 }] },
       } },
     { numeroEngagement: '95980', libelle: 'PRJ-01003 - Cloud security review', statusEngagement: '8', montantEngage: 21850,
-      raisonSocialeTiers: 'CONTOSO SECURITY', libelleTiersCourt: 'CONTOSO SECURITY' },
+      raisonSocialeTiers: 'CONTOSO SECURITY', libelleTiersCourt: 'CONTOSO SECURITY', fkFournisseur: 'F900105' },
     { numeroEngagement: '90100', libelle: 'PRJ-01001 - Data Engineer - A. MARTIN', statusEngagement: '2', montantEngage: 19440, montantReception: 7200,
       dateEngagement: daysAgo(80), dateValidation: daysAgo(78), dateReception: lastMonth(28), receptionBy: 'jdoe', montantFacture: '7200',
       texts: [{ name: 'Mission scope', text: 'Data platform migration, phase 2.\nWeekly status on Mondays.', from: daysAgo(78), at: now.getTime() - 78 * 86400000 }],
       lines: [{ libelle: 'Data Engineer - days', quantite: 27, prixUnitaire: 720, montantHT: 19440 }] },
     { numeroEngagement: '95975', libelle: 'Licences 2027 - collaboration suite', statusEngagement: '2', montantEngage: 12600, montantReception: 3150,
-      raisonSocialeTiers: 'FABRIKAM', libelleTiersCourt: 'FABRIKAM', dateEngagement: daysAgo(70), dateValidation: daysAgo(69), dateReception: thisMonth(3), receptionBy: 'jdoe',
+      raisonSocialeTiers: 'FABRIKAM', libelleTiersCourt: 'FABRIKAM', fkFournisseur: 'F900106', dateEngagement: daysAgo(70), dateValidation: daysAgo(69), dateReception: thisMonth(3), receptionBy: 'jdoe',
       lines: [{ libelle: 'Collaboration suite - users', quantite: 12, prixUnitaire: 1050, montantHT: 12600 }] },
     { numeroEngagement: '95970', libelle: 'Run 2026 - Backup service', statusEngagement: '2', montantEngage: 40000, montantReception: 30000,
-      raisonSocialeTiers: 'FABRIKAM', libelleTiersCourt: 'FABRIKAM', dateEngagement: daysAgo(300), dateValidation: daysAgo(298), dateReception: lastMonth(30), receptionBy: 'jdoe',
+      raisonSocialeTiers: 'FABRIKAM', libelleTiersCourt: 'FABRIKAM', fkFournisseur: 'F900106', dateEngagement: daysAgo(300), dateValidation: daysAgo(298), dateReception: lastMonth(30), receptionBy: 'jdoe',
       lines: [{ libelle: 'Backup operations - days', quantite: 50, prixUnitaire: 800, montantHT: 40000 }] },
     { numeroEngagement: '95983', libelle: 'Penetration test - customer portal', statusEngagement: '2', montantEngage: 9800, montantReception: 0,
-      raisonSocialeTiers: 'CONTOSO SECURITY', libelleTiersCourt: 'CONTOSO SECURITY', dateEngagement: daysAgo(40), dateValidation: daysAgo(38),
+      raisonSocialeTiers: 'CONTOSO SECURITY', libelleTiersCourt: 'CONTOSO SECURITY', fkFournisseur: 'F900105', dateEngagement: daysAgo(40), dateValidation: daysAgo(38),
       lines: [{ libelle: 'Penetration test - days', quantite: 7, prixUnitaire: 1400, montantHT: 9800 }] },
+    // Received in full (status 3) and closed (isSolde) POs, this year and last (1.65): Talentia's "Tous" list shows them.
+    received({ numeroEngagement: '95946', libelle: 'PRJ-01003 - Firewall audit', montantEngage: 14500, montantFacture: 14500, ...CONTOSO,
+      dateEngagement: daysAgo(100), dateValidation: daysAgo(98), dateReception: daysAgo(30), lines: [{ libelle: 'Firewall audit - days', quantite: 10, prixUnitaire: 1450, montantHT: 14500 }] }),
+    received({ numeroEngagement: '95938', libelle: 'Licences - design tools', montantEngage: 6200, montantFacture: 6200, ...FABRIKAM, isSolde: 'true', dateSolde: daysAgo(15),
+      dateEngagement: daysAgo(90), dateValidation: daysAgo(89), dateReception: daysAgo(50), lines: [{ libelle: 'Design tools - users', quantite: 8, prixUnitaire: 775, montantHT: 6200 }] }),
+    { numeroEngagement: '95921', libelle: 'PRJ-01001 - Data Analyst - B. LEROY', statusEngagement: '2', montantEngage: 21600, montantReception: 16200,
+      montantFacture: 16200, isSolde: 'true', dateSolde: daysAgo(25), dateEngagement: daysAgo(130), dateValidation: daysAgo(128), dateReception: daysAgo(40), receptionBy: 'jdoe',
+      lines: [{ libelle: 'Data Analyst - days', quantite: 30, prixUnitaire: 720, montantHT: 21600 }] },
+    received({ numeroEngagement: '95874', libelle: 'Backup service - first year', montantEngage: 36000, montantFacture: 36000, ...FABRIKAM, isSolde: 'true',
+      dateEngagement: lastYear(2, 10), dateValidation: lastYear(2, 12), dateReception: lastYear(12, 18), dateSolde: lastYear(12, 30),
+      lines: [{ libelle: 'Backup operations - days', quantite: 45, prixUnitaire: 800, montantHT: 36000 }] }),
+    received({ numeroEngagement: '95862', libelle: 'Penetration test - intranet', montantEngage: 8400, montantFacture: 8400, ...CONTOSO,
+      dateEngagement: lastYear(5, 6), dateValidation: lastYear(5, 7), dateReception: lastYear(7, 25), lines: [{ libelle: 'Penetration test - days', quantite: 6, prixUnitaire: 1400, montantHT: 8400 }] }),
+    { numeroEngagement: '95851', libelle: 'PRJ-00987 - Cloud migration support', statusEngagement: '2', montantEngage: 28800, montantReception: 25200,
+      montantFacture: 25200, raisonSocialeTiers: 'ADATUM CONSULTING', libelleTiersCourt: 'ADATUM CONSULTI', fkFournisseur: 'F900101', isSolde: 'true',
+      dateEngagement: lastYear(3, 3), dateValidation: lastYear(3, 5), dateReception: lastYear(10, 30), receptionBy: 'jdoe', dateSolde: lastYear(11, 16),
+      lines: [{ libelle: 'Cloud migration - days', quantite: 40, prixUnitaire: 720, montantHT: 28800 }] },
   ];
 }
+
+const CONTOSO = Object.freeze({ raisonSocialeTiers: 'CONTOSO SECURITY', libelleTiersCourt: 'CONTOSO SECURITY', fkFournisseur: 'F900105' });
+const FABRIKAM = Object.freeze({ raisonSocialeTiers: 'FABRIKAM', libelleTiersCourt: 'FABRIKAM', fkFournisseur: 'F900106' });
+// A PO received in full (status 3, Réceptionné): all of it received, the last time by the user.
+const received = (spec) => ({ statusEngagement: '3', valueSatut: 'Réceptionné', montantReception: spec.montantEngage, receptionBy: 'jdoe', ...spec });
 
 const line = (item, label, quantity, unitPrice) => ({
   category: { code: 'HONORAIRE', label: 'Honoraires' }, subcategory: { code: 'HONO_IT', label: 'Honoraires IT' }, item: { code: item, label },

@@ -1,7 +1,8 @@
 // Finance overview (an optional feature, 1.19): where the money stands for a period, for the user's POs or for everyone's
 // PO Boost saw, from the ledger of the POs Talentia listed (lib/ledger.js, lib/insights.js): key figures, month by month,
 // by supplier and by another dimension, where the money is, the POs worth a look, and what the figures cover.
-// It only reads: "Refresh" reads Talentia's lists again.
+// It only reads: "Refresh" reads Talentia's lists again, its full list too (1.65, ui/full-list.js: received in full and
+// closed POs counted); a status filter narrows the figures to POs in one state.
 import { h, icon, keepFocus } from '../ui/dom.js';
 import { busyClick, toast } from '../ui/components.js';
 import { t, tn, getLanguage, errorText } from '../lib/i18n.js';
@@ -14,6 +15,7 @@ import { openPoDetails } from './po-details.js';
 import { budgetLinesOf, budgetAlerts } from '../lib/budgets.js';
 import { exportButton } from '../ui/exports.js';
 import { financePack } from './reports.js';
+import { followFullList, fullListNote, fullListStatus, stateSelect, keptState, stateLabel } from '../ui/full-list.js';
 
 const BY = Object.freeze(DIMENSIONS.filter((d) => d !== 'supplier'));
 // Rows a "To watch" section shows before "and N more".
@@ -34,6 +36,7 @@ export function renderOverview(ctx, root) {
   let scope = kept('overview.scope', SCOPES, financeOf(ctx.settings).scope);
   let period = kept('overview.period', PERIODS, 'fy');
   let dim = kept('overview.dim', BY, 'department');
+  let state = keptState('overview.state');
   let stored = null;
   let periods = {};
   let budgets = null;
@@ -50,7 +53,7 @@ export function renderOverview(ctx, root) {
   const partLines = (values) => PARTS.filter((p) => values[p] > 0).map((p) => t('ov.tipPart', { part: partLabel(p), amount: full(values[p]) }));
   const tipOf = (title, g) => [title, ...partLines(g), tn('ov.tipTotal', g.count, { amount: full(g.total) })].join('\n');
   // With Spend analysis on: a card's way to its analysis (same scope and period), a group's to its POs there.
-  const analysisHref = (params) => (isOn(ctx.settings, 'analysis') ? hrefOf('analysis', { split: 'parts', scope, period, ...params }) : null);
+  const analysisHref = (params) => (isOn(ctx.settings, 'analysis') ? hrefOf('analysis', { split: 'parts', scope, period, state: state === 'all' ? null : state, ...params }) : null);
   const analyse = (params, testId) => {
     const href = analysisHref(params);
     return href ? h('a', { class: 'btn sm ghost no-print', href, 'data-testid': testId, title: t('ana.analyseTip') }, icon('barChart', { size: 14 }), t('ana.analyse')) : null;
@@ -59,12 +62,15 @@ export function renderOverview(ctx, root) {
   function render() {
     keepFocus(page, draw);
   }
+  // Talentia's full list read when the page shows and it is old (1.65): the ledger keeping it draws the page again.
+  const fullList = followFullList(ctx, () => { if (!destroyed) render(); });
 
   function draw() {
     if (destroyed) return;
+    fullList();
     const company = service.company || ctx.settings.company || '';
     const prefs = financeOf(ctx.settings);
-    const data = insights(stored, { today: todayIso(), scope, period, fyStart: prefs.fyStart, company, periods });
+    const data = insights(stored, { today: todayIso(), scope, period, fyStart: prefs.fyStart, company, periods, state });
     page.replaceChildren(head(), toolbar(data), ...(loaded ? body(data) : [h('div', { class: 'card empty' }, h('span', { class: 'spinner' }))]));
   }
 
@@ -74,7 +80,7 @@ export function renderOverview(ctx, root) {
       type: 'button', class: 'btn', 'data-testid': 'ov-refresh', disabled: !connected, title: connected ? t('ov.refreshTip') : t('ov.refreshSignedOut'),
       onclick: busyClick(async () => {
         try {
-          await service.refreshOrders();
+          await Promise.all([service.refreshOrders(), fullList({ force: true })]);
           toast(t('ov.refreshed'));
         } catch (err) {
           toast(errorText(err), 'bad', 6000);
@@ -84,7 +90,7 @@ export function renderOverview(ctx, root) {
     const print = h('button', { type: 'button', class: 'btn', 'data-testid': 'ov-print', title: t('ov.printTip'), onclick: () => window.print() }, icon('printer', { size: 16 }), t('ov.print'));
     return h('div', { class: 'page-head' }, h('div', null, h('h1', null, t('ov.title')), h('p', null, t('ov.subtitle'))),
       h('div', { class: 'head-actions no-print' }, refresh,
-        isOn(ctx.settings, 'reports') ? exportButton(ctx, { testId: 'ov-export', csv: false, build: () => financePack(ctx, { ledger: stored, budgets, scope, period }) }) : null,
+        isOn(ctx.settings, 'reports') ? exportButton(ctx, { testId: 'ov-export', csv: false, build: () => financePack(ctx, { ledger: stored, budgets, scope, period, state }) }) : null,
         print));
   }
 
@@ -117,6 +123,14 @@ export function renderOverview(ctx, root) {
     return h('div', { class: 'ov-toolbar', 'data-testid': 'ov-toolbar' },
       h('div', { class: 'seg', role: 'group', 'aria-label': t('ov.scope') }, ...SCOPES.map(scopeBtn)),
       h('label', { class: 'ov-period' }, h('span', { class: 'sr-only' }, t('ov.period')), icon('calendar', { size: 16 }), periodSelect),
+      stateSelect({
+        testId: 'ov-state', value: state,
+        onChange: (next) => {
+          state = next;
+          sessionStorage.setItem('overview.state', next);
+          render();
+        },
+      }),
       h('span', { class: 'ov-span', 'data-testid': 'ov-span' }, span));
   }
 
@@ -124,12 +138,12 @@ export function renderOverview(ctx, root) {
     if (!data.coverage.pos) {
       const connected = service.state.status === 'connected';
       return [h('div', { class: 'card empty', 'data-testid': 'ov-empty' }, icon('pieChart', { size: 36 }),
-        h('div', null, t(connected ? 'ov.emptyConnected' : 'ov.empty')),
+        h('div', null, t(connected ? 'ov.emptyConnected' : 'ov.empty')), fullListStatus(ctx),
         h('div', { class: 'empty-actions' }, h('a', { class: 'btn sm', href: hrefOf('orders') }, icon('list', { size: 14 }), t('nav.orders'))))];
     }
     const out = [budgetBanner(), kpis(data)].filter(Boolean);
     if (!data.facts.length) {
-      out.push(h('div', { class: 'card empty', 'data-testid': 'ov-none' }, icon('search', { size: 32 }), h('div', null, t(`ov.none.${scope}`))));
+      out.push(h('div', { class: 'card empty', 'data-testid': 'ov-none' }, icon('search', { size: 32 }), h('div', null, state === 'all' ? t(`ov.none.${scope}`) : t('ov.noneState', { state: stateLabel(state) }))));
     } else {
       out.push(months(data), h('div', { class: 'ov-grid' }, split(data), suppliers(data), byDimension(data)), watchCard(data));
     }
@@ -255,10 +269,11 @@ export function renderOverview(ctx, root) {
   function coverage({ coverage: c, totals: T }) {
     const lines = [
       tn('ov.cov.seen', c.pos, { since: c.since ? displayDate(todayIso(new Date(c.since)), lang) : '—', at: c.at ? displayDateTime(c.at, lang) : '—' }),
-      t('ov.cov.open'),
+      fullListNote(ctx, c.full),
       T.count.assumed ? tn('ov.cov.assumed', T.count.assumed, { amount: full(T.assumedAmount) }) : '',
       c.undated ? tn('ov.cov.undated', c.undated) : '',
       t(`ov.cov.${scope}`),
+      state === 'all' ? '' : t('ov.cov.state', { state: stateLabel(state) }),
     ].filter(Boolean);
     return h('section', { class: 'card ov-coverage', 'data-testid': 'ov-coverage' },
       h('h3', null, icon('info'), t('ov.cov.title')), h('ul', null, ...lines.map((x) => h('li', null, x))));

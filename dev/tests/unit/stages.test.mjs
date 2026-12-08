@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { stageOf, filtersOf, routeOf, closedStateOf, closedEntries, orderFromLedger, closedLife, closedEntryOf, columnsOf, columnsSetting, withColumns, DEFAULT_COLUMNS, exportColumnsOf, exportColumnsSetting, withExportColumns } from '../../../extension/lib/stages.js';
+import { stageOf, filtersOf, routeOf, closedStateOf, closedEntries, orderFromLedger, closedLife, closedEntryOf, closedFiltersOf, columnsOf, columnsSetting, withColumns, DEFAULT_COLUMNS, exportColumnsOf, exportColumnsSetting, withExportColumns } from '../../../extension/lib/stages.js';
 import { poLifecycle } from '../../../extension/lib/lifecycle.js';
 import { recordOrders } from '../../../extension/lib/ledger.js';
 
@@ -14,13 +14,13 @@ const stageFilters = (l) => [stageOf(l), [...filtersOf(l)].sort()];
 
 describe('purchase orders by stage', () => {
   it('in approval until the supplier has the PO; active once approved; closed once received in full', () => {
-    assert.deepEqual(stageFilters(life(order('0'))), ['approval', ['entry']]);
-    assert.deepEqual(stageFilters(life(order('8'))), ['approval', ['waiting']]);
+    assert.deepEqual(stageFilters(life(order('0'))), ['approval', ['entry', 'inApproval']]);
+    assert.deepEqual(stageFilters(life(order('8'))), ['approval', ['inApproval', 'waiting']]);
     const email = { state: 'Commande validée', step: 'Commande', waitingFor: ['John DOE'] };
-    assert.deepEqual(stageFilters(life(order('2'), { approval: email, vdoc: 'ok', isMe: (n) => n === 'John DOE' })), ['approval', ['email', 'you']], 'the supplier e-mail still to send');
-    assert.deepEqual(stageFilters(life(order('2'))), ['active', ['due']], 'approved, VDoc says nothing of the e-mail: receipts happen');
-    assert.deepEqual(stageFilters(life(order('2', { received: 300 }, { dateReception: '2026-11-03' }))), ['active', ['received']]);
-    assert.deepEqual(stageFilters(life(order('2', {}, { isBloque: 'true' }))), ['active', ['blocked']]);
+    assert.deepEqual(stageFilters(life(order('2'), { approval: email, vdoc: 'ok', isMe: (n) => n === 'John DOE' })), ['approval', ['email', 'inApproval', 'you']], 'the supplier e-mail still to send');
+    assert.deepEqual(stageFilters(life(order('2'))), ['active', ['due', 'toReceive']], 'approved, VDoc says nothing of the e-mail: receipts happen');
+    assert.deepEqual(stageFilters(life(order('2', { received: 300 }, { dateReception: '2026-11-03' }))), ['active', ['received', 'toReceive']]);
+    assert.deepEqual(stageFilters(life(order('2', {}, { isBloque: 'true' }))), ['active', ['blocked', 'toReceive']]);
     assert.deepEqual(stageFilters(life(order('2', { received: 1000 }))), ['closed', []]);
     assert.equal(stageOf(life(order('9'))), 'approval', 'a status PO Boost does not know: to look at');
     assert.ok(filtersOf(life(order('9'))).has('attention'));
@@ -28,7 +28,7 @@ describe('purchase orders by stage', () => {
 
   it('sends Talentia does not list: one to check needs attention, the others are closed', () => {
     const sent = { id: 'h1', poNumber: '96001', sentAt: 1, draft: { description: 'Data' } };
-    assert.deepEqual(stageFilters(poLifecycle({ sent: { ...sent, phase: 'needs_attention' } })), ['approval', ['attention']]);
+    assert.deepEqual(stageFilters(poLifecycle({ sent: { ...sent, phase: 'needs_attention' } })), ['approval', ['attention', 'inApproval']]);
     assert.equal(stageOf(poLifecycle({ sent, compared: 'full' })), 'closed');
   });
 
@@ -40,6 +40,8 @@ describe('purchase orders by stage', () => {
     assert.deepEqual(q('show=you'), { stage: 'approval', filter: 'you' });
     assert.deepEqual(q('show=receive'), { stage: 'active', filter: null });
     assert.deepEqual(q('tab=local'), { stage: 'drafts', filter: null });
+    assert.deepEqual([q('stage=closed&filter=inFull'), q('stage=all&filter=toReceive'), q('stage=all&filter=notApproved')],
+      [{ stage: 'closed', filter: 'inFull' }, { stage: 'all', filter: 'toReceive' }, { stage: 'all', filter: null }], 'Closed and All filters (1.65)');
     assert.deepEqual(routeOf(new URLSearchParams(''), 'closed'), { stage: 'closed', filter: null });
     assert.deepEqual(routeOf(null, 'bogus'), { stage: 'active', filter: null });
   });
@@ -68,6 +70,23 @@ describe('purchase orders by stage', () => {
     assert.deepEqual([life.title.key, life.note.key, life.note.params.date, life.hint.key], ['lc.closed.received', 'lc.closed.lastOn', '2026-11-30', 'lc.closed.receivedListed']);
     const closed = closedEntryOf(row('closed', { isSolde: 'true', dateSolde: '2026-12-02' }));
     assert.deepEqual([closed.listedAs, closedStateOf(closed), closed.closedOn, closedLife(closed).note.key, closedLife(closed).hint.params.closedOn], ['closed', 'closed', '2026-12-02', 'lc.closed.closedOn', '2026-12-02']);
+  });
+
+  it('keeps what Talentia\'s lists of POs received in full and closed POs say (1.65): Closed shows them with the POs gone, by their filters', () => {
+    const NOW = Date.parse('2026-12-08T12:00:00');
+    const row = (number, source, raw = {}, extra = {}) => order(source === 'closed' ? '2' : '3', { number, source, received: 1000, ...extra }, raw);
+    let stored = recordOrders(null, [order('2', { number: '1', received: 400 }), order('8', { number: '2' }), order('2', { number: '3', received: 200 })],
+      { company: '100001', now: NOW - 6 * 864e5 });
+    stored = recordOrders(stored, [order('2', { number: '3', received: 200 })], { company: '100001', complete: true, now: NOW - 5 * 864e5 });
+    stored = recordOrders(stored, [row('4', 'received', { dateReception: '2026-11-30' }), row('5', 'closed', { isSolde: 'true', dateSolde: '2026-12-05' }, { received: 600 })],
+      { company: '100001', complete: true, now: NOW, lists: 'closed' });
+    const ended = closedEntries(stored, { company: '100001' });
+    assert.deepEqual(ended.map((e) => [e.number, e.listedAs || '', closedStateOf(e)]),
+      [['5', 'closed', 'closed'], ['2', '', 'beforeApproval'], ['1', '', 'left'], ['4', 'received', 'received']], 'by when they ended; not 3, still to receive');
+    assert.equal(orderFromLedger(ended[0]).goneAt, new Date('2026-12-05T00:00:00').getTime(), 'the day Talentia closed it');
+    assert.deepEqual(ended.map((e) => [...closedFiltersOf(closedLife(e))]), [['closedOut'], ['notApproved'], [], ['inFull']]);
+    // Status 3 (Réceptionné) is received in full, whatever was received.
+    assert.equal(closedStateOf({ status: '3', amount: 1000, received: 900, goneAt: NOW }), 'received');
   });
 
   it('shows the columns chosen for each stage: the PO, its description and where it stands always; nothing a stage does not offer', () => {

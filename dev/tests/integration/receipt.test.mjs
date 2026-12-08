@@ -746,17 +746,19 @@ describe('a PO\'s history ("Révision", observed 2026-11-30): its receipts and t
   });
 });
 
-describe('POs received in full and closed POs (the receipts list\'s "Réceptionnés" and "Soldés", observed 2026-11-30)', () => {
+describe('POs received in full and closed POs (the receipts list\'s "Réceptionnés" and "Soldés", observed 2026-11-30; "Tous", 2026-12-08)', () => {
   it('tells which list a page shows by its buttons', () => {
     const page = (...ids) => ids.map((id) => `<button type="button" id="engEngagementEntete.${id}" name="x">y</button>`).join('');
     assert.equal(listModeOf(page('selectAll', 'selectSolde', 'selectRecept')), 'default');
+    assert.equal(listModeOf(page('selectSolde', 'selectRecept')), 'default');
+    assert.equal(listModeOf(page('selectDefault', 'selectSolde', 'selectRecept')), 'all', '"Tous": its button became "Défaut"');
     assert.equal(listModeOf(page('selectDefault', 'selectSolde', 'selectNotRecept')), 'received');
     assert.equal(listModeOf(page('selectDefault', 'selectNotSolde', 'selectRecept')), 'closed');
     assert.equal(listModeOf(page('selectDefault', 'selectNotSolde', 'selectNotRecept')), null, 'both: not one of them');
     assert.equal(listModeOf('<p>no buttons</p>'), null);
   });
 
-  it('reads each list in a window of its own, the usual one untouched; a PO\'s lines and history through its list', async (t) => {
+  it('reads them from Talentia\'s "Tous" list, the usual one untouched; a PO\'s lines and history through its own list', async (t) => {
     const { mock, service } = await connected(t, { orders: [
       days({ montantReception: 720, dateReception: '2026-11-27' }),
       approved({ numeroEngagement: '95521', statusEngagement: '3', valueSatut: 'Réceptionné', montantEngage: 11400, montantReception: 11400, dateReception: '2026-11-30', receptionBy: 'jroe',
@@ -768,7 +770,8 @@ describe('POs received in full and closed POs (the receipts list\'s "Réceptionn
     assert.deepEqual(service.orders.filter((o) => o.source === 'reception').map((o) => o.number), ['90100'], 'the usual list: POs to receive only');
     const closed = await service.loadClosedOrders();
     assert.deepEqual(closed.orders.map((o) => [o.number, o.source]), [['95521', 'received'], ['95100', 'closed']]);
-    assert.equal(closed.ok, true);
+    assert.deepEqual([closed.ok, closed.complete, closed.via], [true, true, 'all']);
+    assert.deepEqual(['allAction', 'receptAction', 'soldeAction'].map((m) => requests(mock, `method=${m}`).length), [1, 0, 0], 'one list: "Tous"');
     const full = closed.orders[0];
     const { lines } = await service.orderLines(full);
     assert.equal(lines.length, 1, 'its lines, through the list it was read from');
@@ -776,6 +779,71 @@ describe('POs received in full and closed POs (the receipts list\'s "Réceptionn
     assert.deepEqual(history.receipts.map((r) => [r.n, r.amount, r.invoiced]), [[1, 8930, 8930], [2, 2470, 0]]);
     await service.refreshOrders();
     assert.deepEqual(service.orders.filter((o) => o.source === 'reception').map((o) => o.number), ['90100'], 'still the usual list');
+  });
+
+  it('shows "Tous" in a window (1.65): the usual list, the POs received in full and the closed ones; once shown, not asked again', async (t) => {
+    const { mock, service } = await connected(t, { orders: [
+      days({ montantReception: 720, dateReception: '2026-11-27' }),
+      approved({ numeroEngagement: '95521', statusEngagement: '3', valueSatut: 'Réceptionné', montantEngage: 11400, montantReception: 11400 }),
+      approved({ numeroEngagement: '95100', isSolde: 'true', dateSolde: '2026-11-13', montantEngage: 9135, montantReception: 6000 }),
+      approved({ numeroEngagement: '95200', statusEngagement: '8' }),
+    ] });
+    const s = await service.openSession('ENRDE');
+    await s.selectCompany('100001');
+    assert.equal(s.listMode, 'default', 'as the page\'s buttons say');
+    await s.showList('all');
+    const toggles = mock.state.listModeToggles;
+    await s.showList('all');
+    assert.equal(mock.state.listModeToggles, toggles, 'already shown: nothing sent');
+    assert.deepEqual((await s.listAllOrders()).orders.map((o) => o.number), ['90100', '95521', '95100']);
+    mock.setScenario({ allListBroken: true });
+    const other = await service.openSession('ENRDE');
+    await other.selectCompany('100001');
+    await assert.rejects(other.showList('all'), (err) => err.kind === ErrorKind.PROTOCOL && err.i18n?.key === 'err.listMode');
+  });
+
+  it('reads "Tous" in a window kept for it until connected again (1.65); Talentia not showing it, its two other lists at once', async (t) => {
+    const { mock, service } = await connected(t, { orders: [
+      days({ montantReception: 720, dateReception: '2026-11-27' }),
+      approved({ numeroEngagement: '95521', statusEngagement: '3', valueSatut: 'Réceptionné', montantEngage: 11400, montantReception: 11400 }),
+      approved({ numeroEngagement: '95100', isSolde: 'true', dateSolde: '2026-11-13', montantEngage: 9135, montantReception: 6000 }),
+    ] });
+    const windows = () => requests(mock, 'dashboardFunction.action?function=ENRDE').length;
+    const opened = windows();
+    const told = [];
+    service.addEventListener('closed', (e) => told.push(e.detail.via));
+    const first = await service.loadClosedOrders();
+    assert.deepEqual(first.orders.map((o) => [o.number, o.source, o.mine]), [['95521', 'received', true], ['95100', 'closed', true]]);
+    const kept = service.closedSession;
+    await Promise.all([service.loadClosedOrders(), service.loadClosedOrders()]);
+    assert.deepEqual([service.closedSession === kept, windows() - opened, requests(mock, 'method=allAction').length], [true, 1, 2], 'the same window again, one read for both calls');
+    assert.equal((await service.connect()).status, 'connected');
+    await service.receptionLoad;
+    assert.equal(service.closedSession, null, 'a new connection: windows of its own');
+    mock.setScenario({ allListBroken: true });
+    const lists = await service.loadClosedOrders();
+    assert.deepEqual([lists.via, lists.ok, lists.orders.map((o) => [o.number, o.source])], ['lists', true, [['95521', 'received'], ['95100', 'closed']]]);
+    assert.deepEqual([requests(mock, 'method=receptAction').length, requests(mock, 'method=soldeAction').length, service.closedSession], [1, 1, null]);
+    assert.deepEqual(told, ['all', 'all', 'lists']);
+  });
+
+  it('reads the usual list in a window left on another one, should "Valider" keep it (1.65)', async (t) => {
+    const { mock, service } = await connected(t, { orders: [
+      days({ montantReception: 720, dateReception: '2026-11-27' }),
+      approved({ numeroEngagement: '95521', statusEngagement: '3', valueSatut: 'Réceptionné', montantEngage: 11400, montantReception: 11400 }),
+    ], validerKeepsMode: true });
+    const s = await service.openSession('ENRDE');
+    await s.selectCompany('100001');
+    await s.showList('received');
+    await s.selectCompany('100001');
+    assert.equal(s.listMode, 'received', 'Valider kept it, as its buttons say');
+    const usual = await service.readReceptionList(null, '100001', s);
+    assert.deepEqual([usual.ok, usual.orders.map((o) => o.number), s.listMode], [true, ['90100'], 'default']);
+    // "Tous" in the window kept for it: still shown after Valider, not pressed again.
+    await service.loadClosedOrders();
+    const toggles = mock.state.listModeToggles;
+    assert.deepEqual((await service.loadClosedOrders()).orders.map((o) => o.number), ['95521']);
+    assert.equal(mock.state.listModeToggles, toggles);
   });
 
   it('cancels the latest receipt of a PO received in full (it is to receive again), never an invoiced one: Talentia\'s words then', async (t) => {

@@ -47,6 +47,9 @@ test('the demo: made-up purchase orders from the built-in copy of Talentia and V
   const table = app.getByTestId('talentia-table');
   await table.locator('tr[data-po="95984"]').waitFor({ timeout: 30000 });
   await table.locator('tr[data-po="90100"]').waitFor({ timeout: 30000 });
+  // Talentia's full list too (its "Tous", 1.65): its POs received in full and closed ones, this year's and last year's.
+  await table.locator('tr[data-po="95946"]').waitFor({ timeout: 30000 });
+  await table.locator('tr[data-po="95851"]').waitFor({ timeout: 30000 });
   await app.waitForFunction(() => document.querySelector('[data-testid="vdoc-status"]')?.dataset.status === 'ok', null, { timeout: 30000 });
   await shot('92-demo-orders');
   // A PO's page, its shared note from the demo's Talentia.

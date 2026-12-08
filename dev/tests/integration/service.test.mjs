@@ -1321,7 +1321,7 @@ describe('the lists read again (refreshOrders, 1.64.1)', () => {
     assert.equal(reads() - from, 2, 'one more, not one per call');
   });
 
-  it('asks the window\'s read-only services at once when connecting, and reads the closed lists at once', async (t) => {
+  it('asks the window\'s read-only services at once when connecting, and reads the closed lists at once without "Tous"', async (t) => {
     const mock = await startMock(t, { autoSignedIn: true, latencyMs: 40 });
     const service = new TalentiaService({ baseUrl: mock.url });
     assert.equal((await service.connect()).status, 'connected');
@@ -1330,6 +1330,9 @@ describe('the lists read again (refreshOrders, 1.64.1)', () => {
     const asked = at(/services\/private\/(menu\/function|portal\/context)/);
     assert.equal(asked.length, 3);
     assert.ok(Math.max(...asked) - Math.min(...asked) < 40, `${Math.max(...asked) - Math.min(...asked)} ms apart`);
+    await service.loadClosedOrders();
+    assert.deepEqual([at(/method=allAction/).length, at(/method=(receptAction|soldeAction)/).length], [1, 0], 'one list: "Tous" (1.65)');
+    mock.setScenario({ allListBroken: true });
     await service.loadClosedOrders();
     const lists = at(/method=(receptAction|soldeAction)/);
     assert.equal(lists.length, 2);
