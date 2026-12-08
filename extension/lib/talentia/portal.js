@@ -12,7 +12,7 @@ const TILE_LINK = '/talentiaAdmin/SSOServlet';
 // … <span aria-label="FINANCE_ACME_PROD" …>FINANCE_ACME_PROD</span> … </a>. title = application, label = environment group.
 export function parseAppTiles(html, origin) {
   const tiles = [];
-  const re = /title="([^"]*)"\s*>\s*<a\b[^>]*\bhref="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi;
+  const re = /title="([^"]*)"\s*>\s*<a\b[^<>]*\bhref="([^"]+)"[^<>]*>([\s\S]*?)<\/a>/gi;
   for (const m of String(html || '').matchAll(re)) {
     let url;
     try {

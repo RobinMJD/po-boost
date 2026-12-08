@@ -9,6 +9,7 @@ function memoryArea() {
     async get(keys) { return Object.fromEntries(pick(keys).map((k) => [k, structuredClone(data[k])])); },
     async set(values) { data = { ...data, ...structuredClone(values) }; },
     async clear() { data = {}; },
+    async remove(keys) { for (const k of [keys].flat()) delete data[k]; },
   };
 }
 const area = memoryArea();
@@ -41,6 +42,19 @@ describe('store', () => {
     assert.equal(store.isReset({ dataGeneration: { newValue: dataGeneration } }), false, 'its own reset');
     await store.set(store.KEYS.settings, { lang: 'en' });
     assert.deepEqual((await area.get('settings')).settings, { lang: 'en' });
+  });
+
+  it('forgets what a demo kept for the browser session too (1.64.4)', async () => {
+    const session = memoryArea();
+    await session.set({ 'demo.settings': { lang: 'fr', view: 'simple' }, 'demo.other': 1, unrelated: true });
+    globalThis.chrome.storage.session = session;
+    try {
+      await store.adoptGeneration();
+      await store.resetAll();
+      assert.deepEqual(await session.get(null), { unrelated: true });
+    } finally {
+      delete globalThis.chrome.storage.session;
+    }
   });
 
   it('never resets while a purchase order or files are being sent, in any tab', async () => {
@@ -100,21 +114,28 @@ describe('store', () => {
 
 // Last: the demo's area stays for the rest of this file.
 describe('store: the demo', () => {
-  it('deletes its own data only: this browser\'s receipt pages stay (1.64.1)', async () => {
+  it('deletes its own data only: this browser\'s receipt pages stay (1.64.1); what it kept for the session goes (1.64.4)', async () => {
     const removed = [];
     globalThis.localStorage = { removeItem: (key) => removed.push(key) };
+    const session = memoryArea();
+    globalThis.chrome.storage.session = session;
     try {
       await store.resetAll();
       assert.deepEqual(removed, [LEDGER_KEY, MARKS_KEY], 'the user\'s own reset');
       removed.length = 0;
-      await store.useDemoArea({ seed: { settings: { lang: 'fr' } } });
+      await store.useDemoArea({ seed: { settings: { lang: 'fr' } }, kept: ['settings'] });
       assert.equal(store.areaInUse(), 'memory');
       await store.adoptGeneration();
+      await store.set(store.KEYS.settings, { lang: 'en', view: 'advanced' });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      assert.deepEqual(await session.get(null), { 'demo.settings': { lang: 'en', view: 'advanced' } }, 'kept for the next start of the demo');
       await store.resetAll();
       assert.deepEqual(removed, [], 'the demo\'s reset');
       assert.deepEqual(Object.keys(await store.getAll()), ['dataGeneration']);
+      assert.deepEqual(await session.get(null), {}, 'its next start starts afresh');
     } finally {
       delete globalThis.localStorage;
+      delete globalThis.chrome.storage.session;
     }
   });
 });

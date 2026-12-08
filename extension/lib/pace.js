@@ -82,7 +82,9 @@ const END = '(?![0-9])';
 const TO = "\\s*(?:-|/|\\+|&|->|→|>|a|au|to|et|and|until|jusqu'?(?:a|au))\\s*";
 const TO_DATE = "\\s*(?:-|->|→|>|a|au|to|until|jusqu'?(?:a|au))\\s*";
 const DATE = '(\\d{1,2})[/.\\-](\\d{1,2})[/.\\-](20\\d{2}|\\d{2})';
-const ORDINAL = '\\s*(?:er|re|e|eme|nd|st|rd|th)?\\s*';
+// The same words as \s*(?:er|…)?\s*, without two \s* side by side: spaces after a digit were read again from each one
+// (1.64.4).
+const ORDINAL = '(?:\\s*(?:er|re|e|eme|nd|st|rd|th))?\\s*';
 // A day of the month, as written before or after a month's name ("1er", "31", "15th").
 const DAY = '(\\d{1,2})(?:er|st|nd|rd|th)?';
 // What a rule read is replaced with: no later rule reads it again, nor reaches across it.

@@ -18,6 +18,35 @@ import { openExternal } from './open.js';
 // A page of another site in a new tab, PO Boost staying where it is (ui/open.js).
 const openTab = (url) => openExternal(url);
 
+// How long after a cancellation PO Boost could not confirm Talentia must be read before PO Boost says the receipt is
+// still there: a request Talentia was still working on could take it back after a read made at once.
+export const SETTLE_AFTER_MS = 5 * 60 * 1000;
+
+// A cancellation PO Boost could not confirm ('unknown', or 'sending' left by a tab closed meanwhile), settled by Talentia's
+// history of the PO read at `readAt` (1.64.4), when it agrees with Talentia's list (`history.consistent`, `order`):
+// 'cancelled' when what Talentia keeps went down by exactly the receipt's amount; 'notCancelled' when, read long enough
+// after, the receipt is still the PO's latest and nothing else changed. Null when it cannot be told (other receipts
+// since, its amount not known): the user checks in Talentia, and no receipt of the PO is offered for cancelling.
+export function settledCancel(entry, { history, order, readAt = Date.now() } = {}) {
+  if (entry?.kind !== 'cancel' || !['unknown', 'sending'].includes(entry.outcome)) return null;
+  if (!history?.consistent || !Array.isArray(history.receipts)) return null;
+  const since = Math.max(Number(entry.at) || 0, Number(entry.checkedAt) || 0);
+  const before = Number(entry.before);
+  const now = Number(history.received);
+  if (!(readAt > since) || !Number.isFinite(before) || !Number.isFinite(now)) return null;
+  const target = entry.target || {};
+  const amount = Number.isFinite(target.amount) && target.amount > 0 ? target.amount : null;
+  const near = (a, b) => Math.abs(a - b) <= 0.005;
+  const settled = (outcome, taken) => ({ ...entry, outcome, after: now, amount: taken, checkedAt: readAt, settledBy: 'history' });
+  if (amount != null && near(now, before - amount)) return settled('cancelled', Math.round(amount * 100) / 100);
+  const latest = history.receipts.reduce((top, r) => (!top || r.n > top.n ? r : top), null);
+  const listed = { day: String(order?.raw?.dateReception || '').slice(0, 10), by: String(order?.raw?.receptionBy || '') };
+  const still = latest && latest.day === target.day && (amount == null || near(latest.amount, amount))
+    && listed.day === target.day && (!target.by || !listed.by || listed.by === target.by);
+  if (readAt - since >= SETTLE_AFTER_MS && near(now, before) && still) return settled('notCancelled', null);
+  return null;
+}
+
 // `order`: the PO as Talentia's list shows it (kept up to date by the page); `units()`: the PO in units (the page's, null
 // without); `onChanged()`: after a cancellation, the page reads Talentia's list again.
 // `invoiced`: say what is invoiced in all above the list (the page's key figures do not, 1.62). `onCount(n)`: how many
@@ -28,6 +57,8 @@ export function receiptHistory(ctx, order, { units = () => null, onChanged = nul
   const company = () => order.company || ctx.service.company;
   const el = h('div', { class: 'rh', 'data-testid': 'po-receipts' });
   let entries = null;
+  // A cancellation of this PO sent from PO Boost and not confirmed (lib/receipts.js unconfirmedCancel), or null.
+  let pending = null;
   let busy = false;
   let disposed = false;
   // Talentia's history of the PO (1.51): undefined while read, null without one, else lib/order-history.js historyOf's.
@@ -40,10 +71,31 @@ export function receiptHistory(ctx, order, { units = () => null, onChanged = nul
   const links = new Map();
 
   async function load() {
-    const read = await receiptsOf(company(), order.id).catch(() => []);
+    const [read, unsure] = await Promise.all([receiptsOf(company(), order.id).catch(() => []), unconfirmedCancel(company(), order.id).catch(() => null)]);
     if (disposed) return;
     entries = read;
+    pending = unsure;
     render();
+  }
+
+  // A cancellation not confirmed, settled by Talentia's history just read (1.64.4, settledCancel), under the PO's receipt
+  // lock: never while a tab is cancelling or receiving it. Settled or not, the list is drawn again from the record.
+  async function settle(read, readAt) {
+    try {
+      if (!read || disposed || !(await unconfirmedCancel(company(), order.id))) return;
+      const run = async (lock) => {
+        if (!lock) return false;
+        const entry = await unconfirmedCancel(company(), order.id);
+        const done = entry ? settledCancel(entry, { history: read, order, readAt }) : null;
+        if (done) await receiptJournal.finish(done);
+        return !!done;
+      };
+      const locks = globalThis.navigator?.locks;
+      const settled = locks ? await locks.request(`po-boost-receipt:${company()}:${order.id}`, { ifAvailable: true }, run) : await run({ name: 'po-boost-receipt' });
+      if (settled && !disposed) await load();
+    } catch {
+      // settled at the next read
+    }
   }
 
   // Talentia's history, read again (after a receipt or a cancellation too); what was shown stays meanwhile.
@@ -55,6 +107,7 @@ export function receiptHistory(ctx, order, { units = () => null, onChanged = nul
     const seq = ++reads;
     reading = true;
     render();
+    const readAt = Date.now();
     try {
       const read = await ctx.service.orderHistory(order);
       if (disposed || seq !== reads) return;
@@ -67,6 +120,7 @@ export function receiptHistory(ctx, order, { units = () => null, onChanged = nul
     }
     reading = false;
     render();
+    if (history) settle(history, readAt);
   }
 
   // An invoice's file in Yooz, in a new tab: Talentia's list of its attachments read now (once per invoice and page).
@@ -102,6 +156,14 @@ export function receiptHistory(ctx, order, { units = () => null, onChanged = nul
     const can = cancellableOf(row, { order, locked: !!ctx.lockOf?.(order) });
     if (row.state === 'cancelled') return h('span', { class: 'rh-state off', 'data-testid': 'rh-cancelled' }, icon('x', { size: 12 }), t('rh.cancelled'));
     if (row.state === 'cancelling') return h('span', { class: 'rh-state warn', 'data-testid': 'rh-cancelling', 'data-tip': t('rh.cancellingTip') }, icon('alert', { size: 12 }), t('rh.cancelling'));
+    // A cancellation of this PO not confirmed yet (1.64.4): no receipt of it offered until Talentia's history settles it
+    // (settledCancel); clicking would only say so after the confirmation.
+    if (pending && (can.ok || can.reason === 'refused')) {
+      return h('button', {
+        type: 'button', class: 'btn sm rh-off', 'aria-disabled': 'true', 'data-testid': 'rh-cancel-off', 'data-reason': 'pending',
+        'data-tip': t('rh.pending', { po: order.number }), onclick: (e) => e.preventDefault(),
+      }, icon('x', { size: 14 }), t('rh.cancel'));
+    }
     if (can.ok) {
       // Past finance's day, still offered (1.61.1): finance locks a month by an action of its own; Talentia says if it did.
       const month = dateFormat(localeOf(lang), { month: 'long' }).format(new Date(`${row.day}T00:00:00`));
@@ -163,6 +225,8 @@ export function receiptHistory(ctx, order, { units = () => null, onChanged = nul
     ].filter(Boolean);
     const head = said.length ? h('div', { class: 'rh-total' }, ...said) : null;
     const notes = [
+      // Said whatever the rows show (1.64.4): the receipt it was for may no longer be in Talentia's history.
+      pending ? h('div', { class: 'banner warn rh-banner', 'data-testid': 'rh-cancel-pending' }, icon('alert'), h('div', { class: 'grow' }, t('rh.pending', { po: order.number }))) : null,
       historyError ? h('div', { class: 'banner warn rh-banner', 'data-testid': 'rh-history-failed' }, icon('alert'), h('div', { class: 'grow' }, t('rh.historyFailed', { error: errorText(historyError) }))) : null,
       history && !history.consistent ? h('div', { class: 'banner warn rh-banner', 'data-testid': 'rh-history-off' }, icon('alert'), h('div', { class: 'grow' }, t('rh.historyOff', { sum: money(history.received), total: money(total) }))) : null,
     ].filter(Boolean);

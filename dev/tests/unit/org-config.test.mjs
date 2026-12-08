@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
   parseOrgSettings, exportOrgSettings, formatOrgSettings, storedOrgSettings, addressOf, orgOrigins, lineSeedsOf, vdocOrdersUrl,
-  isTalentiaCloud, demoOrgSettings, DEMO_ORIGIN, MAX_ORG_BYTES,
+  isTalentiaCloud, demoOrgSettings, DEMO_ORIGIN, MAX_ORG_BYTES, plainHost, settingsLinkOf,
 } from '../../../extension/lib/org-config.js';
 import { setVdocSettings, vdocDocumentPath, vdocListPath, isFinalVdocState, isMailVdocStage } from '../../../extension/lib/vdoc/settings.js';
 import { setLineSeeds, seededLineList, lineListKey } from '../../../extension/lib/talentia/line-seed.js';
@@ -14,6 +14,7 @@ import { ssoLoginUrl } from '../../../extension/lib/talentia/client.js';
 const SAMPLE = readFileSync(new URL('../../../docs/organization-settings.sample.json', import.meta.url), 'utf8');
 const minimal = { talentia: { url: 'https://acme.finance.talentiacloud.com', signInName: 'acme' } };
 const keys = (r) => (r.problems || []).map((p) => p.key);
+const vdocOk = { url: 'https://vdoc.example', ordersApp: 'orders', process: 'P', listBlock: 'L', listTitle: 'T', sentState: 'Order sent' };
 
 describe('organization settings', () => {
   it('reads the documented sample: addresses as origins, VDoc names, starter lists', () => {
@@ -56,8 +57,7 @@ describe('organization settings', () => {
     assert.deepEqual(keys(parseOrgSettings({ talentia: { signInName: 'acme' } })), ['org.err.talentiaUrl']);
     assert.deepEqual(keys(parseOrgSettings({ ...minimal, vdoc: { url: 'https://vdoc.example', ordersApp: 'orders', process: 'P', listBlock: 'L' } })),
       ['org.err.vdocLabel', 'org.err.vdocLabel'], 'list title and sent state are needed');
-    assert.deepEqual(keys(parseOrgSettings({ ...minimal, vdoc: { url: 'https://vdoc.example', ordersApp: '../x', process: 'P', listBlock: 'L', listTitle: 'T', sentState: 'S' } })),
-      ['org.err.vdocName'], 'never a path');
+    assert.deepEqual(keys(parseOrgSettings({ ...minimal, vdoc: { ...vdocOk, ordersApp: '../x' } })), ['org.err.vdocName'], 'never a path');
     assert.deepEqual(keys(parseOrgSettings({ ...minimal, lineLists: [{ company: '100001', nature: 'OTHER', field: 'item', category: 'C', items: [['I', 'Item']] }] })),
       ['org.err.listParent']);
     assert.deepEqual(keys(parseOrgSettings({ ...minimal, lineLists: [{ company: '100001', nature: 'OTHER', field: 'colour', items: [['I', 'Item']] }] })), ['org.err.listField']);
@@ -71,7 +71,7 @@ describe('organization settings', () => {
   });
 
   it('demo settings point nowhere real', () => {
-    const base = { talentia: { url: DEMO_ORIGIN, signInName: 'acme' }, vdoc: { url: DEMO_ORIGIN, ordersApp: 'orders', process: 'P', listBlock: 'L', listTitle: 'T', sentState: 'S' } };
+    const base = { talentia: { url: DEMO_ORIGIN, signInName: 'acme' }, vdoc: { ...vdocOk, url: DEMO_ORIGIN } };
     const demo = demoOrgSettings(base);
     assert.equal(demo.demo, true);
     assert.equal(demo.source.kind, 'demo');
@@ -104,6 +104,82 @@ describe('organization settings', () => {
       assert.equal(seededLineList(lineListKey('100002', 'OTHER', 'fkUniteOeuvre')), null);
     } finally {
       setLineSeeds({});
+    }
+  });
+
+  it('names one site only: never a wildcard, an encoded one or a trailing dot (1.64.4)', () => {
+    for (const bad of ['https://*', 'https://*.example.com', 'https://*.talentiacloud.com', 'https://%2A.evil.example', 'https://%2a.evil.example',
+      'https://acme.finance.talentiacloud.com.', 'https://a..example.com']) {
+      assert.equal(addressOf(bad), null, bad);
+      assert.deepEqual(keys(parseOrgSettings({ talentia: { url: bad, signInName: 'acme' } })), ['org.err.talentiaUrl'], bad);
+      assert.deepEqual(keys(parseOrgSettings({ ...minimal, vdoc: { ...vdocOk, url: bad } })), ['org.err.vdocUrl'], bad);
+    }
+    assert.equal(addressOf('https://[2001:db8::1]:8443/x').origin, 'https://[2001:db8::1]:8443', 'IPv6');
+    assert.equal(addressOf('https://xn--bcher-kva.example').origin, 'https://xn--bcher-kva.example', 'an international name');
+    assert.equal(addressOf('https://bücher.example').origin, 'https://xn--bcher-kva.example', 'written as people do');
+    assert.equal(addressOf('https://10.0.0.12').origin, 'https://10.0.0.12');
+    assert.deepEqual([plainHost('*'), plainHost('a.*'), plainHost('%2a.x'), plainHost(''), plainHost('x.'), plainHost('[::1]'), plainHost('acme-1.example')],
+      [false, false, false, false, false, true, true]);
+  });
+
+  it('reads a settings link only outside Talentia\'s and VDoc\'s applications, on any site (1.64.4)', () => {
+    const app = (raw) => settingsLinkOf(raw).problem?.key;
+    for (const raw of [
+      'https://acme.finance.talentiacloud.com/talentiafinance/receipt/cancel?id=1',
+      'https://acme.finance.talentiacloud.com/TalentiaAdmin/portal',
+      'https://acme.finance.talentiacloud.com/talentiaAuth/sso/acme/login',
+      'https://vdoc-acme.fr.saas-talentia.eu/vdoc/easysite/workplace/x',
+      'https://files.example.com/VDOC',
+      'https://files.example.com/%76doc/x',
+      'https://files.example.com/%2574alentiafinance/x',
+      'https://files.example.com/x/..%2F/vdoc/x',
+      'https://files.example.com/x/%2e%2e/talentiaFinance/x',
+      'https://files.example.com//vdoc/x',
+      'https://files.example.com/talentiaAuth;v=1/sso',
+    ]) assert.equal(app(raw), 'org.err.urlApp', raw);
+    for (const raw of ['http://files.example.com/s.json', 'https://*.example.com/s.json', 'https://%2a.example.com/s.json', 'ftp://files.example.com/s.json', 'not a link', '']) {
+      assert.equal(app(raw), 'org.err.url', raw);
+    }
+    assert.equal(settingsLinkOf('https://intranet.example.com/finance/vdoc/po-boost.json').url.pathname, '/finance/vdoc/po-boost.json', 'a folder of that name elsewhere');
+    assert.equal(settingsLinkOf('https://acme.finance.talentiacloud.com/po-boost.json').url.host, 'acme.finance.talentiacloud.com', 'beside them');
+    assert.equal(settingsLinkOf('http://127.0.0.1:8787/org.json', { insecure: true }).url.port, '8787', 'development builds');
+  });
+
+  it('never takes a VDoc name for a path, nor a state too short to name one (1.64.4)', () => {
+    for (const ordersApp of ['.', '..', '...', 'a/b', 'a\\b']) {
+      assert.deepEqual(keys(parseOrgSettings({ ...minimal, vdoc: { ...vdocOk, ordersApp } })), ['org.err.vdocName'], ordersApp);
+    }
+    assert.equal(parseOrgSettings({ ...minimal, vdoc: { ...vdocOk, ordersApp: 'purchase.orders-1' } }).settings.vdoc.ordersApp, 'purchase.orders-1');
+    for (const field of ['sentState', 'approvedState', 'mailWord']) {
+      for (const short of ['a', 'é é', ' Ok ']) {
+        const r = parseOrgSettings({ ...minimal, vdoc: { ...vdocOk, [field]: short } });
+        assert.deepEqual(keys(r), ['org.err.vdocShort'], `${field} ${short}`);
+        assert.deepEqual(r.problems[0].params, { field, n: 4 });
+      }
+    }
+    assert.equal(parseOrgSettings({ ...minimal, vdoc: { ...vdocOk, mailWord: 'Mail' } }).settings.vdoc.mailWord, 'Mail', 'a word of four');
+    assert.equal(storedOrgSettings({ ...minimal, vdoc: { ...vdocOk, sentState: 'a' } }), null, 'stored before 1.64.4: set up again');
+  });
+
+  it('takes a PO as sent on its state only, never on a part of a word (1.64.4)', () => {
+    setVdocSettings({ ...vdocOk, sentState: 'Mail Commande envoyé', approvedState: 'Commande validée', mailWord: 'mail' });
+    try {
+      assert.equal(isFinalVdocState('Mail Commande envoyé'), true);
+      assert.equal(isFinalVdocState('  MAIL  commande ENVOYE '), true, 'accents, case and spacing aside');
+      assert.equal(isFinalVdocState('Mail Commande envoyé (relance)'), true, 'followed by another word');
+      assert.equal(isFinalVdocState('Mail Commande envoyé - 2'), true);
+      assert.equal(isFinalVdocState('Mail Commande envoyées'), false, 'a longer word');
+      assert.equal(isFinalVdocState('Préparation Mail Commande envoyé'), false, 'not its start');
+      assert.equal(isFinalVdocState('Commande validée'), false);
+      assert.equal(isFinalVdocState(''), false);
+      setVdocSettings({ ...vdocOk, sentState: 'Etape 1' });
+      assert.equal(isFinalVdocState('Etape 10'), false, 'a digit goes on the number');
+      // Settings that were never checked (set directly): a state too short is no state.
+      setVdocSettings({ ...vdocOk, sentState: 'a' });
+      assert.equal(isFinalVdocState('a'), false);
+      assert.equal(isFinalVdocState('Attente validation'), false);
+    } finally {
+      setVdocSettings(null);
     }
   });
 

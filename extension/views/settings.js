@@ -21,8 +21,8 @@ import { whatsNewSection } from '../ui/whats-new.js';
 import { todayIso, dateFormat, localeOf } from '../lib/format.js';
 import { notesMapOf } from '../lib/po-notes.js';
 import { RENEW_BEFORE_DAYS, RENEW_AFTER_DAYS, RENEW_USED } from '../lib/renew.js';
-import { exportOrgSettings, formatOrgSettings, orgOrigins } from '../lib/org-config.js';
-import { openSetup, readOrgLink, listsText, sourceText, problemText } from './setup.js';
+import { exportOrgSettings, formatOrgSettings, orgOrigins, isTalentiaCloud, isVdocCloud } from '../lib/org-config.js';
+import { openSetup, readOrgLink, orgRows, problemText } from './setup.js';
 import { downloadBlob } from '../ui/exports.js';
 import { reconcileOrigins } from '../lib/host-access.js';
 import { MARKS_KEY } from '../lib/talentia/session-mark.js';
@@ -588,7 +588,11 @@ export function renderSettings(ctx, root) {
     // The copied report (for support): how each step went, never who or what. Each step's id, outcome, time and count; an
     // error's kind, HTTP status and message key; requests by their label. No session id, code, name, number, path or
     // server text: those stay on screen only.
-    report = { at: new Date().toISOString(), poBoost: ctx.version, environment: ctx.config.environment, host: new URL(ctx.config.baseUrl).host, browser: browserOf(), steps: [] };
+    // Whether Talentia (and VDoc) are at Talentia's cloud, never their address (1.64.4: it names the organization).
+    report = {
+      at: new Date().toISOString(), poBoost: ctx.version, environment: ctx.config.environment, talentiaCloud: isTalentiaCloud(ctx.config.baseUrl),
+      ...(ctx.config.vdocBaseUrl ? { vdocCloud: isVdocCloud(ctx.config.vdocBaseUrl) } : {}), browser: browserOf(), steps: [],
+    };
     const client = new TalentiaClient({ baseUrl: ctx.config.baseUrl, fetchImpl: ctx.service.fetchImpl });
     let session;
     let firstDepartment = ctx.draft?.department?.code || null;
@@ -763,16 +767,8 @@ export function renderSettings(ctx, root) {
 function organizationCard(ctx) {
   const org = ctx.config.org;
   const card = h('div', { class: 'card', 'data-testid': 'org-card' });
-  const rows = [];
-  const row = (k, v, testId) => rows.push(h('div', { class: 'k' }, k), h('div', { class: 'v', 'data-testid': testId }, v));
-  if (org && !org.demo) {
-    if (org.name) row(t('org.k.name'), org.name, 'org-name');
-    row(t('org.k.talentia'), org.talentia.url, 'org-talentia');
-    row(t('org.k.signIn'), org.talentia.signInName, 'org-signin');
-    row(t('org.k.vdoc'), org.vdoc ? org.vdoc.url : t('org.vdocNone'), 'org-vdoc');
-    if (org.lineLists?.length) row(t('org.k.lists'), listsText(org), 'org-lists');
-    row(t('org.k.source'), sourceText(org), 'org-source');
-  }
+  // All of them (1.64.4): VDoc's names and states, and the starter lists' values.
+  const rows = org && !org.demo ? orgRows(org, { ids: 'org-' }) : [];
   const exportBtn = h('button', {
     type: 'button', class: 'btn', 'data-testid': 'org-export',
     onclick: () => {

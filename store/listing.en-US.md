@@ -5,6 +5,7 @@
 - Product name: `PO Boost`
 - Category: `Productivity`
 - Language: `English (United States)` (French listing: `listing.fr-FR.md`)
+- Listing: `https://microsoftedge.microsoft.com/addons/detail/dpganijiingbehknahhmijpklbanpmaj` (extension id `dpganijiingbehknahhmijpklbanpmaj`, which the README gives so that users can tell this build from a copy)
 - Website: `https://github.com/RobinMJD/po-boost`
 - Support URL: `https://github.com/RobinMJD/po-boost/issues`
 - Privacy policy: `https://github.com/RobinMJD/po-boost/blob/main/PRIVACY.md`

@@ -107,9 +107,11 @@ let currentView = null;
 // The welcome dialog, while it asks for a view (ui/welcome.js).
 let welcome = null;
 
-// Amounts hidden for demos (1.45): on from the start when it was on (kept in this browser), so no amount shows first.
+// Amounts hidden for demos (1.45): on from the start when it was on (kept in this browser), so no amount shows first. The
+// demo's in its own page storage (1.64.4): gone with the demo's data, never the user's own choice.
 ctx.moneyMask = createMoneyMask({
   root: document.body,
+  storage: DEMO ? DEMO.pageStorage : globalThis.localStorage,
   onChange: () => {
     if (!ctx.moneyMask) return;
     renderBrand();

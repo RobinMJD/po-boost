@@ -3,6 +3,10 @@
 import { describe, it, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { patternOf, reconcileOrigins } from '../../../extension/lib/host-access.js';
+import { parseOrgSettings } from '../../../extension/lib/org-config.js';
+
+// The setup's link reading (views/setup.js), which imports PO Boost's start (org.js): read without settings here.
+const { readOrgLink } = await import('../../../extension/views/setup.js');
 
 // chrome.permissions as the browser answers: `granted` the patterns allowed, `required` those of the manifest.
 function fakeChrome({ granted = [], required = [], refuse = [] } = {}) {
@@ -48,6 +52,14 @@ describe('host access', () => {
     assert.ok(required.every((p) => origins.has(p)) && origins.has('https://*/*') && origins.has('https://*.example.org/*'));
   });
 
+  it('never asks for a wildcard, and keeps no wildcard as the settings in use (1.64.4)', async () => {
+    assert.equal(patternOf('https://acme.finance.talentiacloud.com'), 'https://acme.finance.talentiacloud.com/*');
+    for (const bad of ['https://*', 'https://*.talentiacloud.com', '*', null]) assert.throws(() => patternOf(bad), TypeError, String(bad));
+    const { origins } = fakeChrome({ granted: ['https://a.example.com/*', 'https://b.example.com/*'] });
+    assert.deepEqual(await reconcileOrigins(['https://*.example.com', 'https://a.example.com']), ['https://b.example.com/*'], 'the others still let go');
+    assert.deepEqual([...origins], ['https://a.example.com/*']);
+  });
+
   it('never throws: one site the browser keeps does not keep the others, and no permissions API at all', async () => {
     const { origins } = fakeChrome({ granted: ['https://a.example.com/*', 'https://b.example.com/*'], refuse: ['https://a.example.com/*'] });
     assert.deepEqual(await reconcileOrigins([]), ['https://b.example.com/*']);
@@ -56,5 +68,77 @@ describe('host access', () => {
     assert.deepEqual(await reconcileOrigins([]), []);
     delete globalThis.chrome;
     assert.deepEqual(await reconcileOrigins(['https://a.example.com']), []);
+  });
+});
+
+// A settings link (1.64.4): never a page of Talentia's or VDoc's applications, never past a redirect, the site let go
+// once read unless the settings in use, read, or saved meanwhile by another tab name it.
+describe('host access: a settings link', () => {
+  const LINK = 'https://intranet.example.com/finance/po-boost.json';
+  const SITE = 'https://intranet.example.com';
+  const file = (talentia = 'https://acme.finance.talentiacloud.com') => JSON.stringify({ talentia: { url: talentia, signInName: 'acme' } });
+  let calls;
+  const realFetch = globalThis.fetch;
+
+  // The browser: `answer(url, init)` the response, `saved` the settings stored by any tab.
+  function fakeBrowser({ answer, saved = null, grant = true } = {}) {
+    calls = { requested: [], removed: [], fetched: [] };
+    globalThis.chrome = {
+      permissions: {
+        request: async ({ origins }) => { calls.requested.push(...origins); return grant; },
+        remove: async ({ origins }) => { calls.removed.push(...origins); return true; },
+      },
+      storage: { local: { get: async (key) => (saved ? { [key]: saved } : {}) } },
+    };
+    globalThis.fetch = async (url, init) => { calls.fetched.push([url, init]); return answer(url, init); };
+  }
+  const ok = (text, url = LINK) => ({ type: 'basic', ok: true, status: 200, redirected: false, url, headers: new Headers(), text: async () => text });
+
+  afterEach(() => {
+    delete globalThis.chrome;
+    globalThis.fetch = realFetch;
+  });
+
+  it('refuses a page of Talentia or VDoc on any site, or a wildcard, before asking for anything', async () => {
+    fakeBrowser({ answer: () => ok(file()) });
+    for (const raw of ['https://acme.finance.talentiacloud.com/talentiafinance/x?cancel=1', 'https://intranet.example.com/VDoc/x', 'https://intranet.example.com/%74alentiaAdmin/']) {
+      assert.deepEqual((await readOrgLink(raw)).problems.map((p) => p.key), ['org.err.urlApp'], raw);
+    }
+    assert.deepEqual((await readOrgLink('https://*.example.com/s.json')).problems.map((p) => p.key), ['org.err.url']);
+    assert.deepEqual(calls, { requested: [], removed: [], fetched: [] });
+  });
+
+  it('never follows a redirect, says so, and lets the site go', async () => {
+    fakeBrowser({ answer: () => ({ type: 'opaqueredirect', ok: false, status: 0, redirected: false, url: LINK, headers: new Headers(), text: async () => '' }) });
+    assert.deepEqual((await readOrgLink(LINK)).problems.map((p) => p.key), ['org.err.urlRedirect']);
+    assert.equal(calls.fetched[0][1].redirect, 'manual');
+    assert.equal(calls.fetched[0][1].credentials, 'include', 'an intranet page, with the user\'s session there');
+    assert.deepEqual([calls.requested, calls.removed], [[`${SITE}/*`], [`${SITE}/*`]]);
+    // Whatever the browser did: an answer from elsewhere is not the file's.
+    fakeBrowser({ answer: () => ok(file(), 'https://acme.finance.talentiacloud.com/talentiafinance/x') });
+    assert.deepEqual((await readOrgLink(LINK)).problems.map((p) => p.key), ['org.err.urlRedirect']);
+    fakeBrowser({ answer: () => ({ ...ok(file()), redirected: true }) });
+    assert.deepEqual((await readOrgLink(LINK)).problems.map((p) => p.key), ['org.err.urlRedirect']);
+  });
+
+  it('reads the file, then lets its site go unless settings name it, the ones saved since by another tab too', async () => {
+    fakeBrowser({ answer: () => ok(file()) });
+    const read = await readOrgLink(LINK);
+    assert.equal(read.settings.talentia.url, 'https://acme.finance.talentiacloud.com');
+    assert.equal(read.settings.source.url, LINK);
+    assert.deepEqual(calls.removed, [`${SITE}/*`]);
+
+    fakeBrowser({ answer: () => ok(file()) });
+    await readOrgLink(LINK, { keep: [SITE] });
+    assert.deepEqual(calls.removed, [], 'the settings in use');
+
+    fakeBrowser({ answer: () => ok(file(SITE)) });
+    await readOrgLink(LINK);
+    assert.deepEqual(calls.removed, [], 'the settings read');
+
+    const saved = parseOrgSettings(file(SITE)).settings;
+    fakeBrowser({ answer: () => ok(file()), saved });
+    await readOrgLink(LINK, { keep: ['https://old.example.com'] });
+    assert.deepEqual(calls.removed, [], 'the settings another tab saved meanwhile');
   });
 });

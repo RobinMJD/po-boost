@@ -1,7 +1,8 @@
 // Amounts hidden for demos (1.45): the ghost button by the language switch blurs every amount of money PO Boost shows
 // (lists, cards, dialogs, charts, messages, tooltips, the fields that take an amount), percentages, quantities, dates and
-// names staying clear. Kept in this browser (localStorage), so a reload during a demo keeps them hidden. It only hides
-// what is on screen: copies and exported files keep the amounts.
+// names staying clear. Kept in this browser (localStorage), so a reload during a demo keeps them hidden; PO Boost's own demo
+// keeps it in its page storage, with its data (app.js, 1.64.4). It only hides what is on screen: copies and exported files
+// keep the amounts.
 //
 // While on, the page is watched (MutationObserver) and each amount is marked before the browser draws it: it gets a span
 // of its own (only its glyphs are blurred, never the box around it), or, in an SVG text (a chart's scale), that text. A native tooltip (`title`) cannot be blurred: its amounts read ••• until hiding stops. The marks

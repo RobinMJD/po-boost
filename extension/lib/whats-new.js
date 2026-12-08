@@ -1,5 +1,6 @@
 // What changed in each version, newest first, as Home shows it (texts in lib/i18n.js, "wn." keys).
 export const WHATS_NEW = Object.freeze([
+  { version: '1.64.4', items: ['wn.1644.safer'] },
   { version: '1.64.1', items: ['wn.1641.faster', 'wn.1641.safer'] },
   { version: '1.64.0', items: ['wn.1640.org', 'wn.1640.demo'] },
   { version: '1.63.0', items: ['wn.1630.renew'] },

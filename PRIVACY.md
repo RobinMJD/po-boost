@@ -1,6 +1,6 @@
 # PO Boost Privacy Policy
 
-Effective date: December 6, 2026
+Effective date: December 8, 2026
 
 PO Boost is a browser extension that creates, follows and receives purchase orders in Talentia Finance, through the user's own Talentia session. It has no server of its own.
 
@@ -10,9 +10,9 @@ PO Boost may process the following data in your browser profile:
 
 - The organization settings you load or type in: Talentia Finance's address and sign-in name, VDoc's address and the names of its purchase order application, and optional starter lists of categories, items and units.
 - The purchase orders you prepare and send: supplier, description, amounts, analytic codes, notes, and the files you attach.
-- The receipts you enter or cancel: quantities, amounts and dates; the day rates you enter to count a purchase order in days.
+- The receipts you enter or cancel: quantities, amounts and dates, and Talentia's words when it refuses a cancellation; the day rates you enter to count a purchase order in days.
 - Your own notes on purchase orders, and the shared notes on them (Talentia's texts of a purchase order), which PO Boost shows, and adds, changes or deletes in Talentia when you ask.
-- What Talentia and VDoc show about your purchase orders: statuses, receipts, invoiced amounts, invoice numbers and their links to Yooz, approvers' names and comments, and budget use.
+- What Talentia and VDoc show about your purchase orders: statuses, receipts, invoiced amounts, invoice numbers and their links to Yooz, who created each and who last received it, approval steps, approvers' names and comments, and budget use.
 - Your name and login as Talentia shows them.
 - A one-way digest (SHA-256) of the session cookies your browser sends to Talentia Finance, never the cookies themselves.
 
@@ -27,14 +27,15 @@ PO Boost uses this data only to:
 
 ## Data Storage
 
-Everything PO Boost keeps stays in your browser's storage for PO Boost. Each item is kept only as long as it is useful; the [user guide](docs/user-guide.md#what-po-boost-keeps-and-for-how-long) lists how long. The demo keeps what you do in it in its tab only, apart from your own data (its language and view are kept for the browser session); nothing of it is sent anywhere.
+Everything PO Boost keeps stays in your browser's storage for PO Boost. Each item is kept only as long as it is useful; the [user guide](docs/user-guide.md#what-po-boost-keeps-and-for-how-long) lists how long. The demo keeps what you do in it in its tab only, apart from your own data; only its settings (language, view, features shown, list preferences and the like) are kept for the browser session, until the browser closes or you delete all PO Boost data. Nothing of it is sent anywhere.
 
 A backup you export is encrypted with a password you choose (AES-256-GCM), which PO Boost never keeps. A templates file or an organization settings file you export is not encrypted: the templates export says what it holds and lets you leave out prices, references and notes; the settings file holds only addresses, names and starter lists.
 
 ## Data Sharing
 
 - PO Boost sends data only to the Talentia Finance and VDoc addresses in your organization settings, through your own session, when you use the feature concerned.
-- When you load organization settings from a link, PO Boost reads that one file, with your session on that site; your browser asks you first.
+- When you load organization settings from a link, PO Boost reads that one file, with your session on that site, without following a redirect, and never from a page of Talentia's or VDoc's applications; your browser asks you first.
+- *Run diagnostics* (*Settings & help → Help*) shows its checks on screen only. **Copy report** puts a report for support on your clipboard, only when you click it, for you to give to whom you choose; PO Boost sends it nowhere. It says how each check went (outcome, time, counts, an error's kind and status), Talentia's product version, your browser's and PO Boost's versions, PO Boost's recent requests by name (never their address), the times of the recent connections and whether Finance's session changed at each, and whether Talentia and VDoc are on Talentia's cloud: no address, name, code, number or text of Talentia's.
 - An invoice's Yooz page opens in a new tab only when you ask, as a link would.
 - PO Boost has no server of its own: the developer receives none of your data. No analytics, no tracking, no advertising. Nothing is sold, rented or transferred to third parties.
 
@@ -54,7 +55,8 @@ PO Boost never sees your passwords. To sign you in, it opens Talentia's or VDoc'
 ## User Control
 
 - *Settings & help → General* shows the organization settings in use, exports them, and changes them.
-- *Settings & help → Data & backups → Delete all PO Boost data* deletes everything PO Boost keeps. Removing the extension deletes it too.
+- *Settings & help → Data & backups → Delete all PO Boost data* deletes everything PO Boost keeps, what the demo kept for the browser session included. Removing the extension deletes it too.
+- *Settings & help → Help → Run diagnostics → Copy report* copies the report above only when you click it, and only to your clipboard.
 - Your browser's extension settings show, and can remove, the websites PO Boost may reach.
 
 ## Changes

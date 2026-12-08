@@ -29,6 +29,15 @@ describe('amounts of money in a text', () => {
     }
   });
 
+  it('reads a long run of digits and separators at once, sums as before (1.64.4)', () => {
+    for (const text of ['1,'.repeat(20000), `${'1,'.repeat(20000)}x €`, `${'111 '.repeat(20000)}x €`, `${'1\u202f'.repeat(20000)}x EUR`]) {
+      const started = performance.now();
+      assert.deepEqual(amounts(text), []);
+      assert.ok(performance.now() - started < 250, `${Math.round(performance.now() - started)} ms`);
+    }
+    assert.deepEqual(amounts('Total 1 234 567,89 € et 1\u202f234\u202f567,89\u00a0€, 21 850.00 EUR'), ['1 234 567,89 €', '1\u202f234\u202f567,89\u00a0€', '21 850.00 EUR']);
+  });
+
   it('masks them for a native tooltip, the rest of the text as it was', () => {
     assert.equal(maskMoney(`Received ${fmt('en-GB', 7200)} of ${fmt('en-GB', 19440)} (37%)`), 'Received ••• of ••• (37%)');
     assert.equal(maskMoney('No amount here: 37%'), 'No amount here: 37%');

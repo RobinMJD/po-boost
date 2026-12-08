@@ -4,21 +4,25 @@
 // Pure: ui/money-mask.js blurs what this finds.
 
 // A number: digits, then digits with group and decimal separators (no plain space: two numbers side by side stay two).
-const NUMBER = String.raw`\d(?:[\d\u00a0\u202f,.]*\d)?`;
+// Bounded, as the groups of SPACED (1.64.4: a long "1,1,1,…" was read again from each of its digits, a second for
+// 40,000 characters, on every text of the page), far beyond any sum.
+const NUMBER = String.raw`\d(?:[\d\u00a0\u202f,.]{0,40}\d)?`;
 // Compact notation: k, m, bn (en-GB), k, M, Md (fr-FR).
 const COMPACT = String.raw`(?:[\u00a0\u202f ]?(?:k|K|m|M|bn|Bn|Md))?`;
 const GAP = String.raw`[\u00a0\u202f ]?`;
 // Thousands grouped with plain spaces, as Talentia and VDoc write them ("21 850.00 EUR"): only before € or EUR.
-const SPACED = String.raw`\d{1,3}(?: \d{3})+(?:[.,]\d+)?`;
+const SPACED = String.raw`\d{1,3}(?: \d{3}){1,8}(?:[.,]\d+)?`;
 const MONEY = new RegExp(
   String.raw`(?<![\p{L}\p{N}])[-\u2212]?(?:€${GAP}${NUMBER}${COMPACT}(?![\p{L}\p{N}])|(?:${SPACED}|${NUMBER}${COMPACT})${GAP}(?:€|EUR(?![\p{L}])))`,
   'gu',
 );
 
-// [[start, end]] of each amount in `text`, in order.
+// [[start, end]] of each amount in `text`, in order. None without € or EUR, not even looked for (1.64.4).
 export function moneyRanges(text) {
+  const s = String(text ?? '');
   const out = [];
-  for (const m of String(text ?? '').matchAll(MONEY)) out.push([m.index, m.index + m[0].length]);
+  if (!s.includes('€') && !s.includes('EUR')) return out;
+  for (const m of s.matchAll(MONEY)) out.push([m.index, m.index + m[0].length]);
   return out;
 }
 

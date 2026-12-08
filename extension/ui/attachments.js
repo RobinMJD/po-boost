@@ -23,6 +23,30 @@ export function fileSize(bytes, lang = getLanguage()) {
 
 const extOf = (name) => (/\.([A-Za-z0-9]{1,8})$/.exec(String(name || ''))?.[1] || '').toLowerCase();
 
+// A file's name as shown (1.64.4): without the characters that reorder or hide text (bidi controls, C0 and C1 controls),
+// so that a colleague's "Quote_\u202Efdp.html" reads "Quote_fdp.html", never "Quote_lmth.pdf". The name as Talentia has
+// it stays the file's for everything else (matching Talentia's list, the type it is shown as).
+const HIDING = /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
+export const shownName = (name) => String(name ?? '').replace(/[\t\r\n]+/g, ' ').replace(HIDING, '');
+
+// The name a file is saved under (1.64.4): as shown, made safe for Windows, macOS and Linux as exports' names are
+// (lib/backup.js exportFileName): no folder, no character a system refuses, no device name (CON, LPT1…), not hidden,
+// not too long, with its real extension.
+const INVISIBLE = /[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g;
+const RESERVED = /^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])$/i;
+const MAX_NAME_BYTES = 240;
+export function savedName(name) {
+  const clean = String(name ?? '').normalize('NFC').replace(/[\t\r\n]+/g, ' ').replace(INVISIBLE, '')
+    .replace(/"/g, '\'').replace(/[<>:/\\|?*]/g, '-').replace(/\s+/g, ' ').replace(/-{2,}/g, '-')
+    .replace(/^[\s.]+|[\s.]+$/g, '');
+  const ext = /\.[A-Za-z0-9]{1,8}$/.exec(clean)?.[0] || '';
+  let base = clean.slice(0, clean.length - ext.length);
+  const bytes = (s) => new TextEncoder().encode(s).length;
+  while (base && bytes(base + ext) > MAX_NAME_BYTES) base = [...base].slice(0, -1).join('').replace(/[\s.]+$/, '');
+  const file = base ? `${base}${ext}` : `PO Boost${ext}`;
+  return RESERVED.test(file.split('.')[0].trimEnd()) ? `_${file}` : file;
+}
+
 // Why Talentia did not keep a file, and what to do instead.
 export function refusedText(file) {
   const ext = extOf(file.name);
@@ -55,15 +79,15 @@ export const viewTypeOf = (name) => VIEWABLE[extOf(name)] || null;
 // A file shown in a new tab: its address lives as long as this page, or ten minutes (enough to read it, or save it from
 // the browser's viewer).
 function showInTab(blob, name) {
-  const url = URL.createObjectURL(new File([blob], name, { type: viewTypeOf(name) }));
+  const url = URL.createObjectURL(new File([blob], savedName(name), { type: viewTypeOf(name) }));
   setTimeout(() => URL.revokeObjectURL(url), 10 * 60 * 1000);
   if (globalThis.chrome?.tabs?.create) return chrome.tabs.create({ url });
   window.open(url, '_blank', 'noopener');
   return undefined;
 }
 
-// A file saved by the browser under its name, as any download.
-const saveAs = (blob, name) => downloadBlob(name, new Blob([blob], { type: 'application/octet-stream' }));
+// A file saved by the browser under its name (made safe, 1.64.4), as any download.
+const saveAs = (blob, name) => downloadBlob(savedName(name), new Blob([blob], { type: 'application/octet-stream' }));
 
 // A file of a batch: [mark, label, tone].
 const STATES = {
@@ -190,7 +214,7 @@ export function attachmentsBlock(ctx, order, { session = null, onBusy = () => {}
   function fileRow(name, meta, extra = {}) {
     return h('li', { class: `att-item${extra.cls ? ` ${extra.cls}` : ''}`, 'data-testid': extra.testId || 'attachment' },
       h('span', { class: 'att-icon' }, icon(kindIcon(name), { size: 16 })),
-      h('span', { class: 'att-main' }, extra.title || h('span', { class: 'att-name' }, name), meta ? h('span', { class: 'att-meta' }, meta) : null, extra.note || null),
+      h('span', { class: 'att-main' }, extra.title || h('span', { class: 'att-name' }, shownName(name)), meta ? h('span', { class: 'att-meta' }, meta) : null, extra.note || null),
       extra.state || null, extra.actions || null);
   }
 
@@ -198,16 +222,17 @@ export function attachmentsBlock(ctx, order, { session = null, onBusy = () => {}
   // the download button saves it. While it is fetched, its row says so (one spinner): the buttons only wait.
   function heldRow(a) {
     const viewable = !!viewTypeOf(a.name);
+    const name = shownName(a.name);
     const mine = fetching?.id === a.id;
     const off = !!fetching || busy;
     const meta = [fileSize(a.size, lang), a.createdBy, a.createdAt ? displayDateTime(a.createdAt, lang) : ''].filter(Boolean).join(' · ');
     const title = h('button', {
       type: 'button', class: 'att-name att-open', 'data-testid': 'attachment-open', disabled: off, 'aria-busy': mine && fetching.how === 'open' ? 'true' : null,
-      title: t(viewable ? 'att.openTip' : 'att.saveTip', { name: a.name }), onclick: () => fetchFile(a, viewable ? 'open' : 'save'),
-    }, a.name, viewable ? icon('external', { size: 12, cls: 'att-ext' }) : null);
+      title: t(viewable ? 'att.openTip' : 'att.saveTip', { name }), onclick: () => fetchFile(a, viewable ? 'open' : 'save'),
+    }, name, viewable ? icon('external', { size: 12, cls: 'att-ext' }) : null);
     const saveBtn = h('button', {
       type: 'button', class: 'btn sm ghost att-save', 'data-testid': 'attachment-save', disabled: off, 'aria-busy': mine && fetching.how === 'save' ? 'true' : null,
-      'aria-label': t('att.saveTip', { name: a.name }), title: t('att.save'), onclick: () => fetchFile(a, 'save'),
+      'aria-label': t('att.saveTip', { name }), title: t('att.save'), onclick: () => fetchFile(a, 'save'),
     }, icon('download', { size: 15 }));
     const state = mine ? h('span', { class: 'att-state muted', 'data-state': 'fetching' }, h('span', { class: 'spinner sm', 'aria-hidden': 'true' }), t('att.fetching'))
       : fresh.has(a.id) ? (unsure.has(a.id)
@@ -228,9 +253,9 @@ export function attachmentsBlock(ctx, order, { session = null, onBusy = () => {}
       if (disposed) return;
       if (how === 'open') await showInTab(file.blob, a.name);
       else saveAs(file.blob, a.name);
-      say(t(how === 'open' ? 'att.opened' : 'att.saved', { name: a.name }));
+      say(how === 'open' ? t('att.opened', { name: shownName(a.name) }) : t('att.saved', { name: savedName(a.name) }));
     } catch (err) {
-      const text = t('att.fetchFailed', { name: a.name, error: summaryOf(err) });
+      const text = t('att.fetchFailed', { name: shownName(a.name), error: summaryOf(err) });
       toast(text, 'bad', 10000);
       say(text);
     } finally {
@@ -400,7 +425,7 @@ export function attachmentsBlock(ctx, order, { session = null, onBusy = () => {}
       queued = null;
       if (phase === 'ready') add(files, { confirmed: true });
       else {
-        const text = tn('att.queuedNotSent', files.length, { po: order.number, names: files.map((f) => f.name).join(', ') });
+        const text = tn('att.queuedNotSent', files.length, { po: order.number, names: files.map((f) => shownName(f.name)).join(', ') });
         toast(text, 'bad', 12000);
         say(text);
       }
@@ -478,7 +503,7 @@ export function attachmentsBlock(ctx, order, { session = null, onBusy = () => {}
     return confirmDialog({
       title: tn('att.shareTitle', files.length, { po: order.number }),
       text: h('span', null, tn('att.shareText', files.length, { po: order.number }),
-        h('ul', { class: 'rb-confirm', 'data-testid': 'attachments-confirm-list' }, ...files.map((f) => h('li', null, h('b', null, f.name), ` · ${fileSize(f.size, lang)}`)))),
+        h('ul', { class: 'rb-confirm', 'data-testid': 'attachments-confirm-list' }, ...files.map((f) => h('li', null, h('b', null, shownName(f.name)), ` · ${fileSize(f.size, lang)}`)))),
       confirmLabel: t('att.shareConfirm'),
     });
   }

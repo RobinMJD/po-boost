@@ -240,6 +240,31 @@ describe('pages', () => {
     assert.equal(P.detectErrorPage('<html><head><title>JBossWeb/2.0.1.GA - Rapport d\'erreur</title></head><body></body></html>').code, 500);
   });
 
+  it('never takes what a PO\'s description says for Talentia\'s error page or its sign-in page (1.64.4)', () => {
+    // A colleague's description in the PO's view: in a field (quotes written &quot;) and in a text box (as typed).
+    const said = 'contentPage=/error/403.jsp id="login-form" name="password"';
+    const view = loadFixture('view-page.html').replace('</body>', `<input id="libelle" name="libelle" value="${said.replace(/"/g, '&quot;')}"/>`
+      + `<textarea name="texteEntete">${said}</textarea></body>`);
+    const url = `https://talentia.example/talentiafinance/engagement/enggestion/engagement/enggestion/visualisationEngagement/view.action?sessionId=${SAMPLE.SID}`;
+    assert.equal(P.detectErrorPage(view), null);
+    assert.equal(P.errorPageOf({ url, text: view }), null);
+    assert.equal(P.isLoginPage(view), false);
+    // Tags only in a document: never in an <ajax-response> or JSON answer.
+    const tags = '<div id="login-form"><input type="password" name="password"/></div>';
+    assert.equal(P.isLoginPage(`<ajax-response><set-property id="libelle" property="value"><![CDATA[${tags}]]></set-property></ajax-response>`), false);
+    assert.equal(P.isLoginPage(JSON.stringify({ data: { rows: [tags] } })), false);
+    // Talentia's own pages still: its sign-in page, its 403 page (by its text, or by where it was sent).
+    assert.equal(P.isLoginPage(loadFixture('login-page.html')), true);
+    assert.equal(P.detectErrorPage(loadFixture('error-403.html')).code, 403);
+    assert.deepEqual(P.errorPageOf({ url: 'https://talentia.example/talentiafinance//dashboard-layout/wrapper.jsp?contentPage=/error/403.jsp', text: view }), { code: 403, message: '' });
+  });
+
+  it('leaves a character reference naming no character as written, and reads the page (1.64.4)', () => {
+    assert.equal(P.decodeEntities('&#x110000; &#9999999; &#x1F600; &#0000065;&#x0000041;'), '&#x110000; &#9999999; 😀 AA');
+    assert.equal(P.stripTags('<p>Libell&eacute; &#x110000;</p>'), 'Libellé &#x110000;');
+    assert.deepEqual(P.extractAlerts('<div class="alert alert-danger">Erreur &#99999999;</div>'), ['Erreur &#99999999;']);
+  });
+
   it('reads .alert-danger validation messages, ignoring the scripts that mention the class', () => {
     const page = loadFixture('create-page.html');
     assert.deepEqual(P.extractAlerts(page), []);
@@ -305,5 +330,55 @@ describe('a page that is not the receipt page asked for', () => {
     const started = performance.now();
     assert.equal(P.receiptPageProblem(many, '7.1', '1').seen, '0.1');
     assert.ok(performance.now() - started < 200, 'counted once, not sorted by counting');
+  });
+});
+
+describe('a page made to be slow to read (1.64.4)', () => {
+  // Each took seconds (a page of unclosed tags read again from each one): now at once, and read as before.
+  const quick = (what, read) => {
+    const started = performance.now();
+    const out = read();
+    assert.ok(performance.now() - started < 250, `${what}: ${Math.round(performance.now() - started)} ms`);
+    return out;
+  };
+  const id = (i) => `${String(i).padStart(8, '0')}-0000-4000-8000-000000000000`;
+
+  it('reads unclosed tags, scripts and styles once', () => {
+    assert.match(quick('stripTags', () => P.stripTags(`<p>Avant</p>${'<style '.repeat(30000)}`)), /^Avant <style <style/);
+    assert.equal(quick('stripTags <', () => P.stripTags(`a<b>c${'<'.repeat(80000)}`)), `a c${'<'.repeat(80000)}`);
+    assert.deepEqual(quick('extractInlineScripts', () => P.extractInlineScripts(`<script>var a = 1;</script>${'<script '.repeat(25000)}`)), ['var a = 1;']);
+    assert.equal(quick('extractCsrf', () => P.extractCsrf(`${'<input '.repeat(30000)}<input name="CSRFTOKEN" value="TOKEN"/>`)), 'TOKEN');
+    assert.equal(quick('extractTextareaValue', () => P.extractTextareaValue(`${'<textarea name="t">'.repeat(20000)}`, 't')), null);
+    assert.equal(quick('pageTrail', () => P.pageTrail(`${'<div class="breadcrumb">'.repeat(20000)}<nav class="breadcrumb"><a>A</a><span>B</span></nav>`)), 'A › B');
+    assert.equal(quick('receiptPageProblem', () => P.receiptPageProblem('<form '.repeat(20000), '7.1', '1')).why, 'noForm');
+  });
+
+  it('reads Talentia\'s boxes, even nested and never closed, once each', () => {
+    assert.deepEqual(quick('extractAlerts', () => P.extractAlerts(`${'<div '.repeat(40000)}<div class="alert alert-danger">Refus</div>`)), ['Refus']);
+    const nested = quick('extractAlerts nested', () => P.extractAlerts('<div class="alert-danger">x'.repeat(20000)));
+    assert.ok(nested.length <= 100 && nested.every((said) => said.length <= 10000));
+    assert.equal(quick('detectErrorPage', () => P.detectErrorPage(`<!DOCTYPE html>${'<span class="alert-warning">'.repeat(20000)}`)), null);
+    assert.equal(quick('detectErrorPage heading', () => P.detectErrorPage(`<!DOCTYPE html>${'<h1 '.repeat(40000)}`)), null);
+  });
+
+  it('reads a script\'s payloads in one pass over it', () => {
+    const one = { consultationId: id(1), property: 'fkArticle' };
+    const crowd = `<script>{${Array.from({ length: 4000 }, (_, i) => `"consultationId":"${id(i + 2)}"`).join(',')},x}; var p = ${JSON.stringify(one)};</script>`;
+    assert.deepEqual(quick('extractConsultationPayloads', () => P.extractConsultationPayloads(crowd)), [one]);
+    const literals = `<script>[${Array.from({ length: 4000 }, (_, i) => `{"consultationId":"${id(i)}",x:1}`).join(',')}]</script>`;
+    assert.deepEqual(quick('extractConsultationPayloads literals', () => P.extractConsultationPayloads(literals)), []);
+    const payload = '{"reference":"R","finderParams":{"a":1}}';
+    assert.deepEqual(quick('extractDropdownPayloads', () => P.extractDropdownPayloads(`<script>${'{ "reference" : "a", x: '.repeat(20000)}</script><script>${payload}</script>`)),
+      [{ reference: 'R', finderParams: { a: 1 } }]);
+    assert.deepEqual(quick('extractDropdownPayloads in strings', () => P.extractDropdownPayloads(`<script>${payload}${'{"reference":"'.repeat(20000)}</script>`)),
+      [{ reference: 'R', finderParams: { a: 1 } }]);
+  });
+
+  it('reads an <ajax-response> of unclosed properties once, its closed ones as before', () => {
+    const unclosed = `${'<set-property id="a" property="value">'.repeat(20000)}<set-property id="b" property="value" value="2"/>`;
+    assert.deepEqual(quick('parseAjaxResponse', () => P.parseAjaxResponse(unclosed)).values, { b: '2' });
+    assert.deepEqual(quick('parseAjaxResponse tags', () => P.parseAjaxResponse('<set-property '.repeat(30000))).values, {});
+    const cdata = `<set-property id="c" property="value">${'<![CDATA['.repeat(20000)}</set-property><set-property id="d" property="value"><![CDATA[x]]></set-property>`;
+    assert.deepEqual(quick('parseAjaxResponse CDATA', () => P.parseAjaxResponse(cdata)).values.d, 'x');
   });
 });

@@ -4,8 +4,12 @@
 
 const permissions = () => globalThis.chrome?.permissions;
 
-// The browser's permission for an address (its origin): every page of that site.
-export const patternOf = (origin) => `${origin}/*`;
+// The browser's permission for an address (its origin): every page of that site. Never for a wildcard host (1.64.4): a
+// pattern for every site under it, which reconcileOrigins would never let go of.
+export const patternOf = (origin) => {
+  if (typeof origin !== 'string' || origin.includes('*')) throw new TypeError('not the address of one site');
+  return `${origin}/*`;
+};
 
 // What PO Boost itself asks for: one https site (never a wildcard the user may have allowed in the browser's settings).
 const OWN = /^https:\/\/[^/*]+\/\*$/;
@@ -16,7 +20,7 @@ export async function reconcileOrigins(keep = []) {
   const api = permissions();
   if (!api?.getAll || !api?.remove) return [];
   try {
-    const kept = new Set(keep.map(patternOf));
+    const kept = new Set(keep.filter((o) => typeof o === 'string' && !o.includes('*')).map(patternOf));
     const required = new Set(globalThis.chrome?.runtime?.getManifest?.()?.host_permissions || []);
     const { origins = [] } = await api.getAll();
     const extra = origins.filter((p) => OWN.test(p) && !kept.has(p) && !required.has(p));

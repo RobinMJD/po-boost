@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "PO Boost",
   "short_name": "PO Boost",
-  "version": "1.64.3",
+  "version": "1.64.4",
   "description": "__MSG_description__",
   "default_locale": "en_US",
   "minimum_chrome_version": "116",

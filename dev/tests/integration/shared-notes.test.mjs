@@ -5,7 +5,8 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { startMockTalentia } from '../../mock-talentia/server.mjs';
 import { TalentiaService } from '../../../extension/lib/talentia/service.js';
-import { textsActionPath, textsPath, copyTextsPagePath, copyTextsPath } from '../../../extension/lib/talentia/engde.js';
+import { EngdeSession, textsActionPath, textsPath, copyTextsPagePath, copyTextsPath } from '../../../extension/lib/talentia/engde.js';
+import { ErrorKind, TalentiaError } from '../../../extension/lib/talentia/http.js';
 import { todayIso, isoToFr } from '../../../extension/lib/format.js';
 
 const approved = (fields) => ({ statusEngagement: '2', montantReception: 0, montantEngage: 19440, lines: [{ quantite: 27, prixUnitaire: 720, montantHT: 19440 }], ...fields });
@@ -173,8 +174,72 @@ describe('shared notes: a PO\'s texts in Talentia', () => {
       colleague();
       await assert.rejects(saving, (err) => err.outcome === 'unknown' && err.i18n.key === 'err.noteUnclear' && err.notes.some((n) => n.title === 'Colleague'), textSave);
     }
+    // A colleague's note from the same template (the same title, the text sent beginning with theirs): never taken for
+    // this one either (1.64.4).
+    mock.setScenario({ textSave: 'ignore', textWriteDelayMs: 100 });
+    const writes = mock.state.textWrites || 0;
+    const saving = service.saveSharedNote(order, { title: 'Weekly', text: 'Status: on track' });
+    while ((mock.state.textWrites || 0) === writes) await new Promise((resolve) => setTimeout(resolve, 5));
+    texts.push({ ...texts[0], id: 990, name: 'Weekly', textAttachment: 'Status:', creationDate: Date.now(), lastModifiedDate: Date.now() });
+    await assert.rejects(saving, (err) => err.outcome === 'unknown' && err.i18n.key === 'err.noteUnclear');
     mock.setScenario({ textSave: null, textWriteDelayMs: 0 });
     assert.equal((await service.saveSharedNote(order, { title: 'Mine too', text: 'Kept' })).note.title, 'Mine too');
+  });
+
+  it('changes or deletes a note only as it was read, never another text given its id meanwhile (1.64.4)', async (t) => {
+    const { mock, service } = await connected(t, { orders: [approved({ numeroEngagement: '96101', texts: [{ name: 'Mine', text: 'A', from: '2026-11-30' }] })] });
+    await service.refreshOrders();
+    const order = service.orders.find((o) => o.number === '96101');
+    const [note] = (await service.sharedNotes(order)).notes;
+    const text = () => orderOf(mock, '96101').texts[0];
+    const kept = { ...text() };
+    const writes = () => mock.state.requests.filter((r) => /saveTextAttachment|deleteTextAttachment/.test(r.path)).length;
+    // Another end date, or another creation (its id given to another text): the same title, text and change time, not that note.
+    for (const change of [{ dateFin: Date.UTC(2027, 1, 28, 11) }, { creationDate: kept.creationDate + 1 }]) {
+      Object.assign(text(), change);
+      await assert.rejects(service.saveSharedNote(order, { note, title: 'Mine', text: 'B' }), (err) => err.code === 'changed', JSON.stringify(change));
+      await assert.rejects(service.deleteSharedNote(order, note), (err) => err.code === 'changed', JSON.stringify(change));
+      Object.assign(text(), kept);
+    }
+    // Given to another text once read, before Talentia's form opens: its form says so, nothing sent.
+    const realForm = EngdeSession.prototype.openTextForm;
+    t.after(() => { EngdeSession.prototype.openTextForm = realForm; });
+    EngdeSession.prototype.openTextForm = async function (id) {
+      EngdeSession.prototype.openTextForm = realForm;
+      Object.assign(text(), { textAttachment: 'Another text, its id reused' });
+      return realForm.call(this, id);
+    };
+    await assert.rejects(service.saveSharedNote(order, { note, title: 'Mine', text: 'B' }), (err) => err.code === 'changed' && err.i18n.key === 'err.noteChanged');
+    Object.assign(text(), kept);
+    // Given to another text once read, before "Supprimer": its list read once more just before, nothing sent.
+    let once = true;
+    service.textsOf = async (...args) => {
+      const notes = await Object.getPrototypeOf(service).textsOf.apply(service, args);
+      if (once) Object.assign(text(), { textAttachment: 'Another text, its id reused' });
+      once = false;
+      return notes;
+    };
+    await assert.rejects(service.deleteSharedNote(order, note), (err) => err.code === 'changed');
+    delete service.textsOf;
+    Object.assign(text(), kept);
+    assert.equal(writes(), 0, 'nothing sent');
+    // Its answer lost: not known whether it was deleted, never said not deleted.
+    const realDelete = EngdeSession.prototype.deleteText;
+    t.after(() => { EngdeSession.prototype.deleteText = realDelete; });
+    EngdeSession.prototype.deleteText = async function () {
+      EngdeSession.prototype.deleteText = realDelete;
+      throw new TalentiaError(ErrorKind.TIMEOUT, 'no answer');
+    };
+    await assert.rejects(service.deleteSharedNote(order, note), (err) => err.outcome === 'unknown' && err.i18n.key === 'err.noteUnknown');
+    // As read: changed, then deleted.
+    const changed = await service.saveSharedNote(order, { note, title: 'Mine', text: 'B' });
+    assert.equal(changed.note.text, 'B');
+    assert.deepEqual((await service.deleteSharedNote(order, changed.note)).notes, []);
+    // A PO Talentia offers no view of (never observed): its own texts page opened again for that read.
+    mock.setScenario({ receptionActions: 'receipt' });
+    const own = await service.saveSharedNote(order, { title: 'Own', text: 'On the PO' });
+    assert.deepEqual((await service.deleteSharedNote(order, own.note)).notes, []);
+    assert.deepEqual(orderOf(mock, '96101').texts, []);
   });
 
   it('one write per PO at a time across tabs', async (t) => {

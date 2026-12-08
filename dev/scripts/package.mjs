@@ -9,7 +9,7 @@ import { createHash } from 'node:crypto';
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { crc32, deflateRawSync, inflateRawSync } from 'node:zlib';
+import { crc32, deflateRawSync, inflateRawSync, inflateSync } from 'node:zlib';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 export const EXTENSION = path.resolve(here, '../../extension');
@@ -22,7 +22,15 @@ export const EXAMPLE_ORG = Object.freeze({
   baseUrl: 'https://example.finance.talentiacloud.com', vdocBaseUrl: 'https://vdoc-example.fr.saas-talentia.eu',
   vdocOrdersUrl: 'https://vdoc-example.fr.saas-talentia.eu/vdoc/easysite/workplace/applications/orders/index?block=List',
 });
-const ORIGINS = [EXAMPLE_ORG.baseUrl, EXAMPLE_ORG.vdocBaseUrl];
+// The rules are checked for the example, for another organization (another Talentia tenant, a VDoc elsewhere) and for one
+// without VDoc (on its own address, with a port), each with another extension id, the store's included: rules right for
+// the example's addresses, or for a test id, alone are not enough.
+const NET_RULE_CHECKS = Object.freeze([
+  [EXAMPLE_ORG, 'abcdefghijklmnopabcdefghijklmnop'],
+  [{ baseUrl: 'https://other-tenant.finance.talentiacloud.com', vdocBaseUrl: 'https://vdoc.example.org',
+    vdocOrdersUrl: 'https://vdoc.example.org/vdoc/easysite/workplace/applications/purchases/index?block=Orders%20list' }, 'dpganijiingbehknahhmijpklbanpmaj'],
+  [{ baseUrl: 'https://finance.example.net:8443', vdocBaseUrl: '', vdocOrdersUrl: '' }, 'ponmlkjihgfedcbaponmlkjihgfedcba'],
+]);
 // What a release holds: any other file in extension/ stops it (a capture, notes, macOS metadata…).
 const FILES = [
   /^(manifest\.json|app\.html|app\.js|boot\.js|org\.js|background\.js|config\.js|THIRD_PARTY_NOTICES\.txt)$/,
@@ -56,14 +64,19 @@ const POLICY = Object.freeze({
   'require-trusted-types-for': ["'script'"], 'trusted-types': ["'none'"],
 });
 const TEXT = /\.(js|json|html|css|svg|txt|xml|tswe)$/;
-// Never in a release.
+// Never in a release (nor in a PNG's texts).
 const FORBIDDEN = [
   [/eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\./, 'a token (JWT)'],
   [/\b(JSESSIONID|ASP\.NET_SessionId|ESTSAUTH[A-Z]*|SignInStateCookie)=/i, 'a session cookie'],
-  // The demo's made-up people use the reserved example domains (RFC 2606).
-  [/[A-Za-z0-9._%+-]+@(?!example\.(com|org|net)\b)[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/, 'an e-mail address'],
+  // The demo's made-up people use the reserved example domains (RFC 2606): the whole host, not one that starts with them.
+  [/[A-Za-z0-9._%+-]+@(?!(?:[A-Za-z0-9-]+\.)*example\.(?:com|org|net)(?![A-Za-z0-9-]|\.[A-Za-z0-9-]))[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/i, 'an e-mail address'],
   // XML namespace names are not addresses (nothing is fetched from them): SVG's, and those an Excel file needs (lib/xlsx.js).
-  [/\bhttp:\/\/(?!www\.w3\.org\/2000\/svg\b|www\.w3\.org\/1999\/xhtml\b|www\.w3\.org\/2001\/XMLSchema-instance\b|schemas\.openxmlformats\.org\/|purl\.org\/dc\/(elements\/1\.1|terms)\/)/, 'an http:// address'],
+  [/http:\/\/(?!www\.w3\.org\/2000\/svg\b|www\.w3\.org\/1999\/xhtml\b|www\.w3\.org\/2001\/XMLSchema-instance\b|schemas\.openxmlformats\.org\/|purl\.org\/dc\/(elements\/1\.1|terms)\/)/i, 'an http:// address'],
+  [/-----BEGIN [A-Z0-9 ]*PRIVATE KEY( BLOCK)?-----/, 'a private key'],
+  [/\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})/, 'a GitHub token'],
+  [/\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/, 'an AWS access key'],
+  [/\bxox[abprs]-[A-Za-z0-9-]{10,}/, 'a Slack token'],
+  [/\bAIza[0-9A-Za-z_-]{35}/, 'a Google API key'],
   [/\b(localhost|127\.0\.0\.1)\b/, 'a local server'],
   [/\bdebugger\b/, 'a debugger statement'],
   [/\bconsole\.[a-z]+\(/, 'console output'],
@@ -119,30 +132,168 @@ async function moduleOf(code) {
   }
 }
 
-// What is wrong with the network rules a release installs (background.js, lib/net-rules.js), as sentences.
-export function netRuleProblems(background, rulesModule, config) {
+// `code` as a regular expression that holds in any layout: any spacing and line breaks between its tokens, either quote,
+// a trailing comma before a closing bracket.
+function loose(code) {
+  const escape = (text) => text.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
+  const tokens = code.match(/[A-Za-z_$][\w$]*|'[^']*'|\?\.|\|\||&&|\S/g);
+  const word = (token) => /^[\w$]/.test(token);
+  let out = word(tokens[0]) ? '(?<![\\w$])' : '';
+  tokens.forEach((token, i) => {
+    if (i) out += word(token) && word(tokens[i - 1]) ? '\\s+' : '\\s*';
+    if (/^[\])}]$/.test(token)) out += '(?:,\\s*)?';
+    out += token.startsWith("'") ? `(?:${escape(token)}|${escape(`"${token.slice(1, -1)}"`)})` : escape(token);
+  });
+  return new RegExp(`${out}${word(tokens.at(-1)) ? '(?![\\w$])' : ''}`, 'g');
+}
+
+// background.js as it installs the network rules: lib/net-rules.js's, for the organization's addresses and PO Boost's own
+// id, never in the demo; installed by one call, which replaces them.
+const BACKGROUND_RULES = [
+  "import { headerRules, HEADER_RULE_ID, VDOC_RULE_ID } from './lib/net-rules.js';",
+  "const addRules = org && !org.demo ? headerRules({ baseUrl: org.talentia.url, vdocBaseUrl: org.vdoc?.url || '', vdocOrdersUrl: vdocOrdersUrl(org.vdoc) }, chrome.runtime.id) : [];",
+  'chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds: [HEADER_RULE_ID, VDOC_RULE_ID], addRules });',
+].map(loose);
+// The browser's APIs background.js uses, each by its name (chrome.<namespace>.<name>): none reached by a computed name
+// (chrome[…], chrome.x[…]), through another name for chrome or for the global object, or by escapes in a name.
+const COMPUTED_ACCESS = [
+  /\bchrome\b(?!\s*\.\s*(?:runtime|tabs|windows|action|storage|declarativeNetRequest)\b)/,
+  /\bchrome(?:\s*\??\.\s*[\w$]+)*\s*(?:\?\.)?\s*\[/,
+  /\b(?:globalThis|self|window|Reflect|eval|Function|importScripts)\b|\bimport\s*\(|\\u/,
+];
+// What lib/net-rules.js must not read: it is pure, the same rules here and in the browser.
+const IMPURE = /\b(?:chrome|globalThis|self|window|navigator|location|process|Date|Math|performance|crypto|import|require|eval|Function)\b/;
+
+// The rules lib/net-rules.js must make for `config` and the extension id `id`, written here on their own (not from its
+// code): Origin and Referer set to the application's own pages, on PO Boost's own XHR to Finance's and its portal's paths on
+// Talentia's server (rule 1), and to VDoc's pages, read only (GET), on VDoc's (rule 2, with VDoc).
+function expectedRules({ baseUrl, vdocBaseUrl, vdocOrdersUrl }, id) {
+  const own = (origin, referer) => ({
+    type: 'modifyHeaders', requestHeaders: [{ header: 'Origin', operation: 'set', value: origin }, { header: 'Referer', operation: 'set', value: referer }],
+  });
+  const talentia = new URL(baseUrl).origin;
+  const pattern = [...talentia].map((ch) => ('\\^$.*+?()[]{}|'.includes(ch) ? `\\${ch}` : ch)).join('');
+  const rules = [{
+    id: 1, priority: 1, action: own(talentia, `${talentia}/talentiafinance/`),
+    condition: { initiatorDomains: [id], resourceTypes: ['xmlhttprequest'], regexFilter: `^${pattern}/(talentiafinance|talentiaAdmin)/` },
+  }];
+  if (vdocBaseUrl) {
+    const vdoc = new URL(vdocBaseUrl).origin;
+    rules.push({
+      id: 2, priority: 2, action: own(vdoc, vdocOrdersUrl || `${vdoc}/vdoc/`),
+      condition: { initiatorDomains: [id], resourceTypes: ['xmlhttprequest'], urlFilter: `|${vdoc}/vdoc/`, requestMethods: ['get'] },
+    });
+  }
+  return rules;
+}
+
+// A value as text, its objects' own keys sorted (no toJSON): two rules compare whatever the order of their keys.
+const canonical = (v) => (Array.isArray(v) ? `[${v.map(canonical).join()}]`
+  : v && typeof v === 'object' ? `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${canonical(v[k])}`).join()}}`
+    : v === undefined || typeof v === 'function' ? String(typeof v) : JSON.stringify(v));
+const alike = (a, b) => canonical(a) === canonical(b);
+
+// What is wrong with the network rules a release installs (background.js; lib/net-rules.js, its module and `source`), as
+// sentences: each rule must be the one expectedRules() gives, for each organization of NET_RULE_CHECKS.
+export function netRuleProblems(background, rulesModule, { source = '', checks = NET_RULE_CHECKS } = {}) {
   const out = [];
-  if (!/^import \{ headerRules, HEADER_RULE_ID, VDOC_RULE_ID \} from '\.\/lib\/net-rules\.js';$/m.test(background) || /modifyHeaders|addRules:/.test(background)
-    || (background.match(/\baddRules\b/g) || []).length !== 2 || !/const addRules = org && !org\.demo\s*\?\s*headerRules\(/.test(background)) {
+  const count = (re) => (background.match(re) || []).length;
+  if (BACKGROUND_RULES.some((re) => count(re) !== 1) || /modifyHeaders|\baddRules\s*:/i.test(background) || count(/\baddRules\b/g) !== 2
+    || count(/\bheaderRules\b/g) !== 2 || count(/declarativeNetRequest/gi) !== 1 || count(/(?:Dynamic|Session)Rules/gi) !== 1) {
     out.push('background.js: network rules not only from lib/net-rules.js');
   }
-  let rules = null;
-  try {
-    rules = config && rulesModule?.headerRules?.(config, 'a'.repeat(32));
-  } catch {
-    rules = null;
+  if (COMPUTED_ACCESS.some((re) => re.test(background))) out.push('background.js: the browser\'s APIs reached other than by their names');
+  if (IMPURE.test(source)) out.push('lib/net-rules.js: not pure (it reads its environment)');
+  if (rulesModule?.HEADER_RULE_ID !== 1 || rulesModule?.VDOC_RULE_ID !== 2) out.push('lib/net-rules.js: HEADER_RULE_ID and VDOC_RULE_ID are not 1 and 2');
+  for (const [config, id] of checks) {
+    const host = new URL(config.baseUrl).host;
+    const expected = expectedRules(config, id);
+    let rules = null;
+    try {
+      rules = rulesModule?.headerRules?.(config, id);
+    } catch {
+      rules = null;
+    }
+    if (!Array.isArray(rules) || !rules.length) {
+      out.push(`lib/net-rules.js: no network rules (${host})`);
+      continue;
+    }
+    if (rules.length !== expected.length) out.push(`lib/net-rules.js: not one rule for Talentia${expected.length > 1 ? ' and one for VDoc' : ''} (${host})`);
+    rules.slice(0, expected.length).forEach((r, i) => {
+      const e = expected[i];
+      const said = out.length;
+      const rule = `lib/net-rules.js: rule ${r?.id}`;
+      const c = r?.condition || {};
+      const a = r?.action || {};
+      const headers = Array.isArray(a.requestHeaders) ? a.requestHeaders : [];
+      if (r?.id !== e.id || r?.priority !== e.priority) out.push(`lib/net-rules.js: rule ${i + 1} is not rule ${e.id} of priority ${e.priority} (${host})`);
+      if (a.type !== 'modifyHeaders' || a.responseHeaders !== undefined || headers.map((x) => x?.header).sort().join() !== 'Origin,Referer') {
+        out.push(`${rule} changes more than Origin and Referer`);
+      } else if (headers.some((x) => x.operation !== 'set')) {
+        out.push(`${rule} does not only set Origin and Referer`);
+      } else if (headers.some((x) => x.value !== e.action.requestHeaders.find((y) => y.header === x.header).value)) {
+        out.push(`${rule} does not set the Origin and Referer of the organization's own pages (${host})`);
+      }
+      if (!alike(c.initiatorDomains, [id]) || !alike(c.resourceTypes, ['xmlhttprequest'])) out.push(`${rule} is not only PO Boost's own XHR`);
+      if (c.regexFilter !== e.condition.regexFilter || c.urlFilter !== e.condition.urlFilter) {
+        out.push(`${rule} is not limited to the organization's servers, on PO Boost's paths (${host})`);
+      }
+      if (e.condition.requestMethods && !alike(c.requestMethods, e.condition.requestMethods)) out.push(`${rule} is not limited to reading VDoc's pages (GET)`);
+      for (const key of Object.keys(c)) if (!(key in e.condition)) out.push(`${rule}, ${key} is not expected`);
+      if (out.length === said && !alike(r, e)) out.push(`${rule} is not the rule expected (${host})`);
+    });
   }
-  if (!Array.isArray(rules) || !rules.length) return [...out, 'lib/net-rules.js: no network rules'];
-  for (const r of rules) {
-    const c = r?.condition || {};
-    const headers = (r?.action?.requestHeaders || []).map((x) => x.header).sort().join();
-    const target = c.regexFilter || c.urlFilter || '';
-    if (r?.action?.type !== 'modifyHeaders' || headers !== 'Origin,Referer' || r.action.responseHeaders) out.push(`lib/net-rules.js: rule ${r?.id} changes more than Origin and Referer`);
-    if (!same(c.initiatorDomains, ['a'.repeat(32)]) || !same(c.resourceTypes, ['xmlhttprequest'])) out.push(`lib/net-rules.js: rule ${r?.id} is not only PO Boost's own XHR`);
-    if (!ORIGINS.some((o) => target.startsWith(`^${o.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/`) || target.startsWith(`|${o}/`))) out.push(`lib/net-rules.js: rule ${r?.id} is not limited to the organization's servers`);
-    for (const key of Object.keys(c)) if (!['initiatorDomains', 'resourceTypes', 'regexFilter', 'urlFilter', 'requestMethods'].includes(key)) out.push(`lib/net-rules.js: rule ${r?.id}, ${key} is not expected`);
+  return [...new Set(out)];
+}
+
+// The texts a PNG holds besides its image, each chunk's keyword and text (tEXt, zTXt, iTXt: a tool, an author, a path, a
+// comment…), inflated when compressed; `exif`: whether it holds EXIF data (eXIf). Throws when it is not a whole PNG.
+export function pngTexts(data) {
+  const texts = [];
+  let exif = false;
+  const damaged = () => new Error('not a whole PNG');
+  const unreadable = () => new Error('a PNG text that cannot be read');
+  const inflate = (bytes) => {
+    try {
+      return inflateSync(bytes, { maxOutputLength: 1 << 20 });
+    } catch {
+      throw unreadable();
+    }
+  };
+  const nul = (bytes, from) => {
+    const at = bytes.indexOf(0, from);
+    if (at < 0) throw unreadable();
+    return at;
+  };
+  if (data.length < 8 || data.toString('hex', 0, 8) !== '89504e470d0a1a0a') throw damaged();
+  let at = 8;
+  let ended = false;
+  while (at < data.length) {
+    if (ended || at + 12 > data.length) throw damaged();
+    const length = data.readUInt32BE(at);
+    const type = data.toString('latin1', at + 4, at + 8);
+    const body = data.subarray(at + 8, at + 8 + length);
+    if (body.length !== length || at + 12 + length > data.length) throw damaged();
+    if (type === 'IEND') ended = true;
+    else if (type === 'eXIf') exif = true;
+    else if (type === 'tEXt') {
+      const k = nul(body, 0);
+      texts.push(`${body.toString('latin1', 0, k)}\n${body.toString('latin1', k + 1)}`);
+    } else if (type === 'zTXt') {
+      const k = nul(body, 0);
+      texts.push(`${body.toString('latin1', 0, k)}\n${inflate(body.subarray(k + 2)).toString('latin1')}`);
+    } else if (type === 'iTXt') {
+      const k = nul(body, 0);
+      const language = nul(body, k + 3);
+      const translated = nul(body, language + 1);
+      const text = body.subarray(translated + 1);
+      texts.push([body.toString('latin1', 0, k), body.toString('latin1', k + 3, language), body.toString('utf8', language + 1, translated),
+        (body[k + 1] ? inflate(text) : text).toString('utf8')].join('\n'));
+    }
+    at += 12 + length;
   }
-  return out;
+  if (!ended) throw damaged();
+  return { texts, exif };
 }
 
 // The release `dir` would make: { files (path → bytes, sorted by path), version, problems (sentences, none when it can be
@@ -207,12 +358,25 @@ export async function checkRelease(dir = EXTENSION, { changelog = null } = {}) {
     say('config.js: not the production configuration (no organization built in)');
   }
   if (text('config.js') !== RELEASED_CONFIG) say('config.js: not the released file, to the byte');
-  // The network rules: made only by lib/net-rules.js, and only for PO Boost's own XHR to the organization's servers' paths.
-  for (const problem of netRuleProblems(text('background.js'), await moduleOf(text('lib/net-rules.js')), EXAMPLE_ORG)) say(problem);
+  // The network rules: made only by lib/net-rules.js, and only for PO Boost's own XHR to the organization's servers' paths,
+  // installed by background.js alone.
+  for (const problem of netRuleProblems(text('background.js'), await moduleOf(text('lib/net-rules.js')), { source: text('lib/net-rules.js') })) say(problem);
 
   for (const [name, data] of files) {
+    if (name.endsWith('.png')) {
+      try {
+        const { texts, exif } = pngTexts(data);
+        if (exif) say(`${name}: EXIF data`);
+        for (const [re, what] of FORBIDDEN) if (re.test(texts.join('\n'))) say(`${name}: ${what}`);
+      } catch (err) {
+        say(`${name}: ${err.message}`);
+      }
+    }
     if (!TEXT.test(name)) continue;
     const content = data.toString('utf8');
+    if (name.endsWith('.js') && !['background.js', 'lib/net-rules.js'].includes(name) && /declarativeNetRequest|(?:Dynamic|Session)Rules/i.test(content)) {
+      say(`${name}: network rules outside background.js`);
+    }
     for (const [re, what] of FORBIDDEN) if (re.test(content)) say(`${name}: ${what}`);
     if (name.endsWith('.svg') && ACTIVE_SVG.test(content)) say(`${name}: an image with a script or a link`);
     if (name !== 'app.js' && content.includes('__poBoost')) say(`${name}: the development hook`);

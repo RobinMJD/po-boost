@@ -155,6 +155,28 @@ describe('VDoc pages (the mock\'s templates, as observed on 2026-11-26)', () => 
     assert.deepEqual(doc.history.map((e) => [e.decision, e.by, e.at, e.as]), [['Demande de validation', 'System Administrator', '26/11/2026 18:34', 'Utilisateur']]);
   });
 
+  it('reads each section under its own title, never under a PO\'s title or note saying the same (1.64.4)', () => {
+    const read = (raw) => parseVdocDocument(renderVdocDocument({ origin: ORIGIN, order: order('96001', '8', undefined, raw) }));
+    const plain = read({});
+    assert.deepEqual([plain.budget.global.length, plain.budget.categories.length, plain.lines.length], [1, 1, 1]);
+    for (const title of ['Budget Global', 'Avancement budgétaire par catégorie', 'Détail des lignes de commande']) {
+      const doc = read({ libelle: title, texteEntete: title });
+      assert.deepEqual([doc.budget, doc.lines, doc.headerNote], [plain.budget, plain.lines, title], title);
+    }
+    // A field is never a section's title, even one before the sections with a table after it.
+    const page = renderVdocDocument({ origin: ORIGIN, order: order('96001', '8') }).replace('<div class="title">Budget Global</div>',
+      '<div class="readonly-field" data-vdp-sysname="Commentaire_X">Avancement budg&eacute;taire par cat&eacute;gorie</div>'
+      + '<table><tr><td>Category</td><td>Budget</td></tr><tr><td>Made up</td><td>1</td></tr></table>$&');
+    assert.deepEqual(parseVdocDocument(page).budget, plain.budget);
+  });
+
+  it('reads a page holding a character reference that names no character (1.64.4)', () => {
+    const doc = parseVdocDocument(renderVdocDocument({ origin: ORIGIN, order: order('96001', '8') }).replace('data-vdp-sysname="Texte_ENT">', '$&&#x110000; '));
+    assert.match(doc.headerNote, /^&#x110000; Header/);
+    const list = parseVdocOrderList(renderVdocList({ origin: ORIGIN, orders: [order('96001', '8')] }).replace('</body>', '<p>&#9999999;</p></body>'));
+    assert.deepEqual([list.ok, list.rows.length], [true, 1]);
+  });
+
   it('reads VDoc numbers in every format it uses', () => {
     assert.equal(vdocNumber('1 250 000,00'), 1250000);
     assert.equal(vdocNumber('-20 000,50 '), -20000.5);
@@ -163,6 +185,33 @@ describe('VDoc pages (the mock\'s templates, as observed on 2026-11-26)', () => 
     assert.equal(vdocNumber('104 %'), 104);
     assert.equal(vdocNumber('\u00a0'), null);
     assert.equal(vdocNumber('n/a'), null);
+  });
+});
+
+describe('a VDoc page made to be slow to read (1.64.4)', () => {
+  // Each took seconds (a page of unclosed tags read again from each one, a comment's level from the page's start).
+  const quick = (what, read) => {
+    const started = performance.now();
+    const out = read();
+    assert.ok(performance.now() - started < 250, `${what}: ${Math.round(performance.now() - started)} ms`);
+    return out;
+  };
+
+  it('reads unclosed tags once', () => {
+    assert.equal(quick('document', () => parseVdocDocument('<h2 '.repeat(51200))).ok, false);
+    assert.equal(quick('document title', () => parseVdocDocument(`${'<title>'.repeat(40000)}`)).poNumber, '');
+    assert.deepEqual(quick('list', () => parseVdocOrderList('<tr '.repeat(51200))).rows, []);
+    assert.deepEqual(quick('list cells', () => parseVdocOrderList(`<tr>${'<td data-vdp-th="Etat">'.repeat(20000)}</tr>`)).rows, []);
+    const link = '<a href="/vdoc/easysite/workplace/plugin:sys.process/edit-document/93001?activity=700001">';
+    assert.equal(quick('tasks', () => parseVdocTasks(`<tr><td>${link}${'<a>'.repeat(20000)}</td></tr>`)).tasks.length, 1);
+  });
+
+  it('reads each comment\'s level in one pass over the page', () => {
+    const levels = '<div class="title">Commentaires Valideur Niveau 1</div><div data-vdp-sysname="Commentaire_A">a</div>'
+      + '<div class="title">Commentaires Valideur Niveau 2</div><div data-vdp-sysname="Commentaire_B">b</div><div data-vdp-sysname="Commentaire_C">c</div>';
+    assert.deepEqual(parseVdocDocument(`<div data-vdp-sysname="Commentaire_0">z</div>${levels}`).approverComments,
+      [{ level: null, text: 'z' }, { level: 1, text: 'a' }, { level: 2, text: 'b' }, { level: 2, text: 'c' }]);
+    assert.equal(quick('comments', () => parseVdocDocument(levels.repeat(2000))).approverComments.length, 6000);
   });
 });
 

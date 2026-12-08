@@ -1,6 +1,6 @@
 // VDoc's purchase order application as the organization names it (lib/org-config.js, 1.64): where its pages are, their
 // titles and the states its workflow ends on. Set once as PO Boost starts (org.js); without it, VDoc is not used.
-import { vdocOrdersPath } from '../org-config.js';
+import { vdocOrdersPath, fold, MIN_STATE_LENGTH } from '../org-config.js';
 
 let current = null;
 
@@ -10,7 +10,7 @@ export function setVdocSettings(vdoc) {
 export const vdocSettings = () => current;
 
 // Compared as people read them: accents, case and spacing aside.
-export const fold = (s) => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+export { fold };
 
 export const vdocAppPath = () => vdocOrdersPath(current);
 export const vdocListPath = () => (current ? `${vdocAppPath()}/index` : '');
@@ -21,8 +21,15 @@ export const vdocTasksTitle = () => current?.tasksTitle || '';
 // Where VDoc's link plugin:sys.process/edit-document/{id} lands; read directly so that a redirect means signed out.
 export const vdocDocumentPath = (docId) => (current ? `${vdocAppPath()}/${current.process}/edit-document/${docId}` : '');
 
-// The end of the purchase flow (sent to the supplier): its state holds the organization's `sentState`. Not read again.
-export const isFinalVdocState = (state) => !!current?.sentState && fold(state).includes(fold(current.sentState));
+// The end of the purchase flow (sent to the supplier): its state is the organization's `sentState`, or starts with it
+// followed by anything but a letter or digit ("Order email sent (copy)"). Not read again. Never a part of a word or a
+// state shorter than a word (1.64.4: a `sentState` of "a" made every PO final).
+export function isFinalVdocState(state) {
+  const sent = fold(current?.sentState);
+  if (sent.length < MIN_STATE_LENGTH) return false;
+  const s = fold(state);
+  return s === sent || (s.startsWith(sent) && !/[\p{L}\p{N}]/u.test(s[sent.length]));
+}
 // Every level approved, the requester's turn to send the PO to the supplier: the `approvedState`, or a state or step that
 // names the e-mail (`mailWord`), until it is sent.
 export const isMailVdocStage = ({ state, step } = {}) => !isFinalVdocState(state) && !!current

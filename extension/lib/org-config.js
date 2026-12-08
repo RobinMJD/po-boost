@@ -24,6 +24,16 @@ const text = (v, max) => {
   return s.length > max ? null : s;
 };
 
+// A host as the browser's permissions name one site (1.64.4): a plain name (letters, digits and dashes between dots, an
+// international name as xn--), or an IPv6 address in brackets. Never a wildcard (`*`, or `%2A` the URL decodes to it),
+// which would ask for every site under it: access no setup ever lets go of.
+const LABEL_RE = /^[a-z0-9-]{1,63}$/;
+export const plainHost = (hostname) => {
+  const host = String(hostname ?? '');
+  if (/^\[[0-9a-f:.]+\]$/.test(host)) return true;
+  return host.length > 0 && host.length <= 253 && host.split('.').every((label) => LABEL_RE.test(label));
+};
+
 // An address as kept: its origin only (scheme, host, port), https unless `insecure` (development builds, the local mock).
 // A sign-in link pasted in its place gives its sign-in name too (/talentiaAuth/sso/{name}/…). Null when not an address.
 export function addressOf(value, { insecure = false } = {}) {
@@ -35,7 +45,7 @@ export function addressOf(value, { insecure = false } = {}) {
   } catch {
     return null;
   }
-  if (u.username || u.password || !u.hostname) return null;
+  if (u.username || u.password || !plainHost(u.hostname)) return null;
   if (u.protocol !== 'https:' && !(insecure && u.protocol === 'http:')) return null;
   const signIn = /^\/talentiaAuth\/sso\/([^/]+)\//.exec(u.pathname)?.[1] || '';
   return { origin: u.origin, signInName: SIGN_IN_RE.test(signIn) ? signIn : '' };
@@ -44,6 +54,48 @@ export function addressOf(value, { insecure = false } = {}) {
 // Talentia's own cloud addresses, to warn about any other (it may be the organization's own server: the user decides).
 export const isTalentiaCloud = (origin) => { try { return new URL(origin).hostname.endsWith('.talentiacloud.com'); } catch { return false; } };
 export const isVdocCloud = (origin) => { try { return new URL(origin).hostname.endsWith('.saas-talentia.eu'); } catch { return false; } };
+
+// Talentia's and VDoc's applications, as the first part of a path on any site (1.64.4).
+const APP_ROOTS = new Set(['talentiafinance', 'talentiaadmin', 'talentiaauth', 'vdoc']);
+
+// The first part of a path as a server reads it: decoded, without path parameters (;…), `.` and `..` resolved, a
+// backslash as a slash, case aside.
+function appRootOf(pathname) {
+  let path = String(pathname ?? '');
+  for (let i = 0; i < 3; i += 1) {
+    let decoded;
+    try { decoded = decodeURIComponent(path); } catch { break; }
+    if (decoded === path) break;
+    path = decoded;
+  }
+  const parts = [];
+  for (const raw of path.split(/[/\\]/)) {
+    const part = raw.replace(/;.*$/, '').trim().toLowerCase();
+    if (part === '..') parts.pop();
+    else if (part && part !== '.') parts.push(part);
+  }
+  return parts[0] || '';
+}
+
+// A settings link as PO Boost may read it (1.64.4): https (http in development builds), no credentials, a plain host, and
+// never a page of Talentia's or VDoc's applications, on any site: some of their GET requests change data (cancel a
+// receipt, delete a note), and PO Boost would send one as the user. Gives { url } (a URL) or { problem }.
+export function settingsLinkOf(raw, { insecure = false } = {}) {
+  let url = null;
+  try {
+    url = new URL(String(raw ?? '').trim());
+  } catch { /* not an address */ }
+  if (!url || (url.protocol !== 'https:' && !(insecure && url.protocol === 'http:')) || url.username || url.password || !plainHost(url.hostname)) {
+    return { problem: { key: 'org.err.url' } };
+  }
+  if (APP_ROOTS.has(appRootOf(url.pathname))) return { problem: { key: 'org.err.urlApp' } };
+  return { url };
+}
+
+// Compared as people read them: accents, case and spacing aside (VDoc's states, lib/vdoc/settings.js).
+export const fold = (s) => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+// A state or word VDoc's pages are matched on (1.64.4): shorter would match states it does not name ("a" in every one).
+export const MIN_STATE_LENGTH = 4;
 
 function itemOf(raw, field) {
   const [code, label, account] = Array.isArray(raw) ? raw : [raw?.code, raw?.label, raw?.account];
@@ -85,7 +137,8 @@ function vdocOf(raw, problems, insecure) {
   const name = (key, required) => {
     const v = raw[key] == null ? '' : String(raw[key]).trim();
     if (!v && !required) return '';
-    if (!NAME_RE.test(v)) { problems.push({ key: 'org.err.vdocName', path: `vdoc.${key}`, params: { field: key } }); return null; }
+    // Never `.` or `..`: each is part of a path (1.64.4).
+    if (!NAME_RE.test(v) || /^\.+$/.test(v)) { problems.push({ key: 'org.err.vdocName', path: `vdoc.${key}`, params: { field: key } }); return null; }
     return v;
   };
   const label = (key, max = 120) => {
@@ -93,10 +146,19 @@ function vdocOf(raw, problems, insecure) {
     if (v == null) problems.push({ key: 'org.err.vdocLabel', path: `vdoc.${key}`, params: { field: key } });
     return v ?? '';
   };
+  // A state or word matched in VDoc's pages: long enough to name one (1.64.4).
+  const state = (key, max) => {
+    const v = label(key, max);
+    if (v && fold(v).length < MIN_STATE_LENGTH) {
+      problems.push({ key: 'org.err.vdocShort', path: `vdoc.${key}`, params: { field: key, n: MIN_STATE_LENGTH } });
+      return null;
+    }
+    return v;
+  };
   const out = {
     url: address.origin,
     ordersApp: name('ordersApp', true), process: name('process', true), listBlock: name('listBlock', true), tasksBlock: name('tasksBlock', false),
-    listTitle: label('listTitle'), tasksTitle: label('tasksTitle'), approvedState: label('approvedState', 80), sentState: label('sentState', 80), mailWord: label('mailWord', 40),
+    listTitle: label('listTitle'), tasksTitle: label('tasksTitle'), approvedState: state('approvedState', 80), sentState: state('sentState', 80), mailWord: state('mailWord', 40),
   };
   if (Object.values(out).some((v) => v == null)) return null;
   // What PO Boost cannot do without: recognise the orders list, the end of the flow, and the tasks list when there is one.

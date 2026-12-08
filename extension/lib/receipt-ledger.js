@@ -9,7 +9,8 @@
 //
 // Kept in the extension's localStorage, not chrome.storage: written at once, even while the page closes. Each entry:
 // { owner (the PO Boost page that opened it), sid (its Talentia window, "N.1"), po, company, at, mark (the session's
-// digest, or null) }. Never a line, a quantity, an amount or a cookie. A page holds the Web Lock `po-boost-page:<owner>` while it lives: a living page's entries are
+// digest taken before the page was asked for, or null: then Abandonner is never replayed there, 1.64.4) }. Never a line,
+// a quantity, an amount or a cookie. A page holds the Web Lock `po-boost-page:<owner>` while it lives: a living page's entries are
 // its own business.
 
 export const LEDGER_KEY = 'po-boost.openReceipts';

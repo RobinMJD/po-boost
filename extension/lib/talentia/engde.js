@@ -71,7 +71,7 @@ export const LIST_MODES = Object.freeze({
 });
 // Which of those lists a receipts list page shows: 'received', 'closed', 'default', or null when it cannot be told.
 export function listModeOf(html) {
-  const ids = new Set([...String(html || '').matchAll(/<button\b[^>]*\bid="(engEngagementEntete\.select\w+)"/g)].map((m) => m[1]));
+  const ids = new Set([...String(html || '').matchAll(/<button\b[^<>]*\bid="(engEngagementEntete\.select\w+)"/g)].map((m) => m[1]));
   const has = (id) => ids.has(id);
   if (has(LIST_MODES.received.on) && has(LIST_MODES.received.off)) return 'received';
   if (has(LIST_MODES.closed.on) && has(LIST_MODES.closed.off)) return 'closed';
@@ -396,7 +396,13 @@ export class EngdeSession {
       this.check(res, 'list POs');
       let list;
       try { list = P.parseTsweJson(res.text); } catch { list = parseJsonOrThrow(res, 'list POs'); }
-      total = Number(list.total || 0);
+      // A list answer without its total (or, for a total, its rows) is not understood (1.64.4): never taken for a complete
+      // empty list, where a PO missing would pass for one no longer listed.
+      const said = list?.total;
+      total = typeof said === 'number' || (typeof said === 'string' && /^\d+$/.test(said)) ? Number(said) : NaN;
+      if (!Number.isInteger(total) || total < 0 || (total > 0 && !Array.isArray(list?.data?.rows))) {
+        throw new TalentiaError(ErrorKind.PROTOCOL, `Unexpected answer from Talentia (list POs, HTTP ${res.status})`, { status: res.status, label: 'list POs', i18n: { key: 'err.unexpected', params: { label: 'list POs', code: res.status } } });
+      }
       let added = 0;
       for (const o of P.tsweListRows(list).map(normalizeOrderRow)) {
         const key = o.id || o.number;
@@ -662,19 +668,39 @@ export class EngdeSession {
   // a partial receipt for the PO (`offeredActions` says what it offers). Another page throws (receiptPageError): a receipt
   // form among them (another PO's or session's, without Réceptionner, its number unreadable) may have locked the PO all
   // the same, and is left at once in this window, PO Boost's own (1.64.1); `receiptLeft` on the error says whether it was.
+  // So is a receipt form Talentia answered as an error, and a request whose answer never came (1.64.4): left before any
+  // error is thrown.
   async openReceipt(order) {
     if (this.fn !== 'ENRDE') throw new Error('A receipt is entered from the receipts list (ENRDE).');
     const actions = await this.rowActions(order);
     this.offeredActions = actions.map((a) => a?.text).filter(Boolean);
     const path = actions.map((a) => receiptActionPath(a, { id: order.id, sid: this.sid })).find(Boolean);
     if (!path) return null;
-    const res = await this.http.request(path, { label: 'open receipt' });
-    this.check(res, 'open receipt');
-    this.absorb(res.text, 'receipt');
+    const leave = async (err) => {
+      err.receiptLeft = await this.abandonReceipt().then(() => true, () => false);
+      return err;
+    };
+    let res;
+    try {
+      res = await this.http.request(path, { label: 'open receipt' });
+    } catch (err) {
+      if (err instanceof TalentiaError && (err.kind === ErrorKind.TIMEOUT || err.kind === ErrorKind.NETWORK)) throw await leave(err);
+      throw err;
+    }
+    // The page recognised before Talentia's answer is judged (1.64.4): a receipt form answered as an error may have
+    // locked the PO, and is left first.
     const page = P.receiptPageOf(res.text, this.sid);
-    if (!page || page.number !== String(order.number)) {
-      const err = this.receiptPageError(order, res.text);
-      if (err.receiptPage.form === 'receipt' || err.receiptPage.button) err.receiptLeft = await this.abandonReceipt().then(() => true, () => false);
+    let refused = null;
+    try {
+      this.check(res, 'open receipt');
+      this.absorb(res.text, 'receipt');
+    } catch (err) {
+      refused = err;
+    }
+    if (refused || !page || page.number !== String(order.number)) {
+      const err = refused || this.receiptPageError(order, res.text);
+      const why = err.receiptPage || P.receiptPageProblem(res.text, this.sid, order.number);
+      if (page || why.form === 'receipt' || why.button) await leave(err);
       throw err;
     }
     return page;
@@ -683,8 +709,9 @@ export class EngdeSession {
   // "Abandonner" on the receipt page open in this session: Talentia drops the working copy (nothing saved) and releases the
   // PO's lock (both observed 2026-11-28: opening a receipt locks the PO; after Abandonner it opened again).
   // `keepalive`: sent even as PO Boost's page closes. Resolves to true once Talentia answered without an error.
+  // A GET that changes Talentia's state: a redirect is never followed (1.64.4), and leaves it not known (an error).
   async abandonReceipt({ keepalive = false } = {}) {
-    const res = await this.http.request(`${PATHS.receiptAbandon}?sessionId=${encodeURIComponent(this.sid)}`, { label: 'abandon receipt', keepalive, timeoutMs: 15000 });
+    const res = await this.http.request(`${PATHS.receiptAbandon}?sessionId=${encodeURIComponent(this.sid)}`, { label: 'abandon receipt', keepalive, timeoutMs: 15000, write: true, redirect: 'refuse' });
     this.check(res, 'abandon receipt');
     this.absorb(res.text, 'list');
     return true;
@@ -808,9 +835,10 @@ export class EngdeSession {
   // WRITE: "Réception Annulation" (a GET, as Talentia's page sends it): Talentia cancels the PO's latest receipt at once and
   // answers the receipts list page, without a message (observed); or refuses it, saying why on that page ("Annulation
   // impossible, dernière réception facturée": the latest receipt is invoiced, observed 2026-11-30). Never prefetched, never
-  // retried. Returns { alerts }: what Talentia's page said.
+  // retried. Returns { alerts }: what Talentia's page said. Its answer comes without a redirect (observed): one is never
+  // followed (1.64.4), and leaves the outcome not known (an error, outcome 'unknown').
   async cancelReceipt(path) {
-    const res = await this.http.request(path, { label: 'cancel receipt', write: true, timeoutMs: 30000 });
+    const res = await this.http.request(path, { label: 'cancel receipt', write: true, redirect: 'refuse', timeoutMs: 30000 });
     this.check(res, 'cancel receipt');
     this.absorb(res.text, 'list');
     this.listMode = null;
@@ -1101,7 +1129,7 @@ export class EngdeSession {
       : await this.http.request(PATHS.textEdit, { query: { ID_TEXT_ATTACHMENT: String(id), sessionId: this.sid, push: 'true' }, label: 'PO text' });
     this.check(res, id == null ? 'new PO text' : 'PO text');
     const kind = textFormPath(res.text);
-    if (kind !== (id == null ? 'addTextAttachment' : 'update') || !/name="__formJveName"[^>]*value="textAttachmentForm"|value="textAttachmentForm"[^>]*name="__formJveName"/.test(res.text)) {
+    if (kind !== (id == null ? 'addTextAttachment' : 'update') || !/name="__formJveName"[^<>]*value="textAttachmentForm"|value="textAttachmentForm"[^<>]*name="__formJveName"/.test(res.text)) {
       throw new TalentiaError(ErrorKind.PROTOCOL, 'Talentia did not show its form for a PO text.', { label: 'PO text', i18n: { key: 'err.textForm' } });
     }
     this.absorb(res.text, 'textForm');
@@ -1135,10 +1163,10 @@ export class EngdeSession {
   }
 
   // WRITE: "Supprimer" on the text `id` (a GET, as Talentia's page sends it once its own confirmation is answered).
-  // Never prefetched, never retried: only the list read next tells.
+  // Never prefetched, never retried: only the list read next tells. A redirect is never followed (1.64.4).
   async deleteText(id) {
     if (!/^\d{1,12}$/.test(String(id))) throw new Error('Not a text id');
-    const res = await this.http.request(PATHS.textDelete, { query: { ID_TEXT_ATTACHMENT: String(id), sessionId: this.sid, push: 'true' }, label: 'delete PO text', write: true, timeoutMs: 30000 });
+    const res = await this.http.request(PATHS.textDelete, { query: { ID_TEXT_ATTACHMENT: String(id), sessionId: this.sid, push: 'true' }, label: 'delete PO text', write: true, redirect: 'refuse', timeoutMs: 30000 });
     this.check(res, 'delete PO text');
     this.absorb(res.text, 'texts');
     return { listed: isTextsPage(res.text), alerts: P.extractAlerts(res.text) };

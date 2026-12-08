@@ -230,7 +230,7 @@ export class VdocService extends EventTarget {
   // GET a VDoc page; VDoc's sign-in page, a redirect or a sign-in form means signed out.
   async page(path, query, label) {
     const res = await this.http.request(path, { query, label, timeoutMs: 20000, redirect: 'manual' });
-    if (res.redirect || isVdocSignInPage(res.text) || /<input\b[^>]*type="password"/i.test(res.text)) {
+    if (res.redirect || isVdocSignInPage(res.text) || /<input\b[^<>]*type="password"/i.test(res.text)) {
       throw new TalentiaError(ErrorKind.SIGNED_OUT, 'VDoc signed you out.', { label, i18n: { key: 'err.vdocSignedOut' } });
     }
     if (!res.ok) throw new TalentiaError(ErrorKind.SERVER, `VDoc answered HTTP ${res.status} (${label}).`, { status: res.status, i18n: { key: 'err.vdocHttp', params: { code: res.status, label } } });

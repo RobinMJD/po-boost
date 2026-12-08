@@ -6,7 +6,8 @@ import { openModal, toast } from '../ui/components.js';
 import { t, tn, getLanguage, setLanguage } from '../lib/i18n.js';
 import * as store from '../lib/store.js';
 import {
-  ORG_KEY, MAX_ORG_BYTES, parseOrgSettings, addressOf, isTalentiaCloud, isVdocCloud, orgOrigins, demoOrgSettings,
+  ORG_KEY, MAX_ORG_BYTES, parseOrgSettings, storedOrgSettings, exportOrgSettings, addressOf, settingsLinkOf, isTalentiaCloud, isVdocCloud, orgOrigins,
+  demoOrgSettings,
 } from '../lib/org-config.js';
 import { INSECURE } from '../org.js';
 import { patternOf, reconcileOrigins } from '../lib/host-access.js';
@@ -38,8 +39,9 @@ export function openSetup({ first = false, current = null, candidate = null } = 
   let manual = null;
 
   // Settings not used (Back from their review, or the dialog closed) leave only the sites of those in use reachable
-  // (1.64.1): a site a link's settings named is let go, once no link is being read (its site is needed until then).
-  const letGo = () => Promise.allSettled([...linkReads]).then(() => reconcileOrigins(orgOrigins(current)));
+  // (1.64.1): a site a link's settings named is let go, once no link is being read (its site is needed until then). Those
+  // saved now, which another tab may have changed since this page started (1.64.4).
+  const letGo = () => Promise.allSettled([...linkReads]).then(async () => reconcileOrigins(await savedOrigins(orgOrigins(current))));
 
   const fileInput = h('input', {
     type: 'file', accept: '.json,application/json', hidden: true, 'data-testid': 'setup-file-input',
@@ -200,18 +202,9 @@ export function openSetup({ first = false, current = null, candidate = null } = 
   // ---- shown before used
   function review() {
     const s = pending;
-    const rows = [];
-    const row = (k, v, testId) => rows.push(h('div', { class: 'k' }, k), h('div', { class: 'v', 'data-testid': testId }, v));
-    if (s.demo) {
-      row(t('org.k.talentia'), t('org.demo'), 'setup-r-talentia');
-    } else {
-      if (s.name) row(t('org.k.name'), s.name, 'setup-r-name');
-      row(t('org.k.talentia'), s.talentia.url, 'setup-r-talentia');
-      row(t('org.k.signIn'), s.talentia.signInName, 'setup-r-signin');
-      row(t('org.k.vdoc'), s.vdoc ? s.vdoc.url : t('org.vdocNone'), 'setup-r-vdoc');
-      if (s.lineLists.length) row(t('org.k.lists'), listsText(s), 'setup-r-lists');
-      row(t('org.k.source'), sourceText(s), 'setup-r-source');
-    }
+    // Every value, those that would change the settings in use marked (1.64.4).
+    const rows = s.demo ? [h('div', { class: 'k' }, t('org.k.talentia')), h('div', { class: 'v', 'data-testid': 'setup-r-talentia' }, t('org.demo'))]
+      : orgRows(s, { ids: 'setup-r-', before: current && !current.demo ? current : null });
     const warnings = s.demo ? [] : [
       !isTalentiaCloud(s.talentia.url) ? t('org.warn.talentia', { host: new URL(s.talentia.url).host }) : null,
       s.vdoc && !isVdocCloud(s.vdoc.url) ? t('org.warn.vdoc', { host: new URL(s.vdoc.url).host }) : null,
@@ -249,8 +242,9 @@ export function openSetup({ first = false, current = null, candidate = null } = 
     } catch {
       return fail('org.err.save');
     }
-    // Every other site is let go: those of the settings no longer used, and any a settings link left (1.64.1).
-    await reconcileOrigins(origins);
+    // Every other site is let go: those of the settings no longer used, and any a settings link left (1.64.1). Those saved
+    // now too, should another tab have saved others since (1.64.4).
+    await reconcileOrigins([...new Set([...origins, ...(await savedOrigins(origins))])]);
     if (!first) toast(t('setup.saved'), 'ok', 4000);
     location.reload();
   }
@@ -262,10 +256,22 @@ export function openSetup({ first = false, current = null, candidate = null } = 
 // Settings links being read: the sites they need stay reachable until they are read.
 const linkReads = new Set();
 
+// The origins of the settings saved in this browser now, which another tab may have changed since this page read them
+// (1.64.4); `fallback` when they cannot be read.
+async function savedOrigins(fallback = []) {
+  try {
+    const saved = (await globalThis.chrome.storage.local.get(ORG_KEY))?.[ORG_KEY] ?? null;
+    return orgOrigins(storedOrgSettings(saved, { insecure: INSECURE }));
+  } catch {
+    return fallback;
+  }
+}
+
 // A settings file at a link: read once the browser let PO Boost reach that site (asked first, as the click that called
-// this allows: no await may come before), with the user's own session there (an intranet page). The site is let go
-// again unless the settings read or `keep` (the origins of the settings in use) name it. Resolves to { settings } or
-// { problems }.
+// this allows: no await may come before), with the user's own session there (an intranet page). Never a page of
+// Talentia's or VDoc's applications, and never past a redirect (1.64.4, lib/org-config.js settingsLinkOf): such a request
+// could change data there, sent as the user. The site is let go again unless the settings read, `keep` (the origins of the
+// settings in use) or those saved meanwhile name it. Resolves to { settings } or { problems }.
 export function readOrgLink(raw, { keep = [] } = {}) {
   const read = readLink(raw, keep);
   linkReads.add(read);
@@ -275,13 +281,8 @@ export function readOrgLink(raw, { keep = [] } = {}) {
 }
 
 async function readLink(raw, keep) {
-  let url;
-  try {
-    url = new URL(String(raw || '').trim());
-  } catch {
-    url = null;
-  }
-  if (!url || (url.protocol !== 'https:' && !(INSECURE && url.protocol === 'http:')) || url.username || url.password) return { problems: [{ key: 'org.err.url' }] };
+  const { url, problem } = settingsLinkOf(raw, { insecure: INSECURE });
+  if (problem) return { problems: [problem] };
   let granted = false;
   try {
     granted = INSECURE && url.protocol === 'http:' ? true : await permissions().request({ origins: [patternOf(url.origin)] });
@@ -293,16 +294,21 @@ async function readLink(raw, keep) {
   try {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), LOAD_TIMEOUT_MS);
-    const res = await fetch(url.toString(), { credentials: 'include', cache: 'no-store', redirect: 'follow', signal: ctrl.signal }).finally(() => clearTimeout(timer));
+    // A redirect is not followed (1.64.4): its target could be any page. 'manual' rather than 'error', to say so.
+    const res = await fetch(url.toString(), { credentials: 'include', cache: 'no-store', redirect: 'manual', signal: ctrl.signal }).finally(() => clearTimeout(timer));
+    if (res.type === 'opaqueredirect' || res.redirected || (res.url && new URL(res.url).origin !== url.origin)) throw Object.assign(new Error('redirect'), { redirect: true });
     if (!res.ok) throw Object.assign(new Error('http'), { status: res.status });
     const declared = Number(res.headers.get('content-length'));
     if (Number.isFinite(declared) && declared > MAX_ORG_BYTES) throw Object.assign(new Error('large'), { large: true });
     result = parseOrgSettings(await res.text(), { source: { kind: 'url', label: url.host, url: url.toString() }, insecure: INSECURE });
   } catch (err) {
-    result = { problems: [err?.large ? { key: 'org.err.tooLarge' } : err?.status ? { key: 'org.err.fetch', params: { status: err.status } } : { key: 'org.err.fetchNet' }] };
+    result = {
+      problems: [err?.redirect ? { key: 'org.err.urlRedirect' } : err?.large ? { key: 'org.err.tooLarge' } : err?.status ? { key: 'org.err.fetch', params: { status: err.status } } : { key: 'org.err.fetchNet' }],
+    };
   }
-  if (url.protocol === 'https:' && !keep.includes(url.origin) && !(result.settings && orgOrigins(result.settings).includes(url.origin))) {
-    permissions()?.remove({ origins: [patternOf(url.origin)] }).catch(() => {});
+  const needed = [...keep, ...(result.settings ? orgOrigins(result.settings) : [])];
+  if (url.protocol === 'https:' && !needed.includes(url.origin) && !(await savedOrigins(keep)).includes(url.origin)) {
+    await permissions()?.remove({ origins: [patternOf(url.origin)] }).catch(() => {});
   }
   return result;
 }
@@ -310,11 +316,53 @@ async function readLink(raw, keep) {
 // A problem of the settings as the user reads it (a field by its label).
 export const problemText = (p) => t(p.key, { ...(p.params || {}), path: p.path || '', ...(p.params?.field ? { field: t(`org.f.vdoc.${p.params.field}`) } : {}) });
 
-export const listsText = (s) => tn('org.lists', s.lineLists.length, { values: s.lineLists.reduce((n, l) => n + l.items.length, 0) });
+const listsText = (s) => tn('org.lists', s.lineLists.length, { values: s.lineLists.reduce((n, l) => n + l.items.length, 0) });
 
-export function sourceText(s) {
+function sourceText(s) {
   const when = s.source?.at ? new Date(s.source.at) : null;
   const at = when && !Number.isNaN(when.getTime()) ? dateFormat(localeOf(getLanguage()), { day: 'numeric', month: 'short', year: 'numeric' }).format(when) : '';
   const how = { file: t('org.from.file', { name: s.source.label }), url: t('org.from.url', { url: s.source.url }), manual: t('org.from.manual'), demo: t('org.demo'), build: t('org.from.build') }[s.source?.kind] || '';
   return at ? `${how} · ${at}` : how;
+}
+
+const VDOC_NAMES = VDOC_FIELDS.filter((f) => f !== 'url');
+const listsOf = (s) => JSON.stringify(exportOrgSettings(s).lineLists || []);
+
+// The organization settings as the rows of a .kv grid, for their review and Settings & help: every VDoc name and state
+// (they tell where its pages are and which POs are approved or sent) and the starter lists' values (1.64.4). `ids`: the
+// test ids' prefix. `before`: the settings in use, each value these would change marked.
+export function orgRows(s, { ids, before = null } = {}) {
+  const rows = [];
+  const row = (k, v, id, { sub = false, changed = false } = {}) => rows.push(
+    h('div', { class: sub ? 'k sub' : 'k' }, k, changed ? [' ', h('span', { class: 'org-changed', 'data-testid': `${ids}changed` }, t('org.changed'))] : null),
+    h('div', { class: `v${sub ? ' sub' : ''}${changed ? ' changed' : ''}`, 'data-testid': `${ids}${id}`, 'data-changed': changed ? 'true' : null }, v));
+  const differs = (a, b) => !!before && (a || '') !== (b || '');
+  if (s.name || before?.name) row(t('org.k.name'), s.name || '—', 'name', { changed: differs(s.name, before?.name) });
+  row(t('org.k.talentia'), s.talentia.url, 'talentia', { changed: differs(s.talentia.url, before?.talentia?.url) });
+  row(t('org.k.signIn'), s.talentia.signInName, 'signin', { changed: differs(s.talentia.signInName, before?.talentia?.signInName) });
+  row(t('org.k.vdoc'), s.vdoc ? s.vdoc.url : t('org.vdocNone'), 'vdoc', { changed: differs(s.vdoc?.url, before?.vdoc?.url) });
+  if (s.vdoc) {
+    for (const f of VDOC_NAMES) row(t(`org.f.vdoc.${f}`), s.vdoc[f] || '—', `vdoc-${f}`, { sub: true, changed: differs(s.vdoc[f], before?.vdoc?.[f]) });
+  }
+  if (s.lineLists.length || before?.lineLists?.length) {
+    row(t('org.k.lists'), s.lineLists.length ? listsBox(s, ids) : '—', 'lists', { changed: !!before && listsOf(s) !== listsOf(before) });
+  }
+  row(t('org.k.source'), sourceText(s), 'source');
+  return rows;
+}
+
+// The starter lists, counted; opened, each list and its values (drawn once opened: up to 200 lists of 500).
+function listsBox(s, ids) {
+  const body = h('div', { class: 'org-lists-body' });
+  const box = h('details', {
+    class: 'org-lists', 'data-testid': `${ids}lists-more`,
+    ontoggle: () => {
+      if (!box.open || body.firstChild) return;
+      body.append(...s.lineLists.map((l) => h('div', { class: 'org-list' },
+        h('div', { class: 'org-list-head' }, [t(`f.${l.field}`), `${t('f.company')} ${l.company}`, `${t('f.nature')} ${l.nature}`,
+          l.category ? `${t('f.category')} ${l.category}` : '', l.subcategory ? `${t('f.subcategory')} ${l.subcategory}` : ''].filter(Boolean).join(' · ')),
+        h('ul', null, ...l.items.map((it) => h('li', null, h('code', null, it.code), ' ', it.label, it.account ? h('span', { class: 'muted' }, ` · ${it.account}`) : null))))));
+    },
+  }, h('summary', null, listsText(s)), body);
+  return box;
 }

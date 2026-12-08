@@ -7,8 +7,8 @@ Where each part of PO Boost lives, for contributors. Paths are from the reposito
 | `extension/_locales/` | The manifest's short description and toolbar tooltip in English (`en_US`, the default) and French: the store lists PO Boost in these languages |
 | `extension/boot.js`, `extension/org.js` | Start: the organization settings saved in this browser (or a development build's), then the application, or the setup when there are none |
 | `extension/lib/org-config.js` | Organization settings, without UI: read from a file, a link or typed in, checked, normalized, exported; the demo's |
-| `extension/views/setup.js` | The setup: a settings file, a link, the addresses typed in, or the demo; shown before used; the browser's permission for those addresses only |
-| `extension/lib/host-access.js` | The browser's access to sites: the permission pattern of an address, and access no longer needed by the settings removed (after a setup, a review left, all data deleted) |
+| `extension/views/setup.js` | The setup: a settings file, a link (never a page of Talentia or VDoc, never through a redirect), the addresses typed in, or the demo; shown in full (VDoc's names and states, starter lists, what changed) before used; the browser's permission for those addresses only |
+| `extension/lib/host-access.js` | The browser's access to sites: the permission pattern of an address (never a wildcard), and access no longer needed by the settings saved now removed (after a setup, a review left, all data deleted) |
 | `extension/lib/vdoc/settings.js` | VDoc's application as the organization names it: its pages, list titles and final states |
 | `extension/lib/talentia/line-seed.js` | The organization's starter line lists, offered before Talentia's own are read |
 | `extension/lib/demo/engine.js`, `extension/lib/demo/scenario.js` | The demo: the test copy of Talentia and VDoc answering PO Boost's requests in the page, with made-up purchase orders and templates; its data kept in the page (`lib/store.js` `useDemoArea`) |
@@ -55,7 +55,7 @@ Where each part of PO Boost lives, for contributors. Paths are from the reposito
 | `extension/ui/exports.js` | Saving tables as Excel or CSV files, and the Export button (a menu of formats) |
 | `extension/views/budgets.js` | Budgets: the user's budget lines against the POs, their editor, and the budgets VDoc showed |
 | `extension/views/overview.js` | Finance overview: key figures, month by month, where the money is, by supplier and by another dimension, the POs to watch, what the figures cover |
-| `extension/lib/talentia/http.js` | Transport: credentials, CSRF header, signed-out detection, timeouts; a file read never past 100 MB |
+| `extension/lib/talentia/http.js` | Transport: credentials, CSRF header, signed-out detection, timeouts; a file read never past 100 MB, any other answer never past 20 MB; writes never follow a redirect |
 | `extension/lib/net-rules.js` | The network rules `background.js` installs: Origin and Referer on PO Boost's own XHR to Talentia's paths and VDoc's pages (GET) only; checked by the release |
 | `extension/lib/talentia/parse.js` | Parsers for Talentia pages, widget payloads, `<ajax-response>` XML, `x-tswe-*` formats |
 | `extension/lib/talentia/client.js` | Window session, access check, user context, function sessions |
@@ -70,7 +70,7 @@ Where each part of PO Boost lives, for contributors. Paths are from the reposito
 | `extension/lib/ledger.js` | What Talentia's lists said of each PO, kept once the PO leaves them, for the Finance pages |
 | `extension/lib/reports.js` | Reports, without UI: each report as a table (columns typed: text, amount, date, share), the summary, a PO and its lines, the spend analysis as shown |
 | `extension/lib/xlsx.js` | Excel workbooks (Office Open XML) from tables, without any library: inline text, number formats, header kept in view, filters, widths |
-| `extension/lib/csv.js` | CSV from the same tables, in the reader's conventions, with formulas guarded |
+| `extension/lib/csv.js` | CSV from the same tables, in the reader's conventions, with formulas guarded (also behind spaces, invisible characters and quotes); its quoting is reused by Copy for Excel |
 | `extension/lib/zip.js` | ZIP archives (for Excel files): CRC-32, deflated by the browser or stored; read (Talentia's attachments) with each entry never inflated past its size, 100 MB at most |
 | `extension/lib/budgets.js` | Budgets, without UI: budget lines, what each has used and the alerts, what a PO about to be sent would do, VDoc's budgets as last seen, the backup part |
 | `extension/lib/insights.js` | Finance figures from the ledger, without UI: periods, fiscal years and quarters, what each PO counts for, totals, groups, month by month, POs to watch, the spend analysis's table |
@@ -78,7 +78,7 @@ Where each part of PO Boost lives, for contributors. Paths are from the reposito
 | `extension/ui/lifecycle.js` | Status cell (phase, progress bar, who, next action), PO Boost tag, timeline |
 | `extension/ui/approval.js` | VDoc state of the orders page (chip, banner) and budget use |
 | `extension/lib/pace.js` | Received against time, without UI: the period a PO covers (yours, its description's, its dates), the share received against the share of time gone, what it means |
-| `extension/ui/attachments.js` | A PO's attachments in PO details: Talentia's list, adding files one batch at a time, each file's verdict from Talentia's list (added, not kept and why, already there, not checked); files not confirmed yet kept in this browser until checked |
+| `extension/ui/attachments.js` | A PO's attachments in PO details: Talentia's list, adding files one batch at a time after a confirmation, names shown and saved without control or direction characters, each file's verdict from Talentia's list (added, not kept and why, already there, not checked); files not confirmed yet kept in this browser until checked |
 | `extension/lib/money-mask.js` | Hide amounts, without UI: where a text holds a sum of money (English and French formats, compact ones, negatives, EUR), and the same text with ••• in its place |
 | `extension/ui/money-mask.js` | Hide amounts on screen: the page watched while on, each amount given a blurred mark of its own (a chart's text whole), native tooltips' amounts read •••, kept in this browser |
 | `extension/ui/tooltip.js` | The explanation shown when the pointer rests on a field's name (or Tab reaches the field) or on a PO's progress in a list |
@@ -99,7 +99,7 @@ Where each part of PO Boost lives, for contributors. Paths are from the reposito
 | `extension/views/*` | Screens (new PO, review & send, purchase orders by stage, templates, settings) |
 | `dev/mock-talentia/server.mjs` | The test copy of Talentia (`extension/lib/demo/talentia.js`) as an HTTP server on this computer, for the tests; it can hold answers until a test lets them go (`hold`) |
 | `dev/tests/helpers/e2e.mjs` | What the end-to-end tests share: the browser with PO Boost loaded (removed with its folder afterwards), local days and months |
-| `dev/scripts/package.mjs` | The release archive: the files a release holds, its checks, a reproducible zip read back before it is kept |
+| `dev/scripts/package.mjs` | The release archive: the files a release holds, its checks (exact network rules for two organizations, secrets and keys in text and PNG text chunks), a reproducible zip read back before it is kept |
 | `dev/fixtures/` | The requests PO Boost must send, as the tests check them, and the answers only the tests read |
 
 

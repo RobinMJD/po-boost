@@ -1,22 +1,28 @@
 // Pure parsers for VDoc (Moovapps) pages: the order list and an order's process document.
 // No DOM APIs, so they run in the extension and in Node tests. Everything is read by VDoc's own labels
 // (data-vdp-th column names, section titles, field labels), never by position or style.
-import { decodeEntities, stripTags } from '../talentia/parse.js';
+import { decodeEntities, stripTags, blocks } from '../talentia/parse.js';
 import { vdocListTitle, vdocTasksTitle, fold } from './settings.js';
 
 const text = (html) => stripTags(String(html || '').replace(/<br\s*\/?>/gi, ', ')).replace(/^,\s*|,\s*$/g, '').trim();
 const names = (html) => text(html).split(/\s*[,;]\s*/).map((s) => s.trim()).filter(Boolean);
 const DOC_RE = /\/vdoc\/easysite\/workplace\/plugin:sys\.process\/edit-document\/(\d+)/;
-const FILE_RE = /href="[^"]*\/vdoc\/navigation\?Controller=DownloadDBFile&(?:amp;)?key=([\w:.-]+)"[^>]*>([^<]*\.pdf[^<]*)</i;
+const FILE_RE = /href="[^"]*\/vdoc\/navigation\?Controller=DownloadDBFile&(?:amp;)?key=([\w:.-]+)"[^<>]*>([^<]*\.pdf[^<]*)</i;
 const ENTITY = { é: 'eacute', è: 'egrave', ê: 'ecirc', à: 'agrave', ç: 'ccedil', ù: 'ugrave', '°': 'deg' };
 // A task's link: its document and the task itself (the workplace's task list, 2026-11-27).
 const TASK_RE = /\/vdoc\/easysite\/workplace\/plugin:sys\.process\/edit-document\/(\d+)\?(?:[^"'<>\s]*?&(?:amp;)?)?activity=(\d+)/;
 // Words with their accents raw or as HTML entities, for searching raw markup.
 const accented = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/[éèêàçù°]/g, (c) => `(?:${c}|&${ENTITY[c]};)`);
+// What the first element `open` starts holds, up to `close` (talentia/parse.js blocks(): tags read as [^<>]*, each
+// page in a time linear in its length, 1.64.4); undefined when there is none.
+const firstInner = (html, open, close) => {
+  for (const block of blocks(html, open, close)) return block.inner;
+  return undefined;
+};
 // Who is signed in to VDoc (page header): <strong class="username">First LAST <i …></i></strong>.
-const userOf = (page) => text((/<strong\s+class="username"[^>]*>([\s\S]*?)<\/strong>/.exec(page) || [])[1]);
+const userOf = (page) => text(firstInner(page, /<strong\s+class="username"[^<>]*>/, '</strong>'));
 // The page's own title (content area), not the menu's links: <div class="panel-content"> <h1>…</h1>.
-const titleOf = (page) => text((/class="panel-content"[^>]*>\s*<h1[^>]*>([\s\S]*?)<\/h1>/.exec(page) || [])[1]);
+const titleOf = (page) => text(firstInner(page, /class="panel-content"[^<>]*>\s*<h1[^<>]*>/, '</h1>'));
 
 // What VDoc answers a signed-out browser (observed 2026-11-27): HTTP 200, a page without the user's header whose only
 // script sends the browser to VDoc's sign-in, /vdoc/navigation/openid-connect-auth?url=<this page>. Pages of a signed-in
@@ -49,18 +55,18 @@ export function parseVdocOrderList(html) {
   const page = String(html || '');
   const title = titleOf(page);
   const ok = !!vdocListTitle() && fold(title) === fold(vdocListTitle());
-  const listView = (/<div\s+class="list-view"[^>]*>([\s\S]*?)<div\s+class="view-area"/.exec(page) || [])[1] || '';
-  const categories = [...listView.matchAll(/<(strong|a)\b[^>]*>([^<]*?)\((\d+)\)\s*<\/\1>/g)]
+  const listView = firstInner(page, /<div\s+class="list-view"[^<>]*>/, /<div\s+class="view-area"/) || '';
+  const categories = [...listView.matchAll(/<(strong|a)\b[^<>]*>([^<]*?)\((\d+)\)\s*<\/\1>/g)]
     .map((m) => ({ label: decodeEntities(m[2]).trim(), count: Number(m[3]), selected: m[1] === 'strong' }));
   const rows = [];
-  for (const tr of page.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/g)) {
-    if (!tr[1].includes('data-vdp-th=')) continue;
+  for (const { inner: tr } of blocks(page, /<tr\b[^<>]*>/, '</tr>')) {
+    if (!tr.includes('data-vdp-th=')) continue;
     const cells = Object.create(null); // named by the page: no prototype to reach
-    for (const td of tr[1].matchAll(/<td\b[^>]*\bdata-vdp-th="([^"]*)"[^>]*>([\s\S]*?)<\/td>/g)) cells[decodeEntities(td[1])] = td[2];
+    for (const td of blocks(tr, /<td\b[^<>]*\bdata-vdp-th="([^"]*)"[^<>]*>/, '</td>')) cells[decodeEntities(td.open[1])] = td.inner;
     const poNumber = text(cells['N° de commande']);
     if (!/^\d+$/.test(poNumber)) continue;
     rows.push({
-      poNumber, docId: (DOC_RE.exec(tr[1]) || [])[1] || null,
+      poNumber, docId: (DOC_RE.exec(tr) || [])[1] || null,
       company: text(cells['Société']), nature: text(cells.Type_Demande), service: text(cells.Service),
       creator: text(cells['Créateur de la commande']), directReport: text(cells['Direct Report']),
       costCenter: text(cells['Cost Center']), project: text(cells.Projet), supplier: text(cells.Fournisseur),
@@ -89,23 +95,23 @@ export function parseVdocTasks(html) {
   const tasks = [];
   const seen = new Set();
   let headers = [];
-  for (const tr of page.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/g)) {
-    const heads = [...tr[1].matchAll(/<th\b[^>]*>([\s\S]*?)<\/th>/g)].map((m) => text(m[1]));
+  for (const { inner: tr } of blocks(page, /<tr\b[^<>]*>/, '</tr>')) {
+    const heads = [...blocks(tr, /<th\b[^<>]*>/, '</th>')].map((th) => text(th.inner));
     if (heads.length) {
       headers = heads;
       continue;
     }
-    const link = TASK_RE.exec(tr[1]);
+    const link = TASK_RE.exec(tr);
     if (!link || seen.has(link[2])) continue;
     seen.add(link[2]);
     const cells = Object.create(null); // named by the page: no prototype to reach
-    [...tr[1].matchAll(/<td\b([^>]*)>([\s\S]*?)<\/td>/g)].forEach((td, i) => {
-      const label = decodeEntities((/data-vdp-th="([^"]*)"/.exec(td[1]) || [])[1] || '') || headers[i] || '';
-      if (label && !(label in cells)) cells[label] = text(td[2]);
+    [...blocks(tr, /<td\b([^<>]*)>/, '</td>')].forEach((td, i) => {
+      const label = decodeEntities((/data-vdp-th="([^"]*)"/.exec(td.open[1]) || [])[1] || '') || headers[i] || '';
+      if (label && !(label in cells)) cells[label] = text(td.inner);
     });
     const po = cells['N° de commande'] || (/Commande No (\d+)/.exec(cells['No de Commande'] || cells.Titre || '') || [])[1] || '';
     tasks.push({
-      docId: link[1], activityId: link[2], reference: text((/<a\b[^>]*>([\s\S]*?)<\/a>/.exec(tr[1]) || [])[1]),
+      docId: link[1], activityId: link[2], reference: text(firstInner(tr, /<a\b[^<>]*>/, '</a>')),
       title: cells.Titre || '', step: cells['Etape à traiter'] || '', assignee: cells['A traiter par'] || '', since: cells['A traiter depuis'] || '',
       poNumber: /^\d+$/.test(po) ? po : '',
     });
@@ -115,14 +121,32 @@ export function parseVdocTasks(html) {
 
 // Rows of the small HTML tables VDoc builds in its documents: [[cell, …], …] (cell = inner HTML).
 function tableRows(html) {
-  return [...String(html || '').matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/g)].map((r) => [...r[1].matchAll(/<td\b[^>]*>([\s\S]*?)<\/td>/g)].map((c) => c[1]));
+  return [...blocks(html || '', /<tr\b[^<>]*>/, '</tr>')].map((r) => [...blocks(r.inner, /<td\b[^<>]*>/, '</td>')].map((c) => c.inner));
 }
 
-// The data table that follows a section title ("Budget Global", …); accented letters may be raw or entities.
+// The data table that follows a section title ("Budget Global", …), the title as VDoc writes it (1.64.4): the whole text
+// of an element (accented letters raw or as entities), not a field's (data-vdp-sysname); the first one its table follows
+// (nothing but tags and spaces between), else the first one. Never the same words in a longer text (the order's title,
+// "Commande N° … - Budget Global") or in a field: a PO's title or comment never takes the section's place.
+const VOID_TAG = /^(?:area|base|br|col|embed|hr|img|input|link|meta|source|track|wbr)$/i;
 function tableAfter(page, title) {
-  const at = page.search(new RegExp(accented(title)));
-  if (at < 0) return '';
-  const start = page.indexOf('<table', at);
+  const first = page.search(new RegExp(accented(title)));
+  if (first < 0) return '';
+  const heading = new RegExp(`<([A-Za-z][A-Za-z0-9]*)\\b([^<>]*)>(?:\\s|&nbsp;)*${accented(title)}(?:\\s|&nbsp;)*</`, 'g');
+  heading.lastIndex = Math.max(0, page.lastIndexOf('<', first));
+  const tableNext = /(?:\s|&nbsp;|<(?!table)[^<>]*>)*<table/y;
+  let at = -1;
+  for (let m; (m = heading.exec(page));) {
+    if (VOID_TAG.test(m[1]) || /\bdata-vdp-sysname=/i.test(m[2])) continue;
+    const end = m.index + m[0].length - 2;
+    tableNext.lastIndex = end;
+    if (tableNext.test(page)) {
+      at = end;
+      break;
+    }
+    if (at < 0) at = end;
+  }
+  const start = at < 0 ? -1 : page.indexOf('<table', at);
   const end = start < 0 ? -1 : page.indexOf('</table>', start);
   return end < 0 ? '' : page.slice(start, end + 8);
 }
@@ -142,13 +166,13 @@ function budgetRows(table) {
 // An order's process document (…/{process}/edit-document/{docId}, lib/vdoc/settings.js).
 export function parseVdocDocument(html) {
   const page = String(html || '');
-  const span = (cls) => text((new RegExp(`<span\\s+class="${cls}"[^>]*>([\\s\\S]*?)</span>`).exec(page) || [])[1]);
+  const span = (cls) => text(firstInner(page, new RegExp(`<span\\s+class="${cls}"[^<>]*>`), '</span>'));
   const ok = page.includes('document-label-task') || /D(?:é|&eacute;)tail de la commande/.test(page);
-  const title = text((/<title>([\s\S]*?)<\/title>/.exec(page) || [])[1]);
+  const title = text(firstInner(page, /<title>/, '</title>'));
 
   // "Détail de la commande": label/value pairs in two columns; an unlabeled value continues the column's last field.
   const details = Object.create(null); // labelled by the page: no prototype to reach
-  const detailAt = page.search(/<h2[^>]*>\s*<span[^>]*>\s*D(?:é|&eacute;)tail de la commande\s*<\/span>/);
+  const detailAt = page.search(/<h2[^<>]*>\s*<span[^<>]*>\s*D(?:é|&eacute;)tail de la commande\s*<\/span>/);
   const bodyAt = detailAt < 0 ? -1 : page.indexOf('<tbody', detailAt);
   if (bodyAt >= 0) {
     const last = [];
@@ -166,7 +190,10 @@ export function parseVdocDocument(html) {
       }
     }
   }
-  const field = (sys) => text((new RegExp(`data-vdp-sysname="${sys}"[^>]*>([\\s\\S]*?)</div>`).exec(page) || [])[1]);
+  const field = (sys) => text(firstInner(page, new RegExp(`data-vdp-sysname="${sys}"[^<>]*>`), '</div>'));
+  // Where each "Commentaires Valideur Niveau N" title is, read once (1.64.4: again from the page's start for each comment).
+  const levels = [...page.matchAll(new RegExp(`${accented('Commentaires Valideur Niveau')}\\s*(\\d+)`, 'g'))];
+  let level = 0;
   const lines = tableRows(tableAfter(page, 'Détail des lignes de commande')).slice(1).filter((r) => r.length >= 6).map((r) => ({
     costCenterProject: text(r[0]), heading: text(r[1]), reference: text(r[2]), label: text(r[3]), date: text(r[4]), amount: vdocNumber(text(r[5])),
   }));
@@ -184,16 +211,16 @@ export function parseVdocDocument(html) {
     approvers: [...page.matchAll(/<strong>\s*Valideur Niveau (\d+)\s*:\s*<\/strong>([^<]*)/g)].map((m) => ({ level: Number(m[1]), name: text(m[2]) })).filter((a) => a.name),
     headerNote: field('Texte_ENT'),
     // Each under its section title "Commentaires Valideur Niveau N".
-    approverComments: [...page.matchAll(/data-vdp-sysname="(Commentaire_[^"]*)"[^>]*>([\s\S]*?)<\/div>/g)].map((m) => {
-      const titles = [...page.slice(0, m.index).matchAll(new RegExp(`${accented('Commentaires Valideur Niveau')}\\s*(\\d+)`, 'g'))];
-      return { level: titles.length ? Number(titles[titles.length - 1][1]) : null, text: text(m[2]) };
+    approverComments: [...blocks(page, /data-vdp-sysname="(Commentaire_[^"]*)"[^<>]*>/, '</div>')].map((m) => {
+      while (level < levels.length && levels[level].index < m.open.index) level += 1;
+      return { level: level ? Number(levels[level - 1][1]) : null, text: text(m.inner) };
     }).filter((c) => c.text),
     budget: { global: budgetRows(tableAfter(page, 'Budget Global')), categories: budgetRows(tableAfter(page, 'Avancement budgétaire par catégorie')) },
     lines,
     // Decisions only ("Décision '…' Par … Le … En tant que …"): a task's page also shows its open task, "Tâche à traiter
     // depuis le <date> Par <name>" (observed 2026-11-27), which is not one.
-    history: [...page.matchAll(/<div\s+class="action-summary"[^>]*>([\s\S]*?)<\/div>/g)].filter((m) => /^\s*D(?:é|&eacute;)cision\b/.test(m[1])).map((m) => {
-      const [decision = '', by = '', at = '', as = ''] = [...m[1].matchAll(/<strong>([\s\S]*?)<\/strong>/g)].map((s) => text(s[1]));
+    history: [...blocks(page, /<div\s+class="action-summary"[^<>]*>/, '</div>')].filter((m) => /^\s*D(?:é|&eacute;)cision\b/.test(m.inner)).map((m) => {
+      const [decision = '', by = '', at = '', as = ''] = [...blocks(m.inner, /<strong>/, '</strong>')].map((s) => text(s.inner));
       return { decision, by, at, as };
     }),
     pdf: pdfOf(page),

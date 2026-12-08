@@ -17,6 +17,7 @@ describe('the period a description names', () => {
     assert.deepEqual(range('Run Q4\'26 Dupont'), Q4);
     assert.deepEqual(range('Data Engineer Q4 26'), Q4, 'two digits after a space, ending the description');
     assert.deepEqual(range('4e trimestre 2026'), Q4);
+    assert.deepEqual([range('4 trimestre 2026'), range('4 e  trimestre 2026'), range('4th quarter of 2026'), range('1er semestre 2026')], [Q4, Q4, Q4, ['2026-01-01', '2026-06-30']]);
     assert.deepEqual(range('Q3-Q4 2026'), ['2026-07-01', '2026-12-31']);
     assert.deepEqual(range('Q4-Q1 2027'), ['2026-10-01', '2027-03-31'], 'a range wrapping into the named year starts the year before');
     assert.deepEqual(range('Support S2 2026'), ['2026-07-01', '2026-12-31']);
@@ -60,6 +61,15 @@ describe('the period a description names', () => {
     }
     assert.equal(periodFromText('Q4 2041', { year: 2026 }), null, 'a year far from the PO\'s is something else');
     assert.deepEqual(range('Q4 2041', 2040), ['2041-10-01', '2041-12-31']);
+  });
+});
+
+describe('a description made to be slow to read (1.64.4)', () => {
+  it('reads a number followed by many spaces at once, as before', () => {
+    const started = performance.now();
+    assert.equal(periodFromText(`Lot 1${' '.repeat(40000)}x`, { year: 2026 }), null);
+    assert.deepEqual(range(`2${' '.repeat(40000)}trimestre 2026`), ['2026-04-01', '2026-06-30']);
+    assert.ok(performance.now() - started < 250, `${Math.round(performance.now() - started)} ms`);
   });
 });
 

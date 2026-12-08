@@ -4,10 +4,41 @@ import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { checkRelease, zip, unzip, netRuleProblems, EXTENSION, CHANGELOG, EXAMPLE_ORG, RELEASED_CONFIG } from '../../scripts/package.mjs';
-import { headerRules } from '../../../extension/lib/net-rules.js';
+import { crc32, deflateSync } from 'node:zlib';
+import { checkRelease, zip, unzip, netRuleProblems, pngTexts, EXTENSION, CHANGELOG, EXAMPLE_ORG, RELEASED_CONFIG } from '../../scripts/package.mjs';
+import * as netRules from '../../../extension/lib/net-rules.js';
 import { CONFIG } from '../../../extension/config.js';
 import { buildDevExtension } from '../../scripts/build-dev.mjs';
+
+const { headerRules } = netRules;
+
+// A copy of the files of extension/ a release holds, in a folder of its own, for `fn(dir)`.
+async function releaseCopy(fn) {
+  const tmp = await mkdtemp(path.join(os.tmpdir(), 'po-boost-release-'));
+  try {
+    const { files } = await checkRelease(EXTENSION);
+    for (const [name, data] of files) {
+      await mkdir(path.dirname(path.join(tmp, name)), { recursive: true });
+      await writeFile(path.join(tmp, name), data);
+    }
+    return await fn(tmp, files);
+  } finally {
+    await rm(tmp, { recursive: true, force: true });
+  }
+}
+
+// A PNG chunk of `type` holding `body`.
+function pngChunk(type, body) {
+  const head = Buffer.alloc(8);
+  head.writeUInt32BE(body.length, 0);
+  head.write(type, 4, 'latin1');
+  const crc = Buffer.alloc(4);
+  crc.writeUInt32BE(crc32(Buffer.concat([head.subarray(4), body])), 0);
+  return Buffer.concat([head, body, crc]);
+}
+
+// `png` with `chunks` before its end (IEND, its last 12 bytes).
+const withChunks = (png, ...chunks) => Buffer.concat([png.subarray(0, -12), ...chunks, png.subarray(-12)]);
 
 describe('release', () => {
   it('extension/ passes every release check: no organization built in, access asked for at setup', async () => {
@@ -52,18 +83,130 @@ describe('release', () => {
     assert.deepEqual(vdoc.action.requestHeaders.map((x) => [x.header, x.value]), [['Origin', 'https://vdoc-example.fr.saas-talentia.eu'], ['Referer', EXAMPLE_ORG.vdocOrdersUrl]]);
     assert.throws(() => headerRules(EXAMPLE_ORG, '*'), /not an extension id/);
     const background = await readFile(path.join(EXTENSION, 'background.js'), 'utf8');
-    const module = { headerRules };
-    assert.deepEqual(netRuleProblems(background, module, EXAMPLE_ORG), []);
-    const widened = (change) => ({ headerRules: (c, x) => headerRules(c, x).map((r, i) => (i ? r : change(r))) });
-    const problems = (m, bg = background) => netRuleProblems(bg, m, EXAMPLE_ORG);
+    const source = await readFile(path.join(EXTENSION, 'lib/net-rules.js'), 'utf8');
+    assert.deepEqual(netRuleProblems(background, netRules, { source }), []);
+    const problems = (m, bg = background) => netRuleProblems(bg, m);
+    const changed = (change) => ({ ...netRules, headerRules: (c, x) => headerRules(c, x).map((r, i) => change(r, i, c)) });
+    const widened = (change) => changed((r, i) => (i ? r : change(r)));
+    const onVdoc = (change) => changed((r, i) => (i ? change(r) : r));
+    const header = (r, name, patch) => ({ ...r, action: { ...r.action, requestHeaders: r.action.requestHeaders.map((x) => (x.header === name ? { ...x, ...patch } : x)) } });
     assert.match(problems(widened((r) => ({ ...r, condition: { ...r.condition, initiatorDomains: undefined } })))[0], /not only PO Boost's own XHR/);
     assert.match(problems(widened((r) => ({ ...r, condition: { ...r.condition, resourceTypes: ['xmlhttprequest', 'main_frame'] } })))[0], /not only PO Boost's own XHR/);
     assert.match(problems(widened((r) => ({ ...r, condition: { initiatorDomains: r.condition.initiatorDomains, resourceTypes: ['xmlhttprequest'], urlFilter: '|https://' } })))[0], /not limited to the organization's servers/);
     assert.match(problems(widened((r) => ({ ...r, condition: { ...r.condition, regexFilter: '^https://example\\.finance\\.talentiacloud\\.com\\.evil\\.example/' } })))[0], /not limited to the organization's servers/);
     assert.match(problems(widened((r) => ({ ...r, action: { ...r.action, requestHeaders: [...r.action.requestHeaders, { header: 'Cookie', operation: 'set', value: 'x' }] } })))[0], /more than Origin and Referer/);
     assert.match(problems(widened((r) => ({ ...r, condition: { ...r.condition, excludedInitiatorDomains: ['x'] } })))[0], /excludedInitiatorDomains is not expected/);
-    assert.match(problems(module, `${background}\nchrome.declarativeNetRequest.updateDynamicRules({ addRules: [{ action: { type: 'modifyHeaders' } }] });`)[0], /not only from lib\/net-rules\.js/);
-    assert.match(problems(module, background.replace(/const addRules = org && !org\.demo/, 'const addRules = org'))[0], /not only from lib\/net-rules\.js/, 'never for the demo');
+    // Finance's whole server, not its two paths.
+    assert.match(problems(widened((r) => ({ ...r, condition: { ...r.condition, regexFilter: r.condition.regexFilter.replace('(talentiafinance|talentiaAdmin)/', '') } })))[0],
+      /rule 1 is not limited to the organization's servers, on PO Boost's paths \(example\.finance\.talentiacloud\.com\)/);
+    // Any other Origin or Referer, or another operation than setting them.
+    assert.match(problems(widened((r) => header(r, 'Origin', { value: 'https://elsewhere.example.com' })))[0], /rule 1 does not set the Origin and Referer of the organization's own pages/);
+    assert.match(problems(onVdoc((r) => header(r, 'Referer', { value: 'https://vdoc-example.fr.saas-talentia.eu/' })))[0], /rule 2 does not set the Origin and Referer of the organization's own pages/);
+    assert.match(problems(widened((r) => header(r, 'Referer', { operation: 'append' })))[0], /rule 1 does not only set Origin and Referer/);
+    assert.match(problems(widened((r) => header(r, 'Origin', { operation: 'remove', value: undefined })))[0], /rule 1 does not only set Origin and Referer/);
+    // VDoc's pages, read only.
+    const anyMethod = (r) => ({ ...r, condition: Object.fromEntries(Object.entries(r.condition).filter(([key]) => key !== 'requestMethods')) });
+    assert.match(problems(onVdoc(anyMethod))[0], /rule 2 is not limited to reading VDoc's pages \(GET\)/);
+    assert.match(problems(onVdoc((r) => ({ ...r, condition: { ...r.condition, requestMethods: ['get', 'post'] } })))[0], /rule 2 is not limited to reading VDoc's pages/);
+    assert.match(problems(widened((r) => ({ ...r, condition: { ...r.condition, requestMethods: ['post'] } })))[0], /rule 1, requestMethods is not expected/);
+    // Exactly the rules expected: their ids and priorities, nothing more in them, no more of them.
+    assert.match(problems(widened((r) => ({ ...r, id: 7 })))[0], /rule 1 is not rule 1 of priority 1/);
+    assert.match(problems(widened((r) => ({ ...r, priority: 9 })))[0], /rule 1 is not rule 1 of priority 1/);
+    assert.match(problems(widened((r) => ({ ...r, action: { ...r.action, requestHeaders: r.action.requestHeaders.map((x) => ({ ...x, excludedValues: ['x'] })) } })))[0], /rule 1 is not the rule expected/);
+    assert.match(problems({ ...netRules, headerRules: (c, x) => [...headerRules(c, x), headerRules(c, x)[0]] })[0], /not one rule for Talentia and one for VDoc/);
+    assert.match(problems({ ...netRules, VDOC_RULE_ID: 3 })[0], /HEADER_RULE_ID and VDOC_RULE_ID are not 1 and 2/);
+    // Right for the example alone, or for a test id alone: another organization, one without VDoc, the store's id are checked too.
+    const exampleOnly = { ...netRules, headerRules: (c, x) => (c === EXAMPLE_ORG ? headerRules(c, x) : headerRules(c, x).map((r) => ({ ...r, condition: { ...r.condition, regexFilter: undefined, urlFilter: '|https://' } }))) };
+    assert.match(problems(exampleOnly)[0], /not limited to the organization's servers, on PO Boost's paths \(other-tenant\.finance\.talentiacloud\.com\)/);
+    const withoutVdoc = { ...netRules, headerRules: (c, x) => (c.vdocBaseUrl ? headerRules(c, x) : [...headerRules(c, x), { ...headerRules(EXAMPLE_ORG, x)[1] }]) };
+    assert.match(problems(withoutVdoc)[0], /not one rule for Talentia \(finance\.example\.net:8443\)/);
+    const store = 'dpganijiingbehknahhmijpklbanpmaj';
+    assert.match(problems({ ...netRules, headerRules: (c, x) => headerRules(c, x === store ? 'a'.repeat(32) : x) })[0], /not only PO Boost's own XHR/);
+    // lib/net-rules.js is pure: it cannot tell the browser from the release's check.
+    assert.deepEqual(netRuleProblems(background, netRules, { source: `${source}\nexport const inBrowser = typeof chrome === 'object';\n` }), ['lib/net-rules.js: not pure (it reads its environment)']);
+
+    // background.js: lib/net-rules.js's rules, installed by one call, in any layout.
+    const reformatted = background.replace(/await chrome\.declarativeNetRequest\.updateDynamicRules\(\{ removeRuleIds: \[HEADER_RULE_ID, VDOC_RULE_ID\], addRules \}\);/,
+      'await chrome\n    .declarativeNetRequest\n    .updateDynamicRules({\n      removeRuleIds: [HEADER_RULE_ID, VDOC_RULE_ID],\n      addRules,\n    });')
+      .replace("vdocBaseUrl: org.vdoc?.url || ''", 'vdocBaseUrl: org.vdoc?.url || ""');
+    assert.notEqual(reformatted, background);
+    assert.deepEqual(problems(netRules, reformatted), []);
+    const rules = /not only from lib\/net-rules\.js/;
+    assert.match(problems(netRules, `${background}\nchrome.declarativeNetRequest.updateDynamicRules({ addRules: [{ action: { type: 'modifyHeaders' } }] });`)[0], rules);
+    assert.match(problems(netRules, background.replace(/const addRules = org && !org\.demo/, 'const addRules = org'))[0], rules, 'never for the demo');
+    assert.match(problems(netRules, background.replace(': [];', ": [{ id: 1, action: { type: 'modify' + 'Headers' } }];"))[0], rules, 'nothing in the demo');
+    assert.match(problems(netRules, background.replace('chrome.runtime.id)', "'abcdefghijklmnopabcdefghijklmnop')"))[0], rules, 'PO Boost\'s own id');
+    // A second call, its names made of pieces.
+    const pieces = "\nchrome.declarativeNetRequest['update' + 'DynamicRules']({ ['add' + 'Rules']: [{ id: 3, action: { type: 'modify' + 'Headers' } }] });\n";
+    assert.match(problems(netRules, `${background}${pieces}`)[0], rules);
+    const tricks = [
+      "\nchrome['declarative' + 'NetRequest']['update' + 'Dynamic' + 'Rules']({});\n",
+      "\nconst api = chrome;\napi['declarative' + 'NetRequest'];\n",
+      "\nglobalThis['chr' + 'ome']['declarative' + 'NetRequest'];\n",
+      "\nself.chrome;\n",
+      "\nReflect.get(chrome, 'x');\n",
+      "\nchrome?.['declarative' + 'NetRequest'];\n",
+      "\n\\u0063hrome.storage;\n",
+    ];
+    for (const trick of tricks) {
+      assert.ok(problems(netRules, `${background}${trick}`).includes('background.js: the browser\'s APIs reached other than by their names'), trick);
+    }
+    // The call replaced by one reached by its pieces.
+    const replaced = background.replace('chrome.declarativeNetRequest.updateDynamicRules(', "chrome.declarativeNetRequest['update' + 'DynamicRules'](");
+    assert.ok(problems(netRules, replaced).includes('background.js: network rules not only from lib/net-rules.js'));
+    assert.ok(problems(netRules, replaced).includes('background.js: the browser\'s APIs reached other than by their names'));
+  });
+
+  it('refuses network rules installed elsewhere than background.js, and leaks in text or in a PNG\'s texts', async () => {
+    await releaseCopy(async (dir, files) => {
+      const at = (...parts) => parts.join('@');
+      const leaks = [
+        ["fetch('HTTP://example.com/');", 'an http:// address'],
+        [`const to = '${at('user', 'example.com.attacker.test')}';`, 'an e-mail address'],
+        [`const key = '${['-----BEGIN', 'RSA PRIVATE KEY-----'].join(' ')}';`, 'a private key'],
+        [`const gh = '${`gh${'p'}_${'a1B2'.repeat(9)}`}';`, 'a GitHub token'],
+        [`const pat = '${`github_${'pat'}_${'A1b2_'.repeat(8)}`}';`, 'a GitHub token'],
+        [`const aws = '${`AK${'IA'}${'ABCD1234EFGH5678'}`}';`, 'an AWS access key'],
+        [`const slack = '${`xo${'xb'}-1234567890-abcdef`}';`, 'a Slack token'],
+        [`const google = '${`AI${'za'}${'Sy0123456789abcdefghijklmnopqrstuv-'}`}';`, 'a Google API key'],
+      ];
+      for (const [i, [code, what]] of leaks.entries()) {
+        await writeFile(path.join(dir, `lib/leak-${i}.js`), `${code}\n`);
+        const { problems } = await checkRelease(dir);
+        assert.deepEqual(problems, [`lib/leak-${i}.js: ${what}`], code);
+        await rm(path.join(dir, `lib/leak-${i}.js`));
+      }
+      // The reserved example domains, whole, and the XML namespaces stay allowed, in any case.
+      await writeFile(path.join(dir, 'lib/fine.js'), [
+        `// ${at('ana', 'example.com')}, ${at('Bo', 'Mail.Example.ORG')}. Write to ${at('cy', 'example.net')}.`,
+        "const ns = ['http://www.w3.org/2000/svg', 'HTTP://schemas.openxmlformats.org/package/2006/relationships', 'https://example.com/'];", ''].join('\n'));
+      assert.deepEqual((await checkRelease(dir)).problems, []);
+      await writeFile(path.join(dir, 'lib/fine.js'), "export const rules = (api) => api.declarativeNetRequest.getDynamicRules();\n");
+      assert.deepEqual((await checkRelease(dir)).problems, ['lib/fine.js: network rules outside background.js']);
+      await rm(path.join(dir, 'lib/fine.js'));
+
+      // A PNG's texts: read as plain, compressed (zTXt) or international (iTXt, compressed or not); EXIF refused.
+      const png = files.get('icons/icon16.png');
+      const latin = (text) => Buffer.from(text, 'latin1');
+      const icons = {
+        'icons/icon16.png': withChunks(png, pngChunk('tEXt', latin(`Author\0${at('someone', 'corp.example.co')}`)), pngChunk('tEXt', latin('Software\0PO Boost'))),
+        'icons/icon32.png': withChunks(png, pngChunk('zTXt', Buffer.concat([latin('Comment\0\0'), deflateSync(latin(`token gh${'s'}_${'Zz9'.repeat(12)}`))]))),
+        'icons/icon48.png': withChunks(png, pngChunk('iTXt', Buffer.concat([latin('Description\0\x01\0fr\0Clé\0'), deflateSync(Buffer.from(['-----BEGIN', 'PRIVATE KEY-----'].join(' ')))]))),
+        'icons/icon128.png': withChunks(png, pngChunk('iTXt', Buffer.concat([latin('Source\0\0\0\0\0'), Buffer.from('see HTTP://intranet.example.com/x')])), pngChunk('eXIf', Buffer.from('MM\0*'))),
+      };
+      for (const [name, data] of Object.entries(icons)) await writeFile(path.join(dir, name), data);
+      assert.deepEqual((await checkRelease(dir)).problems.sort(), [
+        'icons/icon128.png: EXIF data', 'icons/icon128.png: an http:// address', 'icons/icon16.png: an e-mail address',
+        'icons/icon32.png: a GitHub token', 'icons/icon48.png: a private key',
+      ]);
+      assert.deepEqual(pngTexts(icons['icons/icon16.png']).texts[1], 'Software\nPO Boost');
+      // Not a whole PNG: cut short, data after its end, a compressed text that cannot be read.
+      await writeFile(path.join(dir, 'icons/icon16.png'), png.subarray(0, -6));
+      await writeFile(path.join(dir, 'icons/icon32.png'), Buffer.concat([png, Buffer.from('PK\x03\x04')]));
+      await writeFile(path.join(dir, 'icons/icon48.png'), withChunks(png, pngChunk('zTXt', latin('Comment\0\0not deflated'))));
+      await writeFile(path.join(dir, 'icons/icon128.png'), files.get('icons/icon128.png'));
+      assert.deepEqual((await checkRelease(dir)).problems.sort(), ['icons/icon16.png: not a whole PNG', 'icons/icon32.png: not a whole PNG', 'icons/icon48.png: a PNG text that cannot be read']);
+    });
   });
 
   it('refuses a manifest key a release does not have, other host access, and a missing start file', async () => {

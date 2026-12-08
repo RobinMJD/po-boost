@@ -16,13 +16,16 @@ let memory = null;
 export const areaInUse = () => areaName;
 const area = () => (areaName === 'memory' ? memory : globalThis.chrome?.storage?.local);
 
+// What the demo keeps for the browser session (chrome.storage.session): `demo.` and the key.
+const DEMO_KEPT = 'demo.';
+
 // A storage area in this page, as chrome.storage's (get, set, clear), telling onChange of each change. `seed`: what it
 // starts with. `kept`: keys also kept for the browser session (the demo's language and view), read back on the next start.
 export async function useDemoArea({ seed = {}, kept = [] } = {}) {
   const session = globalThis.chrome?.storage?.session;
-  const saved = session ? await session.get(kept.map((k) => `demo.${k}`)).catch(() => ({})) : {};
+  const saved = session ? await session.get(kept.map((k) => `${DEMO_KEPT}${k}`)).catch(() => ({})) : {};
   const data = new Map(Object.entries(structuredClone(seed)));
-  for (const k of kept) if (saved[`demo.${k}`] !== undefined) data.set(k, saved[`demo.${k}`]);
+  for (const k of kept) if (saved[`${DEMO_KEPT}${k}`] !== undefined) data.set(k, saved[`${DEMO_KEPT}${k}`]);
   const listeners = new Set();
   const pick = (keys) => {
     if (keys == null) return Object.fromEntries([...data].map(([k, v]) => [k, structuredClone(v)]));
@@ -42,7 +45,7 @@ export async function useDemoArea({ seed = {}, kept = [] } = {}) {
       for (const [k, v] of Object.entries(items)) {
         changes[k] = { oldValue: data.get(k), newValue: structuredClone(v) };
         data.set(k, structuredClone(v));
-        if (kept.includes(k)) session?.set({ [`demo.${k}`]: v }).catch(() => {});
+        if (kept.includes(k)) session?.set({ [`${DEMO_KEPT}${k}`]: v }).catch(() => {});
       }
       tell(changes);
     },
@@ -83,8 +86,9 @@ export const KEYS = Object.freeze({
   // "company:PO id" → files sent whose outcome Talentia has not confirmed yet (name, size, ids seen before, times; never
   // their content), to check them before anything is sent again (ui/attachments.js).
   attachmentChecks: 'attachmentChecks',
-  // Receipts entered with PO Boost (PO, amount, date, what Talentia's list said before and after; never the lines), to
-  // say before another receipt of a PO that Talentia did not confirm the last one (lib/talentia/receipt.js).
+  // Receipts entered with PO Boost and their cancellations (PO, amount, date, what Talentia's list said before and after,
+  // and each line's quantity or amount, offered again by "Same as last time"; nothing else of the lines), to say before
+  // another receipt of a PO that Talentia did not confirm the last one (lib/receipts.js, lib/talentia/receipt.js).
   receipts: 'receipts',
   // What Talentia's lists said of each PO, kept once the PO leaves them, for the Finance pages (lib/ledger.js). Never in
   // backups.
@@ -222,6 +226,14 @@ export class BusyError extends Error {
   }
 }
 
+async function forgetDemoSession() {
+  const session = globalThis.chrome?.storage?.session;
+  try {
+    const keys = Object.keys((await session?.get(null)) || {}).filter((k) => k.startsWith(DEMO_KEPT));
+    if (keys.length) await session.remove(keys);
+  } catch { /* nothing kept there */ }
+}
+
 export function resetAll() {
   const generation = globalThis.crypto.randomUUID();
   // The send lock, held by the reset (no send starts meanwhile), and no file being sent in any tab.
@@ -237,6 +249,8 @@ export function resetAll() {
           globalThis.localStorage?.removeItem(MARKS_KEY);
         } catch { /* unavailable: nothing kept there */ }
       }
+      // What a demo kept for the browser session goes too, in the demo or after it (1.64.4).
+      await forgetDemoSession();
       await area().set({ [GENERATION]: generation });
       adopted = generation;
     }, { mode: 'exclusive' });

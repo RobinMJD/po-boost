@@ -2,8 +2,8 @@
 // a byte order mark (Excel then reads UTF-8), lines ending in CR LF, the separator and the decimal mark of the language
 // (French: ";" and ","; English: "," and "."), dates as YYYY-MM-DD, shares as percentages, amounts with 2 decimals and
 // quantities with 2 or 3 (Talentia takes 3).
-//   Text a spreadsheet would take for a formula (starting with = + - @, a tab or a carriage return) gets an apostrophe
-// first (OWASP, CSV injection): a PO's description comes from Talentia and could hold anything.
+//   Text a spreadsheet would take for a formula (starting with = + - @, a tab, a carriage return or a line feed) gets an
+// apostrophe first (OWASP, CSV injection): a PO's description comes from Talentia and could hold anything.
 
 export const CSV_TYPE = 'text/csv;charset=utf-8';
 export const SEPARATORS = Object.freeze({ comma: ',', semicolon: ';', tab: '\t' });
@@ -15,7 +15,11 @@ export function csvFormatOf(lang, choice = 'auto') {
   return { separator, decimal };
 }
 
-export const guardFormula = (text) => (/^[=+\-@\t\r]/.test(text) ? `'${text}` : text);
+// Also when = + - @ only follows spaces, invisible characters or quotes (1.64.4): LibreOffice and Google Sheets evaluate
+// " =1+1", and a quoted cell ("=…") loses its quotes when a spreadsheet reads it. A line feed first too (1.64.4): text
+// written here has its CR turned into LF before it is guarded.
+const FORMULA = /^(?:[\t\r\n]|[\s\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff"']*[=+\-@])/;
+export const guardFormula = (text) => (FORMULA.test(text) ? `'${text}` : text);
 
 function valueText(type, value, decimal) {
   if (value == null || value === '') return '';
@@ -31,7 +35,9 @@ function valueText(type, value, decimal) {
   return guardFormula(String(value).replace(/\r\n?/g, '\n'));
 }
 
-function quote(text, separator) {
+// A cell as CSV writes it: in quotes (inner ones doubled) when it holds the separator, a quote, a line break, or spaces
+// at either end.
+export function quote(text, separator) {
   return text.includes(separator) || /["\n\r]/.test(text) || /^\s|\s$/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }
 

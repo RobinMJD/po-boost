@@ -1,14 +1,19 @@
 // Pure parsing helpers for Talentia pages and payloads.
 // No DOM APIs so the same code runs in the extension and in Node unit tests.
 
-const CSRF_INPUT_RE = /<input\b[^>]*\bname="CSRFTOKEN"[^>]*>/i;
+// A tag's attributes are read as [^<>]*, never past a "<" (1.64.4): [^>]* read a page of unclosed tags again for each
+// one (seconds for a few hundred kilobytes). Pages write "<" and ">" in attribute values as &lt; and &gt;.
+const CSRF_INPUT_RE = /<input\b[^<>]*\bname="CSRFTOKEN"[^<>]*>/i;
 const VALUE_ATTR_RE = /\bvalue="([^"]*)"/i;
+
+// A character reference naming no character is left as written (1.64.4: "&#x110000;" threw, and its page was not read).
+const codePoint = (ref, n) => (n <= 0x10ffff ? String.fromCodePoint(n) : ref);
 
 export function decodeEntities(text) {
   if (!text) return '';
   return text
-    .replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h, 16)))
-    .replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(parseInt(d, 10)))
+    .replace(/&#x0*([0-9a-f]{1,6});/gi, (ref, h) => codePoint(ref, parseInt(h, 16)))
+    .replace(/&#0*(\d{1,7});/g, (ref, d) => codePoint(ref, parseInt(d, 10)))
     .replace(/&nbsp;/g, '\u00a0')
     .replace(/&eacute;/g, 'é').replace(/&egrave;/g, 'è').replace(/&ecirc;/g, 'ê')
     .replace(/&agrave;/g, 'à').replace(/&acirc;/g, 'â').replace(/&ccedil;/g, 'ç')
@@ -18,11 +23,56 @@ export function decodeEntities(text) {
     .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
 }
 
+// What /open([\s\S]*?)close/g finds in `text`, in order: { open (the opening match), inner, end }. `close`: a closing
+// tag (or a regex), or a function of the opening match giving one; matched with `open`'s flags (i). In a time linear in
+// the text (1.64.4): a closing tag missing after one opening is missing after every later one, so it is not looked for
+// again for each (a page of unclosed tags took seconds). `open` reads attributes as [^<>]*.
+export function* blocks(text, open, close) {
+  const s = String(text ?? '');
+  const re = new RegExp(open.source, open.flags.includes('g') ? open.flags : `${open.flags}g`);
+  const flags = re.flags.includes('i') ? 'gi' : 'g';
+  const ends = new Map(); // closing tag → its regex; null once missing
+  for (let m; (m = re.exec(s));) {
+    const want = typeof close === 'function' ? close(m) : close;
+    const key = typeof want === 'string' ? (flags === 'gi' ? want.toLowerCase() : want) : `/${want.source}`;
+    if (!ends.has(key)) ends.set(key, new RegExp(typeof want === 'string' ? escapeRe(want) : want.source, flags));
+    const end = ends.get(key);
+    if (end) {
+      end.lastIndex = re.lastIndex;
+      const found = end.exec(s);
+      if (found) {
+        const from = re.lastIndex;
+        re.lastIndex = end.lastIndex;
+        yield { open: m, inner: s.slice(from, found.index), end: end.lastIndex };
+        continue;
+      }
+      ends.set(key, null);
+    }
+    re.lastIndex = m.index + 1;
+  }
+}
+
+const first = (found) => {
+  for (const block of found) return block;
+  return null;
+};
+
+// `text` with each block (blocks()) replaced by `by`, as text.replace(/open[\s\S]*?close/g, by).
+function replaceBlocks(text, open, close, by) {
+  let out = '';
+  let at = 0;
+  for (const block of blocks(text, open, close)) {
+    out += text.slice(at, block.open.index) + by;
+    at = block.end;
+  }
+  return out + text.slice(at);
+}
+
 export function stripTags(html) {
-  return decodeEntities(String(html || '')
-    .replace(/<script\b[\s\S]*?<\/script>/gi, ' ')
-    .replace(/<style\b[\s\S]*?<\/style>/gi, ' ')
-    .replace(/<[^>]+>/g, ' '))
+  const s = replaceBlocks(replaceBlocks(String(html || ''), /<script\b/gi, '</script>', ' '), /<style\b/gi, '</style>', ' ');
+  // No tag ends past the last ">": the "<" after it are text, never each read to the end (1.64.4).
+  const last = s.lastIndexOf('>');
+  return decodeEntities(s.slice(0, last + 1).replace(/<[^>]+>/g, ' ') + s.slice(last + 1))
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -35,7 +85,7 @@ export function extractCsrf(html) {
 }
 
 export function extractInputValue(html, nameOrId) {
-  const re = new RegExp(`<input\\b[^>]*\\b(?:name|id)="${escapeRe(nameOrId)}"[^>]*>`, 'i');
+  const re = new RegExp(`<input\\b[^<>]*\\b(?:name|id)="${escapeRe(nameOrId)}"[^<>]*>`, 'i');
   const tag = re.exec(html || '');
   if (!tag) return null;
   const value = VALUE_ATTR_RE.exec(tag[0]);
@@ -44,9 +94,8 @@ export function extractInputValue(html, nameOrId) {
 
 // The text of a <textarea name="…"> (its entities decoded), or null when the page has none.
 export function extractTextareaValue(html, name) {
-  const re = new RegExp(`<textarea\\b[^>]*\\bname="${escapeRe(name)}"[^>]*>([\\s\\S]*?)</textarea>`, 'i');
-  const m = re.exec(html || '');
-  return m ? decodeEntities(m[1]).replace(/^\r?\n/, '') : null;
+  const m = first(blocks(html || '', new RegExp(`<textarea\\b[^<>]*\\bname="${escapeRe(name)}"[^<>]*>`, 'i'), '</textarea>'));
+  return m ? decodeEntities(m.inner).replace(/^\r?\n/, '') : null;
 }
 
 // ---------------------------------------------------------------- receipts ("Réception partielle", observed 2026-11-27)
@@ -64,10 +113,10 @@ const TOTALS = Object.freeze({ ordered: 'totalMontantHT', expected: 'totalSoldeA
 // expected, earlier receipts deducted), received (this receipt), remaining } }, else null.
 export function receiptPageOf(html, sid) {
   const text = String(html || '');
-  const form = /<form\b[^>]*\bname="engEngagementLigneTravailForm"[^>]*>/i.exec(text)?.[0] || '';
+  const form = /<form\b[^<>]*\bname="engEngagementLigneTravailForm"[^<>]*>/i.exec(text)?.[0] || '';
   const action = decodeEntities(/\baction="([^"]*)"/i.exec(form)?.[1] || '');
   if (action !== `/talentiafinance/engagement/enggestion/engEngagementLigne/tableENRDE.action?sessionId=${sid}`) return null;
-  if (!/<button\b[^>]*\bname="receptEng"/i.test(text)) return null;
+  if (!/<button\b[^<>]*\bname="receptEng"/i.test(text)) return null;
   const [day, month, year] = String(extractInputValue(text, 'dateReception') || '').split('/');
   return {
     number: extractInputValue(text, 'numeroEngagement') || '',
@@ -79,10 +128,11 @@ export function receiptPageOf(html, sid) {
 // The page's breadcrumb ("ENRDE - Gestion de réception des engagements › Recherche"), else its title; '' for none.
 export function pageTrail(html) {
   const text = String(html || '');
-  const nav = /<(nav|ol|ul|div)\b[^>]*\bclass="[^"]*\bbreadcrumb\b[^"]*"[^>]*>([\s\S]*?)<\/\1>/i.exec(text)?.[2];
-  const items = nav ? [...nav.matchAll(/<(a|span|li)\b[^>]*>([\s\S]*?)<\/\1>/gi)].map((m) => stripTags(m[2])).filter(Boolean) : [];
+  const closing = (m) => `</${m[1]}>`;
+  const nav = first(blocks(text, /<(nav|ol|ul|div)\b[^<>]*\bclass="[^"]*\bbreadcrumb\b[^"]*"[^<>]*>/i, closing))?.inner;
+  const items = nav ? [...blocks(nav, /<(a|span|li)\b[^<>]*>/gi, closing)].map((b) => stripTags(b.inner)).filter(Boolean) : [];
   if (items.length) return items.join(' › ').slice(0, 200);
-  return stripTags(/<title\b[^>]*>([\s\S]*?)<\/title>/i.exec(text)?.[1] || '').slice(0, 120);
+  return stripTags(first(blocks(text, /<title\b[^<>]*>/i, '</title>'))?.inner || '').slice(0, 120);
 }
 
 // How function session `seen` stands to `sid` ("7.1"): 'same', 'sameWindow' (the window's other function session),
@@ -102,8 +152,8 @@ export function sessionRelation(seen, sid) {
 // Never the page's token.
 export function receiptPageProblem(html, sid, po) {
   const text = String(html || '');
-  const formTag = /<form\b[^>]*\bname="engEngagementLigneTravailForm"[^>]*>/i.exec(text)?.[0] || '';
-  const anyForm = formTag || /<form\b[^>]*\baction="[^"]*sessionId=[^"]*"[^>]*>/i.exec(text)?.[0] || '';
+  const formTag = /<form\b[^<>]*\bname="engEngagementLigneTravailForm"[^<>]*>/i.exec(text)?.[0] || '';
+  const anyForm = formTag || /<form\b[^<>]*\baction="[^"]*sessionId=[^"]*"[^<>]*>/i.exec(text)?.[0] || '';
   const action = decodeEntities(/\baction="([^"]*)"/i.exec(anyForm)?.[1] || '');
   // The session the page belongs to: its form's, else the one it names, else the one most of its links name (the first
   // named of those).
@@ -116,7 +166,7 @@ export function receiptPageProblem(html, sid, po) {
   const out = {
     session: sessionRelation(seen, sid), seen,
     form: formTag ? (/tableENRDE\.action/.test(action) ? 'receipt' : 'other') : anyForm ? 'otherForm' : 'none',
-    button: /<button\b[^>]*\bname="receptEng"/i.test(text),
+    button: /<button\b[^<>]*\bname="receptEng"/i.test(text),
     number: number == null || number === '' ? 'none' : number === String(po) ? 'same' : 'other',
     alerts: extractAlerts(text).slice(0, 3).map((a) => a.slice(0, 300)),
     trail: pageTrail(text),
@@ -195,37 +245,47 @@ export function extractPoNumber(html) {
   return v && /^\d+$/.test(v.trim()) ? v.trim() : null;
 }
 
+// An HTML document: only a page can be an error page, never a JSON, x-tswe or <ajax-response> answer (1.64.1: those
+// carry what users typed, "erreur 404 : …" included).
+const HTML_DOCUMENT = /^\s*(?:<!doctype html|<html)/i;
+
+// Talentia's sign-in page: a document with the sign-in form and a password field, as tags (1.64.4: never the same words
+// in what a user typed, a PO's description in a text box, whose "<" the page writes &lt;).
 export function isLoginPage(html) {
-  const t = html || '';
-  return /id="login-form"/i.test(t) && /name="password"/i.test(t);
+  const t = String(html || '');
+  return HTML_DOCUMENT.test(t) && /<[a-z][a-z0-9]*\b[^<>]*\bid="login-form"/i.test(t) && /<input\b[^<>]*\bname="password"/i.test(t);
 }
 
 export function isLinesEntryPage(html) {
   return /engEngagementLigneTravailForm/.test(html || '') && /\$\('#c_table'\)\.tsweKendoTable\(/.test(html || '');
 }
 
-// An HTML document: only a page can be an error page, never a JSON, x-tswe or <ajax-response> answer (1.64.1: those
-// carry what users typed, "erreur 404 : …" included).
-const HTML_DOCUMENT = /^\s*(?:<!doctype html|<html)/i;
-
 // Talentia says an error in a warning box opening with it: <span class="alert alert-warning">Erreur 403: Vous n'avez pas…
 // (observed; its 403 page comes with HTTP 200, after a redirect to wrapper.jsp?contentPage=/error/403.jsp).
-const WARNING_BOX = /<([a-z][a-z0-9]*)\b[^>]*\bclass=(["'])[^"']*\balert-warning\b[^"']*\2[^>]*>/gi;
+const WARNING_BOX = /<([a-z][a-z0-9]*)\b[^<>]*\bclass=(["'])[^"']*\balert-warning\b[^"']*\2[^<>]*>/gi;
+
+// Talentia's boxes on a page: the first ALERT_ELEMENTS of a kind, each read to its first ALERT_TEXT characters (1.64.4:
+// a page of nested boxes never closed took seconds; Talentia's pages hold a few short ones).
+const ALERT_ELEMENTS = 100;
+const ALERT_TEXT = 10000;
 
 // Talentia's or JBoss's error page: { code, message }, else null. Only where those pages say it (1.64.1): JBoss's by its
 // title or heading (its page's text, shown one click away), Talentia's by a warning box whose text starts with
-// "Erreur NNN:" (its message). Never what a field or the text of a page holds.
+// "Erreur NNN:" (its message). Never what a field or the text of a page holds: not even "contentPage=/error/403.jsp",
+// the address of Talentia's error page, which a PO's description may hold (1.64.4; errorPageOf reads where an answer
+// came from).
 export function detectErrorPage(html) {
   const t = String(html || '');
   if (!HTML_DOCUMENT.test(t)) return null;
-  const heading = /<h1\b[^>]*>\s*Etat HTTP (\d{3})/i.exec(t);
-  if (heading || /<title\b[^>]*>\s*JBossWeb\b/i.test(t)) return { code: heading ? Number(heading[1]) : 500, message: stripTags(t).slice(0, 300) };
+  const heading = /<h1\b[^<>]*>\s*Etat HTTP (\d{3})/i.exec(t);
+  if (heading || /<title\b[^<>]*>\s*JBossWeb\b/i.test(t)) return { code: heading ? Number(heading[1]) : 500, message: stripTags(t).slice(0, 300) };
+  let boxes = 0;
   for (const box of t.matchAll(WARNING_BOX)) {
-    const said = /^Erreur (\d{3})\s*:\s*(.{0,200})/i.exec(stripTags(innerOf(t, box[1], box.index + box[0].length)));
+    if (++boxes > ALERT_ELEMENTS) break;
+    const said = /^Erreur (\d{3})\s*:\s*(.{0,200})/i.exec(stripTags(innerOf(t, box[1], box.index + box[0].length, ALERT_TEXT)));
     if (said) return { code: Number(said[1]), message: said[2].trim() };
   }
-  const page = /contentPage=\/error\/(\d{3})\.jsp/.exec(t);
-  return page ? { code: Number(page[1]), message: '' } : null;
+  return null;
 }
 
 // An answer that is Talentia's error page: by its text, or by where Talentia sent the request (a redirect to
@@ -243,10 +303,10 @@ export function errorPageOf(res) {
 export function extractAlerts(html) {
   const text = String(html || '');
   const out = [];
-  const open = /<([a-z][a-z0-9]*)\b[^>]*\bclass=(["'])[^"']*\balert-danger\b[^"']*\2[^>]*>/gi;
+  const open = /<([a-z][a-z0-9]*)\b[^<>]*\bclass=(["'])[^"']*\balert-danger\b[^"']*\2[^<>]*>/gi;
   let m;
-  while ((m = open.exec(text))) {
-    const inner = innerOf(text, m[1], open.lastIndex);
+  for (let n = 0; n < ALERT_ELEMENTS && (m = open.exec(text)); n++) {
+    const inner = innerOf(text, m[1], open.lastIndex, ALERT_TEXT);
     const said = stripTags(inner);
     if (said && !out.includes(said)) out.push(said);
   }
@@ -254,17 +314,17 @@ export function extractAlerts(html) {
 }
 
 // What an element holds, from just after its opening tag (`from`) to its matching closing tag (same-name tags nested
-// counted); to the end of the page when it is not closed.
-function innerOf(text, tag, from) {
-  const re = new RegExp(`<(/?)${escapeRe(tag)}\\b[^>]*>`, 'gi');
-  re.lastIndex = from;
+// counted); to the end of the page when it is not closed. Its first `limit` characters only.
+function innerOf(text, tag, from, limit = Infinity) {
+  const part = text.slice(from, from + limit);
+  const re = new RegExp(`<(/?)${escapeRe(tag)}\\b[^<>]*>`, 'gi');
   let depth = 1;
   let m;
-  while ((m = re.exec(text))) {
+  while ((m = re.exec(part))) {
     depth += m[1] ? -1 : 1;
-    if (!depth) return text.slice(from, m.index);
+    if (!depth) return part.slice(0, m.index);
   }
-  return text.slice(from);
+  return part;
 }
 
 function escapeRe(s) {
@@ -274,9 +334,7 @@ function escapeRe(s) {
 // Scripts concatenated with their original offsets preserved per block.
 export function extractInlineScripts(html) {
   const out = [];
-  const re = /<script\b[^>]*>([\s\S]*?)<\/script>/gi;
-  let m;
-  while ((m = re.exec(html || ''))) if (m[1].trim()) out.push(m[1]);
+  for (const { inner } of blocks(html || '', /<script\b[^<>]*>/gi, '</script>')) if (inner.trim()) out.push(inner);
   return out;
 }
 
@@ -304,11 +362,18 @@ export function findClosing(text, start) {
   return -1;
 }
 
-// Innermost "{" that encloses `pos`, skipping strings. Scans from 0 to pos.
-function enclosingObjectStart(text, pos) {
-  const stack = [];
+// A script's brackets as findClosing reads them (strings skipped), in one pass (1.64.4: each payload read the script
+// again from its start, or to its end, and a page of many took seconds): where each bracket opened outside a string
+// closes (-1: never), and the innermost "{" open before each of `positions` (ascending; -1: none).
+function scanBrackets(text, positions = []) {
+  const closeOf = new Map();
+  const objectAt = [];
+  const stack = []; // [where, the innermost "{" open there]
+  const innermost = () => (stack.length ? stack[stack.length - 1][1] : -1);
   let quote = null;
-  for (let i = 0; i < pos; i++) {
+  let next = 0;
+  for (let i = 0; i < text.length; i++) {
+    for (; next < positions.length && positions[next] <= i; next++) objectAt.push(innermost());
     const c = text[i];
     if (quote) {
       if (c === '\\') { i++; continue; }
@@ -316,39 +381,53 @@ function enclosingObjectStart(text, pos) {
       continue;
     }
     if (c === '"' || c === "'") { quote = c; continue; }
-    if (c === '{' || c === '[' || c === '(') stack.push([c, i]);
-    else if (c === '}' || c === ']' || c === ')') stack.pop();
+    if (c === '{' || c === '[' || c === '(') {
+      closeOf.set(i, -1);
+      stack.push([i, c === '{' ? i : innermost()]);
+    } else if (c === '}' || c === ']' || c === ')') {
+      const open = stack.pop();
+      if (open) closeOf.set(open[0], i);
+    }
   }
-  for (let k = stack.length - 1; k >= 0; k--) if (stack[k][0] === '{') return stack[k][1];
-  return -1;
+  for (; next < positions.length; next++) objectAt.push(innermost());
+  return { closeOf, objectAt };
 }
 
-// Consultation payloads ("consultationId") rendered for tsweExtendedCombo widgets and grid columns.
+// Consultation payloads ("consultationId") rendered for tsweExtendedCombo widgets and grid columns: each the innermost
+// object around its "consultationId", read once however many it holds.
 export function extractConsultationPayloads(html) {
   const result = [];
   const seen = new Set();
   for (const script of extractInlineScripts(html)) {
-    const re = /"consultationId"\s*:\s*"([0-9a-f-]{36})"/g;
-    let m;
-    while ((m = re.exec(script))) {
-      if (seen.has(m[1])) continue;
-      const start = enclosingObjectStart(script, m.index);
-      if (start < 0) continue;
-      const end = findClosing(script, start);
-      if (end < 0) continue;
-      try {
-        const payload = JSON.parse(script.slice(start, end + 1));
-        if (payload && payload.consultationId === m[1]) {
-          seen.add(m[1]);
-          result.push(payload);
+    const found = [...script.matchAll(/"consultationId"\s*:\s*"([0-9a-f-]{36})"/g)];
+    if (!found.length) continue;
+    const { closeOf, objectAt } = scanBrackets(script, found.map((m) => m.index));
+    const parsed = new Map(); // where an object starts → its JSON (null: not JSON)
+    found.forEach((m, k) => {
+      if (seen.has(m[1])) return;
+      const start = objectAt[k];
+      const end = start < 0 ? -1 : closeOf.get(start);
+      if (end < 0) return;
+      if (!parsed.has(start)) {
+        let payload = null;
+        try {
+          payload = JSON.parse(script.slice(start, end + 1));
+        } catch {
+          // Not a JSON payload (JS literal); ignore.
         }
-      } catch {
-        // Not a JSON payload (JS literal); ignore.
+        parsed.set(start, payload);
       }
-    }
+      const payload = parsed.get(start);
+      if (payload && payload.consultationId === m[1]) {
+        seen.add(m[1]);
+        result.push(payload);
+      }
+    });
   }
   return result;
 }
+
+const KEY_NAME = /[A-Za-z_$][\w$]*/y;
 
 // Splits a JS object literal body into [key, rawValue] pairs at depth 1.
 function splitObjectLiteral(objText) {
@@ -367,7 +446,9 @@ function splitObjectLiteral(objText) {
       key = objText.slice(i + 1, j);
       i = j + 1;
     } else {
-      const km = /^[A-Za-z_$][\w$]*/.exec(objText.slice(i));
+      // Read where it is, not from a copy of the rest for each key (1.64.4).
+      KEY_NAME.lastIndex = i;
+      const km = KEY_NAME.exec(objText);
       if (!km) break;
       key = km[0];
       i += key.length;
@@ -467,11 +548,21 @@ export function parseLiteralObject(objText) {
 export function extractDropdownPayloads(html) {
   const result = [];
   for (const script of extractInlineScripts(html)) {
+    // Where each object closes, from one pass over the script (1.64.4); one that pass reads as inside a string is read on
+    // its own, as before, within a budget: the script is no longer read to its end again for each.
+    let closeOf = null;
+    let budget = 2 * script.length + 100000;
     const re = /\{\s*"reference"\s*:\s*"/g;
     let m;
     while ((m = re.exec(script))) {
       const start = m.index;
-      const end = findClosing(script, start);
+      closeOf ??= scanBrackets(script).closeOf;
+      let end = closeOf.get(start);
+      if (end === undefined) {
+        if (budget <= 0) continue;
+        end = findClosing(script, start);
+        budget -= (end < 0 ? script.length : end) - start;
+      }
       if (end < 0) continue;
       try {
         const payload = parseLiteralObject(script.slice(start, end + 1));
@@ -500,17 +591,33 @@ const PROTO_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 export const safeKey = (key) => typeof key === 'string' && FIELD_KEY.test(key) && !PROTO_KEYS.has(key);
 
 // The field values an ajax-response sets (<set-property id="…" property="value" value="…"/>, or a CDATA body), the last
-// one of each field. Other properties and styles are not needed: not read.
+// one of each field. Other properties and styles are not needed: not read. In a time linear in the answer (1.64.4): a
+// closing tag missing after one is not looked for again after each later one.
 export function parseAjaxResponse(xml) {
+  const text = String(xml || '');
   const values = Object.create(null);
-  for (const m of String(xml || '').matchAll(/<set-property\s+([^>]*?)(\/>|>([\s\S]*?)<\/set-property>)/g)) {
+  const tag = /<set-property\s+([^<>]*?)(\/?)>/g;
+  const CLOSE = '</set-property>';
+  let closes = true;
+  for (let m; (m = tag.exec(text));) {
+    let body;
+    if (!m[2]) {
+      const end = closes ? text.indexOf(CLOSE, tag.lastIndex) : -1;
+      if (end < 0) {
+        closes = false;
+        tag.lastIndex = m.index + 1;
+        continue;
+      }
+      body = text.slice(tag.lastIndex, end);
+      tag.lastIndex = end + CLOSE.length;
+    }
     const attrs = Object.create(null);
     for (const a of m[1].matchAll(/(\w+)\s*=\s*"([^"]*)"/g)) attrs[a[1]] = decodeEntities(a[2]);
     if (attrs.property !== 'value' || !safeKey(attrs.id)) continue;
     let value = attrs.value;
-    if (value === undefined && m[3] !== undefined) {
-      const cdata = /<!\[CDATA\[([\s\S]*?)\]\]>/.exec(m[3]);
-      value = cdata ? cdata[1] : decodeEntities(m[3].trim());
+    if (value === undefined && body !== undefined) {
+      const cdata = first(blocks(body, /<!\[CDATA\[/, ']]>'));
+      value = cdata ? cdata.inner : decodeEntities(body.trim());
     }
     values[attrs.id] = String(value ?? '');
   }

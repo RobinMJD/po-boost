@@ -1977,5 +1977,16 @@ body.setup-mode { min-height: 100vh; background: var(--bg); }
 .setup-review { display: flex; flex-direction: column; gap: 12px; }
 .setup-review .banner { margin: 0; }
 .setup-review .kv .v { overflow-wrap: anywhere; }
+/* The organization settings in full (1.64.4): VDoc's names under its address, the starter lists' values once opened, and
+   in the review, what would change the settings in use. */
+.kv .k.sub { padding-left: 12px; font-size: 12px; }
+.kv .v.sub { font-weight: 500; font-size: 12px; overflow-wrap: anywhere; }
+.kv .v.changed { color: var(--warning); }
+.org-changed { display: inline-block; margin-left: 2px; padding: 0 6px; border-radius: 999px; background: var(--warning-50); color: var(--warning); font-size: 11px; font-weight: 600; }
+.org-lists summary { cursor: pointer; }
+.org-lists-body { display: flex; flex-direction: column; gap: 8px; margin-top: 6px; font-weight: 500; font-size: 12px; }
+.org-list-head { color: var(--muted); }
+.org-list ul { margin: 2px 0 0; padding-left: 18px; }
+.org-list code { font-family: var(--mono); }
 .pill.demo { background: var(--primary-50); color: var(--primary); border-color: color-mix(in srgb, var(--primary) 30%, transparent); text-decoration: none; font-weight: 600; }
 .pill.demo .icon { margin-right: 2px; }

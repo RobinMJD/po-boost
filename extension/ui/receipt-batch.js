@@ -213,7 +213,9 @@ export function openBatchReceipt(ctx, orders, { onDone = null } = {}) {
           const pending = await unconfirmedReceipt(company, it.order.id).catch(() => null);
           if (pending && Number(pending.at) > openedAt) return { state: 'changed', result: { outcome: 'changed', reason: 'pending', pending } };
           const result = await ctx.service.receive(it.order, { plan: it.plan, values: res.values, amount: res.amount, date, journal: receiptJournal });
-          const state = result.outcome === 'booked' || result.outcome === 'left' ? 'booked' : result.outcome;
+          // Booked only when Talentia's list confirms it ('left': found received in full); any other outcome, one this
+          // screen does not know included, stops the others as not confirmed (1.64.4).
+          const state = result.outcome === 'booked' || result.outcome === 'left' ? 'booked' : ['refused', 'changed', 'unknown'].includes(result.outcome) ? result.outcome : 'unknown';
           return { state, result };
         } catch (err) {
           return { state: 'failed', error: err };

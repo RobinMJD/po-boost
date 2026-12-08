@@ -384,6 +384,9 @@ describe('sends exactly what the review showed', () => {
     const code = await rejection(submitPurchaseOrder({ service, draft, journal: testJournal() }));
     assert.equal(code.i18n?.key, 'err.supplierChanged', 'another supplier code stops the send even without a review');
     await mock.setScenario({ supplierAs: null });
+    // The requester the review showed, not the one connected now (1.64.4: a sign-in elsewhere may have changed it).
+    const shownOther = await rejection(submitPurchaseOrder({ service, draft, journal: testJournal(), reviewed: { ...reviewed, requester: 'asmith' } }));
+    assert.deepEqual([shownOther.i18n?.key, shownOther.i18n?.params?.expected], ['err.requesterChanged', 'asmith']);
     service.state.requester = 'asmith';
     const requester = await rejection(submitPurchaseOrder({ service, draft, journal: testJournal(), reviewed }));
     assert.equal(requester.i18n?.key, 'err.requesterChanged');
@@ -1108,6 +1111,29 @@ describe('PO details (read-only)', () => {
     assert.equal((await withView.service.searchCategories('AUTRE', '')).unavailable, undefined);
     const receiptOnly = await connectedService(t, { receptionActions: 'receipt', orders });
     assert.equal((await receiptOnly.service.ensureLineLookups('AUTRE')).reason, 'no_sample');
+  });
+
+  it('views one of the user\'s own POs for line lookups, a colleague\'s only without one, the next one when a view is refused (1.64.4)', async (t) => {
+    const awaiting = (fields) => ({ statusEngagement: '8', fkNature: 'AUTRE', ...fields });
+    const mine = { createdBy: 'JDOE', fkDemandeur: 'jdoe' };
+    const theirs = { createdBy: 'ASMITH', fkDemandeur: 'asmith' };
+    const { mock, service } = await connectedService(t, { orders: [awaiting({ numeroEngagement: '95966', ...mine }), awaiting({ numeroEngagement: '95962', ...mine }), awaiting({ numeroEngagement: '95963', ...theirs })] });
+    assert.equal((await service.ensureLineLookups('AUTRE')).sample, '95962', 'the user\'s newest, not a colleague\'s newer one');
+    const viewed = () => requestsTo(mock, 'initSaisie.action').map((r) => new URL(r.path, mock.url).searchParams.get('id'));
+    assert.deepEqual(viewed(), [orderNumbered(mock, '95962').raw.id]);
+    // Its view refused (an error, here in a new window): the user's next one.
+    const real = EngdeSession.prototype.openView;
+    t.after(() => { EngdeSession.prototype.openView = real; });
+    EngdeSession.prototype.openView = async function (order) {
+      if (order.number === '95962') throw new TalentiaError(ErrorKind.SERVER, 'refused', { status: 500 });
+      return real.call(this, order);
+    };
+    service.lines = null;
+    assert.equal((await service.ensureLineLookups('AUTRE')).sample, '95966');
+    EngdeSession.prototype.openView = real;
+    // None of the user's: a colleague's.
+    const other = await connectedService(t, { orders: [awaiting({ numeroEngagement: '95963', ...theirs })] });
+    assert.equal((await other.service.ensureLineLookups('AUTRE')).sample, '95963');
   });
 });
 

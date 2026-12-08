@@ -73,6 +73,8 @@ const ACCEPT = {
 // ended or a request refused (signed out).
 // A file read (`binary`) is never kept past `maxBytes` (1.47.1): a larger answer is cancelled as it comes.
 export const MAX_BINARY_BYTES = 100 * 1024 * 1024;
+// Nor any other answer past `maxTextBytes` (1.64.4): Talentia's and VDoc's pages and data are far smaller.
+export const MAX_TEXT_BYTES = 20 * 1024 * 1024;
 
 // The body of `res`, as a Blob of at most `max` bytes; null when it is larger (said by Content-Length, or found while
 // reading: the rest is cancelled).
@@ -102,6 +104,16 @@ async function cappedBlob(res, max) {
   return new Blob(chunks, { type: res.headers.get('content-type') || '' });
 }
 
+// The body of `res` as text (UTF-8, as res.text() reads it), read as cappedBlob() reads it; null past `max` bytes.
+async function cappedText(res, max) {
+  if (!res.body?.getReader) {
+    const text = await res.text();
+    return new TextEncoder().encode(text).length > max ? null : text;
+  }
+  const blob = await cappedBlob(res, max);
+  return blob && blob.text();
+}
+
 export function createTransport({ baseUrl, fetchImpl, log = () => {}, name = 'Talentia' }) {
   const origin = new URL(baseUrl).origin;
   const doFetch = fetchImpl || ((...args) => globalThis.fetch(...args));
@@ -110,7 +122,7 @@ export function createTransport({ baseUrl, fetchImpl, log = () => {}, name = 'Ta
     const {
       method = 'GET', query, form, json, multipart, ajax = false, csrf, accept = 'html',
       timeoutMs = 30000, label = path, contentType, credentials = 'include', redirect = method === 'GET' ? 'follow' : 'refuse',
-      write = false, binary = false, keepalive = false, maxBytes = MAX_BINARY_BYTES,
+      write = false, binary = false, keepalive = false, maxBytes = MAX_BINARY_BYTES, maxTextBytes = MAX_TEXT_BYTES,
     } = opts;
     // Only Talentia's own host, whatever the path (absolute URLs, missing leading slash, server-provided redirects).
     let url;
@@ -147,7 +159,7 @@ export function createTransport({ baseUrl, fetchImpl, log = () => {}, name = 'Ta
     let blob = null;
     let redirectedTo;
     let foreign = false;
-    let tooLarge = false;
+    let tooLarge = null; // the limit an answer went past
     const fetchRedirect = redirect === 'refuse' ? 'manual' : redirect;
     try {
       res = await doFetch(url.toString(), {
@@ -165,10 +177,14 @@ export function createTransport({ baseUrl, fetchImpl, log = () => {}, name = 'Ta
       } else if (binary) {
         // A file: its bytes; a page (an error, the sign-in page) is still read as text to be recognised.
         blob = await cappedBlob(res, maxBytes);
-        tooLarge = !blob;
+        if (!blob) tooLarge = maxBytes;
         text = blob && /^(text\/html|application\/xhtml)/i.test(res.headers.get('content-type') || '') ? await blob.text() : '';
       } else {
-        text = await res.text();
+        text = await cappedText(res, maxTextBytes);
+        if (text === null) {
+          tooLarge = maxTextBytes;
+          text = '';
+        }
       }
     } catch (err) {
       const kind = err && err.name === 'AbortError' ? ErrorKind.TIMEOUT : ErrorKind.NETWORK;
@@ -194,10 +210,10 @@ export function createTransport({ baseUrl, fetchImpl, log = () => {}, name = 'Ta
       }
       return { status: res.status, ok: false, url: url.toString(), redirected: false, redirect: true, location: redirectedTo, text, contentType: '' };
     }
-    if (tooLarge) {
+    if (tooLarge !== null) {
       log({ level: 'warn', label, method, url: url.pathname, status: res.status, ms: Date.now() - started, error: 'too large' });
-      throw new TalentiaError(ErrorKind.PROTOCOL, `${name} sent more than ${Math.round(maxBytes / 1048576)} MB for "${label}": not read.`, {
-        status: res.status, label, i18n: { key: 'err.tooLarge', params: { name, mb: Math.round(maxBytes / 1048576) } },
+      throw new TalentiaError(ErrorKind.PROTOCOL, `${name} sent more than ${Math.round(tooLarge / 1048576)} MB for "${label}": not read.`, {
+        status: res.status, label, i18n: { key: binary ? 'err.tooLarge' : 'err.tooLargePage', params: { name, mb: Math.round(tooLarge / 1048576) } },
       });
     }
     const finalUrl = res.url || url.toString();

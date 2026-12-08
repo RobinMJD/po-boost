@@ -28,6 +28,9 @@ const RULES = {
   'identity GUID': /(?:tenant|tid|oid|user|login|microsoftonline|client_?id|app_?id|subscription|account|directory)[^\n]{0,40}?\b(?!00000000-0000-0000-0000-000000000000\b)[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b/gi,
   'phone number': /(?<![\w.])(?:\+33\s?|0)[1-9](?:[ .-]?\d{2}){4}(?![\w.])/g,
   IBAN: /\b[A-Z]{2}\d{2}(?: ?[0-9A-Z]{4}){4,7}(?: ?[0-9A-Z]{1,3})?\b/g,
+  // Keys and tokens of other services (the release refuses them too, dev/scripts/package.mjs): tests build theirs in pieces.
+  'private key': /-----BEGIN [A-Z0-9 ]*PRIVATE KEY( BLOCK)?-----/g,
+  'service token': /\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|(?:AKIA|ASIA)[A-Z0-9]{16}\b|xox[abprs]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35})/g,
 };
 
 function* walk(rel) {
@@ -50,7 +53,7 @@ describe('data hygiene', () => {
     assert.deepEqual(captures, [], 'captures hold session cookies and personal data: delete them once used');
   });
 
-  it('holds no e-mail, token, session cookie, SSO parameter, identity GUID, phone number or IBAN from production', () => {
+  it('holds no e-mail, token, session cookie, SSO parameter, identity GUID, phone number, IBAN or key from production', () => {
     const found = [];
     for (const rel of SCANNED.flatMap((r) => [...walk(r)])) {
       if (BINARY.test(rel) || rel.endsWith('hygiene.test.mjs')) continue;

@@ -4,7 +4,7 @@
 
 PO Boost is a Microsoft Edge extension for people who buy through Talentia Finance. It works through your own Talentia session and Talentia's own pages, with checks and shortcuts around them: the same work, just faster and nicer.
 
-Current version: **v1.64.3**
+Current version: **v1.64.4**
 
 ![PO Boost's purchase orders, by stage](store/assets/en/1-purchase-orders.png)
 
@@ -35,7 +35,7 @@ Screenshots use the built-in demo: every name, supplier and amount is made up.
 
 ## Get Started
 
-1. Install PO Boost in Microsoft Edge (or [load it from source](#build-and-load-locally)).
+1. Install PO Boost in Microsoft Edge from its [Edge Add-ons listing](https://microsoftedge.microsoft.com/addons/detail/dpganijiingbehknahhmijpklbanpmaj) (or [load it from source](#build-and-load-locally)).
 2. Click its toolbar icon. PO Boost opens in a full browser tab.
 3. **Set it up for your organization** (asked once, changed later in *Settings & help → General*):
    - **Settings file**: the `.json` file your organization gives you;
@@ -48,6 +48,8 @@ Screenshots use the built-in demo: every name, supplier and amount is made up.
 
 The [user guide](docs/user-guide.md) explains every page.
 
+**The official PO Boost** is the one on that listing: its extension id is `dpganijiingbehknahhmijpklbanpmaj` (in `edge://extensions`, with **Developer mode** on), and its archive is the one of this repository's [tagged release](https://github.com/RobinMJD/po-boost/releases) of the same version. An extension with another id is not that build, whatever its name or looks; a copy loaded from source or from a release archive gets an id of its own.
+
 ## Organization Settings
 
 Everything that ties PO Boost to one organization lives in its settings, never in the code:
@@ -55,12 +57,12 @@ Everything that ties PO Boost to one organization lives in its settings, never i
 | Field | What it is |
 | --- | --- |
 | `name` | The organization's name, shown in *Settings & help* (optional). |
-| `talentia.url` | Talentia Finance's address, for example `https://yourcompany.finance.talentiacloud.com`. |
+| `talentia.url` | Talentia Finance's address, for example `https://yourcompany.finance.talentiacloud.com`. Like VDoc's, one site: `https`, a plain host (letters, digits, dashes and dots; no wildcard, `%` or `_`). |
 | `talentia.signInName` | The name in Talentia's sign-in link, after `/talentiaAuth/sso/`. |
-| `vdoc` | Optional, for approvals in VDoc: its address (`url`), its purchase order application (`ordersApp`), process (`process`), lists (`listBlock`, `tasksBlock`) and their titles (`listTitle`, `tasksTitle`), the state once approved (`approvedState`), the state once sent to the supplier (`sentState`), and the word naming the e-mail step (`mailWord`). |
+| `vdoc` | Optional, for approvals in VDoc: its address (`url`), its purchase order application (`ordersApp`), process (`process`), lists (`listBlock`, `tasksBlock`) and their titles (`listTitle`, `tasksTitle`), the state once approved (`approvedState`), the state once sent to the supplier (`sentState`), and the word naming the e-mail step (`mailWord`). Its names (`ordersApp`, `process`, `listBlock`, `tasksBlock`) are never dots alone (`.`, `..`); `approvedState`, `sentState` and `mailWord` have at least 4 characters, and a PO is sent when its VDoc state is `sentState`, or starts with it followed by neither a letter nor a digit (accents, case and spacing aside). |
 | `lineLists` | Optional starter lists of categories, subcategories, items and units, offered before Talentia's own lists are read. |
 
-See [`docs/organization-settings.sample.json`](docs/organization-settings.sample.json) for a complete example, with placeholder values. *Settings & help → General → Export the settings file* writes the file in use, ready for colleagues. Settings loaded from a link can be loaded again from it.
+See [`docs/organization-settings.sample.json`](docs/organization-settings.sample.json) for a complete example, with placeholder values. *Settings & help → General → Export the settings file* writes the file in use, ready for colleagues. Settings loaded from a link can be loaded again from it. A link is read without following a redirect, and never from a page under `/talentiafinance/`, `/talentiaAdmin/`, `/talentiaAuth/` or `/vdoc/`, on any site: some of Talentia's and VDoc's pages change data when opened.
 
 ## Local-First By Design
 
@@ -110,7 +112,7 @@ The mock is the extension's own copy of Talentia Finance and VDoc (`extension/li
 
 1. Set `version` in `extension/manifest.json`, add its line to [CHANGELOG.md](CHANGELOG.md), and write `docs/releases/vX.Y.Z.md`.
 2. `npm test`, then `npm run test:e2e`, from `dev/`.
-3. `npm run package` writes `dist/po-boost-X.Y.Z.zip`, with its SHA-256 and the SHA-256 of each file in it. It refuses, and says why, when the extension holds a file a release does not, a server is built in (`config.js` must be the released one, to the byte), the permissions, security policy or manifest keys are not the expected ones, the network rules would touch anything but PO Boost's own requests, a development hook or console output is reachable, or a backup could be saved or read without its password. The same files give the same archive, byte for byte.
+3. `npm run package` writes `dist/po-boost-X.Y.Z.zip`, with its SHA-256 and the SHA-256 of each file in it. It refuses, and says why, when the extension holds a file a release does not, a server is built in (`config.js` must be the released one, to the byte), the permissions, security policy or manifest keys are not the expected ones, the network rules are not exactly PO Boost's (Origin and Referer on its own requests to an organization's Talentia and VDoc paths, checked for more than one organization, installed by `background.js` alone), a development hook or console output is reachable, a file or an image's texts hold a token, a key, an e-mail address or an `http://` address, or a backup could be saved or read without its password. The same files give the same archive, byte for byte.
 4. The same archive goes to the GitHub release and to the stores; [`store/`](store/README.md) holds the listing texts and images.
 
 ### Repository Layout

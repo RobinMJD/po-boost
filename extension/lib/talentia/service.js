@@ -10,7 +10,7 @@ import { lineListKey, seededLineList } from './line-seed.js';
 import { isZip, unzipEntries, zipEntryBytes } from '../zip.js';
 import { historyOf } from '../order-history.js';
 import { invoicedBeyond } from '../receipt-history.js';
-import { sharedNoteOf, isNoteOf, checkSharedNote, keptAs, byNewest, mergeNotes, NOTE_KIND, TEXT_ENTITY, COPY_TEXT_ENTITY, MAX_TITLE } from '../shared-notes.js';
+import { sharedNoteOf, isNoteOf, checkSharedNote, keptAs, keptCut, sameNote, formHolds, byNewest, mergeNotes, NOTE_KIND, TEXT_ENTITY, COPY_TEXT_ENTITY } from '../shared-notes.js';
 
 export const Phase = Object.freeze({
   PREPARING: 'preparing', // no write sent yet
@@ -58,6 +58,8 @@ function gridNumber(v) {
 // open is left at the next start while Talentia's session is the same.
 export const RECEIPT_RETRY_MS = 15 * 60 * 1000;
 export const RECEIPT_RECOVER_MS = 12 * 3600 * 1000;
+// How many POs' views line lookups try before giving up (ensureLineLookups, 1.64.4).
+const LINE_SAMPLE_TRIES = 3;
 
 // `receipt`: a row of a receipt page, which says what is still expected (earlier receipts deducted, observed); what a
 // view's row says there is not known, and is left out.
@@ -185,6 +187,9 @@ function memoryCache() {
   return { get: async (key) => map.get(key), set: async (key, value) => { map.set(key, value); } };
 }
 
+
+// A shared note no longer the one read (`doing`: 'changing' | 'deleting'): nothing sent, the user reads it again.
+const changedNote = (doing) => new TalentiaError(ErrorKind.VALIDATION, `This shared note was changed in Talentia meanwhile: read it again before ${doing} it.`, { code: 'changed', i18n: { key: 'err.noteChanged' } });
 
 // A note is changed or deleted from the page that lists it (Talentia's "Modifier" and "Supprimer" act on the list its
 // session shows): the one the session read it on last (textsOf), else it is read again first.
@@ -438,8 +443,9 @@ export class TalentiaService extends EventTarget {
     return rows.map((r) => ({ code: r.ukCode, label: r.libelleSociete || r.ukCode }));
   }
 
-  // Line lookups come from a read-only view of one of the user's POs with the same nature. Opened once for every caller
-  // asking meanwhile (1.64.1).
+  // Line lookups come from a read-only view of one of the user's POs with the same nature (another's only when the user
+  // has none: its view makes Talentia move that PO's texts to its working copy, observed 2026-12-04). A view refused, the
+  // next one, LINE_SAMPLE_TRIES at most (1.64.4). Opened once for every caller asking meanwhile (1.64.1).
   async ensureLineLookups(natureCode, company = this.company) {
     const l = this.lines;
     if (l && l.nature === natureCode && l.company === company && (l.session || l.reason)) return l;
@@ -460,13 +466,29 @@ export class TalentiaService extends EventTarget {
     const session = await this.openSession();
     await session.selectCompany(company);
     const orders = await session.listOrders();
-    const sample = orders.filter((o) => o.nature === natureCode).sort(newestFirst)[0];
-    if (sample) {
-      await session.openView(sample);
-      return keep({ nature: natureCode, company, session, sample: sample.number });
+    const ofNature = orders.filter((o) => o.nature === natureCode).sort(newestFirst);
+    const mine = ofNature.filter((o) => isMine(o, this.state.requester));
+    const candidates = [...mine, ...ofNature.filter((o) => !mine.includes(o))].slice(0, LINE_SAMPLE_TRIES);
+    let refused = null;
+    let viewing = session;
+    for (const sample of candidates) {
+      try {
+        await viewing.openView(sample);
+        return keep({ nature: natureCode, company, session: viewing, sample: sample.number });
+      } catch (err) {
+        if (err instanceof TalentiaError && err.kind === ErrorKind.SIGNED_OUT) throw err;
+        refused = err;
+        // Refused as an old page's read is: the next one from a new window, its list read there.
+        if (staleRead(err)) {
+          viewing = await this.openSession();
+          await viewing.selectCompany(company);
+          await viewing.listOrders();
+        }
+      }
     }
     // Usually the nature's POs are approved already: view the user's latest approved one, if Talentia offers a view.
     const approved = await this.viewOwnApproved(natureCode, company);
+    if (!approved && refused) throw refused;
     return keep(approved
       ? { nature: natureCode, company, session: approved.session, sample: approved.order.number }
       : { nature: natureCode, company, session: null, reason: 'no_sample' });
@@ -542,7 +564,7 @@ export class TalentiaService extends EventTarget {
       const { orders } = await session.listAllOrders();
       const row = orders.find((o) => sameOrder(o, order));
       const mark = await this.sessionMark().catch(() => null);
-      if (!row || !(await this.openReceiptPage(session, row, order.company || this.company))) return null;
+      if (!row || !(await this.openReceiptPage(session, row, order.company || this.company, mark))) return null;
       this.recordReceipt(session.sid, po, order.company || this.company, mark);
       try {
         const rows = await session.readLines();
@@ -569,7 +591,7 @@ export class TalentiaService extends EventTarget {
         const mark = await this.sessionMark().catch(() => null);
         let page;
         try {
-          page = await this.openReceiptPage(session, row, company);
+          page = await this.openReceiptPage(session, row, company, mark);
         } catch (err) {
           if (err?.code === 'locked') return 'locked';
           throw err;
@@ -588,15 +610,16 @@ export class TalentiaService extends EventTarget {
   // A receipt page of `row` opened in `session` (EngdeSession.openReceipt): whether Talentia said the PO is locked, or
   // opened it (no longer locked), told to `onReceiptLock({ company, po, locked })` (1.48: kept and shown by the app).
   // Another receipt form answered and not left (its Abandonner failed) is recorded as a page left open, tried again
-  // (recoverReceipts) as one whose Abandonner failed is (1.64.1).
-  async openReceiptPage(session, row, company) {
+  // (recoverReceipts) as one whose Abandonner failed is (1.64.1), with `mark`: the session's digest taken before the page
+  // was asked for (1.64.4: one taken after could be a later session's, and Abandonner replayed in someone else's window).
+  async openReceiptPage(session, row, company, mark = null) {
     let page;
     try {
       page = await session.openReceipt(row);
     } catch (err) {
       if (err?.code === 'locked') this.onReceiptLock?.({ company, po: String(row.number), locked: true });
       if (err?.receiptLeft === false) {
-        this.recordReceipt(session.sid, String(row.number), company, await this.sessionMark().catch(() => null));
+        this.recordReceipt(session.sid, String(row.number), company, mark);
         this.forgetReceipt(session.sid, { left: false });
       }
       throw err;
@@ -640,7 +663,8 @@ export class TalentiaService extends EventTarget {
   // of another session cannot be told from it by its number (reused across sign-ins, observed 2026-11-28): Abandonner
   // there could drop what someone is entering. So:
   // - this page's whose Abandonner failed: tried again while no sign-out or expiry was seen since, a quarter of an hour
-  //   at most (and its session digest, when both are known, the same); kept for the next try when it fails again;
+  //   at most, and only when its session digest (recorded before its page was asked for) is the current one (1.64.4);
+  //   kept for the next try when it fails again;
   // - those of a dead PO Boost tab (a crash): left when the digest of Finance's session cookies recorded with them is
   //   the current one (12 hours at most); else said.
   // Resolves to { left, stuck } (their PO numbers).
@@ -667,13 +691,17 @@ export class TalentiaService extends EventTarget {
         this.logFn({ level: left ? 'info' : 'warn', label: left ? 'receipt left open by a closed tab, left' : 'receipt left open by a closed tab, may stay locked' });
       }
       for (const entry of ledger.mine().filter((e) => !this.receiptWindows.has(e.sid))) {
+        // Abandonner is replayed only in a window shown to be this session's (1.64.4): the digest recorded before its page
+        // was asked for is the current one. Without one recorded, that can never be shown: said, never sent. The current
+        // one not readable now: kept, tried again next time (until it is too late, then said).
         const otherSession = !!mark && !!entry.mark && entry.mark !== mark;
-        if (otherSession || entry.at <= this.sessionEndedAt || Date.now() - entry.at > RECEIPT_RETRY_MS) {
+        if (otherSession || !entry.mark || entry.at <= this.sessionEndedAt || Date.now() - entry.at > RECEIPT_RETRY_MS) {
           ledger.drop(entry);
           out.stuck.push(entry.po);
           this.logFn({ level: 'warn', label: 'receipt not left, may stay locked' });
           continue;
         }
+        if (entry.mark !== mark) continue;
         try {
           await new EngdeSession(this.newClient(), { sid: entry.sid, csrf: null }, 'ENRDE').abandonReceipt();
           ledger.drop(entry);
@@ -836,12 +864,12 @@ export class TalentiaService extends EventTarget {
     let known = null;
     return this.withTexts(order, async (session, before) => {
       known = new Set(before.map((n) => n.id));
+      let current = null;
       if (note) {
-        const current = before.find((n) => n.id === note.id);
+        current = before.find((n) => n.id === note.id);
         if (!current) throw new TalentiaError(ErrorKind.VALIDATION, 'This shared note is no longer in Talentia: someone deleted it meanwhile.', { code: 'gone', i18n: { key: 'err.noteGone' } });
-        if (current.modifiedAt !== note.modifiedAt || current.title !== note.title || current.text !== note.text) {
-          throw new TalentiaError(ErrorKind.VALIDATION, 'This shared note was changed in Talentia meanwhile: read it again before changing it.', { code: 'changed', i18n: { key: 'err.noteChanged' } });
-        }
+        // The same note, not only the same id (1.64.4): its dates and when it was created too.
+        if (!sameNote(current, note)) throw changedNote('changing');
         if (keptAs(current, wrote)) return { listed: true, unchanged: true };
         onItsPage(session, current, order);
       } else {
@@ -853,6 +881,8 @@ export class TalentiaService extends EventTarget {
       if (note ? form.id !== note.id : form.entityId !== String(order.id) || form.entityType !== TEXT_ENTITY) {
         throw new TalentiaError(ErrorKind.PROTOCOL, 'Talentia\'s form was not for this PO\'s note.', { label: 'PO text', i18n: { key: 'err.textForm' } });
       }
+      // The form holds the note just read, not only its id (1.64.4: Talentia gives a deleted text's id to another one).
+      if (note && !formHolds(form, current)) throw changedNote('changing');
       // Its type and status: as the form holds them (a note changed), else "NOTE" when Talentia offers it.
       let { type, status } = form;
       if (!type || !status) {
@@ -874,11 +904,10 @@ export class TalentiaService extends EventTarget {
       }
     }, (after, sent, failure) => {
       // As sent; or, for a new note, the one note that appeared meanwhile when Talentia answered its list without a word,
-      // and only as Talentia could have cut it (the same title, the text sent starting with the one kept): never a note a
-      // colleague added meanwhile (1.64.1).
+      // and only as Talentia cuts it at its limits (1.64.4: never another beginning of the text sent, as a colleague's
+      // note from the same template): never a note a colleague added meanwhile (1.64.1).
       const fresh = note ? [] : after.filter((n) => !known.has(n.id));
-      const cut = (n) => n.title === wrote.title.slice(0, MAX_TITLE) && !!n.text && wrote.text.startsWith(n.text);
-      const alone = !failure && !sent.alerts?.length && sent.listed === true && fresh.length === 1 && cut(fresh[0]);
+      const alone = !failure && !sent.alerts?.length && sent.listed === true && fresh.length === 1 && keptCut(fresh[0], wrote);
       const kept = note ? after.find((n) => n.id === note.id && keptAs(n, wrote)) : fresh.find((n) => keptAs(n, wrote)) || (alone ? fresh[0] : null);
       if (kept) return { note: kept, notes: after, unchanged: !!sent.unchanged };
       // Its answer lost (a timeout, the connection cut), or a note appeared that cannot be told to be this one: Talentia
@@ -904,15 +933,25 @@ export class TalentiaService extends EventTarget {
   async deleteSharedNote(order, note) {
     let already = false;
     return this.withTexts(order, async (session, before) => {
-      const current = before.find((n) => n.id === note.id);
-      if (!current) {
+      const gone = () => {
         already = true;
         return { listed: true };
-      }
-      if (current.modifiedAt !== note.modifiedAt || current.title !== note.title || current.text !== note.text) {
-        throw new TalentiaError(ErrorKind.VALIDATION, 'This shared note was changed in Talentia meanwhile: read it again before deleting it.', { code: 'changed', i18n: { key: 'err.noteChanged' } });
-      }
+      };
+      const current = before.find((n) => n.id === note.id);
+      if (!current) return gone();
+      // The same note, not only the same id (1.64.4): its dates and when it was created too.
+      if (!sameNote(current, note)) throw changedNote('deleting');
       onItsPage(session, current, order);
+      // Its page's list read once more just before, the note still as confirmed (1.64.4): "Supprimer" deletes whatever text
+      // has that id when Talentia gets it. A PO without a view left its own texts page (textsOf): opened again first.
+      if (session.page !== 'texts') {
+        if (current.entityType !== TEXT_ENTITY) throw changedNote('deleting');
+        await session.backToSearch();
+        if (!(await session.openTexts(order))) throw changedNote('deleting');
+      }
+      const again = (await this.readNotes(session, order, current.entityType)).find((n) => n.id === note.id);
+      if (!again) return gone();
+      if (!sameNote(again, note)) throw changedNote('deleting');
       try {
         return await session.deleteText(note.id);
       } catch (err) {
@@ -920,6 +959,12 @@ export class TalentiaService extends EventTarget {
       }
     }, (after, sent, failure) => {
       if (!after.some((n) => n.id === note.id)) return { notes: after, already };
+      // Its answer lost (a timeout, the connection cut, a redirect not followed): Talentia may still delete it.
+      if (failure && (failure.outcome === 'unknown' || failure.kind === ErrorKind.TIMEOUT || failure.kind === ErrorKind.NETWORK)) {
+        throw new TalentiaError(ErrorKind.PROTOCOL, `Talentia did not answer about the note of PO ${order.number}: whether it was deleted is not known.`, {
+          outcome: 'unknown', cause: failure, notes: after, i18n: { key: 'err.noteUnknown', params: { po: order.number } },
+        });
+      }
       throw new TalentiaError(ErrorKind.VALIDATION, `Talentia did not delete the note of PO ${order.number}${failure ? ` (${failure.message})` : ''}.`, {
         outcome: 'refused', cause: failure || undefined, notes: after, i18n: { key: 'err.noteNotDeleted', params: { po: order.number } },
       });
@@ -1285,26 +1330,31 @@ export class TalentiaService extends EventTarget {
     this.setOrders(mergeOrderLists(entry, reception.orders, this.state.requester), this.ordersComplete !== false && reception.complete, receptionOk(reception));
   }
 
+  // Talentia's list of `company`'s POs received in full ('received') or closed ('closed') in the receipts function, read now
+  // (Talentia keeps which list a window shows): in `session`, else (or refused as an old page's read is) in a new window.
+  // Each PO tagged with its `source` and whether it is `mine`. Only a sign-out is thrown: otherwise `ok: false`.
+  async readModeList(mode, company, session = null) {
+    if (this.state.receptions === false) return { orders: [], complete: true, ok: false, session: null };
+    try {
+      return await readOnceMore(async (s) => {
+        await s.selectCompany(company);
+        await s.showList(mode);
+        const { orders, complete } = await s.listAllOrders();
+        return { orders: orders.map((o) => ({ ...o, source: mode, mine: isMine(o, this.state.requester) })), complete, ok: true, session: s };
+      }, () => this.openSession('ENRDE'), session);
+    } catch (err) {
+      if (err instanceof TalentiaError && err.kind === ErrorKind.SIGNED_OUT) throw err;
+      return { orders: [], complete: false, ok: false, error: err, session: null };
+    }
+  }
+
   // The receipts function's POs received in full and closed POs (1.52, observed 2026-11-30): each list in a window of
   // its own (Talentia keeps which list a window shows), tagged with its `source` ('received' | 'closed') and whether it is
   // `mine`. Kept in `closedOrders` ({ company, orders, complete, ok, at }), told as 'closed'. Only a sign-out is thrown.
   async loadClosedOrders(company = this.company) {
     if (this.closedLoading) return this.closedLoading;
     this.closedLoading = (async () => {
-      const read = async (mode) => {
-        if (this.state.receptions === false) return { orders: [], complete: true, ok: false };
-        try {
-          return await readOnceMore(async (s) => {
-            await s.selectCompany(company);
-            await s.showList(mode);
-            const { orders, complete } = await s.listAllOrders();
-            return { orders: orders.map((o) => ({ ...o, source: mode, mine: isMine(o, this.state.requester) })), complete, ok: true };
-          }, () => this.openSession('ENRDE'));
-        } catch (err) {
-          if (err instanceof TalentiaError && err.kind === ErrorKind.SIGNED_OUT) throw err;
-          return { orders: [], complete: false, ok: false, error: err };
-        }
-      };
+      const read = (mode) => this.readModeList(mode, company);
       try {
         // Each in a window of its own: read at once (1.64.1).
         const [received, closed] = await Promise.all([read('received'), read('closed')]);
@@ -1467,13 +1517,19 @@ export class TalentiaService extends EventTarget {
 
   // Cancels the latest receipt of `order` (Talentia's "Réception Annulation", 1.49), once the user confirmed it. Talentia's
   // list is read again first, in a window of its own: the receipt the user saw (`shown`: { day, by, total }) must still be
-  // the PO's latest, and Talentia must offer the action. Then the one write, recorded before (no record, no write) and
-  // after, in `journal` ({ start(entry), finish(entry) }, kind 'cancel', `target`: the receipt as shown: { day, by,
-  // amount, entryId }); then the list once more. Resolves to { outcome: 'cancelled' (the total went down: `amount` is what
-  // was taken back) | 'notCancelled' (nothing changed) | 'refused' (Talentia said why: `message`, as for a receipt already
-  // invoiced) | 'unknown', before, after, amount, last ({ day, by }: the latest receipt now), failure }. Throws, nothing
-  // written, when the receipt is no longer the one shown or cannot be cancelled (as when more of the PO is invoiced than
-  // would stay received, `target.amount` known: Talentia refuses it, lib/receipt-history.js invoicedBeyond).
+  // the PO's latest, and Talentia must offer the action. Its amount is the one confirmed (`target.amount`), which Talentia's
+  // history ("Révision", read in a window of its own) must still give its latest receipt; or, not known then, the one it
+  // gives (1.64.4: without one, nothing is sent). Talentia cancels whatever receipt is the latest when it gets the request:
+  // so the list is read once more in the window that sends it, just before (1.64.4). Then the one write, recorded before
+  // (no record, no write) and after, in `journal` ({ start(entry), finish(entry) }, kind 'cancel', `target`: the receipt as
+  // shown: { day, by, amount (as confirmed, else Talentia's history's), entryId }); then the list once more. Resolves to
+  // { outcome: 'cancelled' (the total went down by that receipt's amount, ±0.01: `amount` is what was taken back) |
+  // 'notCancelled' (Talentia answered, nothing changed) | 'refused' (Talentia said why: `message`, as for a receipt already
+  // invoiced) | 'unknown' (anything else: another change, or no answer while nothing changed yet, 1.64.4: kept
+  // unconfirmed until fresh reads settle it), before, after, amount, last ({ day, by }: the latest receipt now),
+  // failure }. Throws, nothing written, when the receipt is no longer the one shown or cannot be cancelled (as when more of
+  // the PO is invoiced than would stay received, `target.amount` known: Talentia refuses it, lib/receipt-history.js
+  // invoicedBeyond).
   // A PO received in full (1.52, its `source` 'received') is found in Talentia's list of them; once its latest receipt is
   // cancelled, Talentia lists it with the POs to receive again (observed 2026-11-30): it is looked for there first.
   async cancelReceipt(order, { shown, target = {}, journal = null }) {
@@ -1481,7 +1537,12 @@ export class TalentiaService extends EventTarget {
     const po = String(order.number);
     const mode = listModeOf(order);
     const dayOf = (o) => String(o?.raw?.dateReception || '').slice(0, 10);
+    const changed = () => new TalentiaError(ErrorKind.VALIDATION, `The latest receipt of PO ${po} is no longer the one shown.`, { code: 'changed', i18n: { key: 'err.cancelChanged', params: { po } } });
+    const asShown = (row) => Math.abs((Number(row.received) || 0) - (Number(shown.total) || 0)) <= 0.005 && dayOf(row) === shown.day
+      && String(row.raw?.receptionBy || '') === String(shown.by || '');
+    const confirmed = Number.isFinite(target.amount) ? target.amount : null;
     let found;
+    let expected;
     try {
       found = await readOnceMore(async (session) => {
         await session.selectCompany(company);
@@ -1489,9 +1550,7 @@ export class TalentiaService extends EventTarget {
         const { orders } = await session.listAllOrders();
         const row = orders.find((o) => sameOrder(o, order));
         if (!row) throw new TalentiaError(ErrorKind.VALIDATION, `PO ${po} is no longer in Talentia's list of POs to receive.`, { i18n: { key: mode ? 'err.receiptNotListedReceived' : 'err.receiptNotListed', params: { po } } });
-        if (Math.abs((Number(row.received) || 0) - (Number(shown.total) || 0)) > 0.005 || dayOf(row) !== shown.day || String(row.raw?.receptionBy || '') !== String(shown.by || '')) {
-          throw new TalentiaError(ErrorKind.VALIDATION, `The latest receipt of PO ${po} is no longer the one shown.`, { code: 'changed', i18n: { key: 'err.cancelChanged', params: { po } } });
-        }
+        if (!asShown(row)) throw changed();
         // Talentia would refuse it (more invoiced than would stay received, 1.61.1): nothing sent.
         if (invoicedBeyond({ received: row.received, invoiced: row.invoiced, amount: target.amount })) {
           throw new TalentiaError(ErrorKind.VALIDATION, `Talentia would refuse to cancel the latest receipt of PO ${po}: more is invoiced than would stay received.`, { code: 'invoiced', i18n: { key: 'err.cancelInvoiced', params: { po } } });
@@ -1500,6 +1559,23 @@ export class TalentiaService extends EventTarget {
         if (!path) throw new TalentiaError(ErrorKind.VALIDATION, `Talentia offers no cancellation for PO ${po}.`, { i18n: { key: 'err.cancelNotOffered', params: { po } } });
         return { session, row, path };
       }, () => this.openSession('ENRDE'));
+      // The receipt Talentia's history lists last (a read, in a window of its own), when its receipts add up to the total
+      // shown: the one confirmed (its day, its amount), else nothing is sent.
+      let history = null;
+      try {
+        history = await this.orderHistory(order);
+      } catch (err) {
+        if (err instanceof TalentiaError && err.kind === ErrorKind.SIGNED_OUT) throw err;
+      }
+      const latest = history && Math.abs(history.received - (Number(shown.total) || 0)) <= 0.01 ? history.receipts.at(-1) || null : null;
+      if (latest && ((target.day && latest.day !== target.day) || (confirmed != null && Math.abs(latest.amount - confirmed) > 0.01))) throw changed();
+      expected = confirmed ?? latest?.amount ?? null;
+      if (expected == null) {
+        throw new TalentiaError(ErrorKind.VALIDATION, `PO Boost could not read the amount of PO ${po}'s latest receipt in Talentia: nothing was cancelled.`, { code: 'amount', i18n: { key: 'err.cancelAmount', params: { po } } });
+      }
+      // Read once more in the window that sends it, just before: still the receipt confirmed (1.64.4).
+      const again = (await found.session.listAllOrders()).orders.find((o) => sameOrder(o, order));
+      if (!again || !asShown(again)) throw changed();
     } catch (err) {
       this.handleSignedOut(err);
       throw err;
@@ -1507,7 +1583,7 @@ export class TalentiaService extends EventTarget {
     const before = Number(found.row.received) || 0;
     const entry = {
       id: `c_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`, kind: 'cancel', company, poId: String(order.id), po, at: Date.now(),
-      outcome: 'sending', before, target: { day: shown.day, by: String(shown.by || ''), amount: Number.isFinite(target.amount) ? target.amount : null, entryId: target.entryId || null },
+      outcome: 'sending', before, target: { day: shown.day, by: String(shown.by || ''), amount: expected, entryId: target.entryId || null },
     };
     if (journal) await journal.start(entry);
     let failure = null;
@@ -1525,25 +1601,32 @@ export class TalentiaService extends EventTarget {
     let last = null;
     try {
       // Read in the window that asked for it, once Talentia answered it (1.64.1); else in a new one.
-      const list = await this.readReceptionList(null, company, failure ? null : found.session);
-      let now = list.ok ? list.orders.find((o) => sameOrder(o, order)) : null;
-      if (!now && mode && list.ok) {
-        now = await readOnceMore(async (s) => {
-          await s.selectCompany(company);
-          await s.showList(mode);
-          return (await s.listAllOrders()).orders.find((o) => sameOrder(o, order)) || null;
-        }, () => this.openSession('ENRDE'), list.session);
-      }
+      const now = await this.listedForCancel(order, company, failure ? null : found.session);
       if (now) {
         after = Number(now.received) || 0;
         last = dayOf(now) ? { day: dayOf(now), by: String(now.raw?.receptionBy || '') } : null;
-        outcome = after < before - 0.005 ? 'cancelled' : Math.abs(after - before) <= 0.005 ? 'notCancelled' : 'unknown';
+        // Cancelled: that receipt's amount taken back, no other change (1.64.4). Nothing changed: not cancelled when
+        // Talentia answered; without its answer, it may still do it (not known, until later reads tell).
+        outcome = Math.abs(before - after - expected) <= 0.01 ? 'cancelled' : Math.abs(after - before) <= 0.005 && !failure ? 'notCancelled' : 'unknown';
       }
     } catch { /* unknown */ }
     const amount = outcome === 'cancelled' ? Math.round((before - after) * 100) / 100 : null;
     if (journal) await journal.finish({ ...entry, outcome, after, amount, checkedAt: Date.now(), ...(refusal ? { message: refusal } : {}) });
     if (failure) this.handleSignedOut(failure);
     return { outcome: refusal && outcome === 'notCancelled' ? 'refused' : outcome, message: refusal, before, after, amount, last, failure };
+  }
+
+  // `order`'s row in Talentia's lists read now (in `session`, else a new window): the POs to receive, then, for a PO read
+  // from the list of POs received in full or not to receive any more, that list. Null when neither lists it. A list not
+  // read throws (only a sign-out, or its failure).
+  async listedForCancel(order, company, session = null) {
+    const list = await this.readReceptionList(null, company, session);
+    if (!list.ok) throw list.error || new TalentiaError(ErrorKind.SERVER, 'Talentia\'s list of POs to receive could not be read.', { i18n: { key: 'err.receiptList' } });
+    const row = list.orders.find((o) => sameOrder(o, order));
+    if (row) return row;
+    const full = await this.readModeList(listModeOf(order) || 'received', company, list.session);
+    if (!full.ok) throw full.error || new TalentiaError(ErrorKind.SERVER, 'Talentia\'s list of POs received in full could not be read.', { i18n: { key: 'err.listMode' } });
+    return full.orders.find((o) => sameOrder(o, order)) || null;
   }
 
   // A receipt of `order`, an approved PO still to receive (lib/talentia/receipt.js), in a window opened for it.
@@ -1784,8 +1867,10 @@ async function enterLine({ session, draft, line, index, rowIndex, row, uid, poDa
 // throw to stop (duplicate protection). `lineCodesAcknowledged`: the user accepted that line codes could not be checked
 // in advance; without it, a send whose line codes cannot be checked live stops before the header.
 // `reviewed`: what the review showed and the user confirmed ({ references: [one per line], supplier: { name, address },
-// axes: [codes] }). What is sent is exactly that: the external references as shown, and nothing is written when Talentia
-// now has another supplier, other supplier details, other analytics or another requester than the review showed.
+// axes: [codes], requester: the requester it showed }). What is sent is exactly that: the external references as shown,
+// and nothing is written when Talentia now has another supplier, other supplier details, other analytics or another
+// requester than the review showed (`reviewed.requester`, 1.64.4: not the one connected now, which a sign-in in another
+// tab may have changed since; without it, the one connected).
 export async function submitPurchaseOrder({ service, draft, journal, onStep = () => {}, guard = null, lineCodesAcknowledged = false, reviewed = null }) {
   try {
     return await sendPurchaseOrder({ service, draft, journal, onStep, guard, lineCodesAcknowledged, reviewed });
@@ -1827,7 +1912,7 @@ async function sendPurchaseOrder({ service, draft, journal, onStep, guard, lineC
   const poDateIso = frToIso(poDateFr) || todayIso();
   if (!requester || !poDateFr) throw new TalentiaError(ErrorKind.PROTOCOL, 'Talentia did not provide the requester or PO date.', { i18n: { key: 'err.noDefaults' } });
   // The PO is created for whoever is signed in to Talentia now: the requester the review showed, or nothing.
-  const reviewedRequester = String(service.state.requester || '').trim();
+  const reviewedRequester = String(reviewed?.requester || service.state.requester || '').trim();
   if (reviewedRequester && String(requester).trim().toLowerCase() !== reviewedRequester.toLowerCase()) {
     throw new TalentiaError(ErrorKind.VALIDATION, `Talentia now opens the form for requester ${requester}, not ${reviewedRequester}.`, {
       field: 'requester', outcome: 'rejected', i18n: { key: 'err.requesterChanged', params: { got: requester, expected: reviewedRequester } },

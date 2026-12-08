@@ -97,5 +97,36 @@ export function checkSharedNote({ title, text } = {}) {
 // Whether Talentia kept `note` as sent (`sent`: checkSharedNote's), whatever its line breaks.
 export const keptAs = (note, sent) => !!note && note.title === sent.title && note.text === sent.text;
 
+// Whether `note` is `sent` as Talentia would cut it at its limits (1.64.4): its title, its text (line breaks as Talentia
+// gets them, two characters each) longer than MAX_TITLE or MAX_TEXT, kept up to there; never any other prefix of it (a
+// colleague's note from the same template).
+export function keptCut(note, sent) {
+  if (!note) return false;
+  const crlf = sent.text.replace(/\n/g, '\r\n');
+  const title = sent.title.length > MAX_TITLE ? cleanTitle(sent.title.slice(0, MAX_TITLE)) : sent.title;
+  const text = crlf.length > MAX_TEXT ? cleanText(crlf.slice(0, MAX_TEXT)) : sent.text;
+  return (title !== sent.title || text !== sent.text) && note.title === title && note.text === text;
+}
+
+// Whether `a` and `b` are the same note as read: its id, title, text and dates, when it was changed, and when it was
+// created when both say it (1.64.4: Talentia gives a deleted text's id to another one).
+export const sameNote = (a, b) => !!a && !!b && a.id === b.id && a.title === b.title && a.text === b.text && a.from === b.from && a.until === b.until
+  && a.modifiedAt === b.modifiedAt && (a.createdAt == null || b.createdAt == null || a.createdAt === b.createdAt);
+
+// A day of Talentia's text form ("DD/MM/YYYY"), as a note says it (parisDay): "YYYY-MM-DD", null when empty or a day
+// thousands of years ahead (no end), undefined when not understood.
+export function formDay(value) {
+  const v = String(value ?? '').trim();
+  if (!v) return null;
+  const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(v);
+  if (!m) return undefined;
+  return Number(m[3]) >= 3000 ? null : `${m[3]}-${m[2]}-${m[1]}`;
+}
+
+// Whether Talentia's form for a note ("Modifier": openTextForm's { id, name, text, dateDebut, dateFin }) holds `note` as
+// read (1.64.4): never a change sent to another text given its id meanwhile.
+export const formHolds = (form, note) => !!form && !!note && String(form.id) === note.id && cleanTitle(form.name) === note.title
+  && cleanText(form.text) === note.text && formDay(form.dateDebut) === note.from && formDay(form.dateFin) === note.until;
+
 // Newest changed first.
 export const byNewest = (a, b) => (b.modifiedAt || b.createdAt || 0) - (a.modifiedAt || a.createdAt || 0) || Number(b.id) - Number(a.id);

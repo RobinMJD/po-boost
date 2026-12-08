@@ -1,7 +1,7 @@
 // lib/shared-notes.js: Talentia's texts of a PO read as shared notes, and a note checked before it is sent.
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { sharedNoteOf, isNoteOf, checkSharedNote, parisDay, sentLength, MAX_TITLE, MAX_TEXT } from '../../../extension/lib/shared-notes.js';
+import { sharedNoteOf, isNoteOf, checkSharedNote, parisDay, sentLength, keptCut, sameNote, formHolds, formDay, MAX_TITLE, MAX_TEXT } from '../../../extension/lib/shared-notes.js';
 
 // As listed on 2026-12-02 (its text shortened): fields as Talentia's list sends them.
 const row = {
@@ -54,5 +54,30 @@ describe('shared notes', () => {
     assert.equal(sentLength('a\nb'), 4);
     assert.deepEqual(checkSharedNote({ title: 'a', text: `${'a'.repeat(MAX_TEXT - 10)}\n`.repeat(1) + 'b'.repeat(9) }), { problem: 'textLong' });
     assert.equal(checkSharedNote({ title: 'a', text: `${'a'.repeat(MAX_TEXT - 11)}\n${'b'.repeat(9)}` }).problem, undefined);
+  });
+
+  it('takes a note for the one sent only as Talentia cuts it at its limits, never another beginning of it (1.64.4)', () => {
+    const sent = { title: 'Weekly', text: 'Status: on track' };
+    assert.equal(keptCut({ title: 'Weekly', text: 'Status:' }, sent), false, 'a colleague\'s note from the same template');
+    assert.equal(keptCut({ title: 'Weekly', text: 'Status: on track' }, sent), false, 'not cut: only the same note counts (keptAs)');
+    const long = { title: 'Weekly', text: `${'a'.repeat(MAX_TEXT - 2)}\nbc` };
+    assert.equal(keptCut({ title: 'Weekly', text: 'a'.repeat(MAX_TEXT - 2) }, long), true, 'cut at MAX_TEXT, its line break counting two');
+    assert.equal(keptCut({ title: 'Weekly', text: 'a'.repeat(MAX_TEXT - 3) }, long), false);
+    assert.equal(keptCut({ title: 'a'.repeat(MAX_TITLE), text: 'x' }, { title: `${'a'.repeat(MAX_TITLE)}b`, text: 'x' }), true);
+  });
+
+  it('a note is the one read only with its id, title, text, dates and times; Talentia\'s form only when it holds it (1.64.4)', () => {
+    const note = sharedNoteOf(row);
+    assert.equal(sameNote(note, { ...note }), true);
+    for (const change of [{ id: '3' }, { title: 'x' }, { text: 'x' }, { from: '2026-12-01' }, { until: '2027-01-31' }, { modifiedAt: 1 }, { createdAt: 1 }]) {
+      assert.equal(sameNote(note, { ...note, ...change }), false, JSON.stringify(change));
+    }
+    assert.equal(sameNote(note, { ...note, createdAt: null }), true, 'its creation compared when both say it');
+    assert.deepEqual(['', '30/11/2026', '31/12/7999', '2026-11-30', 'x'].map(formDay), [null, '2026-11-30', null, undefined, undefined]);
+    const form = { id: '2', name: ' Suivi du projet ', text: 'Phase\r\n2\r\n', dateDebut: '30/11/2026', dateFin: '' };
+    assert.equal(formHolds(form, note), true);
+    for (const change of [{ id: '3' }, { name: 'Suivi' }, { text: 'Phase 2' }, { dateDebut: '01/12/2026' }, { dateFin: '28/02/2027' }, { dateDebut: '2026-11-30' }]) {
+      assert.equal(formHolds({ ...form, ...change }, note), false, JSON.stringify(change));
+    }
   });
 });

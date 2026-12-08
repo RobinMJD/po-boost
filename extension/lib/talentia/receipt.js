@@ -72,7 +72,7 @@ export class Receipt {
       const row = orders.find((o) => sameOrder(o, order));
       if (!row) throw new TalentiaError(ErrorKind.VALIDATION, `PO ${po} is no longer in Talentia's list of POs to receive.`, { i18n: { key: 'err.receiptNotListed', params: { po } } });
       const mark = await service.sessionMark().catch(() => null);
-      const page = await service.openReceiptPage(session, row, company);
+      const page = await service.openReceiptPage(session, row, company, mark);
       if (!page) {
         throw new TalentiaError(ErrorKind.VALIDATION, `Talentia offers no partial receipt for PO ${po}.`, {
           i18n: { key: 'err.receiptNotOffered', params: { po, actions: (session.offeredActions || []).join(', ') || '—' } },
@@ -294,7 +294,8 @@ export class Receipt {
 
   // Talentia's list, in `session` (the window of the read before the write) or a new window: booked when the PO's
   // received amount grew by `amount` (±0.01), its last receipt on `date`, by this user; 'left' when the PO is no longer to
-  // receive after a receipt of all that was still expected; otherwise unknown (the user is told to look in Talentia
+  // receive and Talentia lists it with its POs received in full, this receipt its latest just as for 'booked' (1.64.4: a
+  // PO no longer listed is never taken for received without it); otherwise unknown (the user is told to look in Talentia
   // before receiving it again).
   async verify(amount, before, date, session = null) {
     let list;
@@ -304,14 +305,22 @@ export class Receipt {
       return { outcome: 'unknown', after: null, verifyError: err };
     }
     if (!list.ok) return { outcome: 'unknown', after: null, verifyError: list.error || null };
+    const me = String(this.service.state?.requester || '').toLowerCase();
+    const byOf = (row) => String(row.raw?.receptionBy || '');
+    const ours = (row) => Math.abs(row.received - (before + amount)) <= 0.01 && String(row.raw?.dateReception || '').slice(0, 10) === date
+      && byOf(row).toLowerCase() === me;
     const row = list.orders.find((o) => sameOrder(o, this.order));
     if (!row) {
-      const everything = Number.isFinite(this.totals.expected) && Math.abs(amount - this.totals.expected) <= 0.01;
-      return { outcome: everything && list.complete ? 'left' : 'unknown', after: null };
+      let full;
+      try {
+        full = await this.service.readModeList('received', this.company, list.session);
+      } catch (err) {
+        return { outcome: 'unknown', after: null, verifyError: err };
+      }
+      const there = full.ok ? full.orders.find((o) => sameOrder(o, this.order)) : null;
+      if (!there) return { outcome: 'unknown', after: null, ...(full.ok ? {} : { verifyError: full.error || null }) };
+      return { outcome: ours(there) ? 'left' : 'unknown', after: there.received, by: byOf(there) };
     }
-    const by = String(row.raw?.receptionBy || '');
-    const booked = Math.abs(row.received - (before + amount)) <= 0.01 && String(row.raw?.dateReception || '').slice(0, 10) === date
-      && by.toLowerCase() === String(this.service.state?.requester || '').toLowerCase();
-    return { outcome: booked ? 'booked' : 'unknown', after: row.received, by };
+    return { outcome: ours(row) ? 'booked' : 'unknown', after: row.received, by: byOf(row) };
   }
 }

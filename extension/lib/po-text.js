@@ -2,7 +2,7 @@
 // spreadsheet. `order`: a Talentia list row (lib/talentia/engde.js normalizeOrderRow); `status`: its progress as shown.
 import { t, getLanguage } from './i18n.js';
 import { displayMoney, displayDate } from './format.js';
-import { guardFormula } from './csv.js';
+import { guardFormula, quote } from './csv.js';
 
 const day = (v) => String(v || '').slice(0, 10);
 const oneLine = (v) => String(v ?? '').replace(/[\t\r\n]+/g, ' ').trim();
@@ -26,10 +26,12 @@ export function poSummary(order, { status = '', lang = getLanguage() } = {}) {
 
 // Tab-separated, one header line and one line per PO: a spreadsheet splits it into columns. Amounts with the
 // decimal separator of the reader's language, dates as YYYY-MM-DD. Text a spreadsheet would take for a formula gets an
-// apostrophe first, as in CSV files (1.64.1, lib/csv.js guardFormula: a PO's description could hold anything).
+// apostrophe first, as in CSV files (1.64.1, lib/csv.js guardFormula: a PO's description could hold anything). A cell
+// holding a quote is quoted the CSV way (1.64.4): a spreadsheet reads a pasted cell starting with a quote as quoted, so
+// `"=HYPERLINK(…)"` lost its quotes and became a formula; quoted, every cell reads back exactly as written.
 export function poTable(orders, { status = () => '', lang = getLanguage() } = {}) {
   const num = (n) => (Number(n) || 0).toFixed(2).replace('.', lang === 'fr' ? ',' : '.');
-  const text = (v) => guardFormula(oneLine(v));
+  const text = (v) => quote(guardFormula(oneLine(v)), '\t');
   const columns = [
     [t('or.col.number'), (o) => o.number], [t('or.col.description'), (o) => o.description], [t('cp.supplierCode'), (o) => o.supplierCode],
     [t('f.supplier'), (o) => o.supplierName], [t('f.department'), (o) => o.department], [t('f.nature'), (o) => o.nature],

@@ -11,7 +11,7 @@ import {
 import { ErrorKind, TalentiaError } from '../lib/talentia/http.js';
 import { lifeOf, lifecycleTimeline } from '../ui/lifecycle.js';
 import { openPoDetails, kv } from './po-details.js';
-import { attachmentsBlock, fileSize } from '../ui/attachments.js';
+import { attachmentsBlock, fileSize, shownName } from '../ui/attachments.js';
 import { isOn } from '../lib/features.js';
 import { insights, financeOf } from '../lib/insights.js';
 import { budgetLinesOf, budgetImpact } from '../lib/budgets.js';
@@ -46,6 +46,26 @@ export async function sendRecords(exceptDraftId) {
   return [...history.filter((e) => e.draftId !== exceptDraftId), ...inFlight];
 }
 
+// Who a review creates the PO for (1.64.4): the requester it showed, kept from when it opened. `changed()`: Talentia's
+// session is now someone else's (signed in again as another account while the review is open); `take()` makes the
+// review show the requester now and returns { before, now } (`before.requester` empty: none was shown before).
+export function reviewRequester(service) {
+  const current = () => ({ requester: String(service.state.requester || '').trim(), label: String(service.state.requesterLabel || '') });
+  let shown = current();
+  return {
+    get shown() { return shown; },
+    changed: () => {
+      const now = current().requester;
+      return service.state.status === 'connected' && !!now && now.toLowerCase() !== shown.requester.toLowerCase();
+    },
+    take() {
+      const before = shown;
+      shown = current();
+      return { before, now: shown };
+    },
+  };
+}
+
 // Same match, whenever it was found.
 const dupKey = (m) => [m.source, m.number || '', m.number ? '' : `${m.description}|${m.date}`].join('|');
 
@@ -57,7 +77,10 @@ export function openReview(ctx, draft, { onFinished, onUseAgain }) {
   const state = {
     view: 'review', dup: 'checking', matches: [], dupError: '', ackDup: false, ackUnverified: false, ackIncomplete: false, confirmed: false,
     sending: false, finished: null, rerenderResult: null, codes: null, facts: {}, sentRecord: null, rerenderNext: null,
+    requesterNote: '', round: 0,
   };
+  // The requester this review shows: the PO is sent for them only (1.64.4).
+  const requester = reviewRequester(service);
   // Codes Talentia could not check in advance (no PO of this nature to read them from) need the user's explicit word.
   // Codes typed by hand are fine once Talentia checked them live.
   const unverified = () => state.codes != null && !state.codes.live;
@@ -67,8 +90,10 @@ export function openReview(ctx, draft, { onFinished, onUseAgain }) {
 
   // The dialog follows the session: Send is only offered while connected, and result screens update after a sign-in.
   const onSession = () => {
-    if (state.view === 'review') renderFooter();
-    else if (state.view === 'result') state.rerenderResult?.();
+    if (state.view === 'review') {
+      if (requester.changed()) requesterChanged();
+      else renderFooter();
+    } else if (state.view === 'result') state.rerenderResult?.();
   };
   // The next steps after a send follow what VDoc says (who approves), as soon as it says it.
   const onVdoc = () => { if (state.view === 'result') state.rerenderNext?.(); };
@@ -122,17 +147,18 @@ export function openReview(ctx, draft, { onFinished, onUseAgain }) {
     const axes = (dep?.axes || draft.department?.axes || []).map((a) => `${a.code} ${a.label}`).join(' · ');
     const body = h('div', { class: 'stack', style: { gap: '14px' } },
       h('div', { class: 'banner warn', style: { marginBottom: 0 } }, icon('alert'), h('div', { class: 'grow' }, t('rv.warning'))),
+      state.requesterNote ? h('div', { class: 'banner bad', style: { marginBottom: 0 }, 'data-testid': 'review-requester-changed' }, icon('alert'), h('div', { class: 'grow' }, state.requesterNote)) : null,
       h('div', { class: draft.lines.length > 1 ? 'review-grid stacked' : 'review-grid' },
         h('div', { class: 'review-block' }, h('h4', null, t('rv.header')), kv([
           [t('f.supplier'), supplierText], [t('f.address'), address], [t('f.description'), draft.description.trim()],
           [t('f.department'), `${dep?.label || draft.department.label} (${draft.department.code})`], [t('f.analytics'), axes],
           [t('f.nature'), draft.nature.label], [t('f.realizationDate'), displayDate(draft.realizationDate, lang)],
-          [t('f.company'), draft.company], [t('f.requester'), service.state.requesterLabel], [t('f.headerNote'), draft.headerNote],
+          [t('f.company'), draft.company], [t('f.requester'), requester.shown.label || requester.shown.requester], [t('f.headerNote'), draft.headerNote],
         ])),
         h('div', { class: 'review-block' }, h('h4', null, draft.lines.length > 1 ? t('np.lines', { n: draft.lines.length }) : t('rv.line')), renderLines(),
           h('div', { class: 'total-box', style: { marginBottom: 0 } }, h('div', { class: 'k' }, t('sum.total')), h('div', { class: 'v', 'data-testid': 'review-total' }, displayMoney(total, lang))))),
       files().length ? h('div', { class: 'review-block', 'data-testid': 'review-files' }, h('h4', null, icon('paperclip', { size: 14 }), t('rv.files')),
-        h('ul', { class: 'rv-files' }, ...files().map((f) => h('li', null, h('span', { class: 'rv-file-name' }, f.name), h('span', { class: 'muted' }, fileSize(f.size, lang))))),
+        h('ul', { class: 'rv-files' }, ...files().map((f) => h('li', null, h('span', { class: 'rv-file-name' }, shownName(f.name)), h('span', { class: 'muted' }, fileSize(f.size, lang))))),
         h('p', { class: 'muted', style: { margin: '8px 0 0', fontSize: '12.5px' } }, t('rv.filesText'))) : null,
       renderCodesCheck(),
       renderDuplicates(),
@@ -230,7 +256,7 @@ export function openReview(ctx, draft, { onFinished, onUseAgain }) {
       [!state.confirmed, 'confirm'], [state.dup === 'checking', 'duplicates'], [state.codes == null, 'codes'],
       [!!state.codes?.problems.length, 'refused-codes'], [state.matches.length > 0 && !state.ackDup, 'ack-duplicate'],
       [unverified() && !state.ackUnverified, 'ack-unverified'], [dupIncomplete() && !state.ackIncomplete, 'ack-incomplete'],
-      [service.state.status !== 'connected', 'session'], [!!ctx.sending || state.sending, 'sending'],
+      [service.state.status !== 'connected', 'session'], [requester.changed(), 'requester'], [!!ctx.sending || state.sending, 'sending'],
     ].filter(([blocked]) => blocked).map(([, why]) => why);
   }
   const canSend = () => sendBlockers().length === 0;
@@ -250,25 +276,51 @@ export function openReview(ctx, draft, { onFinished, onUseAgain }) {
 
   // Talentia's names and the line codes, read when the review opens (all reads; the send checks everything again).
   async function runPreflight() {
+    const round = state.round;
     const [codes, supplier, department] = await Promise.allSettled([
       service.checkLineCodes(draft), service.supplierDetails(draft.supplier.code), service.departmentDetails(draft.department.code),
     ]);
     for (const r of [codes, supplier, department]) if (r.status === 'rejected') service.handleSignedOut(r.reason);
+    if (round !== state.round) return;
     state.codes = codes.status === 'fulfilled' ? codes.value : { live: false, problems: [], labels: [] };
     state.facts = { supplier: supplier.status === 'fulfilled' ? supplier.value : null, department: department.status === 'fulfilled' ? department.value : null };
     if (state.view === 'review') renderReview();
   }
 
   async function runDuplicateCheck() {
+    const round = state.round;
     try {
       const orders = await service.refreshOrders(draft.company);
-      state.matches = findPossibleDuplicates(draft, { orders, history: await sendRecords(draft.id) });
+      const matches = findPossibleDuplicates(draft, { orders, history: await sendRecords(draft.id) });
+      if (round !== state.round) return;
+      state.matches = matches;
       state.dup = 'done';
     } catch (err) {
+      if (round !== state.round) return;
       state.dup = 'error';
       state.dupError = errorText(err);
     }
     if (state.view === 'review') renderReview();
+  }
+
+  // Signed in again as someone else while the review is open (1.64.4): what the user confirmed was for the requester the
+  // review showed. The review shows the new one, says so, checks everything again (codes, names and duplicates, as they
+  // are for this account) and needs the user's word again; checks begun before are left unread (`round`). The first
+  // requester known, when none was shown, is only shown.
+  function requesterChanged() {
+    const { before, now } = requester.take();
+    if (before.requester) {
+      state.requesterNote = t('err.requesterChanged', { got: now.label || now.requester, expected: before.label || before.requester });
+      Object.assign(state, {
+        confirmed: false, ackDup: false, ackUnverified: false, ackIncomplete: false, codes: null, facts: {}, dup: 'checking', matches: [], dupError: '',
+        round: state.round + 1,
+      });
+      renderReview();
+      runDuplicateCheck();
+      runPreflight();
+      return;
+    }
+    renderReview();
   }
 
   // ----- sending -----
@@ -331,6 +383,11 @@ export function openReview(ctx, draft, { onFinished, onUseAgain }) {
       showAttention(existing);
       return;
     }
+    // Signed in as someone else since the review showed its requester (1.64.4): nothing is written, the review asks again.
+    if (requester.changed()) {
+      requesterChanged();
+      return;
+    }
     ctx.sending = true;
     modal.setDismissible(false);
     const snap = snapshot(draft);
@@ -354,6 +411,8 @@ export function openReview(ctx, draft, { onFinished, onUseAgain }) {
         references: draft.lines.map((l, i) => lineReference(l, draft, itemLabel(i))),
         supplier: { name: shown.name, address: shown.address },
         axes: (state.facts.department?.axes || draft.department?.axes || []).map((a) => a.code),
+        // The requester this review showed (1.64.4): Talentia's form must open for them, whoever PO Boost is connected as now.
+        requester: requester.shown.requester,
       };
       const res = await submitPurchaseOrder({ service, draft, journal, onStep: markStep, guard, lineCodesAcknowledged: unverified() && state.ackUnverified, reviewed });
       const entry = {
@@ -502,7 +561,7 @@ export function openReview(ctx, draft, { onFinished, onUseAgain }) {
     }
     if (chosen.length) {
       return h('div', { class: 'banner warn', 'data-testid': 'attach-chosen-later' }, icon('alert'),
-        h('div', { class: 'grow' }, tn('res.filesLater', chosen.length, { po: res.poNumber, names: chosen.map((f) => f.name).join(', ') })));
+        h('div', { class: 'grow' }, tn('res.filesLater', chosen.length, { po: res.poNumber, names: chosen.map((f) => shownName(f.name)).join(', ') })));
     }
     return res.order?.id ? h('div', { class: 'res-attach', 'data-testid': 'attach-after-send' }, icon('paperclip', { size: 18 }),
       h('div', { class: 'grow' }, h('b', null, t('res.attachTitle')), h('span', null, t('res.attachText'))),
