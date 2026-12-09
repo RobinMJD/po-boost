@@ -17,6 +17,7 @@ globalThis.chrome = { storage: { local: area } };
 const store = await import('../../../extension/lib/store.js');
 const { LEDGER_KEY } = await import('../../../extension/lib/receipt-ledger.js');
 const { MARKS_KEY } = await import('../../../extension/lib/talentia/session-mark.js');
+const { PREFS_KEY, usePrefsStorage } = await import('../../../extension/lib/prefs-memory.js');
 
 const DAY = 24 * 3600 * 1000;
 const NOW = Date.parse('2026-11-27T12:00:00Z');
@@ -121,8 +122,11 @@ describe('store: the demo', () => {
     globalThis.chrome.storage.session = session;
     try {
       await store.resetAll();
-      assert.deepEqual(removed, [LEDGER_KEY, MARKS_KEY], 'the user\'s own reset');
+      assert.deepEqual(removed, [LEDGER_KEY, MARKS_KEY, PREFS_KEY], 'the user\'s own reset, the choices remembered too (1.66)');
       removed.length = 0;
+      // The demo's remembered choices are in its page (app.js usePrefsStorage).
+      const page = [];
+      usePrefsStorage({ getItem: () => null, setItem() {}, removeItem: (key) => page.push(key) });
       await store.useDemoArea({ seed: { settings: { lang: 'fr' } }, kept: ['settings'] });
       assert.equal(store.areaInUse(), 'memory');
       await store.adoptGeneration();
@@ -130,10 +134,11 @@ describe('store: the demo', () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
       assert.deepEqual(await session.get(null), { 'demo.settings': { lang: 'en', view: 'advanced' } }, 'kept for the next start of the demo');
       await store.resetAll();
-      assert.deepEqual(removed, [], 'the demo\'s reset');
+      assert.deepEqual([removed, page], [[], [PREFS_KEY]], 'the demo\'s reset');
       assert.deepEqual(Object.keys(await store.getAll()), ['dataGeneration']);
       assert.deepEqual(await session.get(null), {}, 'its next start starts afresh');
     } finally {
+      usePrefsStorage(null);
       delete globalThis.localStorage;
       delete globalThis.chrome.storage.session;
     }

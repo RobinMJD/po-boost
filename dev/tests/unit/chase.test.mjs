@@ -1,0 +1,93 @@
+// extension/lib/chase.js (1.66): one ready message per person, in PO Boost's language, and its e-mail draft.
+import { describe, it, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { setLanguage } from '../../../extension/lib/i18n.js';
+import { chaseMessage, mailtoOf, deadlineText, MAILTO_MAX, CHASE_FIELDS, defaultFields, fieldsOf } from '../../../extension/lib/chase.js';
+
+const NB = '\u00a0';
+const receive = [
+  { number: '95501', description: 'Made-up consulting', supplier: 'Sample Ltd', left: 4000 },
+  { number: '95502', description: 'Made-up licences <pro>', supplier: '', left: 1250.5 },
+];
+
+describe('chase messages', () => {
+  before(() => { globalThis.document = { documentElement: {} }; });
+  after(() => {
+    setLanguage('en');
+    delete globalThis.document;
+  });
+
+  it('asks to receive: each PO with what is left, by the deadline; as text for Teams and as a list for a rich paste', () => {
+    setLanguage('en');
+    const m = chaseMessage({ kind: 'receive', to: 'Anna', items: receive, deadline: '2026-12-15', lang: 'en' });
+    assert.equal(m.subject, 'Receipts to enter in Talentia by 15 December');
+    assert.equal(m.text, [
+      'Hello Anna,', '',
+      'Could you enter the receipts of these 2 purchase orders in Talentia by 15 December?', '',
+      '• PO 95501 · Made-up consulting · Sample Ltd · €4,000.00 left to receive',
+      '• PO 95502 · Made-up licences <pro> · €1,250.50 left to receive', '',
+      'If there is nothing to receive this month, just tell me.', '', 'Thank you!'].join('\n'));
+    assert.match(m.html, /^<p>Hello Anna,<\/p><p>Could you .*<ul><li>PO 95501 · .*<\/li><li>PO 95502 · Made-up licences &lt;pro&gt; · .*<\/li><\/ul>/);
+    assert.match(chaseMessage({ kind: 'receive', to: '', items: receive.slice(0, 1), lang: 'en' }).text, /^Hello,\n\nCould you enter the receipt of this purchase order in Talentia\?/);
+  });
+
+  it('asks to approve, in French: how long each PO has waited; French spacing and the 1st of the month', () => {
+    setLanguage('fr');
+    const m = chaseMessage({ kind: 'approve', to: 'Jane ROE', items: [{ number: '95503', description: 'Audit', supplier: 'Exemple SA', amount: 2500, days: 1 }], lang: 'fr' });
+    assert.equal(m.subject, 'Commandes en attente de votre validation dans VDoc');
+    assert.equal(m.text.split('\n')[2], `Cette commande attend votre validation dans VDoc${NB}:`);
+    assert.match(m.text, new RegExp(`• Commande 95503 · Audit · Exemple SA · 2[\\s\\u202f]500,00${NB}€ · en attente depuis 1 jour`));
+    assert.ok(m.text.endsWith(`Merci${NB}!`));
+    assert.equal(deadlineText('2027-01-01', 'fr'), '1er janvier');
+    assert.equal(chaseMessage({ kind: 'receive', to: 'Anna', items: receive, deadline: '2026-12-31', lang: 'fr' }).subject, 'Réceptions à saisir dans Talentia d’ici le 31 décembre');
+  });
+
+  it('opens as an e-mail draft without recipient; one too long for an e-mail link is copied, the draft saying to paste it', () => {
+    setLanguage('en');
+    const short = mailtoOf({ subject: 'Receipts & more', text: 'Hello,\nline 2' });
+    assert.deepEqual(short, { href: 'mailto:?subject=Receipts%20%26%20more&body=Hello%2C%0D%0Aline%202', fits: true });
+    const items = Array.from({ length: 40 }, (_, i) => ({ number: String(95600 + i), description: 'Made-up monthly services for the team', supplier: 'Sample Ltd', left: 1000 }));
+    const long = mailtoOf(chaseMessage({ kind: 'receive', to: 'Anna', items, deadline: '2026-12-15', lang: 'en' }));
+    assert.equal(long.fits, false);
+    assert.ok(long.href.length <= MAILTO_MAX);
+    assert.match(decodeURIComponent(long.href), /^mailto:\?subject=Receipts to enter in Talentia by 15 December&body=\(The message was copied: paste it here\.\)$/);
+  });
+
+  it('includes what is ticked: by default the message as it always was; each field on or off, a total line, in French too', () => {
+    setLanguage('en');
+    assert.deepEqual(defaultFields('receive'), ['number', 'description', 'supplier', 'left', 'deadline', 'nothing']);
+    assert.deepEqual(defaultFields('approve'), ['number', 'description', 'supplier', 'amount', 'days']);
+    const base = { kind: 'receive', to: 'Anna', items: receive, deadline: '2026-12-15', lang: 'en' };
+    assert.deepEqual(chaseMessage({ ...base, fields: defaultFields('receive') }), chaseMessage(base), 'the defaults: today\'s message');
+    const items = [
+      { number: '95501', description: 'Made-up consulting', supplier: 'Sample Ltd', amount: 10000, left: 4000, received: 6000, lastDate: '2026-11-28', lastBy: 'Anna SMITH' },
+      { number: '95502', description: 'Made-up licences', supplier: 'Sample Ltd', amount: 1250.5, left: 1250.5, received: 0, lastDate: '', lastBy: '' },
+    ];
+    const all = chaseMessage({ ...base, items, fields: CHASE_FIELDS.receive.map((f) => f.key) }).text.split('\n');
+    assert.deepEqual(all.slice(4, 6), [
+      '• PO 95501 · Made-up consulting · Sample Ltd · €4,000.00 left to receive · €10,000.00 ordered · €6,000.00 received so far (60%) · last receipt on 28 Nov 2026 by Anna SMITH',
+      '• PO 95502 · Made-up licences · Sample Ltd · €1,250.50 left to receive · €1,250.50 ordered · €0.00 received so far (0%) · no receipt yet']);
+    assert.deepEqual(all.slice(6, 9), ['', 'Total left to receive: €5,250.50', '']);
+    // Supplier and amount left off, the deadline and the "nothing to receive" line too.
+    const few = chaseMessage({ ...base, items, fields: ['number', 'description'] });
+    assert.equal(few.subject, 'Receipts to enter in Talentia');
+    assert.equal(few.text, ['Hello Anna,', '', 'Could you enter the receipts of these 2 purchase orders in Talentia?', '',
+      '• PO 95501 · Made-up consulting', '• PO 95502 · Made-up licences', '', 'Thank you!'].join('\n'));
+    assert.ok(!few.html.includes('nothing to receive') && !few.html.includes('Sample'));
+    // The description alone names a PO; nothing names it: the PO number comes back.
+    assert.match(chaseMessage({ ...base, items, fields: ['description'] }).text, /\n• Made-up consulting\n/);
+    assert.deepEqual(fieldsOf('receive', ['supplier', 'left']), ['number', 'supplier', 'left']);
+    assert.deepEqual(fieldsOf('receive', ['nonsense', 'total', 'number']), ['number', 'total'], 'known ones, in order');
+    assert.deepEqual(fieldsOf('approve', 'left'), defaultFields('approve'));
+    // Approvals: the level and a total; in French.
+    setLanguage('fr');
+    const approve = [{ number: '95503', description: 'Audit', supplier: 'Exemple SA', amount: 2500, days: 3, level: 1, of: 2 }, { number: '95504', description: 'Formation', supplier: '', amount: 500, days: null, level: 2, of: null }];
+    const fr = chaseMessage({ kind: 'approve', to: 'Jane', items: approve, lang: 'fr', fields: ['number', 'amount', 'days', 'level', 'total'] }).text.split('\n');
+    assert.match(fr[4], new RegExp(`^• Commande 95503 · 2[\\s\\u202f]500,00${NB}€ · en attente depuis 3 jours · niveau 1 sur 2$`));
+    assert.match(fr[5], new RegExp(`^• Commande 95504 · 500,00${NB}€ · niveau 2$`));
+    assert.match(fr[7], new RegExp(`^Total${NB}: 3[\\s\\u202f]000,00${NB}€$`));
+    const frReceive = chaseMessage({ ...base, lang: 'fr', items, fields: ['number', 'received', 'last', 'total'] }).text;
+    assert.match(frReceive, new RegExp(`• Commande 95501 · 6[\\s\\u202f]000,00${NB}€ déjà réceptionnés \\(60${NB}%\\) · dernière réception le 28 nov\\. 2026 par Anna SMITH`));
+    assert.match(frReceive, new RegExp(`Total restant à réceptionner${NB}: 5[\\s\\u202f]250,50${NB}€`));
+  });
+});

@@ -196,6 +196,16 @@ test('signed out at first, then signs in through the SSO tab (a "PO Boost" tab g
   await waitUntil(app, async () => (await chrome.tabs.getCurrent()).active);
   const seen = paths(await mockRequests());
   for (const step of ['/talentiaAuth/callback', '/talentiaAdmin/MyApps', '/talentiaAdmin/SSOServlet']) assert.ok(seen.includes(step), step);
+  // "Talentia" in the pill opens Talentia Finance in a new tab.
+  const link = app.getByTestId('open-talentia-link');
+  assert.equal(await link.innerText(), 'Talentia');
+  const talentiaTab = context.waitForEvent('page');
+  await link.click();
+  const opened = await talentiaTab;
+  assert.match(new URL(opened.url()).pathname, /^\/talentiafinance\//);
+  await opened.close();
+  await app.bringToFront();
+  await waitStatus(app, 'connected');
 });
 
 test('the page builds its DOM without markup: no inline handler accepted, icons made of SVG elements', async () => {
@@ -669,10 +679,11 @@ test('approved POs from the receipts list show in Purchase orders, Active; colle
   await app.getByTestId('orders-refresh').click();
   const table = app.getByTestId('talentia-table');
   await table.locator('tr[data-po="95950"]').waitFor({ timeout: 20000 });
-  assert.equal(await app.locator('.orders-head a, .orders-head .btn').count(), 0, 'the title and the stages only: New purchase order is the menu\'s');
+  assert.equal(await app.locator('.orders-head a, .orders-head .btn:not([data-testid="orders-receive-month"])').count(), 0, 'the title and the stages, and Active\'s Receive this month (1.66): New purchase order is the menu\'s');
+  assert.equal(await app.getByTestId('orders-receive-month').isVisible(), false, 'Receive this month: in Active only');
   assert.equal(await table.locator('tr[data-po="95951"]').count(), 0);
   await app.getByTestId('scope-all').click();
-  await table.locator('tr[data-po="95951"]').getByText(/by ASMITH|par ASMITH/).waitFor();
+  await table.locator('tr[data-po="95951"]').getByText(/(by|par) (ASMITH|Anna SMITH)/).waitFor();
   await shot(app, '12-orders-colleagues');
   await app.getByTestId('scope-mine').click();
   await app.getByTestId('stage-active').click();
@@ -1016,6 +1027,25 @@ async function rowAction(row, id, menu = 'row-menu') {
 
 // Waits until `fn`, run in the page (async or not), gives a truthy value. page.waitForFunction takes the promise an async
 // function returns for a truthy value, and returns at once: an async check needs this.
+// Forgets the ledger (1.66: kept in buckets, poLedger:<n> and poLedger:meta, by lib/store.js; an earlier version's single key).
+const forgetLedger = (page) => page.evaluate(async () => chrome.storage.local.remove(Object.keys(await chrome.storage.local.get(null))
+  .filter((k) => k === 'poLedger' || k.startsWith('poLedger:'))));
+
+// Forgets choices of the lists, for this tab and as remembered across sessions (1.66, lib/prefs-memory.js).
+const forgetChoices = (page, keys) => page.evaluate((list) => {
+  for (const k of list) sessionStorage.removeItem(k);
+  const kept = JSON.parse(localStorage.getItem('poBoost.prefs') || '{}');
+  for (const k of list) delete kept[k];
+  localStorage.setItem('poBoost.prefs', JSON.stringify(kept));
+}, keys);
+// As when PO Boost never read the lists in this browser (1.66, ui/last-lists.js: none shown before they are read).
+// Its full list then not known to be recent either (1.66: the ledger's time of it, as seen when PO Boost connected).
+const forgetKeptLists = (page) => page.evaluate(() => {
+  window.__poBoost.keptLists = { v: 1, origin: '', companies: {} };
+  window.__poBoost.ledgerFullAt = {};
+});
+const recalled = (page, key) => page.evaluate((k) => JSON.parse(localStorage.getItem('poBoost.prefs') || '{}')[k] ?? null, key);
+
 async function waitUntil(page, fn, arg, { timeout = 20000 } = {}) {
   await until(() => page.evaluate(fn, arg), { timeout, what: `waitUntil: ${String(fn)}` });
 }
@@ -1830,7 +1860,7 @@ test('Home: where the POs stand, each count opening its stage and filter in Purc
   const count = async (id) => Number(await tiles.getByTestId(`home-tile-${id}`).getAttribute('data-count'));
   assert.ok(await count('approval') >= 2, 'yours in approval (95982, 95984)');
   assert.ok(await count('receive') >= 1, 'approved, still to receive');
-  assert.deepEqual(await app.locator('#nav .nav-group').evaluateAll((els) => els.map((e) => e.dataset.group)), ['purchasing', 'finance']);
+  assert.deepEqual(await app.locator('#nav .nav-group').evaluateAll((els) => els.map((e) => e.dataset.group)), ['purchasing', 'monitoring', 'finance']);
   assert.deepEqual(await auditUi(app), [], 'Home');
   await shot(app, '20-home');
   // "Your turn" opens Purchase orders In approval, on that filter alone, and the address keeps it.
@@ -1888,14 +1918,15 @@ test('rows: a click opens a PO; its ⋮ menu copies its number, a summary or an 
   assert.match(await details.getByTestId('po-fact-waiting').locator('.v').innerText(), /^[A-Z]/, 'the names alone, under "Waiting for"');
   assert.doesNotMatch(await details.getByTestId('po-fact-waiting').innerText(), /-\d/, 'never a negative number of days');
   assert.equal(await details.getByTestId('po-receive').count(), 0);
-  // Its sections in tabs (1.62): in approval, its progress first (with VDoc's budget); no receipts yet.
+  // Its sections in tabs (1.62): in approval, its progress first (with VDoc's budget); no receipts yet. Its follow-up
+  // (chasing its approvers) in a tab of its own (1.66).
   assert.deepEqual(await details.getByTestId('pd-tabs').getByRole('tab').evaluateAll((els) => els.map((e) => e.dataset.testid.replace('pd-tab-', ''))),
-    ['overview', 'lines', 'notes', 'files', 'details']);
+    ['overview', 'followup', 'lines', 'notes', 'files', 'details']);
   // By keyboard: the arrows go from tab to tab.
   await details.getByTestId('pd-tab-overview').focus();
   await app.keyboard.press('ArrowRight');
-  assert.equal(await details.getByTestId('pd-tab-lines').getAttribute('aria-selected'), 'true');
-  assert.equal(await app.evaluate(() => document.activeElement?.dataset.testid), 'pd-tab-lines');
+  assert.equal(await details.getByTestId('pd-tab-followup').getAttribute('aria-selected'), 'true');
+  assert.equal(await app.evaluate(() => document.activeElement?.dataset.testid), 'pd-tab-followup');
   assert.equal(await details.getByTestId('pd-panel-overview').isHidden(), true);
   await app.keyboard.press('ArrowLeft');
   assert.equal(await details.getByTestId('pd-tab-overview').getAttribute('aria-selected'), 'true');
@@ -1908,7 +1939,7 @@ test('rows: a click opens a PO; its ⋮ menu copies its number, a summary or an 
   const list = app.getByTestId('row-menu-list');
   await list.waitFor();
   assert.deepEqual(await list.locator('[role="menuitem"]').evaluateAll((els) => els.map((e) => e.dataset.testid.replace('row-menu-', ''))),
-    ['details', 'use', 'copy-number', 'copy-summary', 'copy-row', 'export', 'favorite', 'attachments', 'vdoc', 'supplier', 'spend']);
+    ['details', 'chase-approve', 'use', 'copy-number', 'copy-summary', 'copy-row', 'export', 'favorite', 'attachments', 'vdoc', 'supplier', 'spend']);
   assert.equal(await app.evaluate(() => document.activeElement?.dataset.testid), 'row-menu-details', 'the first action has the focus');
   await app.keyboard.press('ArrowUp');
   assert.equal(await app.evaluate(() => document.activeElement?.dataset.testid), 'row-menu-spend', 'up from the first: the last');
@@ -2240,6 +2271,18 @@ test('favorites and tags: a colleague\'s PO followed, tagged and filtered; in ba
   await shot(app, '51-filter-by-tag');
   await app.getByTestId('filter-clear').click();
   await row('90100').waitFor();
+  // A tag no PO holds: deleted from its chip at once (1.66); a tag in use has no such button.
+  await app.evaluate(async () => {
+    const { poMarks } = await chrome.storage.local.get('poMarks');
+    await chrome.storage.local.set({ poMarks: { ...poMarks, tags: [...poMarks.tags, { id: 'g_unused0000000001', name: 'Unused', color: 'teal' }] } });
+  });
+  const unused = app.getByTestId('mark-filters').locator('[data-testid="filter-tag-delete"][data-tag="g_unused0000000001"]');
+  await unused.waitFor({ timeout: 5000 });
+  assert.equal(await app.getByTestId('mark-filters').locator('[data-testid="filter-tag-delete"]').count(), 1, 'only the unused tag offers it');
+  await unused.click();
+  await app.getByTestId('mark-filters').locator('[data-tag="g_unused0000000001"]').first().waitFor({ state: 'detached' });
+  assert.equal((await app.evaluate(async () => (await chrome.storage.local.get('poMarks')).poMarks.tags.map((tg) => tg.name))).includes('Unused'), false);
+  assert.deepEqual(await auditUi(app), [], 'tag filters');
   await app.getByTestId('stage-active').click();
   await app.getByTestId('talentia-table').locator('tr[data-po="95890"] [data-testid="po-favorite"][aria-pressed="true"]').waitFor({ timeout: 20000 });
 
@@ -2472,7 +2515,7 @@ test('settings: seven tabs, each setting in one; each choice says its default an
 test('settings: lists can open with colleagues\' POs and compact rows, kept in backups with the view; Settings tabs keep their address', async () => {
   await closeDialogs(app);
   // The box above the lists was used in this tab: the preference applies once it is forgotten.
-  await app.evaluate(() => ['orders.colleagues', 'orders.scope'].forEach((k) => sessionStorage.removeItem(k)));
+  await forgetChoices(app, ['orders.colleagues', 'orders.scope']);
   const rowHeight = () => app.getByTestId('talentia-table').locator('tbody tr').first().evaluate((tr) => tr.getBoundingClientRect().height);
   await app.getByTestId('nav-orders').click();
   await app.getByTestId('stage-all').click();
@@ -2529,7 +2572,7 @@ test('settings: lists can open with colleagues\' POs and compact rows, kept in b
       const { settings } = await chrome.storage.local.get('settings');
       return settings?.colleagues === false && settings?.dense === false;
     });
-    await app.evaluate(() => ['orders.colleagues', 'orders.scope'].forEach((k) => sessionStorage.removeItem(k)));
+    await forgetChoices(app, ['orders.colleagues', 'orders.scope']);
     await waitStatus(app, 'connected', 30000);
   }
 });
@@ -2566,7 +2609,7 @@ test('receipts: entered without opening anything in Talentia, more than expected
   assert.match(await page.getByTestId('po-fact-remaining').innerText(), /€19,440\.00/);
   assert.match(await page.getByTestId('po-fact-last').innerText(), /Last receipt\s+No receipt yet/i);
   assert.deepEqual(await page.getByTestId('pd-tabs').getByRole('tab').evaluateAll((els) => els.map((e) => e.dataset.testid.replace('pd-tab-', ''))),
-    ['overview', 'receipts', 'lines', 'notes', 'files', 'details']);
+    ['overview', 'receipts', 'followup', 'lines', 'notes', 'files', 'details']);
   await page.getByTestId('pd-panel-overview').getByTestId('po-received').waitFor();
   assert.deepEqual(await auditUi(app), [], 'an active PO\'s page');
   await shot(app, '72-po-active');
@@ -2748,7 +2791,7 @@ test('a PO locked in Talentia: said in the list, on its page and in its receipt,
     await app.waitForFunction(() => /10 J/.test(document.querySelector('[data-testid="po-fact-ordered"]')?.innerText || ''), null, { timeout: 20000 });
     assert.match(await page.getByTestId('po-fact-received').innerText(), /€1,900\.00\s+20% received \/ 2 J/);
     assert.match(await page.getByTestId('po-fact-remaining').innerText(), /€7,600\.00\s+80% left \/ 8 J/);
-    assert.match(await page.getByTestId('po-fact-last').innerText(), /by adam/, 'received in Talentia: no units known');
+    assert.match(await page.getByTestId('po-fact-last').innerText(), /by (adam|Paul ADAM)/, 'received in Talentia: no units known');
     // The rate behind its days, on request (1.59): its lines' unit price, Talentia's.
     const showRate = page.getByTestId('po-rate-show');
     assert.deepEqual([await showRate.innerText(), await showRate.getAttribute('aria-expanded'), await page.getByTestId('po-rate-value').count()], ['Rate', 'false', 0]);
@@ -2776,7 +2819,7 @@ test('a PO locked in Talentia: said in the list, on its page and in its receipt,
   await dialog.getByTestId('rd-close').click();
   await page.getByTestId('po-locked').waitFor({ state: 'detached', timeout: 10000 });
   // Booked with PO Boost: the last receipt in units.
-  await app.waitForFunction(() => /1 J · by jdoe/.test(document.querySelector('[data-testid="po-fact-last"]')?.innerText || ''), null, { timeout: 20000 });
+  await app.waitForFunction(() => /1 J · by (jdoe|John DOE)/.test(document.querySelector('[data-testid="po-fact-last"]')?.innerText || ''), null, { timeout: 20000 });
   assert.match(await page.getByTestId('po-fact-received').innerText(), /€2,850\.00\s+30% received \/ 3 J/);
   await app.keyboard.press('Escape');
   await page.waitFor({ state: 'detached' });
@@ -2817,7 +2860,8 @@ test('a PO said locked is checked again: by itself as its page opens (still lock
     const checked = banner.getByTestId('po-locked-checked');
     await checked.waitFor({ timeout: 20000 });
     assert.match(await checked.innerText(), /^Still locked when checked at \d\d:\d\d\.$/);
-    assert.match(await banner.innerText(), /^Locked in Talentia since \d\d:\d\d/);
+    // Said 10 minutes ago: the day is said too just after midnight.
+    assert.match(await banner.innerText(), /^Locked in Talentia since (\d{1,2} \w+, )?\d\d:\d\d/);
     assert.equal(await toasts('still locked').count(), 0, 'by itself: quietly');
     assert.deepEqual([...mock.state.locks.values()], ['someone else'], 'a locked PO opens nothing');
     const check = banner.getByTestId('po-locked-check');
@@ -2944,7 +2988,8 @@ test('this month\'s receipt goes from green to yellow, orange and red as it fall
     await cell.hover();
     const tooltip = tab.getByTestId('tooltip');
     await tooltip.waitFor();
-    assert.deepEqual([await tooltip.locator('.tooltip-title').innerText(), await tooltip.locator('.tooltip-meta').innerText(), await tooltip.locator('.tooltip-advice').innerText()],
+    // A login shows as its name once PO Boost knows it (1.66, ui/people.js).
+    assert.deepEqual([await tooltip.locator('.tooltip-title').innerText(), (await tooltip.locator('.tooltip-meta').innerText()).replace('John DOE', 'jdoe'), await tooltip.locator('.tooltip-advice').innerText()],
       ['To receive · Dec · 3 days left', `Last receipt on 20 Nov ${y}, by jdoe.`, 'Urgent: get each external resource\'s time today and enter this receipt by the end of 15 Dec (23:59, Paris time): finance runs the accruals on 1 Jan.']);
     assert.match(await tooltip.locator('.tooltip-body').innerText(), /^Approved and running: nothing received yet for December, due by the end of 15 Dec/);
     assert.match(await tooltip.getAttribute('class'), /\brich\b.*\btone-bad\b/);
@@ -3035,7 +3080,7 @@ test('a PO\'s receipts on its page: the latest one cancelled (Talentia takes bac
   await receipts.getByTestId('rh-row').first().waitFor({ timeout: 10000 });
   assert.equal(await receipts.innerText().then((x) => /Received in all/.test(x)), false, 'what is received in all: the key figure, not said again');
   await app.waitForFunction(() => document.querySelector('[data-testid="pd-tab-receipts-count"]')?.textContent === '1', null, { timeout: 10000 });
-  assert.match(await receipts.getByTestId('rh-row').first().innerText(), /adam/);
+  assert.match(await receipts.getByTestId('rh-row').first().innerText(), /adam|Paul ADAM/);
   const offered = receipts.getByTestId('rh-cancel');
   await offered.waitFor({ timeout: 10000 });
   assert.equal(await offered.getAttribute('data-may-be-booked'), '1');
@@ -3059,7 +3104,7 @@ test('a PO\'s receipts on its page: the latest one cancelled (Talentia takes bac
   await receipts.getByTestId('rh-cancel').waitFor({ timeout: 20000 });
   const rows = () => receipts.getByTestId('rh-row').evaluateAll((els) => els.map((e) => `${e.dataset.day}:${e.dataset.state}`));
   assert.deepEqual(await rows(), [`${today}:booked`, `${oldDay}:booked`]);
-  assert.match(await receipts.getByTestId('rh-row').first().innerText(), /€1,440\.00\s+2 J[\s\S]*jdoe, with PO Boost/);
+  assert.match(await receipts.getByTestId('rh-row').first().innerText(), /€1,440\.00\s+2 J[\s\S]*(jdoe|John DOE), with PO Boost/);
   assert.deepEqual(await auditUi(app), [], 'a PO\'s receipts');
   await shot(app, '74-po-receipts');
   // Cancelled after a confirmation that says what Talentia does; kept in the list, said cancelled; the one before it is
@@ -3202,7 +3247,7 @@ test('a PO without days in Talentia (a line entered as an amount) is counted in 
   await receipt.getByTestId('rd-close').click();
   await poTab(page, 'receipts');
   await app.waitForFunction(() => /€1,900\.00\s+≈ 2 J/.test(document.querySelector('[data-testid="po-receipts"] [data-testid="rh-row"]')?.innerText || ''), null, { timeout: 20000 });
-  await app.waitForFunction(() => /≈ 2 J · by jdoe/.test(document.querySelector('[data-testid="po-fact-last"]')?.innerText || ''), null, { timeout: 20000 });
+  await app.waitForFunction(() => /≈ 2 J · by (jdoe|John DOE)/.test(document.querySelector('[data-testid="po-fact-last"]')?.innerText || ''), null, { timeout: 20000 });
   assert.match(await fact('received'), /38% received \/ ≈ 22 J$/);
   await shot(app, '77-po-days-estimated');
   await app.keyboard.press('Escape');
@@ -3265,7 +3310,7 @@ test('a PO\'s receipts as Talentia keeps them (its Révision), each with the inv
   await receipts.getByTestId('rh-row').first().waitFor({ timeout: 20000 });
   assert.equal((mock.state.revisionReads || 0) - readsBefore, 1, 'Talentia\'s history read once');
   assert.deepEqual(await receipts.getByTestId('rh-row').evaluateAll((els) => els.map((e) => `${e.dataset.n}:${e.dataset.day}`)), [`2:${day(0, 1)}`, `1:${day(2, 24)}`]);
-  assert.match(await receipts.getByTestId('rh-row').nth(0).innerText(), /Receipt 2 · latest[\s\S]*€14,177\.90[\s\S]*tnguyen/);
+  assert.match(await receipts.getByTestId('rh-row').nth(0).innerText(), /Receipt 2 · latest[\s\S]*€14,177\.90[\s\S]*(tnguyen|Tam NGUYEN)/);
   assert.match(await receipts.getByTestId('rh-row').nth(1).innerText(), /Receipt 1[\s\S]*€23,200\.20/);
   assert.match(await receipts.getByTestId('rh-invoiced-all').innerText(), /^Invoiced in all: €23,200\.17$/);
   assert.equal(await page.getByTestId('pd-tab-receipts-count').innerText(), '2');
@@ -3297,7 +3342,7 @@ test('a PO\'s receipts as Talentia keeps them (its Révision), each with the inv
   await row.getByTestId('po-open').click();
   await poTab(page, 'receipts');
   await receipts.getByTestId('rh-history-failed').waitFor({ timeout: 20000 });
-  assert.match(await receipts.getByTestId('rh-row').first().innerText(), /tnguyen/);
+  assert.match(await receipts.getByTestId('rh-row').first().innerText(), /tnguyen|Tam NGUYEN/);
   await mock.setScenario({ revision: null });
   await app.keyboard.press('Escape');
   await page.waitFor({ state: 'detached' });
@@ -3423,8 +3468,8 @@ test('Closed and All: Talentia\'s full list ("Tous"), its POs received in full a
   // Only these POs: the ledger forgets those of the tests before (Purchase orders opened afterwards reads it anew).
   await app.getByTestId('nav-home').click();
   await app.waitForFunction(() => !window.__poBoost.service.closedLoading, null, { timeout: 30000 });
-  await app.evaluate(() => chrome.storage.local.remove('poLedger'));
-  await app.evaluate(() => sessionStorage.removeItem('orders.period'));
+  await forgetLedger(app);
+  await forgetChoices(app, ['orders.period']);
   await app.getByTestId('nav-orders').click();
   await app.getByTestId('stage-active').click();
   await app.getByTestId('orders-refresh').click();
@@ -3432,7 +3477,9 @@ test('Closed and All: Talentia\'s full list ("Tous"), its POs received in full a
   await table.locator('tr[data-po="97601"]').waitFor({ timeout: 20000 });
   await app.waitForFunction(() => !document.querySelector('[data-testid="orders-progress"]') && !window.__poBoost.service.closedLoading, null, { timeout: 30000 });
   assert.equal(await app.getByTestId('orders-period').count(), 0, 'Active: no period');
-  // All reads Talentia's full list itself (one list, "Tous"), then shows its POs received in full and closed ones too.
+  // All reads Talentia's full list itself (one list, "Tous") when not read in the last 6 hours (1.66: none known here
+  // now), then shows its POs received in full and closed ones too.
+  await forgetKeptLists(app);
   await app.evaluate(() => { window.__poBoost.service.closedOrders = null; });
   await app.getByTestId('stage-all').click();
   await table.locator('tr[data-po="97602"]').waitFor({ timeout: 20000 });
@@ -3467,7 +3514,7 @@ test('Closed and All: Talentia\'s full list ("Tous"), its POs received in full a
   await table.locator('tr[data-po="97603"]').waitFor({ state: 'detached' });
   assert.ok((await shown()).includes('97602'));
   assert.equal(await chip('closedOut').count(), 0, 'its count follows: none left in the period');
-  assert.equal(await app.evaluate(() => sessionStorage.getItem('orders.period')), 'fy');
+  assert.equal(await recalled(app, 'orders.period'), 'fy', 'remembered across sessions (1.66)');
   // Closed: the same period, kept for the tab; what the period hides is said, All periods one click away.
   await app.getByTestId('stage-closed').click();
   await table.locator('tr[data-po="97602"]').waitFor({ timeout: 20000 });
@@ -3622,6 +3669,8 @@ test('connecting, the approved POs read in the background: Active says they are 
   const row = app.getByTestId('talentia-table').locator('tr[data-po="97500"]');
   await row.waitFor({ timeout: 20000 });
   // Connected again (as when PO Boost opens), Talentia slow to list the approved POs: its answers held until checked.
+  // Never read in this browser: nothing to show meanwhile (the lists as last read: the next test).
+  await forgetKeptLists(app);
   const release = mock.hold(({ method, fn }) => method === 'POST' && fn === 'ENRDE');
   const progress = app.getByTestId('orders-progress');
   try {
@@ -3632,6 +3681,10 @@ test('connecting, the approved POs read in the background: Active says they are 
     assert.equal(await progress.locator('li[data-step="entry"]').getAttribute('data-status'), 'done');
     assert.doesNotMatch(await app.locator('body').innerText(), /No PO to receive/);
     assert.doesNotMatch(await app.getByTestId('stage-active').innerText(), /\d/, 'no count until they are read');
+    // Each tab waiting for them says so (1.66): Active and All; Closed for Talentia's full list, read after them.
+    assert.deepEqual(await app.locator('[data-testid^="stage-wait-"]').evaluateAll((els) => els.map((e) => e.dataset.testid)),
+      ['stage-wait-active', 'stage-wait-closed', 'stage-wait-all']);
+    assert.equal(await app.getByTestId('stage-wait-active').getAttribute('aria-label'), 'Reading Talentia\'s approved POs still to receive…');
     assert.equal(await app.getByTestId('quick-all').count(), 0, 'no filter counts either');
     assert.equal(await app.getByTestId('orders-receive-month').isVisible(), false, 'nor a count of POs to receive');
     await shot(app, '15b-orders-approved-loading');
@@ -3647,6 +3700,299 @@ test('connecting, the approved POs read in the background: Active says they are 
   await row.waitFor({ timeout: 20000 });
   assert.equal(await progress.count(), 0);
   assert.match(await app.getByTestId('stage-active').innerText(), /\d/);
+  await app.getByTestId('stage-wait-active').waitFor({ state: 'detached' });
+});
+
+test('connecting, Talentia\'s full list read by itself after the approved POs (1.66): Active listed meanwhile, Closed and All marked until it is there; read once, Closed opened meanwhile following it', async () => {
+  await closeDialogs(app);
+  await app.bringToFront();
+  await waitStatus(app, 'connected', 30000);
+  await mock.setScenario({ orders: [
+    { numeroEngagement: '97510', libelle: 'Run - to receive, listed first', statusEngagement: '2', montantEngage: 5000, montantReception: 0 },
+    { numeroEngagement: '97511', libelle: 'Licences - received in full, in the full list', statusEngagement: '3', valueSatut: 'Réceptionné', montantEngage: 2400, montantReception: 2400,
+      dateEngagement: localDay(), dateReception: localDay(), receptionBy: 'jdoe' },
+  ] });
+  await app.getByTestId('nav-orders').click();
+  await app.getByTestId('stage-active').click();
+  await app.waitForFunction(() => !window.__poBoost.service.closedLoading, null, { timeout: 30000 });
+  // As when PO Boost first opens: its full list never read (1.66: so read as it connects); Talentia slow to give it (10 s
+  // observed 2026-12-08).
+  await forgetKeptLists(app);
+  await app.evaluate(() => {
+    const service = window.__poBoost.service;
+    service.closedOrders = null;
+    window.__wantsFullList = service.wantsFullList;
+    service.wantsFullList = null;
+  });
+  const pressed = () => mock.state.requests.filter((r) => /method=allAction/.test(r.path)).length;
+  const before = pressed();
+  await mock.setScenario({ allListDelayMs: 4000 });
+  const table = app.getByTestId('talentia-table');
+  const waits = () => app.locator('[data-testid^="stage-wait-"]').evaluateAll((els) => els.map((e) => e.dataset.testid));
+  try {
+    // Connecting, the entry list held: every Talentia stage waits, In approval for it.
+    const release = mock.hold(({ fn }) => fn === 'ENGDE');
+    try {
+      await app.evaluate(() => { window.__poBoost.service.connect(); });
+      await app.getByTestId('stage-wait-approval').waitFor({ timeout: 10000 });
+      assert.deepEqual(await waits(), ['stage-wait-approval', 'stage-wait-active', 'stage-wait-closed', 'stage-wait-all']);
+      assert.equal(await app.getByTestId('stage-wait-approval').getAttribute('aria-label'), 'Reading Talentia\'s POs being entered or awaiting approval…');
+    } finally {
+      release();
+    }
+    await table.locator('tr[data-po="97510"]').waitFor({ timeout: 20000 });
+    await app.waitForFunction(() => window.__poBoost.service.closedLoading && document.querySelector('[data-testid="stage-wait-all"]'), null, { timeout: 10000 });
+    assert.deepEqual(await waits(), ['stage-wait-closed', 'stage-wait-all']);
+    assert.match(await app.getByTestId('stage-active').innerText(), /\d/);
+    for (const id of ['closed', 'all']) assert.doesNotMatch(await app.getByTestId(`stage-${id}`).innerText(), /\d/, `${id}: no count until it is read`);
+    assert.equal(await app.getByTestId('stage-wait-closed').getAttribute('aria-label'), 'Reading Talentia\'s full list (received in full and closed POs included)…');
+    assert.deepEqual(await auditUi(app), [], 'its tabs marked');
+    await app.evaluate(() => document.querySelectorAll('.toast').forEach((el) => el.remove()));
+    await shot(app, '15c-orders-full-list-loading');
+    // Closed opened meanwhile: what PO Boost kept shows, the read on its way followed.
+    await app.getByTestId('stage-closed').click();
+    await app.getByTestId('closed-note').getByTestId('closed-wait').waitFor();
+    assert.ok(await app.evaluate(() => !!window.__poBoost.service.closedLoading), 'still on its way');
+    await table.locator('tr[data-po="97511"]').waitFor({ timeout: 20000 });
+    await app.getByTestId('stage-wait-closed').waitFor({ state: 'detached' });
+    assert.deepEqual(await waits(), []);
+    for (const id of ['closed', 'all']) assert.match(await app.getByTestId(`stage-${id}`).innerText(), /\d/);
+    assert.equal(await app.getByTestId('closed-wait').count(), 0);
+    assert.equal(pressed() - before, 1, 'read once');
+  } finally {
+    await mock.setScenario({ allListDelayMs: 0 });
+    await app.evaluate(() => { window.__poBoost.service.wantsFullList = window.__wantsFullList; });
+  }
+});
+
+test('instant start (1.66): PO Boost opening shows the lists as last read at once, "as of" their time and without a receipt, until read live; the full list read again as it connects only when due; shown again after a while, the lists read once', async () => {
+  await closeDialogs(app);
+  await app.bringToFront();
+  await waitStatus(app, 'connected', 30000);
+  const today = localDay();
+  await mock.setScenario({ orders: [
+    { numeroEngagement: '97520', libelle: 'Run - kept, shown at once', statusEngagement: '2', montantEngage: 3000, montantReception: 0 },
+    { numeroEngagement: '97521', libelle: 'Licences - received in full, kept', statusEngagement: '3', valueSatut: 'Réceptionné', montantEngage: 1200, montantReception: 1200,
+      dateEngagement: today, dateReception: today, receptionBy: 'jdoe' },
+  ] });
+  const table = app.getByTestId('talentia-table');
+  const pressed = () => mock.state.requests.filter((r) => /method=allAction/.test(r.path)).length;
+  await app.getByTestId('nav-orders').click();
+  await app.getByTestId('stage-closed').click();
+  await app.getByTestId('orders-refresh').click();
+  await table.locator('tr[data-po="97521"]').waitFor({ timeout: 20000 });
+  await app.waitForFunction(() => !window.__poBoost.service.closedLoading, null, { timeout: 30000 });
+  await app.getByTestId('stage-active').click();
+  await table.locator('tr[data-po="97520"]').waitFor({ timeout: 20000 });
+  // Kept in the browser a moment after each read, by company: the usual lists and the full list.
+  await waitUntil(app, async () => {
+    const c = (await chrome.storage.local.get('listSnapshot')).listSnapshot?.companies?.['100001'];
+    return c?.orders?.some((o) => o.number === '97520') && c?.closed?.orders?.some((o) => o.number === '97521');
+  });
+  const before = pressed();
+  // PO Boost opened again, Talentia slow to answer: its lists at once, as last read.
+  const release = mock.hold(({ fn }) => fn === 'ENGDE');
+  try {
+    await app.reload();
+    await app.waitForSelector('[data-testid="session-pill"]');
+    const row = table.locator('tr[data-po="97520"]');
+    await row.waitFor({ timeout: 10000 });
+    assert.equal(await app.getByTestId('session-pill').getAttribute('data-status'), 'connecting');
+    assert.equal(await row.getAttribute('data-stale'), '1');
+    const asOf = app.getByTestId('orders-as-of');
+    assert.equal(await asOf.getAttribute('data-why'), 'ls.connecting');
+    assert.match(await asOf.getByTestId('orders-as-of-time').innerText(), /^as of \d\d:\d\d$/);
+    assert.equal(await row.getByTestId('receipt-open').count(), 0, 'no receipt from what is kept');
+    assert.equal(await row.getByTestId('receipt-wait').isDisabled(), true);
+    assert.equal(await app.getByTestId('stage-active').locator('.count').getAttribute('data-stale'), '1');
+    assert.equal(await app.getByTestId('orders-receive-month').isVisible(), false);
+    assert.deepEqual(await auditUi(app), [], 'the lists as last read');
+    await app.evaluate(() => document.querySelectorAll('.toast').forEach((el) => el.remove()));
+    await shot(app, '15d-orders-as-of');
+  } finally {
+    release();
+  }
+  // Read live: they replace what was kept, receipts offered again.
+  await waitStatus(app, 'connected', 30000);
+  await table.locator('tr[data-po="97520"]:not([data-stale])').getByTestId('receipt-open').waitFor({ timeout: 20000 });
+  assert.equal(await app.getByTestId('orders-as-of').count(), 0);
+  // Its full list read minutes ago and no PO left the lists: not read again as PO Boost connects, nor as Closed or a
+  // Finance page opens (under 6 hours old): shown as last read, "as of" its time. Refresh reads it.
+  await app.waitForFunction(() => { const s = window.__poBoost.service; return !s.receptionLoading && !s.closedPending && !s.closedLoading; }, null, { timeout: 20000 });
+  assert.equal(pressed() - before, 0, 'not read again as PO Boost connects');
+  await app.getByTestId('stage-closed').click();
+  await table.locator('tr[data-po="97521"]').waitFor({ timeout: 20000 });
+  assert.match(await app.getByTestId('closed-as-of').innerText(), /^as of \d\d:\d\d$/);
+  assert.equal(await table.locator('tr[data-po="97521"]').getAttribute('data-stale'), '1');
+  await app.getByTestId('nav-overview').click();
+  await app.getByTestId('ov-coverage').waitFor({ timeout: 20000 });
+  await app.getByTestId('nav-orders').click();
+  await app.getByTestId('stage-closed').click();
+  await table.locator('tr[data-po="97521"]').waitFor({ timeout: 20000 });
+  assert.equal(pressed() - before, 0, 'Closed and the overview opened: not read again');
+  await app.getByTestId('orders-refresh').click();
+  await app.waitForFunction(() => document.querySelector('[data-testid="talentia-table"] tr[data-po="97521"]')?.dataset.stale !== '1' && !window.__poBoost.service.closedLoading, null, { timeout: 30000 });
+  assert.equal(pressed() - before, 1, 'Refresh: read');
+  // A PO left the usual lists since: read again as PO Boost connects.
+  await mock.setScenario({ orders: [
+    { numeroEngagement: '97521', libelle: 'Licences - received in full, kept', statusEngagement: '3', valueSatut: 'Réceptionné', montantEngage: 1200, montantReception: 1200,
+      dateEngagement: today, dateReception: today, receptionBy: 'jdoe' },
+  ] });
+  await app.getByTestId('stage-active').click();
+  await app.evaluate(() => { window.__poBoost.service.connect(); });
+  await app.waitForFunction(() => { const s = window.__poBoost.service; return s.state.status === 'connected' && !s.receptionLoading && !s.closedPending && !s.closedLoading; }, null, { timeout: 30000 });
+  assert.equal(pressed() - before, 2, '97520 left the lists: read as PO Boost connects');
+  // Hidden, then shown again with lists older than 10 minutes: read once.
+  const reads = () => mock.state.requests.filter((r) => r.path.includes('criteresENGDE.action')).length;
+  await app.evaluate(() => {
+    window.__poBoost.service.ordersAt = Date.now() - 11 * 60e3;
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  const was = reads();
+  await app.evaluate(() => {
+    delete document.visibilityState;
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await until(() => reads() > was, { timeout: 20000, what: 'the lists read as the tab shows again' });
+  await app.waitForFunction(() => !window.__poBoost.service.receptionLoading && Date.now() - window.__poBoost.service.ordersAt < 60e3, null, { timeout: 20000 });
+});
+
+test('a long list (1.66): its first 100 rows drawn, more as it scrolls or all at once; search, selection and counts cover every PO; a row the pointer rests on read ahead without opening its view; a PO page opened again shows its lines at once', async () => {
+  await closeDialogs(app);
+  await app.bringToFront();
+  await waitStatus(app, 'connected', 30000);
+  await mock.setScenario({ orders: Array.from({ length: 230 }, (_, i) => ({
+    numeroEngagement: String(98000 + i), libelle: `Long list ${i}`, statusEngagement: '2', montantEngage: 100 + i, montantReception: 0,
+  })) });
+  await app.getByTestId('nav-orders').click();
+  await app.getByTestId('stage-active').click();
+  await forgetChoices(app, ['orders.scope']);
+  await app.getByTestId('scope-mine').click();
+  await app.getByTestId('orders-refresh').click();
+  const table = app.getByTestId('talentia-table');
+  await app.waitForFunction(() => document.querySelector('[data-testid="talentia-table"]')?.dataset.rows === '230', null, { timeout: 30000 });
+  const drawnRows = () => table.locator('tbody tr[data-key]').count();
+  assert.equal(await drawnRows(), 100);
+  assert.equal(await app.getByTestId('orders-more-text').innerText(), '100 of 230 POs shown');
+  assert.match(await app.getByTestId('stage-active').locator('.count').innerText(), /^230/);
+  // Search finds a PO not drawn yet.
+  await app.getByTestId('orders-filter').fill('Long list 229');
+  await table.locator('tr[data-po="98229"]').waitFor();
+  await app.getByTestId('orders-filter').fill('');
+  await app.waitForFunction(() => document.querySelectorAll('[data-testid="talentia-table"] tbody tr[data-key]').length === 100);
+  // Every PO ticked, drawn or not.
+  await app.getByTestId('select-all').check();
+  await app.getByTestId('bulk-host').getByTestId('bulk-count').filter({ hasText: /230 ticked/ }).waitFor();
+  await app.getByTestId('bulk-host').getByTestId('bulk-clear').click();
+  // More as the list scrolls to its end; then all.
+  await app.getByTestId('orders-more').scrollIntoViewIfNeeded();
+  await app.waitForFunction(() => document.querySelectorAll('[data-testid="talentia-table"] tbody tr[data-key]').length >= 200, null, { timeout: 10000 });
+  assert.deepEqual(await auditUi(app), [], 'a long list');
+  await shot(app, '15e-orders-long-list');
+  await app.getByTestId('orders-show-all').click();
+  await app.getByTestId('orders-more').waitFor({ state: 'detached' });
+  assert.equal(await drawnRows(), 230);
+  // Read ahead while the pointer rests on a row: its receipts ("Révision"), never its view (opening it moves the PO's
+  // texts, README §7.8: only the user does).
+  await app.evaluate(() => window.scrollTo(0, 0));
+  const views = () => mock.state.requests.filter((r) => r.path.includes('initSaisie')).length;
+  const viewsBefore = views();
+  const row = table.locator('tr[data-po="98005"]');
+  await row.hover();
+  const kept = (kind) => app.evaluate(([k, po]) => {
+    const s = window.__poBoost.service;
+    return s.cachedDetail(k, s.orders.find((o) => o.number === po)) !== undefined;
+  }, [kind, '98005']);
+  await until(() => kept('history'), { what: 'its receipts read ahead' });
+  await new Promise((resolve) => setTimeout(resolve, 1000));
+  assert.deepEqual([views() - viewsBefore, await kept('lines')], [0, false], 'a hover alone never opens its view');
+  // Its page opened: its view read (the user's decision); opened again, its lines show at once while Talentia's view of
+  // it is read again (held here).
+  const page = app.getByTestId('po-details');
+  await row.getByTestId('po-open').click();
+  await poTab(page, 'lines');
+  await page.getByTestId('po-lines-table').waitFor({ timeout: 20000 });
+  assert.ok(views() - viewsBefore >= 1, 'its page opened: its view read');
+  await app.keyboard.press('Escape');
+  await page.waitFor({ state: 'detached' });
+  const release = mock.hold(({ path }) => path.includes('listaction'));
+  try {
+    await row.getByTestId('po-open').click();
+    await poTab(page, 'lines');
+    await page.getByTestId('po-lines-table').waitFor({ timeout: 5000 });
+  } finally {
+    release();
+  }
+  await app.keyboard.press('Escape');
+  await page.waitFor({ state: 'detached' });
+});
+
+test('saved views (1.66): a view of the list saved under a name, pinned in the menu, opened as saved (the address says it), renamed and deleted; the list\'s choices remembered across sessions, until Reset filters', async () => {
+  await closeDialogs(app);
+  await app.bringToFront();
+  await waitStatus(app, 'connected', 30000);
+  await app.getByTestId('nav-orders').click();
+  await app.getByTestId('stage-active').click();
+  const table = app.getByTestId('talentia-table');
+  await table.waitFor({ timeout: 20000 });
+  await app.getByTestId('scope-all').click();
+  await app.getByTestId('orders-filter').fill('Long list 2');
+  await app.getByTestId('orders-views').click();
+  await app.getByTestId('views-save').click();
+  await app.getByTestId('prompt-input').fill('Long ones');
+  await app.getByTestId('prompt-save').click();
+  const link = app.getByTestId('nav-view').filter({ hasText: 'Long ones' });
+  await link.waitFor();
+  await app.waitForFunction(() => /[?&]view=v_/.test(location.hash));
+  assert.equal(await link.getAttribute('aria-current'), 'true');
+  // Changed: no longer that view.
+  await app.getByTestId('orders-filter').fill('');
+  await app.waitForFunction(() => !/view=/.test(location.hash));
+  await app.getByTestId('scope-mine').click();
+  // Other columns since: opening the view brings its own back, and stays that view while they are saved.
+  await app.getByTestId('orders-columns').click();
+  await app.getByTestId('columns-dialog').getByTestId('col-remaining').check();
+  await app.getByTestId('columns-dialog').getByTestId('columns-done').click();
+  await app.getByTestId('columns-dialog').waitFor({ state: 'detached' });
+  // Opened from the menu: as saved.
+  await link.click();
+  await app.waitForFunction(() => document.querySelector('[data-testid="orders-filter"]')?.value === 'Long list 2', null, { timeout: 10000 });
+  await app.waitForFunction(async () => (await chrome.storage.local.get('settings')).settings.columns == null, null, { timeout: 10000 });
+  await app.waitForTimeout(300);
+  assert.equal(await app.getByTestId('nav-view').filter({ hasText: 'Long ones' }).getAttribute('aria-current'), 'true', 'still that view once its columns are saved');
+  assert.equal(await app.getByTestId('scope-all').getAttribute('aria-pressed'), 'true');
+  assert.match(await app.evaluate(() => location.hash), /^#orders\?stage=active&view=v_/);
+  // Its menu: the view shown ticked, saving and managing.
+  await app.getByTestId('orders-views').click();
+  assert.equal(await app.getByTestId('views-item').filter({ hasText: 'Long ones' }).count(), 1);
+  await shot(app, '15f-orders-views-menu');
+  await app.getByTestId('views-manage').click();
+  const dialog = app.getByTestId('views-dialog');
+  await dialog.waitFor();
+  assert.deepEqual(await auditUi(app), [], 'saved views');
+  await dialog.getByTestId('views-rename').click();
+  await app.getByTestId('prompt-input').fill('Long POs');
+  await app.getByTestId('prompt-save').click();
+  await app.getByTestId('nav-view').filter({ hasText: 'Long POs' }).waitFor();
+  await shot(app, '15g-orders-views-manage');
+  await dialog.getByTestId('views-pin').uncheck();
+  await app.getByTestId('nav-view').waitFor({ state: 'detached' });
+  await dialog.getByTestId('views-delete').click();
+  await app.getByTestId('confirm-ok').click();
+  await dialog.getByTestId('views-empty').waitFor();
+  await dialog.getByTestId('views-done').click();
+  assert.equal((await app.evaluate(async () => (await chrome.storage.local.get('settings')).settings.savedViews || [])).length, 0);
+  // Remembered across sessions: Everyone's, until Reset filters.
+  await app.reload();
+  await app.waitForSelector('[data-testid="session-pill"]');
+  await app.getByTestId('stage-active').waitFor();
+  assert.equal(await app.getByTestId('scope-all').getAttribute('aria-pressed'), 'true');
+  await app.getByTestId('orders-reset-filters').click();
+  assert.equal(await app.getByTestId('scope-mine').getAttribute('aria-pressed'), 'true');
+  assert.equal(await app.getByTestId('orders-filter').inputValue(), '');
+  assert.equal(await recalled(app, 'orders.scope'), null);
+  await app.getByTestId('orders-reset-filters').waitFor({ state: 'hidden' });
 });
 
 test('shared notes on a PO: Talentia\'s texts, read on its page beside the user\'s own, each said for whom; added, changed and deleted for everyone after saying so; none for a PO in approval', async () => {
@@ -3802,12 +4148,12 @@ test('lists: a header sorts by its column one way then the other; approved POs s
   assert.match(await cell('96101').getAttribute('data-tip'), /nothing received yet for \w+[\s\S]*€2,000\.00 of €12,000\.00/);
   assert.match(await cell('96101').getAttribute('data-tip-meta'), /^Last receipt on/);
   assert.match(await cell('96102').getAttribute('data-tip'), /^Received for \w+\. Finance books it around \d+ \w+\. €[\d,.]+ of €[\d,.]+ received so far\.$/);
-  assert.match(await cell('96102').getAttribute('data-tip-meta'), /^Last receipt on .*, by jdoe\.$/);
+  assert.match(await cell('96102').getAttribute('data-tip-meta'), /^Last receipt on .*, by (jdoe|John DOE)\.$/);
   assert.match(await cell('96103').getAttribute('data-tip'), /blocked/);
   assert.match(await cell('96101').locator('.sr-only').textContent(), /nothing received yet/, 'screen readers get it with the cell');
   assert.equal(await app.getByTestId('quick-due').locator('.n').innerText(), '1', 'one receipt due this month');
-  assert.match(await cell('96102').getByTestId('lc-last').innerText(), /^Last: \d+ \w+ · jdoe$/, 'short: no year this year');
-  assert.match(await cell('96102').getByTestId('lc-last').getAttribute('title'), /^Last receipt .* · jdoe$/);
+  assert.match(await cell('96102').getByTestId('lc-last').innerText(), /^Last: \d+ \w+ · (jdoe|John DOE)$/, 'short: no year this year');
+  assert.match(await cell('96102').getByTestId('lc-last').getAttribute('title'), /^Last receipt .* · (jdoe|John DOE)$/);
   // The pointer on this month's receipt: what it means, and nothing of the approval it is past.
   await cell('96101').hover();
   const tip = app.getByTestId('tooltip');
@@ -3877,7 +4223,7 @@ test('columns: each stage shows the columns chosen, in the order chosen, each so
   await dialog.getByTestId('columns-done').click();
   await dialog.waitFor({ state: 'detached' });
   assert.deepEqual(await headers(), ['PO', 'Description', 'Supplier', 'Last receipt by', 'Amount', 'This month', 'Still to receive']);
-  assert.match(await table.locator('tr[data-po="96152"]').innerText(), /adam[\s\S]*€25,000\.00/);
+  assert.match(await table.locator('tr[data-po="96152"]').innerText(), /(adam|Paul ADAM)[\s\S]*€25,000\.00/);
   // A chosen column sorts like the others.
   await app.getByTestId('sort-lastReceiptBy').click();
   assert.deepEqual(await table.locator('tbody tr').evaluateAll((rows) => rows.map((r) => r.dataset.po)), ['96152', '96151']);
@@ -3894,7 +4240,8 @@ test('columns: each stage shows the columns chosen, in the order chosen, each so
     await app.getByTestId('xc-csv').click();
   });
   await app.getByTestId('orders-export-dialog').waitFor({ state: 'detached' });
-  assert.match(await readFile(await csv.path(), 'utf8'), /^\uFEFFPO,Description,Supplier,Last receipt by,Amount,This month,Still to receive\r\n96152,Bravo,/);
+  assert.match(await readFile(await csv.path(), 'utf8'), /^\uFEFFPO,Description,Supplier,Last receipt by,Last receipt by \(name\),Amount,This month,Still to receive\r\n96152,Bravo,NORTHWIND IT,adam,(Paul ADAM)?,/,
+    'a login\'s column, its name beside it (1.66)');
   // In approval, its own columns: what it offers (days waiting, who it waits for), not what Active shows.
   await app.getByTestId('stage-approval').click();
   await app.getByTestId('orders-columns').click();
@@ -3950,9 +4297,11 @@ test('export: the columns shown, or columns of the user\'s choice in the order t
   assert.deepEqual(await auditUi(app), [], 'export dialog');
   await shot(app, '83-export-columns');
   const [csv] = await downloadsOf(app, () => dialog.getByTestId('xc-csv').click());
-  const line = { 96161: 'JDOE,10000.00,96161,zoe', 96162: 'JDOE,25000.00,96162,adam' };
+  // A login's column, its name beside it once known (1.66, lib/people.js).
+  const line = { 96161: 'JDOE,[^,\\r\\n]*,10000\\.00,96161,zoe,[^,\\r\\n]*', 96162: 'JDOE,[^,\\r\\n]*,25000\\.00,96162,adam,[^,\\r\\n]*' };
+  const head = '\\uFEFFCreated by,Created by \\(name\\),Still to receive,PO,Last receipt by,Last receipt by \\(name\\)\\r\\n';
   const listed = await table.locator('tbody tr[data-po]').evaluateAll((rows) => rows.map((r) => r.dataset.po));
-  assert.equal(await readFile(await csv.path(), 'utf8'), `\uFEFFCreated by,Still to receive,PO,Last receipt by\r\n${listed.map((po) => `${line[po]}\r\n`).join('')}`, 'in the list\'s order');
+  assert.match(await readFile(await csv.path(), 'utf8'), new RegExp(`^${head}${listed.map((po) => `${line[po]}\\r\\n`).join('')}$`), 'in the list\'s order');
   await dialog.waitFor({ state: 'detached' });
   // Kept for the next export, even after a reload: it opens on them.
   assert.deepEqual((await storage(app, ['settings'])).settings.exportColumns, { active: { ids: ['createdBy', 'remaining', 'number', 'lastReceiptBy'], use: 'chosen' } });
@@ -3981,7 +4330,7 @@ test('export: the columns shown, or columns of the user\'s choice in the order t
   assert.equal(await dialog.getByTestId('xc-lead').innerText(), '1 ticked PO.');
   const [ticked] = await downloadsOf(app, () => dialog.getByTestId('xc-csv').click());
   assert.match(ticked.suggestedFilename(), / - selection_\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}\.csv$/);
-  assert.equal(await readFile(await ticked.path(), 'utf8'), '\uFEFFCreated by,Still to receive,PO,Last receipt by\r\nJDOE,10000.00,96161,zoe\r\n');
+  assert.match(await readFile(await ticked.path(), 'utf8'), new RegExp(`^${head}${line[96161]}\\r\\n$`));
   await app.getByTestId('bulk-clear').click();
   // Forgotten once none is ticked: the columns shown again.
   await app.getByTestId('orders-export').click();
@@ -4009,7 +4358,7 @@ test('Finance overview: ordered, received and still to receive by month, supplie
   ];
   const from = mock.state.requests.length;
   // Only these POs: the ledger forgets those of the tests before.
-  await app.evaluate(() => chrome.storage.local.remove('poLedger'));
+  await forgetLedger(app);
   await mock.setScenario({ orders: orders(false) });
   await app.getByTestId('nav-overview').click();
   // Nothing counted yet: it says how it will be.
@@ -4052,8 +4401,12 @@ test('Finance overview: ordered, received and still to receive by month, supplie
   assert.match(await app.getByTestId('ov-period').locator('option[value="fy"]').innerText(), /\(\d{4}\/\d{2}\)/);
   await openSettings(app, 'receipts');
   await app.getByTestId('pref-fy-start').selectOption('1');
-  // Turned off (Settings & help, Interface): no Overview in the menu; with Spend analysis, Budgets and Reports off too, no Finance tab.
+  // Turned off (Settings & help, Interface): no Overview in the menu; with Spend analysis, supplier pages, department
+  // scorecards (1.66), Budgets and Reports off too, no Finance section in the menu nor Finance tab.
   await openSettings(app, 'features');
+  const FINANCE = ['overview', 'analysis', 'suppliers', 'departments', 'budgets', 'reports'];
+  assert.deepEqual(await app.locator('.feature-group[data-group="finance"] .feature-opt').evaluateAll((els) => els.map((e) => e.dataset.feature)), FINANCE,
+    'the Finance features together');
   await app.getByTestId('feature-overview').uncheck();
   await app.getByTestId('nav-overview').waitFor({ state: 'detached' });
   assert.equal(await app.getByTestId('settings-tab-finance').count(), 1, 'Spend analysis still uses it');
@@ -4062,13 +4415,18 @@ test('Finance overview: ordered, received and still to receive by month, supplie
   assert.equal(await app.getByTestId('settings-tab-finance').count(), 1, 'Budgets still uses it');
   await app.getByTestId('feature-budgets').uncheck();
   await app.getByTestId('feature-reports').uncheck();
+  await app.getByTestId('nav-reports').waitFor({ state: 'detached' });
+  assert.equal(await app.getByTestId('settings-tab-finance').count(), 1, 'the department scorecards still use it');
+  assert.equal(await app.locator('#nav [data-group="finance"]').count(), 1, 'Departments still in it');
+  await app.getByTestId('feature-departments').uncheck();
+  await app.getByTestId('nav-departments').waitFor({ state: 'detached' });
+  assert.equal(await app.locator('#nav [data-group="finance"]').count(), 0, 'no Finance section left: supplier pages are reached by links');
+  assert.equal(await app.getByTestId('settings-tab-finance').count(), 1, 'supplier pages still use it');
+  await app.getByTestId('feature-suppliers').uncheck();
   await app.getByTestId('settings-tab-finance').waitFor({ state: 'detached' });
-  assert.equal(await app.locator('#nav [data-group="finance"]').count(), 0, 'no Finance section left');
-  await app.getByTestId('feature-overview').check();
-  await app.getByTestId('feature-analysis').check();
-  await app.getByTestId('feature-budgets').check();
-  await app.getByTestId('feature-reports').check();
+  for (const id of FINANCE) await app.getByTestId(`feature-${id}`).check();
   await app.getByTestId('nav-overview').waitFor();
+  await app.getByTestId('nav-departments').waitFor();
   await app.getByTestId('settings-tab-finance').waitFor();
   const writes = mock.state.requests.slice(from).filter((r) => /table(ENRDE)?\.action|createEntete|receptionAnnulation|ligneEng\/updates/.test(r.path));
   assert.deepEqual(writes.map((r) => r.path), [], 'the overview only reads');
@@ -4090,9 +4448,10 @@ test('Finance pages count Talentia\'s full list: a PO received in full PO Boost 
     po('96903', { montantEngage: 3000, statusEngagement: '8' }),
   ] });
   const from = mock.state.requests.length;
-  for (const key of ['overview.state', 'analysis.state', 'reports.state']) await app.evaluate((k) => sessionStorage.removeItem(k), key);
+  await forgetChoices(app, ['overview.state', 'analysis.state', 'reports.state']);
   // Nothing counted yet, Talentia's full list not read: it is read as the overview opens (held here, to see it said).
-  await app.evaluate(() => chrome.storage.local.remove('poLedger'));
+  await forgetLedger(app);
+  await forgetKeptLists(app);
   await app.evaluate(() => { window.__poBoost.service.closedOrders = null; });
   const release = mock.hold(({ fn }) => fn === 'ENRDE');
   try {
@@ -4126,7 +4485,7 @@ test('Finance pages count Talentia\'s full list: a PO received in full PO Boost 
   await waitUntil(app, () => document.querySelector('[data-testid="ov-kpi-ordered"]')?.dataset.value === '10000');
   assert.deepEqual(await kpis(), { ordered: 10000, received: 4000, toReceive: 6000, approval: 0 });
   assert.match(await app.getByTestId('ov-analyse-months').getAttribute('href'), /[?&]state=open(&|$)/);
-  assert.equal(await app.evaluate(() => sessionStorage.getItem('overview.state')), 'open');
+  assert.equal(await recalled(app, 'overview.state'), 'open');
   assert.deepEqual(await auditUi(app), [], 'Finance overview, its status filter');
   await shot(app, '82b-overview-full-list');
   await state.selectOption('all');
@@ -4174,7 +4533,7 @@ test('Spend analysis: the POs grouped and split as chosen, a group opening its P
     numeroEngagement: n, libelle: `Spend ${n}`, statusEngagement: '2', dateEngagement: today, fkFournisseur: 'F900607', raisonSocialeTiers: 'NORTHWIND IT',
     fkCodeService: 'IT_DIGITAL', montantReception: 0, montantFacture: '0', ...extra,
   });
-  await app.evaluate(() => chrome.storage.local.remove('poLedger'));
+  await forgetLedger(app);
   await mock.setScenario({ orders: [
     po('96501', { montantEngage: 10000, montantReception: 4000 }),
     po('96502', { montantEngage: 6000, fkFournisseur: 'F900611', raisonSocialeTiers: 'CONTOSO', fkCodeService: 'IT_INFRA' }),
@@ -4224,12 +4583,13 @@ test('Spend analysis: the POs grouped and split as chosen, a group opening its P
   assert.match(await app.evaluate(() => location.hash), /^#analysis\?by=supplier&split=quarter&measure=total&scope=all&period=fy&open=F900611$/);
   assert.deepEqual(await app.getByTestId('ana-drill').getByTestId('ana-po').evaluateAll((trs) => trs.map((tr) => tr.dataset.po)), ['96502']);
   await closeDialogs(app);
-  // The overview's supplier card leads there too, a supplier's name to its POs.
+  // The overview's supplier card leads there too (its Analyse); a supplier's amount opens its POs, its name its page (1.66).
   await app.getByTestId('nav-overview').click();
   await app.getByTestId('ov-scope-all').click();
-  await app.getByTestId('ov-suppliers').locator('a.hb-label', { hasText: 'CONTOSO' }).click();
-  await app.getByTestId('ana-drill').waitFor({ timeout: 20000 });
+  await app.getByTestId('ov-supplier').filter({ hasText: 'CONTOSO' }).getByTestId('ov-supplier-open').click();
+  await app.getByTestId('po-drill').waitFor({ timeout: 20000 });
   await closeDialogs(app);
+  await app.getByTestId('ov-analyse-suppliers').click();
   assert.equal(await app.getByTestId('ana-split').inputValue(), 'parts');
 });
 
@@ -4331,7 +4691,7 @@ test('receipt months: received, to receive, last month missing, not required; ma
   }
   await app.locator('tr[data-po="96602"]').getByTestId('receipt-open').click();
   await dialog.getByTestId('rd-already').waitFor({ timeout: 20000 });
-  assert.match(await dialog.getByTestId('rd-already').innerText(), /Already received this month: on .*, by jdoe\. A new receipt adds to it\./);
+  assert.match(await dialog.getByTestId('rd-already').innerText(), /Already received this month: on .*, by (jdoe|John DOE)\. A new receipt adds to it\./);
   assert.equal(await dialog.getByTestId('rd-last-month').count(), 0, 'its last month is not missing: today only');
   await closeDialogs(app);
   await openSettings(app, 'receipts');
@@ -4347,7 +4707,8 @@ test('budgets: a budget line followed against the POs, with an alert on Home, in
     numeroEngagement: n, libelle: `Budget ${n}`, statusEngagement: '2', dateEngagement: today, fkFournisseur: 'F900607', raisonSocialeTiers: 'NORTHWIND IT',
     fkCodeService: 'IT_DIGITAL', fkAxe0: 'C90010', fkAxe1: 'P90000', montantReception: 0, montantFacture: '0', ...extra,
   });
-  await app.evaluate(() => chrome.storage.local.remove(['poLedger', 'budgetLines', 'vdocBudgets']));
+  await forgetLedger(app);
+  await app.evaluate(() => chrome.storage.local.remove(['budgetLines', 'vdocBudgets']));
   await mock.setScenario({ orders: [
     po('96701', { montantEngage: 7000 }),
     po('96702', { montantEngage: 1500, statusEngagement: '8' }),
@@ -4497,7 +4858,7 @@ test('reports: each report as Excel or CSV from the POs Talentia listed, the fin
     numeroEngagement: n, libelle: `Report ${n}`, statusEngagement: '2', dateEngagement: today, fkFournisseur: 'F900607', raisonSocialeTiers: 'NORTHWIND IT',
     fkCodeService: 'IT_DIGITAL', montantReception: 0, montantFacture: '0', ...extra,
   });
-  await app.evaluate(() => chrome.storage.local.remove('poLedger'));
+  await forgetLedger(app);
   // Talentia's receipts list offers no view of an approved PO here (its lines then cannot be read).
   await mock.setScenario({ receptionActions: 'receipt', orders: [
     po('96801', { montantEngage: 10000, montantReception: 4000, montantFacture: '1000', dateReception: today, receptionBy: 'jdoe' }),
@@ -5052,7 +5413,7 @@ test('covering for a colleague: chosen from the colleagues the lists show, their
   // Their POs count as yours: in Mine, marked; in the receipts to do.
   const theirs = table.locator('tr[data-po="97002"]');
   await theirs.waitFor({ timeout: 10000 });
-  assert.match(await theirs.getByTestId('cover-tag').innerText(), /for asmith/);
+  assert.match(await theirs.getByTestId('cover-tag').innerText(), /for (asmith|Anna SMITH)/);
   assert.equal(await table.locator('tr[data-po="97003"]').count(), 0);
   assert.match(await app.getByTestId('orders-cover').innerText(), /Covering 1 colleague/);
   assert.match(await app.getByTestId('orders-receive-month').innerText(), /Receive this month \(2\)/);
@@ -5145,7 +5506,7 @@ test('managed by me: a colleague\'s PO marked one by one counts as yours (Mine, 
   assert.match(await item.innerText(), /Mark as managed by me/);
   await item.click();
   await row('97002').getByTestId('managed-tag').waitFor({ timeout: 10000 });
-  assert.match(await row('97002').innerText(), /Managed by me\s*by asmith/i);
+  assert.match(await row('97002').innerText(), /Managed by me\s*by (asmith|Anna SMITH)/i);
   assert.deepEqual(await managedStored(), ['97002']);
   // Mine: that PO, not the colleague's other one; and in the receipts to do.
   await app.getByTestId('scope-mine').click();
@@ -5294,9 +5655,10 @@ test('layout: lists keep to the screen at any width, the logo sits level with it
     });
     assert.ok(brand.offset <= 2, `logo centred on its text (${brand.offset} px off)`);
     assert.ok(brand.tag <= 36 && !brand.cut, `the tagline holds on two lines at most, never cut (${brand.tag} px high)`);
-    // The tab's icon carries the version: a new logo is never hidden by what the browser kept.
+    // The tab's icon carries the version: a new logo is never hidden by what the browser kept. Loaded unpacked here: a
+    // local copy's (1.66, ui/install-mark.js).
     const [version, icons] = await app.evaluate(() => [chrome.runtime.getManifest().version, [...document.querySelectorAll('link[rel~="icon"]')].map((l) => l.getAttribute('href'))]);
-    assert.deepEqual(icons, [`icons/icon16.png?v=${version}`, `icons/icon32.png?v=${version}`]);
+    assert.deepEqual(icons, [`icons/dev/icon16.png?v=${version}`, `icons/dev/icon32.png?v=${version}`]);
 
     // Icons only: more room for the list; every entry keeps its name; the choice outlives a reload.
     await app.setViewportSize({ width: 1440, height: 1000 });

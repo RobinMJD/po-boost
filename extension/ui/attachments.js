@@ -164,6 +164,8 @@ export function attachmentsBlock(ctx, order, { session = null, onBusy = () => {}
   // 'waiting' for the PO's view (its lines' read, which PO details shows), then 'loading' Talentia's list.
   let phase = session ? 'waiting' : 'loading';
   let items = [];
+  // The list as read last in this page (1.66, TalentiaService.cachedDetail): its names shown while it is read again.
+  const known = ctx.service.cachedDetail?.('attachments', order)?.items || null;
   // The last batch: every file while it is sent, then those not added (and files sent before whose outcome is not known
   // yet). What it added is marked in Talentia's list.
   let batch = [];
@@ -289,6 +291,10 @@ export function attachmentsBlock(ctx, order, { session = null, onBusy = () => {}
     if (phase === 'loading' || phase === 'waiting') {
       // Still while the PO's lines are read (their placeholder shows that wait), then a spinner for the list itself.
       parts.push(h('div', { class: 'att-loading', 'data-testid': 'attachments-loading' }, phase === 'waiting' ? icon('clock', { size: 16 }) : h('span', { class: 'spinner' }), t('att.loading')));
+      if (known?.length) {
+        parts.push(h('p', { class: 'muted att-cached-note' }, t('att.cached')),
+          h('ul', { class: 'att-list stale', 'data-testid': 'attachments-cached' }, ...known.map((a) => h('li', { class: 'att-item' }, icon('paperclip', { size: 14 }), h('span', null, shownName(a.name))))));
+      }
     } else if (phase === 'unavailable') {
       parts.push(h('p', { class: 'muted', 'data-testid': 'attachments-unavailable' }, t('att.unavailable')));
     } else if (phase === 'error') {

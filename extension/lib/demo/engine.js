@@ -32,9 +32,12 @@ const LATENCY_MS = 60;
 export async function startDemo({ origin = DEMO_ORIGIN } = {}) {
   await loadFixtures();
   const { createState, handle } = await import('./talentia.js');
-  const { demoOrders } = await import('./scenario.js');
+  const { demoOrders, withDemoOwners } = await import('./scenario.js');
+  const { COMPANIES } = await import('./data.js');
+  // Two of them with an owner text (1.66), signed for the demo's company.
+  const orders = await withDemoOwners(demoOrders(), { company: COMPANIES[0].ukCode });
   // No log of the requests: the demo never reads it (1.64.1).
-  const state = createState({ autoSignedIn: true, latencyMs: LATENCY_MS, vdoc: 'ok', orders: demoOrders() }, { log: false });
+  const state = createState({ autoSignedIn: true, latencyMs: LATENCY_MS, vdoc: 'ok', orders }, { log: false });
   const jar = new Map();
 
   async function answer(url, init) {

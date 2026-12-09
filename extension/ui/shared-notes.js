@@ -52,6 +52,8 @@ export function sharedNotes(ctx, order, { available = true, onCount = null } = {
         notes = read.notes;
         known.set(key, notes);
         state = 'ready';
+        // Its owner texts (1.66, lib/owner.js): the PO's owner follows them; each one said verified or not once checked.
+        ctx.ownership?.read(order, notes).catch(() => {});
       }
       failure = null;
     } catch (err) {
@@ -70,7 +72,18 @@ export function sharedNotes(ctx, order, { available = true, onCount = null } = {
     notes = list;
     known.set(key, notes);
     state = 'ready';
+    ctx.ownership?.read(order, notes).catch(() => {});
   };
+  // An owner text (1.66): verified, it is changed from the PO's owner (above its tabs), not here; not verified (its
+  // signature does not match: edited outside PO Boost?), it is a note like any other, said so.
+  const ownerTextOf = (note) => ctx.ownership?.lastRead(order)?.texts.find((x) => x.note.id === note.id) || null;
+  const onOwnerNotes = (e) => {
+    if (disposed || e.detail?.key !== key) return;
+    if (e.type === 'notes') take(e.detail.notes);
+    if (editing == null) render();
+  };
+  ctx.ownerEvents?.addEventListener('notes', onOwnerNotes);
+  ctx.ownerEvents?.addEventListener('read', onOwnerNotes);
 
   const head = () => h('div', { class: 'notes-head' },
     h('span', { class: 'notes-icon', 'aria-hidden': 'true' }, icon('users', { size: 16 })),
@@ -96,9 +109,15 @@ export function sharedNotes(ctx, order, { available = true, onCount = null } = {
       'aria-label': deleting ? t('sn.deleting') : t('sn.deleteLabel', { title: note.title }),
       onclick: busyClick(() => removeNote(note), { quiet: true }),
     }, icon('trash', { size: 14 }), t(deleting ? 'sn.deleting' : 'sn.delete'));
+    const ownerText = ownerTextOf(note);
+    const ownerMark = ownerText ? h('span', {
+      class: `sn-owner${ownerText.verified ? ' verified' : ''}`, 'data-testid': 'po-shared-owner', 'data-verified': String(ownerText.verified),
+      'data-tip': t(ownerText.verified ? 'sn.ownerVerifiedTip' : 'sn.ownerUnverifiedTip'),
+    }, icon(ownerText.verified ? 'shield' : 'alert', { size: 12 }), t(ownerText.verified ? 'sn.ownerVerified' : 'sn.ownerUnverified')) : null;
     return h('li', { class: `sn-note${deleting ? ' deleting' : ''}`, 'data-testid': 'po-shared-note', 'data-id': note.id },
       h('div', { class: 'sn-note-head' }, h('b', { class: 'sn-note-title', 'data-testid': 'po-shared-title-text' }, note.title),
-        h('span', { class: 'sn-note-actions' }, edit, remove)),
+        h('span', { class: 'sn-note-actions' }, ...(ownerText?.verified ? [] : [edit, remove]))),
+      ownerMark,
       h('div', { class: 'sn-note-text', 'data-testid': 'po-shared-text' }, note.text),
       dates ? h('div', { class: 'sn-note-meta muted' }, dates) : null);
   }
@@ -251,5 +270,13 @@ export function sharedNotes(ctx, order, { available = true, onCount = null } = {
 
   render();
   load();
-  return { el, reload: load, dispose: () => { disposed = true; } };
+  return {
+    el,
+    reload: load,
+    dispose: () => {
+      disposed = true;
+      ctx.ownerEvents?.removeEventListener('notes', onOwnerNotes);
+      ctx.ownerEvents?.removeEventListener('read', onOwnerNotes);
+    },
+  };
 }

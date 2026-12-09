@@ -59,7 +59,12 @@ async function screens() {
     if (!worker) worker = await context.waitForEvent('serviceworker');
     const extId = new URL(worker.url()).host;
     const app = context.pages().find((p) => p.url().includes(extId)) || await context.newPage();
+    // Loaded unpacked here, installed from the store there: no "Local" mark (ui/install-mark.js).
+    await context.addInitScript(() => {
+      if (globalThis.chrome?.management) globalThis.chrome.management.getSelf = async () => ({ installType: 'normal' });
+    });
     if (!app.url().includes(extId)) await app.goto(`chrome-extension://${extId}/app.html`);
+    else await app.reload();
     await app.waitForSelector('[data-testid="session-pill"]');
     // The first start asks for a view: the advanced one shows everything.
     await app.getByTestId('welcome-advanced').click();

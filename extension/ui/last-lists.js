@@ -1,0 +1,144 @@
+// The lists PO Boost last read, shown the moment it opens (1.66, lib/list-snapshot.js): loaded before anything is drawn,
+// kept again each time Talentia's lists are read live, marked "as of" their time wherever they show until the live lists
+// replace them. Talentia's full list is read as PO Boost connects only when due (TalentiaService.wantsFullList: older
+// than 6 hours, or a PO left the usual lists since). Automatic reads wait while PO Boost's tab is hidden; shown again,
+// the lists are read once when older than LISTS_STALE_MS (lib/visibility.js).
+// What is kept is never what a write starts from: pages offer no receipt on a row shown from it, and every write reads
+// Talentia first, as always.
+import * as store from '../lib/store.js';
+import { snapshotOf, withLists, withClosed, fullListDue, FULL_LIST_MAX_AGE } from '../lib/list-snapshot.js';
+import { fullListAt } from '../lib/ledger.js';
+import { onShown } from '../lib/visibility.js';
+import { dateFormat, localeOf } from '../lib/format.js';
+import { t, getLanguage } from '../lib/i18n.js';
+import { debounce, h, icon } from './dom.js';
+
+// Talentia's usual lists, read again by themselves as the tab shows when older than this.
+export const LISTS_STALE_MS = 10 * 60e3;
+
+const isMap = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
+const keyOf = (o) => `${o.company || ''}|${o.number || ''}`;
+
+// Loads what is kept (resolves once it is in `ctx.keptLists`), then keeps the lists as they are read, and tells the
+// service whether to read the full list as it connects. `origin`: Talentia's address (another one's lists are not shown).
+export async function installLastLists(ctx, { origin = '' } = {}) {
+  const service = ctx.service;
+  ctx.keptLists = snapshotOf(await store.get(store.KEYS.listSnapshot, null).catch(() => null), { origin });
+  // What the lists were as this connection began: what "a PO left them" is told against.
+  let before = null;
+  let wasConnected = false;
+  service.addEventListener('state', () => {
+    const connected = service.state.status === 'connected';
+    if (connected && !wasConnected) before = ctx.keptLists.companies[service.company] || null;
+    wasConnected = connected;
+  });
+  // The ledger's time of each company's full list, as seen when PO Boost last connected (fullListReadAt).
+  ctx.ledgerFullAt = {};
+  service.wantsFullList = async (company) => {
+    const ledger = await store.get(store.KEYS.ledger, null).catch(() => null);
+    ctx.ledgerFullAt = { ...ctx.ledgerFullAt, [company]: fullListAt(ledger, company) };
+    const complete = service.ordersComplete === true && service.receptionListOk === true;
+    const kept = before && company === service.company ? before : ctx.keptLists.companies[company] || null;
+    return fullListDue({ company, ledger, kept, live: service.orders, complete }) != null;
+  };
+
+  const save = (fn) => {
+    // In memory at once (a later sign-out shows the latest), in the browser a moment later, once for several reads.
+    ctx.keptLists = fn(ctx.keptLists);
+    persist();
+  };
+  const persist = debounce(() => {
+    if (ctx.stale) return;
+    const value = ctx.keptLists;
+    store.set(store.KEYS.listSnapshot, Object.keys(value.companies).length ? value : null).catch(() => {});
+  }, 1000);
+  service.addEventListener('orders', () => {
+    if (service.state.status !== 'connected' || service.receptionLoading) return;
+    if (service.receptionListOk == null && service.state.receptions !== false) return;
+    const company = service.company;
+    const orders = service.orders || [];
+    const complete = service.ordersComplete === true && (service.receptionListOk === true || service.state.receptions === false);
+    save((kept) => withLists(kept, { origin, company, orders, complete, receptionOk: service.receptionListOk }));
+  });
+  service.addEventListener('closed', (e) => {
+    const closed = e.detail;
+    if (!isMap(closed) || !closed.ok || closed.company !== service.company) return;
+    save((kept) => withClosed(kept, { origin, company: closed.company, closed }));
+  });
+
+  // Shown again: the lists read once when old (their pages, the badge, the locks and the owners follow), and the page
+  // drawn again (what waited for the tab, VDoc and the full list, as each page reads them).
+  onShown(() => {
+    if (service.state.status !== 'connected' || ctx.stale) return;
+    if (!ctx.sending && !service.receptionLoading && Date.now() - (service.ordersAt || 0) > LISTS_STALE_MS) service.refreshOrders().catch(() => {});
+    ctx.onOrdersChange?.();
+  });
+}
+
+// The lists a page shows (1.66): Talentia's as read live; until they are, those kept (lib/list-snapshot.js). Connected,
+// the approved POs still on their way: the live entry list with the approved POs kept. `company`: the one connected to,
+// else the one asked for, else the one kept last.
+//   { company, orders, keptAt (null: all live), stale (Set of the orders shown from what is kept),
+//     closed: { orders, at, kept (from what is kept: not read in this page), ok } | null }
+export function shownLists(ctx) {
+  const service = ctx.service;
+  const snap = ctx.keptLists?.companies || {};
+  const newest = Object.entries(snap).sort((a, b) => (Number(b[1].at) || 0) - (Number(a[1].at) || 0))[0]?.[0] || '';
+  const company = service.company || ctx.settings?.company || newest;
+  const kept = snap[company] || null;
+  const connected = service.state.status === 'connected';
+  let orders = [];
+  let keptAt = null;
+  let stale = new Set();
+  if (connected && !service.receptionLoading) orders = service.orders || [];
+  else if (connected) {
+    const live = service.orders || [];
+    const listed = new Set(live.map(keyOf));
+    const receipts = kept?.at ? kept.orders.filter((o) => o.source === 'reception' && !listed.has(keyOf(o))) : [];
+    orders = receipts.length ? [...live, ...receipts] : live;
+    stale = new Set(receipts);
+    keptAt = receipts.length ? kept.at : null;
+  } else if (kept?.at) {
+    orders = kept.orders;
+    stale = new Set(orders);
+    keptAt = kept.at;
+  }
+  const live = connected && service.closedOrders?.company === company ? service.closedOrders : null;
+  const closed = live ? { orders: live.orders || [], at: live.at, kept: false, ok: live.ok !== false }
+    : kept?.closed ? { orders: kept.closed.orders, at: kept.closed.at, kept: true, ok: true } : null;
+  return { company, orders, keptAt, stale, closed };
+}
+
+// When `company`'s Talentia full list was last read in full, as far as this page knows (1.66): read live here (its
+// failures not counted), kept with the lists (lib/list-snapshot.js), or the ledger's time (`ledger`, else as seen when PO
+// Boost connected); null when never.
+export function fullListReadAt(ctx, company, { ledger = null } = {}) {
+  const live = ctx.service.closedOrders;
+  const times = [
+    live?.company === company && live.ok !== false ? live.at : 0,
+    ctx.keptLists?.companies?.[company]?.closed?.at,
+    ledger ? fullListAt(ledger, company) : 0,
+    ctx.ledgerFullAt?.[company],
+  ].map(Number).filter((n) => Number.isFinite(n) && n > 0);
+  return times.length ? Math.max(...times) : null;
+}
+
+// Whether it is recent enough not to be read again as a page opens (1.66: FULL_LIST_MAX_AGE, the rule PO Boost connects
+// by): it is shown "as of" its time; Refresh reads it always.
+export function fullListRecent(ctx, company, options) {
+  const at = fullListReadAt(ctx, company, options);
+  return at != null && Date.now() - at <= FULL_LIST_MAX_AGE;
+}
+
+// When something was read, as said beside it: its time today, else its day and time.
+export function asOfTime(at) {
+  const d = new Date(at);
+  const today = d.toDateString() === new Date().toDateString();
+  return dateFormat(localeOf(getLanguage()), today ? { hour: '2-digit', minute: '2-digit' } : { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }).format(d);
+}
+
+// "as of 09:12", what is shown being older than what Talentia says now (its tooltip says so).
+export function asOfMark(at, { testId = 'as-of', tip = 'ls.asOfTip' } = {}) {
+  const when = asOfTime(at);
+  return h('span', { class: 'as-of', 'data-testid': testId, 'data-at': String(at), 'data-tip': t(tip, { when }) }, icon('clock', { size: 12 }), t('ls.asOf', { when }));
+}

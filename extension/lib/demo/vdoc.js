@@ -4,6 +4,7 @@
 // Each mock PO's VDoc record follows its Talentia status unless a scenario order sets `vdoc` ({ state, step, waitingFor,
 // circuit, task, … } over the default, or null = not in VDoc).
 import { fixture, escapeHtml, isoToFr, dateParts } from './fixtures.js';
+import { vdocNameOf } from './people.js';
 
 export const VDOC = Object.freeze({
   home: '/vdoc/easysite/workplace',
@@ -66,7 +67,8 @@ export function vdocRecord(order) {
   const amount = Number(order.raw.montantEngage) || 0;
   return {
     docId: order.docId, process: 'Validation des commandes', reference: `CDE_${date.slice(6)}_${date.slice(3, 5)}_${String(order.raw.numeroEngagement).padStart(6, '0')}`,
-    circuit: [DIRECT_REPORT], directReport: DIRECT_REPORT, creator: VDOC_USER, comments: {}, address: ['1 rue de la Paix', '75002 PARIS'],
+    // Who created it in Talentia, as VDoc names them (1.66: made-up, lib/demo/people.js).
+    circuit: [DIRECT_REPORT], directReport: DIRECT_REPORT, creator: vdocNameOf(order.raw.createdBy) || VDOC_USER, comments: {}, address: ['1 rue de la Paix', '75002 PARIS'],
     costCenter: 'C90001 - MOCK COST CENTER', project: 'P90000 - Projet par défaut', supplierEmail: '',
     budget: {
       global: [{ name: 'C90001 / P90000', budget: 500000, committed: 120000 + amount }],

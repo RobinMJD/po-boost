@@ -15,7 +15,7 @@ import { interfaceOf } from '../lib/features.js';
 // back).
 const IMPORT_KEYS = [
   store.KEYS.templates, store.KEYS.drafts, store.KEYS.history, store.KEYS.periods, store.KEYS.marks, store.KEYS.receiptMonths, store.KEYS.budgets, store.KEYS.recent,
-  store.KEYS.poNotes, store.KEYS.settings, store.KEYS.journals,
+  store.KEYS.poNotes, store.KEYS.settings, store.KEYS.journals, store.KEYS.owners,
 ];
 
 export const downloadJson = (fileName, file) => downloadBlob(fileName, new Blob([toJsonText(file)], { type: 'application/json' }));
@@ -86,8 +86,9 @@ function passwordField({ id, testId, label, autocomplete, autofocus = false }) {
 
 // Settings → Export a backup: always protected by a password (the whole file encrypted, lib/protect.js). `build({ notes })`
 // returns { name, file, skipped }; `notes`: how many notes on POs this browser keeps, in the file unless the user unticks
-// them (1.55). One file per "Export"; the password is never kept. Resolves once the dialog is closed.
-export function exportBackupDialog({ build, notes = 0 }) {
+// them (1.55); `followups`: how many follow-ups of POs (1.66), the same. One file per "Export"; the password is never
+// kept. Resolves once the dialog is closed.
+export function exportBackupDialog({ build, notes = 0, followups = 0 }) {
   return new Promise((resolve) => {
     const touched = { password: false, confirm: false };
     const pw = passwordField({ id: 'backup-password', testId: 'backup-password', label: t('xp.password'), autocomplete: 'new-password', autofocus: true });
@@ -97,12 +98,15 @@ export function exportBackupDialog({ build, notes = 0 }) {
     const notesBox = notes ? h('input', { type: 'checkbox', checked: true, 'data-testid': 'backup-notes' }) : null;
     const notesPart = notesBox ? h('label', { class: 'check-row', 'data-testid': 'backup-notes-row' }, notesBox,
       h('span', null, h('b', null, tn('xp.notes', notes)), h('span', { class: 'sub' }, t('xp.notesHelp')))) : null;
+    const followupsBox = followups ? h('input', { type: 'checkbox', checked: true, 'data-testid': 'backup-followups' }) : null;
+    const followupsPart = followupsBox ? h('label', { class: 'check-row', 'data-testid': 'backup-followups-row' }, followupsBox,
+      h('span', null, h('b', null, tn('xp.followups', followups)), h('span', { class: 'sub' }, t('xp.followupsHelp')))) : null;
     const m = openModal({ title: t('xp.dialogTitle'), size: 'sm', testId: 'backup-dialog', onClose: () => resolve() });
     const cancelBtn = h('button', { type: 'button', class: 'btn', 'data-testid': 'backup-cancel', onclick: () => m.close() }, t('g.cancel'));
     const goBtn = h('button', { type: 'button', class: 'btn primary', 'data-testid': 'backup-go', onclick: busyClick(run) }, icon('download', { size: 16 }), t('xp.go'));
     m.setContent(h('div', { class: 'xp' },
       h('p', { class: 'xp-note calm', 'data-testid': 'backup-protected' }, icon('lock', { size: 14 }), h('span', null, t('xp.protectHelp'))),
-      fields, notesPart));
+      fields, notesPart, followupsPart));
     m.setFooter([cancelBtn, goBtn]);
 
     const same = () => pw.input.value.normalize('NFC') === again.input.value.normalize('NFC');
@@ -133,11 +137,11 @@ export function exportBackupDialog({ build, notes = 0 }) {
     async function run() {
       if (problem()) return;
       const password = pw.input.value;
-      const controls = [pw.input, again.input, cancelBtn, notesBox].filter(Boolean);
+      const controls = [pw.input, again.input, cancelBtn, notesBox, followupsBox].filter(Boolean);
       for (const c of controls) c.disabled = true;
       m.setDismissible(false);
       try {
-        const { name, file, skipped } = await build({ notes: notesBox ? notesBox.checked : false });
+        const { name, file, skipped } = await build({ notes: notesBox ? notesBox.checked : false, followups: followupsBox ? followupsBox.checked : false });
         downloadJson(name, await protectBackup(file, password));
         pw.input.value = '';
         again.input.value = '';
@@ -237,7 +241,7 @@ export function fileChooser({ testId, onFile }) {
   return { input, open };
 }
 
-const PART_NAMES = { templates: 'im.part.templates', drafts: 'im.part.drafts', sent: 'im.part.sent', marks: 'im.part.marks', notes: 'im.part.notes', recent: 'im.where.recent', preferences: 'im.where.preferences', file: 'im.where.file' };
+const PART_NAMES = { templates: 'im.part.templates', drafts: 'im.part.drafts', sent: 'im.part.sent', marks: 'im.part.marks', notes: 'im.part.notes', followups: 'im.part.followups', owners: 'im.part.owners', recent: 'im.where.recent', preferences: 'im.where.preferences', file: 'im.where.file' };
 
 export function importErrorText(err) {
   if (!(err instanceof ImportError)) return t('im.err.read');
@@ -307,7 +311,7 @@ export async function importFromFile(ctx, file, { scope = 'all' } = {}) {
     toast(t('im.noTemplates'), 'info', 7000);
     return null;
   }
-  if (!inFile.templates && !inFile.drafts && !inFile.sent && !inFile.marks && !inFile.notes && !inFile.recent && !plan.language && !plan.startPage && !plan.interface) {
+  if (!inFile.templates && !inFile.drafts && !inFile.sent && !inFile.marks && !inFile.notes && !inFile.followups && !inFile.owners && !inFile.recent && !plan.language && !plan.startPage && !plan.interface) {
     toast(t('im.empty'), 'info', 7000);
     return null;
   }
@@ -324,6 +328,8 @@ function summary(added, language) {
     added.tags ? tn('im.tagsNew', added.tags) : null,
     added.budgets ? tn('im.what.budgets', added.budgets) : null,
     added.notes ? tn('im.what.notes', added.notes) : null,
+    added.followups ? tn('im.what.followups', added.followups) : null,
+    added.owners ? tn('im.what.owners', added.owners) : null,
     added.recent ? tn('im.what.recent', added.recent) : null,
     language ? t('im.what.language') : null,
     added.startPage ? t('im.what.startPage') : null,
@@ -332,10 +338,11 @@ function summary(added, language) {
   return parts.length ? t('im.done', { what: parts.join(', ') }) : '';
 }
 
-// An interface in a few words: its view, how many features are off, the list preferences on.
+// An interface in a few words: its view, how many features are off, the list preferences on, the role (1.66).
 function interfaceText(v) {
   return [v.view ? t(`vw.${v.view}`) : null, v.featuresOff.length ? tn('im.featuresOff', v.featuresOff.length) : t('im.featuresAll'),
-    v.includeColleagues ? t('st.colleagues') : null, v.compactLists ? t('st.dense') : null, v.createMode === 'page' ? t('st.createPage') : null].filter(Boolean).join(' · ');
+    v.includeColleagues ? t('st.colleagues') : null, v.compactLists ? t('st.dense') : null, v.createMode === 'page' ? t('st.createPage') : null,
+    v.role ? t(`role.${v.role}`) : null].filter(Boolean).join(' · ');
 }
 
 // What PO Boost's limits kept out, or kept waiting for room (never dropped quietly).
@@ -360,6 +367,8 @@ function importDialog(ctx, plan, { fileName }) {
       marks: !!plan.marks,
       budgets: plan.budgets?.add.length > 0,
       notes: plan.notes?.add.length > 0,
+      followups: plan.followups?.add.length > 0,
+      owners: plan.owners?.add.length > 0,
       recent: plan.recent.count > 0,
       language: !!plan.language?.suggested,
       startPage: !!plan.startPage?.suggested,
@@ -368,9 +377,11 @@ function importDialog(ctx, plan, { fileName }) {
     const selected = () => choice.templates.size + (choice.drafts ? plan.drafts.add.length : 0) + (choice.sent ? plan.sent.kept : 0)
       + (choice.marks && plan.marks ? plan.marks.items.length + plan.marks.tags.length : 0)
       + (choice.notes && plan.notes ? plan.notes.add.length : 0)
+      + (choice.followups && plan.followups ? plan.followups.add.length : 0)
+      + (choice.owners && plan.owners ? plan.owners.add.length : 0)
       + (choice.recent ? plan.recent.count : 0) + (choice.language && plan.language ? 1 : 0) + (choice.startPage && plan.startPage ? 1 : 0)
       + (choice.interface && plan.interface ? 1 : 0);
-    const anything = addable.length || plan.drafts.add.length || plan.sent.kept || plan.marks || plan.notes?.add.length
+    const anything = addable.length || plan.drafts.add.length || plan.sent.kept || plan.marks || plan.notes?.add.length || plan.followups?.add.length || plan.owners?.add.length
       || plan.recent.count || plan.language
       || plan.startPage || plan.interface;
     let result = null;
@@ -472,6 +483,17 @@ function importDialog(ctx, plan, { fileName }) {
           numbers: [notes.add.length ? t('im.toAdd', { n: notes.add.length }) : null, notes.present ? tn('im.present', notes.present) : null,
             notes.differ ? tn('im.notesDiffer', notes.differ) : null],
           notes: [notes.differ ? t('im.notesKept') : null],
+        }) : null,
+        plan.inFile.followups ? part({
+          id: 'followups', title: t('im.part.followups'), can: plan.followups.add.length > 0, checked: choice.followups, onToggle: (v) => { choice.followups = v; },
+          numbers: [plan.followups.add.length ? t('im.toAdd', { n: plan.followups.add.length }) : null, plan.followups.present ? tn('im.present', plan.followups.present) : null],
+          notes: [plan.followups.present ? t('im.followupsKept') : null],
+        }) : null,
+        plan.inFile.owners ? part({
+          id: 'owners', title: t('im.part.owners'), can: plan.owners.add.length > 0, checked: choice.owners, onToggle: (v) => { choice.owners = v; },
+          numbers: [plan.owners.add.length ? t('im.toAdd', { n: plan.owners.add.length }) : null, plan.owners.present ? tn('im.present', plan.owners.present) : null,
+            plan.owners.differ ? tn('im.ownersDiffer', plan.owners.differ) : null],
+          notes: [plan.owners.differ ? t('im.ownersKept') : null],
         }) : null,
         plan.inFile.recent ? part({
           id: 'recent', title: t('im.part.recent'), can: recent.count > 0, checked: choice.recent, onToggle: (v) => { choice.recent = v; },

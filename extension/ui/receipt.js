@@ -9,6 +9,7 @@ import { receiptLines, receiptDateField, openLastMonth } from './receipt-lines.j
 import { TalentiaError, ErrorKind } from '../lib/talentia/http.js';
 import { lockBanner } from './receipt-lock.js';
 import { orderKey } from '../lib/po-key.js';
+import { nameOfLogin } from './people.js';
 
 // Entering a receipt of an approved PO (1.36). Its lines come from Talentia's view (read-only); PO Boost checks the
 // quantities itself as they are typed, and nothing is sent to Talentia meanwhile: opening Talentia's receipt page locks
@@ -115,7 +116,7 @@ export function openReceiptDialog(ctx, order, { onDone = null } = {}) {
     const last = String(order.raw?.dateReception || '').slice(0, 10);
     if (!(Number(order.received) > 0) || last.slice(0, 7) !== todayIso().slice(0, 7)) return null;
     return h('div', { class: 'banner info', 'data-testid': 'rd-already' }, icon('info'),
-      h('div', { class: 'grow' }, t('rd.already', { date: displayDate(last, lang), by: order.raw?.receptionBy || '—' })));
+      h('div', { class: 'grow' }, t('rd.already', { date: displayDate(last, lang), by: nameOfLogin(order.raw?.receptionBy) || '—' })));
   }
 
   // The quantities typed are kept when coming back from Talentia's answer.

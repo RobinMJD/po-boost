@@ -182,12 +182,14 @@ export function icon(name, { size = 18, cls = '' } = {}) {
   return span;
 }
 
-// The PO Boost logo (icons/logo.svg, generated with the toolbar icons by dev/scripts/make-icons.mjs).
+// The PO Boost logo (icons/logo.svg, generated with the toolbar icons by dev/scripts/make-icons.mjs); a local copy's, on
+// amber (1.66, ui/install-mark.js, dev/scripts/dev-icons.mjs).
 export function logo(size = 36) {
   const span = document.createElement('span');
   span.className = 'logo-mark';
   const img = document.createElement('img');
-  Object.assign(img, { src: 'icons/logo.svg', width: size, height: size, alt: '' });
+  const local = document.documentElement.dataset.install === 'local';
+  Object.assign(img, { src: local ? 'icons/dev/logo.svg' : 'icons/logo.svg', width: size, height: size, alt: '' });
   img.style.display = 'block';
   span.append(img);
   return span;

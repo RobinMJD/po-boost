@@ -29,8 +29,11 @@ PO Boost creates, follows and receives your Talentia Finance purchase orders fro
 - Duplicate protection: a possible duplicate is shown before sending, and a send interrupted halfway is never repeated blindly.
 - Each purchase order followed from creation to receipt: its status, every approval level and who it waits for (from VDoc), your next action, and how much is received against the time gone.
 - Receipts: enter what was received, line by line, or this month's receipts of all your purchase orders in one screen. PO Boost checks the quantities first, books each receipt once, then checks it on Talentia's list.
-- Finance pages: where the money stands, spend analysis, your budget lines, and the reports finance asks for, as Excel or CSV.
-- Quick search, renewals, covering for a colleague, favorites and tags, attachments, notes (your own, and shared ones kept in Talentia), encrypted backups and shared templates.
+- Finance pages for any period: where the money stands against last year, spend analysis, lead times, dormant commitments, year-end forecasts, supplier pages, department scorecards, your budget lines, and the reports finance asks for, including a month-end closing pack, as Excel or CSV. Every figure opens the purchase orders behind it.
+- Team monitoring: the month's receipts person by person, approvals by approver, a receipt calendar, ready messages asking to receive or approve (to copy into Teams or open as an e-mail draft), follow-ups and a one-page summary per person.
+- Owners: say whose a purchase order really is, once for everyone, as a signed text of the purchase order in Talentia; colleagues shown by name.
+- Fast: the last lists show the moment PO Boost opens, active purchase orders are read first, and long lists stay quick.
+- Quick search, saved views, renewals, covering for a colleague, favorites and tags, attachments, notes (your own, and shared ones kept in Talentia), counts on the toolbar icon and an optional month-end reminder, encrypted backups and shared templates.
 - English and French.
 
 At first start, PO Boost is set up for your organization: from a settings file or a link your organization provides, by typing in its Talentia (and VDoc) addresses, or as a demo with made-up data. Your browser then asks to let PO Boost reach those addresses, and no others.
@@ -39,24 +42,26 @@ PO Boost needs a Talentia Finance account. It has no server of its own: what it 
 
 ## Single Purpose
 
-PO Boost creates, follows and receives the user's purchase orders in their organization's Talentia Finance: it fills, checks and sends a purchase order and books its receipts through the user's own Talentia session, after the user confirmed each write (a purchase order, a receipt, a cancellation, a file, a shared note), and shows each order's progress from Talentia and its approvals from VDoc.
+PO Boost creates, follows and receives the user's purchase orders in their organization's Talentia Finance: it fills, checks and sends a purchase order and books its receipts through the user's own Talentia session, after the user confirmed each write (a purchase order, a receipt, a cancellation, a file, a shared note, an owner), and shows each order's progress from Talentia and its approvals from VDoc.
 
 ## Permission Justifications
 
 | Permission | Justification |
 | --- | --- |
-| `storage` | Keeps, in this browser only, the organization settings, the user's drafts, templates, the purchase orders sent with PO Boost (to prevent duplicates), the receipts entered, notes, favorites, tags and preferences. |
+| `storage` | Keeps, in this browser only, the organization settings, the user's drafts, templates, the purchase orders sent with PO Boost (to prevent duplicates), the receipts entered, notes, follow-ups, favorites, tags, colleagues' names and preferences. |
 | `unlimitedStorage` | Lets what PO Boost keeps in this browser grow past the 10 MB an extension is otherwise given: the record of what Talentia's lists said of the user's purchase orders alone reaches about 3 MB at its limit of 5,000, and past 10 MB nothing more could be saved, not even a purchase order being sent. The data stays in this browser; the permission gives access to nothing else. |
 | `declarativeNetRequestWithHostAccess` | Sets the Origin and Referer headers of PO Boost's own requests to the organization's Talentia (paths `/talentiafinance/` and `/talentiaAdmin/`) and VDoc (`/vdoc/`, reads only), so that these servers accept them as they accept their own pages. The rules apply only to the extension's own requests: no web page's request is changed. |
 | `cookies` | Reads, in the browser, the session cookies the browser already sends to Talentia Finance, only to compute a one-way digest of them (SHA-256): a receipt PO Boost opens locks the purchase order until it is left in the same Talentia session, and the digest tells, after a crash, whether the session is still that one. The cookies are never kept, changed or sent anywhere. |
 | `tabGroups` | Puts the tabs PO Boost opens to sign the user in to Talentia or VDoc into a collapsed group named "PO Boost", in the background. PO Boost names and folds only its own group. |
+| `alarms` | Keeps the counts on PO Boost's toolbar icon (the user's receipts due and purchase orders waiting for them, counted in the browser) current when they may change: a new day, counts growing old. Only if the user turns the month-end reminder on (off by default), it also wakes PO Boost once a day at the time the user chose. Nothing is sent anywhere. |
+| `notifications` (optional permission) | Asked for only when the user turns the reminder on, and given back when it is turned off. Shows the optional month-end reminder (off by default, Settings & help > Receipts): one notification a day at most, from 1 to 5 days before the receipts deadline, built from the counts already in the browser; clicking it opens PO Boost on the receipts due. Never in the demo; nothing is sent anywhere. |
 | Optional host access `https://*/*` | No website is reachable until the user grants it. At setup, PO Boost asks for exactly the Talentia Finance and VDoc addresses of the organization settings the user confirmed, and, while it reads it, the address of a settings file the user loads from a link (let go afterwards). Talentia runs on each organization's own address, so no fixed host can be declared. |
 
 **Remote code:** No. All of PO Boost's code is in the package; its security policy runs scripts from the package only.
 
 ## Privacy Disclosure
 
-PO Boost handles, and sends only to the organization's Talentia and VDoc for its single purpose: the user's name and login as Talentia shows them, approvers' names and comments as VDoc shows them (personally identifiable information); purchase orders and their receipts: suppliers, amounts, budget use (company financial data, not the user's own finances); what Talentia's and VDoc's pages show about the user's purchase orders (website content). It never sees a password, and keeps only a one-way digest of Talentia's session cookies (authentication information). No personal communications, location, web history, user activity or health data. Nothing is sold or transferred; no use unrelated to the single purpose; no use to determine creditworthiness.
+PO Boost handles, and sends only to the organization's Talentia and VDoc for its single purpose: the user's name and login as Talentia shows them, colleagues' logins and names (from Talentia's list of users when the account may open it, or from purchase order pages and VDoc; nothing else of them), the owner of a purchase order (codes and names, written as a text of the purchase order in Talentia when the user asks), approvers' names and comments as VDoc shows them (personally identifiable information); purchase orders and their receipts: suppliers, amounts, budget use (company financial data, not the user's own finances); what Talentia's and VDoc's pages show about the user's purchase orders (website content). It never sees a password, and keeps only a one-way digest of Talentia's session cookies (authentication information). No personal communications, location, web history, user activity or health data. Nothing is sold or transferred; no use unrelated to the single purpose; no use to determine creditworthiness.
 
 ## Certification Notes
 

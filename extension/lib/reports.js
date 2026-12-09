@@ -2,34 +2,135 @@
 // (lib/csv.js). They come from what PO Boost already keeps: the POs Talentia's lists showed (lib/insights.js facts), the
 // budget lines (lib/budgets.js), or a PO and its lines as Talentia gave them. Nothing is read here.
 import { t, getLanguage } from './i18n.js';
-import { pivot } from './insights.js';
-import { budgetUse } from './budgets.js';
+import { pivot, leadTimes, endOf, changeOf, LEAD_KINDS, LEAD_GROUPS } from './insights.js';
+import { budgetUse, budgetForecast, departmentForecast } from './budgets.js';
 import { dateFormat, localeOf } from './format.js';
+import { knownName } from './people.js';
 
-export const REPORTS = Object.freeze(['pos', 'open', 'notInvoiced', 'approval', 'supplierMonths', 'budgets']);
+// 1.66: year over year by supplier, dormant commitments, lead times and the year-end forecast.
+export const REPORTS = Object.freeze(['pos', 'open', 'notInvoiced', 'approval', 'supplierMonths', 'yoy', 'dormant', 'leadTimes', 'forecast', 'budgets']);
 
-const col = (key, type = 'text') => ({ header: t(`rp.col.${key}`), type });
+export const col = (key, type = 'text') => ({ header: t(`rp.col.${key}`), type });
 const round = (n) => Math.round(n * 100) / 100;
-const sumOf = (rows, i) => round(rows.reduce((n, r) => n + (Number(r[i]) || 0), 0));
-const day = (v) => String(v || '').slice(0, 10);
+export const sumOf = (rows, i) => round(rows.reduce((n, r) => n + (Number(r[i]) || 0), 0));
+export const day = (v) => String(v || '').slice(0, 10);
 const days = (from, to) => (from && to ? Math.max(0, Math.round((Date.parse(`${to}T12:00:00`) - Date.parse(`${from}T12:00:00`)) / 864e5)) : '');
 const newestFirst = (a, b) => String(b.date).localeCompare(String(a.date)) || String(b.number).localeCompare(String(a.number));
 const stateText = (s) => t(`ana.state.${s}`);
 
 // The total row: its label first, then the sum of each amount column, but those a sum means nothing of (`total: false`:
 // unit prices, 1.64.1).
-function totalRow(columns, rows) {
+export function totalRow(columns, rows) {
   return columns.map((c, i) => (i === 0 ? t('rp.total') : c.type === 'money' && c.total !== false ? sumOf(rows, i) : ''));
 }
 
 const monthLabel = (ym, lang) => dateFormat(localeOf(lang), { month: 'short', year: 'numeric' })
   .format(new Date(Number(ym.slice(0, 4)), Number(ym.slice(5, 7)) - 1, 1));
 
+const shortDay = (iso, lang) => (iso ? dateFormat(localeOf(lang), { day: 'numeric', month: 'short', year: 'numeric' })
+  .format(new Date(Number(iso.slice(0, 4)), Number(iso.slice(5, 7)) - 1, Number(iso.slice(8, 10)))) : '');
+const spanText = (r, lang) => t('rp.spanOf', { from: shortDay(r.from, lang), to: shortDay(r.to, lang) });
+
 // One report. `facts`: the POs of the period and scope chosen; `budgetFacts`: everyone's, whatever their date (a budget
-// line keeps to its own fiscal year); `months`: the period's ('yyyy-mm'). Returns a table, with `count` and `amount`
-// (what the report adds up to) for its card.
-export function reportTable(id, { facts = [], budgetFacts = [], months = [], lines = [], fyStart = 1, alertPct = 90, today, lang = getLanguage() } = {}) {
+// line keeps to its own fiscal year); `months`: the period's ('yyyy-mm'). 1.66: `compare`, the period against the same
+// span a year before (lib/insights.js yearOverYear; null: none, for 'All'); `dormant`, the dormant commitments (dormantList);
+// `yearFacts`: the POs of the scope chosen this fiscal year, whatever their state (the departments' forecast).
+// Returns a table, with `count` and `amount` (what the report adds up to) for its card; `more`: its other sheets; `drill`:
+// the POs behind it for ui/po-drill.js ({ facts, measure, columns? }).
+export function reportTable(id, options = {}) {
+  const table = reportOf(id, options);
+  return { ...table, drill: drillOf(id, table, options) };
+}
+
+// The POs behind a report, and the amount its drill-down shows of each.
+function drillOf(id, table, { facts = [], budgetFacts = [], lines = [], fyStart = 1, today, alertPct = 90, compare = null, dormant = null, yearFacts = [] }) {
+  if (id === 'pos') return { facts, measure: 'total' };
+  if (id === 'open') return { facts: facts.filter((f) => f.state === 'open'), measure: 'toReceive' };
+  if (id === 'notInvoiced') return { facts: facts.filter((f) => f.notInvoiced > 0), measure: 'notInvoiced' };
+  if (id === 'approval') return { facts: facts.filter((f) => f.state === 'approval'), measure: 'approval' };
+  if (id === 'supplierMonths') return { facts: facts.filter((f) => f.ordered > 0), measure: 'ordered' };
+  if (id === 'yoy') {
+    const before = new Set(compare?.beforeFacts || []);
+    return {
+      facts: [...(compare?.nowFacts || []), ...before].filter((f) => f.ordered > 0), measure: 'ordered',
+      columns: [{ id: 'side', label: t('rp.col.side'), value: (f) => t(before.has(f) ? 'rp.side.before' : 'rp.side.now') }],
+    };
+  }
+  if (id === 'dormant') {
+    const idle = new Map((dormant?.items || []).map((i) => [i.fact, i.months]));
+    return { facts: [...idle.keys()], measure: 'toReceive', columns: [{ id: 'idle', label: t('rp.col.monthsIdle'), value: (f) => idle.get(f), type: 'int' }] };
+  }
+  if (id === 'leadTimes') return { facts: leadTimes(facts).pos.map((p) => p.fact), measure: 'total' };
+  if (id === 'forecast') {
+    const seen = new Set([...departmentForecast(yearFacts, { fyStart, today, lines, alertPct }).flatMap((d) => d.facts),
+      ...lines.flatMap((l) => { const u = budgetUse(l, budgetFacts, { fyStart, today, alertPct }); return [...u.approved, ...(l.pending ? u.awaiting : [])]; })]);
+    return { facts: [...seen], measure: 'committed' };
+  }
+  if (id === 'budgets') {
+    const seen = new Set(lines.flatMap((l) => { const u = budgetUse(l, budgetFacts, { fyStart, today, alertPct }); return [...u.approved, ...(l.pending ? u.awaiting : [])]; }));
+    return { facts: [...seen], measure: 'committed' };
+  }
+  return { facts: table.facts || [], measure: 'total' };
+}
+
+function reportOf(id, { facts = [], budgetFacts = [], months = [], lines = [], fyStart = 1, alertPct = 90, today, lang = getLanguage(),
+  compare = null, dormant = null, yearFacts = [] } = {}) {
   const base = { id, name: t(`rp.${id}.sheet`) };
+  if (id === 'forecast') {
+    // Each budget line, then each department this fiscal year: the year-end projection at the current pace (lib/budgets.js
+    // projection), against the budget when there is one.
+    const columns = [col('kind'), col('name'), col('fy'), col('budget', 'money'), col('committed', 'money'), col('received', 'money'), col('pace', 'money'),
+      col('beyond', 'money'), col('projection', 'money'), col('projectedShare', 'percent'), col('risk')];
+    const riskText = (r) => (r ? t(`rp.risk.${r}`) : '');
+    const byLine = lines.map((l) => budgetForecast(l, budgetFacts, { fyStart, today, alertPct })).sort((a, b) => b.line.fy - a.line.fy || b.projectedShare - a.projectedShare);
+    const byDept = departmentForecast(yearFacts, { fyStart, today, lines, alertPct });
+    const rows = [
+      ...byLine.map((u) => [t('rp.kind.line'), u.line.name, fyName(u.line.fy, fyStart), u.line.amount, u.used, u.received, u.pace, u.beyond, u.projection, u.projectedShare, riskText(u.risk)]),
+      ...byDept.map((d) => [t('rp.kind.department'), d.key || t('ov.unknown'), fyName(d.year.first, fyStart), d.budget ?? '', d.committed, d.received, d.pace, d.beyond,
+        d.projection, d.budget ? d.projection / d.budget : '', riskText(d.risk)]),
+    ];
+    const atRisk = [...byLine, ...byDept].filter((x) => x.risk && x.risk !== 'ok').length;
+    return { ...base, columns, rows, count: rows.length, amount: null, alerts: atRisk };
+  }
+  if (id === 'yoy') {
+    // What approved POs commit with each supplier, as Spend by supplier and month counts it.
+    const columns = [col('supplier'), col('supplierCode'), compare ? { header: t('rp.col.orderedIn', { span: spanText(compare.current, lang) }), type: 'money' } : col('ordered', 'money'),
+      compare ? { header: t('rp.col.orderedIn', { span: spanText(compare.previous, lang) }), type: 'money' } : col('ordered', 'money'), col('change', 'money'), col('changePct', 'percent')];
+    const list = (compare?.suppliers || []).filter((s) => s.now.ordered || s.before.ordered)
+      .sort((a, b) => b.now.ordered - a.now.ordered || b.before.ordered - a.before.ordered || a.label.localeCompare(b.label));
+    const rows = list.map((s) => [s.label, s.key, s.now.ordered, s.before.ordered, round(s.now.ordered - s.before.ordered), changeOf(s.now.ordered, s.before.ordered) ?? '']);
+    const total = totalRow(columns, rows);
+    total[5] = changeOf(total[2], total[3]) ?? '';
+    return { ...base, columns, rows, total, count: rows.length, amount: total[2], change: changeOf(total[2], total[3]), compare: !!compare };
+  }
+  if (id === 'dormant') {
+    const columns = [col('po'), col('description'), col('supplier'), col('requester'), col('department'), col('approvedOn', 'date'), col('lastReceipt', 'date'),
+      col('monthsIdle', 'int'), col('ordered', 'money'), col('received', 'money'), col('toReceive', 'money'), col('blocked')];
+    const rows = (dormant?.items || []).map(({ fact: f, months: idle }) => [f.number, f.description, f.supplier, f.requester, f.department, day(f.approvedOn),
+      day(f.lastReceipt), idle, f.amount, f.received, f.toReceive, f.blocked ? t('rp.yes') : '']);
+    return { ...base, columns, rows, total: totalRow(columns, rows), count: rows.length, amount: sumOf(rows, 10), months: dormant?.months ?? null };
+  }
+  if (id === 'leadTimes') {
+    // One row for all POs, then one per department, supplier and requester (most POs first); each PO on a sheet of its own.
+    const kinds = LEAD_KINDS.map((k) => t(`rp.col.lt.${k}`));
+    const columns = [col('groupBy'), col('group'), col('pos', 'int'), ...kinds.flatMap((what) => [{ header: t('rp.col.ltMedian', { what }), type: 'number' },
+      { header: t('rp.col.ltAverage', { what }), type: 'number' }, { header: t('rp.col.ltCount', { what }), type: 'int' }])];
+    const cells = (g) => LEAD_KINDS.flatMap((k) => [g[k].median ?? '', g[k].average ?? '', g[k].count]);
+    const all = leadTimes(facts);
+    const rows = [[t('rp.col.allPos'), '', all.count, ...cells(all.all)],
+      ...LEAD_GROUPS.flatMap((by) => leadTimes(facts, { by }).groups.map((g) => [t(`ana.g.${by}`), g.label, g.count, ...cells(g)]))];
+    const detailColumns = [col('po'), col('description'), col('supplier'), col('department'), col('requester'), col('date', 'date'), col('approvedOn', 'date'),
+      col('firstReceipt', 'date'), col('ended'), col('endedOn', 'date'), ...kinds.map((what) => ({ header: t('rp.col.ltDays', { what }), type: 'int' }))];
+    const detail = [...all.pos].sort((a, b) => newestFirst(a.fact, b.fact)).map(({ fact: f, ...spans }) => {
+      const end = endOf(f);
+      return [f.number, f.description, f.supplier, f.department, f.requester, day(f.date), day(f.approvedOn), day(f.firstReceipt),
+        end.how ? t(`rp.ended.${end.how}`) : '', day(end.on), ...LEAD_KINDS.map((k) => spans[k] ?? '')];
+    });
+    return {
+      ...base, columns, rows, count: all.count, amount: null,
+      more: [{ id: 'leadTimesPos', name: t('rp.leadTimes.posSheet'), columns: detailColumns, rows: detail }],
+    };
+  }
   if (id === 'pos') {
     const columns = [col('po'), col('description'), col('supplierCode'), col('supplier'), col('department'), col('costCenter'), col('project'), col('nature'),
       col('requester'), col('date', 'date'), col('state'), col('amount', 'money'), col('received', 'money'), col('toReceive', 'money'), col('released', 'money'),
@@ -113,7 +214,7 @@ export function poTables(order, lines, { status = '' } = {}) {
     id: 'po', name: t('rp.po.sheet', { po: order.number }), columns: [col('field'), col('value')], filter: false,
     rows: [
       [t('rp.col.po'), order.number], [t('rp.col.description'), order.description], [t('rp.col.supplierCode'), order.supplierCode], [t('rp.col.supplier'), order.supplierName],
-      [t('rp.col.department'), order.department], [t('rp.col.nature'), order.nature], [t('rp.col.requester'), order.requester || order.createdBy],
+      [t('rp.col.department'), order.department], [t('rp.col.nature'), order.nature], [t('rp.col.requester'), order.requester || order.createdBy], [t('rp.col.requesterName'), knownName(order.requester || order.createdBy)],
       [t('rp.col.date'), day(order.date)], [t('rp.col.amount'), Number(order.amount) || 0], [t('rp.col.received'), Number(order.received) || 0],
       [t('rp.col.invoiced'), Number(order.invoiced) || 0], [t('rp.col.status'), status || order.statusLabel || ''], [t('rp.col.company'), order.company],
     ].filter(([, v]) => v !== '' && v != null),
@@ -136,4 +237,17 @@ export function analysisTable({ name, groupHeader, columns, rows, totals }) {
     rows: rows.map((r) => [r.label, r.count, ...columns.map((c) => r.cells[c.key] || ''), r.total]),
     total: [t('rp.total'), totals.count, ...columns.map((c) => totals.cells[c.key] ?? 0), totals.total],
   };
+}
+
+// The POs of a drill-down as shown (ui/po-drill.js, 1.66): who and what each is, its state, the drill's own columns and
+// amount (`measure`: { label, value(f), type }), then its amounts.
+export function drillTable({ name, facts, measure, columns = [] }) {
+  const typeOf = (type) => (['int', 'number', 'money'].includes(type) ? type : 'text');
+  // The requester's login, then their name when known (1.66, lib/people.js).
+  const cols = [col('po'), col('description'), col('supplierCode'), col('supplier'), col('department'), col('costCenter'), col('project'), col('requester'), col('requesterName'),
+    col('date', 'date'), col('state'), ...columns.map((c) => ({ header: c.label, type: typeOf(c.type) })), { header: measure.label, type: typeOf(measure.type || 'money') },
+    col('amount', 'money'), col('received', 'money'), col('toReceive', 'money'), col('invoiced', 'money')];
+  const rows = facts.map((f) => [f.number, f.description, f.supplierCode, f.supplier, f.department, f.costCenter, f.project, f.requester, knownName(f.requester), day(f.date), stateText(f.state),
+    ...columns.map((c) => c.value(f) ?? ''), measure.value(f) ?? '', f.amount, f.received, f.toReceive, f.invoiced]);
+  return { id: 'drill', name, columns: cols, rows, total: totalRow(cols, rows) };
 }

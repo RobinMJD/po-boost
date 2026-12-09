@@ -14,6 +14,7 @@ import { monthsOfOrder, validationDayOf, dayOfMonthText } from '../lib/receipt-m
 import { receiptsOf, receiptJournal, unconfirmedCancel } from '../lib/receipts.js';
 import { yoozLink } from '../lib/order-history.js';
 import { openExternal } from './open.js';
+import { personEl, nameOfLogin } from './people.js';
 
 // A page of another site in a new tab, PO Boost staying where it is (ui/open.js).
 const openTab = (url) => openExternal(url);
@@ -63,7 +64,8 @@ export function receiptHistory(ctx, order, { units = () => null, onChanged = nul
   let disposed = false;
   // Talentia's history of the PO (1.51): undefined while read, null without one, else lib/order-history.js historyOf's.
   const expected = () => ['reception', 'received', 'closed'].includes(order.source) && !!ctx.service?.orderHistory;
-  let history = expected() ? undefined : null;
+  // As read last in this page (1.66, TalentiaService.cachedDetail): shown at once, while it is read again.
+  let history = expected() ? ctx.service.cachedDetail?.('history', order) : null;
   let historyError = null;
   let reading = false;
   let reads = 0;
@@ -242,7 +244,8 @@ export function receiptHistory(ctx, order, { units = () => null, onChanged = nul
       return [h('tr', { 'data-testid': 'rh-row', 'data-day': row.day, 'data-state': row.state, 'data-n': row.n ? String(row.n) : null, class: row.state === 'cancelled' ? 'cancelled' : null },
         h('td', { class: 'nowrap' }, displayDate(row.day, lang), sub ? h('div', { class: 'sub' }, sub) : null),
         h('td', { class: 'num' }, ...amount.filter(Boolean)),
-        h('td', null, row.mine ? t('rh.byYou', { by: row.by || '—' }) : row.by || '—'),
+        // Who entered it: their name when known (1.66, ui/people.js).
+        h('td', null, row.mine ? t('rh.byYou', { by: nameOfLogin(row.by) || '—' }) : row.by ? personEl(row.by) : '—'),
         h('td', { class: 'rh-act' }, action(row))),
       ...(row.invoices || []).map(invoiceRow)];
     };

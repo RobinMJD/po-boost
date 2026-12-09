@@ -136,26 +136,35 @@ export function lineYear(line, fyStart, today) {
 }
 
 // What `line` has used of its amount: from `facts` (everyone's POs, lib/insights.js factsOf), its fiscal year starting in
-// month `fyStart`. `level`: 'over' (above its amount), 'alert' (at `alertPct` or more), else 'ok'.
+// month `fyStart`. `level`: 'over' (above its amount), 'alert' (at `alertPct` or more), else 'ok'. 1.66: the POs it counts
+// (`approved`, `awaiting`: those awaiting approval, counted or not) and what is received on the approved ones.
 export function budgetUse(line, facts, { fyStart = 1, today, alertPct = ALERT_DEFAULT } = {}) {
   const year = lineYear(line, fyStart, today);
   let ordered = 0;
   let pending = 0;
+  let received = 0;
   let count = 0;
+  const approved = [];
+  const awaiting = [];
   for (const f of facts) {
     if (!f.date || f.date < year.from || f.date > year.to || !covers(line, f)) continue;
     if (f.state === 'gone' || f.state === 'other') continue;
     ordered += f.ordered;
     pending += f.approval;
+    received += f.received;
     if (f.ordered > 0 || (line.pending && f.approval > 0)) count += 1;
+    if (f.ordered > 0) approved.push(f);
+    if (f.approval > 0) awaiting.push(f);
   }
   const used = round(ordered + (line.pending ? pending : 0));
   const share = used / line.amount;
   return {
     line, year, ordered: round(ordered), pending: round(pending), used, remaining: round(line.amount - used), share, count,
-    level: share > 1 + 1e-9 ? 'over' : atAlert(used, line.amount, alertPct) ? 'alert' : 'ok',
+    level: levelOf(used, line.amount, alertPct), received: round(received), approved, awaiting,
   };
 }
+
+const levelOf = (used, amount, alertPct) => (used / amount > 1 + 1e-9 ? 'over' : atAlert(used, amount, alertPct) ? 'alert' : 'ok');
 
 // The lines at the alert level or over, most used first.
 export function budgetAlerts(lines, facts, options) {
@@ -175,6 +184,62 @@ export function budgetImpact(lines, facts, po, options) {
     const level = share > 1 + 1e-9 ? 'over' : atAlert(after, l.amount, options?.alertPct ?? ALERT_DEFAULT) ? 'alert' : 'ok';
     return level === 'ok' ? null : { line: l, before, after, share, level };
   }).filter(Boolean);
+}
+
+// ---------------------------------------------------------------- forecast (1.66)
+
+// The share of a fiscal year the pace counts at least: its first month in full, so that a few days do not make a year.
+export const FORECAST_MIN_SHARE = 1 / 12;
+
+// Where spending ends a fiscal year at the current pace, `timeShare` of it gone (0 to 1): what was received so far ÷ the
+// share of the year gone (`pace`), plus the open commitments that will land beyond what that pace already expects
+// (`beyond`): never less than what is committed (`committed`: approved, and awaiting approval when counted). Once the
+// year is over: what is committed. `paceShare`: the share of the year the pace counted.
+export function projection({ committed, received, timeShare }) {
+  if (timeShare >= 1) return { projection: round(committed), pace: round(received), beyond: 0, paceShare: 1 };
+  const paceShare = Math.max(FORECAST_MIN_SHARE, timeShare);
+  const pace = round(received / paceShare);
+  const beyond = round(Math.max(0, committed - pace));
+  return { projection: round(pace + beyond), pace, beyond, paceShare };
+}
+
+// A line's forecast: its use (budgetUse), its year-end projection and where that puts it against its amount: 'over'
+// (above it), 'alert' (at the alert level or more): at risk; else 'ok'.
+export function budgetForecast(line, facts, options = {}) {
+  const use = budgetUse(line, facts, options);
+  const p = projection({ committed: use.used, received: use.received, timeShare: use.year.timeShare });
+  return { ...use, ...p, projectedShare: p.projection / line.amount, risk: levelOf(p.projection, line.amount, options.alertPct ?? ALERT_DEFAULT) };
+}
+
+// The forecast of each department this fiscal year (`facts`: the POs counted, any date): committed so far (approved and
+// awaiting approval), received, the projection, and the budget of the lines naming that department alone, of that year
+// (none: no risk said). The largest projection first.
+export function departmentForecast(facts, { fyStart = 1, today, lines = [], alertPct = ALERT_DEFAULT } = {}) {
+  const year = fiscalYear(today, fyStart);
+  const { timeShare } = lineYear({ fy: year.first }, fyStart, today);
+  const groups = new Map();
+  for (const f of facts) {
+    if (!f.date || f.date < year.from || f.date > year.to || f.state === 'gone' || f.state === 'other') continue;
+    if (!(f.ordered > 0 || f.approval > 0)) continue;
+    const key = String(f.department || '');
+    let g = groups.get(key);
+    if (!g) groups.set(key, (g = { key, committed: 0, received: 0, facts: [] }));
+    g.committed += f.ordered + f.approval;
+    g.received += f.received;
+    g.facts.push(f);
+  }
+  const budgetOf = (key) => {
+    const own = lines.filter((l) => l.fy === year.first && l.dim === 'department' && l.values.length === 1 && l.values[0] === key);
+    return own.length ? round(own.reduce((n, l) => n + l.amount, 0)) : null;
+  };
+  return [...groups.values()].map((g) => {
+    const p = projection({ committed: round(g.committed), received: round(g.received), timeShare });
+    const budget = g.key ? budgetOf(g.key) : null;
+    return {
+      ...g, committed: round(g.committed), received: round(g.received), ...p, year, timeShare, budget,
+      risk: budget ? levelOf(p.projection, budget, alertPct) : null,
+    };
+  }).sort((a, b) => b.projection - a.projection || a.key.localeCompare(b.key));
 }
 
 // ---------------------------------------------------------------- backups

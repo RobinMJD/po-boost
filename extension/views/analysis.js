@@ -3,21 +3,26 @@
 // amounts are made of, by month or by quarter. A group opens its POs. The address keeps the choices
 // (#analysis?by=supplier&split=quarter&measure=received…, and `open`: a group to open), so a link can open a view: the
 // Finance overview's, a PO's ⋮ menu. A status filter narrows it to POs in one state (1.65, `state` in the address unless
-// all). It only reads: "Refresh" reads Talentia's lists again, its full list too (ui/full-list.js).
+// all). It only reads: "Refresh" reads Talentia's lists again, its full list too (ui/full-list.js). 1.66: any period
+// (ui/period-picker.js); a row, a cell or a total opens its POs (ui/po-drill.js); a supplier's or a department's row, its
+// page (ui/entity-link.js).
 import { h, icon, keepFocus } from '../ui/dom.js';
-import { busyClick, toast, openModal } from '../ui/components.js';
+import { busyClick, toast } from '../ui/components.js';
 import { createSorter } from '../ui/sort.js';
 import { t, tn, getLanguage, errorText } from '../lib/i18n.js';
 import * as store from '../lib/store.js';
 import {
-  insights, pivot, financeOf, periodRange, PARTS, PERIODS, SCOPES, GROUPINGS, SPLITS, MEASURES, STATE_FILTERS, measureOf,
+  insights, pivot, financeOf, fiscalQuarter, isPeriod, PARTS, SCOPES, GROUPINGS, SPLITS, MEASURES, STATE_FILTERS,
 } from '../lib/insights.js';
 import { displayMoney, displayDate, todayIso, numberFormat, dateFormat, localeOf } from '../lib/format.js';
 import { hrefOf, isOn } from '../lib/features.js';
-import { openPoDetails } from './po-details.js';
 import { exportButton } from '../ui/exports.js';
 import { analysisTable } from '../lib/reports.js';
 import { followFullList, fullListNote, fullListStatus, stateLabel } from '../ui/full-list.js';
+import { periodPicker, periodName } from '../ui/period-picker.js';
+import { remember, recall, remembers, forgetPrefix } from '../lib/prefs-memory.js';
+import { openPoDrill } from '../ui/po-drill.js';
+import { entityHref, entityOn } from '../ui/entity-link.js';
 
 export function renderAnalysis(ctx, root) {
   const lang = getLanguage();
@@ -29,17 +34,31 @@ export function renderAnalysis(ctx, root) {
   const big = (n) => (financeOf(ctx.settings).thousands ? compact.format(n) : whole.format(n));
   const pct = (share) => numberFormat(locale, { style: 'percent', maximumFractionDigits: 0 }).format(share);
   const monthName = (m, opts) => dateFormat(locale, opts).format(new Date(Number(m.slice(0, 4)), Number(m.slice(5, 7)) - 1, 1));
-  // The address first (a link, a reload), then what this browser tab chose last, then the defaults.
+  // The address first (a link, a reload), then what was chosen last (1.66: across sessions), then the defaults.
+  // The choices stay across sessions (1.66, lib/prefs-memory.js); one an earlier version kept for the tab only is read
+  // once (`from`: its value then), and remembered.
+  const kept = (key, ok, fallback, from = (v) => v) => {
+    const old = sessionStorage.getItem(key);
+    if (old != null) {
+      sessionStorage.removeItem(key);
+      if (!remembers(key) && ok(from(old))) remember(key, from(old));
+    }
+    const v = recall(key);
+    return ok(v) ? v : fallback;
+  };
   const params = ctx.routeParams || new URLSearchParams();
-  const pick = (name, list, fallback) => [params.get(name), sessionStorage.getItem(`analysis.${name}`)].find((v) => list.includes(v)) || fallback;
+  const pick = (name, list, fallback) => [params.get(name), kept(`analysis.${name}`, (v) => list.includes(v), null)].find((v) => list.includes(v)) || fallback;
   // The status filter: an address naming a view says it (none: every status).
   const linked = ['by', 'split', 'scope', 'period'].some((k) => params.has(k));
   const view = {
     by: pick('by', GROUPINGS, 'supplier'), split: pick('split', SPLITS, 'parts'), measure: pick('measure', MEASURES, 'total'),
-    scope: pick('scope', SCOPES, financeOf(ctx.settings).scope), period: pick('period', PERIODS, 'fy'),
+    scope: pick('scope', SCOPES, financeOf(ctx.settings).scope),
+    period: [params.get('period'), kept('analysis.period', isPeriod, null)].find(isPeriod) || 'fy',
     state: linked ? (STATE_FILTERS.includes(params.get('state')) ? params.get('state') : 'all') : pick('state', STATE_FILTERS, 'all'),
   };
   let toOpen = params.get('open');
+  // What the table shows now (its POs and months), for a drill-down of its totals.
+  let current = null;
   let stored = null;
   let periods = {};
   let loaded = false;
@@ -50,7 +69,7 @@ export function renderAnalysis(ctx, root) {
 
   function choose(name, value) {
     view[name] = value;
-    sessionStorage.setItem(`analysis.${name}`, value);
+    remember(`analysis.${name}`, value);
     history.replaceState(null, '', hrefOf('analysis', { ...view, state: view.state === 'all' ? null : view.state }));
     render();
   }
@@ -88,6 +107,7 @@ export function renderAnalysis(ctx, root) {
     const company = service.company || ctx.settings.company || '';
     const data = insights(stored, { today: todayIso(), scope: view.scope, period: view.period, fyStart: fyStart(), company, periods, state: view.state });
     const table = pivot(data.facts, { by: view.by, split: view.split, measure: view.measure, fyStart: fyStart(), months: data.months.map((m) => m.month) });
+    current = { facts: data.facts, months: data.months };
     // The dates the period covers end the table's summary line; with no table, the controls' line (1.35: no line of its own).
     const inSummary = loaded && data.coverage.pos > 0 && table.rows.length > 0;
     page.replaceChildren(head(), toolbar(data, !inSummary), ...(loaded ? body(data, table) : [h('div', { class: 'card empty' }, h('span', { class: 'spinner' }))]));
@@ -143,21 +163,34 @@ export function renderAnalysis(ctx, root) {
   const spanOf = (r) => h('span', { class: 'ov-span', 'data-testid': 'ana-span' }, r.from ? t('ov.span', { from: displayDate(r.from, lang), to: displayDate(r.to, lang) }) : t('ov.spanAll'));
 
   function toolbar(data, withSpan) {
-    const today = todayIso();
     return h('div', { class: 'ov-toolbar ana-toolbar', 'data-testid': 'ana-toolbar' },
       h('div', { class: 'seg', role: 'group', 'aria-label': t('ov.scope') }, ...SCOPES.map((id) => h('button', {
         type: 'button', class: 'seg-btn', 'aria-pressed': String(view.scope === id), 'data-testid': `ana-scope-${id}`, onclick: () => choose('scope', id),
       }, t(`ov.scope.${id}`)))),
-      select('period', 'ana-period', PERIODS.map((p) => {
-        const range = periodRange(p, today, fyStart());
-        return [p, t(`ov.period.${p}`, { name: range.first ? fyName(range.first) : '' })];
-      }), 'ov.period'),
+      h('label', { class: 'ana-field' }, h('span', null, t('ov.period')),
+        periodPicker({ value: view.period, fyStart: fyStart(), today: todayIso(), testId: 'ana-period', onChange: (next) => choose('period', next) })),
       select('state', 'ana-state', STATE_FILTERS.map((s) => [s, stateLabel(s)]), 'ov.state'),
       select('by', 'ana-by', GROUPINGS.map((g) => [g, groupName(g)]), 'ana.by'),
       select('split', 'ana-split', SPLITS.map((s) => [s, t(`ana.split.${s}`)]), 'ana.split'),
       // What is counted: with months or quarters only (the parts already say what the amount is made of).
       view.split === 'parts' ? null : select('measure', 'ana-measure', MEASURES.map((m) => [m, t(`ana.m.${m}`)]), 'ana.measure'),
+      resetButton(),
       withSpan ? spanOf(data.range) : null);
+  }
+
+  // Every choice back to how the page opens, those remembered forgotten (1.66): shown while one is set.
+  function resetButton() {
+    const defaults = { by: 'supplier', split: 'parts', measure: 'total', scope: financeOf(ctx.settings).scope, period: 'fy', state: 'all' };
+    const set = Object.keys(defaults).some((k) => view[k] !== defaults[k]) || remembers(...Object.keys(defaults).map((k) => `analysis.${k}`));
+    return h('button', {
+      type: 'button', class: 'btn ghost sm no-print', 'data-testid': 'ana-reset-filters', title: t('ov.resetFiltersTip'), hidden: !set,
+      onclick: () => {
+        forgetPrefix('analysis.');
+        Object.assign(view, defaults);
+        history.replaceState(null, '', hrefOf('analysis', { ...view, state: null }));
+        render();
+      },
+    }, icon('x', { size: 14 }), h('span', null, t('or.resetFilters')));
   }
 
   function body(data, table) {
@@ -208,13 +241,24 @@ export function renderAnalysis(ctx, root) {
       return h('td', { class: 'ana-share' }, h('span', { class: 'ana-pct' }, pct(table.totals.total ? r.total / table.totals.total : 0)), track);
     };
     const money = (n) => (n ? (wide ? compact.format(n) : big(n)) : h('span', { class: 'muted' }, '—'));
-    const tr = (r) => h('tr', { 'data-key': r.key, 'data-testid': 'ana-row', class: 'ana-row', onclick: (e) => { if (!e.target.closest('button')) drill(r); } },
+    // A cell opens the POs it counts (1.66): its group's (all of them on the totals' row), in its column.
+    const inColumn = (c) => (f) => (view.split === 'parts' ? f[c] > 0 : view.split === 'month' ? f.month === c : fiscalQuarter(f.date, fyStart()) === c);
+    const cellOpen = (row, c, text) => h('button', {
+      type: 'button', class: 'cell-link', 'data-testid': 'ana-cell', 'data-col': c ?? 'total',
+      'aria-label': t('drill.open', { what: `${row ? groupLabel(view.by, row) : t('ana.totals')}${c ? `, ${columnLabel(view.split, c, many)}` : ''}` }),
+      onclick: () => drill(row, c),
+    }, text);
+    const pageOf = (r) => ((view.by === 'supplier' || view.by === 'department') && r.key && entityOn(ctx, view.by) ? entityHref(view.by, r.key, service.company || '') : '');
+    const tr = (r) => h('tr', { 'data-key': r.key, 'data-testid': 'ana-row', class: 'ana-row', onclick: (e) => { if (!e.target.closest('button, a')) drill(r); } },
       h('th', { scope: 'row', class: 'ana-group' }, h('button', {
         type: 'button', class: 'po-link', 'data-testid': 'ana-open', 'aria-label': t('ana.open', { name: groupLabel(view.by, r) }), onclick: () => drill(r),
-      }, groupLabel(view.by, r))),
+      }, groupLabel(view.by, r)), pageOf(r) ? h('a', {
+        class: 'ana-page no-print', href: pageOf(r), 'data-testid': 'ana-page', title: t(view.by === 'supplier' ? 'ent.openSupplier' : 'ent.openDepartment', { name: groupLabel(view.by, r) }),
+        'aria-label': t(view.by === 'supplier' ? 'ent.openSupplier' : 'ent.openDepartment', { name: groupLabel(view.by, r) }),
+      }, icon('external', { size: 12 })) : null),
       h('td', { class: 'num' }, String(r.count)),
-      ...columns.map((c) => h('td', { class: 'num', 'data-col': c }, money(r.cells[c]))),
-      h('td', { class: 'num total', 'data-testid': 'ana-total' }, big(r.total)), wide ? null : share(r));
+      ...columns.map((c) => h('td', { class: 'num', 'data-col': c }, r.cells[c] ? cellOpen(r, c, money(r.cells[c])) : money(r.cells[c]))),
+      h('td', { class: 'num total', 'data-testid': 'ana-total' }, cellOpen(r, null, big(r.total))), wide ? null : share(r));
     return h('div', { class: 'table-scroll' }, h('table', { class: `table compact ana-table${wide ? ' wide' : ''}`, 'data-testid': 'ana-table' },
       h('thead', null, h('tr', null,
         sorter.th('group', groupName(view.by)), sorter.th('count', t('ana.col.pos'), { class: 'num' }),
@@ -224,36 +268,24 @@ export function renderAnalysis(ctx, root) {
       h('tbody', null, ...rows.map(tr)),
       h('tfoot', null, h('tr', { 'data-testid': 'ana-totals' },
         h('th', { scope: 'row' }, t('ana.totals')), h('td', { class: 'num' }, String(table.totals.count)),
-        ...columns.map((c) => h('td', { class: 'num' }, money(table.totals.cells[c]))),
-        h('td', { class: 'num total' }, big(table.totals.total)), wide ? null : h('td', null)))));
+        ...columns.map((c) => h('td', { class: 'num' }, table.totals.cells[c] ? cellOpen(null, c, money(table.totals.cells[c])) : money(table.totals.cells[c]))),
+        h('td', { class: 'num total' }, cellOpen(null, null, big(table.totals.total))), wide ? null : h('td', null)))));
   }
 
-  // A group's POs, largest first, each opening its details when Talentia still lists it.
-  function drill(row) {
-    const measure = view.split === 'parts' ? 'total' : view.measure;
-    const live = (f) => (service.orders || []).find((o) => String(o.number) === f.number && (!o.company || o.company === f.company)) || null;
-    const facts = [...row.facts].sort((a, b) => measureOf(b, measure) - measureOf(a, measure) || b.date.localeCompare(a.date));
-    let modal = null;
-    const line = (f) => {
-      const order = live(f);
-      return h('tr', { 'data-po': f.number, 'data-testid': 'ana-po' },
-        h('td', null, order
-          ? h('button', { type: 'button', class: 'po-link', 'aria-label': t('ra.open', { po: f.number }), 'data-testid': 'po-open', onclick: () => { modal?.close(); openPoDetails(ctx, order, {}); } }, f.number)
-          : h('span', { class: 'po-num' }, f.number)),
-        h('td', { class: 'ana-desc' }, f.description, h('span', { class: 'sub' }, f.supplier)),
-        h('td', null, f.date ? displayDate(f.date, lang) : '—'),
-        h('td', null, t(`ana.state.${f.state}`), f.assumed ? h('span', { class: 'sub', title: t('ana.assumedTip') }, t('ana.assumed')) : null),
-        h('td', { class: 'num' }, full(measureOf(f, measure))));
-    };
-    modal = openModal({
-      title: t('ana.drillTitle', { group: groupName(view.by), name: groupLabel(view.by, row) }), size: 'lg', testId: 'ana-drill',
-      content: h('div', null,
-        h('p', { class: 'help' }, tn('ana.drillSub', row.count, { amount: full(row.total), measure: view.split === 'parts' ? t('ana.m.total') : t(`ana.m.${view.measure}`) })),
-        h('div', { class: 'table-scroll' }, h('table', { class: 'table compact ana-pos' },
-          h('thead', null, h('tr', null, h('th', null, t('or.col.number')), h('th', null, t('or.col.description')), h('th', null, t('or.col.date')),
-            h('th', null, t('ana.col.state')), h('th', { class: 'num' }, view.split === 'parts' ? t('ana.m.total') : t(`ana.m.${view.measure}`)))),
-          h('tbody', null, ...facts.map(line))))),
-      footer: [h('button', { type: 'button', class: 'btn primary', 'data-testid': 'ana-drill-close', onclick: () => modal.close() }, t('g.close'))],
+  // A group's POs (all of them for none), or those of one of its columns (1.66, ui/po-drill.js): the largest first, each
+  // opening its details; searched, sorted and exported there.
+  function drill(row, column = null) {
+    const parts = view.split === 'parts';
+    const measure = parts ? (column || 'total') : view.measure;
+    const all = row ? row.facts : current?.facts || [];
+    const facts = column ? all.filter((f) => (parts ? f[column] > 0 : view.split === 'month' ? f.month === column : fiscalQuarter(f.date, fyStart()) === column)) : all;
+    const many = (current?.months.length || 0) > 12;
+    const name = row ? t('ana.drillTitle', { group: groupName(view.by), name: groupLabel(view.by, row) }) : t('ana.totals');
+    const title = column ? `${name} · ${columnLabel(view.split, column, many)}` : name;
+    const amount = facts.reduce((n, f) => n + (measure === 'total' ? f.ordered + f.approval + f.entry : f[measure]), 0);
+    openPoDrill(ctx, {
+      title, facts, measure, ledger: stored, testId: 'ana-drill', rowTestId: 'ana-po', exportName: `${t('ana.title')} - ${title}`,
+      note: [periodName(view.period, { fyStart: fyStart() }), tn('ana.drillSub', facts.length, { amount: full(amount), measure: parts && column ? t(`ov.part.${column}`) : t(`ana.m.${measure}`) })].join(' · '),
     });
   }
 

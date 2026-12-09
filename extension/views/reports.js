@@ -1,44 +1,63 @@
 // Reports (an optional feature, 1.23): the reports finance asks for, saved as Excel or CSV from what PO Boost keeps (the
 // POs Talentia's lists showed, lib/ledger.js; the budget lines), for the scope and period chosen; and the finance pack,
 // every report in one workbook. A status filter narrows them to POs in one state (1.65). It only reads: "Refresh" reads
-// Talentia's lists again, its full list too (ui/full-list.js: received in full and closed POs counted).
+// Talentia's lists again, its full list too (ui/full-list.js: received in full and closed POs counted). 1.66: year over
+// year by supplier, dormant commitments, lead times, the year-end forecast; `#reports?report=dormant` (the overview's way
+// here) shows that one; any period (ui/period-picker.js); each report's POs open (ui/po-drill.js); the month-end closing
+// pack (lib/closing.js), for a month of its own.
 import { h, icon, keepFocus } from '../ui/dom.js';
 import { busyClick, toast } from '../ui/components.js';
 import { t, tn, getLanguage, errorText } from '../lib/i18n.js';
 import * as store from '../lib/store.js';
-import { insights, financeOf, periodRange, PERIODS, SCOPES } from '../lib/insights.js';
+import { insights, financeOf, isPeriod, SCOPES, STATE_FILTERS } from '../lib/insights.js';
 import { budgetLinesOf } from '../lib/budgets.js';
 import { REPORTS, reportTable, summaryTable } from '../lib/reports.js';
 import { saveTables } from '../ui/exports.js';
 import { displayDate, displayDateTime, todayIso, numberFormat, localeOf } from '../lib/format.js';
 import { hrefOf, isOn } from '../lib/features.js';
-import { followFullList, fullListNote, fullListStatus, stateSelect, keptState, stateLabel } from '../ui/full-list.js';
+import { followFullList, fullListNote, fullListStatus, stateSelect, stateLabel } from '../ui/full-list.js';
+import { remember, recall, remembers, forgetPrefix } from '../lib/prefs-memory.js';
+import { periodPicker, periodName, periodFileName } from '../ui/period-picker.js';
+import { openPoDrill, drillMeasure } from '../ui/po-drill.js';
+import { closingPack, closingMonthOf } from '../lib/closing.js';
+import { validationDayOf, isMonth } from '../lib/receipt-months.js';
 
-const ICONS = Object.freeze({ pos: 'list', open: 'truck', notInvoiced: 'fileText', approval: 'clock', supplierMonths: 'barChart', budgets: 'target' });
-const NOUNS = Object.freeze({ supplierMonths: 'suppliers', budgets: 'lines' });
-
-const fyText = (r) => (r.first === r.last ? String(r.first) : `${r.first}/${String(r.last).slice(2)}`);
+const ICONS = Object.freeze({
+  pos: 'list', open: 'truck', notInvoiced: 'fileText', approval: 'clock', supplierMonths: 'barChart', yoy: 'trendUp', dormant: 'alert', leadTimes: 'activity',
+  forecast: 'trendUp', budgets: 'target',
+});
+const NOUNS = Object.freeze({ supplierMonths: 'suppliers', yoy: 'suppliers', forecast: 'rows', budgets: 'lines' });
 
 // What the reports of `scope`, `period` and `state` (the POs of one state, or 'all') hold (`ledger`, `budgets`: as stored).
-// Shared with the Finance overview's Export. Budget lines count every PO, whatever the state chosen.
+// Shared with the Finance overview's Export. Budget lines count every PO, whatever the state chosen; dormant commitments
+// (1.66), whatever their date; the forecast, this fiscal year's POs of the scope. `packed`: the reports the finance pack
+// holds (year over year: not for 'All').
 export function reportsData(ctx, { ledger, budgets, scope, period, state = 'all' }) {
   const prefs = financeOf(ctx.settings);
   const today = todayIso();
   const company = ctx.service.company || ctx.settings.company || '';
-  const data = insights(ledger, { today, scope, period, fyStart: prefs.fyStart, company, state });
+  const data = insights(ledger, { today, scope, period, fyStart: prefs.fyStart, company, state, compare: true, dormantMonths: prefs.dormantMonths });
   const lines = isOn(ctx.settings, 'budgets') ? budgetLinesOf(budgets) : [];
   const budgetFacts = lines.length ? insights(ledger, { today, scope: 'all', period: 'all', fyStart: prefs.fyStart, company }).facts : [];
-  const options = { facts: data.facts, budgetFacts, months: data.months.map((m) => m.month), lines, fyStart: prefs.fyStart, alertPct: prefs.alertPct, today };
+  const yearFacts = insights(ledger, { today, scope, period: 'fy', fyStart: prefs.fyStart, company }).facts;
+  const options = {
+    facts: data.facts, budgetFacts, months: data.months.map((m) => m.month), lines, fyStart: prefs.fyStart, alertPct: prefs.alertPct, today,
+    compare: data.compare, dormant: data.dormant, yearFacts,
+  };
   const ids = REPORTS.filter((id) => id !== 'budgets' || lines.length);
-  return { data, tables: Object.fromEntries(ids.map((id) => [id, reportTable(id, options)])), ids };
+  return { data, tables: Object.fromEntries(ids.map((id) => [id, reportTable(id, options)])), ids, packed: ids.filter((id) => id !== 'yoy' || data.compare) };
 }
+
+// A report's sheets: its table, then its others (lead times: each PO).
+const sheetsOf = (table) => [table, ...(table.more || [])];
 
 // Every report in one workbook, its summary first.
 export function financePack(ctx, { ledger, budgets, scope, period, state = 'all' }) {
   const lang = getLanguage();
-  const { data, tables, ids } = reportsData(ctx, { ledger, budgets, scope, period, state });
+  const { data, tables, packed } = reportsData(ctx, { ledger, budgets, scope, period, state });
   const r = data.range;
-  const named = t(`ov.period.${period}`, { name: r.first ? fyText(r) : '' });
+  const fyStart = financeOf(ctx.settings).fyStart;
+  const named = periodName(period, { fyStart, lang });
   const periodText = r.from ? `${named}: ${t('ov.span', { from: displayDate(r.from, lang), to: displayDate(r.to, lang) })}` : named;
   const since = data.coverage.since ? displayDate(todayIso(new Date(data.coverage.since)), lang) : '';
   const c = data.coverage;
@@ -47,20 +66,41 @@ export function financePack(ctx, { ledger, budgets, scope, period, state = 'all'
     scopeText: state === 'all' ? t(`rp.scope.${scope}`) : t('rp.scopeState', { scope: t(`rp.scope.${scope}`), state: stateLabel(state) }),
     coverageText: !since ? '' : c.full ? tn('rp.sum.coverageFull', c.pos, { since, at: displayDateTime(c.full, lang) }) : tn('rp.sum.coverageText', c.pos, { since }),
   });
-  const name = t('rp.pack.file', { period: r.first ? fyText(r) : named });
-  return { name, title: name, tables: [summary, ...ids.map((id) => tables[id])] };
+  const name = t('rp.pack.file', { period: periodFileName(period, { fyStart, lang }) });
+  return { name, title: name, tables: [summary, ...packed.flatMap((id) => sheetsOf(tables[id]))] };
 }
 
 export function renderReports(ctx, root) {
   const lang = getLanguage();
   const service = ctx.service;
   const whole = numberFormat(localeOf(lang), { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 });
-  const kept = (key, list, fallback) => (list.includes(sessionStorage.getItem(key)) ? sessionStorage.getItem(key) : fallback);
-  let scope = kept('reports.scope', SCOPES, financeOf(ctx.settings).scope);
-  let period = kept('reports.period', PERIODS, 'fy');
-  let state = keptState('reports.state');
+  // The choices stay across sessions (1.66, lib/prefs-memory.js); one an earlier version kept for the tab only is read
+  // once (`from`: its value then), and remembered.
+  const kept = (key, ok, fallback, from = (v) => v) => {
+    const old = sessionStorage.getItem(key);
+    if (old != null) {
+      sessionStorage.removeItem(key);
+      if (!remembers(key) && ok(from(old))) remember(key, from(old));
+    }
+    const v = recall(key);
+    return ok(v) ? v : fallback;
+  };
+  const among = (list) => (v) => list.includes(v);
+  // Opened for one report (1.66: the overview's Dormant commitments): its scope and status, that report shown.
+  const params = ctx.routeParams || new URLSearchParams();
+  let shown = REPORTS.includes(params.get('report')) ? params.get('report') : null;
+  for (const [key, list] of [['scope', SCOPES], ['state', STATE_FILTERS]]) {
+    if (shown && list.includes(params.get(key))) remember(`reports.${key}`, params.get(key));
+  }
+  let scope = kept('reports.scope', among(SCOPES), financeOf(ctx.settings).scope);
+  let period = kept('reports.period', isPeriod, 'fy');
+  let state = kept('reports.state', among(STATE_FILTERS), 'all');
+  // The month-end closing pack's month (1.66): the month being closed unless chosen.
+  let closingMonth = null;
   let ledger = null;
   let budgets = null;
+  let receiptMonths = null;
+  let periods = {};
   let loaded = false;
   let seq = 0;
   let destroyed = false;
@@ -78,7 +118,13 @@ export function renderReports(ctx, root) {
     page.replaceChildren(head(got), toolbar(got),
       ...(!loaded ? [h('div', { class: 'card empty' }, h('span', { class: 'spinner' }))]
         : !got.data.coverage.pos ? [empty()]
-          : [h('div', { class: 'rp-grid' }, ...got.ids.map((id) => card(id, got.tables[id]))), coverage(got.data)]));
+          : [closingCard(), h('div', { class: 'rp-grid' }, ...got.ids.map((id) => card(id, got.tables[id], id === shown))), coverage(got.data)]));
+    if (shown && got?.data.coverage.pos) {
+      const el = page.querySelector(`[data-testid="rp-${shown}"]`);
+      shown = null;
+      el?.scrollIntoView({ block: 'center' });
+      el?.focus({ preventScroll: true });
+    }
   }
 
   function head(got) {
@@ -95,7 +141,7 @@ export function renderReports(ctx, root) {
       }),
     }, icon('refresh', { size: 16 }), t('or.refresh'));
     const pack = h('button', {
-      type: 'button', class: 'btn primary', 'data-testid': 'rp-pack', title: t('rp.pack.tip'), disabled: !got?.data.facts.length,
+      type: 'button', class: 'btn primary', 'data-testid': 'rp-pack', title: t('rp.pack.tip'), disabled: !got?.data.facts.length && !got?.data.dormant.count,
       onclick: busyClick(() => saveTables({ ...financePack(ctx, { ledger, budgets, scope, period, state }), format: 'xlsx', settings: ctx.settings })),
     }, icon('download', { size: 16 }), t('rp.pack'));
     return h('div', { class: 'page-head' }, h('div', null, h('h1', null, t('rp.title')), h('p', null, t('rp.subtitle'))),
@@ -104,56 +150,118 @@ export function renderReports(ctx, root) {
 
   function toolbar(got) {
     const prefs = financeOf(ctx.settings);
-    const today = todayIso();
     const scopeBtn = (id) => h('button', {
       type: 'button', class: 'seg-btn', 'aria-pressed': String(scope === id), 'data-testid': `rp-scope-${id}`,
       onclick: () => {
         scope = id;
-        sessionStorage.setItem('reports.scope', id);
+        remember('reports.scope', id);
         render();
       },
     }, t(`ov.scope.${id}`));
-    const periodSelect = h('select', {
-      class: 'input', id: 'rp-period', 'data-testid': 'rp-period',
-      onchange: (e) => {
-        period = e.target.value;
-        sessionStorage.setItem('reports.period', period);
+    const picker = periodPicker({
+      value: period, fyStart: prefs.fyStart, today: todayIso(), testId: 'rp-period',
+      onChange: (next) => {
+        period = next;
+        remember('reports.period', period);
         render();
       },
-    }, ...PERIODS.map((p) => {
-      const r = periodRange(p, today, prefs.fyStart);
-      return h('option', { value: p }, t(`ov.period.${p}`, { name: r.first ? fyText(r) : '' }));
-    }));
-    periodSelect.value = period;
+    });
     const r = got?.data.range;
     return h('div', { class: 'ov-toolbar', 'data-testid': 'rp-toolbar' },
       h('div', { class: 'seg', role: 'group', 'aria-label': t('ov.scope') }, ...SCOPES.map(scopeBtn)),
-      h('label', { class: 'ov-period' }, h('span', { class: 'sr-only' }, t('ov.period')), icon('calendar', { size: 16 }), periodSelect),
+      h('label', { class: 'ov-period' }, h('span', { class: 'sr-only' }, t('ov.period')), icon('calendar', { size: 16 }), picker),
       stateSelect({
         testId: 'rp-state', value: state,
         onChange: (next) => {
           state = next;
-          sessionStorage.setItem('reports.state', next);
+          remember('reports.state', next);
           render();
         },
       }),
+      // Every choice back to how the page opens, those remembered forgotten (1.66): shown while one is set.
+      h('button', {
+        type: 'button', class: 'btn ghost sm no-print', 'data-testid': 'rp-reset-filters', title: t('ov.resetFiltersTip'),
+        hidden: !(scope !== financeOf(ctx.settings).scope || period !== 'fy' || state !== 'all' || remembers('reports.scope', 'reports.period', 'reports.state')),
+        onclick: () => {
+          forgetPrefix('reports.');
+          [scope, period, state, closingMonth] = [financeOf(ctx.settings).scope, 'fy', 'all', null];
+          render();
+        },
+      }, icon('x', { size: 14 }), h('span', null, t('or.resetFilters'))),
       r ? h('span', { class: 'ov-span' }, r.from ? t('ov.span', { from: displayDate(r.from, lang), to: displayDate(r.to, lang) }) : t('ov.spanAll')) : null);
   }
 
-  function card(id, table) {
-    const count = table.rows.length;
-    const save = (format) => busyClick(() => saveTables({ name: t(`rp.${id}.file`), tables: [table], format, settings: ctx.settings }));
-    const meta = [tn(`rp.n.${NOUNS[id] || 'pos'}`, count), count ? whole.format(table.amount) : null,
-      id === 'budgets' && table.alerts ? tn('rp.n.alerts', table.alerts) : null].filter(Boolean).join(' · ');
-    return h('section', { class: 'card rp-card', 'data-testid': `rp-${id}`, 'data-count': String(count) },
+  // `target`: the report the page was opened for (focused once drawn).
+  function card(id, table, target = false) {
+    // Lead times: its POs (its rows are groups), on a sheet of their own in Excel; the CSV file holds the groups.
+    const count = id === 'leadTimes' ? table.count : table.rows.length;
+    const save = (format) => busyClick(() => saveTables({ name: t(`rp.${id}.file`), tables: format === 'csv' ? [table] : sheetsOf(table), format, settings: ctx.settings }));
+    const pct = (share) => numberFormat(localeOf(lang), { style: 'percent', maximumFractionDigits: 0, signDisplay: 'exceptZero' }).format(share).replace('-', '\u2212');
+    const meta = [tn(`rp.n.${NOUNS[id] || 'pos'}`, count), count && table.amount != null ? whole.format(table.amount) : null,
+      id === 'yoy' && count && table.change != null ? pct(table.change) : null,
+      (id === 'budgets' || id === 'forecast') && table.alerts ? tn(id === 'forecast' ? 'rp.n.atRisk' : 'rp.n.alerts', table.alerts) : null].filter(Boolean).join(' · ');
+    // Its POs (1.66), searched, sorted and exported there.
+    const pos = table.drill?.facts || [];
+    const view = h('button', {
+      type: 'button', class: 'btn sm ghost', 'data-testid': `rp-${id}-view`, disabled: !pos.length, title: pos.length ? null : t('rp.emptyTip'),
+      onclick: () => openPoDrill(ctx, {
+        title: t(`rp.${id}.title`), facts: pos, measure: table.drill.measure, columns: table.drill.columns || [],
+        note: [periodName(period, { fyStart: financeOf(ctx.settings).fyStart }), t(`rp.scope.${scope}`)].join(' · '), ledger, exportName: t(`rp.${id}.file`),
+      }),
+    }, icon('eye', { size: 14 }), t('rp.view'));
+    // Year over year: none for "All" (no year before), said instead.
+    const why = id === 'yoy' && !table.compare ? t('rp.yoy.none') : count ? null : t('rp.emptyTip');
+    return h('section', { class: 'card rp-card', 'data-testid': `rp-${id}`, 'data-count': String(count), tabindex: target ? '-1' : null },
       h('div', { class: 'rp-head' }, h('span', { class: 'cap-icon' }, icon(ICONS[id])), h('h3', null, t(`rp.${id}.title`))),
-      h('p', { class: 'help' }, t(`rp.${id}.text`)),
-      h('div', { class: 'rp-meta', 'data-testid': 'rp-meta' }, meta),
+      h('p', { class: 'help' }, t(`rp.${id}.text`, { n: table.months ?? '' })),
+      h('div', { class: 'rp-meta', 'data-testid': 'rp-meta' }, id === 'yoy' && !table.compare ? t('rp.yoy.none') : meta),
       h('div', { class: 'rp-actions' },
-        h('button', { type: 'button', class: 'btn sm', 'data-testid': `rp-${id}-xlsx`, disabled: !count, title: count ? null : t('rp.emptyTip'), onclick: save('xlsx') },
+        h('button', { type: 'button', class: 'btn sm', 'data-testid': `rp-${id}-xlsx`, disabled: !count, title: why, onclick: save('xlsx') },
           icon('fileText', { size: 14 }), t('ex.xlsx')),
-        h('button', { type: 'button', class: 'btn sm ghost', 'data-testid': `rp-${id}-csv`, disabled: !count, title: count ? null : t('rp.emptyTip'), onclick: save('csv') },
-          icon('file', { size: 14 }), t('ex.csv'))));
+        h('button', { type: 'button', class: 'btn sm ghost', 'data-testid': `rp-${id}-csv`, disabled: !count, title: why, onclick: save('csv') },
+          icon('file', { size: 14 }), t('ex.csv')), view));
+  }
+
+  // The month-end closing pack (1.66, lib/closing.js): one workbook for a month, the one being closed unless chosen (last
+  // month until finance's validation day). Of the scope chosen, all states and dates; its sheets' POs open too.
+  function closingCard() {
+    const today = todayIso();
+    const month = closingMonth || closingMonthOf(today, validationDayOf(ctx.settings));
+    const build = () => {
+      const prefs = financeOf(ctx.settings);
+      const facts = insights(ledger, { today, scope, period: 'all', fyStart: prefs.fyStart, company: service.company || ctx.settings.company || '' }).facts;
+      return closingPack({
+        ym: month, facts, rm: receiptMonths, periods, today, dormantMonths: prefs.dormantMonths, madeAt: displayDateTime(Date.now(), lang),
+        scopeText: t(`rp.scope.${scope}`), monthText: periodName(`m:${month}`, { lang }),
+      });
+    };
+    const input = h('input', {
+      type: 'month', class: 'input', id: 'rp-closing-month', 'data-testid': 'rp-closing-month', value: month, max: today.slice(0, 7), min: '2000-01',
+      onchange: (e) => {
+        if (!isMonth(e.target.value)) return;
+        closingMonth = e.target.value;
+        render();
+      },
+    });
+    const file = t('rp.closing.file', { month });
+    return h('section', { class: 'card rp-card rp-closing', 'data-testid': 'rp-closing', 'data-month': month },
+      h('div', { class: 'rp-head' }, h('span', { class: 'cap-icon' }, icon('calendar')), h('h3', null, t('rp.closing.title'))),
+      h('p', { class: 'help' }, t('rp.closing.text')),
+      h('div', { class: 'rp-actions rp-closing-row' },
+        h('label', { class: 'ana-field', for: 'rp-closing-month' }, h('span', null, t('rp.closing.month'))), input,
+        h('button', {
+          type: 'button', class: 'btn sm primary', 'data-testid': 'rp-closing-xlsx',
+          onclick: busyClick(() => saveTables({ name: file, title: file, tables: build().tables.map(({ facts, ...table }) => table), format: 'xlsx', settings: ctx.settings })),
+        }, icon('download', { size: 14 }), t('rp.closing.save')),
+        h('button', {
+          type: 'button', class: 'btn sm ghost', 'data-testid': 'rp-closing-view',
+          onclick: () => {
+            const pack = build();
+            const facts = [...new Set(pack.tables.flatMap((tb) => tb.facts || []))];
+            openPoDrill(ctx, { title: t('rp.closing.title'), facts, note: periodName(`m:${month}`, { lang }), ledger, exportName: file, measure: drillMeasure('total') });
+          },
+        }, icon('eye', { size: 14 }), t('rp.view'))),
+      h('p', { class: 'help rp-closing-note' }, t('rp.closing.note')));
   }
 
   function empty() {
@@ -173,13 +281,15 @@ export function renderReports(ctx, root) {
 
   async function load() {
     const my = ++seq;
-    const [l, b] = await Promise.all([store.get(store.KEYS.ledger, null), store.get(store.KEYS.budgets, null)]);
+    const [l, b, rm, p] = await Promise.all([store.get(store.KEYS.ledger, null), store.get(store.KEYS.budgets, null),
+      store.get(store.KEYS.receiptMonths, null), store.get(store.KEYS.periods, {})]);
     if (my !== seq || destroyed) return;
-    [ledger, budgets, loaded] = [l, b, true];
+    [ledger, budgets, receiptMonths, periods, loaded] = [l, b, rm, p || {}, true];
     render();
   }
 
   ctx.onLedgerChange = load;
+  ctx.onLocalDataChange = load;
   ctx.onOrdersChange = render;
   ctx.onSessionChange = render;
   render();
@@ -188,6 +298,7 @@ export function renderReports(ctx, root) {
     destroy() {
       destroyed = true;
       ctx.onLedgerChange = null;
+      ctx.onLocalDataChange = null;
       ctx.onOrdersChange = null;
       ctx.onSessionChange = null;
     },

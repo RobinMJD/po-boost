@@ -21,9 +21,9 @@ export const ledgerKey = poKey;
 export const ledgerOf = (stored) => (isMap(stored?.pos) ? stored.pos : {});
 
 // What the ledger keeps of a PO, from its row in Talentia's lists (lib/talentia/engde.js normalizeOrderRow, `mine` from
-// mergeOrderLists). Cost centre and project are the PO's first two analytics axes. Read from the lists of POs received in
-// full or closed (its `source`, 1.65): which one (`listedAs`), and since when it is closed (`closedOn`, Talentia's
-// dateSolde).
+// mergeOrderLists, as its owner says it since 1.66: lib/owner.js tagOwners). Cost centre and project are the PO's first
+// two analytics axes. Read from the lists of POs received in full or closed (its `source`, 1.65): which one (`listedAs`),
+// and since when it is closed (`closedOn`, Talentia's dateSolde).
 export function ledgerValues(o) {
   const raw = isMap(o?.raw) ? o.raw : {};
   return {
@@ -43,6 +43,13 @@ const FIELDS = Object.freeze(Object.keys(ledgerValues({})));
 const sameValues = (a, b) => FIELDS.every((f) => (a[f] ?? '') === (b[f] ?? ''));
 const fullOf = (stored) => (isMap(stored?.full) ? stored.full : {});
 const shaped = (pos, full) => (Object.keys(full).length ? { v: 1, pos, full } : { v: 1, pos });
+// The first receipt PO Boost saw of a PO (1.66, its lead times): the earliest of its lists' last receipt days; none once
+// nothing is received (its receipts cancelled). Missing (kept before 1.66): not known.
+const firstReceiptOf = (old, values) => {
+  if (!(values.received > 0)) return '';
+  const known = isoDay(old?.firstReceipt);
+  return known && (!values.lastReceipt || known < values.lastReceipt) ? known : values.lastReceipt;
+};
 
 // The ledger once Talentia listed `orders` (one company's lists). `lists`: which lists they are:
 //   'open'    Talentia's usual lists, as TalentiaService.setOrders has them. `complete`: both were read in full, so a PO of
@@ -65,8 +72,9 @@ export function recordOrders(stored, orders, { company = '', complete = false, n
     const key = ledgerKey(values.company, values.number);
     listed.add(key);
     const old = isMap(prev[key]) ? prev[key] : null;
-    if (old && !old.goneAt && sameValues(old, values) && now - (Number(old.lastSeen) || 0) < REFRESH_MS) continue;
-    pos[key] = { ...values, firstSeen: Number(old?.firstSeen) || now, lastSeen: now, goneAt: null };
+    const firstReceipt = firstReceiptOf(old, values);
+    if (old && !old.goneAt && sameValues(old, values) && (old.firstReceipt ?? '') === firstReceipt && now - (Number(old.lastSeen) || 0) < REFRESH_MS) continue;
+    pos[key] = { ...values, firstReceipt, firstSeen: Number(old?.firstSeen) || now, lastSeen: now, goneAt: null };
     changed = true;
   }
   if (complete && company) {
@@ -75,7 +83,8 @@ export function recordOrders(stored, orders, { company = '', complete = false, n
       pos[key] = { ...e, goneAt: now };
       changed = true;
     }
-    // Read every 10 minutes while shown: written again at most every REFRESH_MS, not each time.
+    // Read again at each Refresh, and as PO Boost connects or a page opens once 6 hours old (1.66): written again at most
+    // every REFRESH_MS, not each time.
     if (closedLists && !(now - (Number(full[company]) || 0) < REFRESH_MS)) {
       full = { ...full, [company]: now };
       changed = true;
@@ -100,4 +109,20 @@ export function compactLedger(stored, now = Date.now()) {
     .sort((a, b) => (Number(b[1].lastSeen) || 0) - (Number(a[1].lastSeen) || 0))
     .slice(0, LEDGER_RETENTION.max);
   return kept.length === all.length ? stored : { ...stored, pos: Object.fromEntries(kept) };
+}
+
+// The ledger with each PO's `mine` as `mineOf(entry)` says it now (1.66: a PO's owner changed, lib/owner.js mineOf):
+// the Finance pages' "Mine" follows, POs Talentia's lists no longer show too. Null when nothing changes.
+export function withMine(stored, mineOf) {
+  const pos = ledgerOf(stored);
+  let changed = false;
+  const next = {};
+  for (const [key, e] of Object.entries(pos)) {
+    const mine = isMap(e) && mineOf(e) === true;
+    if (isMap(e) && (e.mine === true) !== mine) {
+      next[key] = { ...e, mine };
+      changed = true;
+    } else next[key] = e;
+  }
+  return changed ? { ...stored, pos: next } : null;
 }

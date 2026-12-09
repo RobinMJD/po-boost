@@ -170,7 +170,8 @@ export function closedLife(e) {
 
 // The columns each stage can show (in the order offered), those it shows until the user chooses (settings.columns), and
 // those always shown: the PO, its description, and where it stands at that stage (its actions hang there).
-const COMMON = ['supplierCode', 'createdBy', 'requester', 'department', 'costCenter', 'project', 'nature'];
+// 'owner' (1.66): the PO's owner (lib/owner.js ownerOf), its requester when none is set.
+const COMMON = ['owner', 'supplierCode', 'createdBy', 'requester', 'department', 'costCenter', 'project', 'nature'];
 export const STAGE_COLUMNS = Object.freeze({
   approval: Object.freeze(['number', 'description', 'supplier', 'amount', 'date', 'approval', 'waiting', 'approver', 'realizationDate', ...COMMON]),
   active: Object.freeze(['number', 'description', 'supplier', 'amount', 'received', 'month', 'remaining', 'invoiced', 'lastReceipt', 'lastReceiptBy', 'date',

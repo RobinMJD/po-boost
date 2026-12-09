@@ -3,7 +3,10 @@
 //   orders sent with PO Boost, the favorites, tags and periods of purchase orders (each PO as a fingerprint, without its
 //   number or description, pseudonymous: lib/marks.js), recently used values, the language, the start page and the
 //   interface (view, features turned off, list preferences); and, unless the user leaves them out, their notes on POs
-//   (1.55, lib/po-notes.js: each with its company and PO number, as written).
+//   (1.55, lib/po-notes.js: each with its company and PO number, as written) and their follow-ups of POs (1.66,
+//   lib/followups.js: who was chased when, the next check). The owners of POs kept in this browser only (1.66,
+//   lib/owner.js: each with its company and PO number, the owner's and who set it's codes and names) are always in it;
+//   those read from Talentia's texts never (Talentia holds them).
 //   It is only ever saved encrypted with a password (lib/protect.js), and only imported from such a file.
 // * A shared templates file (Templates) holds templates without their author's company, to give to colleagues; the
 //   prices, the lines' own references and the header note can be left out of it.
@@ -20,11 +23,15 @@ import { KEYS, START_PAGES, startPageOf, startPageId } from './store.js';
 import { FEATURES, VIEWS, interfaceOf, withInterface } from './features.js';
 import { CREATE_MODES } from './wizard.js';
 import { coveringOf } from './cover.js';
+import { roleSetting } from './roles.js';
+import { savedViewsSetting } from './saved-views.js';
 import { columnsSetting, exportColumnsSetting } from './stages.js';
 import { readMarksSection, mapTags, mergeMarks, addPending, marksOf, newSalt, FINGERPRINT } from './marks.js';
 import { receiptMonthsOf } from './receipt-months.js';
 import { budgetLinesOf, budgetLinesForFile, readBudgetLines, planBudgetLines } from './budgets.js';
 import { notesMapOf, compactPoNotes, MAX_NOTES, MAX_NOTE } from './po-notes.js';
+import { followupsOf, followupsForFile, readFollowups, compactFollowups } from './followups.js';
+import { localOwnersOf, ownersForFile, readOwnersSection, MAX_LOCAL_OWNERS } from './owner.js';
 import { poKey, isPoKey, parsePoKey } from './po-key.js';
 
 export const FORMATS = Object.freeze({ backup: 'po-boost-backup', templates: 'po-boost-templates' });
@@ -243,8 +250,8 @@ function notesForFile(value) {
 // The backup of everything PO Boost keeps in this browser (`stored`: store.getAll()), as { file, skipped }. `marks`: the
 // favorites, tags, periods and receipt months as lib/marks.js exportMarks() fingerprints them (it hashes, which takes a
 // promise); a browser holding some must give it: a backup never leaves them out silently. `notes`: with the user's
-// notes on POs (1.55; the user can leave them out).
-export function buildBackup(stored, { appVersion = '', language = 'en', now = Date.now(), marks = null, notes = true } = {}) {
+// notes on POs (1.55; the user can leave them out). `followups`: with their follow-ups of POs (1.66; the same).
+export function buildBackup(stored, { appVersion = '', language = 'en', now = Date.now(), marks = null, notes = true, followups = true } = {}) {
   const holdsMarks = Object.keys(mapOf(stored[KEYS.periods])).length > 0 || Object.keys(receiptMonthsOf(stored[KEYS.receiptMonths]).pos).length > 0 || (() => {
     const m = marksOf(stored[KEYS.marks]);
     return m.tags.length > 0 || Object.keys(m.pos).length > 0 || m.pending.length > 0;
@@ -281,6 +288,8 @@ export function buildBackup(stored, { appVersion = '', language = 'en', now = Da
     // The user's budget lines (Budgets): names, fiscal years, amounts and the codes they cover; no PO.
     budgetLines: budgetLinesForFile(stored[KEYS.budgets]),
     ...(notes && Object.keys(notesMapOf(stored[KEYS.poNotes])).length ? { poNotes: notesForFile(stored[KEYS.poNotes]) } : {}),
+    ...(followups && Object.keys(followupsOf(stored[KEYS.followups])).length ? { poFollowups: followupsForFile(stored[KEYS.followups]) } : {}),
+    ...(Object.keys(localOwnersOf(stored[KEYS.owners])).length ? { poOwners: ownersForFile(stored[KEYS.owners]) } : {}),
     recentValues,
     preferences: {
       language: LANGUAGES.has(saved) ? saved : LANGUAGES.has(language) ? language : 'en',
@@ -305,6 +314,8 @@ function interfaceOut(settings) {
     ...(now.createMode ? { createMode: now.createMode } : {}),
     ...(now.covering ? { covering: now.covering } : {}),
     ...(now.exportColumns ? { exportColumns: now.exportColumns } : {}),
+    ...(now.role ? { role: now.role } : {}),
+    ...(now.savedViews ? { savedViews: now.savedViews } : {}),
   };
 }
 
@@ -514,7 +525,7 @@ function readLanguage(prefs, where) {
 const readStartPage = (prefs) => (isObj(prefs) && START_PAGES.includes(startPageId(prefs.startPage)) ? startPageId(prefs.startPage) : null);
 
 // The interface (backups of PO Boost 1.16 and later): { view, featuresOff, includeColleagues, compactLists, columns
-// (1.25), createMode (1.26), covering (1.34), exportColumns (1.46) }, each null
+// (1.25), createMode (1.26), covering (1.34), exportColumns (1.46), role (1.66), savedViews (1.66) }, each null
 // when the file does not say it, or says what this PO Boost does not know (a newer one's view or feature); null for none.
 function readInterface(prefs) {
   if (!isObj(prefs)) return null;
@@ -528,6 +539,8 @@ function readInterface(prefs) {
     createMode: CREATE_MODES.includes(prefs.createMode) ? prefs.createMode : null,
     covering: Array.isArray(prefs.covering) && prefs.covering.length <= 50 && coveringOf({ covering: prefs.covering }).length ? coveringOf({ covering: prefs.covering }) : null,
     exportColumns: exportColumnsSetting(prefs.exportColumns),
+    role: roleSetting(prefs.role),
+    savedViews: Array.isArray(prefs.savedViews) && prefs.savedViews.length <= 100 ? savedViewsSetting(prefs.savedViews) : null,
   };
   return Object.values(out).some((v) => v != null) ? out : null;
 }
@@ -566,7 +579,7 @@ function readCurrent(file, now) {
     exportedWith: about(file.exportedWith),
     templates: list(file.templates, 'templates', MAX.templates).map((x, i) => readTemplate(x, { part: 'templates', index: i + 1 }, now, { company: backup })),
   };
-  if (!backup) return { ...head, drafts: [], sent: [], marks: null, budgets: [], notes: [], recent: {}, language: null, startPage: null, interface: null };
+  if (!backup) return { ...head, drafts: [], sent: [], marks: null, budgets: [], notes: [], followups: [], owners: [], recent: {}, language: null, startPage: null, interface: null };
   return {
     ...head,
     drafts: list(file.drafts, 'drafts', MAX.drafts).map((x, i) => readDraft(x, { part: 'drafts', index: i + 1 }, now)),
@@ -574,6 +587,8 @@ function readCurrent(file, now) {
     marks: readMarksSection(file.poMarks, { fail, readDate: (v, where) => readDate(v, where, now) }),
     budgets: readBudgetLines(file.budgetLines, { fail }),
     notes: readNotes(file.poNotes, now),
+    followups: readFollowups(file.poFollowups, { fail, readDate: (v, where) => readDate(v, where, now) }),
+    owners: readOwnersSection(file.poOwners, { fail, readDate: (v, where) => readDate(v, where, now) }),
     recent: readRecent(file.recentValues, { part: 'recent' }),
     language: readLanguage(file.preferences, { part: 'preferences' }),
     startPage: readStartPage(file.preferences),
@@ -657,6 +672,8 @@ export function planImport(file, current = {}, { scope = 'all', language = null,
       marks: data.marks ? data.marks.items.length + data.marks.tags.length : 0,
       budgets: data.budgets.length,
       notes: data.notes.length,
+      followups: data.followups.length,
+      owners: data.owners.length,
       recent: Object.values(data.recent).reduce((n, v) => n + v.length, 0),
     },
     templates: planTemplates(data.templates, arr(current[KEYS.templates]).filter((x) => isObj(x))),
@@ -672,6 +689,10 @@ export function planImport(file, current = {}, { scope = 'all', language = null,
     // Notes on POs (1.55): those of a PO with no note here are added; a note here is never replaced (`differ`: the file's
     // says something else, kept as it is here).
     notes: { add: [], present: 0, differ: 0 },
+    // Follow-ups of POs (1.66): the same, those of a PO with none here added.
+    followups: { add: [], present: 0 },
+    // Owners kept in this browser (1.66): those of a PO without one here are added; one here is never replaced.
+    owners: { add: [], present: 0, differ: 0 },
     recent: { add: {}, count: 0 },
     language: null,
     startPage: null,
@@ -714,6 +735,20 @@ export function planImport(file, current = {}, { scope = 'all', language = null,
     else plan.notes.differ += 1;
   }
 
+  const followupsHere = followupsOf(current[KEYS.followups]);
+  for (const f of data.followups) {
+    if (followupsHere[poKey(f.company, f.number)]) plan.followups.present += 1;
+    else plan.followups.add.push(f);
+  }
+
+  const ownersHere = localOwnersOf(current[KEYS.owners]);
+  for (const o of data.owners) {
+    const here = ownersHere[poKey(o.company, o.number)];
+    if (!here) plan.owners.add.push(o);
+    else if (here.login.toLowerCase() === o.owner.login.toLowerCase()) plan.owners.present += 1;
+    else plan.owners.differ += 1;
+  }
+
   const recent = mapOf(current[KEYS.recent]);
   for (const [key, values] of Object.entries(data.recent)) {
     const have = arr(own(recent, key) ? recent[key] : []);
@@ -749,7 +784,7 @@ export function applyImport(plan, choice, current, { now = Date.now(), newId = r
   // for room (MARK_LIMITS.pos followed), `marksLeftOut` found no room at all, `tagsLeftOut` neither (MARK_LIMITS.tags).
   const added = {
     templates: [], drafts: 0, sent: 0, marks: 0, marksLater: 0, marksNoRoom: 0, marksLeftOut: 0, tags: 0, tagsLeftOut: 0,
-    budgets: 0, notes: 0, recent: 0, language: null, startPage: null, interface: null,
+    budgets: 0, notes: 0, followups: 0, owners: 0, recent: 0, language: null, startPage: null, interface: null,
   };
 
   const chosen = plan.templates.filter((x) => x.status === 'new' && choice.templates?.has(x.key));
@@ -851,6 +886,28 @@ export function applyImport(plan, choice, current, { now = Date.now(), newId = r
       added.notes += 1;
     }
     if (added.notes) updates[KEYS.poNotes] = compactPoNotes(next);
+  }
+
+  if (choice.followups && plan.followups?.add.length) {
+    const next = followupsOf(current[KEYS.followups]);
+    for (const f of plan.followups.add) {
+      const key = poKey(f.company, f.number);
+      if (next[key]) continue;
+      next[key] = structuredClone(f.entry);
+      added.followups += 1;
+    }
+    if (added.followups) updates[KEYS.followups] = compactFollowups(next);
+  }
+
+  if (choice.owners && plan.owners?.add.length) {
+    const next = localOwnersOf(current[KEYS.owners]);
+    for (const o of plan.owners.add) {
+      const key = poKey(o.company, o.number);
+      if (next[key] || Object.keys(next).length >= MAX_LOCAL_OWNERS) continue;
+      next[key] = structuredClone(o.owner);
+      added.owners += 1;
+    }
+    if (added.owners) updates[KEYS.owners] = next;
   }
 
   if (choice.recent && plan.recent.count) {

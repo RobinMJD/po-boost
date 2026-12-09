@@ -22,7 +22,9 @@ async function connected(t, scenario = {}) {
   t.after(() => mock.close());
   const service = new TalentiaService({ baseUrl: mock.url });
   assert.equal((await service.connect()).status, 'connected');
+  // Its lists read: the approved POs, then Talentia's full list (1.66).
   await service.receptionLoad;
+  await service.closedLoad;
   return { mock, service };
 }
 const requests = (mock, fragment) => mock.state.requests.filter((r) => r.path.includes(fragment));
@@ -768,7 +770,8 @@ describe('POs received in full and closed POs (the receipts list\'s "Réceptionn
     ] });
     await service.refreshOrders();
     assert.deepEqual(service.orders.filter((o) => o.source === 'reception').map((o) => o.number), ['90100'], 'the usual list: POs to receive only');
-    const closed = await service.loadClosedOrders();
+    // Read once connected, behind the approved POs (1.66).
+    const closed = service.closedOrders;
     assert.deepEqual(closed.orders.map((o) => [o.number, o.source]), [['95521', 'received'], ['95100', 'closed']]);
     assert.deepEqual([closed.ok, closed.complete, closed.via], [true, true, 'all']);
     assert.deepEqual(['allAction', 'receptAction', 'soldeAction'].map((m) => requests(mock, `method=${m}`).length), [1, 0, 0], 'one list: "Tous"');
@@ -812,14 +815,18 @@ describe('POs received in full and closed POs (the receipts list\'s "Réceptionn
     const opened = windows();
     const told = [];
     service.addEventListener('closed', (e) => told.push(e.detail.via));
-    const first = await service.loadClosedOrders();
-    assert.deepEqual(first.orders.map((o) => [o.number, o.source, o.mine]), [['95521', 'received', true], ['95100', 'closed', true]]);
+    // Read once connected, behind the approved POs (1.66).
+    assert.deepEqual(service.closedOrders.orders.map((o) => [o.number, o.source, o.mine]), [['95521', 'received', true], ['95100', 'closed', true]]);
     const kept = service.closedSession;
+    assert.ok(kept);
+    const pressed = requests(mock, 'method=allAction').length;
     await Promise.all([service.loadClosedOrders(), service.loadClosedOrders()]);
-    assert.deepEqual([service.closedSession === kept, windows() - opened, requests(mock, 'method=allAction').length], [true, 1, 2], 'the same window again, one read for both calls');
+    assert.deepEqual([service.closedSession === kept, windows() - opened, requests(mock, 'method=allAction').length - pressed], [true, 0, 1], 'the same window again, one read for both calls');
     assert.equal((await service.connect()).status, 'connected');
-    await service.receptionLoad;
     assert.equal(service.closedSession, null, 'a new connection: windows of its own');
+    await service.receptionLoad;
+    await service.closedLoad;
+    assert.ok(service.closedSession && service.closedSession !== kept);
     mock.setScenario({ allListBroken: true });
     const lists = await service.loadClosedOrders();
     assert.deepEqual([lists.via, lists.ok, lists.orders.map((o) => [o.number, o.source])], ['lists', true, [['95521', 'received'], ['95100', 'closed']]]);

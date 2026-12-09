@@ -1,6 +1,7 @@
 // The demo's purchase orders, approvals and templates (1.64): made up, dated from today. The store screenshots show the
 // same ones (dev/scripts/store-assets.mjs). Plain data: no fixture needed to read it.
 import { todayIso, dateFormat } from '../format.js';
+import { ownerText } from '../owner.js';
 
 // The purchase orders as Talentia and VDoc show them (lib/demo/talentia.js makeOrder), as of `now`.
 export function demoOrders(now = new Date()) {
@@ -36,6 +37,10 @@ export function demoOrders(now = new Date()) {
     { numeroEngagement: '95983', libelle: 'Penetration test - customer portal', statusEngagement: '2', montantEngage: 9800, montantReception: 0,
       raisonSocialeTiers: 'CONTOSO SECURITY', libelleTiersCourt: 'CONTOSO SECURITY', fkFournisseur: 'F900105', dateEngagement: daysAgo(40), dateValidation: daysAgo(38),
       lines: [{ libelle: 'Penetration test - days', quantite: 7, prixUnitaire: 1400, montantHT: 9800 }] },
+    // Dormant (1.66): approved, money left, nothing received for over four months.
+    { numeroEngagement: '95929', libelle: 'PRJ-00995 - Network redesign - phase 2', statusEngagement: '2', montantEngage: 16800, montantReception: 4200,
+      raisonSocialeTiers: 'ADATUM CONSULTING', libelleTiersCourt: 'ADATUM CONSULTI', fkFournisseur: 'F900101', dateEngagement: daysAgo(160), dateValidation: daysAgo(158),
+      dateReception: daysAgo(130), receptionBy: 'jdoe', lines: [{ libelle: 'Network redesign - days', quantite: 24, prixUnitaire: 700, montantHT: 16800 }] },
     // Received in full (status 3) and closed (isSolde) POs, this year and last (1.65): Talentia's "Tous" list shows them.
     received({ numeroEngagement: '95946', libelle: 'PRJ-01003 - Firewall audit', montantEngage: 14500, montantFacture: 14500, ...CONTOSO,
       dateEngagement: daysAgo(100), dateValidation: daysAgo(98), dateReception: daysAgo(30), lines: [{ libelle: 'Firewall audit - days', quantite: 10, prixUnitaire: 1450, montantHT: 14500 }] }),
@@ -54,6 +59,22 @@ export function demoOrders(now = new Date()) {
       dateEngagement: lastYear(3, 3), dateValidation: lastYear(3, 5), dateReception: lastYear(10, 30), receptionBy: 'jdoe', dateSolde: lastYear(11, 16),
       lines: [{ libelle: 'Cloud migration - days', quantite: 40, prixUnitaire: 720, montantHT: 28800 }] },
   ];
+}
+
+// Two POs with an owner text (1.66, lib/owner.js): one as PO Boost wrote it (verified: the PO is Jane ROE's), one edited by
+// hand in Talentia afterwards (its name changed: not verified, ignored for the owner). Signed for `company` (the demo
+// POs' own, lib/demo/data.js COMPANIES[0]); added to `orders` (demoOrders') in place.
+export async function withDemoOwners(orders, { company, now = new Date() } = {}) {
+  const daysAgo = (n) => todayIso(new Date(now.getTime() - n * 86400000));
+  const add = async (number, owner, edit = (text) => text) => {
+    const order = orders.find((o) => o.numeroEngagement === number);
+    if (!order) return;
+    const { title, text } = await ownerText({ company, number }, owner);
+    order.texts = [...(order.texts || []), { name: title, text: edit(text), from: owner.on, at: now.getTime() - 20 * 86400000 }];
+  };
+  await add('95946', { login: 'jroe', name: 'Jane ROE', by: { login: 'jdoe', name: 'John DOE' }, on: daysAgo(20) });
+  await add('95970', { login: 'mpoe', name: 'Max POE', by: { login: 'jdoe', name: 'John DOE' }, on: daysAgo(20) }, (text) => text.replace('Max POE', 'Maxime POE'));
+  return orders;
 }
 
 const CONTOSO = Object.freeze({ raisonSocialeTiers: 'CONTOSO SECURITY', libelleTiersCourt: 'CONTOSO SECURITY', fkFournisseur: 'F900105' });

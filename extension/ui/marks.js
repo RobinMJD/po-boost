@@ -7,7 +7,7 @@ import { busyClick, toast, promptDialog, confirmDialog, attachMenu } from './com
 import { t, tn, errorText } from '../lib/i18n.js';
 import * as store from '../lib/store.js';
 import {
-  marksOf, emptyMarks, isFavorite, tagsOfOrder, setFavorite, addTag, removeTag, createTag, renameTag, recolorTag, deleteTag,
+  marksOf, emptyMarks, isFavorite, tagsOfOrder, setFavorite, addTag, removeTag, createTag, renameTag, recolorTag, deleteTag, tagInUse,
   markCounts, tagProblem, cleanTagName, TAG_COLORS, MARK_LIMITS, markOf, markKey, isManaged, setManaged,
 } from '../lib/marks.js';
 
@@ -360,10 +360,25 @@ export function markFilters(marks, filters, onChange, { marksOn = true, whose = 
       icon(filters.favorites ? 'starFilled' : 'star', { size: 14 }), t('mk.favorites'), h('span', { class: 'n' }, String(counts.favorites))) : null,
     ...(showMarks ? marks.tags : []).map((tg) => {
       const on = filters.tags.includes(tg.id);
+      const n = counts.tags[tg.id] || 0;
       const b = chip(on, 'filter-tag', () => onChange({ ...filters, tags: on ? filters.tags.filter((id) => id !== tg.id) : [...filters.tags, tg.id] }),
-        h('span', { class: 'dot', 'data-color': tg.color, 'aria-hidden': 'true' }), tg.name, h('span', { class: 'n' }, String(counts.tags[tg.id] || 0)));
+        h('span', { class: 'dot', 'data-color': tg.color, 'aria-hidden': 'true' }), tg.name, h('span', { class: 'n' }, String(n)));
       b.dataset.tag = tg.id;
-      return b;
+      if (n || tagInUse(marks, tg.id)) return b;
+      // A tag no PO holds (1.66), not even one a backup brought: deleted from here at once, nothing to lose; out of the
+      // filter too. Checked again as it is written (another tab may have used it since).
+      const del = h('button', {
+        type: 'button', class: 'mk-filter-del', 'data-testid': 'filter-tag-delete', 'data-tag': tg.id,
+        'aria-label': t('mk.deleteTag', { name: tg.name }), title: t('mk.deleteUnused', { name: tg.name }),
+        onclick: busyClick(async () => {
+          let used = false;
+          await write((m) => ((used = tagInUse(m, tg.id)) ? m : deleteTag(m, tg.id)));
+          if (used) return;
+          if (on) onChange({ ...filters, tags: filters.tags.filter((id) => id !== tg.id) });
+          toast(t('mk.deleted', { name: tg.name }));
+        }),
+      }, icon('x', { size: 12 }));
+      return h('span', { class: 'mk-filter-group' }, b, del);
     }),
     filtering(filters) ? h('button', { type: 'button', class: 'link-btn', 'data-testid': 'filter-clear', onclick: () => onChange({ ...FILTERS_NONE }) }, t('mk.clear')) : null);
 }

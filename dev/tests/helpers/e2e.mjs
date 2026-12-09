@@ -9,9 +9,10 @@ import { launchWithExtension } from '../../scripts/chromium.mjs';
 
 // A development build (`build`: buildDevExtension's base and org) in a new temporary folder, opened in Chrome for Testing
 // with a profile of its own there (`launch`: more of launchWithExtension's options). `ready(context)` runs once the
-// browser is up, before PO Boost's page is looked for. Every script error of that page goes to `errors`. Resolves to
+// browser is up, before PO Boost's page is looked for; `adjust(extDir)`, once the copy is built, before it is loaded (1.66: a
+// copy given a permission upfront). Every script error of that page goes to `errors`. Resolves to
 // { context, app (PO Boost's page), extId, close() (the browser closed, the temporary folder removed) }.
-export async function openPoBoost({ name, build, launch = {}, errors, ready = null }) {
+export async function openPoBoost({ name, build, launch = {}, errors, ready = null, adjust = null }) {
   const tmp = await mkdtemp(path.join(os.tmpdir(), `po-boost-${name}-`));
   let context = null;
   const close = async () => {
@@ -20,6 +21,7 @@ export async function openPoBoost({ name, build, launch = {}, errors, ready = nu
   };
   try {
     const extDir = await buildDevExtension({ ...build, out: path.join(tmp, 'ext') });
+    await adjust?.(extDir);
     context = await launchWithExtension(extDir, path.join(tmp, 'profile'), { viewport: { width: 1440, height: 1000 }, ...launch });
     await ready?.(context);
     let [worker] = context.serviceWorkers();

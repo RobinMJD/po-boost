@@ -2,7 +2,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   recordVdocBudgets, vdocBudgetsOf, compactVdocBudgets, budgetLineOf, budgetLinesOf, withBudgetLine, lineYear, budgetUse, budgetAlerts,
-  budgetImpact, budgetLinesForFile, readBudgetLines, planBudgetLines, BUDGET_LIMITS,
+  budgetImpact, budgetLinesForFile, readBudgetLines, planBudgetLines, BUDGET_LIMITS, projection, budgetForecast, departmentForecast,
 } from '../../../extension/lib/budgets.js';
 import { factsOf } from '../../../extension/lib/insights.js';
 import { planImport, applyImport, buildBackup, toJsonText, ImportError } from '../../../extension/lib/backup.js';
@@ -165,5 +165,33 @@ describe('budgets: backups', () => {
     assert.notEqual(lines[1].id, 'b_digital');
     assert.equal(added.budgets, 1);
     assert.equal(applyImport(plan, { templates: new Set() }, current, { now: NOW }).updates.budgetLines, undefined, 'not ticked: not imported');
+  });
+});
+
+describe('budgets: year-end forecast (1.66)', () => {
+  it('projects at the current pace: received ÷ time gone, plus the commitments beyond it; never less than committed', () => {
+    assert.deepEqual(projection({ committed: 3000, received: 2400, timeShare: 0.5 }), { projection: 4800, pace: 4800, beyond: 0, paceShare: 0.5 }, 'spending runs ahead');
+    assert.deepEqual(projection({ committed: 10000, received: 4000, timeShare: 0.5 }), { projection: 10000, pace: 8000, beyond: 2000, paceShare: 0.5 },
+      'a year\'s PO ordered at once: what it commits');
+    assert.equal(projection({ committed: 1000, received: 500, timeShare: 0.01 }).projection, 6000, 'the first month counts in full');
+    assert.equal(projection({ committed: 7000, received: 6000, timeShare: 1 }).projection, 7000, 'the year over: what is committed');
+  });
+
+  it('a line\'s forecast against its amount, at risk from the alert level; each department\'s against the lines naming it alone', () => {
+    const { timeShare } = lineYear(line(), 1, TODAY);
+    const plain = budgetForecast(line(), facts, options);
+    assert.deepEqual([plain.used, plain.received, plain.pace, plain.projection, plain.risk, plain.share], [8000, 4500, Math.round((4500 / timeShare) * 100) / 100, 8000, 'ok', 0.8],
+      'its use kept as budgetUse says it');
+    assert.deepEqual(plain.approved.map((f) => f.number), ['1', '2']);
+    assert.equal(budgetForecast(line({ pending: true, amount: 9000 }), facts, options).risk, 'over');
+    assert.equal(budgetForecast(line({ pending: true, amount: 10500 }), facts, options).risk, 'alert', '9,500 of 10,500: past 90 %');
+    const runs = budgetForecast(line({ dim: 'all', amount: 20000 }), [fact(10, { amount: 3000, received: 3000 }), fact(11, { amount: 4000, received: 4000, date: '2026-09-01' })], options);
+    assert.equal(runs.projection, Math.round((7000 / timeShare) * 100) / 100, 'received as fast as committed: the pace');
+    const dept = budgetLineOf({ name: 'Digital', fy: 2026, amount: 15000, dim: 'department', values: ['IT_DIGITAL'] });
+    const both = budgetLineOf({ name: 'Two', fy: 2026, amount: 1, dim: 'department', values: ['IT_DIGITAL', 'IT_INFRA'] });
+    const [d] = departmentForecast(facts, { fyStart: 1, today: TODAY, lines: [dept, both], alertPct: 90 });
+    assert.deepEqual([d.key, d.committed, d.received, d.projection, d.budget, d.risk, d.facts.length], ['IT_DIGITAL', 14500, 4500, 14500, 15000, 'alert', 4],
+      'approved and awaiting approval this fiscal year; a line naming two departments is neither\'s');
+    assert.equal(departmentForecast(facts, { fyStart: 1, today: TODAY })[0].risk, null, 'no budget: no risk said');
   });
 });

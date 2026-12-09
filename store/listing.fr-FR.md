@@ -17,8 +17,11 @@ PO Boost crée, suit et réceptionne vos commandes (engagements) Talentia Financ
 - Protection contre les doublons : un doublon possible est signalé avant l’envoi, et un envoi interrompu n’est jamais refait à l’aveugle.
 - Chaque commande suivie de sa création à sa réception : son état, chaque niveau de validation et qui doit valider (depuis VDoc), votre prochaine action, et le montant reçu au regard du temps écoulé.
 - Réceptions : saisissez ce qui a été reçu, ligne par ligne, ou les réceptions du mois de toutes vos commandes sur un seul écran. PO Boost vérifie d’abord les quantités, enregistre chaque réception une seule fois puis la vérifie sur la liste de Talentia.
-- Pages Finance : où en est l’argent, analyse des dépenses, vos lignes budgétaires, et les rapports que demande la finance, en Excel ou CSV.
-- Recherche rapide, renouvellements, remplacement d’un collègue, favoris et étiquettes, pièces jointes, notes (les vôtres, et celles partagées dans Talentia), sauvegardes chiffrées et modèles partagés.
+- Pages Finance pour toute période : où en est l’argent par rapport à l’an dernier, analyse des dépenses, délais, engagements dormants, prévisions de fin d’exercice, pages fournisseur, tableaux de bord des services, vos lignes budgétaires, et les rapports que demande la finance, dont un dossier de clôture mensuelle, en Excel ou CSV. Chaque chiffre ouvre les commandes qui le composent.
+- Suivi d’équipe : les réceptions du mois personne par personne, les validations par valideur, un calendrier des réceptions, des messages prêts pour demander une réception ou une validation (à copier dans Teams ou à ouvrir en brouillon d’e-mail), des suivis et une synthèse d’une page par personne.
+- Responsables : indiquez à qui est vraiment une commande, une fois pour tous, par un texte signé de la commande dans Talentia ; les collègues affichés par leur nom.
+- Rapide : les dernières listes s’affichent dès l’ouverture, les commandes actives sont lues en premier, et les longues listes restent fluides.
+- Recherche rapide, vues enregistrées, renouvellements, remplacement d’un collègue, favoris et étiquettes, pièces jointes, notes (les vôtres, et celles partagées dans Talentia), compteurs sur l’icône de la barre d’outils et rappel facultatif de fin de mois, sauvegardes chiffrées et modèles partagés.
 - En anglais et en français.
 
 Au premier démarrage, PO Boost se configure pour votre organisation : depuis un fichier ou un lien de paramètres fourni par votre organisation, en saisissant les adresses de son Talentia (et de VDoc), ou en démonstration avec des données fictives. Votre navigateur demande ensuite d’autoriser PO Boost à accéder à ces adresses, et à aucune autre.

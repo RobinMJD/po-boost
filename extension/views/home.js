@@ -2,12 +2,12 @@ import { h, icon, keepFocus } from '../ui/dom.js';
 import { busyClick, dataWait } from '../ui/components.js';
 import { t, tn, getLanguage } from '../lib/i18n.js';
 import * as store from '../lib/store.js';
-import { GROUPS, visiblePages, hrefOf, isOn, viewOf } from '../lib/features.js';
+import { GROUPS, visiblePages, hrefOf, isOn, viewOf, pageOn } from '../lib/features.js';
 import { isEmptyDraft } from '../lib/model.js';
 import { matchSentRecords, showOf } from '../lib/lifecycle.js';
 import { lifeOf, receiptDueOf, monthName, dayMonth } from '../ui/lifecycle.js';
 import { whatsNewSection } from '../ui/whats-new.js';
-import { todayIso, dateFormat, numberFormat, localeOf } from '../lib/format.js';
+import { todayIso, dateFormat, numberFormat, localeOf, displayMoney } from '../lib/format.js';
 import { addMonths, validationDate, validationDayOf, receiptDueDay, dayBefore } from '../lib/receipt-months.js';
 import { insights, financeOf } from '../lib/insights.js';
 import { budgetLinesOf, budgetAlerts } from '../lib/budgets.js';
@@ -15,13 +15,22 @@ import { stageOf } from '../lib/stages.js';
 import { renewalsOf } from '../ui/renew.js';
 import { coveringOf, ownOrCovered, withCovering } from '../lib/cover.js';
 import { marksOf } from '../lib/marks.js';
+import { roleOf, monitors, monitorFirst } from '../lib/roles.js';
+import { monitorFigures, dormantOf } from '../lib/home.js';
+import { ownerOf, ownersOf } from '../lib/owner.js';
+import { followupsCard } from '../ui/followups.js';
+import { savedViewsCard } from '../ui/saved-views.js';
+import { shownLists, asOfMark } from '../ui/last-lists.js';
 
 // Home: where the user's purchase orders stand (each count opens the list it counts), what PO Boost can do (each card
 // opens its page) and what is new. Everything shown is already in this browser or in Talentia's lists: Home reads
 // nothing more, except VDoc for the user's POs it follows (as My purchase orders does).
+// By role (1.66, lib/roles.js): for a user who monitors, what they follow of everyone's POs too (lib/home.js), first or
+// after their own; for one who creates and receives (the default), Home as it was.
 export function renderHome(ctx, root) {
   const service = ctx.service;
   const lang = getLanguage();
+  const role = roleOf(ctx.settings);
   let local = null;
   let destroyed = false;
   let seq = 0;
@@ -32,12 +41,29 @@ export function renderHome(ctx, root) {
   const standNote = h('div');
   const tiles = h('div', { class: 'home-tiles', 'data-testid': 'home-tiles' });
   const signInBtn = h('button', { type: 'button', class: 'btn primary sm', 'data-testid': 'home-signin', onclick: busyClick(() => ctx.signIn(), { quiet: true }) }, icon('login', { size: 14 }), t('s.signIn'));
+  // What the user follows of everyone's (1.66): its cards and tiles, drawn with the rest (draw()).
+  const monCards = h('div', { class: 'home-mon-grid', 'data-testid': 'home-mon-cards' });
+  const monTiles = h('div', { class: 'home-tiles', 'data-testid': 'home-mon-tiles' });
+  // Counted from the lists as last read until Talentia's are read (1.66, ui/last-lists.js): said "as of" their time.
+  const ownAsOf = h('span', { class: 'home-as-of' });
+  const monAsOf = h('span', { class: 'home-as-of' });
+  const ownSection = h('section', { class: 'home-section', 'aria-labelledby': 'home-stand', 'data-testid': 'home-own' },
+    h('div', { class: 'home-title' }, h('h2', { id: 'home-stand' }, t('hm.standTitle')), ownAsOf), standNote, tiles);
+  const monitorSection = monitors(role) ? h('section', { class: 'home-section home-monitor', 'aria-labelledby': 'home-mon', 'data-testid': 'home-monitor' },
+    h('div', { class: 'home-title' }, h('h2', { id: 'home-mon' }, t('hm.mon.title')), h('p', null, t('hm.mon.text')), monAsOf),
+    monCards, monTiles) : null;
+  // The pinned saved views, whatever the role (null: none pinned).
+  const views = savedViewsCard(ctx);
 
   root.append(...[
-    h('div', { class: 'page-head home-head' },
+    h('div', { class: 'page-head home-head', 'data-role': role },
       h('div', null, h('h1', null, t(hour < 12 ? 'hm.morning' : hour < 18 ? 'hm.afternoon' : 'hm.evening')), subtitle)),
-    h('section', { class: 'home-section', 'aria-labelledby': 'home-stand' },
-      h('div', { class: 'home-title' }, h('h2', { id: 'home-stand' }, t('hm.standTitle'))), standNote, tiles),
+    // "To check again today", for every role: it hides itself when there is none (or Team is off), and follows them.
+    followupsCard(ctx, { open: (order) => ctx.navigate('orders', { stage: 'all', po: order.number }) }),
+    monitorFirst(role) ? monitorSection : null,
+    ownSection,
+    monitorFirst(role) ? null : monitorSection,
+    views ? h('div', { class: 'home-section', 'data-testid': 'home-views-section' }, views) : null,
     capabilities(),
     viewNote(),
     news()].filter(Boolean));
@@ -89,7 +115,11 @@ export function renderHome(ctx, root) {
     const thisMonth = todayIso().slice(0, 7);
     const st = service.state.status;
     const connected = st === 'connected';
-    subtitle.textContent = connected && service.company ? `${today} · ${t('hm.company', { company: service.company })}` : today;
+    // Talentia's lists as read live, else (at start, signed out, the approved POs still on their way) as last read (1.66).
+    const shown = shownLists(ctx);
+    const listed = connected || shown.keptAt != null;
+    const company = connected ? service.company : listed ? shown.company : '';
+    subtitle.textContent = company ? `${today} · ${t('hm.company', { company })}` : today;
     const sentIds = new Set(local.history.map((e) => e.draftId));
     const drafts = Object.values(local.drafts).filter((d) => d && !isEmptyDraft(d) && !sentIds.has(d.id)).length;
     const toCheck = local.history.filter((e) => e?.phase === 'needs_attention').length;
@@ -107,8 +137,9 @@ export function renderHome(ctx, root) {
     // Yours whose period ends soon (or almost all received), not renewed yet; the first to end.
     let renew = 0;
     let renewEnd = '';
-    if (connected) {
-      const orders = service.orders || [];
+    let figures = null;
+    if (listed) {
+      const orders = shown.orders;
       const { byOrder } = matchSentRecords(local.history, orders);
       const lives = orders.map((o) => {
         const life = lifeOf(ctx, { order: o, sent: byOrder.get(o) });
@@ -128,10 +159,22 @@ export function renderHome(ctx, root) {
       }).values()];
       renew = renewals.length;
       renewEnd = renewals.map((r) => r.period.end).sort()[0] || '';
-      const receiptsKnown = !service.receptionLoading && (service.receptionListOk != null || service.state.receptions === false);
+      const receiptsKnown = shown.keptAt != null || (!service.receptionLoading && (service.receptionListOk != null || service.state.receptions === false));
       receive = receiptsKnown ? orders.filter((o) => mine(o) && o.source === 'reception' && o.received < o.amount).length : null;
-      askVdoc(orders);
+      // Everyone's, each PO under its owner (lib/owner.js), once the approved POs are there (1.66).
+      if (monitors(role) && receiptsKnown) {
+        const owners = ownersOf(ctx);
+        figures = monitorFigures(lives.map(({ o, life }) => ({ order: o, life, owner: ownerOf(o, owners), approval: ctx.vdoc?.enabled ? ctx.vdoc.approval(o.number) : null })), {
+          today: todayIso(), receiptDue: receiptDueOf(ctx.settings), validationDay: validationDayOf(ctx.settings),
+        });
+      }
+      // VDoc asked as before: once connected.
+      if (connected) askVdoc(orders);
     }
+    // Counted from the lists as last read: said so, with their time.
+    const asOf = () => (shown.keptAt != null ? [asOfMark(shown.keptAt, { testId: 'home-as-of' })] : []);
+    ownAsOf.replaceChildren(...asOf());
+    monAsOf.replaceChildren(...asOf());
     standNote.replaceChildren(...(covering.length ? [coverNote(covering)] : []), ...(!connected && st !== 'connecting'
       ? [h('div', { class: 'banner info', 'data-testid': 'home-signed-out' }, icon('lock'), h('div', { class: 'grow' }, t('hm.signInToSee')),
         ['signed_out', 'expired', 'idle'].includes(st) && !ctx.signInFlow?.state ? signInBtn : null)]
@@ -147,7 +190,8 @@ export function renderHome(ctx, root) {
         id: 'receive', iconName: 'truck', count: receive, label: t('hm.receive'), href: hrefOf('orders', { stage: 'active', filter: due ? 'due' : null }), tone: due ? dueTone : 'ok', coming,
         sub: due ? tn('hm.receiveDue', due, { month: monthName(thisMonth), end: dayMonth(receiptDueDay(thisMonth, receiptDueOf(ctx.settings))) }) : t('hm.receiveSub'),
       }),
-      budgetTile(),
+      // A user who monitors sees them with what they follow (1.66).
+      monitors(role) ? null : budgetTile(),
       missing ? tile({
         id: 'missing', iconName: 'alert', count: missing, label: tn('hm.missing', missing, { month: monthName(addMonths(thisMonth, -1)) }),
         // Due by the day before finance's (1.61): never read as that whole day.
@@ -162,6 +206,85 @@ export function renderHome(ctx, root) {
       }) : null,
       toCheck ? tile({ id: 'check', iconName: 'alert', count: toCheck, label: t('hm.check'), sub: t('hm.checkSub'), href: hrefOf('orders', { stage: 'approval', filter: 'attention' }), tone: 'warn' }) : null,
     ].filter(Boolean));
+    if (monitorSection) drawMonitor(figures, { thisMonth, coming });
+  }
+
+  // ---------- what the user monitors (1.66)
+
+  // The month's receipts across people (lib/team.js), the approvals waiting longest, then the dormant commitments and the
+  // budget alerts. The Team page (when there is one) has them all.
+  function drawMonitor(f, { thisMonth, coming }) {
+    monCards.replaceChildren(...[teamCard(f, { thisMonth, coming }), isOn(ctx.settings, 'approvals') ? waitsCard(f, { coming }) : null].filter(Boolean));
+    const more = [dormantTile(), budgetTile()].filter(Boolean);
+    monTiles.replaceChildren(...more);
+    monTiles.hidden = !more.length;
+  }
+
+  // A card's way to its list: the Team page's tab when there is one, else Purchase orders.
+  function cardLink(testId, label, { tab = null, fallback }) {
+    const href = pageOn(ctx.settings, 'team') ? hrefOf('team', tab ? { tab } : null) : fallback;
+    return h('a', { class: 'btn sm ghost', href, 'data-testid': testId }, label, icon('arrowRight', { size: 14 }));
+  }
+  // Not known yet: on its way (a small turning icon), or the way to know it (signed out).
+  const notYet = (coming, testId) => h('p', { class: 'help home-card-wait', 'data-testid': testId },
+    ...(coming ? [dataWait(t('hm.counting'), { testId: 'home-mon-wait' }), ' ', t('hm.counting')] : [t('hm.mon.signIn')]));
+
+  function teamCard(f, { thisMonth, coming }) {
+    const head = h('div', { class: 'home-card-head' }, h('h3', null, icon('truck', { size: 16 }), t('hm.team.title', { month: monthName(thisMonth) })),
+      cardLink('home-team-open', pageOn(ctx.settings, 'team') ? t('hm.team.open') : t('hm.team.orders'), { fallback: hrefOf('orders', { stage: 'active', filter: 'due' }) }));
+    if (!f) return h('section', { class: 'card home-card', 'data-testid': 'home-team', 'aria-busy': coming ? 'true' : null }, head, notYet(coming, 'home-team-wait'));
+    const { totals: c, month: m } = f;
+    const pct = c.all ? Math.round((c.done / c.all) * 100) : 100;
+    const when = m.daysLeft >= 1 ? tn('hm.team.left', m.daysLeft, { date: dayMonth(m.dueBy) }) : t('hm.team.over', { date: dayMonth(m.dueBy) });
+    return h('section', { class: 'card home-card', 'data-testid': 'home-team', 'data-done': String(c.done), 'data-all': String(c.all), 'data-late': String(c.late) }, head,
+      c.all ? h('div', { class: 'home-progress' },
+        h('div', { class: 'home-progress-text' }, h('b', { 'data-testid': 'home-team-done' }, t('hm.team.done', { done: c.done, all: c.all })),
+          h('span', { class: `sub${m.daysLeft < 1 ? ' bad' : ''}`, 'data-testid': 'home-team-left' }, when)),
+        h('div', {
+          class: 'home-bar', role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': String(c.all), 'aria-valuenow': String(c.done),
+          'aria-label': t('hm.team.done', { done: c.done, all: c.all }),
+        }, h('span', { style: { width: `${pct}%` } })))
+        : h('p', { class: 'help', 'data-testid': 'home-team-none' }, icon('checkCircle', { size: 14, cls: 'ok' }), ' ', t('hm.team.none')),
+      f.behind.length ? h('div', { class: 'home-people' },
+        h('div', { class: 'home-card-sub' }, t('hm.team.behind')),
+        h('ul', { 'data-testid': 'home-team-behind' }, ...f.behind.map((p) => h('li', { 'data-testid': 'home-behind', 'data-person': p.key, 'data-todo': String(p.todo) },
+          pageOn(ctx.settings, 'person') && p.login
+            ? h('a', { class: 'grow home-person', href: hrefOf('person', { login: p.login }), 'data-testid': 'home-behind-open' }, p.name || p.login)
+            : h('span', { class: 'grow home-person' }, p.name || t('hm.team.nobody')),
+          h('span', { class: `sub${p.late ? ' bad' : ''}` }, [tn('hm.team.todo', p.todo), p.late ? tn('hm.team.late', p.late) : ''].filter(Boolean).join(' · ')))))) : null);
+  }
+
+  function waitsCard(f, { coming }) {
+    const head = h('div', { class: 'home-card-head' }, h('h3', null, icon('clock', { size: 16 }), t('hm.waits.title')),
+      cardLink('home-waits-open', t('hm.waits.all'), { tab: 'approvals', fallback: hrefOf('orders', { stage: 'approval', filter: 'waiting' }) }));
+    if (!f) return h('section', { class: 'card home-card', 'data-testid': 'home-waits', 'aria-busy': coming ? 'true' : null }, head, notYet(coming, 'home-waits-wait'));
+    const days = (w) => (w.days == null ? '—' : w.days === 0 ? t('hm.waits.today') : `${w.approx ? '~' : ''}${tn('hm.waits.days', w.days)}`);
+    return h('section', { class: 'card home-card', 'data-testid': 'home-waits', 'data-count': String(f.waiting) }, head,
+      f.waits.length ? h('ul', { class: 'home-waits' }, ...f.waits.map((w) => h('li', { 'data-testid': 'home-wait', 'data-po': w.order.number, 'data-days': w.days == null ? '' : String(w.days) },
+        h('a', { class: 'home-wait-po', href: hrefOf('orders', { stage: 'approval', po: w.order.number }) }, t('tl.poNumber', { po: w.order.number })),
+        h('span', { class: 'grow home-wait-desc' }, h('span', { title: w.order.description || '' }, w.order.description || ''),
+          h('span', { class: 'sub' }, w.approver ? t('hm.waits.who', { name: w.approver }) : t('hm.waits.unknown'))),
+        h('span', { class: 'home-wait-days', 'data-tip': w.approx ? t('hm.waits.approxTip') : null }, days(w)))))
+        : h('p', { class: 'help', 'data-testid': 'home-waits-none' }, icon('checkCircle', { size: 14, cls: 'ok' }), ' ', t('hm.waits.none')),
+      f.waiting > f.waits.length ? h('div', { class: 'help' }, tn('hm.waits.more', f.waiting - f.waits.length)) : null);
+  }
+
+  // Dormant commitments (Finance → Overview, Reports), everyone's: how many, what they hold; the way to their report.
+  let dormantKept = null;
+  function dormantTile() {
+    const finance = isOn(ctx.settings, 'reports') || isOn(ctx.settings, 'overview');
+    if (!finance || !local.ledger) return null;
+    const company = service.company || ctx.settings.company || '';
+    const months = financeOf(ctx.settings).dormantMonths;
+    if (dormantKept?.ledger !== local.ledger || dormantKept.company !== company || dormantKept.months !== months) {
+      dormantKept = { ledger: local.ledger, company, months, value: dormantOf(local.ledger, { company, today: todayIso(), months }) };
+    }
+    const d = dormantKept.value;
+    return tile({
+      id: 'dormant', iconName: 'alert', count: d.count, label: tn('hm.dormant', d.count), tone: 'warn',
+      href: isOn(ctx.settings, 'reports') ? hrefOf('reports', { report: 'dormant', scope: 'all' }) : hrefOf('overview', { scope: 'all' }),
+      sub: d.count ? t('hm.dormantSub', { amount: displayMoney(d.amount, lang), n: d.months }) : t('hm.dormantNone', { n: d.months }),
+    });
   }
 
   // VDoc says who each PO waits for: asked for the POs it follows (as in My purchase orders).
@@ -207,8 +330,10 @@ export function renderHome(ctx, root) {
   async function load() {
     const my = ++seq;
     const budgetsOn = isOn(ctx.settings, 'budgets');
+    // The ledger also for a user who monitors: the dormant commitments (1.66).
+    const ledgerOn = budgetsOn || (monitors(role) && (isOn(ctx.settings, 'reports') || isOn(ctx.settings, 'overview')));
     const [drafts, history, ledger, budgets, periods, marks] = await Promise.all([store.get(store.KEYS.drafts, {}), store.get(store.KEYS.history, []),
-      budgetsOn ? store.get(store.KEYS.ledger, null) : null, budgetsOn ? store.get(store.KEYS.budgets, null) : null, store.get(store.KEYS.periods, {}),
+      ledgerOn ? store.get(store.KEYS.ledger, null) : null, budgetsOn ? store.get(store.KEYS.budgets, null) : null, store.get(store.KEYS.periods, {}),
       store.get(store.KEYS.marks, null)]);
     if (my !== seq || destroyed) return;
     local = {

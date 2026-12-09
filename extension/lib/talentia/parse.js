@@ -92,6 +92,18 @@ export function extractInputValue(html, nameOrId) {
   return value ? decodeEntities(value[1]) : '';
 }
 
+// A PO's view page names its requester beside the login (observed, docs/talentia-api §7.2): <input id="fkDemandeur" …
+// value="{login}" readonly/>&nbsp;&nbsp;<span class="inner-symbolkey">{LAST First}</span>. → { login, name } (entities
+// decoded, `name` '' when the span is empty or missing), or null when the page has no requester (1.66).
+const REQUESTER_RE = /<input\b[^<>]*\bid="fkDemandeur"[^<>]*>((?:\s|&nbsp;|&#160;|&#xa0;|\u00a0)*<span\b[^<>]*\bclass="[^"<>]*\binner-symbolkey\b[^"<>]*"[^<>]*>([^<]*)<\/span>)?/i;
+export function extractRequesterName(html) {
+  const m = REQUESTER_RE.exec(html || '');
+  if (!m) return null;
+  const login = decodeEntities((VALUE_ATTR_RE.exec(m[0]) || [])[1] || '').trim();
+  if (!login) return null;
+  return { login, name: decodeEntities(m[2] || '').replace(/\s+/g, ' ').trim() };
+}
+
 // The text of a <textarea name="…"> (its entities decoded), or null when the page has none.
 export function extractTextareaValue(html, name) {
   const m = first(blocks(html || '', new RegExp(`<textarea\\b[^<>]*\\bname="${escapeRe(name)}"[^<>]*>`, 'i'), '</textarea>'));
@@ -391,6 +403,73 @@ function scanBrackets(text, positions = []) {
   }
   for (; next < positions.length; next++) objectAt.push(innermost());
   return { closeOf, objectAt };
+}
+
+// The user lookup's payloads (1.66, Inferred, docs/talentia-api §7.3): the pickers a function's criteria page renders for
+// its requester and manager ranges (fkDemandeurDebut/Fin, fkResponsableDebut/Fin), each the innermost JSON object around
+// its criteriaKey "{function}_{field}_Utilisateur", as rendered, the requester's first. [] when the page has none.
+const USER_FIELDS = Object.freeze(['fkDemandeurDebut', 'fkDemandeurFin', 'fkResponsableDebut', 'fkResponsableFin']);
+export function extractUserLookupPayloads(html) {
+  const found = [];
+  for (const script of extractInlineScripts(html)) {
+    const keys = [...script.matchAll(/"criteriaKey"\s*:\s*"[A-Z]{3,8}_(\w{1,40})_Utilisateur"/g)];
+    if (!keys.length) continue;
+    const { closeOf, objectAt } = scanBrackets(script, keys.map((m) => m.index));
+    keys.forEach((m, k) => {
+      const start = objectAt[k];
+      const end = start < 0 ? -1 : closeOf.get(start);
+      if (end < 0) return;
+      try {
+        const payload = JSON.parse(script.slice(start, end + 1));
+        if (payload && typeof payload === 'object' && !found.some((f) => f.criteriaKey === payload.criteriaKey)) found.push(payload);
+      } catch { /* not JSON: not this lookup */ }
+    });
+  }
+  const rank = (p) => {
+    const i = USER_FIELDS.indexOf(String(p.criteriaKey).split('_')[1]);
+    return i < 0 ? USER_FIELDS.length : i;
+  };
+  return found.sort((a, b) => rank(a) - rank(b));
+}
+
+// Talentia's USERS list (1.66, observed, docs §7.9): { total, data: [{ id, name, description, …}] }, every user at once.
+// → { total (as said, else the rows'), users: [{ login, name }] }: only the login (`id`, as written) and the name (`name`,
+// else `description`), one line; whatever else a row holds (e-mail, rights, groups, dates…) is never read. `max` rows
+// at most (`cut`: there were more).
+export function parseUsersList(data, { max = 20000 } = {}) {
+  const rows = Array.isArray(data?.data) ? data.data : [];
+  const users = [];
+  let cut = false;
+  for (const r of rows) {
+    if (!r || typeof r !== 'object' || Array.isArray(r)) continue;
+    if (users.length >= max) {
+      cut = true;
+      break;
+    }
+    const login = typeof r.id === 'string' || typeof r.id === 'number' ? String(r.id).trim() : '';
+    const raw = typeof r.name === 'string' && r.name.trim() ? r.name : typeof r.description === 'string' ? r.description : '';
+    if (login) users.push({ login, name: raw.replace(/\s+/g, ' ').trim().slice(0, 200) });
+  }
+  const total = Number(data?.total);
+  return { total: Number.isFinite(total) && total >= 0 ? total : rows.length, users, cut };
+}
+
+// What the user lookup answers, read tolerantly (its format was never captured): rows under `data` (the dropdowns'
+// answer) or `rows` (a consultation's), each an object ({ ukCode, libelleUtilisateur }, else `code` / `libelle`) or an
+// array in the payload's column order. → { total (as said, else the rows'), users: [{ login, name }] }; rows without a
+// login are left out.
+export function parseUserLookup(data, columns = ['ukCode', 'libelleUtilisateur']) {
+  const rows = Array.isArray(data?.data) ? data.data : Array.isArray(data?.rows) ? data.rows : [];
+  const users = [];
+  const at = (name) => columns.indexOf(name);
+  for (const r of rows) {
+    const login = Array.isArray(r) ? r[at('ukCode') < 0 ? 0 : at('ukCode')] : r?.ukCode ?? r?.code;
+    const name = Array.isArray(r) ? r[at('libelleUtilisateur') < 0 ? 1 : at('libelleUtilisateur')] : r?.libelleUtilisateur ?? r?.libelle ?? r?.label;
+    const code = String(login ?? '').trim();
+    if (code && typeof login !== 'object') users.push({ login: code, name: typeof name === 'string' ? decodeEntities(name).replace(/\s+/g, ' ').trim() : '' });
+  }
+  const total = Number(data?.total);
+  return { total: Number.isFinite(total) && total >= 0 ? total : users.length, users };
 }
 
 // Consultation payloads ("consultationId") rendered for tsweExtendedCombo widgets and grid columns: each the innermost

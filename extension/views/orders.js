@@ -8,7 +8,7 @@ import { displayMoney, displayDate, todayIso } from '../lib/format.js';
 import * as store from '../lib/store.js';
 import { Phase, UNSAFE_TO_RESEND } from '../lib/talentia/service.js';
 import { matchSentRecords } from '../lib/lifecycle.js';
-import { STAGES, STAGE_FILTERS, STAGE_COLUMNS, stageOf, filtersOf, closedFiltersOf, routeOf, closedEntries, closedKey, orderFromLedger, closedLife, columnsOf, closedEntryOf } from '../lib/stages.js';
+import { STAGES, STAGE_FILTERS, STAGE_COLUMNS, stageOf, filtersOf, closedFiltersOf, routeOf, closedEntries, closedKey, orderFromLedger, closedLife, columnsOf, closedEntryOf, withColumns } from '../lib/stages.js';
 import { financeOf, periodRange, PERIODS } from '../lib/insights.js';
 import { hrefOf, isOn } from '../lib/features.js';
 import { checkJournalStatus } from './review.js';
@@ -31,6 +31,13 @@ import { bulkBar } from '../ui/bulk.js';
 import { openBatchReceipt } from '../ui/receipt-batch.js';
 import { coveringOf, coveredFor, colleaguesOf, withCovering, coveredPeople, matchesWhose } from '../lib/cover.js';
 import { poKey, orderKey } from '../lib/po-key.js';
+import { shownLists, asOfMark, asOfTime, fullListRecent } from '../ui/last-lists.js';
+import { tabHidden, onShown } from '../lib/visibility.js';
+import { recall, remember, forget, remembers } from '../lib/prefs-memory.js';
+import { createPreloader } from '../ui/po-preload.js';
+import { viewsMenu } from '../ui/saved-views.js';
+import { findView, viewState, sameViewState } from '../lib/saved-views.js';
+import { knownName } from '../ui/people.js';
 
 // Purchase orders (1.24): every PO in one place, by stage (lib/stages.js), each stage showing what matters there.
 //   Drafts       started in PO Boost, not sent yet (this browser)
@@ -44,19 +51,28 @@ import { poKey, orderKey } from '../lib/po-key.js';
 // Talentia is the truth for the POs it lists; Drafts and Closed come from this browser too, and show signed out.
 // The address says the stage and its quick filter (#orders?stage=active&filter=due); those of earlier versions
 // (?show=…, ?tab=local, #receipts) open the matching stage. Closed and All show the POs of one period (1.65: by their
-// date, kept for this browser tab).
+// date). The stage, Mine or everyone's and the period are remembered across sessions (1.66, lib/prefs-memory.js; "Reset
+// filters" forgets them); a view saved (1.66, lib/saved-views.js) is opened by its address (?view=…), which keeps it
+// while the list shows it as saved.
+// The lists show at once as PO Boost last read them (1.66, ui/last-lists.js), "as of" their time, until read live: no
+// receipt is offered on a row shown from them. Long lists draw ROWS_STEP rows, more as the list scrolls (1.66).
+const ROWS_STEP = 100;
 export function renderOrders(ctx, root) {
   const service = ctx.service;
   const lang = getLanguage();
   const on = (id) => isOn(ctx.settings, id);
-  let { stage, filter: quick } = routeOf(ctx.routeParams, sessionStorage.getItem('orders.stage') || 'active');
+  let { stage, filter: quick } = routeOf(ctx.routeParams, recall('orders.stage') || sessionStorage.getItem('orders.stage') || 'active');
   // A PO the address asks to open (?po=…, quick search, 1.33): opened once its row is there, then left out of the address.
   let openPo = /^\d{1,12}$/.test(ctx.routeParams?.get('po') || '') ? ctx.routeParams.get('po') : null;
-  // Mine (and the ones followed) or everyone's: for this browser tab once changed; else as Settings & help says.
-  const keptScope = sessionStorage.getItem('orders.scope') || (sessionStorage.getItem('orders.colleagues') === '1' ? 'all' : null);
+  // Mine (and the ones followed) or everyone's: as last chosen; else as Settings & help says.
+  const keptScope = recall('orders.scope') || sessionStorage.getItem('orders.scope') || (sessionStorage.getItem('orders.colleagues') === '1' ? 'all' : null);
   let scope = keptScope === 'all' || keptScope === 'mine' ? keptScope : ctx.settings.colleagues === true ? 'all' : 'mine';
-  let period = PERIODS.includes(sessionStorage.getItem('orders.period')) ? sessionStorage.getItem('orders.period') : 'all';
+  let period = [recall('orders.period'), sessionStorage.getItem('orders.period')].find((p) => PERIODS.includes(p)) || 'all';
   let search = '';
+  // The saved view shown (1.66), while the list shows it as saved.
+  let activeView = null;
+  // The columns of a view being opened while they are saved (applyView): the view's own, until ctx.settings has them.
+  let pendingColumns = null;
   let loading = false;
   let destroyed = false;
   let local = null;
@@ -130,7 +146,7 @@ export function renderOrders(ctx, root) {
     return [h('div', { class: 'menu-note' }, t('cv.menuNote')), ...seen.slice(0, 30).map((c) => {
       const on = now.includes(c.code);
       const item = menuItem({
-        iconName: on ? 'check' : 'user', title: c.label, subtitle: on ? t('cv.covering') : tn('cv.count', c.count), testId: 'cover-item',
+        iconName: on ? 'check' : 'user', title: knownName(c.code) || c.label, subtitle: [knownName(c.code) ? c.label : '', on ? t('cv.covering') : tn('cv.count', c.count)].filter(Boolean).join(' · '), testId: 'cover-item',
         onClick: async () => {
           close();
           await ctx.saveSettings({ covering: withCovering(ctx.settings, c.code, !on) });
@@ -150,6 +166,11 @@ export function renderOrders(ctx, root) {
     type: 'button', class: 'btn icon-only', 'data-testid': 'orders-columns', title: t('cols.tip'), 'aria-label': t('cols.button'),
     onclick: () => columnsDialog(ctx, stage, () => paint()),
   }, icon('columns', { size: 16 }));
+  // Views saved (1.66, ui/saved-views.js): this one saved, another opened (its address: the page opens on it).
+  const viewsEl = viewsMenu(ctx, { state: () => currentState(), current: () => activeView?.id || null, onOpen: (view) => ctx.navigate('orders', { stage: view.state.stage, filter: view.state.filter, view: view.id }) });
+  // Every filter back to how the list opens (1.66), the choices remembered forgotten: shown while one is set.
+  const resetBtn = h('button', { type: 'button', class: 'btn ghost', 'data-testid': 'orders-reset-filters', title: t('or.resetFiltersTip'), hidden: true, onclick: () => resetFilters() },
+    icon('x', { size: 16 }), h('span', null, t('or.resetFilters')));
   const scopeSeg = h('div', { class: 'seg', role: 'group', 'aria-label': t('ov.scope'), 'data-testid': 'orders-scope' });
   // Closed and All: the period their POs are dated in (1.65), as the Finance pages choose it.
   const periodSelect = h('select', { class: 'input', id: 'orders-period', 'data-testid': 'orders-period', onchange: (e) => setPeriod(e.target.value) });
@@ -179,7 +200,9 @@ export function renderOrders(ctx, root) {
   // The title and the stages on one line; the list's tools on the next; then its quick filters, its favourites and tags,
   // and what the stage is for (1.35: the list keeps most of the screen).
   const titleEl = h('h1', { title: t('or.subtitle') }, t('or.title'));
-  const headEl = h('div', { class: 'orders-head' }, titleEl, tabsEl);
+  // Active's main action at the end of the title's line (1.66), not alone on a line of the tools when they wrap.
+  receiveMonthBtn.classList.add('orders-head-action');
+  const headEl = h('div', { class: 'orders-head' }, titleEl, tabsEl, receiveMonthBtn);
   root.append(headEl, toolbar, filterRow, notices, vdocBanner, bulkEl, body);
 
   // The title and the stages on one line: when they would not fit, the stages lose their icons. (New purchase order is
@@ -188,6 +211,14 @@ export function renderOrders(ctx, root) {
     if (!headEl.isConnected) return;
     headEl.classList.remove('tight');
     if (tabsEl.getBoundingClientRect().top > titleEl.getBoundingClientRect().top + 4) headEl.classList.add('tight');
+    // Receive this month (1.66): its count alone beside the stages when its words would put it on a line of its own.
+    const label = receiveMonthBtn.lastChild;
+    label.textContent = receiveMonthBtn.dataset.full || '';
+    receiveMonthBtn.classList.remove('compact');
+    if (!receiveMonthBtn.hidden && receiveMonthBtn.getBoundingClientRect().top > tabsEl.getBoundingClientRect().top + 4) {
+      label.textContent = receiveMonthBtn.dataset.short || '';
+      receiveMonthBtn.classList.add('compact');
+    }
   };
   let headWidth = 0;
   const headObserver = typeof ResizeObserver === 'function' ? new ResizeObserver(([entry]) => {
@@ -215,7 +246,8 @@ export function renderOrders(ctx, root) {
     return !w || parts.filter(Boolean).join(' ').toLowerCase().includes(w);
   };
   // A row's words, lowercased once for all the searches of its list (1.64.1).
-  const textOf = (r) => (r.text ??= [r.o.number, r.o.description, r.o.supplierName, r.o.supplierCode, r.o.createdBy, r.o.requester, r.sent ? 'PO Boost' : '',
+  // Found by a colleague's name too, when known (1.66, ui/people.js).
+  const textOf = (r) => (r.text ??= [r.o.number, r.o.description, r.o.supplierName, r.o.supplierCode, r.o.createdBy, r.o.requester, knownName(r.o.requester), knownName(r.o.createdBy), r.sent ? 'PO Boost' : '',
     ...tagsOfOrder(marks(), r.o).map((tg) => tg.name)].filter(Boolean).join(' ').toLowerCase());
   const rowMatches = (r) => {
     const w = words();
@@ -236,7 +268,16 @@ export function renderOrders(ctx, root) {
   // Approved POs (Talentia's receipts list) still read in the background after connecting: Active and All wait for them,
   // their progress shown, never an empty list or counts of 0 meanwhile (1.63.1).
   const receptionsPending = () => connected() && service.receptionLoading === true;
-  const stageReady = (id) => listsReady() && !((id === 'active' || id === 'all') && receptionsPending());
+  // The lists as PO Boost last read them shown meanwhile (1.66): when they are what the stages show (`keptAt`), they are
+  // ready, "as of" that time.
+  let listsMemo = null;
+  const lists = () => {
+    const from = [service.orders, ctx.keptLists, service.closedOrders, service.state, service.receptionLoading, service.company, ctx.settings];
+    if (!listsMemo || from.some((x, i) => x !== listsMemo.from[i])) listsMemo = { from, value: shownLists(ctx) };
+    return listsMemo.value;
+  };
+  const keptAt = () => (loading ? null : lists().keptAt);
+  const stageReady = (id) => keptAt() != null || (listsReady() && !((id === 'active' || id === 'all') && receptionsPending()));
 
   // A send as a PO row: what the record says (its PO number, description, supplier, amount; what Talentia last showed).
   const orderFromRecord = (e) => ({
@@ -267,7 +308,8 @@ export function renderOrders(ctx, root) {
   function buildRows() {
     if (!local) return [];
     const comp = compared();
-    const orders = connected() ? service.orders || [] : [];
+    const shown = lists();
+    const orders = shown.orders;
     const { byOrder, unmatched } = matchSentRecords(local.history, orders);
     const filters = shownFilter();
     const whose = { covering: covering(), marks: allMarks() };
@@ -278,16 +320,17 @@ export function renderOrders(ctx, root) {
       const sent = byOrder.get(o) || null;
       const src = { order: o, sent, period: savedPeriodOf(local.periods, o) };
       const life = lifeOf(ctx, src);
-      rows.push({ key: `o:${o.company}|${o.number}|${o.id}`, kind: 'order', o, sent, src, life, stage: stageOf(life), filters: filtersOf(life) });
+      rows.push({ key: `o:${o.company}|${o.number}|${o.id}`, kind: 'order', o, sent, src, life, stage: stageOf(life), filters: filtersOf(life), stale: shown.stale.has(o) });
     }
-    const company = service.company || ctx.settings.company || '';
+    const company = shown.company;
     const listed = new Set(orders.map(orderKey));
     // A send to check stays one (In approval), whatever the lists said before.
     const byKey = new Map(unmatched.filter((e) => e.poNumber && e.phase !== Phase.NEEDS_ATTENTION).map((e) => [poKey(e.draft?.company || e.company || company, e.poNumber), e]));
     const used = new Set();
-    // Talentia's POs received in full and closed POs (1.52): what its full list says of them (1.65, read when Closed or All
-    // shows).
-    const closedListed = connected() && service.closedOrders?.company === company ? service.closedOrders.orders : [];
+    // Talentia's POs received in full and closed POs (1.52): what its full list says of them (1.65, read after connecting
+    // when due, 1.66, and when Closed or All shows), as last read until then.
+    const closedListed = shown.closed?.orders || [];
+    const closedStale = !!shown.closed?.kept;
     for (const c of closedListed) {
       const key = orderKey(c);
       if (listed.has(key)) continue;
@@ -299,7 +342,7 @@ export function renderOrders(ctx, root) {
       const o = { ...c, ledger: entry, goneAt: day ? new Date(`${day}T00:00:00`).getTime() : null };
       if (!scoped(o, !!sent) || !marked(o)) continue;
       const life = closedLife(entry);
-      rows.push({ key: `c:${key}|${c.id}`, kind: 'ledger', listed: true, o, sent, src: { ledger: entry }, life, stage: 'closed', filters: closedFiltersOf(life) });
+      rows.push({ key: `c:${key}|${c.id}`, kind: 'ledger', listed: true, o, sent, src: { ledger: entry }, life, stage: 'closed', filters: closedFiltersOf(life), stale: closedStale });
     }
     for (const e of closedEntries(local.ledger, { company })) {
       if (listed.has(closedKey(e))) continue;
@@ -349,26 +392,39 @@ export function renderOrders(ctx, root) {
   // What a stage shows from Talentia's lists is known once they are read; Drafts and Closed come from this browser.
   const fromTalentia = (id) => id === 'approval' || id === 'active' || id === 'all';
 
-  // The address says the stage and its quick filter, so that a reload (or Back) shows the same; never a new page.
-  const keepAddress = () => history.replaceState(null, '', hrefOf('orders', { stage, filter: quick }));
+  // The address says the stage and its quick filter (and the view saved shown, 1.66), so that a reload (or Back) shows the
+  // same; never a new page.
+  const keepAddress = () => history.replaceState(null, '', hrefOf('orders', { stage, filter: quick, view: activeView?.id }));
   function setStage(next, nextFilter = null) {
     if (next !== stage) selected = new Set();
     stage = next;
     quick = STAGE_FILTERS[next]?.includes(nextFilter) ? nextFilter : null;
-    sessionStorage.setItem('orders.stage', next);
+    remember('orders.stage', next);
     keepAddress();
     paint();
     readClosed();
   }
 
-  // Talentia's full list (1.65, its "Tous": its POs received in full and closed ones too): read when Closed or All shows,
-  // again after 10 minutes or on a refresh there.
+  // Talentia's full list (1.65, its "Tous": its POs received in full and closed ones too): read after connecting when due,
+  // behind the approved POs (1.66, lib/talentia/service.js); when Closed or All shows, unless read in the last 6 hours (in
+  // this page, kept with the lists or as the ledger says: then shown "as of" that time, 1.66), or on a refresh there.
+  // A read on its way (that one, another page's) is followed, never begun again.
   let closedReading = false;
   const readsClosed = (id) => id === 'closed' || id === 'all';
+  // Whether it is on its way (1.66): being read, or to be read once the approved POs are.
+  const fullListReading = () => connected() && (!!service.closedLoading || service.closedPending === true);
+  // Or to be read after connecting (the user has the receipts function, as far as known).
+  const fullListComing = () => fullListReading() || (service.state.status === 'connecting' && service.state.receptions !== false);
+  // This company's, read (since PO Boost opened), or as last read (1.66: shown "as of" its time meanwhile).
+  const fullListKnown = () => !!lists().closed;
+  // Not by itself while the tab is hidden (1.66): as it shows again.
   function readClosed({ force = false } = {}) {
     if (!connected() || closedReading || !readsClosed(stage) || !service.loadClosedOrders) return null;
+    if (!force && tabHidden()) return null;
     const known = service.closedOrders;
-    if (!force && known && known.company === service.company && Date.now() - known.at < 10 * 60e3) return null;
+    // One that failed in the last 10 minutes is not tried again by itself (no loop).
+    const tried = known && known.company === service.company && Date.now() - known.at < 10 * 60e3;
+    if (!service.closedLoading && !force && (tried || fullListRecent(ctx, service.company, { ledger: local?.ledger }))) return null;
     closedReading = true;
     if (local) paint();
     return service.loadClosedOrders().catch((err) => toast(errorText(err), 'bad')).finally(() => {
@@ -389,14 +445,75 @@ export function renderOrders(ctx, root) {
   };
   const setScope = (next) => {
     scope = next;
-    sessionStorage.setItem('orders.scope', next);
+    remember('orders.scope', next);
     paint();
   };
   const setPeriod = (next) => {
     period = next;
-    sessionStorage.setItem('orders.period', next);
+    remember('orders.period', next);
     paint();
   };
+  // What "Reset filters" sets back (1.66): Mine or everyone's as Settings & help says, every period, no quick filter,
+  // favorites, tags, colleague or search; the choices remembered forgotten.
+  const scopeDefault = () => (ctx.settings.colleagues === true ? 'all' : 'mine');
+  const filtered = () => scope !== scopeDefault() || period !== 'all' || !!quick || !!search.trim() || filtering(shownFilter()) || remembers('orders.scope', 'orders.period');
+  function resetFilters() {
+    forget('orders.scope', 'orders.period');
+    sessionStorage.removeItem('orders.scope');
+    sessionStorage.removeItem('orders.period');
+    scope = scopeDefault();
+    period = 'all';
+    quick = null;
+    search = '';
+    searchInput.value = '';
+    marksFilter = { favorites: false, managed: false, tags: [], covered: [] };
+    saveFilters('orders.marks', marksFilter);
+    keepAddress();
+    paint();
+    searchInput.focus();
+  }
+
+  // The view as shown now (1.66, lib/saved-views.js): what a view saved keeps.
+  const currentState = () => viewState({
+    stage, filter: quick, period, scope, marks: shownFilter(), search, columns: stage === 'drafts' ? null : pendingColumns?.stage === stage ? pendingColumns.columns : columnsOf(ctx.settings, stage), sort: sorters[stage]?.state || null,
+  });
+  // A view saved, shown as saved: its stage, filters, period, scope, search, order and columns (the stage's columns as
+  // set: kept as the view's).
+  function applyView(view) {
+    const v = view.state;
+    activeView = view;
+    if (v.stage !== stage) selected = new Set();
+    stage = v.stage;
+    quick = v.filter;
+    period = v.period;
+    scope = v.scope;
+    search = v.search;
+    searchInput.value = v.search;
+    marksFilter = { ...v.marks };
+    saveFilters('orders.marks', marksFilter);
+    sorters[stage]?.set(v.sort);
+    remember('orders.stage', stage);
+    remember('orders.scope', scope);
+    remember('orders.period', period);
+    if (v.columns && v.columns.join() !== columnsOf(ctx.settings, stage).join()) {
+      const pending = { stage: v.stage, columns: v.columns };
+      pendingColumns = pending;
+      ctx.saveSettings((cur) => ({ columns: withColumns(cur, v.stage, v.columns).columns || null })).catch(() => {}).finally(() => {
+        if (pendingColumns === pending) pendingColumns = null;
+        if (!destroyed) paint();
+      });
+    }
+    keepAddress();
+  }
+  // The view saved shown is no longer as saved once anything is changed: the address and the menu stop naming it.
+  function followView() {
+    if (!activeView) return;
+    const saved = findView(ctx.settings.savedViews, activeView.id);
+    if (saved && sameViewState(saved.state, currentState())) return;
+    activeView = null;
+    keepAddress();
+    ctx.rerenderNav?.();
+  }
 
   // Each stage sorted by the column the user picks (ui/sort.js), kept per stage; newest first until then.
   const sorters = Object.fromEntries(Object.entries(STAGE_COLUMNS).map(([id, cols]) => [id, createSorter(`orders.${id}`, sortsOf(cols), () => paint())]));
@@ -540,12 +657,17 @@ export function renderOrders(ctx, root) {
   function actionsOf(r) {
     if (r.kind === 'ledger') return [closedMenu(r)];
     if (r.kind === 'record') return [recordMenu(r)];
-    const receive = receivable(r.o) ? () => openReceiptDialog(ctx, r.o, { onDone: afterReceipt(ctx) }) : null;
+    // A row shown as last read (1.66): no receipt until Talentia's list is read live.
+    const live = !r.stale && connected();
+    const receive = live && receivable(r.o) ? () => openReceiptDialog(ctx, r.o, { onDone: afterReceipt(ctx) }) : null;
     const again = useAgainOf(r);
     return [
       receive && stage === 'active' ? h('button', {
         type: 'button', class: `btn sm rc-go${['due', 'missing'].includes(r.life?.month) ? ' primary' : ''}`, 'data-testid': 'receipt-open',
         title: t('rc.receiveTip', { po: r.o.number }), 'aria-label': t('rc.receiveTip', { po: r.o.number }), onclick: receive,
+      }, icon('truck', { size: 15 })) : null,
+      !live && stage === 'active' && receivable(r.o) ? h('button', {
+        type: 'button', class: 'btn sm rc-go', 'data-testid': 'receipt-wait', disabled: true, title: t('ls.receiveWait'), 'aria-label': t('ls.receiveWait'),
       }, icon('truck', { size: 15 })) : null,
       poMenu(ctx, r.o, {
         sent: r.sent, open: (focus) => openRow(r, focus), useAgain: again?.run, useTip: again?.tip, marks: on('marks') ? marks() : null, managedMarks: allMarks, onSupplier: showSupplier, receive,
@@ -559,6 +681,11 @@ export function renderOrders(ctx, root) {
     shows: (id) => columnsOf(ctx.settings, stage).includes(id),
   };
 
+  // How many rows the list draws (1.66), and of which list; what reads ahead the row under the pointer (1.66).
+  const drawn = { sig: '', count: ROWS_STEP };
+  let moreWatch = null;
+  const preloader = createPreloader(ctx);
+  let stopPreload = null;
   function poTable(id, rows) {
     const cols = columnsOf(ctx.settings, id);
     const sorter = sorters[id];
@@ -585,13 +712,57 @@ export function renderOrders(ctx, root) {
         syncSelection();
       },
     });
-    return listCard(h('table', { class: `table orders-table${cols.length > 6 ? ' many-cols' : ''}`, 'data-testid': 'talentia-table', 'data-stage': id },
+    const rowEl = (r, i) => h('tr', {
+      'data-po': r.o.number || null, 'data-record': r.kind === 'record' ? r.sent.id : null, 'data-kind': r.kind, 'data-stage': r.stage,
+      'data-poboost': r.sent ? '1' : null, 'data-key': r.key, 'data-stale': r.stale ? '1' : null,
+      class: `clickable${selected.has(r.key) ? ' selected' : ''}${r.stale ? ' stale' : ''}`, onclick: rowOpener(() => openRow(r)),
+    }, h('td', { class: 'sel' }, box(r, i)), ...cols.map((c) => COLUMNS[c].cell(r, env)), h('td', { class: 'actions' }, ...actionsOf(r)));
+    // Long lists (1.66): ROWS_STEP rows drawn, ROWS_STEP more as the list scrolls near its end, or all at once; as many as
+    // before when the same list is drawn again (its data read again), ROWS_STEP again for another list or order. Search,
+    // filters, counts, the selection, Copy and Export cover every row, drawn or not.
+    const sig = JSON.stringify([id, quick, words(), shownFilter(), scope, period, sorter.state]);
+    if (sig !== drawn.sig) Object.assign(drawn, { sig, count: ROWS_STEP });
+    const tbody = h('tbody', null, ...ordered.slice(0, drawn.count).map(rowEl));
+    const more = h('tr', { class: 'more-row', 'data-testid': 'orders-more' }, h('td', { colspan: String(cols.length + 2) },
+      h('span', { class: 'muted', 'data-testid': 'orders-more-text' }), ' ',
+      h('button', { type: 'button', class: 'btn sm', 'data-testid': 'orders-show-all', onclick: () => grow(ordered.length) }, h('span'))));
+    const sayMore = () => {
+      more.querySelector('[data-testid="orders-more-text"]').textContent = t('or.moreShown', { shown: Math.min(drawn.count, ordered.length), total: ordered.length });
+      more.querySelector('[data-testid="orders-show-all"] span').textContent = t('or.showAll', { n: ordered.length });
+    };
+    function grow(to) {
+      const from = tbody.querySelectorAll('tr[data-key]').length;
+      drawn.count = Math.min(ordered.length, Math.max(to, drawn.count));
+      more.before(...ordered.slice(from, drawn.count).map((r, k) => rowEl(r, from + k)));
+      if (drawn.count >= ordered.length) {
+        moreWatch?.disconnect();
+        more.remove();
+      } else sayMore();
+    }
+    moreWatch?.disconnect();
+    moreWatch = null;
+    if (ordered.length > drawn.count) {
+      sayMore();
+      tbody.append(more);
+      if (typeof IntersectionObserver === 'function') {
+        moreWatch = new IntersectionObserver((entries) => { if (entries.some((e) => e.isIntersecting)) grow(drawn.count + ROWS_STEP); }, { rootMargin: '600px 0px' });
+        moreWatch.observe(more);
+      }
+    }
+    // Read ahead while the pointer rests on a row (1.66, ui/po-preload.js): a PO Talentia lists, as read live.
+    const byKey = new Map(ordered.map((r) => [r.key, r]));
+    stopPreload?.();
+    stopPreload = preloader.watch(tbody, (tr) => {
+      const r = byKey.get(tr.dataset.key);
+      return r && !r.stale && (r.kind === 'order' || (r.kind === 'ledger' && r.listed)) ? r.o : null;
+    });
+    return listCard(h('table', { class: `table orders-table${cols.length > 6 ? ' many-cols' : ''}`, 'data-testid': 'talentia-table', 'data-stage': id, 'data-rows': String(ordered.length) },
       h('thead', null, h('tr', null, h('th', { class: 'sel' }, all), ...cols.map((c) => columnHeader(c, sorter)), actionsHeader())),
-      h('tbody', null, ...ordered.map((r, i) => h('tr', {
-        'data-po': r.o.number || null, 'data-record': r.kind === 'record' ? r.sent.id : null, 'data-kind': r.kind, 'data-stage': r.stage,
-        'data-poboost': r.sent ? '1' : null, 'data-key': r.key, class: `clickable${selected.has(r.key) ? ' selected' : ''}`, onclick: rowOpener(() => openRow(r)),
-      }, h('td', { class: 'sel' }, box(r, i)), ...cols.map((c) => COLUMNS[c].cell(r, env)), h('td', { class: 'actions' }, ...actionsOf(r)))))));
+      tbody));
   }
+  // Printing shows every row (1.66).
+  const printAll = () => body.querySelector('[data-testid="orders-show-all"]')?.click();
+  window.addEventListener('beforeprint', printAll);
 
   // The ticked rows: their boxes, the header's box (all, some or none), and the bar of what can be done to them.
   function syncSelection() {
@@ -620,7 +791,12 @@ export function renderOrders(ctx, root) {
     barSig = sig;
     keepFocus(bulkEl, () => bulkEl.replaceChildren(...(rows.length ? [bulkBar(ctx, rows, {
       marks: marks(), managedMarks: allMarks(), on,
-      onReceive: (list) => openBatchReceipt(ctx, list.map((r) => r.o), { onDone: afterReceipt(ctx) }),
+      // Rows shown as last read (1.66): no receipt until Talentia's list is read live.
+      onReceive: (list) => {
+        const live = connected() ? list.filter((r) => !r.stale) : [];
+        if (!live.length) toast(t('ls.receiveWait'), 'info', 6000);
+        else openBatchReceipt(ctx, live.map((r) => r.o), { onDone: afterReceipt(ctx) });
+      },
       exportRows: on('reports') ? (list) => exportOrdersDialog(ctx, {
         stage, env, rows: sorters[stage]?.apply(list) || list, name: `${t('rp.orders.file')} - ${t('bk.selection')}`, selection: true,
       }) : null,
@@ -636,18 +812,43 @@ export function renderOrders(ctx, root) {
   // ----- the page's parts
 
   function renderTabs(rows) {
+    // What each Talentia stage still waits for (1.66): its mark says it, in place of its count until first known (its
+    // count beside it while read again). In approval: the entry list; Active: the receipts list; Closed: the full list;
+    // All: the three. Drafts never; signed out, none.
+    const st = service.state.status;
+    const entryWait = st === 'connecting' || (connected() && loading);
+    const receptionWait = entryWait || receptionsPending();
+    const fullWait = fullListComing();
+    const waits = {
+      approval: entryWait ? t('or.waitEntry') : null,
+      active: receptionWait ? t('or.waitReception') : null,
+      closed: fullWait ? t('or.closedReading') : null,
+      all: entryWait ? t('or.waitEntry') : receptionWait ? t('or.waitReception') : fullWait ? t('or.closedReading') : null,
+    };
     const count = (id) => {
       if (id === 'drafts') return draftsShown().length;
       if (fromTalentia(id) && !stageReady(id)) return null;
+      if (readsClosed(id) && waits[id] && !fullListKnown()) return null;
       return inStage(rows, id).filter(rowMatches).length;
+    };
+    // A count of POs as last read (1.66): said so, in a quieter style, until read live.
+    const staleAt = (id) => {
+      if (id === 'drafts') return null;
+      const kept = inStage(rows, id).filter((r) => r.stale);
+      if (!kept.length) return null;
+      const shown = lists();
+      return kept.some((r) => r.kind === 'order') ? shown.keptAt : shown.closed?.at ?? null;
     };
     tabsEl.replaceChildren(...STAGES.map((id) => {
       const n = count(id);
+      const wait = waits[id] ? dataWait(waits[id], { testId: `stage-wait-${id}` }) : null;
+      const old = n == null ? null : staleAt(id);
       return h('button', {
         type: 'button', role: 'tab', 'aria-selected': String(stage === id), 'data-testid': `stage-${id}`, 'data-stage': id, title: t(`or.stageHelp.${id}`),
         onclick: () => { if (stage !== id) setStage(id); },
       }, icon({ drafts: 'edit', approval: 'clock', active: 'truck', closed: 'checkCircle', all: 'list' }[id], { size: 14 }), t(`or.stage.${id}`),
-      n == null ? null : h('span', { class: 'count' }, String(n)));
+      n == null ? (wait ? h('span', { class: 'count wait' }, wait) : null)
+        : h('span', { class: `count${old ? ' stale' : ''}`, 'data-stale': old ? '1' : null, 'data-tip': old ? t('ls.countAsOf', { when: asOfTime(old) }) : null }, String(n), wait));
     }));
     fitHead();
   }
@@ -667,8 +868,10 @@ export function renderOrders(ctx, root) {
     coverBtn.classList.toggle('on', n > 0);
     const dated = readsClosed(stage);
     if (dated) syncPeriod();
+    resetBtn.hidden = !filtered();
     toolbar.replaceChildren(...[searchInput, talentia ? scopeSeg : null, dated ? periodEl : null, talentia && stage !== 'closed' ? coverMenu.wrap : null, talentia ? refreshBtn : null, talentia ? columnsBtn : null,
-      talentia && on('reports') ? exportBtn : null, stage === 'approval' || stage === 'all' ? vdocChip : null, stage === 'active' ? receiveMonthBtn : null].filter(Boolean));
+      talentia && on('reports') ? exportBtn : null, viewsEl, resetBtn, stage === 'approval' || stage === 'all' ? vdocChip : null].filter(Boolean));
+    if (stage !== 'active') receiveMonthBtn.hidden = true;
     coverFilter.update(coveredPeople(connected() ? service.orders || [] : [], covering()), shownFilter().covered);
     keepFocus(marksBar, () => marksBar.replaceChildren(...[stage !== 'drafts' && local
       ? markFilters(allMarks(), shownFilter(), onMarksFilter, { marksOn: on('marks'), whose: coverFilter.el }) : null].filter(Boolean)));
@@ -693,10 +896,20 @@ export function renderOrders(ctx, root) {
       }, t(`or.f.${id || 'all'}`), h('span', { class: 'n' }, String(id ? counts[id] || 0 : counts.all))))));
   }
 
-  // Lists Talentia could only read in part: said, with a way to read them again.
+  // Lists Talentia could only read in part: said, with a way to read them again. Lists shown as last read (1.66): said
+  // "as of" their time, and why (connecting, being read, signed out: with a way to sign in).
   function renderNotices() {
     const parts = [];
-    if (fromTalentia(stage) && stageReady(stage)) {
+    const kept = fromTalentia(stage) ? keptAt() : null;
+    if (kept != null) {
+      const st = service.state.status;
+      const why = st === 'connecting' ? 'ls.connecting' : connected() ? 'ls.receipts' : 'ls.signedOut';
+      const canSignIn = ['signed_out', 'expired', 'idle'].includes(st) && !ctx.signInFlow?.state;
+      parts.push(h('div', { class: 'banner info as-of-banner', 'data-testid': 'orders-as-of', 'data-why': why }, icon('clock'),
+        h('div', { class: 'grow' }, asOfMark(kept, { testId: 'orders-as-of-time' }), ' ', t(why)),
+        canSignIn ? signInBtn : ['error', 'no_access'].includes(st) ? retryConnectBtn : null));
+    }
+    if (fromTalentia(stage) && stageReady(stage) && kept == null) {
       const partial = service.receptionListOk === false ? t('or.partialApproved') : service.ordersComplete === false ? t('or.partialLists') : '';
       if (partial) {
         parts.push(h('div', { class: 'banner warn', 'data-testid': 'orders-partial' }, icon('alert'), h('div', { class: 'grow' }, partial),
@@ -742,7 +955,8 @@ export function renderOrders(ctx, root) {
   function stageBody(rows) {
     shownRows = [];
     if (stage === 'drafts') return renderDrafts(rows);
-    if (fromTalentia(stage)) {
+    // The lists as last read shown meanwhile (1.66): their rows, said "as of" their time above them.
+    if (fromTalentia(stage) && keptAt() == null) {
       const st = service.state.status;
       // Waiting shows what Talentia is doing (connection, then each list), never a blank or a misleading message.
       if (st === 'connecting' || !connected() || loading || !stageReady(stage)) {
@@ -776,9 +990,13 @@ export function renderOrders(ctx, root) {
     const all = inStage(rows, stage);
     const visible = all.filter((r) => !quick || r.filters.has(quick)).filter(rowMatches);
     shownRows = visible;
-    dueRows = stage === 'active' ? all.filter((r) => r.kind === 'order' && r.filters.has('due') && receivable(r.o) && rowMatches(r)) : [];
+    dueRows = stage === 'active' && connected() ? all.filter((r) => r.kind === 'order' && !r.stale && r.filters.has('due') && receivable(r.o) && rowMatches(r)) : [];
     receiveMonthBtn.hidden = !dueRows.length;
-    receiveMonthBtn.lastChild.textContent = t('rb.receiveMonth', { n: dueRows.length });
+    Object.assign(receiveMonthBtn.dataset, { full: t('rb.receiveMonth', { n: dueRows.length }), short: t('rb.receiveShort', { n: dueRows.length }) });
+    receiveMonthBtn.setAttribute('aria-label', receiveMonthBtn.dataset.full);
+    receiveMonthBtn.title = receiveMonthBtn.dataset.full;
+    receiveMonthBtn.lastChild.textContent = receiveMonthBtn.dataset.full;
+    requestAnimationFrame(fitHead);
     const parts = [];
     if (!visible.length) {
       // What the period hides (1.65): said, All periods one click away.
@@ -794,6 +1012,9 @@ export function renderOrders(ctx, root) {
       } else if (filtering(shownFilter())) {
         parts.push(card(empty(t('mk.noneMatch'), 'search',
           h('button', { type: 'button', class: 'btn sm', 'data-testid': 'filter-clear-empty', onclick: () => onMarksFilter({ favorites: false, managed: false, tags: [], covered: [] }) }, t('mk.clear')))));
+      } else if (readsClosed(stage) && !fullListKnown() && fullListComing()) {
+        // Talentia's full list on its way (1.66): what it holds is not known yet, never said to be nothing.
+        parts.push(card(h('div', { class: 'empty', 'data-testid': 'orders-full-wait' }, icon(stage === 'closed' ? 'checkCircle' : 'list', { size: 40 }), h('div', null, t('or.empty.reading')))));
       } else {
         parts.push(card(empty(t(`or.empty.${stage}`), { approval: 'clock', active: 'truck', closed: 'checkCircle', all: 'list' }[stage], elsewhere(rows))));
       }
@@ -806,14 +1027,17 @@ export function renderOrders(ctx, root) {
 
   // Where the closed POs come from: Talentia's full list (1.65), and what its lists said of others before they stopped
   // showing them; whether it is being read, or could not be. All (`status`): only those last two.
+  // When the full list shown was read (1.66: "as of", as last read until read again).
   function closedNote({ status = false } = {}) {
     const known = connected() && service.closedOrders?.company === service.company ? service.closedOrders : null;
-    const read = closedReading ? h('span', { class: 'rp-note-read' }, ' ', dataWait(t('or.closedReading'), { testId: 'closed-wait' }), ' ', t('or.closedReading'))
+    const full = lists().closed;
+    const asOf = full ? h('span', { class: 'rp-note-asof' }, ' ', asOfMark(full.at, { testId: 'closed-as-of', tip: full.kept ? 'ls.fullKeptTip' : 'ls.fullTip' })) : null;
+    const read = fullListReading() ? h('span', { class: 'rp-note-read' }, ' ', dataWait(t('or.closedReading'), { testId: 'closed-wait' }), ' ', t('or.closedReading'))
       : known && known.ok === false ? h('span', { class: 'rp-note-read', 'data-testid': 'closed-failed' }, ' ', t('or.closedFailed')) : null;
-    if (status) return read ? h('p', { class: 'rp-note muted', 'data-testid': 'closed-note' }, icon('info', { size: 14 }), read) : null;
+    if (status) return read || asOf ? h('p', { class: 'rp-note muted', 'data-testid': 'closed-note' }, icon('info', { size: 14 }), asOf, read) : null;
     const since = Object.values(local?.ledger?.pos || {}).reduce((m, e) => Math.min(m, Number(e?.firstSeen) || Infinity), Infinity);
     return h('p', { class: 'rp-note muted', 'data-testid': 'closed-note' }, icon('info', { size: 14 }),
-      Number.isFinite(since) ? t('or.closedNote', { since: displayDate(todayIso(new Date(since)), lang) }) : t('or.closedNoteNone'), read);
+      Number.isFinite(since) ? t('or.closedNote', { since: displayDate(todayIso(new Date(since)), lang) }) : t('or.closedNoteNone'), asOf, read);
   }
 
   // A draft opens in the form (a click on its row); its ⋮ menu also deletes it.
@@ -875,7 +1099,7 @@ export function renderOrders(ctx, root) {
 
   // What the rows come from: the browser's data, Talentia's lists, the settings, the scope and filters, the day.
   const rowSources = () => [local, ctx.settings, ctx.receiptMonths, ctx.renewHidden, service.orders, service.closedOrders, service.state, service.company,
-    service.ordersComplete, service.receptionListOk, loading, scope, marksFilter, todayIso()];
+    service.ordersComplete, service.receptionListOk, loading, scope, marksFilter, todayIso(), ctx.keptLists, service.receptionLoading];
   function keepRows(rows) {
     built = { rows, from: rowSources() };
     stagesSeen = stageSignature(rows);
@@ -888,7 +1112,9 @@ export function renderOrders(ctx, root) {
   function paint(fresh = null) {
     if (!local || destroyed) return;
     const rows = fresh ? keepRows(fresh) : rowsNow();
-    if (listsReady()) askVdoc((connected() ? service.orders || [] : []).filter((o) => scoped(o) && ['8', '2'].includes(String(o.status))).map((o) => o.number));
+    followView();
+    // VDoc not asked while the tab is hidden (1.66): the page is drawn again as it shows.
+    if (listsReady() && !tabHidden()) askVdoc((connected() ? service.orders || [] : []).filter((o) => scoped(o) && ['8', '2'].includes(String(o.status))).map((o) => o.number));
     keepFocus(root, () => {
       renderTabs(rows);
       renderToolbar();
@@ -908,8 +1134,9 @@ export function renderOrders(ctx, root) {
     if (!openPo) return;
     const row = rows.find((r) => r.o.number === openPo && r.kind !== 'record') || rows.find((r) => r.o.number === openPo);
     if (!row) {
-      // Talentia's lists read, and no such PO: said once. Until they are read (approved POs too), it waits.
-      if (stageReady('all')) {
+      // Talentia's lists read, and no such PO: said once. Until they are read (approved POs too, and its full list the
+      // first time, 1.66), it waits.
+      if (stageReady('all') && keptAt() == null && !(fullListComing() && service.closedOrders?.company !== service.company)) {
         toast(t('pal.notFound', { po: openPo }), 'info', 6000);
         openPo = null;
         keepAddress();
@@ -936,14 +1163,18 @@ export function renderOrders(ctx, root) {
     paint();
   }
 
-  async function refreshTalentia() {
+  // Talentia's lists read again (Refresh, and as the page opens), its full list too on Refresh (`full`): that one
+  // followed on its own (1.66), the lists shown once read, its POs joining when it is.
+  async function refreshTalentia({ full = true } = {}) {
     if (!connected() || loading) return;
     loading = true;
     forceVdoc = true;
     paint();
-    try { await Promise.all([service.refreshOrders(), readClosed({ force: true })]); } catch (err) { toast(errorText(err), 'bad'); }
+    const closed = full ? readClosed({ force: true }) : null;
+    try { await service.refreshOrders(); } catch (err) { toast(errorText(err), 'bad'); }
     loading = false;
     if (!destroyed) await renderAll();
+    await closed;
   }
 
   // What VDoc says can move POs between stages and filters (whose turn it is, the supplier e-mail sent): the page is
@@ -980,7 +1211,7 @@ export function renderOrders(ctx, root) {
   let ordersTimer = null;
   // What this page shows of the browser's data (kept, or held by app.js), and when it last began reading it.
   const READS = new Set([store.KEYS.history, store.KEYS.drafts, store.KEYS.journals, store.KEYS.periods, store.KEYS.marks, store.KEYS.ledger,
-    store.KEYS.receiptMonths, store.KEYS.receiptLocks]);
+    store.KEYS.receiptMonths, store.KEYS.receiptLocks, store.KEYS.people]);
   ctx.onSessionChange = () => renderAll();
   ctx.onOrdersChange = () => {
     if (loading) return;
@@ -998,14 +1229,25 @@ export function renderOrders(ctx, root) {
     renderAll();
   };
   ctx.onLedgerChange = ctx.onLocalDataChange;
+  // A view saved, asked by the address (1.66).
+  const askedView = findView(ctx.settings.savedViews, ctx.routeParams?.get('view') || '');
+  if (askedView) applyView(askedView);
   keepAddress();
+  // The full list once what this browser keeps is read (the ledger's time of it counts).
   renderAll().then(() => {
-    if (!destroyed && connected()) refreshTalentia();
+    if (destroyed) return;
+    readClosed();
+    if (connected()) refreshTalentia({ full: false });
   });
-  readClosed();
+  // Shown again (1.66): what waited for the tab (Talentia's full list, when Closed or All shows).
+  const offShown = onShown(() => { if (!destroyed) readClosed(); });
   return {
     destroy() {
       destroyed = true;
+      offShown();
+      stopPreload?.();
+      moreWatch?.disconnect();
+      window.removeEventListener('beforeprint', printAll);
       headObserver?.disconnect();
       clearTimeout(ordersTimer);
       ctx.onSessionChange = null;

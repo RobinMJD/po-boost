@@ -41,14 +41,15 @@ export function waitingFromDocument(doc) {
 // PO with the row they were read for (`rowKey`): the step only holds while the row is the same, the circuit stays.
 export const rowKey = (row) => `${row.state}|${row.waitingFor.join(', ')}`;
 
+// `creator`: VDoc's "Créateur de la commande" ("First LAST"; lib/people.js matches it to a login only when certain, 1.66).
 const fromRow = (row, known) => ({
   poNumber: row.poNumber, docId: row.docId, state: row.state, step: known?.rowKey === rowKey(row) ? known.step || '' : '',
-  waitingFor: row.waitingFor, directReport: row.directReport, approvers: known?.approvers || [], source: 'list', at: Date.now(),
+  waitingFor: row.waitingFor, directReport: row.directReport, approvers: known?.approvers || [], source: 'list', at: Date.now(), creator: row.creator || '',
 });
 
 const fromDocument = (doc, docId, directReport = '') => ({
   poNumber: doc.poNumber, docId, state: doc.state, step: doc.step, waitingFor: waitingFromDocument(doc), directReport,
-  approvers: doc.approvers, source: 'document', at: Date.now(),
+  approvers: doc.approvers, source: 'document', at: Date.now(), creator: doc.details?.creator || '',
 });
 
 // A PO with the user's own task in VDoc is the user's turn, whatever the list said.

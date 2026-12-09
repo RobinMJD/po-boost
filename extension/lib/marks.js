@@ -114,7 +114,9 @@ export const isFavorite = (marks, order) => !!markOf(marks, order)?.fav;
 export const tagsOfOrder = (marks, order) => (markOf(marks, order)?.tags || []).map((id) => marks.tags.find((tg) => tg.id === id)).filter(Boolean);
 // Followed: a favorite, or tagged. Such a PO shows in the lists even when it is a colleague's.
 export const isFollowed = (marks, order) => { const m = markOf(marks, order); return !!m && (m.fav || m.tags.length > 0); };
-// Managed by the user (1.43): a colleague's PO that counts as the user's own (lib/cover.js ownOrCovered).
+// Managed by the user (1.43): a colleague's PO that counts as the user's own (lib/cover.js ownOrCovered). The user's own
+// claim, in this browser: it still counts once the PO's owner (1.66, lib/owner.js) is someone else; a PO the user owns
+// is Mine already (`mine`).
 export const isManaged = (marks, order) => !!order && !order.mine && markOf(marks, order)?.managed === true;
 
 // Only favorites, POs managed by the user and/or POs with one of `tags` (ids), when asked.
@@ -187,6 +189,9 @@ export function deleteTag(marks, id) {
   const pending = marks.pending.map((p) => ({ ...p, tags: p.tags.filter((x) => x !== id) })).filter((p) => holds(p) || p.period || p.months);
   return { tags: marks.tags.filter((tg) => tg.id !== id), pos, pending };
 }
+
+// Whether a PO holds tag `id`: one shown, or one a backup brought that Talentia has not shown yet (`pending`).
+export const tagInUse = (marks, id) => Object.values(marks.pos).some((m) => m.tags.includes(id)) || marks.pending.some((p) => p.tags.includes(id));
 
 // How many POs carry each tag, how many are favorites, and how many the user manages.
 export function markCounts(marks) {

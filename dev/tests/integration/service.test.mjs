@@ -46,7 +46,9 @@ async function connectedService(t, scenario = {}) {
   const service = new TalentiaService({ baseUrl: mock.url });
   const state = await service.connect();
   assert.equal(state.status, 'connected', state.message);
+  // Its lists read: the approved POs, then Talentia's full list (1.66).
   await service.receptionLoad;
+  await service.closedLoad;
   return { mock, service };
 }
 
@@ -1330,13 +1332,118 @@ describe('the lists read again (refreshOrders, 1.64.1)', () => {
     const asked = at(/services\/private\/(menu\/function|portal\/context)/);
     assert.equal(asked.length, 3);
     assert.ok(Math.max(...asked) - Math.min(...asked) < 40, `${Math.max(...asked) - Math.min(...asked)} ms apart`);
-    await service.loadClosedOrders();
+    // Read by itself once connected (1.66).
+    await service.closedLoad;
     assert.deepEqual([at(/method=allAction/).length, at(/method=(receptAction|soldeAction)/).length], [1, 0], 'one list: "Tous" (1.65)');
     mock.setScenario({ allListBroken: true });
     await service.loadClosedOrders();
     const lists = at(/method=(receptAction|soldeAction)/);
     assert.equal(lists.length, 2);
     assert.ok(Math.abs(lists[1] - lists[0]) < 120, `${Math.abs(lists[1] - lists[0])} ms apart`);
+  });
+});
+
+describe('Talentia\'s full list read after connecting (1.66)', () => {
+  it('reads the approved POs first, then the full list by itself: once, a call meanwhile getting that read; its start and end told', async (t) => {
+    const mock = await startMock(t, { autoSignedIn: true, receptionListDelayMs: 100, allListDelayMs: 150, orders: [
+      approved({ numeroEngagement: '90101' }),
+      approved({ numeroEngagement: '95521', statusEngagement: '3', valueSatut: 'Réceptionné', montantEngage: 11400, montantReception: 11400 }),
+    ] });
+    const service = new TalentiaService({ baseUrl: mock.url });
+    let receiptsAt = 0;
+    service.addEventListener('progress', (e) => { if (e.detail.task === 'reception' && e.detail.step === 'end') receiptsAt = Date.now(); });
+    const told = [];
+    service.addEventListener('closed-loading', (e) => told.push([e.detail.company, e.detail.loading, !!service.closedLoading]));
+    assert.equal((await service.connect()).status, 'connected');
+    assert.deepEqual([service.receptionLoading, service.closedPending, service.closedLoading], [true, true, null], 'to read after the approved POs');
+    await service.receptionLoad;
+    assert.deepEqual([service.receptionLoading, service.closedPending, service.orders.map((o) => o.number)], [false, false, ['90101']]);
+    const reading = service.closedLoading;
+    assert.ok(reading, 'begun as the approved POs were read');
+    assert.equal(service.loadClosedOrders(), reading, 'a page asking meanwhile gets that read');
+    await reading;
+    await service.closedLoad;
+    const pressed = mock.state.requests.filter((r) => /method=allAction/.test(r.path));
+    assert.equal(pressed.length, 1);
+    assert.ok(receiptsAt > 0 && Date.parse(pressed[0].time) >= receiptsAt, 'after the receipts list');
+    assert.deepEqual([service.closedOrders.orders.map((o) => o.number), service.closedOrders.ok, service.closedLoading], [['95521'], true, null]);
+    assert.deepEqual(told, [['100001', true, true], ['100001', false, false]]);
+  });
+
+  it('read at once when a page asks before the approved POs are, not again after them; never without the receipts function', async (t) => {
+    const mock = await startMock(t, { autoSignedIn: true, receptionListDelayMs: 150 });
+    const service = new TalentiaService({ baseUrl: mock.url });
+    assert.equal((await service.connect()).status, 'connected');
+    const asked = service.loadClosedOrders();
+    assert.equal(service.closedPending, true);
+    await asked;
+    await service.receptionLoad;
+    await service.closedLoad;
+    assert.equal(mock.state.requests.filter((r) => /method=allAction/.test(r.path)).length, 1);
+    const without = new TalentiaService({ baseUrl: (await startMock(t, { autoSignedIn: true, receptionAccess: false })).url });
+    assert.equal((await without.connect()).status, 'connected');
+    await without.receptionLoad;
+    assert.deepEqual([without.state.receptions, without.closedPending, without.closedLoad, without.closedLoading], [false, false, null, null]);
+  });
+});
+
+describe('Talentia\'s full list after connecting, when wanted (1.66)', () => {
+  it('reads it after the approved POs only when the app wants it (wantsFullList, at once or not); not read, the pages are told', async (t) => {
+    const mock = await startMock(t, { autoSignedIn: true });
+    const service = new TalentiaService({ baseUrl: mock.url });
+    const pressed = () => mock.state.requests.filter((r) => /method=allAction/.test(r.path)).length;
+    const asked = [];
+    service.wantsFullList = async (company) => {
+      asked.push([company, service.receptionLoading, service.closedPending]);
+      return false;
+    };
+    const told = [];
+    service.addEventListener('closed-loading', (e) => told.push(e.detail));
+    assert.equal((await service.connect()).status, 'connected');
+    await service.receptionLoad;
+    await service.closedLoad;
+    assert.deepEqual([asked, pressed(), service.closedPending, told], [[['100001', false, true]], 0, false, [{ company: '100001', loading: false, skipped: true }]],
+      'asked once the approved POs are read, still said on its way meanwhile');
+    service.wantsFullList = () => true;
+    assert.equal((await service.connect()).status, 'connected');
+    await service.receptionLoad;
+    await service.closedLoad;
+    assert.deepEqual([pressed(), service.closedOrders?.ok], [1, true]);
+    service.wantsFullList = () => { throw new Error('broken'); };
+    assert.equal((await service.connect()).status, 'connected');
+    await service.receptionLoad;
+    await service.closedLoad;
+    assert.equal(pressed(), 2, 'the app not answering: read, as before');
+  });
+});
+
+describe('what a PO\'s page reads, kept for the page (1.66)', () => {
+  it('keeps its lines, receipts, files and shared notes for the lists as read, forgotten at each read of the lists and as anything is written to the PO', async (t) => {
+    const { mock, service } = await connectedService(t, { orders: [
+      approved({ numeroEngagement: '96301', montantEngage: 1000, texts: [{ name: 'Suivi', text: 'Phase 1', from: '2026-11-30', at: Date.UTC(2026, 10, 30) }] }),
+    ] });
+    const order = service.orders.find((o) => o.number === '96301');
+    assert.equal(service.cachedDetail('lines', order), undefined);
+    // Its receipts ("Révision") never open its view; its lines do, and the page knows it opened it (a read ahead may then).
+    const views = () => mock.state.requests.filter((r) => r.path.includes('initSaisie')).length;
+    const viewsBefore = views();
+    const history = await service.orderHistory(order);
+    assert.deepEqual([views() - viewsBefore, service.viewedOnce(order)], [0, false]);
+    const lines = await service.orderLines(order);
+    assert.deepEqual([views() - viewsBefore, service.viewedOnce(order)], [1, true]);
+    const notes = await service.sharedNotes(order);
+    assert.deepEqual(service.cachedDetail('lines', order), { fn: 'ENRDE', lines: lines.lines, offered: lines.offered, fromReceipt: false }, 'without its window');
+    assert.deepEqual([service.cachedDetail('history', order), service.cachedDetail('notes', order)], [history, notes]);
+    assert.equal(service.cachedDetail('lines', { ...order, number: '96302', id: '9' }), undefined, 'another PO: none');
+    // Written to: forgotten, and a read begun before the write ends is not kept either.
+    const late = service.orderHistory(order);
+    await service.saveSharedNote(order, { title: 'Next', text: 'Monday' });
+    await late;
+    assert.deepEqual(['lines', 'history', 'notes'].map((k) => service.cachedDetail(k, order)), [undefined, undefined, undefined]);
+    await service.orderLines(order);
+    assert.ok(service.cachedDetail('lines', order));
+    await service.refreshOrders();
+    assert.equal(service.cachedDetail('lines', service.orders.find((o) => o.number === '96301')), undefined, 'the lists read again');
   });
 });
 

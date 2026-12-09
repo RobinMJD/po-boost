@@ -10,6 +10,7 @@
 //   autoSignedIn         every request is signed in, even without the MOCK_SESSION cookie (one default HTTP session)
 //   latencyMs            delay added before every Talentia response
 //   receptionListDelayMs delay added before each answer of the receipts list (ENRDE), read in the background after connecting
+//   allListDelayMs       delay added too before each answer of its "Tous" list (Talentia's full list, read after it, 1.66)
 //   validateResponse     answer of "Valider l'engagement" (table.action): '500' (default, like production: HTTP 500
 //                        although the PO reached status 8), '200', or 'fail' (HTTP 500 and the PO stays in status 0)
 //   headerReject         'message' → createEntete.action re-renders the form with that .alert-danger (no PO created)
@@ -54,6 +55,8 @@
 //   textSave             a PO text's "Valider" (observed 2026-12-02): null (kept), 'fail' (HTTP 500, nothing kept), 'ignore' (the
 //                        texts page, nothing kept), 'lost' (kept, then HTTP 500) or 'cut' (the connection cut, nothing kept)
 //   textDelete           a PO text's "Supprimer": null (deleted), 'fail' (HTTP 500) or 'ignore' (the texts page, still there)
+//                        textSave and textDelete 'denied' (1.66, not observed, its wording assumed): the texts page with
+//                        an alert saying the user may not change texts, nothing kept or deleted (a user without that right)
 //   textWriteDelayMs     delay added before answering a PO text's save or delete
 //
 // A scenario order may also give `receipts` ([{ amount, date, by }], oldest first: each receipt Talentia keeps) and
@@ -92,6 +95,7 @@ import { crc32 } from '../zip.js';
 import { zonedMidnight, zonedDay } from '../days.js';
 import { VDOC, vdocRecord, renderVdocList, renderVdocTasks, renderVdocOtherPage, renderVdocDocument, renderVdocSignedOut, renderIdpSignIn, pdfKey, MOCK_PDF, documentPath } from './vdoc.js';
 import { MOCK_SIGN_IN } from './organization.js';
+import { talentiaNameOf, DEMO_PEOPLE, demoUserRows } from './people.js';
 
 const APP = '/talentiafinance';
 const E = `${APP}/engagement/enggestion`;
@@ -144,6 +148,7 @@ export const DEFAULT_SCENARIO = Object.freeze({
   autoSignedIn: false,
   latencyMs: 0,
   receptionListDelayMs: 0,
+  allListDelayMs: 0,
   validateResponse: '500',
   headerReject: null,
   headerOutcome: null,
@@ -185,6 +190,13 @@ export const DEFAULT_SCENARIO = Object.freeze({
   vdoc: 'ok',
   vdocCategory: null,
   vdocSso: 'silent',
+  // The user lookup of the criteria pages (1.66, Inferred): null (every user, as asked), 'refused' (HTTP 500), 'empty' (no
+  // user) or 'paged' (pageSize 0 gives the first few only; asked page by page, all of them).
+  userLookup: null,
+  // Talentia's USERS function (1.66, observed 2026-12-09): usersDenied, refused as other administration functions are
+  // (login/accessDenied); usersEmpty, its list holds nobody.
+  usersDenied: false,
+  usersEmpty: false,
 });
 
 // ---------------------------------------------------------------- state
@@ -824,7 +836,8 @@ function orderPage(ctx, name, f, order, { alerts = [], totals = false } = {}) {
   if (totals) Object.assign(inputs, { totalMontantHT: frenchAmount(r.montantEngage), totalMontantTTC: frenchAmount(r.montantTTC) });
   for (const [id, value] of Object.entries(inputs)) text = setInputValue(text, id, value ?? '');
   text = setSymbolKey(text, 'fkNature', D.findNature(r.fkNature)?.label ?? r.fkNature);
-  text = setSymbolKey(text, 'fkDemandeur', D.USER.name);
+  // Its requester's name, as Talentia shows it beside the login (1.66: made-up, lib/demo/people.js).
+  text = setSymbolKey(text, 'fkDemandeur', talentiaNameOf(r.fkDemandeur) || D.USER.name);
   text = text.split('CONTEXT_DATA|4:AUTRE').join(`CONTEXT_DATA|4:${r.fkNature}`);
   return alerts.length ? injectAlerts(text, alerts) : text;
 }
@@ -887,6 +900,7 @@ function openFunction(ctx) {
   const s = ctx.session;
   const n = ctx.query.get('sessionId') ?? '';
   const fn = ctx.query.get('function');
+  if (fn === 'USERS' && /^\d+$/.test(n)) return openUsers(ctx, n);
   const allowed = (fn === 'ENGDE' && ctx.state.scenario.access) || (fn === 'ENRDE' && ctx.state.scenario.receptionAccess);
   if (!allowed || !/^\d+$/.test(n)) return redirect(ctx, 302, FORBIDDEN_URL);
   if (!s.windows.has(n)) s.windows.set(n, {});
@@ -897,6 +911,44 @@ function openFunction(ctx) {
   s.functions.set(sid, f);
   s.lastFunction = f;
   return redirect(ctx, 302, `${APP}/engagement/filtreSaisieManager.action?fonction=${fn}&init=true&dash=true&fnct=${fn}&option=${fn}&sessionId=${sid}&top=true&push=true`);
+}
+
+// Talentia's USERS (Gestion des utilisateurs, 1.66, observed 2026-12-09, docs §7.9): its page (a CSRF token), then its
+// list (users/listview), every user at once whatever the paging asked. Refused (usersDenied): login/accessDenied, as other
+// administration functions answered (observed), in the window's function session, with a token: only where it lands
+// says it is not USERS.
+function openUsers(ctx, n) {
+  const s = ctx.session;
+  if (!s.windows.has(n)) s.windows.set(n, {});
+  const sid = `${n}.1`;
+  const f = { sid, fn: 'USERS', company: null, page: ctx.state.scenario.usersDenied ? 'denied' : 'users', entry: null, viewOrderId: null };
+  s.functions.set(sid, f);
+  s.lastFunction = f;
+  if (ctx.state.scenario.usersDenied) return redirect(ctx, 302, `${APP}/exploitation/control.action?path=login/accessDenied&sessionId=${sid}`);
+  return redirect(ctx, 302, `${APP}/dashboard/user.action?action=prepare&dash=true&fnct=USERS&option=USERS&sessionId=${sid}&top=true&push=true`);
+}
+
+const smallPage = (ctx, title, body) => `<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><title>${title}</title></head><body>
+<input type="hidden" name="CSRFTOKEN" value="${ctx.session.csrf}"/>${body}</body></html>`;
+
+function usersPage(ctx) {
+  const f = ctx.session.functions.get(ctx.query.get('sessionId') ?? '');
+  if (!f || f.fn !== 'USERS' || f.page !== 'users' || ctx.query.get('action') !== 'prepare') return redirect(ctx, 302, FORBIDDEN_URL);
+  return html(ctx, 200, smallPage(ctx, 'Gestion des utilisateurs', '<div id="userlist" class="tswe-list"></div>'));
+}
+
+function accessDenied(ctx) {
+  if (ctx.query.get('path') !== 'login/accessDenied') return notFound(ctx);
+  return html(ctx, 200, smallPage(ctx, 'Talentia Finance',
+    '<div class="alert alert-warning">Votre niveau de sécurité vous interdit d\'accèder à la fonction suivante : USERS</div>'));
+}
+
+function listUsers(ctx) {
+  const f = ctx.session.functions.get(ctx.query.get('sessionId') ?? '');
+  const b = ctx.json;
+  if (!f || f.fn !== 'USERS' || f.page !== 'users' || b?.componentId !== 'userlist' || b.collectionName !== 'com.lswe.dashboard.user.USER_LIST' || b.sessionId !== f.sid) return jboss(ctx);
+  const rows = ctx.state.scenario.usersEmpty ? [] : demoUserRows(ctx.state.orders.flatMap((o) => [o.raw.fkDemandeur, o.raw.createdBy, o.raw.receptionBy]));
+  return json(ctx, { total: rows.length, data: rows, aggregates: {} });
 }
 
 function functionPage(ctx) {
@@ -949,7 +1001,8 @@ function listCell(field, value) {
 function tsweList(orders, total) {
   if (!orders.length) return `{"total":${total},"additionalData":[],"aggregates":{},"data":{"fields":[],"rows":[]}}`;
   // Production sends one flat array of fields.length × rows values (observed with 1 and 44 rows).
-  const cells = orders.flatMap((o) => D.LIST_FIELDS.map((f) => listCell(f, o.raw[f])));
+  // Whether a PO has texts, as Talentia's "hasTexte" says it (1.66: its own texts, kept here).
+  const cells = orders.flatMap((o) => D.LIST_FIELDS.map((f) => listCell(f, f === 'hasTexte' && Array.isArray(o.texts) ? String(o.texts.length > 0) : o.raw[f])));
   return `{"total":${total},"additionalData":[],"aggregates":{},"data":{"fields":${JSON.stringify(D.LIST_FIELDS)},"rows":[${cells.join(',')}]}}`;
 }
 
@@ -960,6 +1013,7 @@ async function listOrders(ctx) {
   const failures = ctx.state.scenario.listFailures;
   const fn = f.fn || 'ENGDE';
   if (fn === 'ENRDE' && ctx.state.scenario.receptionListDelayMs > 0) await sleep(ctx.state.scenario.receptionListDelayMs);
+  if (fn === 'ENRDE' && f.listMode === 'all' && ctx.state.scenario.allListDelayMs > 0) await sleep(ctx.state.scenario.allListDelayMs);
   if (failures?.[fn] > 0) {
     ctx.state.scenario.listFailures = { ...failures, [fn]: failures[fn] - 1 };
     return jboss(ctx);
@@ -1073,6 +1127,7 @@ function contextValues(text) {
 
 function dropdowns(ctx) {
   const body = ctx.json;
+  if (body && typeof body.criteriaKey === 'string' && /_Utilisateur$/.test(body.criteriaKey)) return userLookup(ctx, body);
   if (body && /^textAttachment(Type|Status)$/.test(body.reference) && body.collectionName) return textDropdown(ctx, fnSession(ctx.session, ctx.query.get('sessionId')), body);
   if (!onPage(ctx, ctx.query.get('sessionId'), ['create', 'lines', 'view'])) return jboss(ctx);
   // Payloads are copied from the rendered page; a hand-made one without finderParams is not understood.
@@ -1095,6 +1150,20 @@ function dropdowns(ctx) {
     data = [];
   }
   return json(ctx, { total: data.length, data, additionalData: null, aggregates: null });
+}
+
+// The users the criteria page's requester picker lists (1.66, Inferred: never captured): the made-up people of
+// lib/demo/people.js and every login the mock's POs name, by login; { ukCode, libelleUtilisateur ("LAST First") }.
+function userLookup(ctx, body) {
+  const how = ctx.state.scenario.userLookup;
+  if (how === 'refused' || !onPage(ctx, ctx.query.get('sessionId'), ['function', 'list'])) return jboss(ctx);
+  const logins = new Set(Object.keys(DEMO_PEOPLE));
+  for (const o of ctx.state.orders) for (const v of [o.raw.fkDemandeur, o.raw.createdBy, o.raw.receptionBy]) if (v) logins.add(String(v).toLowerCase());
+  const users = how === 'empty' ? [] : [...logins].sort().map((ukCode) => ({ ukCode, libelleUtilisateur: talentiaNameOf(ukCode) }));
+  const size = Number(body.pageSize) || 0;
+  const page = Number(body.page) || 0;
+  const rows = size > 0 ? users.slice(page * size, (page + 1) * size) : how === 'paged' ? users.slice(0, 3) : users;
+  return json(ctx, { total: users.length, data: rows, additionalData: null, aggregates: null });
 }
 
 const natureOfPayload = (body) => (/(?:^|\|)4:([^|]+)/.exec(body?.contextParameters?.listParametersValues || '') || [])[1] || '';
@@ -2012,6 +2081,7 @@ async function textSave(ctx) {
   const mode = ctx.state.scenario.textSave;
   if (mode === 'fail') return talentia500(ctx);
   if (mode === 'cut') return ctx.res.destroy();
+  if (mode === 'denied') return html(ctx, 200, injectAlerts(textsListPage(ctx, f), [TEXTS_DENIED]));
   const name = form.get('name') || '';
   const text = form.get('textAttachment') || '';
   const from = fromFr(form.get('dateDebut'));
@@ -2037,6 +2107,9 @@ async function textSave(ctx) {
   return html(ctx, 200, textsListPage(ctx, f));
 }
 
+// What a user without the right to change texts is told (scenario textSave / textDelete 'denied': wording assumed).
+const TEXTS_DENIED = 'Vous n\'avez pas les droits nécessaires pour modifier les textes de cet engagement.';
+
 // "Supprimer": any text of Talentia, by its id, at once (a GET; its confirmation is the page's own).
 async function textDelete(ctx) {
   const f = fnSession(ctx.session, ctx.query.get('sessionId'));
@@ -2044,6 +2117,7 @@ async function textDelete(ctx) {
   if (ctx.state.scenario.textWriteDelayMs > 0) await sleep(ctx.state.scenario.textWriteDelayMs);
   const mode = ctx.state.scenario.textDelete;
   if (!f.textsFor || mode === 'fail') return talentia500(ctx);
+  if (mode === 'denied') return html(ctx, 200, injectAlerts(textsListPage(ctx, f), [TEXTS_DENIED]));
   if (mode !== 'ignore') {
     for (const o of ctx.state.orders) o.texts = (o.texts || []).filter((x) => String(x.id) !== ctx.query.get('ID_TEXT_ATTACHMENT'));
   }
@@ -2229,6 +2303,9 @@ const ROUTES = new Map([
   [`POST ${APP}/services/private/menu/function`, menuFunctions],
   [`GET ${APP}/services/private/portal/context`, portalContext],
   [`GET ${APP}/dashboardFunction.action`, openFunction],
+  [`GET ${APP}/dashboard/user.action`, usersPage],
+  [`GET ${APP}/exploitation/control.action`, accessDenied],
+  [`POST ${APP}/services/private/api/users/listview`, listUsers],
   [`GET ${APP}/engagement/filtreSaisieManager.action`, functionPage],
   [`POST ${PATHS.criteria}`, selectCriteria],
   [`POST ${PATHS.criteriaReception}`, selectCriteria],

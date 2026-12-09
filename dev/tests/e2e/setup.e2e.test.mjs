@@ -105,3 +105,33 @@ test('Settings & help shows the organization settings, exports them for colleagu
   await setup.waitFor({ state: 'detached' });
   assert.deepEqual(scriptErrors, []);
 });
+
+test('another Talentia, the demo in between: what PO Boost kept of the first one (owners read, names) is cleared', async () => {
+  const kept = () => app.evaluate(() => chrome.storage.local.get(['poOwnerCache', 'peopleRead', 'orgDataOrigin']));
+  await app.evaluate(() => chrome.storage.local.set({ poOwnerCache: { '100001|1': { record: null, readAt: 1 } }, peopleRead: { x: { tried: 1 } } }));
+  const change = async () => {
+    await app.goto(`chrome-extension://${extId}/app.html#settings`);
+    await app.getByTestId('org-card').waitFor();
+    // The demo asks for its view first.
+    if (await app.getByTestId('welcome').waitFor({ timeout: 1500 }).then(() => true, () => false)) await app.getByTestId('welcome-advanced').click();
+    await app.getByTestId('org-change').click();
+    return app.getByTestId('setup');
+  };
+  // To the demo: nothing of the organization's is cleared, its address remembered.
+  let setup = await change();
+  await setup.getByTestId('setup-demo').click();
+  await setup.getByTestId('setup-review').waitFor();
+  await Promise.all([app.waitForEvent('load'), setup.getByTestId('setup-use').click()]);
+  let now = await kept();
+  assert.deepEqual([!!now.poOwnerCache, !!now.peopleRead, now.orgDataOrigin], [true, true, mock.url]);
+  // From the demo to another Talentia: cleared.
+  setup = await change();
+  await setup.getByTestId('setup-manual').click();
+  const other = mock.url.replace('127.0.0.1', 'localhost');
+  await setup.getByTestId('setup-f-talentia').fill(`${other}/talentiaAuth/sso/acme/login?url=x`);
+  await setup.getByTestId('setup-check').click();
+  await setup.getByTestId('setup-review').waitFor();
+  await Promise.all([app.waitForEvent('load'), setup.getByTestId('setup-use').click()]);
+  now = await kept();
+  assert.deepEqual([!!now.poOwnerCache, !!now.peopleRead, now.orgDataOrigin], [false, false, other]);
+});

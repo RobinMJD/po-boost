@@ -22,7 +22,7 @@ describe('features', () => {
   });
 
   it('puts New purchase order above the menu, and Templates inside it', () => {
-    assert.deepEqual(ids(menuPages({})), ['home', 'orders', 'overview', 'analysis', 'budgets', 'reports', 'settings']);
+    assert.deepEqual(ids(menuPages({})), ['home', 'orders', 'team', 'overview', 'analysis', 'departments', 'budgets', 'reports', 'settings']);
     assert.deepEqual(ids(menuPages({ view: 'simple' })), ['home', 'orders', 'settings']);
     assert.equal(pageOn({}, 'templates'), true, 'still a page, reached from the new PO');
     assert.deepEqual([menuIdOf('templates'), menuIdOf('new'), menuIdOf('orders')], ['new', 'new', 'orders']);
@@ -43,12 +43,17 @@ describe('features', () => {
     assert.equal(sameInterface(base, { ...base, lang: 'en', dense: true }), true, 'language and list preferences: no redraw');
     assert.equal(sameInterface({}, { view: 'advanced' }), true, 'advanced until chosen');
     assert.equal(sameInterface(base, { ...base, view: 'simple' }), false);
+    assert.equal(sameInterface(base, { ...base, role: 'monitor' }), false, 'another role: Home drawn again (1.66)');
+    assert.equal(sameInterface(base, { ...base, role: 'create' }), true, 'the default, chosen');
     const off = withFeature(withFeature(base, 'pace', false), 'templates', false);
     assert.deepEqual(featuresOff(off), ['templates', 'pace'], 'in the order Settings lists them');
     assert.equal(sameInterface(base, off), false);
     const chosen = interfaceOf({ ...off, colleagues: true });
-    assert.deepEqual(chosen, { view: 'advanced', featuresOff: ['templates', 'pace'], includeColleagues: true, compactLists: false, columns: null, createMode: null, covering: null, exportColumns: null });
-    assert.deepEqual(interfaceOf({}), { view: null, featuresOff: [], includeColleagues: false, compactLists: false, columns: null, createMode: null, covering: null, exportColumns: null });
+    assert.deepEqual(chosen, { view: 'advanced', featuresOff: ['templates', 'pace'], includeColleagues: true, compactLists: false, columns: null, createMode: null, covering: null, exportColumns: null, role: null, savedViews: null });
+    assert.deepEqual(interfaceOf({}), { view: null, featuresOff: [], includeColleagues: false, compactLists: false, columns: null, createMode: null, covering: null, exportColumns: null, role: null, savedViews: null });
+    // The role (1.66): kept when PO Boost knows it, and comes back with the interface.
+    assert.deepEqual([interfaceOf({ role: 'monitor' }).role, interfaceOf({ role: 'boss' }).role], ['monitor', null]);
+    assert.deepEqual([withInterface({}, { ...interfaceOf({}), role: 'both' }).role, withInterface({ role: 'create' }, { ...interfaceOf({}), role: 'boss' }).role], ['both', 'create']);
     assert.equal(interfaceOf({ createMode: 'page' }).createMode, 'page');
     assert.equal(withInterface({}, { ...interfaceOf({}), createMode: 'page' }).createMode, 'page', 'how a new PO is filled in comes back');
     assert.equal(withInterface({}, { ...interfaceOf({}), createMode: 'wizardly' }).createMode, undefined);

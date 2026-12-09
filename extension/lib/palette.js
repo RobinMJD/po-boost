@@ -1,10 +1,11 @@
 // Quick search (1.33): one box, from any page (Ctrl+K, ⌘K on a Mac), for actions, purchase orders (by number,
-// description, supplier, creator), drafts and pages. Pure: what matches a query, best first, in groups. An item:
-// { kind, key, label, text?, number?, idle? }: `text` more words it is found by; `number` a PO's (a number typed finds it
-// first); `idle` offered before anything is typed.
+// description, supplier, creator), suppliers and departments (1.66), drafts and pages. Pure: what matches a query, best
+// first, in groups. An item: { kind, key, label, text?, number?, idle? }: `text` more words it is found by; `number` a
+// PO's (a number typed finds it first); `idle` offered before anything is typed.
 
-export const PALETTE_GROUPS = Object.freeze(['action', 'po', 'draft', 'page']);
-export const PALETTE_LIMITS = Object.freeze({ action: 5, po: 8, draft: 4, page: 8 });
+// 'entity' (1.66): suppliers and departments, each opening its page.
+export const PALETTE_GROUPS = Object.freeze(['action', 'po', 'entity', 'draft', 'page']);
+export const PALETTE_LIMITS = Object.freeze({ action: 5, po: 8, entity: 6, draft: 4, page: 8 });
 
 const fold = (s) => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 

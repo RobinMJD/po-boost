@@ -2,14 +2,17 @@
 // ledger), and the budgets VDoc showed on POs' pages, as last seen. Lines are kept in this browser and in backups;
 // VDoc's figures are VDoc's: never in backups. Nothing here writes to Talentia or VDoc. Update from VDoc (1.44) connects
 // to VDoc when needed (lib/vdoc/connect.js) and reads the PO pages that show every budget (VdocService.readBudgets).
+// 1.66: each line's year-end forecast at the current pace (lib/budgets.js budgetForecast), at risk from the alert level;
+// what a line counts (committed, awaiting approval) opens its POs (ui/po-drill.js).
 import { h, icon, keepFocus } from '../ui/dom.js';
 import { openModal, confirmDialog, toast } from '../ui/components.js';
 import { t, tn, getLanguage, errorText } from '../lib/i18n.js';
 import * as store from '../lib/store.js';
 import { insights, groupBy, financeOf, fiscalYear } from '../lib/insights.js';
 import {
-  budgetLinesOf, budgetUse, vdocBudgetsOf, withBudgetLine, BUDGET_DIMS, BUDGET_LIMITS,
+  budgetLinesOf, budgetForecast, vdocBudgetsOf, withBudgetLine, BUDGET_DIMS, BUDGET_LIMITS,
 } from '../lib/budgets.js';
+import { openPoDrill } from '../ui/po-drill.js';
 import { displayMoney, displayDate, parseUserNumber, todayIso, numberFormat, localeOf } from '../lib/format.js';
 import { isOn } from '../lib/features.js';
 import { exportButton } from '../ui/exports.js';
@@ -85,21 +88,36 @@ export function renderBudgets(ctx, root) {
   function linesCard(lines) {
     const options = { fyStart: prefs().fyStart, today: todayIso(), alertPct: prefs().alertPct };
     const all = facts();
-    const uses = lines.map((l) => budgetUse(l, all, options)).sort((a, b) => b.line.fy - a.line.fy || b.share - a.share);
+    const uses = lines.map((l) => budgetForecast(l, all, options)).sort((a, b) => b.line.fy - a.line.fy || b.share - a.share);
+    const drill = (u, what, facts, measure) => openPoDrill(ctx, {
+      title: `${u.line.name} · ${what}`, facts, measure, ledger, note: `${scopeText(u.line)} · ${fyName(u.line.fy)}`, exportName: `${t('bd.title')} - ${u.line.name}`,
+    });
+    const figure = (u, testId, what, facts, measure, value) => h('button', {
+      type: 'button', class: 'cell-link', 'data-testid': testId, 'aria-label': t('drill.open', { what: `${u.line.name}, ${what}` }), onclick: () => drill(u, what, facts, measure),
+    }, value);
+    const method = (u) => t('bd.fc.method', {
+      received: displayMoney(u.received, lang), gone: pct(u.year.timeShare), share: pct(u.paceShare), pace: displayMoney(u.pace, lang), beyond: displayMoney(u.beyond, lang),
+      projection: displayMoney(u.projection, lang), budget: displayMoney(u.line.amount, lang),
+    });
     const body = uses.length
       ? h('div', { class: 'table-scroll' }, h('table', { class: 'table compact bd-table', 'data-testid': 'bd-lines-table' },
         h('thead', null, h('tr', null, h('th', null, t('bd.col.line')), h('th', null, t('bd.col.fy')), h('th', { class: 'num' }, t('bd.col.budget')),
           h('th', { class: 'num' }, t('bd.col.committed')), h('th', { class: 'num' }, t('bd.col.pending')), h('th', { class: 'num' }, t('bd.col.remaining')),
-          h('th', null, t('bd.col.used')), h('th', { class: 'actions' }, h('span', { class: 'sr-only' }, t('or.col.actions'))))),
+          h('th', null, t('bd.col.used')), h('th', { class: 'num', title: t('bd.fc.how') }, t('bd.col.forecast')),
+          h('th', { class: 'actions' }, h('span', { class: 'sr-only' }, t('or.col.actions'))))),
         h('tbody', null, ...uses.map((u) => h('tr', { 'data-testid': 'bd-line', 'data-id': u.line.id, 'data-level': u.level },
           h('td', null, h('b', null, u.line.name), h('span', { class: 'sub' }, scopeText(u.line)),
             h('span', { class: 'sub' }, u.line.pending ? t('bd.withPending') : t('bd.approvedOnly'))),
           h('td', null, fyName(u.line.fy), h('span', { class: 'sub' }, t('bd.timeGone', { pct: pct(u.year.timeShare) }))),
           h('td', { class: 'num' }, big(u.line.amount)),
-          h('td', { class: 'num', 'data-testid': 'bd-committed', title: tn('ov.k.pos', u.count) }, big(u.ordered)),
-          h('td', { class: 'num' }, u.pending ? big(u.pending) : h('span', { class: 'muted' }, '—')),
+          h('td', { class: 'num', 'data-testid': 'bd-committed', title: tn('ov.k.pos', u.count) },
+            u.approved.length ? figure(u, 'bd-committed-open', t('bd.col.committed'), u.approved, 'ordered', big(u.ordered)) : big(u.ordered)),
+          h('td', { class: 'num' }, u.pending ? figure(u, 'bd-pending-open', t('bd.col.pending'), u.awaiting, 'approval', big(u.pending)) : h('span', { class: 'muted' }, '—')),
           h('td', { class: `num ${u.remaining < 0 ? 'bad' : ''}` }, big(u.remaining)),
           h('td', null, usedBar(u.share, u.level, 'bd-used')),
+          h('td', { class: 'num bd-forecast', 'data-testid': 'bd-forecast', 'data-risk': u.risk, 'data-projection': String(u.projection), 'data-tip': method(u) },
+            big(u.projection), h('span', { class: 'sub' }, pct(u.projectedShare)), h('span', { class: 'sr-only' }, ` (${method(u)})`),
+            u.risk !== 'ok' ? h('span', { class: `ov-fc-risk ${u.risk}`, 'data-testid': 'bd-forecast-risk' }, t(`ov.fc.risk.${u.risk}`)) : null),
           h('td', { class: 'actions' },
             h('button', { type: 'button', class: 'btn ghost sm icon-only', title: t('bd.edit'), 'aria-label': t('bd.editLine', { name: u.line.name }), 'data-testid': 'bd-edit', onclick: () => editLine(u.line) }, icon('edit', { size: 15 })),
             h('button', {

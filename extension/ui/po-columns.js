@@ -14,6 +14,10 @@ import { lifecycleCell, approvalCell, monthCell, closedCell, poBoostTag, progres
 
 import { STAGE_COLUMNS, FIXED_COLUMNS, columnsOf, withColumns } from '../lib/stages.js';
 import { noteFlag } from './po-notes.js';
+import { entityLink } from './entity-link.js';
+import { ownerCell } from './owner.js';
+import { ownerOf, ownersOf, ownerLabel } from '../lib/owner.js';
+import { personEl, nameOfLogin, knownName, namedOwner } from './people.js';
 
 const day = (v) => String(v || '').slice(0, 10);
 const num = (v) => Number(v) || 0;
@@ -47,17 +51,30 @@ const moneyCell = (value) => (r, env) => h('td', { class: 'num' }, value(r) == n
 const text = (value, label) => ({ label, sort: { type: 'text', value }, cell: textCell(value), export: { type: 'text', value } });
 const date = (value, label) => ({ label, sort: { type: 'date', value }, cell: dateCell(value), export: { type: 'date', value } });
 const money = (value, label) => ({ label, th: 'num', sort: { type: 'number', value }, cell: moneyCell(value), export: { type: 'money', value } });
+// A colleague's login (1.66): their name when known, the login on hover; sorted by what shows; exported as the login, a
+// column of names beside it (exportTable).
+const person = (value, label) => ({
+  label, sort: { type: 'text', value: (r) => nameOfLogin(value(r)) }, cell: (r) => h('td', null, value(r) ? personEl(value(r)) : muted()),
+  export: { type: 'text', value, person: true },
+});
 // Where a PO stands, as words (exports).
 // Whose a colleague's PO is: "Managed by me" (1.43) when the user manages it, then "for <name>" while covering for its
-// owner, else "by <name>".
+// owner, else "owner <name>" when its owner is set (1.66, lib/owner.js), "by <name>" otherwise.
 function whose(o, env) {
   const covered = env.covered?.(o);
   const managed = env.managed?.(o);
-  if (!covered && !managed) return h('div', { class: 'sub' }, t('or.by', { name: o.createdBy || o.requester }));
+  // Logins as their names when known (1.66, ui/people.js).
+  const login = o.owner?.login || o.createdBy || o.requester || '';
+  const by = o.owner?.login ? t('ow.whose', { name: o.owner.name || nameOfLogin(o.owner.login) }) : t('or.by', { name: nameOfLogin(o.createdBy || o.requester) });
+  if (!covered && !managed) return h('div', { class: 'sub', title: login || null, 'data-login': login || null }, by);
   return h('div', { class: 'sub whose' }, managed ? managedChip() : null,
-    covered ? h('span', { class: 'cover-tag', 'data-testid': 'cover-tag', title: t('cv.tagTip', { name: covered }) }, icon('users', { size: 12 }), t('cv.tag', { name: covered }))
-      : h('span', { class: 'owner', title: t('or.by', { name: o.createdBy || o.requester }) }, t('or.by', { name: o.createdBy || o.requester })));
+    covered ? h('span', { class: 'cover-tag', 'data-testid': 'cover-tag', title: t('cv.tagTip', { name: nameOfLogin(covered) }) }, icon('users', { size: 12 }), t('cv.tag', { name: nameOfLogin(covered) }))
+      : h('span', { class: 'owner', title: by }, by));
 }
+
+// A PO's supplier, opening its page (1.66, ui/entity-link.js).
+const supplierLink = (r, env) => (r.o.supplierName || r.o.supplierCode
+  ? entityLink(env.ctx, { kind: 'supplier', code: r.o.supplierCode || r.o.supplierName, label: r.o.supplierName || r.o.supplierCode, company: r.o.company }) : '—');
 
 const stateText = (r, env) => [phaseText(r.life), r.life.who?.length ? whoText(env.ctx, r.life.who) : ''].filter(Boolean).join(' · ');
 
@@ -74,12 +91,12 @@ export const COLUMNS = Object.freeze({
     cell: (r, env) => h('td', { class: 'desc-cell' },
       h('div', null, r.o.description || h('span', { class: 'muted' }, t('or.untitled'))),
       r.o.mine === false ? whose(r.o, env) : null,
-      h('div', { class: 'sub alt-supplier' }, r.o.supplierName || r.o.supplierCode), env.on('marks') && r.o.number ? tagChips(env.marks(), r.o) : null),
+      h('div', { class: 'sub alt-supplier' }, supplierLink(r, env)), env.on('marks') && r.o.number ? tagChips(env.marks(), r.o) : null),
   },
   supplier: {
     label: 'or.col.supplier', th: 'col-supplier', sort: { type: 'text', value: (r) => r.o.supplierName || r.o.supplierCode },
     export: { type: 'text', value: (r) => r.o.supplierName || r.o.supplierCode },
-    cell: (r) => h('td', { class: 'col-supplier' }, r.o.supplierName || r.o.supplierCode || '—'),
+    cell: (r, env) => h('td', { class: 'col-supplier' }, supplierLink(r, env)),
   },
   // In All, where no column says what is received unless chosen: also what is received, with its bar.
   amount: {
@@ -137,16 +154,24 @@ export const COLUMNS = Object.freeze({
   remaining: money(remaining, 'or.col.remaining'),
   invoiced: money((r) => (r.kind === 'record' ? null : num(r.o.invoiced)), 'or.col.invoiced'),
   lastReceipt: date(lastReceipt, 'or.col.lastReceipt'),
-  lastReceiptBy: text(lastReceiptBy, 'or.col.lastReceiptBy'),
+  lastReceiptBy: person(lastReceiptBy, 'or.col.lastReceiptBy'),
   approvedOn: date((r) => day(r.o.raw?.dateValidation), 'or.col.approvedOn'),
   realizationDate: date((r) => day(r.o.realizationDate), 'or.col.realizationDate'),
   supplierCode: text((r) => r.o.supplierCode, 'or.col.supplierCode'),
-  createdBy: text((r) => r.o.createdBy, 'or.col.createdBy'),
-  requester: text((r) => r.o.requester, 'or.col.requester'),
-  department: text((r) => r.o.department, 'or.col.department'),
+  createdBy: person((r) => r.o.createdBy, 'or.col.createdBy'),
+  requester: person((r) => r.o.requester, 'or.col.requester'),
+  department: { ...text((r) => r.o.department, 'or.col.department'),
+    cell: (r, env) => h('td', null, r.o.department ? entityLink(env.ctx, { kind: 'department', code: r.o.department, label: r.o.department, company: r.o.company }) : muted()) },
   costCenter: text((r) => r.o.raw?.fkAxe0, 'or.col.costCenter'),
   project: text((r) => r.o.raw?.fkAxe1, 'or.col.project'),
   nature: text((r) => r.o.nature, 'or.col.nature'),
+  // Its owner (1.66): as set (Talentia's text, or this browser's), else its requester, quieter. Sorted by the owner its
+  // list row was told (lib/owner.js tagOwners), else its requester.
+  owner: {
+    label: 'or.col.owner', sort: { type: 'text', value: (r) => r.o.owner?.name || r.o.owner?.login || r.o.requester || r.o.createdBy },
+    export: { type: 'text', value: (r, env) => ownerLabel(namedOwner(ownerOf(r.o, ownersOf(env.ctx)))) },
+    cell: (r, env) => h('td', { class: 'col-owner' }, ownerCell(env.ctx, r.o)),
+  },
 });
 
 // A column's header: sortable (ui/sort.js `sorter`).
@@ -159,11 +184,14 @@ export const actionsHeader = () => h('th', null, h('span', { class: 'sr-only' },
 
 // The rows as a table to save (lib/xlsx.js, lib/csv.js): the columns shown, in their order, with their values.
 export function exportTable(name, rows, ids, env) {
+  // A colleague's login keeps its column; their name follows in one of its own (1.66).
+  const named = (id) => COLUMNS[id].export.person === true;
   return {
-    name, columns: ids.map((id) => ({ header: t(COLUMNS[id].label), type: COLUMNS[id].export.type })),
-    rows: rows.map((r) => ids.map((id) => {
+    name, columns: ids.flatMap((id) => [{ header: t(COLUMNS[id].label), type: COLUMNS[id].export.type },
+      ...(named(id) ? [{ header: t('pp.nameOf', { column: t(COLUMNS[id].label) }), type: 'text' }] : [])]),
+    rows: rows.map((r) => ids.flatMap((id) => {
       const v = COLUMNS[id].export.value(r, env);
-      return v == null ? '' : v;
+      return [v == null ? '' : v, ...(named(id) ? [knownName(v)] : [])];
     })),
   };
 }

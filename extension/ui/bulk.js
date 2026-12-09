@@ -1,7 +1,8 @@
 // Several POs at once (Purchase orders, 1.29): the bar shown once POs are ticked, and what it does to all of them.
 // Everything here stays in this browser (favorites, tags, managed by me, receipts not required this month) or copies and
 // saves files:
-// nothing is written to Talentia. Each change is one save, and can be undone from its message.
+// nothing is written to Talentia, but their owner (1.66, ui/owner.js: a text of each approved PO, once the user confirmed).
+// Each change is one save, and can be undone from its message.
 import { h, icon } from './dom.js';
 import { toast, copyText, attachMenu, menuItem, promptDialog, busyClick } from './components.js';
 import { t, tn, getLanguage, errorText } from '../lib/i18n.js';
@@ -12,6 +13,8 @@ import { poSummary, poTable } from '../lib/po-text.js';
 import { phaseText } from './lifecycle.js';
 import { todayIso, dateFormat, localeOf } from '../lib/format.js';
 import { receivable } from './receipt.js';
+import { openOwnerDialog } from './owner.js';
+import { chaseChoices, openChase } from './chase.js';
 
 // Months a receipt can be marked not required for (lib/receipt-months.js), as the ⋮ menu offers it.
 const MARKABLE = new Set(['due', 'late', 'notStarted', 'missing']);
@@ -89,6 +92,11 @@ export function bulkBar(ctx, rows, { marks, managedMarks = null, on, exportRows 
     parts.push(btn('bulk-receive', 'truck', t('bk.receive', { n: receivableRows.length }), () => onReceive(receivableRows)));
   }
 
+  // Their owners asked to receive them, or their approvers to approve them: one message per person (1.66, ui/chase.js).
+  for (const c of chaseChoices(ctx, rows.filter((r) => r.kind === 'order').map((r) => ({ order: r.o, life: r.life })))) {
+    parts.push(btn(`bulk-chase-${c.kind}`, 'send', t(`ch.ask.${c.kind}`), () => openChase(ctx, { kind: c.kind, entries: c.entries }), { title: t(`ch.ask.${c.kind}Tip`) }));
+  }
+
   const statusOf = (o) => phaseText(rows.find((r) => r.o === o).life);
   if (orders.length) {
     parts.push(btn('bulk-copy-numbers', 'hash', t('bk.copyNumbers'), () => copyText(orders.map((o) => o.number).join('\n'), tn('bk.copiedNumbers', orders.length))));
@@ -97,6 +105,8 @@ export function bulkBar(ctx, rows, { marks, managedMarks = null, on, exportRows 
     parts.push(btn('bulk-copy-rows', 'grid', t('bk.copyRows'), () => copyText(poTable(orders, { status: statusOf }), tn('bk.copiedRows', orders.length)),
       { title: t('ra.copyRowTip') }));
   }
+  // Their owner (1.66): one dialog for all of them.
+  if (ctx.ownership && orders.length) parts.push(btn('bulk-owner', 'userCheck', t('ow.bulk'), () => { openOwnerDialog(ctx, orders); }, { title: t('ow.bulkTip') }));
   if (exportRows) parts.push(btn('bulk-export', 'download', t('bk.export'), () => exportRows(rows)));
 
   // Each tag, ticked when every ticked PO has it: a click gives it to all of them, or takes it off all of them.

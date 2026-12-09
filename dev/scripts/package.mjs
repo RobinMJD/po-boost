@@ -36,7 +36,8 @@ const FILES = [
   /^(manifest\.json|app\.html|app\.js|boot\.js|org\.js|background\.js|config\.js|THIRD_PARTY_NOTICES\.txt)$/,
   /^(lib|lib\/demo|lib\/talentia|lib\/vdoc|ui|views)\/[a-z][a-z0-9-]*\.js$/,
   /^styles\/[a-z][a-z0-9-]*\.css$/,
-  /^icons\/[a-z][a-z0-9-]*\.(png|svg)$/,
+  // icons/dev/: a local copy's (1.66, dev/scripts/dev-icons.mjs).
+  /^icons\/(dev\/)?[a-z][a-z0-9-]*\.(png|svg)$/,
   // The demo's copy of Talentia (1.64): its synthetic pages and answers.
   /^lib\/demo\/fixtures\/[a-z][A-Za-z0-9-]*\.(html|json|xml|tswe)$/,
   // The manifest's texts in each language the store lists PO Boost in (1.64.3).
@@ -51,12 +52,16 @@ const REQUIRED = ['manifest.json', 'app.html', 'app.js', 'boot.js', 'org.js', 'b
 // is about 3 MB at its 5,000 POs), past which saving fails, and sending with it (1.64.1).
 // cookies: only to tell whether Finance's session is the one a receipt page was opened in (a digest, never kept as is).
 // tabGroups: sign-in tabs in a "PO Boost" group of their own (1.44).
-const PERMISSIONS = ['storage', 'unlimitedStorage', 'declarativeNetRequestWithHostAccess', 'cookies', 'tabGroups'];
-const UNEXPECTED_KEYS = ['content_scripts', 'web_accessible_resources', 'optional_permissions', 'host_permissions', 'update_url', 'key', 'sandbox',
+// alarms: the icon's counts kept current, and the month-end reminder at the time chosen (1.66, lib/badge.js).
+const PERMISSIONS = ['storage', 'unlimitedStorage', 'declarativeNetRequestWithHostAccess', 'cookies', 'tabGroups', 'alarms'];
+// notifications: the month-end reminder's, asked only as the user turns it on (1.66): optional, so that an update never
+// turns PO Boost off until its users accept a new permission.
+const OPTIONAL_PERMISSIONS = ['notifications'];
+const UNEXPECTED_KEYS = ['content_scripts', 'web_accessible_resources', 'host_permissions', 'update_url', 'key', 'sandbox',
   'declarative_net_request', 'chrome_url_overrides', 'devtools_page', 'side_panel', 'oauth2', 'commands'];
 // The manifest's keys: any other one stops a release (1.47.1).
 const MANIFEST_KEYS = ['manifest_version', 'name', 'short_name', 'version', 'description', 'default_locale', 'minimum_chrome_version', 'icons', 'action', 'background',
-  'permissions', 'optional_host_permissions', 'content_security_policy', 'externally_connectable', 'incognito'];
+  'permissions', 'optional_permissions', 'optional_host_permissions', 'content_security_policy', 'externally_connectable', 'incognito'];
 // The extension pages' security policy, directive by directive.
 const POLICY = Object.freeze({
   'default-src': ["'self'"], 'script-src': ["'self'"], 'style-src': ["'self'"], 'img-src': ["'self'"], 'connect-src': ["'self'", 'https:'],
@@ -155,9 +160,11 @@ const BACKGROUND_RULES = [
   'chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds: [HEADER_RULE_ID, VDOC_RULE_ID], addRules });',
 ].map(loose);
 // The browser's APIs background.js uses, each by its name (chrome.<namespace>.<name>): none reached by a computed name
-// (chrome[…], chrome.x[…]), through another name for chrome or for the global object, or by escapes in a name.
+// (chrome[…], chrome.x[…]), through another name for chrome or for the global object, or by escapes in a name. Of
+// chrome.management, getSelf alone (1.66: whether PO Boost was loaded unpacked; no permission needed); of chrome.permissions,
+// whether the reminder may notify, and its changes (1.66).
 const COMPUTED_ACCESS = [
-  /\bchrome\b(?!\s*\.\s*(?:runtime|tabs|windows|action|storage|declarativeNetRequest)\b)/,
+  /\bchrome\b(?!\s*\.\s*(?:runtime|tabs|windows|action|storage|declarativeNetRequest|alarms|notifications|i18n|management\s*\.\s*getSelf|permissions\s*\.\s*(?:contains|onAdded|onRemoved))\b)/,
   /\bchrome(?:\s*\??\.\s*[\w$]+)*\s*(?:\?\.)?\s*\[/,
   /\b(?:globalThis|self|window|Reflect|eval|Function|importScripts)\b|\bimport\s*\(|\\u/,
 ];
@@ -192,6 +199,31 @@ const canonical = (v) => (Array.isArray(v) ? `[${v.map(canonical).join()}]`
   : v && typeof v === 'object' ? `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${canonical(v[k])}`).join()}}`
     : v === undefined || typeof v === 'function' ? String(typeof v) : JSON.stringify(v));
 const alike = (a, b) => canonical(a) === canonical(b);
+
+// The Talentia functions a release may open (1.66): the PO list and entry, the receipts, and USERS for colleagues' names
+// (docs/talentia-api §7.9). Its other administration functions are never called, nor more of USERS than its page and list.
+export const OPENABLE_FUNCTIONS = Object.freeze(['ENGDE', 'ENRDE', 'USERS']);
+const ADMIN_READS = /\/users\/actions\b|user\.action\?action=view|\/profiles?\/|profile\.action|dashboardFunction\.action\?function=(?!(?:ENGDE|ENRDE|USERS)\b)[A-Z]{3,}/;
+
+// What is wrong with the Talentia functions the release's `files` (name → bytes) may open, as sentences: only
+// lib/talentia/client.js opens one, refusing any code but OPENABLE_FUNCTIONS; no other code names an administration read.
+// The demo's copy of Talentia (lib/demo/) answers them all, opening none.
+export function talentiaFunctionProblems(files) {
+  const out = [];
+  const client = files.get('lib/talentia/client.js')?.toString('utf8') ?? '';
+  const listed = /export const OPENABLE_FUNCTIONS = Object\.freeze\(\[([^\]]*)\]\);/.exec(client);
+  const codes = listed ? [...listed[1].matchAll(/'([^']*)'/g)].map((m) => m[1]) : null;
+  if (!same(codes, OPENABLE_FUNCTIONS) || !/async openFunction\(functionCode\) \{\n\s*if \(!OPENABLE_FUNCTIONS\.includes\(functionCode\)\) throw /.test(client)) {
+    out.push(`lib/talentia/client.js: opens other Talentia functions than ${OPENABLE_FUNCTIONS.join(', ')}`);
+  }
+  for (const [name, data] of files) {
+    if (!name.endsWith('.js') || name.startsWith('lib/demo/')) continue;
+    const content = data.toString('utf8');
+    if (name !== 'lib/talentia/client.js' && /dashboardFunction/.test(content)) out.push(`${name}: opens a Talentia function itself`);
+    if (ADMIN_READS.test(content)) out.push(`${name}: reads Talentia's administration beyond USERS' list`);
+  }
+  return out;
+}
 
 // What is wrong with the network rules a release installs (background.js; lib/net-rules.js, its module and `source`), as
 // sentences: each rule must be the one expectedRules() gives, for each organization of NET_RULE_CHECKS.
@@ -337,6 +369,7 @@ export async function checkRelease(dir = EXTENSION, { changelog = null } = {}) {
     if ((messages.description?.message || '').length > 132) say(`${name}: description over 132 characters`);
   }
   if (!same(manifest.permissions, PERMISSIONS)) say(`manifest.json: permissions are not ${PERMISSIONS.join(', ')}`);
+  if (!same(manifest.optional_permissions, OPTIONAL_PERMISSIONS)) say(`manifest.json: optional permissions are not ${OPTIONAL_PERMISSIONS.join(', ')}`);
   if (!same(manifest.optional_host_permissions, OPTIONAL_HOSTS)) say(`manifest.json: optional host permissions are not ${OPTIONAL_HOSTS.join(', ')}`);
   for (const key of UNEXPECTED_KEYS) if (key in manifest) say(`manifest.json: ${key} is not expected`);
   for (const key of Object.keys(manifest)) if (!MANIFEST_KEYS.includes(key) && !UNEXPECTED_KEYS.includes(key)) say(`manifest.json: ${key} is not expected`);
@@ -383,6 +416,7 @@ export async function checkRelease(dir = EXTENSION, { changelog = null } = {}) {
   }
   const app = text('app.js');
   if ((app.match(/__poBoost/g) || []).length !== 1 || !HOOK.test(app)) say('app.js: the development hook is not kept to development builds');
+  for (const problem of talentiaFunctionProblems(files)) say(problem);
   const transfer = text('ui/transfer.js');
   if (!transfer.includes('downloadJson(name, await protectBackup(file, password))') || transfer.includes('backupProtect')) {
     say('ui/transfer.js: a backup may be saved without its password');

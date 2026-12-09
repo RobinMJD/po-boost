@@ -1,7 +1,8 @@
 // Covering for colleagues (1.34): while a colleague is away, their POs count as the user's own in PO Boost (Purchase
 // orders' Mine, Home's counts, the receipts to do, quick search), and the user can receive them (Talentia records who
 // entered each receipt). Kept in the settings of this browser, and in backups with the interface. Pure functions.
-// POs managed by the user (1.43, lib/marks.js isManaged) count the same way, one PO at a time.
+// POs managed by the user (1.43, lib/marks.js isManaged) count the same way, one PO at a time. A PO's owner (1.66,
+// lib/owner.js: `order.owner`, told by tagOwners) is whose it is: covering for its owner covers it, not for its requester.
 import { isManaged } from './marks.js';
 
 export const MAX_COVERING = 10;
@@ -16,28 +17,32 @@ export function coveringOf(settings) {
   return [...new Set(list.map(userKey).filter((c) => CODE.test(c)))].slice(0, MAX_COVERING);
 }
 
-// The colleague a PO is covered for (its requester, else who entered it), or null: none of the user's own.
+// Whose a PO is, as codes as Talentia writes them: its owner when one is set (1.66), else its requester and who entered it.
+export const whoseOf = (order) => (order?.owner?.login ? [order.owner.login] : [order?.requester, order?.createdBy]);
+
+// The colleague a PO is covered for (its owner; else its requester, else who entered it), or null: none of the user's own.
 export function coveredFor(order, covering) {
   if (!order || order.mine || !covering?.length) return null;
-  return [order.requester, order.createdBy].map(userKey).find((c) => c && covering.includes(c)) || null;
+  return whoseOf(order).map(userKey).find((c) => c && covering.includes(c)) || null;
 }
 
 // The user's own POs, those of the colleagues covered for, and those the user manages (`marks`: lib/marks.js marksOf).
 export const ownOrCovered = (order, covering, marks = null) => !!order?.mine || !!coveredFor(order, covering) || (!!marks && isManaged(marks, order));
 
-// The colleagues Talentia's lists show POs of (requesters and who entered them, the user apart), most POs first:
-// [{ code, label, count }] (`label`: the code as Talentia writes it).
+// The colleagues Talentia's lists show POs of (requesters, who entered them and owners, the user apart), most POs first:
+// [{ code, label, count, name? }] (`label`: the code as Talentia writes it; `name`: an owner's name when known, 1.66).
 export function colleaguesOf(orders, { me = '' } = {}) {
   const self = userKey(me);
   const found = new Map();
   for (const o of orders || []) {
     if (o?.mine) continue;
     const codes = new Set();
-    for (const v of [o?.requester, o?.createdBy]) {
+    for (const v of [o?.requester, o?.createdBy, o?.owner?.login]) {
       const code = userKey(v);
       if (code && code !== self && CODE.test(code) && !codes.has(code)) {
         codes.add(code);
         const was = found.get(code) || { code, label: String(v).trim(), count: 0 };
+        if (!was.name && o.owner?.name && userKey(o.owner.login) === code) was.name = o.owner.name;
         was.count += 1;
         found.set(code, was);
       }
@@ -61,7 +66,7 @@ export function coveredPeople(orders, covering) {
   for (const o of orders || []) {
     const p = byCode.get(coveredFor(o, covering));
     if (!p) continue;
-    if (!p.count) p.label = String([o.requester, o.createdBy].find((v) => userKey(v) === p.code)).trim();
+    if (!p.count) p.label = String(whoseOf(o).find((v) => userKey(v) === p.code)).trim();
     p.count += 1;
   }
   return people;

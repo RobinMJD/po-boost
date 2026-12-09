@@ -7,6 +7,11 @@ import { compactVdocBudgets } from './budgets.js';
 import { compactPoUnits } from './po-units.js';
 import { compactPoRates } from './po-rates.js';
 import { compactPoNotes } from './po-notes.js';
+import { compactFollowups } from './followups.js';
+import { compactPeople } from './people.js';
+import { compactOwnerCache } from './owner.js';
+import { compactSnapshot } from './list-snapshot.js';
+import { forgetAllPrefs } from './prefs-memory.js';
 import { todayIso } from './format.js';
 
 // The demo (1.64) keeps what it writes apart from the user's own data, in this page only (useDemoArea, org.js): its
@@ -52,6 +57,15 @@ export async function useDemoArea({ seed = {}, kept = [] } = {}) {
     async clear() {
       const changes = Object.fromEntries([...data].map(([k, v]) => [k, { oldValue: v }]));
       data.clear();
+      tell(changes);
+    },
+    async remove(keys) {
+      const changes = {};
+      for (const k of [keys].flat()) {
+        if (!data.has(k)) continue;
+        changes[k] = { oldValue: data.get(k) };
+        data.delete(k);
+      }
       tell(changes);
     },
     listeners,
@@ -111,9 +125,29 @@ export const KEYS = Object.freeze({
   vdocBudgets: 'vdocBudgets',
   // The user's budget lines (lib/budgets.js). In backups.
   budgets: 'budgetLines',
+  // "company|PO number" → the user's follow-up of a PO: chased when, to whom, next check (1.66, lib/followups.js). In
+  // backups with the notes on POs.
+  followups: 'poFollowups',
+  // "company|PO number" → the PO's owner the user set in this browser only (1.66, lib/owner.js withLocalOwner). In backups.
+  owners: 'poOwners',
+  // "company|PO number" → the PO's owner as its Talentia text said it when last read ({ record, readAt }, lib/owner.js
+  // ownerCacheOf), for the lists. Talentia's data: never in backups.
+  ownerCache: 'poOwnerCache',
+  // Talentia's lists as last read, by company, shown the moment PO Boost opens until read again (1.66,
+  // lib/list-snapshot.js): 7 days at most. Talentia's data: never in backups.
+  listSnapshot: 'listSnapshot',
+  // login → the colleague's name, from Talentia's USERS, a PO's view or VDoc (1.66, lib/people.js). Personal data: never in
+  // backups; forgotten when the organization changes.
+  people: 'people',
+  // When Talentia's users (USERS, else the user lookup) were last read and how it went (lib/people.js directoryReadOf; no name).
+  peopleRead: 'peopleRead',
 });
 
 export async function get(key, fallback) {
+  if (key === KEYS.ledger) {
+    const { value } = await readLedger();
+    return value === undefined ? fallback : value;
+  }
   const res = await area().get(key);
   return res[key] === undefined ? fallback : res[key];
 }
@@ -160,6 +194,7 @@ const write = async (key, value) => {
 };
 
 export function set(key, value) {
+  if (key === KEYS.ledger) return withLock(`po-boost-store-${key}`, () => guarded(async () => (await writeLedger(value, await readLedger()), value)));
   return guarded(() => write(key, value));
 }
 
@@ -167,6 +202,7 @@ export function set(key, value) {
 // `fn` returning the value it was given (same object) writes nothing.
 export function update(key, fn, fallback) {
   return withLock(`po-boost-store-${key}`, () => guarded(async () => {
+    if (key === KEYS.ledger) return updateLedger(fn, fallback);
     const current = await get(key, fallback);
     const next = fn(current);
     if (next !== current) await write(key, next);
@@ -181,11 +217,17 @@ export function update(key, fn, fallback) {
 export function updateMany(keys, fn) {
   const locked = [...new Set(keys)].sort();
   const run = () => guarded(async () => {
-    const current = await area().get(locked);
+    // The ledger read whole from its buckets, and written back as the buckets that changed, in the same storage call.
+    const ledger = locked.includes(KEYS.ledger) ? await readLedger() : null;
+    const current = await area().get(locked.filter((key) => key !== KEYS.ledger));
+    if (ledger && ledger.value !== undefined) current[KEYS.ledger] = ledger.value;
     const next = fn(current) || {};
     const changes = {};
     for (const key of locked) if (Object.prototype.hasOwnProperty.call(next, key) && next[key] !== current[key]) changes[key] = next[key];
-    if (Object.keys(changes).length) await area().set(changes);
+    const others = Object.fromEntries(Object.entries(changes).filter(([key]) => key !== KEYS.ledger));
+    if (ledger && (Object.prototype.hasOwnProperty.call(changes, KEYS.ledger) || ledgerMoving(ledger))) {
+      await writeLedger(Object.prototype.hasOwnProperty.call(changes, KEYS.ledger) ? changes[KEYS.ledger] : ledger.value, ledger, others);
+    } else if (Object.keys(others).length) await area().set(others);
     return changes;
   });
   return locked.reduceRight((inner, key) => () => withLock(`po-boost-store-${key}`, inner), run)();
@@ -208,8 +250,13 @@ export function forgetJournal(draftId, keepPhases) {
   }));
 }
 
+// Everything kept, the ledger whole under KEYS.ledger (its buckets left out).
 export async function getAll() {
-  return area().get(null);
+  const all = await area().get(null);
+  if (!isLedgerMeta(all[LEDGER_META])) return all;
+  const out = Object.fromEntries(Object.entries(all).filter(([key]) => !key.startsWith(LEDGER_PREFIX)));
+  out[KEYS.ledger] = joinLedger(all[LEDGER_META], all);
+  return out;
 }
 
 // Forgets everything PO Boost keeps in this browser, alone: never while a purchase order or files are being sent (in any
@@ -249,6 +296,8 @@ export function resetAll() {
           globalThis.localStorage?.removeItem(MARKS_KEY);
         } catch { /* unavailable: nothing kept there */ }
       }
+      // The choices pages remember (1.66, lib/prefs-memory.js: the demo's in its page).
+      forgetAllPrefs();
       // What a demo kept for the browser session goes too, in the demo or after it (1.64.4).
       await forgetDemoSession();
       await area().set({ [GENERATION]: generation });
@@ -325,10 +374,17 @@ export function compactLineLists(lists, now = Date.now()) {
   return Object.fromEntries(kept.sort((a, b) => readAt(b[1]) - readAt(a[1])).slice(0, RETENTION.lineLists));
 }
 
-// Applies the retention rules above, and the ledger's (lib/ledger.js), at start.
-export function compact(now = Date.now()) {
+// Applies the retention rules above, and the ledger's (lib/ledger.js), at start; the ledger moved to its buckets if an
+// earlier version kept it whole (1.66), and buckets no longer in use removed.
+export async function compact(now = Date.now()) {
+  const changes = await compactAll(now);
+  await sweepLedger();
+  return changes;
+}
+
+function compactAll(now) {
   const keys = [KEYS.journals, KEYS.periods, KEYS.attachmentChecks, KEYS.ledger, KEYS.receiptMonths, KEYS.vdocBudgets, KEYS.poUnits, KEYS.poRates, KEYS.poNotes,
-    KEYS.lineLists];
+    KEYS.lineLists, KEYS.followups, KEYS.ownerCache, KEYS.listSnapshot, KEYS.people];
   return updateMany(keys, (current) => ({
     [KEYS.journals]: compactJournals(current[KEYS.journals], now),
     [KEYS.periods]: compactPeriods(current[KEYS.periods]),
@@ -340,17 +396,23 @@ export function compact(now = Date.now()) {
     [KEYS.poRates]: compactPoRates(current[KEYS.poRates]),
     [KEYS.poNotes]: compactPoNotes(current[KEYS.poNotes]),
     [KEYS.lineLists]: compactLineLists(current[KEYS.lineLists], now),
+    [KEYS.followups]: compactFollowups(current[KEYS.followups], todayIso(new Date(now))),
+    [KEYS.ownerCache]: compactOwnerCache(current[KEYS.ownerCache], now),
+    [KEYS.listSnapshot]: compactSnapshot(current[KEYS.listSnapshot], now),
+    [KEYS.people]: compactPeople(current[KEYS.people], now),
   }));
 }
 
 // Calls `fn(changes)` for each change made in this browser's storage (by any PO Boost tab); returns how to stop.
+// A change of the ledger's buckets is told as one of KEYS.ledger (its whole value is not given: get() reads it).
 export function onChange(fn) {
+  const tell = (changes) => fn(withLedgerChange(changes));
   if (areaName === 'memory') {
-    memory.listeners.add(fn);
-    return () => memory.listeners.delete(fn);
+    memory.listeners.add(tell);
+    return () => memory.listeners.delete(tell);
   }
   const listener = (changes, name) => {
-    if (name === 'local') fn(changes);
+    if (name === 'local') tell(changes);
   };
   globalThis.chrome?.storage?.onChanged?.addListener(listener);
   return () => globalThis.chrome?.storage?.onChanged?.removeListener(listener);
@@ -393,4 +455,141 @@ export async function rememberValue(kind, value, context = '') {
 export async function recentValues(kind, context = '') {
   const all = await get(KEYS.recent, {});
   return all[context ? `${kind}:${context}` : kind] || [];
+}
+
+// ---------------------------------------------------------------- the ledger, in buckets (1.66, "lighter saves")
+// The ledger (lib/ledger.js: up to 5,000 POs, about 3 MB) is kept in LEDGER_BUCKETS keys, each PO in the one a stable hash
+// of its key names (`poLedger:<n>`: { [PO key]: entry }), and `poLedger:meta` (the value's other fields, `v` and `full`, and
+// the buckets in use), so that a change writes only the buckets it touches, with meta when it changed, in one storage call;
+// buckets left empty are then removed. get, set, update and updateMany of KEYS.ledger keep their contract (the whole
+// { v, pos, full } in and out); onChange tells a change of any of these keys as one of KEYS.ledger.
+// The single key of earlier versions is moved at the first write (compact() at start, or any update): every bucket and
+// meta (marked `moving`) written first, then that key removed, then meta unmarked. Reading prefers the buckets once meta
+// exists, and a write finishes a move found marked: an interrupted move loses nothing. Backups never carry the ledger
+// (lib/backup.js names what it carries); "Delete all data" clears every key, and forgetLedger() removes these.
+export const LEDGER_BUCKETS = 64;
+const LEDGER_PREFIX = `${KEYS.ledger}:`;
+export const LEDGER_META = `${LEDGER_PREFIX}meta`;
+export const ledgerBucketKey = (n) => `${LEDGER_PREFIX}${n}`;
+const BUCKET_KEYS = Array.from({ length: LEDGER_BUCKETS }, (_, n) => ledgerBucketKey(n));
+// Every key the ledger may use: the single one of earlier versions, meta and the buckets.
+export const LEDGER_STORAGE_KEYS = Object.freeze([KEYS.ledger, LEDGER_META, ...BUCKET_KEYS]);
+export const isLedgerKey = (key) => key === KEYS.ledger || String(key).startsWith(LEDGER_PREFIX);
+
+const isMapValue = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
+const isLedgerMeta = (v) => isMapValue(v) && Array.isArray(v.buckets);
+const hasOwn = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+
+// The bucket of PO key `key` (lib/po-key.js): FNV-1a over its characters, the same in every version and browser.
+export function ledgerBucketOf(key) {
+  let hash = 0x811c9dc5;
+  const s = String(key);
+  for (let i = 0; i < s.length; i += 1) {
+    hash ^= s.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0) % LEDGER_BUCKETS;
+}
+
+// A ledger value as stored: `meta` (its fields but `pos`, and the buckets in use, in order) and `buckets` ({ n: { PO key:
+// entry } }, those holding a PO only).
+export function splitLedger(value) {
+  const { pos, ...rest } = isMapValue(value) ? value : {};
+  const buckets = {};
+  for (const [key, entry] of Object.entries(isMapValue(pos) ? pos : {})) (buckets[ledgerBucketOf(key)] ||= {})[key] = entry;
+  return { meta: { ...rest, buckets: Object.keys(buckets).map(Number).sort((a, b) => a - b) }, buckets };
+}
+
+// The ledger value of `meta` and the buckets stored (`stored`: { [bucket key]: { PO key: entry } }).
+export function joinLedger(meta, stored) {
+  const { buckets = [], moving, v = 1, ...rest } = meta;
+  const pos = {};
+  for (const n of buckets) {
+    const bucket = stored[ledgerBucketKey(n)];
+    if (isMapValue(bucket)) Object.assign(pos, bucket);
+  }
+  return { v, pos, ...rest };
+}
+
+// What is stored: { value (undefined: nothing), meta (null: not in buckets yet), stored (the buckets read), legacy (the
+// single key of earlier versions, when read because there is no meta) }.
+async function readLedger() {
+  const meta = (await area().get(LEDGER_META))[LEDGER_META];
+  if (isLedgerMeta(meta)) {
+    const stored = meta.buckets.length ? await area().get(meta.buckets.map(ledgerBucketKey)) : {};
+    return { value: joinLedger(meta, stored), meta, stored, legacy: false };
+  }
+  const legacy = (await area().get(KEYS.ledger))[KEYS.ledger];
+  return { value: legacy, meta: null, stored: {}, legacy: legacy !== undefined };
+}
+
+// Whether a move from the single key is due or was interrupted.
+const ledgerMoving = (read) => (read.meta ? read.meta.moving === true : read.legacy);
+
+// A bucket unchanged: the same entries (the same objects, as a ledger function keeps those it does not change), or the
+// same content.
+function sameBucket(before, after) {
+  if (!isMapValue(before)) return false;
+  const keys = Object.keys(after);
+  if (keys.length !== Object.keys(before).length) return false;
+  return keys.every((k) => before[k] === after[k]) || JSON.stringify(before) === JSON.stringify(after);
+}
+
+// Writes `next` over what `read` found: the buckets that changed and meta when it changed (with `extra`, other keys to
+// write) in one storage call, then removes the buckets no longer in use (and the single key, finishing a move). A value
+// that is not a ledger removes it all. Returns the keys written and removed.
+async function writeLedger(next, read, extra = {}) {
+  if (!isMapValue(next)) {
+    if (Object.keys(extra).length) await area().set(extra);
+    await area().remove([...LEDGER_STORAGE_KEYS]);
+    return { written: Object.keys(extra), removed: [...LEDGER_STORAGE_KEYS] };
+  }
+  const moving = ledgerMoving(read);
+  const { meta, buckets } = splitLedger(next);
+  const sets = { ...extra };
+  for (const [n, bucket] of Object.entries(buckets)) {
+    const key = ledgerBucketKey(n);
+    if (moving || !sameBucket(read.stored[key], bucket)) sets[key] = bucket;
+  }
+  const before = { ...(read.meta || {}) };
+  delete before.moving;
+  if (moving || !read.meta || JSON.stringify(before) !== JSON.stringify(meta)) sets[LEDGER_META] = moving ? { ...meta, moving: true } : meta;
+  const removed = [...(read.meta?.buckets || []).filter((n) => !hasOwn(buckets, n)).map(ledgerBucketKey), ...(moving ? [KEYS.ledger] : [])];
+  if (Object.keys(sets).length) await area().set(sets);
+  if (removed.length) await area().remove(removed);
+  if (moving) await area().set({ [LEDGER_META]: meta });
+  return { written: Object.keys(sets), removed };
+}
+
+// update() of KEYS.ledger (under its lock): `fn` gets the whole value; returning it unchanged writes nothing, unless a
+// move from the single key is due.
+async function updateLedger(fn, fallback) {
+  const read = await readLedger();
+  const current = read.value === undefined ? fallback : read.value;
+  const next = fn(current);
+  if (next !== current) await writeLedger(next, read);
+  else if (ledgerMoving(read)) await writeLedger(read.value, read);
+  return next;
+}
+
+// Buckets an interrupted write left out of meta, removed (at start; removing a key not stored changes nothing).
+function sweepLedger() {
+  return withLock(`po-boost-store-${KEYS.ledger}`, () => guarded(async () => {
+    const meta = (await area().get(LEDGER_META))[LEDGER_META];
+    if (!isLedgerMeta(meta)) return;
+    const used = new Set(meta.buckets.map(ledgerBucketKey));
+    const unused = BUCKET_KEYS.filter((key) => !used.has(key));
+    if (unused.length) await area().remove(unused);
+  }));
+}
+
+// Forgets the ledger, in whatever keys it is kept.
+export function forgetLedger() {
+  return withLock(`po-boost-store-${KEYS.ledger}`, () => guarded(() => area().remove([...LEDGER_STORAGE_KEYS])));
+}
+
+// `changes` (onChange) with a change of KEYS.ledger when one of its buckets or meta changed.
+export function withLedgerChange(changes) {
+  if (!changes || changes[KEYS.ledger] || !Object.keys(changes).some((key) => key.startsWith(LEDGER_PREFIX))) return changes;
+  return { ...changes, [KEYS.ledger]: { chunked: true } };
 }

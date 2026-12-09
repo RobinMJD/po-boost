@@ -56,7 +56,16 @@ export function createSorter(listId, columns, onChange) {
       .map((x) => x.row);
   }
 
-  return { th, apply, get state() { return state; } };
+  // The order a saved view sets (1.66): `next` { by, dir } (null: none chosen), kept as a click keeps it; not drawn here.
+  function set(next) {
+    state = next && Object.hasOwn(columns, next.by) && (next.dir === 'asc' || next.dir === 'desc') ? { by: next.by, dir: next.dir } : null;
+    try {
+      if (state) sessionStorage.setItem(key, JSON.stringify(state));
+      else sessionStorage.removeItem(key);
+    } catch { /* kept for this page only */ }
+  }
+
+  return { th, apply, set, get state() { return state; } };
 }
 
 const isEmpty = (v) => v == null || v === '' || (typeof v === 'number' && Number.isNaN(v));

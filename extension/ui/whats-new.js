@@ -8,7 +8,9 @@ export function whatsNewSection(version, { testId, heading = 'h2' } = {}) {
   const [latest, ...earlier] = whatsNew(version);
   if (!latest) return null;
   const sub = heading === 'h2' ? 'h3' : 'h4';
-  const list = (entry) => h('ul', { class: 'wn-list' }, ...entry.items.map((key) => h('li', null, icon('check', { size: 14, cls: 'ok' }), h('span', null, t(key)))));
+  // Their **bold** parts (each entry's title, the names of buttons) in bold, as text nodes: never as HTML (1.66).
+  const rich = (text) => String(text).split(/\*\*(.+?)\*\*/g).map((part, i) => (i % 2 ? h('strong', null, part) : part)).filter((part) => part !== '');
+  const list = (entry) => h('ul', { class: 'wn-list' }, ...entry.items.map((key) => h('li', null, icon('check', { size: 14, cls: 'ok' }), h('span', null, ...rich(t(key))))));
   return h('section', { class: 'card whats-new', 'data-testid': testId },
     h(heading, null, icon('sparkles', { size: heading === 'h2' ? 18 : 16 }), t('hm.whatsNew', { version: latest.version })),
     list(latest),

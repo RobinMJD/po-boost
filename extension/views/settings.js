@@ -10,7 +10,7 @@ import { isMine, Phase, UNSAFE_TO_RESEND } from '../lib/talentia/service.js';
 import { tagsCard } from '../ui/marks.js';
 import { exportMarks } from '../lib/marks.js';
 import { GROUPS, FEATURES, ESSENTIALS, viewOf, featuresOff, withFeature, isOn, pageOn, pageOf, hrefOf } from '../lib/features.js';
-import { financeOf, SCOPES, FINANCE_DEFAULTS } from '../lib/insights.js';
+import { financeOf, SCOPES, FINANCE_DEFAULTS, DORMANT_MONTHS } from '../lib/insights.js';
 import {
   validationDayOf, dayOfMonthText, alertDaysOf, validAlertDays, ALERT_DAYS, ALERT_LEVELS, yearEndDayOf, fyLastMonth, VALIDATION_DAY, YEAR_END_DAY,
   receiptDueDay, monthEnd, validationDate,
@@ -20,12 +20,16 @@ import { receiptDueOf } from '../ui/lifecycle.js';
 import { whatsNewSection } from '../ui/whats-new.js';
 import { todayIso, dateFormat, localeOf } from '../lib/format.js';
 import { notesMapOf } from '../lib/po-notes.js';
+import { followupsOf } from '../lib/followups.js';
 import { RENEW_BEFORE_DAYS, RENEW_AFTER_DAYS, RENEW_USED } from '../lib/renew.js';
 import { exportOrgSettings, formatOrgSettings, orgOrigins, isTalentiaCloud, isVdocCloud } from '../lib/org-config.js';
 import { openSetup, readOrgLink, orgRows, problemText } from './setup.js';
 import { downloadBlob } from '../ui/exports.js';
 import { reconcileOrigins } from '../lib/host-access.js';
 import { MARKS_KEY } from '../lib/talentia/session-mark.js';
+import { iconCountsOn, reminderOf, reminderShown, validTime, REMINDER_DAYS, REMINDER_DEFAULTS, NOTIFY_PERMISSION } from '../lib/badge.js';
+import { ROLES, DEFAULT_ROLE, roleOf } from '../lib/roles.js';
+import { forget } from '../lib/prefs-memory.js';
 
 // Settings & help, in tabs (the address keeps the one shown: #settings?tab=data), each setting in one of them (1.60):
 // General, Features, Lists, Receipts, Finance (while a Finance page shows), Data & backups, Help. Each choice says its
@@ -33,7 +37,8 @@ import { MARKS_KEY } from '../lib/talentia/session-mark.js';
 const TABS = Object.freeze([
   ['general', 'sliders'], ['features', 'grid'], ['lists', 'list'], ['receipts', 'truck'], ['finance', 'pieChart'], ['data', 'save'], ['help', 'info'],
 ]);
-const tabsOn = (settings) => TABS.filter(([id]) => id !== 'finance' || ['overview', 'analysis', 'budgets', 'reports'].some((f) => isOn(settings, f)));
+// Finance: while a Finance page shows (1.66: supplier pages and department scorecards too, which use its preferences).
+const tabsOn = (settings) => TABS.filter(([id]) => id !== 'finance' || ['overview', 'analysis', 'suppliers', 'departments', 'budgets', 'reports'].some((f) => isOn(settings, f)));
 
 // The browser and its version for the diagnostics report (not the whole user-agent string).
 function browserOf() {
@@ -95,7 +100,7 @@ export function renderSettings(ctx, root) {
       }),
     }),
     h('span', null, h('b', null, label), h('span', { class: 'help', id: `pref-${id}-help` }, help)));
-  const colleaguesBox = prefBox('colleagues', 'colleagues', t('st.colleagues'), t('st.colleaguesHelp'), () => sessionStorage.removeItem('orders.colleagues'));
+  const colleaguesBox = prefBox('colleagues', 'colleagues', t('st.colleagues'), t('st.colleaguesHelp'), () => { sessionStorage.removeItem('orders.colleagues'); forget('orders.scope'); });
   // Renewals (1.63): suggested or not (on by default), and those hidden or postponed on a PO's page, suggested again.
   const renewChanged = () => ctx.renewEvents?.dispatchEvent(new Event('change'));
   const renewBox = h('label', { class: 'pref-check' },
@@ -188,6 +193,87 @@ export function renderSettings(ctx, root) {
     if (alertError.hidden) for (const [k, input] of Object.entries(alertInputs)) input.value = String(days[k]);
   };
   drawAlerts();
+  // PO Boost's icon and the month-end reminder (1.66, lib/badge.js; background.js shows them): the counts on the icon (on
+  // by default), and a desktop notification before the month's receipts are due (off by default), from so many days
+  // before, at a time of this computer's. Neither in the demo (said).
+  const iconBox = h('label', { class: 'pref-check' },
+    h('input', {
+      type: 'checkbox', 'data-testid': 'pref-icon-counts', 'aria-describedby': 'pref-icon-counts-help',
+      onchange: busyChange(async (e) => {
+        await ctx.saveSettings({ iconCounts: e.target.checked });
+        toast(t('st.saved'));
+      }),
+    }),
+    h('span', null, h('b', null, t('st.ib.counts')), h('span', { class: 'help', id: 'pref-icon-counts-help' }, t('st.ib.countsHelp'))));
+  const saveReminder = (patch) => busyChange(async (e) => {
+    const next = { ...reminderOf(ctx.settings), ...patch(e.target) };
+    if (JSON.stringify(next) === JSON.stringify(reminderOf(ctx.settings))) return;
+    await ctx.saveSettings((s) => ({ receiptReminder: { ...reminderOf(s), ...patch(e.target) } }));
+    toast(t('st.saved'));
+  });
+  // Its notifications need the browser's permission, optional (lib/badge.js NOTIFY_PERMISSION): asked from the click that
+  // turns it on (the browser asks only then), let go when it is turned off. Refused, it stays off, said quietly; removed
+  // since in the browser's settings, it shows off, said too. `notifyGranted`: null until known. The demo never asks nor lets
+  // go of it (its reminder does nothing; the browser's permission is the user's own).
+  const notify = { permissions: [...NOTIFY_PERMISSION.permissions] };
+  let notifyGranted = ctx.demo ? true : null;
+  let notifyRefused = false;
+  const letNotifyGo = () => (!ctx.demo && chrome.permissions?.remove ? chrome.permissions.remove(notify).then(() => { notifyGranted = false; }, () => {}) : Promise.resolve());
+  const checkNotify = () => (ctx.demo ? Promise.resolve() : (chrome.permissions?.contains ? chrome.permissions.contains(notify) : Promise.resolve(false))
+    .then((ok) => { notifyGranted = ok === true; drawIconCard(); }, () => {}));
+  const reminderBox = h('label', { class: 'pref-check' },
+    h('input', {
+      type: 'checkbox', 'data-testid': 'pref-reminder', 'aria-describedby': 'pref-reminder-help pref-reminder-note',
+      onchange: busyChange(async (e) => {
+        const on = e.target.checked;
+        notifyRefused = false;
+        if (on && !ctx.demo) {
+          const ok = await (chrome.permissions?.request ? chrome.permissions.request(notify) : Promise.resolve(false)).catch(() => false);
+          notifyGranted = ok === true;
+          if (!notifyGranted) {
+            notifyRefused = true;
+            return;
+          }
+        }
+        await ctx.saveSettings((s) => ({ receiptReminder: { ...reminderOf(s), on } }));
+        if (!on) await letNotifyGo();
+        toast(t('st.saved'));
+      }),
+    }),
+    h('span', null, h('b', null, t('st.ib.remind')), h('span', { class: 'help', id: 'pref-reminder-help' }, t('st.ib.remindHelp'))));
+  const reminderNote = h('div', { class: 'help ib-note', id: 'pref-reminder-note', 'data-testid': 'pref-reminder-note', hidden: true });
+  const reminderDays = h('select', {
+    class: 'input', id: 'pref-reminder-days', 'data-testid': 'pref-reminder-days', onchange: saveReminder((el) => ({ days: Number(el.value) })),
+  }, ...REMINDER_DAYS.map((n) => h('option', { value: String(n) }, dflt(tn('st.ib.daysOpt', n), n === REMINDER_DEFAULTS.days))));
+  // Saved as typed, and once left (a change made while another was saved); a time cleared: the default one.
+  const saveTime = saveReminder((el) => ({ time: validTime(el.value) ? el.value : REMINDER_DEFAULTS.time }));
+  const reminderTime = h('input', {
+    type: 'time', class: 'input', id: 'pref-reminder-time', 'data-testid': 'pref-reminder-time', required: true, onchange: saveTime, onblur: saveTime,
+  });
+  const reminderBlocked = h('div', { class: 'banner warn', 'data-testid': 'pref-reminder-blocked', hidden: true }, icon('alert'), h('div', { class: 'grow' }, t('st.ib.blocked')));
+  const drawIconCard = () => {
+    // Shown as set until the permission is known; then on only with it.
+    const r = reminderShown(ctx.settings, notifyGranted ?? reminderOf(ctx.settings).on);
+    iconBox.querySelector('input').checked = iconCountsOn(ctx.settings);
+    reminderBox.querySelector('input').checked = r.on;
+    reminderDays.value = String(r.days);
+    if (document.activeElement !== reminderTime) reminderTime.value = r.time;
+    reminderDays.disabled = !r.on;
+    reminderTime.disabled = !r.on;
+    for (const el of [iconBox.querySelector('input'), reminderBox.querySelector('input'), reminderDays, reminderTime]) el.removeAttribute('aria-busy');
+    const why = notifyRefused ? 'refused' : r.lost ? 'lost' : '';
+    reminderNote.hidden = !why;
+    reminderNote.dataset.reason = why;
+    reminderNote.textContent = why ? t(`st.ib.${why}`) : '';
+    // Notifications the browser does not allow PO Boost (its own settings): said while the reminder is on.
+    reminderBlocked.hidden = true;
+    if (r.on) chrome.notifications?.getPermissionLevel?.((level) => { reminderBlocked.hidden = level !== 'denied' || !reminderOf(ctx.settings).on; });
+  };
+  drawIconCard();
+  checkNotify();
+  // Given or removed elsewhere (the browser's settings, another tab): followed.
+  chrome.permissions?.onAdded?.addListener(checkNotify);
+  chrome.permissions?.onRemoved?.addListener(checkNotify);
   const denseBox = prefBox('dense', 'dense', t('st.dense'), t('st.denseHelp'));
   // How a new PO is filled in (lib/wizard.js): guided, or the whole form on one page. Also switched on the page itself.
   const createSelect = h('select', {
@@ -198,6 +284,15 @@ export function renderSettings(ctx, root) {
     }),
   }, h('option', { value: 'guided' }, dflt(t('st.createGuided'), DEFAULT_CREATE_MODE === 'guided')), h('option', { value: 'page' }, dflt(t('st.createPage'), DEFAULT_CREATE_MODE === 'page')));
   createSelect.value = createModeOf(ctx.settings);
+  // The user's role (1.66, lib/roles.js): what Home shows first. Kept with the interface, in backups too.
+  const roleSelect = h('select', {
+    class: 'input', id: 'pref-role', 'data-testid': 'pref-role', 'aria-describedby': 'pref-role-help',
+    onchange: busyChange(async (e) => {
+      await ctx.saveSettings({ role: e.target.value });
+      toast(t('st.saved'));
+    }),
+  }, ...ROLES.map((id) => h('option', { value: id }, dflt(t(`role.${id}`), id === DEFAULT_ROLE))));
+  roleSelect.value = roleOf(ctx.settings);
 
   // One change saved at a time (another click meanwhile is undone); the boxes then show what is saved, a failure said.
   // Never disabled while saving: the focus stays on what was clicked.
@@ -280,6 +375,13 @@ export function renderSettings(ctx, root) {
       onchange: busyChange((e) => saveFinance({ alertPct: Number(e.target.value) })),
     }, ...[50, 60, 70, 75, 80, 85, 90, 95, 100].map((n) => h('option', { value: String(n) }, dflt(t('st.fin.alertOpt', { n }), n === FINANCE_DEFAULTS.alertPct))));
     alertSelect.value = String(f.alertPct);
+    // After how many months without receipt an approved PO with money left is dormant (1.66: the overview, its report).
+    const dormantSelect = h('select', {
+      class: 'input', id: 'pref-dormant', 'data-testid': 'pref-dormant', 'aria-describedby': 'pref-dormant-help',
+      onchange: busyChange((e) => saveFinance({ dormantMonths: Number(e.target.value) })),
+    }, ...Array.from({ length: DORMANT_MONTHS.max - DORMANT_MONTHS.min + 1 }, (_, i) => DORMANT_MONTHS.min + i)
+      .map((n) => h('option', { value: String(n) }, dflt(t('st.fin.dormantOpt', { n }), n === FINANCE_DEFAULTS.dormantMonths))));
+    dormantSelect.value = String(f.dormantMonths);
     // The fiscal year: set in Receipts (it also sets the year-end deadline), said here with a way there.
     const fyNote = h('p', { class: 'help st-fy-note', 'data-testid': 'fin-fy-note' }, t('st.fin.fyNote', { month: monthName(f.fyStart) }), ' ',
       h('button', { type: 'button', class: 'link-btn', 'data-testid': 'fin-fy-link', onclick: () => setTab('receipts', { focus: true }) }, t('st.fin.fyLink')));
@@ -295,6 +397,8 @@ export function renderSettings(ctx, root) {
           h('span', null, h('b', null, t('st.fin.thousands')), h('span', { class: 'help', id: 'pref-thousands-help' }, t('st.fin.thousandsHelp'))))),
       h('div', { class: 'field', style: { marginTop: '14px' } }, h('label', { for: 'pref-alert' }, t('st.fin.alert')), alertSelect,
         h('div', { class: 'help', id: 'pref-alert-help' }, t('st.fin.alertHelp'))),
+      h('div', { class: 'field', style: { marginTop: '14px' } }, h('label', { for: 'pref-dormant' }, t('st.fin.dormant')), dormantSelect,
+        h('div', { class: 'help', id: 'pref-dormant-help' }, t('st.fin.dormantHelp'))),
       isOn(ctx.settings, 'reports') ? csvField() : null,
       resets.finance.el);
   }
@@ -327,13 +431,13 @@ export function renderSettings(ctx, root) {
   // A backup: everything PO Boost keeps in this browser, nothing read from Talentia (lib/backup.js), protected by a
   // password when asked (lib/protect.js). One dialog at a time; the button keeps the focus for when it closes.
   let exporting = false;
-  const build = async ({ notes = false } = {}) => {
+  const build = async ({ notes = false, followups = false } = {}) => {
     await ctx.flushDraft();
     const stored = await store.getAll();
     // Favorites, tags and periods as fingerprints (no PO numbers or descriptions); Talentia's lists give the
     // description of a PO whose period an earlier version kept without it.
     const marks = await exportMarks({ marks: stored[store.KEYS.marks], periods: stored[store.KEYS.periods], months: stored[store.KEYS.receiptMonths], orders: service.orders || [] });
-    const built = buildBackup(stored, { appVersion: ctx.version, language: getLanguage(), marks: marks.section, notes });
+    const built = buildBackup(stored, { appVersion: ctx.version, language: getLanguage(), marks: marks.section, notes, followups });
     return { name: exportFileName(t('xp.backupName')), file: built.file, skipped: built.skipped + marks.skipped };
   };
   const exportBtn = h('button', {
@@ -342,7 +446,9 @@ export function renderSettings(ctx, root) {
       if (exporting) return;
       exporting = true;
       try {
-        await exportBackupDialog({ build, notes: Object.keys(notesMapOf(ctx.poNotes)).length });
+        // Follow-ups of POs (1.66): in the file unless unticked, like the notes.
+        const followups = Object.keys(followupsOf(await store.get(store.KEYS.followups, {}))).length;
+        await exportBackupDialog({ build, notes: Object.keys(notesMapOf(ctx.poNotes)).length, followups });
       } finally {
         exporting = false;
       }
@@ -404,28 +510,42 @@ export function renderSettings(ctx, root) {
   };
   const resets = {
     general: resetButton('general',
-      () => store.startPageOf(ctx.settings) !== store.DEFAULT_START_PAGE || createModeOf(ctx.settings) !== DEFAULT_CREATE_MODE || !!ctx.moneyMask?.on,
+      () => store.startPageOf(ctx.settings) !== store.DEFAULT_START_PAGE || createModeOf(ctx.settings) !== DEFAULT_CREATE_MODE || !!ctx.moneyMask?.on
+        || roleOf(ctx.settings) !== DEFAULT_ROLE,
       async () => {
-        await ctx.saveSettings({ startPage: store.DEFAULT_START_PAGE, createMode: DEFAULT_CREATE_MODE });
+        await ctx.saveSettings({ startPage: store.DEFAULT_START_PAGE, createMode: DEFAULT_CREATE_MODE, role: null });
         ctx.moneyMask?.set(false);
       }),
     lists: resetButton('lists', () => ctx.settings.colleagues === true || ctx.settings.dense === true || ctx.settings.renewSuggest === false, async () => {
       await ctx.saveSettings({ colleagues: false, dense: false, renewSuggest: true });
       sessionStorage.removeItem('orders.colleagues');
+      // Mine or everyone's as remembered (1.66): as set here again.
+      forget('orders.scope');
       renewChanged();
     }),
     receipts: resetButton('receipts',
       () => financeOf(ctx.settings).fyStart !== FINANCE_DEFAULTS.fyStart || validationDayOf(ctx.settings) !== VALIDATION_DAY
-        || yearEndDayOf(ctx.settings) !== YEAR_END_DAY || !sameDays(alertDaysOf(ctx.settings), ALERT_DAYS),
-      () => ctx.saveSettings((s) => ({
-        finance: { ...financeOf(s), fyStart: FINANCE_DEFAULTS.fyStart }, receiptValidationDay: VALIDATION_DAY, receiptYearEndDay: YEAR_END_DAY, receiptAlertDays: null,
-      }))),
+        || yearEndDayOf(ctx.settings) !== YEAR_END_DAY || !sameDays(alertDaysOf(ctx.settings), ALERT_DAYS)
+        || !iconCountsOn(ctx.settings) || JSON.stringify(reminderOf(ctx.settings)) !== JSON.stringify(REMINDER_DEFAULTS),
+      async () => {
+        await ctx.saveSettings((s) => ({
+          finance: { ...financeOf(s), fyStart: FINANCE_DEFAULTS.fyStart }, receiptValidationDay: VALIDATION_DAY, receiptYearEndDay: YEAR_END_DAY, receiptAlertDays: null,
+          iconCounts: true, receiptReminder: null,
+        }));
+        // The reminder off: its permission let go.
+        notifyRefused = false;
+        await letNotifyGo();
+      }),
     finance: resetButton('finance', () => {
       const f = financeOf(ctx.settings);
       return f.scope !== FINANCE_DEFAULTS.scope || f.thousands !== FINANCE_DEFAULTS.thousands || f.alertPct !== FINANCE_DEFAULTS.alertPct
+        || f.dormantMonths !== FINANCE_DEFAULTS.dormantMonths
         || !['auto', undefined, null].includes(ctx.settings.csvSeparator);
     }, () => ctx.saveSettings((s) => ({
-      finance: { ...financeOf(s), scope: FINANCE_DEFAULTS.scope, thousands: FINANCE_DEFAULTS.thousands, alertPct: FINANCE_DEFAULTS.alertPct }, csvSeparator: 'auto',
+      finance: {
+        ...financeOf(s), scope: FINANCE_DEFAULTS.scope, thousands: FINANCE_DEFAULTS.thousands, alertPct: FINANCE_DEFAULTS.alertPct, dormantMonths: FINANCE_DEFAULTS.dormantMonths,
+      },
+      csvSeparator: 'auto',
     }))),
   };
 
@@ -433,6 +553,7 @@ export function renderSettings(ctx, root) {
   const orgCard = organizationCard(ctx);
   const generalCard = h('div', { class: 'card', 'data-testid': 'general-card' }, h('h3', null, icon('sliders'), t('st.tab.general')), h('p', null, t('st.generalText')),
     field(h('label', { for: 'pref-language' }, t('st.language')), langSelect, h('div', { class: 'help' }, t('st.languageHelp'))),
+    field(h('label', { for: 'pref-role' }, t('role.label')), roleSelect, h('div', { class: 'help', id: 'pref-role-help' }, t('role.help'))),
     field(h('label', { for: 'pref-start' }, t('st.startPage')), startSelect, h('div', { class: 'help', id: 'pref-start-help' }, t('st.startPageHelp'))),
     field(h('label', { for: 'pref-create-mode' }, t('st.createMode')), createSelect, h('div', { class: 'help', id: 'pref-create-mode-help' }, t('st.createModeHelp'))),
     field(h('div', { class: 'label' }, t('st.demoTitle')), demoBox),
@@ -454,6 +575,15 @@ export function renderSettings(ctx, root) {
       h('div', { class: 'alert-rows' }, ...alertRows), alertError,
       h('div', { class: 'help', id: 'pref-remind-help' }, t('st.alertHelp'))),
     resets.receipts.el);
+  const iconCard = h('div', { class: 'card ib-card', 'data-testid': 'icon-card' }, h('h3', null, icon('clock'), t('st.ib.title')), h('p', null, t('st.ib.text')),
+    ctx.demo ? h('div', { class: 'banner info', 'data-testid': 'icon-card-demo' }, icon('info'), h('div', { class: 'grow' }, t('st.ib.demo'))) : null,
+    field(iconBox),
+    h('div', { class: 'field', role: 'group', 'aria-labelledby': 'pref-reminder-label', 'data-testid': 'pref-reminder-group' },
+      h('div', { class: 'label', id: 'pref-reminder-label' }, t('st.ib.reminders')), reminderBox, reminderNote,
+      h('div', { class: 'ib-when' },
+        h('div', { class: 'field' }, h('label', { for: 'pref-reminder-days' }, t('st.ib.days')), reminderDays),
+        h('div', { class: 'field' }, h('label', { for: 'pref-reminder-time' }, t('st.ib.time')), reminderTime)),
+      reminderBlocked));
   const backupCard = h('div', { class: 'card', 'data-testid': 'backup-card' }, h('h3', null, icon('save'), t('st.data')), h('p', null, t('st.dataText')),
     h('ul', { class: 'bk-list' },
       h('li', null, icon('check', { size: 14, cls: 'ok' }), h('span', null, t('st.backupHas'))),
@@ -481,7 +611,7 @@ export function renderSettings(ctx, root) {
   }, ...cards);
   const panels = {
     general: panel('general', generalCard, orgCard), features: panel('features', interfaceCard), lists: panel('lists', listsCard, renewCard, tags.el),
-    receipts: panel('receipts', receiptsCard), finance: panel('finance', financeCard), data: panel('data', backupCard),
+    receipts: panel('receipts', receiptsCard, iconCard), finance: panel('finance', financeCard), data: panel('data', backupCard),
     help: panel('help', connCard, diagCard, shortcutsCard, newsCard, aboutCard),
   };
   root.append(h('div', { class: 'page-head' }, h('div', null, h('h1', null, t('st.title')), h('p', null, t('st.subtitle')))), tabsEl, ...Object.values(panels));
@@ -528,10 +658,13 @@ export function renderSettings(ctx, root) {
     yearEndSelect.removeAttribute('aria-busy');
     drawReceipts();
     fySelect.removeAttribute('aria-busy');
+    drawIconCard();
     demoBox.querySelector('input').checked = !!ctx.moneyMask?.on;
     for (const r of Object.values(resets)) r.update();
     createSelect.value = createModeOf(ctx.settings);
     createSelect.removeAttribute('aria-busy');
+    roleSelect.value = roleOf(ctx.settings);
+    roleSelect.removeAttribute('aria-busy');
     keepFocus(tabsEl, drawTabs);
     drawStartPages();
     for (const [box, key] of [[colleaguesBox, 'colleagues'], [denseBox, 'dense']]) {
@@ -699,6 +832,14 @@ export function renderSettings(ctx, root) {
         return t('dg.cached', { date: (cats.cachedAt || '').slice(0, 10), counts });
       });
     }
+    // Where colleagues' names come from (1.66): no request, never an error (most accounts are refused Talentia's user list:
+    // their names come from the PO pages they open); in the report, the source and counts only.
+    await step('people', t('dg.people'), async () => {
+      const p = await ctx.peopleStatus?.().catch(() => null) || { source: '', count: 0, usersRefused: false, known: 0 };
+      report.people = { source: p.source || 'pages', usersRefused: p.usersRefused };
+      if (p.source === 'users' || p.source === 'lookup') return { text: tn(p.source === 'users' ? 'dg.peopleUsers' : 'dg.peopleLookup', p.count), count: p.count };
+      return { text: tn(p.usersRefused ? 'dg.peopleRefused' : 'dg.peopleViews', p.known), count: p.known };
+    });
     // Requests by their label, never their address (an address can hold a login, an id or a number).
     report.requests = ctx.httpLog.slice(-60).map(({ at, label, method, status, ms, error, redirect }) => ({
       at, label: /[/?=]/.test(String(label)) ? 'request' : label, method, status, ms, ...(error ? { error } : {}), ...(redirect ? { redirect: true } : {}),
@@ -735,6 +876,8 @@ export function renderSettings(ctx, root) {
     }
     // No site stays reachable: the organization settings that needed them are gone (1.64.1).
     await reconcileOrigins([]);
+    // Nor the reminder's permission to notify (1.66): its setting is gone (the demo's: the user's own stays).
+    await letNotifyGo();
     // The menu's state too (this browser's page storage for PO Boost): nothing is left. Not in the demo, whose data lives
     // in the page: that storage holds the user's own (the receipt pages left open in Talentia, 1.64.1).
     if (store.areaInUse() !== 'memory') {
@@ -757,6 +900,8 @@ export function renderSettings(ctx, root) {
       ctx.renewEvents?.removeEventListener('change', drawRenewHidden);
       ctx.onMaskChange = null;
       ctx.vdoc?.removeEventListener('change', renderConnection);
+      chrome.permissions?.onAdded?.removeListener(checkNotify);
+      chrome.permissions?.onRemoved?.removeListener(checkNotify);
       tags.dispose();
     },
   };

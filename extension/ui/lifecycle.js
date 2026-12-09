@@ -11,6 +11,7 @@ import { monthsOfOrder, validationDayOf, alertDaysOf, yearEndDayOf } from '../li
 import { financeOf } from '../lib/insights.js';
 import { stageOf, closedLife } from '../lib/stages.js';
 import { lockMark } from './receipt-lock.js';
+import { nameOfLogin } from './people.js';
 
 const dates = (opts) => dateFormat(localeOf(getLanguage()), opts);
 const money = (n) => displayMoney(n, getLanguage());
@@ -70,7 +71,8 @@ function shown(params = {}) {
   for (const k of ['received', 'amount', 'left']) if (typeof out[k] === 'number') out[k] = money(out[k]);
   for (const k of ['last', 'start', 'end', 'closedOn', 'date']) if (/^\d{4}-\d{2}-\d{2}/.test(out[k] || '')) out[k] = displayDate(out[k], lang);
   for (const k of ['dueBy', 'until', 'from', 'marked', 'safe']) if (/^\d{4}-\d{2}-\d{2}$/.test(out[k] || '')) out[k] = dayMonth(out[k]);
-  if (out.by === '') out.by = '—';
+  // Who received: their name when known (1.66, ui/people.js).
+  out.by = out.by === '' ? '—' : out.by ? nameOfLogin(out.by) : out.by;
   Object.freeze(out);
   if (keep) shownOf.set(params, { lang, out });
   return out;
@@ -295,7 +297,7 @@ function fillMonth(ctx, el) {
   const tip = stateTip(el, life);
   const raw = src.order?.raw || {};
   const last = String(raw.dateReception || '').slice(0, 10);
-  const by = String(raw.receptionBy || '');
+  const by = nameOfLogin(raw.receptionBy);
   // The latest receipt in two parts that never break inside: "Last 27 Nov" and "· jdoe" (the year only when not this one).
   const sub = last && (Number(src.order?.received) || 0) > 0
     ? [h('span', null, t('lc.lastShort', { when: shortDay(last) })), by ? h('span', null, ` · ${by}`) : null]

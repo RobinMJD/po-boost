@@ -22,8 +22,12 @@ import { linesOfUnits, unitsKey, draftUnitsLines } from '../lib/po-units.js';
 import { rateOf, estimatedUnits } from '../lib/po-rates.js';
 import { dayRateDialog } from '../ui/day-rate.js';
 import { notesPanel } from '../ui/po-notes.js';
+import { followupBlock } from '../ui/followups.js';
+import { personEl, nameOfLogin } from '../ui/people.js';
 import { renewalReason, periodText, remindLaterDialog, hideRenewalDialog } from '../ui/renew.js';
 import { orderKey } from '../lib/po-key.js';
+import { ownerPanel } from '../ui/owner.js';
+import { entityLink } from '../ui/entity-link.js';
 
 // Dialogs open per PO: opening the same one again (a second click, a double click) shows the one already open.
 const openDialogs = new Map();
@@ -87,6 +91,8 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
   let linesPending = false;
   // "Managed by me" (1.43), for a colleague's PO: it then counts as the user's own.
   const managedBox = order?.mine === false && order.number ? managedSwitch(order) : null;
+  // Its owner (1.66, ui/owner.js): a PO of Talentia's, listed or kept by PO Boost.
+  const ownerBox = order?.number && ctx.ownership ? ownerPanel(ctx, order) : null;
   let attachBox = null;
   let footer = [];
   // The stage the page is laid out for, as when it opened (what VDoc says later updates the figures, not the layout).
@@ -110,6 +116,7 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
       paceBox?.dispose();
       markBox?.dispose();
       managedBox?.dispose();
+      ownerBox?.dispose();
       attachBox?.dispose();
     },
   });
@@ -260,7 +267,8 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
   // Its units, when PO Boost booked it (the quantities it entered, on the same day as Talentia's latest receipt).
   function lastReceipt(units, wait = null) {
     const last = String(order?.raw?.dateReception || '').slice(0, 10);
-    const by = String(order?.raw?.receptionBy || '');
+    // Who received: their name when known (1.66).
+    const by = nameOfLogin(order?.raw?.receptionBy);
     const known = /^\d{4}-\d{2}-\d{2}$/.test(last) && (Number(order?.received) || 0) > 0;
     const booked = units && lastBooked && String(lastBooked.date).slice(0, 10) === last;
     const qty = !booked ? 0 : units.estimated ? units.of(lastBooked.amount)
@@ -475,10 +483,15 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
     if (order) {
       const address = [raw.adresse1Tiers, raw.adresse2Tiers, raw.adresse3Tiers, [raw.codePostalTiers, raw.villeTiers].filter(Boolean).join(' ')].filter(Boolean).join(', ');
       return block(t('rv.header'), kv([
-        [t('f.supplier'), [order.supplierName, order.supplierCode ? `(${order.supplierCode})` : ''].filter(Boolean).join(' ')],
-        [t('f.address'), address], [t('f.department'), order.department], [t('f.nature'), order.nature],
+        // The supplier's and the department's pages (1.66).
+        [t('f.supplier'), order.supplierName || order.supplierCode ? h('span', null, entityLink(ctx, {
+          kind: 'supplier', code: order.supplierCode || order.supplierName, label: order.supplierName || order.supplierCode, company: order.company,
+        }), order.supplierName && order.supplierCode ? ` (${order.supplierCode})` : '') : ''],
+        [t('f.address'), address],
+        [t('f.department'), order.department ? entityLink(ctx, { kind: 'department', code: order.department, label: order.department, company: order.company }) : ''],
+        [t('f.nature'), order.nature],
         [t('f.poDate'), date(order.date)], [t('f.realizationDate'), date(raw.dateRealisation)],
-        [t('f.requester'), raw.fkDemandeur || order.requester || order.createdBy],
+        [t('f.requester'), (raw.fkDemandeur || order.requester || order.createdBy) ? personEl(raw.fkDemandeur || order.requester || order.createdBy) : ''],
         [t('pd.talentiaStatus'), archived ? t(`lc.closed.${closedStateOf(order.ledger)}`) : order.statusLabel || order.status],
         [t('f.headerNote'), raw.texteEntete],
       ]));
@@ -563,16 +576,19 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
     receipts: receiptsBox ? h('div', { class: 'review-block', 'data-testid': 'po-receipts-block' }, receiptsBox.el) : null,
     lines: h('div', { class: 'review-block' }, linesBox),
     notes: notesBox?.el || null,
+    // The user's follow-up of it, its chasing and its receipt calendar (1.66, ui/followups.js): a tab of its own, for a PO
+    // Talentia lists.
+    followup: listed && !closedListed ? followupBlock(ctx, order) : null,
     files: attachBox ? h('div', { class: 'review-block', id: `pd-attachments-${key.replace(/[^A-Za-z0-9_-]/g, '-')}`, 'data-testid': 'po-attachments-block' }, attachBox.el) : null,
     details: h('div', { class: 'pd-details' }, headerBlock(), stage === 'approval' ? null : budgetBox, stage === 'record' ? null : sentBlock()),
   };
   const TABS = {
-    approval: ['overview', 'lines', 'notes', 'files', 'details'],
-    active: ['overview', 'receipts', 'lines', 'notes', 'files', 'details'],
+    approval: ['overview', 'followup', 'lines', 'notes', 'files', 'details'],
+    active: ['overview', 'receipts', 'followup', 'lines', 'notes', 'files', 'details'],
     closed: ['overview', 'receipts', 'lines', 'notes', 'files', 'details'],
     record: ['overview', 'lines', 'notes', 'details'],
   };
-  const TAB_ICONS = { overview: 'activity', receipts: 'truck', lines: 'list', notes: 'fileText', files: 'paperclip', details: 'info' };
+  const TAB_ICONS = { overview: 'activity', receipts: 'truck', followup: 'send', lines: 'list', notes: 'fileText', files: 'paperclip', details: 'info' };
   const tabIds = TABS[stage].filter((id) => sections[id]);
   const uid = key.replace(/[^A-Za-z0-9_-]/g, '-');
   let current = focus === 'attachments' && sections.files ? 'files' : 'overview';
@@ -638,7 +654,7 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
   ctx.lockEvents?.addEventListener('change', onLocks);
   if (stage === 'active' && listed && ctx.lockOf?.(order)) checkLock(false);
   ctx.clock?.addEventListener('tick', onClock);
-  modal.setContent(h('div', { class: 'pd', 'data-stage': stage }, head, lockBox, facts, renewNote, markBox?.el || null, main));
+  modal.setContent(h('div', { class: 'pd', 'data-stage': stage }, head, lockBox, facts, renewNote, markBox?.el || null, ownerBox?.el || null, main));
   footer = [
     onUseAgain ? h('button', { type: 'button', class: 'btn', 'data-testid': 'po-details-use', onclick: () => { modal.close(); onUseAgain(); } }, icon('copy', { size: 16 }), t('or.useAgain')) : null,
     onRenew && stage === 'active' ? h('button', { type: 'button', class: 'btn', 'data-testid': 'po-details-renew', title: t('rn.renewTipShort'), onclick: () => { modal.close(); onRenew(); } }, icon('calendar', { size: 16 }), t('rn.renew')) : null,
@@ -659,6 +675,14 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
   if (listed) readLastBooked();
 
   if (listed) {
+    // As read last in this page (1.66, TalentiaService.cachedDetail): shown at once, while they are read again.
+    const known = ctx.service.cachedDetail?.('lines', order);
+    if (known?.lines) {
+      lines = known.lines;
+      setCount('lines', lines.length);
+      renderLines();
+      if (factsLife) renderFacts(factsLife);
+    }
     linesRead.finally(() => {
       linesPending = false;
       if (!modal.open) return;

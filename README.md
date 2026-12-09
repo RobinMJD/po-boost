@@ -4,7 +4,7 @@
 
 PO Boost is a Microsoft Edge extension for people who buy through Talentia Finance. It works through your own Talentia session and Talentia's own pages, with checks and shortcuts around them: the same work, just faster and nicer.
 
-Current version: **v1.64.4**
+Current version: **v1.66.0**
 
 ![PO Boost's purchase orders, by stage](store/assets/en/1-purchase-orders.png)
 
@@ -14,10 +14,12 @@ Current version: **v1.64.4**
 - **Duplicate protection.** A possible duplicate is shown before sending, and a send interrupted halfway is never repeated blindly.
 - **Each purchase order followed to the end.** Its status in one line, every approval level and who it waits for (from VDoc), your next action, and what is received against the time gone.
 - **Receipts.** Enter what was received line by line, or this month's receipts of all your purchase orders in one screen. PO Boost checks the quantities first, books each receipt once, then checks it on Talentia's list. The latest receipt can be cancelled while finance has not validated its month.
-- **Every purchase order, closed ones too.** Talentia's full list (*Tous*): purchase orders received in full or closed, however old, with quick filters and a period.
-- **Finance pages.** Where the money stands, spend analysis, your budget lines, and the reports finance asks for, as Excel or CSV, counting every purchase order Talentia lists you, with a status filter.
+- **Every purchase order, closed ones too.** Talentia's full list (*Tous*): purchase orders received in full or closed, however old, with quick filters and a period. The last lists show the moment PO Boost opens, and active purchase orders are read first.
+- **Finance pages.** Where the money stands against last year, spend analysis, lead times, dormant commitments, year-end forecasts, supplier pages and department scorecards, your budget lines, and the reports finance asks for (a month-end closing pack too), as Excel or CSV, counting every purchase order Talentia lists you, for any period. Every figure opens the purchase orders behind it.
+- **Team monitoring.** The month's receipts person by person, approvals by approver, a receipt calendar, ready messages asking to receive or approve (for Teams or an e-mail), follow-ups, and a one-page summary per person.
+- **Owners.** Whose a purchase order really is, set once for everyone as a signed text of the purchase order in Talentia; colleagues shown by name.
 - **Notes.** Your own follow-up on a purchase order, kept in this browser, and shared notes kept in Talentia for everyone who opens it, each clearly said for whom.
-- **Everyday shortcuts.** Quick search (Ctrl+K), renewing a purchase order for its next period, covering for a colleague, favorites and tags, attachments, encrypted backups and shared templates.
+- **Everyday shortcuts.** Quick search (Ctrl+K), saved views, renewing a purchase order for its next period, covering for a colleague, favorites and tags, attachments, counts on the toolbar icon and an optional month-end reminder, encrypted backups and shared templates.
 - **English and French.**
 
 ## See It In Action
@@ -45,7 +47,7 @@ Screenshots use the built-in demo: every name, supplier and amount is made up.
    - **Try it with made-up data**: a demo in which nothing is sent anywhere.
 
    PO Boost shows the settings before it uses them; your browser then asks to let it reach those addresses, and no others.
-4. Choose the simplified or the advanced view, then **Sign in**: Talentia's sign-in opens in a background tab of a "PO Boost" group and closes once Talentia Finance answers.
+4. Choose the simplified or the advanced view (and your role: creating and receiving, monitoring, or both), then **Sign in**: Talentia's sign-in opens in a background tab of a "PO Boost" group and closes once Talentia Finance answers.
 
 The [user guide](docs/user-guide.md) explains every page.
 
@@ -69,9 +71,10 @@ See [`docs/organization-settings.sample.json`](docs/organization-settings.sample
 
 - PO Boost has no server of its own and no analytics, tracking or advertising.
 - It talks only to the addresses in your organization settings, through your own session, and to the address of a settings file when you load one from a link.
-- What it keeps (drafts, templates, purchase orders sent, receipts entered, notes, preferences) stays in your browser. Backups are encrypted with a password you choose.
+- What it keeps (drafts, templates, purchase orders sent, receipts entered, notes, follow-ups, colleagues' names, preferences) stays in your browser. Backups are encrypted with a password you choose.
 - It never sees a password. It reads Talentia's session cookies only to keep a one-way digest of them, so that a receipt page left open after a crash is closed in the right session.
-- Every write to Talentia (a purchase order, a receipt, a cancellation, a file, a shared note) happens only after you confirm it, and is checked on Talentia's own lists afterwards. A few reads change Talentia's state as its own pages do, without asking, and save nothing: checking whether a locked purchase order still is (or reading its lines when Talentia offers no view of it) opens its receipt page and leaves it at once (*Abandonner*); a receipt page left open by a crash is left at the next start; opening a purchase order's view makes Talentia keep its shared notes there. [SECURITY.md](SECURITY.md) says when, and why.
+- Every write to Talentia (a purchase order, a receipt, a cancellation, a file, a shared note, an owner) happens only after you confirm it, and is checked on Talentia's own lists afterwards. A few reads change Talentia's state as its own pages do, without asking, and save nothing: checking whether a locked purchase order still is (or reading its lines when Talentia offers no view of it) opens its receipt page and leaves it at once (*Abandonner*); a receipt page left open by a crash is left at the next start; opening a purchase order's view (for its lines, its notes or its owner, also ahead of time and in a gentle background scan) makes Talentia keep its shared notes there. [SECURITY.md](SECURITY.md) says when, and why.
+- It opens only the two purchase order functions of Talentia and, for colleagues' names, its list of users (when your account may), keeping only each login and name. The `alarms` permission and the optional `notifications` permission (asked for only when you turn the reminder on) keep the counts on its toolbar icon current and show an optional reminder (off by default); nothing is sent anywhere.
 - The demo runs a built-in copy of Talentia and VDoc in its tab: nothing is sent anywhere, and what you do in it stays apart from your own data.
 
 Read the complete [privacy policy](PRIVACY.md).
@@ -113,7 +116,7 @@ The mock is the extension's own copy of Talentia Finance and VDoc (`extension/li
 
 1. Set `version` in `extension/manifest.json`, add its line to [CHANGELOG.md](CHANGELOG.md), and write `docs/releases/vX.Y.Z.md`.
 2. `npm test`, then `npm run test:e2e`, from `dev/`.
-3. `npm run package` writes `dist/po-boost-X.Y.Z.zip`, with its SHA-256 and the SHA-256 of each file in it. It refuses, and says why, when the extension holds a file a release does not, a server is built in (`config.js` must be the released one, to the byte), the permissions, security policy or manifest keys are not the expected ones, the network rules are not exactly PO Boost's (Origin and Referer on its own requests to an organization's Talentia and VDoc paths, checked for more than one organization, installed by `background.js` alone), a development hook or console output is reachable, a file or an image's texts hold a token, a key, an e-mail address or an `http://` address, or a backup could be saved or read without its password. The same files give the same archive, byte for byte.
+3. `npm run package` writes `dist/po-boost-X.Y.Z.zip`, with its SHA-256 and the SHA-256 of each file in it. It refuses, and says why, when the extension holds a file a release does not, a server is built in (`config.js` must be the released one, to the byte), the permissions, security policy or manifest keys are not the expected ones, the network rules are not exactly PO Boost's (Origin and Referer on its own requests to an organization's Talentia and VDoc paths, checked for more than one organization, installed by `background.js` alone), code opens a Talentia function other than `ENGDE`, `ENRDE` and `USERS` (or reads Talentia's administration beyond the list of users), a development hook or console output is reachable, a file or an image's texts hold a token, a key, an e-mail address or an `http://` address, or a backup could be saved or read without its password. The same files give the same archive, byte for byte.
 4. The same archive goes to the GitHub release and to the stores; [`store/`](store/README.md) holds the listing texts and images.
 
 ### Repository Layout

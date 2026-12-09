@@ -5,7 +5,8 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { crc32, deflateSync } from 'node:zlib';
-import { checkRelease, zip, unzip, netRuleProblems, pngTexts, EXTENSION, CHANGELOG, EXAMPLE_ORG, RELEASED_CONFIG } from '../../scripts/package.mjs';
+import { checkRelease, zip, unzip, netRuleProblems, pngTexts, talentiaFunctionProblems, EXTENSION, CHANGELOG, EXAMPLE_ORG, RELEASED_CONFIG } from '../../scripts/package.mjs';
+import { TalentiaClient } from '../../../extension/lib/talentia/client.js';
 import * as netRules from '../../../extension/lib/net-rules.js';
 import { CONFIG } from '../../../extension/config.js';
 import { buildDevExtension } from '../../scripts/build-dev.mjs';
@@ -49,7 +50,10 @@ describe('release', () => {
     const manifest = JSON.parse(files.get('manifest.json').toString('utf8'));
     assert.deepEqual([manifest.host_permissions, manifest.optional_host_permissions], [undefined, ['https://*/*']]);
     // unlimitedStorage (1.64.1): what PO Boost keeps is not cut at the browser's 10 MB.
-    assert.deepEqual(manifest.permissions, ['storage', 'unlimitedStorage', 'declarativeNetRequestWithHostAccess', 'cookies', 'tabGroups']);
+    // alarms (1.66): the icon's counts and the month-end reminder; notifications, optional: asked as the reminder is turned
+    // on, so that the update never turns PO Boost off until accepted.
+    assert.deepEqual(manifest.permissions, ['storage', 'unlimitedStorage', 'declarativeNetRequestWithHostAccess', 'cookies', 'tabGroups', 'alarms']);
+    assert.deepEqual(manifest.optional_permissions, ['notifications']);
     assert.equal(files.get('config.js').toString('utf8'), RELEASED_CONFIG);
     assert.match(manifest.content_security_policy.extension_pages, /(^|; )connect-src 'self' https:(;|$)/);
     assert.ok((await checkRelease(EXTENSION, { changelog: '| 0.0.1 | x |' })).problems.includes(`CHANGELOG.md: no line for ${version}`));
@@ -147,6 +151,8 @@ describe('release', () => {
       "\nReflect.get(chrome, 'x');\n",
       "\nchrome?.['declarative' + 'NetRequest'];\n",
       "\n\\u0063hrome.storage;\n",
+      // Of chrome.management, getSelf alone (1.66).
+      "\nchrome.management.uninstallSelf();\n",
     ];
     for (const trick of tricks) {
       assert.ok(problems(netRules, `${background}${trick}`).includes('background.js: the browser\'s APIs reached other than by their names'), trick);
@@ -220,7 +226,7 @@ describe('release', () => {
       const manifest = JSON.parse(files.get('manifest.json').toString('utf8'));
       await writeFile(path.join(tmp, 'manifest.json'), JSON.stringify({
         ...manifest, options_page: 'app.html', commands: {}, host_permissions: ['https://*/*'], optional_host_permissions: ['https://*/*', 'http://*/*'],
-        permissions: manifest.permissions.filter((p) => p !== 'unlimitedStorage').concat('downloads'),
+        permissions: manifest.permissions.filter((p) => p !== 'unlimitedStorage').concat('downloads'), optional_permissions: ['notifications', 'downloads'],
       }));
       await rm(path.join(tmp, 'org.js'));
       // The store lists PO Boost in the languages of _locales (1.64.3): each one complete, its description within 132 characters.
@@ -232,7 +238,8 @@ describe('release', () => {
       for (const expected of ['manifest.json: options_page is not expected', 'manifest.json: commands is not expected', 'manifest.json: host_permissions is not expected',
         '_locales/fr/messages.json: missing', '_locales/en_US/messages.json: no actionTitle', '_locales/en_US/messages.json: description over 132 characters',
         'manifest.json: optional host permissions are not https://*/*', 'org.js: missing',
-        'manifest.json: permissions are not storage, unlimitedStorage, declarativeNetRequestWithHostAccess, cookies, tabGroups']) {
+        'manifest.json: permissions are not storage, unlimitedStorage, declarativeNetRequestWithHostAccess, cookies, tabGroups, alarms',
+        'manifest.json: optional permissions are not notifications']) {
         assert.ok(problems.includes(expected), `${expected} in ${JSON.stringify(problems)}`);
       }
     } finally {
@@ -259,6 +266,27 @@ describe('release', () => {
     } finally {
       await rm(tmp, { recursive: true, force: true });
     }
+  });
+
+  it('opens only the PO, receipt and USERS functions of Talentia, and of USERS only its page and list (1.66)', async () => {
+    const { files } = await checkRelease(EXTENSION);
+    assert.deepEqual(talentiaFunctionProblems(files), []);
+    const client = files.get('lib/talentia/client.js').toString('utf8');
+    const changed = (name, text) => talentiaFunctionProblems(new Map([...files, [name, Buffer.from(text)]]));
+    assert.deepEqual(changed('lib/talentia/client.js', client.replace("'ENRDE', 'USERS'", "'ENRDE', 'USERS', 'PROFILE'")),
+      ['lib/talentia/client.js: opens other Talentia functions than ENGDE, ENRDE, USERS']);
+    assert.deepEqual(changed('lib/talentia/client.js', client.replace('    if (!OPENABLE_FUNCTIONS.includes(functionCode)) throw', '    if (false) throw')),
+      ['lib/talentia/client.js: opens other Talentia functions than ENGDE, ENRDE, USERS']);
+    assert.deepEqual(changed('lib/other.js', "http.request('/talentiafinance/dashboardFunction.action', { query: { function: 'USERS' } });"), ['lib/other.js: opens a Talentia function itself']);
+    for (const read of ["'/talentiafinance/services/private/api/users/actions'", "`dashboard/user.action?action=view&user=${id}`", "'/services/private/api/profiles/listview'"]) {
+      assert.deepEqual(changed('lib/other.js', `export const x = ${read};`), ["lib/other.js: reads Talentia's administration beyond USERS' list"], read);
+    }
+    assert.deepEqual(changed('lib/demo/talentia.js', "const x = 'dashboardFunction.action?function=PROFILE';"), [], 'the demo\'s copy of Talentia answers, opening nothing');
+    // Refused before any request.
+    const asked = [];
+    const talentia = new TalentiaClient({ baseUrl: 'https://talentia.example', fetchImpl: async (url) => { asked.push(url); throw new Error('no request expected'); } });
+    for (const code of ['PROFILE', 'CGPPG', 'users', '']) await assert.rejects(talentia.openFunction(code), /does not open/);
+    assert.deepEqual(asked, []);
   });
 
   it('makes the same archive from the same files, which gives them back as they are', () => {

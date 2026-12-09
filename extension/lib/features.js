@@ -9,10 +9,13 @@
 import { columnsSetting, exportColumnsSetting } from './stages.js';
 import { CREATE_MODES } from './wizard.js';
 import { coveringOf } from './cover.js';
+import { roleSetting, roleOf } from './roles.js';
+import { savedViewsSetting } from './saved-views.js';
 
 // The menu's sections, in order (a page without one is outside any section).
 export const GROUPS = Object.freeze([
   { id: 'purchasing', label: 'nav.group.purchasing' },
+  { id: 'monitoring', label: 'nav.group.monitoring' },
   { id: 'finance', label: 'nav.group.finance' },
 ]);
 
@@ -24,8 +27,17 @@ export const PAGES = Object.freeze([
   { id: 'new', icon: 'plus', label: 'nav.new', group: 'purchasing', menu: 'button' },
   { id: 'orders', icon: 'list', label: 'nav.orders', group: 'purchasing' },
   { id: 'templates', icon: 'layers', label: 'nav.templates', group: 'purchasing', feature: 'templates', menu: false, parent: 'new' },
+  // Monitoring (1.66): who is to receive or approve what, and a person's one-page summary (reached from it; `entity`: one
+  // person's, their code in the address).
+  { id: 'team', icon: 'users', label: 'nav.team', group: 'monitoring', feature: 'team' },
+  { id: 'person', icon: 'user', label: 'nav.person', group: 'monitoring', feature: 'team', menu: false, parent: 'team', entity: true },
   { id: 'overview', icon: 'pieChart', label: 'nav.overview', group: 'finance', feature: 'overview' },
   { id: 'analysis', icon: 'barChart', label: 'nav.analysis', group: 'finance', feature: 'analysis' },
+  // Department scorecards, each department's own page, and a supplier's page, reached by links and quick search (1.66;
+  // `entity`: the page of one supplier or department, its code in the address).
+  { id: 'departments', icon: 'grid', label: 'nav.departments', group: 'finance', feature: 'departments' },
+  { id: 'department', icon: 'grid', label: 'nav.department', group: 'finance', feature: 'departments', menu: false, parent: 'departments', entity: true },
+  { id: 'supplier', icon: 'truck', label: 'nav.supplier', group: 'finance', feature: 'suppliers', menu: false, entity: true },
   { id: 'budgets', icon: 'target', label: 'nav.budgets', group: 'finance', feature: 'budgets' },
   { id: 'reports', icon: 'download', label: 'nav.reports', group: 'finance', feature: 'reports' },
   { id: 'settings', icon: 'sliders', label: 'nav.settings', last: true },
@@ -37,8 +49,11 @@ export const FEATURES = Object.freeze([
   { id: 'approvals', group: 'purchasing', icon: 'users' },
   { id: 'marks', group: 'purchasing', icon: 'star' },
   { id: 'pace', group: 'purchasing', icon: 'activity' },
+  { id: 'team', group: 'monitoring', icon: 'users' },
   { id: 'overview', group: 'finance', icon: 'pieChart' },
   { id: 'analysis', group: 'finance', icon: 'barChart' },
+  { id: 'suppliers', group: 'finance', icon: 'truck' },
+  { id: 'departments', group: 'finance', icon: 'grid' },
   { id: 'budgets', group: 'finance', icon: 'target' },
   { id: 'reports', group: 'finance', icon: 'download' },
 ]);
@@ -86,8 +101,9 @@ const isMap = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
 // The optional features turned off for the advanced view, in Settings' order (whatever the view shown now).
 export const featuresOff = (settings) => FEATURES.filter((f) => isMap(settings?.features) && settings.features[f.id] === false).map((f) => f.id);
 
-// Whether two settings show the same pages and features: otherwise the menu and the page are drawn again.
-export const sameInterface = (a, b) => viewOf(a) === viewOf(b) && featuresOff(a).join() === featuresOff(b).join();
+// Whether two settings show the same pages and features, and Home the same (the role, 1.66): otherwise the menu and the
+// page are drawn again.
+export const sameInterface = (a, b) => viewOf(a) === viewOf(b) && featuresOff(a).join() === featuresOff(b).join() && roleOf(a) === roleOf(b);
 
 // The `features` setting with only `ids` turned off (the ones PO Boost knows: a backup of a newer PO Boost may name others).
 const featuresWithOff = (ids) => Object.fromEntries(FEATURES.filter((f) => (ids || []).includes(f.id)).map((f) => [f.id, false]));
@@ -95,7 +111,9 @@ const featuresWithOff = (ids) => Object.fromEntries(FEATURES.filter((f) => (ids 
 // The interface chosen, as a backup holds it (lib/backup.js): the view (null until chosen), the features turned off for
 // the advanced view, the list preferences (colleagues' POs shown when a list opens, compact lists, the columns each
 // stage of Purchase orders shows: null until chosen), how a new PO is filled in (lib/wizard.js: null until chosen), the
-// colleagues covered for (lib/cover.js: null for none), and the columns each stage's export holds (null until chosen).
+// colleagues covered for (lib/cover.js: null for none), and the columns each stage's export holds (null until chosen);
+// the user's role (1.66, lib/roles.js: what Home shows first; null until chosen); the views of Purchase orders saved
+// (1.66, lib/saved-views.js: null for none).
 export const interfaceOf = (settings) => ({
   view: hasChosenView(settings) ? settings.view : null,
   featuresOff: featuresOff(settings),
@@ -105,6 +123,8 @@ export const interfaceOf = (settings) => ({
   createMode: CREATE_MODES.includes(settings?.createMode) ? settings.createMode : null,
   covering: coveringOf(settings).length ? coveringOf(settings) : null,
   exportColumns: exportColumnsSetting(settings?.exportColumns),
+  role: roleSetting(settings?.role),
+  savedViews: savedViewsSetting(settings?.savedViews),
 });
 
 // Settings with an interface (interfaceOf's shape) applied, the other settings kept.
@@ -118,6 +138,8 @@ export const withInterface = (settings, value) => ({
   ...(CREATE_MODES.includes(value.createMode) ? { createMode: value.createMode } : {}),
   ...(Array.isArray(value.covering) ? { covering: coveringOf({ covering: value.covering }) } : {}),
   ...(exportColumnsSetting(value.exportColumns) ? { exportColumns: exportColumnsSetting(value.exportColumns) } : {}),
+  ...(roleSetting(value.role) ? { role: value.role } : {}),
+  ...(savedViewsSetting(value.savedViews) ? { savedViews: savedViewsSetting(value.savedViews) } : {}),
 });
 
 // Settings with feature `id` turned on or off (the advanced view's choice, kept whatever the view).

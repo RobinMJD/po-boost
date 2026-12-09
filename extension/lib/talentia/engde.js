@@ -313,7 +313,9 @@ const isTextsPage = (html) => /path=manageTextAttachment\/entity\b/.test(String(
 const textFormPath = (html) => (/path=manageTextAttachment\/(addTextAttachment|update)\b/.exec(String(html || '')) || [])[1] || null;
 
 export class EngdeSession {
-  constructor(client, { sid, csrf }, fn = 'ENGDE') {
+  // `html`: the function's criteria page as it opened (its pickers: the user lookup, lib/talentia/users.js, 1.66).
+  constructor(client, { sid, csrf, html = '' }, fn = 'ENGDE') {
+    this.criteriaHtml = html;
     this.client = client;
     this.http = client.http;
     this.fn = fn;
@@ -955,7 +957,9 @@ export class EngdeSession {
 
   // Read-only view of an existing PO (also exposes line lookups). Follows the "view" action Talentia offers for the
   // row; only ENGDE, where the URL was captured, may fall back to building it. Returns null when there is no view.
-  async openView(order) {
+  // `background`: opened by PO Boost on its own (the owner scan), not by the user: not told to onView, so that reads
+  // ahead never open it again (ui/po-preload.js).
+  async openView(order, { background = false } = {}) {
     this.copyTextsPath = null;
     this.viewedId = null;
     const actions = await this.rowActions(order);
@@ -964,10 +968,15 @@ export class EngdeSession {
     if (!view && this.fn !== 'ENGDE') return null;
     const path = view || viewPath(order.id, this.sid);
     const res = await this.http.request(path, { label: `view PO (${this.fn})` });
+    // Asked, answered or not: Talentia may have moved the PO's texts to its working copy (1.66: told to onView).
+    if (!background) try { this.client.onView?.(order); } catch { /* never in the way of a read */ }
     this.check(res, 'view PO');
     this.absorb(res.text, 'view');
     this.lineForm = { consultations: P.extractConsultationPayloads(res.text), dropdowns: P.extractDropdownPayloads(res.text) };
     this.viewDate = P.extractInputValue(res.text, 'dateEngagement') || '';
+    // Its requester's name, told to the client's onRequester (1.66, lib/people.js).
+    const requester = P.extractRequesterName(res.text);
+    if (requester?.name) this.client.onRequester?.(requester);
     this.attachmentsPath = P.extractAttachmentsPaths(res.text).map((found) => attachmentsPagePath(found, { id: order.id, sid: this.sid })).find(Boolean) || null;
     this.copyTextsPath = P.extractTextsPaths(res.text).map((found) => copyTextsPagePath(found, { id: order.id, sid: this.sid })).find(Boolean) || null;
     this.viewedId = String(order.id);

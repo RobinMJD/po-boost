@@ -43,6 +43,9 @@ test('the demo: made-up purchase orders from the built-in copy of Talentia and V
   assert.match(await app.getByTestId('demo-chip').innerText(), /Demo/);
   // Its purchase orders: in approval (with VDoc's levels), to receive.
   await app.getByTestId('nav-orders').click();
+  // Talentia's full list read by itself once connected, after the approved POs (1.66): there before All is opened.
+  await app.waitForFunction(() => window.__poBoost.service.closedOrders?.ok === true && !document.querySelector('[data-testid^="stage-wait-"]'), null, { timeout: 30000 });
+  assert.equal(await app.getByTestId('stage-active').getAttribute('aria-selected'), 'true');
   await app.getByTestId('stage-all').click();
   const table = app.getByTestId('talentia-table');
   await table.locator('tr[data-po="95984"]').waitFor({ timeout: 30000 });

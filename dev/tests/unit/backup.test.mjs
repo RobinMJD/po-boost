@@ -165,7 +165,7 @@ describe('import', () => {
     assert.deepEqual(h0.lastSeen, { status: '2', statusLabel: 'Workflow externe', amount: 19440, received: 0, at: NOW - 3600000 });
     assert.deepEqual(updates.recentValues, { supplier: [{ code: 'F900607', label: 'F900607' }], unit: [{ code: 'J', label: 'J' }] });
     assert.deepEqual(added, {
-      templates: [t0.id], drafts: 1, sent: 1, marks: 0, marksLater: 0, marksNoRoom: 0, marksLeftOut: 0, tags: 0, tagsLeftOut: 0, budgets: 0, notes: 0, recent: 2,
+      templates: [t0.id], drafts: 1, sent: 1, marks: 0, marksLater: 0, marksNoRoom: 0, marksLeftOut: 0, tags: 0, tagsLeftOut: 0, budgets: 0, notes: 0, followups: 0, owners: 0, recent: 2,
       language: null, startPage: null, interface: null,
     });
     assert.ok(!('settings' in updates), 'the language is left as it is unless ticked');
@@ -395,6 +395,30 @@ describe('import', () => {
     }
   });
 
+  it('carries the owners of POs kept in this browser (1.66); one here is never replaced, and a damaged one refuses the file', () => {
+    const poOwners = {
+      '100001|96101': { login: 'jroe', name: 'Jane ROE', by: { login: 'jdoe', name: 'John DOE' }, on: '2026-11-20', at: NOW - 2000 },
+      '100001|96102': { login: 'mpoe', name: '', by: null, on: '', at: NOW - 1000 },
+    };
+    const file = roundTrip(buildBackup({ poOwners }, { now: NOW }).file);
+    assert.deepEqual(file.poOwners, [
+      { company: '100001', number: '96102', owner: { login: 'mpoe', name: '' }, setBy: null, on: '', at: new Date(NOW - 1000).toISOString() },
+      { company: '100001', number: '96101', owner: { login: 'jroe', name: '' }, setBy: { login: 'jdoe', name: '' }, on: '2026-11-20', at: new Date(NOW - 2000).toISOString() },
+    ], 'latest first; logins only: colleagues\' names stay in this browser');
+    assert.ok(!('poOwners' in buildBackup({ poOwnerCache: { '100001|96103': { record: { login: 'x' }, readAt: NOW } } }, { now: NOW }).file), 'never those read from Talentia');
+    const here = { '100001|96102': { login: 'other', name: '', at: 1 } };
+    const plan = planImport(file, { poOwners: here }, { now: NOW, unlocked: true });
+    assert.deepEqual([plan.inFile.owners, plan.owners.add.map((o) => o.number), plan.owners.present, plan.owners.differ], [2, ['96101'], 0, 1]);
+    const { updates, added } = applyImport(plan, { ...everything(plan), owners: true }, { poOwners: here }, { now: NOW });
+    assert.equal(added.owners, 1);
+    assert.deepEqual(updates.poOwners['100001|96101'], { ...poOwners['100001|96101'], name: '', by: { login: 'jdoe', name: '' } });
+    assert.equal(updates.poOwners['100001|96102'].login, 'other', 'kept as here');
+    for (const bad of [{ ...file.poOwners[0], number: 'PO1' }, { ...file.poOwners[0], owner: { login: 'not a code' } }, { ...file.poOwners[0], owner: null }, 'x']) {
+      assert.throws(() => planImport({ ...file, poOwners: [file.poOwners[1], bad] }, {}, { now: NOW, unlocked: true }),
+        (err) => err instanceof ImportError && err.code === 'damaged' && err.detail.part === 'owners' && err.detail.index === 2, JSON.stringify(bad));
+    }
+  });
+
   it('refuses a damaged fingerprint section', async () => {
     const stored = { poMarks: { tags: [{ id: 'g_a', name: 'A', color: 'blue' }], pos: { '100001|1': { fav: true, tags: ['g_a'], desc: 'x', at: 1 } }, pending: [] } };
     const { section } = await exportMarks({ marks: stored.poMarks }, { salt: 'abcdefghijklmnop' });
@@ -470,14 +494,14 @@ describe('import', () => {
     const file = roundTrip(buildBackup({ settings }, { now: NOW }).file);
     assert.deepEqual(file.preferences, { language: 'en', view: 'advanced', featuresOff: ['templates'], includeColleagues: true });
     assert.deepEqual(roundTrip(buildBackup({ settings: { lang: 'en' } }, { now: NOW }).file).preferences, { language: 'en' }, 'none chosen, none written');
-    const value = { view: 'advanced', featuresOff: ['templates'], includeColleagues: true, compactLists: false, columns: null, createMode: null, covering: null, exportColumns: null };
+    const value = { view: 'advanced', featuresOff: ['templates'], includeColleagues: true, compactLists: false, columns: null, createMode: null, covering: null, exportColumns: null, role: null, savedViews: null };
     assert.deepEqual(planImport(file, {}, { now: NOW, unlocked: true }).interface, { value, suggested: true });
     assert.deepEqual(planImport(file, { settings: { view: 'simple' } }, { now: NOW, unlocked: true }).interface, { value, suggested: false });
     assert.equal(planImport(file, { settings }, { now: NOW, unlocked: true }).interface, null, 'the same here: not offered');
     // What the file does not say stays as it is here; what this PO Boost does not know is left out.
     const partial = { format: 'po-boost-backup', formatVersion: 1, preferences: { language: 'en', featuresOff: ['pace', 'cockpit'], view: 'expert' } };
     assert.deepEqual(planImport(partial, { settings: { view: 'simple', dense: true } }, { now: NOW, unlocked: true }).interface.value,
-      { view: 'simple', featuresOff: ['pace'], includeColleagues: false, compactLists: true, columns: null, createMode: null, covering: null, exportColumns: null });
+      { view: 'simple', featuresOff: ['pace'], includeColleagues: false, compactLists: true, columns: null, createMode: null, covering: null, exportColumns: null, role: null, savedViews: null });
     const current = { settings: { lang: 'en', view: 'simple', startPage: 'new', dense: true } };
     const plan = planImport(file, current, { language: 'en', now: NOW, unlocked: true });
     assert.deepEqual(applyImport(plan, { templates: new Set(), interface: false }, current, { now: NOW }).updates, {}, 'not ticked: nothing written');
@@ -485,6 +509,16 @@ describe('import', () => {
     assert.deepEqual(updates.settings, { lang: 'en', view: 'advanced', startPage: 'new', features: { templates: false }, colleagues: true, dense: true },
       'compact lists, which the file does not say, stay as they are here');
     assert.deepEqual(added.interface, { ...value, compactLists: true });
+    // The role (1.66) travels with it: written once chosen, one this PO Boost does not know left out.
+    const role = roundTrip(buildBackup({ settings: { ...settings, role: 'monitor' } }, { now: NOW }).file);
+    assert.equal(role.preferences.role, 'monitor');
+    assert.equal(applyImport(planImport(role, { settings }, { now: NOW, unlocked: true }), { templates: new Set(), interface: true }, { settings }, { now: NOW }).updates.settings.role, 'monitor');
+    assert.equal(planImport({ ...role, preferences: { ...role.preferences, role: 'boss' } }, { settings }, { now: NOW, unlocked: true }).interface, null);
+    // Saved views of Purchase orders (1.66) travel with it too, each checked.
+    const views = [{ id: 'v_abc123', name: 'Due this month', pinned: true, state: { stage: 'active', filter: 'due', scope: 'all', search: 'x'.repeat(200) } }, { id: 'bad', name: 'x' }];
+    const viewsFile = roundTrip(buildBackup({ settings: { ...settings, savedViews: views } }, { now: NOW }).file);
+    assert.deepEqual(viewsFile.preferences.savedViews.map((v) => [v.id, v.name, v.pinned, v.state.filter, v.state.search.length]), [['v_abc123', 'Due this month', true, 'due', 80]]);
+    assert.deepEqual(applyImport(planImport(viewsFile, { settings }, { now: NOW, unlocked: true }), { templates: new Set(), interface: true }, { settings }, { now: NOW }).updates.settings.savedViews.map((v) => v.name), ['Due this month']);
     // The colleagues covered for (1.34) travel with the interface.
     const covering = roundTrip(buildBackup({ settings: { ...settings, covering: ['ASMITH', 'bdurand', 'asmith', '<b>'] } }, { now: NOW }).file);
     assert.deepEqual(covering.preferences.covering, ['asmith', 'bdurand']);

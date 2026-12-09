@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import {
   marksOf, emptyMarks, setFavorite, setManaged, isManaged, addTag, removeTag, createTag, renameTag, recolorTag, deleteTag, isFollowed, isFavorite, matchesMarks,
   markCounts, tagProblem, cleanTagName, poFingerprint, newSalt, exportMarks, readMarksSection, matchFingerprints, mapTags, mergeMarks,
-  splitKey, addPending, resolvePending, withDescriptions, TAG_COLORS, MARK_LIMITS,
+  splitKey, addPending, resolvePending, withDescriptions, tagInUse, TAG_COLORS, MARK_LIMITS,
 } from '../../../extension/lib/marks.js';
 
 const po = (number, description = `PO ${number}`, company = '100001') => ({ company, number, description });
@@ -25,6 +25,13 @@ describe('favorites and tags', () => {
     m = removeTag(m, a, tag.id, NOW);
     assert.equal(m.pos['100001|95890'], undefined, 'neither starred nor tagged: no longer followed');
     assert.deepEqual(setFavorite(emptyMarks(), { company: '100001', number: '' }, true).pos, {}, 'not a PO: nothing kept');
+  });
+
+  it('a tag is in use on a PO shown or on one a backup brought that Talentia has not shown yet', () => {
+    const { marks, tag } = createTag(emptyMarks(), 'Q4');
+    assert.equal(tagInUse(marks, tag.id), false);
+    assert.equal(tagInUse(addTag(marks, po('1'), tag.id, NOW), tag.id), true);
+    assert.equal(tagInUse({ ...marks, pending: [{ tags: [tag.id] }] }, tag.id), true, 'held by a pending mark');
   });
 
   it('marks a colleague\'s PO managed by the user, on its own or with a star and tags; never one of the user\'s own', () => {

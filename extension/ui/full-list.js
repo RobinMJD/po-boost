@@ -1,12 +1,17 @@
 // Talentia's full list of POs (1.65): its receipts function's "Tous" (the usual list, its POs received in full and its
-// closed ones), read for the Finance pages as Purchase orders reads it for Closed and All: once signed in, again after 10
-// minutes, or on a Refresh. app.js keeps what it says in the ledger; the page then reads the ledger again
+// closed ones), read for the Finance pages as Purchase orders reads it for Closed and All: once signed in unless read in the
+// last 6 hours (1.66: in this page, kept with the lists, or as the ledger says; its time is said), or on a Refresh.
+// Connecting reads it too when due, behind the approved POs (1.66, lib/talentia/service.js): a page opening meanwhile
+// follows that read. app.js keeps what it says in the ledger; the page then reads the ledger again
 // (ctx.onLedgerChange), its figures counting the POs received in full or closed PO Boost never saw open.
 import { h, icon } from './dom.js';
 import { toast, dataWait } from './components.js';
 import { t, getLanguage, errorText } from '../lib/i18n.js';
 import { displayDateTime } from '../lib/format.js';
 import { STATE_FILTERS } from '../lib/insights.js';
+import { tabHidden } from '../lib/visibility.js';
+import { recall } from '../lib/prefs-memory.js';
+import { fullListRecent } from './last-lists.js';
 
 export const FULL_LIST_FRESH = 10 * 60e3;
 
@@ -24,15 +29,19 @@ const quietOf = (run) => {
 // When a read begun here threw (a sign-out), by service: not tried again by itself for 10 minutes (no loop).
 const failed = new WeakMap();
 
-// Reads it when signed in and this company's last read is missing or older than 10 minutes (`force`: anyway), unless a
-// read is on its way (that one is waited for). Resolves once it ends (false: it failed); null when nothing is read. A
-// failure thrown (a sign-out) is said once; one Talentia answered is said where the figures say what they cover.
-export function readFullList(ctx, { force = false } = {}) {
+// Reads it when signed in and this company's last read in full is older than 6 hours or not known (1.66, `ledger`: the
+// page's, else as seen when PO Boost connected; `force`: anyway), unless a read is on its way (that one is waited for).
+// One that Talentia answered with a failure is not read again by itself for 10 minutes. Resolves once it ends (false: it
+// failed); null when nothing is read. A failure thrown (a sign-out) is said once; one Talentia answered is said where
+// the figures say what they cover. Not by itself while PO Boost's tab is hidden (1.66): the page is drawn again as it
+// shows, and reads it then.
+export function readFullList(ctx, { force = false, ledger = null } = {}) {
   const service = ctx.service;
   if (!connected(service) || typeof service.loadClosedOrders !== 'function') return null;
   if (reading(service)) return quietOf(service.closedLoading);
+  if (!force && tabHidden()) return null;
   const known = knownOf(service);
-  if (!force && known && Date.now() - known.at < FULL_LIST_FRESH) return null;
+  if (!force && ((known && Date.now() - known.at < FULL_LIST_FRESH) || fullListRecent(ctx, service.company, { ledger }))) return null;
   const last = failed.get(service);
   if (!force && last && last.company === service.company && Date.now() - last.at < FULL_LIST_FRESH) return null;
   const company = service.company;
@@ -80,7 +89,8 @@ export function fullListNote(ctx, full) {
 
 // The status filter of the Finance pages: every PO, or those of one state (lib/insights.js STATE_FILTERS).
 export const stateLabel = (id) => (id === 'all' ? t('ov.state.all') : t(`ana.state.${id}`));
-export const keptState = (key) => (STATE_FILTERS.includes(sessionStorage.getItem(key)) ? sessionStorage.getItem(key) : 'all');
+// As this tab kept it, else as remembered across sessions (1.66, lib/prefs-memory.js).
+export const keptState = (key) => [sessionStorage.getItem(key), recall(key)].find((v) => STATE_FILTERS.includes(v)) || 'all';
 
 // A select of it, as the period's (`label.ov-period`): `testId`, the choice `value`, `onChange(next)`.
 export function stateSelect({ testId, value, onChange }) {

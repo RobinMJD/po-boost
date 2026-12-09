@@ -13,6 +13,7 @@ import { setLanguage, getLanguage, t, tn, errorText } from './lib/i18n.js';
 import { newDraft, isEmptyDraft } from './lib/model.js';
 import { h, icon, logo, clear, debounce } from './ui/dom.js';
 import { toast, busyClick, openModal } from './ui/components.js';
+import { openExternal } from './ui/open.js';
 import { installTooltips, hideTooltip } from './ui/tooltip.js';
 import { recordOrders } from './lib/ledger.js';
 import { receiptMonthsOf, observe, setNotRequired, dayTimeLeft, receiptDueDay } from './lib/receipt-months.js';
@@ -21,6 +22,12 @@ import { locksOf, withLock, lockOf, lockKey, dueForCheck, dueAmong, LOCK_RECHECK
 import { unitsMapOf, withPoUnits, prunePoUnits } from './lib/po-units.js';
 import { ratesMapOf, withPoRate, prunePoRates } from './lib/po-rates.js';
 import { notesMapOf, withPoNote } from './lib/po-notes.js';
+import {
+  peopleOf, withPeople, vdocCreatorNames, withDirectory, directoryPlan, directoryReadOf, directoryReadsOf, withDirectoryRead, directoryAfter, directoryAgrees, accountKey,
+  directoryOutcome,
+} from './lib/people.js';
+import { readUserDirectory } from './lib/talentia/users.js';
+import { setPeople, peopleEvents } from './ui/people.js';
 import { renewHiddenMapOf, withRenewHidden } from './lib/renew.js';
 import { recordVdocBudgets } from './lib/budgets.js';
 import { todayIso } from './lib/format.js';
@@ -35,10 +42,25 @@ import { renderOverview } from './views/overview.js';
 import { renderAnalysis } from './views/analysis.js';
 import { renderBudgets } from './views/budgets.js';
 import { renderReports } from './views/reports.js';
+import { renderTeam } from './views/team.js';
+import { renderPerson } from './views/person.js';
+import { withGone } from './lib/followups.js';
+import { renderSupplier } from './views/supplier.js';
+import { renderDepartments, renderDepartment } from './views/departments.js';
 import { openPalette } from './ui/palette.js';
 import { createReceiptLedger, PAGE_LOCK } from './lib/receipt-ledger.js';
 import { sessionMarkOf, withSessionMark, MARKS_KEY } from './lib/talentia/session-mark.js';
 import { setDemoAddresses, demoAddress } from './lib/demo/guard.js';
+import { watchIconBadge } from './ui/icon-badge.js';
+import { createFreshness } from './ui/freshness.js';
+import { isLocal } from './ui/install-mark.js';
+import { createOwnership } from './lib/talentia/owners.js';
+import { tagOwners, mineOf } from './lib/owner.js';
+import { withMine } from './lib/ledger.js';
+import { installLastLists } from './ui/last-lists.js';
+import { whenShown, everyWhileShown } from './lib/visibility.js';
+import { usePrefsStorage } from './lib/prefs-memory.js';
+import { savedViewsNav } from './ui/saved-views.js';
 
 const VERSION = chrome.runtime.getManifest().version;
 
@@ -47,6 +69,8 @@ const VERSION = chrome.runtime.getManifest().version;
 const DEMO = CONFIG.demo ? await (await import('./lib/demo/engine.js')).startDemo({ origin: CONFIG.baseUrl }) : null;
 const fetchImpl = DEMO?.fetch;
 if (DEMO) setDemoAddresses(DEMO.addresses);
+// The demo's remembered choices stay in its page (1.66, lib/prefs-memory.js).
+if (DEMO) usePrefsStorage(DEMO.pageStorage);
 const httpLog = [];
 
 // The tab's icon, with the version in its address: after an update the browser shows the current logo, not one it kept.
@@ -101,6 +125,10 @@ const ctx = {
 // Each page's screen (the menu itself: lib/features.js).
 const RENDER = {
   home: renderHome, new: renderNewPo, orders: renderOrders, templates: renderTemplates, overview: renderOverview, analysis: renderAnalysis, budgets: renderBudgets, reports: renderReports, settings: renderSettings,
+  // Monitoring: the Team page and a person's summary (1.66).
+  team: renderTeam, person: renderPerson,
+  // A supplier's page, department scorecards and one department's (1.66).
+  supplier: renderSupplier, departments: renderDepartments, department: renderDepartment,
 };
 
 let currentView = null;
@@ -250,8 +278,14 @@ function renderNav() {
     nav.append(h('a', {
       href: `#${page.id}`, 'aria-current': current === page.id ? 'page' : null, 'data-testid': `nav-${page.id}`, title: sidebarCollapsed ? name : null,
     }, icon(page.icon), h('span', { class: 'lbl' }, name)));
+    // Its saved views pinned (1.66, ui/saved-views.js).
+    if (page.id === 'orders') {
+      const shown = ctx.route === 'orders' ? new URLSearchParams(location.hash.split('?')[1] || '').get('view') : null;
+      nav.append(...savedViewsNav(ctx, { collapsed: sidebarCollapsed, current: shown }));
+    }
   }
 }
+ctx.rerenderNav = () => renderNav();
 
 function setSidebar(collapsed) {
   sidebarCollapsed = collapsed;
@@ -288,7 +322,12 @@ function renderBrand() {
     h('div', { class: 'foot-row' },
       h('div', { class: 'lang-switch', role: 'group', 'aria-label': t('st.language') }, langBtn('en', 'EN'), langBtn('fr', 'FR')),
       maskButton()),
-    h('div', { class: 'version' }, version));
+    h('div', { class: 'version' }, version, isLocal() ? localTag() : null));
+}
+
+// A local copy, loaded unpacked (1.66, ui/install-mark.js): said by the version.
+function localTag() {
+  return h('span', { class: 'local-tag', 'data-testid': 'local-tag', title: t('app.localTip') }, t('app.local'));
 }
 
 // Amounts hidden for a demo (ui/money-mask.js): on or off in one click, beside the language.
@@ -357,6 +396,8 @@ function applySettings(next) {
   ctx.settings = { ...ctx.settings, ...(next && typeof next === 'object' ? next : {}) };
   applyFlags();
   if (welcome?.open && hasChosenView(ctx.settings)) welcome.close();
+  // Saved views changed (here or in another tab): the menu's pinned ones follow (1.66).
+  if (JSON.stringify(before.savedViews ?? null) !== JSON.stringify(ctx.settings.savedViews ?? null)) renderNav();
   if (sameInterface(before, ctx.settings)) return;
   renderChrome();
   if (ctx.route === 'settings') ctx.onSettingsChange?.();
@@ -382,6 +423,17 @@ const STATUS_STYLE = {
   connecting: 'busy', connected: 'ok', signed_out: 'warn', expired: 'warn', error: 'bad', no_access: 'bad', idle: '', waiting: 'wait',
 };
 
+// "Connected to Talentia": the name opens Talentia Finance in a new tab.
+function connectedLabel() {
+  const url = `${ctx.config.baseUrl}/talentiafinance/`;
+  const link = h('a', {
+    href: url, class: 'pill-link', target: '_blank', rel: 'noopener noreferrer', 'data-testid': 'open-talentia-link', title: t('s.openTalentia'),
+    onclick: (e) => { e.preventDefault(); openExternal(url); },
+  }, 'Talentia');
+  const [before, after = ''] = t('s.connectedTo').split('{link}');
+  return h('span', null, before, link, after);
+}
+
 function renderTopbar() {
   const bar = clear(document.getElementById('topbar'));
   const st = ctx.signInFlow.state ? 'waiting' : ctx.service.state.status;
@@ -392,7 +444,7 @@ function renderTopbar() {
   const user = ctx.service.state.user;
   const pill = h('span', { class: `pill ${STATUS_STYLE[st] || ''}`, 'data-testid': 'session-pill', 'data-status': st },
     h('span', { class: 'dot' }),
-    label,
+    st === 'connected' ? connectedLabel() : label,
     st === 'connected' && user ? h('small', null, `· ${ctx.service.state.requesterLabel || user.userName} · ${ctx.service.company}`) : null);
   const actions = [];
   if (['signed_out', 'expired'].includes(st)) {
@@ -410,7 +462,9 @@ function renderTopbar() {
   }, icon('search', { size: 15 }), h('span', { class: 'palette-btn-text' }, t('pal.button')), h('kbd', { 'aria-hidden': 'true' }, keys));
   // The demo says so wherever one is: made-up data, and the way to the organization's own.
   const demoChip = DEMO ? h('a', { class: 'pill demo', href: hrefOf('settings'), 'data-testid': 'demo-chip', title: t('demo.chipTip') }, icon('sparkles', { size: 14 }), t('demo.chip')) : null;
-  bar.append(search, h('div', { class: 'session' }, demoChip, pill, ...actions));
+  const session = h('div', { class: 'session' }, demoChip, pill, ...actions);
+  bar.append(search, session);
+  ctx.freshness?.mount(session, pill);
 }
 
 // What the Talentia sign-in is doing (in its tab of the "PO Boost" tab group, lib/sign-in.js), and the step left to
@@ -524,6 +578,8 @@ ctx.vdoc = new VdocService({
   // Each PO page VDoc shows has its budgets: kept as last seen, for the Budgets page.
   onDocument: (doc) => store.update(store.KEYS.vdocBudgets, (v) => recordVdocBudgets(v, doc) || v, null).catch(() => {}),
 });
+// How old what PO Boost shows is, in the top bar, with a Refresh of each source (1.66, ui/freshness.js).
+ctx.freshness = createFreshness(ctx);
 
 // VDoc's session comes from VDoc's own sign-in (Microsoft, observed 2026-11-27), which ends on the order list.
 ctx.vdocConnect = CONFIG.vdocBaseUrl && !DEMO ? createVdocConnect({
@@ -588,15 +644,49 @@ function recoverReceipts() {
 // full, a PO they no longer show has left them.
 // The day this month's receipts are due (its last, or the fiscal year's earlier one, 1.58; Paris time, 1.54): what is left
 // of it is said in hours, then minutes; the lists and pages showing it follow every 30 seconds (and once more as it ends).
+// While the tab is hidden it waits, once as it shows again (1.66, lib/visibility.js).
 ctx.clock = new EventTarget();
 let countingDown = false;
-setInterval(() => {
+everyWhileShown(() => {
   const left = dayTimeLeft(receiptDueDay(todayIso().slice(0, 7), receiptDueOf(ctx.settings)));
   if (!left && !countingDown) return;
   countingDown = !!left;
   updateLifecycleCells(ctx, document.body);
   ctx.clock.dispatchEvent(new Event('tick'));
 }, 30e3);
+
+// PO owners (1.66, lib/owner.js, lib/talentia/owners.js): read from the POs' Talentia texts (a PO's page, the background
+// scan) or kept in this browser only; `ctx.owners` is their map, `ctx.ownerEvents` says 'change' as it changes. Talentia's
+// lists are told each PO's owner and whether it is the user's ("Mine", tagOwners) before anything else reads them (these
+// listeners come first). An owner changed: the lists are told again and every page follows as when they are read (the
+// badge, the receipts to do), and the ledger's "mine" too (the Finance pages).
+ctx.owners = {};
+ctx.ownerEvents = new EventTarget();
+const tagLists = () => {
+  const env = { owners: ctx.owners, me: ctx.service.state.requester };
+  tagOwners(ctx.service.orders, env);
+  tagOwners(ctx.service.closedOrders?.orders, env);
+};
+ctx.service.addEventListener('orders', tagLists);
+ctx.service.addEventListener('closed', tagLists);
+ctx.ownership = createOwnership({
+  service: ctx.service, store, events: ctx.ownerEvents, busy: () => ctx.sending || ctx.attaching > 0,
+  onOwners: (owners) => { ctx.owners = owners; },
+});
+ctx.ownerEvents.addEventListener('change', debounce(() => {
+  if (ctx.stale) return;
+  tagLists();
+  if (ctx.service.state.status === 'connected') ctx.service.dispatchEvent(new CustomEvent('orders', { detail: ctx.service.orders }));
+  else ctx.onOrdersChange?.();
+  const me = ctx.service.state.requester;
+  if (me) store.update(store.KEYS.ledger, (stored) => withMine(stored, (e) => mineOf(e, { owners: ctx.owners, me })) || stored, null).catch(() => {});
+}, 250));
+// Talentia's lists read (the approved POs, then the full list): the owners of POs with texts read a moment later.
+// Not while the tab is hidden: once as it shows again (1.66).
+const scanOwners = () => { if (!ctx.service.receptionLoading) whenShown('owners', () => ctx.ownership.scan()); };
+ctx.service.addEventListener('orders', scanOwners);
+ctx.service.addEventListener('closed', scanOwners);
+store.onChange((changes) => { if (!store.isReset(changes)) ctx.ownership.follow(changes); });
 
 // Talentia's POs received in full and closed POs, read (1.52): the pages showing them follow. The ledger keeps what those
 // lists say, for the Finance pages (1.65): they follow its change.
@@ -606,9 +696,11 @@ ctx.service.addEventListener('closed', (e) => {
   if (!ok || !company) return;
   store.update(store.KEYS.ledger, (stored) => recordOrders(stored, orders, { company, complete, lists: 'closed' }) || stored, null).catch(() => {});
 });
+// Its read beginning and ending (1.66: it follows the approved POs after connecting): the pages say it is on its way.
+ctx.service.addEventListener('closed-loading', () => ctx.onOrdersChange?.());
 ctx.service.addEventListener('orders', () => {
   ctx.onOrdersChange?.();
-  recheckLocks();
+  whenShown('locks', recheckLocks);
   // The lists and their company as told (the service tells only its current company's): read now, not once the writes
   // below run (another company may be chosen meanwhile, 1.64.1).
   const orders = ctx.service.orders || [];
@@ -621,10 +713,14 @@ ctx.service.addEventListener('orders', () => {
   // A PO Talentia's lists, read in full, no longer show: its units are forgotten.
   if (complete) store.update(store.KEYS.poUnits, (v) => prunePoUnits(v, orders, company), {}).catch(() => {});
   if (complete) store.update(store.KEYS.poRates, (v) => prunePoRates(v, orders, company), {}).catch(() => {});
+  // Follow-ups (1.66): a PO no longer listed is forgotten 90 days later (lib/followups.js).
+  if (complete) store.update(store.KEYS.followups, (v) => withGone(v, orders, company, todayIso()), {}).catch(() => {});
   if (orders.length || complete) {
     store.update(store.KEYS.ledger, (stored) => recordOrders(stored, orders, { company, complete }) || stored, null).catch(() => {});
   }
 });
+// What Home counts, on PO Boost's icon (1.66, ui/icon-badge.js): counted again as these lists and VDoc change; never the demo's.
+if (!DEMO) watchIconBadge(ctx);
 
 // POs Talentia said were locked (1.48, lib/receipt-locks.js): kept a day from when Talentia first said so, forgotten once
 // a receipt page of the PO opens; lists, PO pages and receipts say so (every tab follows).
@@ -713,6 +809,83 @@ ctx.setPoNote = (order, text) => store.update(store.KEYS.poNotes, (v) => withPoN
     ctx.poNotes = notesMapOf(saved);
     ctx.noteEvents.dispatchEvent(new Event('change'));
   });
+
+// Colleagues' names (1.66, lib/people.js): Talentia's USERS list names every login (below); else each PO view Talentia
+// opens names its requester, the user lookup (when USERS is refused), and VDoc's creator a PO's requester when certain
+// (its creator is its requester). Kept in
+// memory too (ctx.people, ui/people.js), every tab following; the page shown draws them again once they change.
+ctx.people = {};
+const peopleChanged = (value) => {
+  ctx.people = peopleOf(value);
+  setPeople(ctx.people);
+  dataChanged('local', [store.KEYS.people]);
+};
+const learnPeople = (list) => {
+  if (list.length) store.update(store.KEYS.people, (v) => withPeople(v, list), {}).catch(() => {});
+};
+ctx.service.onRequester = (found) => learnPeople([{ ...found, source: 'talentia', order: 'lastFirst' }]);
+const learnVdocPeople = debounce(() => {
+  if (ctx.vdoc?.enabled) learnPeople(vdocCreatorNames(ctx.service.orders || [], (po) => ctx.vdoc.approval(po)));
+}, 1000);
+ctx.vdoc.addEventListener('change', learnVdocPeople);
+ctx.service.addEventListener('orders', learnVdocPeople);
+// The user, as Talentia names them once connected.
+ctx.service.addEventListener('state', () => {
+  const { status, requester, requesterLabel } = ctx.service.state;
+  if (status === 'connected' && requester && requesterLabel) learnPeople([{ login: requester, name: requesterLabel, source: 'talentia', order: 'lastFirst' }]);
+});
+// Talentia's users (lib/talentia/users.js: USERS, else the lookup): read once Talentia's lists are there (never in the way
+// of connecting), then at most once a day, in a window of its own, by one tab at a time; kept only when they agree with
+// the names PO views gave. Most accounts are refused USERS (it needs administration rights): that is kept per account
+// (Talentia's address and login) and USERS asked again a week later; their names come from the PO pages they open. A
+// refusal is never a sign-out nor an error shown: whatever fails leaves the names known as they are (lib/people.js
+// directoryPlan says when to try again). How it went is kept, never a name (KEYS.peopleRead).
+const peopleAccount = () => accountKey(ctx.service.baseUrl, ctx.service.state.requester);
+// The reads kept, in memory too (lib/people.js directoryState), every tab following ('change' on peopleEvents).
+ctx.peopleReads = {};
+const peopleReadsChanged = (value) => {
+  ctx.peopleReads = directoryReadsOf(value);
+  peopleEvents.dispatchEvent(new Event('change'));
+};
+// `force`: asked for ("Load more", ctx.loadPeopleDirectory), even when read within the day (lib/people.js directoryPlan).
+async function readPeopleDirectory({ force = false } = {}) {
+  const account = peopleAccount();
+  const before = directoryReadsOf(await store.get(store.KEYS.peopleRead, null))[account];
+  const plan = account ? directoryPlan(before, Date.now(), { force }) : null;
+  if (!plan || ctx.sending || ctx.service.state.status !== 'connected') return;
+  const tried = Date.now();
+  peopleReadsChanged(await store.update(store.KEYS.peopleRead, (v) => withDirectoryRead(v, account, { ...directoryReadOf(before), tried, reason: 'reading' }), {}));
+  const read = await readUserDirectory(ctx.service, { users: plan.users });
+  const agree = read.ok ? directoryAgrees(await store.get(store.KEYS.people, {}), read.users).agree : true;
+  if (read.ok && agree) await store.update(store.KEYS.people, (v) => withDirectory(v, read.users, read.source), {});
+  peopleReadsChanged(await store.update(store.KEYS.peopleRead, (v) => withDirectoryRead(v, account, directoryAfter(before, read, tried, agree)), {}));
+}
+// Where this account's colleagues' names come from, for Settings' diagnostics (no name): { source ('users', 'lookup' or
+// '': the PO pages opened), count (names read), usersRefused, known (names kept) }.
+ctx.peopleStatus = async () => {
+  const r = directoryReadsOf(await store.get(store.KEYS.peopleRead, null))[peopleAccount()];
+  return { source: r?.at ? r.source : '', count: r?.at ? r.count : 0, usersRefused: !!r?.usersDenied, known: Object.keys(ctx.people).length };
+};
+// One tab at a time: in the background, none when another reads (`wait` false); asked for, after it.
+const peopleLocked = (fn, wait) => {
+  const locks = globalThis.navigator?.locks;
+  return locks ? locks.request('po-boost-people-directory', wait ? {} : { ifAvailable: true }, (lock) => (lock ? fn() : null)) : fn();
+};
+let readingPeople = null;
+ctx.readPeopleDirectory = () => {
+  readingPeople ||= Promise.resolve().then(() => peopleLocked(() => readPeopleDirectory(), false)).catch(() => {}).finally(() => { readingPeople = null; });
+  return readingPeople;
+};
+// Read now, for a picker's "Load more" (lib/people.js loadDirectory): → { ok, count, reason: 'denied'|'empty'|'error'|null }.
+ctx.loadPeopleDirectory = async ({ force = false } = {}) => {
+  await readingPeople;
+  await peopleLocked(() => readPeopleDirectory({ force }), true).catch(() => {});
+  return directoryOutcome(directoryReadsOf(await store.get(store.KEYS.peopleRead, null))[peopleAccount()]);
+};
+const peopleDirectorySoon = debounce(() => {
+  if (ctx.service.ordersComplete === true && !ctx.service.receptionLoading) ctx.readPeopleDirectory();
+}, 3000);
+ctx.service.addEventListener('orders', peopleDirectorySoon);
 
 // Renewals the user hid or postponed (1.63, lib/renew.js): set on a PO's page (`entry` { end, until }, null: suggested
 // again), or all cleared from Settings; kept in memory too, every tab following (`ctx.renewEvents` says 'change').
@@ -838,6 +1011,8 @@ store.onChange((changes) => {
   }
   if (changes[store.KEYS.poUnits]) ctx.poUnits = unitsMapOf(changes[store.KEYS.poUnits].newValue);
   if (changes[store.KEYS.poRates]) ctx.poRates = ratesMapOf(changes[store.KEYS.poRates].newValue);
+  if (changes[store.KEYS.people]) peopleChanged(changes[store.KEYS.people].newValue);
+  if (changes[store.KEYS.peopleRead]) peopleReadsChanged(changes[store.KEYS.peopleRead].newValue);
   if (changes[store.KEYS.poNotes]) {
     ctx.poNotes = notesMapOf(changes[store.KEYS.poNotes].newValue);
     ctx.noteEvents.dispatchEvent(new Event('change'));
@@ -890,7 +1065,13 @@ for (const type of ['dragover', 'drop']) {
   ctx.poUnits = unitsMapOf(await store.get(store.KEYS.poUnits, {}));
   ctx.poRates = ratesMapOf(await store.get(store.KEYS.poRates, {}));
   ctx.poNotes = notesMapOf(await store.get(store.KEYS.poNotes, {}));
+  ctx.people = peopleOf(await store.get(store.KEYS.people, {}));
+  setPeople(ctx.people);
+  ctx.peopleReads = directoryReadsOf(await store.get(store.KEYS.peopleRead, null));
   ctx.renewHidden = renewHiddenMapOf(await store.get(store.KEYS.renewHidden, {}));
+  await ctx.ownership.load().catch(() => {});
+  // The lists as last read, shown at once until read again (1.66).
+  await installLastLists(ctx, { origin: CONFIG.baseUrl }).catch(() => {});
   setLanguage(ctx.settings.lang || 'en');
   applyFlags();
   await loadActiveDraft();

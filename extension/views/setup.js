@@ -237,10 +237,26 @@ export function openSetup({ first = false, current = null, candidate = null } = 
     }
     const fail = (key) => { m.setDismissible(!first); return show([{ key }]); };
     if (!granted) return fail('org.err.permission');
+    // Another Talentia (1.66): the POs PO Boost kept of the one before are not its (the ledger, in all its keys), nor its
+    // people's names (lib/people.js), nor the owners its texts gave (KEYS.ownerCache; those kept in this browser only,
+    // the user's own, stay).
+    const before = storedOrgSettings((await globalThis.chrome.storage.local.get(ORG_KEY).catch(() => ({})))?.[ORG_KEY], { insecure: INSECURE });
     try {
       await globalThis.chrome.storage.local.set({ [ORG_KEY]: s });
     } catch {
       return fail('org.err.save');
+    }
+    // The Talentia those were kept for is remembered (DATA_ORIGIN_KEY), the demo in between or not: organization A, the
+    // demo, then organization B clears A's too.
+    const kept = (await globalThis.chrome.storage.local.get(DATA_ORIGIN_KEY).catch(() => ({})))?.[DATA_ORIGIN_KEY] || null;
+    const keptFor = kept || (before && !before.demo ? before.talentia.url : null);
+    if (!s.demo) {
+      if (keptFor && keptFor !== s.talentia.url) {
+        await globalThis.chrome.storage.local.remove([...store.LEDGER_STORAGE_KEYS, store.KEYS.people, store.KEYS.peopleRead, store.KEYS.ownerCache]).catch(() => {});
+      }
+      await globalThis.chrome.storage.local.set({ [DATA_ORIGIN_KEY]: s.talentia.url }).catch(() => {});
+    } else if (!kept && keptFor) {
+      await globalThis.chrome.storage.local.set({ [DATA_ORIGIN_KEY]: keptFor }).catch(() => {});
     }
     // Every other site is let go: those of the settings no longer used, and any a settings link left (1.64.1). Those saved
     // now too, should another tab have saved others since (1.64.4).
@@ -252,6 +268,9 @@ export function openSetup({ first = false, current = null, candidate = null } = 
   draw();
   return m;
 }
+
+// The Talentia address the POs, names and owners kept in this browser were read from (never in backups).
+const DATA_ORIGIN_KEY = 'orgDataOrigin';
 
 // Settings links being read: the sites they need stay reachable until they are read.
 const linkReads = new Set();

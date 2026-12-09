@@ -2,6 +2,10 @@ import { createTransport, parseJsonOrThrow, TalentiaError, ErrorKind } from './h
 import { extractCsrf, sessionIdFromUrl } from './parse.js';
 
 export const APP = '/talentiafinance';
+// The only Talentia functions PO Boost opens (1.66): the PO list and entry, the receipts, and USERS for colleagues' names
+// (its page and list only, lib/talentia/users.js). Never Talentia's other administration functions (docs §7.9): any other
+// code is refused before a request (dev/scripts/package.mjs checks it).
+export const OPENABLE_FUNCTIONS = Object.freeze(['ENGDE', 'ENRDE', 'USERS']);
 
 // Talentia's sign-in link: its SSO for the organization (`signInName`, organization settings, lib/org-config.js).
 export function ssoLoginUrl(baseUrl, signInName) {
@@ -62,8 +66,10 @@ export class TalentiaClient {
     };
   }
 
-  // GET dashboardFunction.action?function=X&sessionId=N → 302 …?sessionId=N.M (function session)
+  // GET dashboardFunction.action?function=X&sessionId=N → 302 …?sessionId=N.M (function session). `url`: the page it
+  // landed on (1.66: a function the user is refused lands elsewhere, docs §7.5).
   async openFunction(functionCode) {
+    if (!OPENABLE_FUNCTIONS.includes(functionCode)) throw new TalentiaError(ErrorKind.PROTOCOL, `PO Boost does not open ${functionCode}.`, { i18n: { key: 'err.noFunction', params: { fn: String(functionCode) } } });
     const sid = await this.ensureWindow();
     const res = await this.http.request(`${APP}/dashboardFunction.action`, {
       query: { function: functionCode, sessionId: sid }, label: `open ${functionCode}`,
@@ -73,7 +79,7 @@ export class TalentiaClient {
       throw new TalentiaError(ErrorKind.PROTOCOL, `Talentia did not open ${functionCode}.`, { url: res.url, status: res.status, i18n: { key: 'err.noFunction', params: { fn: functionCode } } });
     }
     const csrf = extractCsrf(res.text);
-    if (!csrf) throw new TalentiaError(ErrorKind.PROTOCOL, 'No security token found on the Talentia page.', { i18n: { key: 'err.noToken' } });
-    return { sid: fsid, csrf, html: res.text };
+    if (!csrf) throw new TalentiaError(ErrorKind.PROTOCOL, 'No security token found on the Talentia page.', { url: res.url, i18n: { key: 'err.noToken' } });
+    return { sid: fsid, csrf, html: res.text, url: res.url };
   }
 }

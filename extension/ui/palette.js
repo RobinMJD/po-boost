@@ -1,7 +1,8 @@
 // Quick search (1.33): Ctrl+K (⌘K on a Mac) or the top bar's Search, from any page. One box finds actions (a new PO,
 // the receipts to do, the approvals waiting for you), purchase orders (Talentia's lists and the closed ones PO Boost
-// kept), drafts and pages; Enter opens the first, the arrow keys move. A PO opens on its page in Purchase orders, at
-// its stage. It reads only what PO Boost already holds. lib/palette.js matches and ranks.
+// kept), suppliers and departments (1.66, each opening its page), drafts and pages; Enter opens the first, the arrow keys
+// move. A PO opens on its page in Purchase orders, at its stage. It reads only what PO Boost already holds.
+// lib/palette.js matches and ranks.
 import { h, icon, clear } from './dom.js';
 import { openModal } from './components.js';
 import { t, tn, getLanguage, relativeTime } from '../lib/i18n.js';
@@ -16,6 +17,9 @@ import { lifeOf, phaseText } from './lifecycle.js';
 import { coveringOf, ownOrCovered } from '../lib/cover.js';
 import { marksOf } from '../lib/marks.js';
 import { orderKey } from '../lib/po-key.js';
+import { entityFacts, suppliersOf, departmentsOf } from '../lib/entities.js';
+import { entityOn } from './entity-link.js';
+import { knownName } from '../lib/people.js';
 
 let current = null;
 let seq = 0;
@@ -48,6 +52,11 @@ async function itemsOf(ctx) {
   if (due) action('due', 'truck', tn('pal.act.due', due), () => ctx.navigate('orders', { stage: 'active', filter: 'due' }), t('pal.act.dueText'));
   const you = isOn(ctx.settings, 'approvals') ? lives.filter(({ show }) => show.has('you')).length : 0;
   if (you) action('you', 'zap', tn('pal.act.you', you), () => ctx.navigate('orders', { stage: 'approval', filter: 'you' }), t('pal.act.youText'));
+  // The Team page's boards (1.66), found by their names.
+  if (isOn(ctx.settings, 'team')) {
+    items.push({ kind: 'action', key: 'team-month', icon: 'calendar', label: t('pal.act.teamMonth'), text: t('pal.act.teamText'), run: () => ctx.navigate('team') });
+    items.push({ kind: 'action', key: 'team-approvals', icon: 'clock', label: t('pal.act.teamApprovals'), text: t('pal.act.teamText'), run: () => ctx.navigate('team', { tab: 'approvals' }) });
+  }
 
   // Purchase orders: Talentia's, then the closed ones PO Boost kept that its lists no longer show.
   const company = service.company || ctx.settings.company || '';
@@ -55,7 +64,7 @@ async function itemsOf(ctx) {
     items.push({
       kind: 'po', key: `o:${orderKey(o)}`, icon: 'file', number: String(o.number), label: `${t('tl.poNumber', { po: o.number })} · ${o.description || ''}`,
       sub: [o.supplierName || o.supplierCode, displayMoney(o.amount, lang), phaseText(life)].filter(Boolean).join(' · '),
-      text: [o.supplierName, o.supplierCode, o.createdBy, o.requester].filter(Boolean).join(' '),
+      text: [o.supplierName, o.supplierCode, o.createdBy, o.requester, knownName(o.requester), knownName(o.createdBy)].filter(Boolean).join(' '),
       idle: mine(o) && (show.has('due') || show.has('you')),
       run: () => ctx.navigate('orders', { stage: stageOf(life), po: o.number }),
     });
@@ -70,7 +79,7 @@ async function itemsOf(ctx) {
     items.push({
       kind: 'po', key: `c:${key}`, icon: 'checkCircle', number: String(o.number), label: `${t('tl.poNumber', { po: o.number })} · ${o.description || ''}`,
       sub: [o.supplierName || o.supplierCode, displayMoney(o.amount, lang), t(o.source === 'closed' ? 'lc.closed.closed' : 'lc.closed.received')].filter(Boolean).join(' · '),
-      text: [o.supplierName, o.supplierCode, o.createdBy, o.requester].filter(Boolean).join(' '),
+      text: [o.supplierName, o.supplierCode, o.createdBy, o.requester, knownName(o.requester), knownName(o.createdBy)].filter(Boolean).join(' '),
       run: () => ctx.navigate('orders', { stage: 'closed', po: o.number }),
     });
   }
@@ -83,6 +92,32 @@ async function itemsOf(ctx) {
       text: [o.supplierName, o.supplierCode].filter(Boolean).join(' '),
       run: () => ctx.navigate('orders', { stage: 'closed', po: o.number }),
     });
+  }
+
+  // Suppliers and departments (1.66), from every PO PO Boost kept: each opens its page.
+  const known = entityOn(ctx, 'supplier') || entityOn(ctx, 'department') ? entityFacts(ledger, { company, scope: 'all' }) : [];
+  const entity = (kind, iconName, e) => items.push({
+    kind: 'entity', key: `${kind}:${e.company}|${e.code}`, icon: iconName, label: e.name,
+    sub: [t(`ent.${kind}`), e.code !== e.name ? e.code : '', tn('ov.k.pos', e.count)].filter(Boolean).join(' · '),
+    text: [e.code, t(`ent.${kind}`)].join(' '), run: () => ctx.navigate(kind, { code: e.code, company: e.company }),
+  });
+  if (entityOn(ctx, 'supplier')) for (const e of suppliersOf(known)) entity('supplier', 'truck', e);
+  if (entityOn(ctx, 'department')) for (const e of departmentsOf(known)) entity('department', 'grid', e);
+  // People (1.66): a requester of Talentia's lists found by name or login, opening their summary (Team).
+  if (isOn(ctx.settings, 'team')) {
+    const people = new Map();
+    for (const o of orders) {
+      const login = String(o.requester || '').trim();
+      if (login && !people.has(login.toLowerCase())) people.set(login.toLowerCase(), { login, count: 0 });
+      if (login) people.get(login.toLowerCase()).count += 1;
+    }
+    for (const { login, count } of people.values()) {
+      items.push({
+        kind: 'entity', key: `person:${login.toLowerCase()}`, icon: 'user', label: knownName(login) || login,
+        sub: [t('pal.person'), knownName(login) ? login : '', tn('ov.k.pos', count)].filter(Boolean).join(' · '),
+        text: [login, t('pal.person')].join(' '), run: () => ctx.navigate('person', { login }),
+      });
+    }
   }
 
   // Drafts not sent yet, latest first.
@@ -103,7 +138,7 @@ async function itemsOf(ctx) {
 
   // Pages, and each stage of Purchase orders.
   for (const p of visiblePages(ctx.settings)) {
-    if (p.id === 'new') continue;
+    if (p.id === 'new' || p.entity) continue;
     items.push({ kind: 'page', key: `p:${p.id}`, icon: p.icon, label: t(p.label), idle: true, run: () => ctx.navigate(p.id) });
   }
   for (const stage of ['drafts', 'approval', 'active', 'closed']) {

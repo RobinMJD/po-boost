@@ -1,7 +1,10 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { recordOrders, compactLedger, ledgerOf, fullListAt, LEDGER_RETENTION } from '../../../extension/lib/ledger.js';
-import { insights, factsOf, fiscalYear, periodRange, groupBy, topOf, pivot, fiscalQuarter } from '../../../extension/lib/insights.js';
+import {
+  insights, factsOf, fiscalYear, periodRange, groupBy, topOf, pivot, fiscalQuarter, financeOf, compareRange, changeOf, leadTimes, monthsBetween, dormantList,
+  periodOf, isPeriod, quarterRange, PERIODS,
+} from '../../../extension/lib/insights.js';
 
 const DAY = 864e5;
 const NOW = Date.parse('2026-11-27T12:00:00');
@@ -65,6 +68,25 @@ describe('PO ledger', () => {
     assert.deepEqual([fullListAt(two, '100001'), fullListAt(two, '100002'), fullListAt(two), fullListAt(null)], [NOW + 2 * DAY, NOW + 4 * DAY, NOW + 4 * DAY, null]);
     const old = { number: 'old', lastSeen: NOW - (LEDGER_RETENTION.days + 1) * DAY };
     assert.deepEqual(compactLedger({ ...two, pos: { ...two.pos, 'c|old': old } }, NOW + 4 * DAY).full, two.full, 'the retention keeps it');
+  });
+
+  it('keeps the first receipt it saw of a PO (1.66): the earliest of its last receipts, none once nothing is received', () => {
+    const at = (stored, n = '1') => ledgerOf(stored)[`100001|${n}`];
+    let stored = recordOrders(null, [po(1, { received: 300 }, { dateReception: '2026-06-10' })], { company: '100001', now: NOW });
+    assert.equal(at(stored).firstReceipt, '2026-06-10');
+    stored = recordOrders(stored, [po(1, { received: 600 }, { dateReception: '2026-07-15' })], { company: '100001', now: NOW + 1000 });
+    assert.deepEqual([at(stored).firstReceipt, at(stored).lastReceipt], ['2026-06-10', '2026-07-15']);
+    assert.equal(recordOrders(stored, [po(1, { received: 600 }, { dateReception: '2026-07-15' })], { company: '100001', now: NOW + 2000 }), null, 'unchanged: nothing written');
+    // Kept before 1.66, without it: the last receipt stands for it, written once.
+    const older = { v: 1, pos: { '100001|1': { ...at(stored), firstReceipt: undefined, lastSeen: NOW + 2000 } } };
+    const filled = recordOrders(older, [po(1, { received: 600 }, { dateReception: '2026-07-15' })], { company: '100001', now: NOW + 3000 });
+    assert.equal(at(filled).firstReceipt, '2026-07-15');
+    assert.equal(factsOf({ ...at(older), firstReceipt: undefined }).firstReceipt, '2026-07-15', 'not known: the last one');
+    // Its receipts cancelled: none.
+    assert.equal(at(recordOrders(stored, [po(1, { received: 0 })], { company: '100001', now: NOW + 4000 })).firstReceipt, '');
+    // First seen in Talentia's full list: only its last receipt is known.
+    const closed = recordOrders(null, [po(2, { status: '3', received: 1000, source: 'received' }, { dateReception: '2026-03-01' })], { company: '100001', now: NOW, lists: 'closed' });
+    assert.equal(at(closed, '2').firstReceipt, '2026-03-01');
   });
 
   it('forgets a PO 3 years after it was last listed, and keeps the 5,000 listed last', () => {
@@ -189,5 +211,138 @@ describe('Finance insights', () => {
       { blocked: ['1'], late: ['2'], stale: ['3'], due: ['4'], approval: ['6'], invoice: ['2'] }, 'nothing is expected before a period starts (8)');
     assert.deepEqual(watch.find((w) => w.kind === 'stale').items[0].days, 73, 'approved 73 days ago');
     assert.deepEqual(watch.find((w) => w.kind === 'invoice').items.map((i) => [i.amount, i.days]), [[100, 58]], 'received on 30 Sept, no invoice since');
+  });
+});
+
+describe('Finance 1.66: year over year, lead times, dormant commitments', () => {
+  it('compares a period with the same span a year before: to date while it runs, whole once over, none for all', () => {
+    assert.deepEqual(compareRange('fy', TODAY, 4), {
+      period: 'fy', kind: 'preset', toDate: true, whole: { from: '2025-04-01', to: '2026-03-31', first: 2025, last: 2026 },
+      current: { from: '2026-04-01', to: '2026-11-27' }, previous: { from: '2025-04-01', to: '2025-11-27' },
+    });
+    assert.deepEqual(compareRange('lastFy', TODAY, 4), {
+      period: 'lastFy', kind: 'preset', toDate: false, whole: { from: '2024-04-01', to: '2025-03-31', first: 2024, last: 2025 },
+      current: { from: '2025-04-01', to: '2026-03-31' }, previous: { from: '2024-04-01', to: '2025-03-31' },
+    });
+    assert.deepEqual([compareRange('12m', TODAY).current, compareRange('12m', TODAY).previous, compareRange('12m', TODAY).whole],
+      [{ from: '2025-12-01', to: '2026-11-27' }, { from: '2024-12-01', to: '2025-11-27' }, { from: '2024-12-01', to: '2025-11-30' }]);
+    assert.deepEqual(compareRange('fy', '2028-02-29', 3).previous, { from: '2026-03-01', to: '2027-02-28' }, '29 February: the 28th a year before');
+    assert.equal(compareRange('fy', '2028-02-29', 3).toDate, false, 'its last day: the whole year');
+    assert.deepEqual(compareRange('fy', '2028-02-28', 3).whole, { from: '2026-03-01', to: '2027-02-28', first: 2026, last: 2027 });
+    assert.equal(compareRange('all', TODAY), null);
+    assert.deepEqual([changeOf(1120, 1000), changeOf(920, 1000), changeOf(500, 0), changeOf(0, 0)], [0.12, -0.08, null, null]);
+  });
+
+  it('year over year: totals to the same day, last year\'s months aligned with this one\'s, each supplier on both sides', () => {
+    const stored = recordOrders(null, [
+      po(1, { date: '2026-05-10', amount: 3000 }),
+      po(2, { date: '2026-11-02', amount: 1000, supplierCode: 'F2', supplierName: 'CONTOSO SECURITY', status: '8' }),
+      po(3, { date: '2025-05-12', amount: 2000 }),
+      po(4, { date: '2025-11-27', amount: 500, supplierCode: 'F3', supplierName: 'FABRIKAM' }),
+      // After the same day last year: in last year's months, not in its totals; before last fiscal year: in neither.
+      po(5, { date: '2025-12-15', amount: 700 }),
+      po(6, { date: '2025-03-31', amount: 900 }),
+      po(7, { date: '2025-06-01', amount: 400, mine: false }),
+    ], { company: '100001', now: NOW });
+    const data = insights(stored, { today: TODAY, fyStart: 4, compare: true });
+    const c = data.compare;
+    assert.deepEqual([c.now.ordered, c.now.approval, c.before.ordered, c.before.count.all], [3000, 1000, 2500, 2], 'mine, to 27 November of each year');
+    assert.equal(c.months.length, data.months.length);
+    assert.deepEqual([c.months[0].month, c.months[11].month], ['2025-04', '2026-03'], 'last fiscal year, month by month');
+    assert.deepEqual(c.months.filter((m) => m.total).map((m) => [m.month, m.total]), [['2025-05', 2000], ['2025-11', 500], ['2025-12', 700]]);
+    assert.deepEqual(c.suppliers.map((x) => [x.label, x.now.total, x.before.total, x.now.ordered]),
+      [['NORTHWIND IT', 3000, 2000, 3000], ['CONTOSO SECURITY', 1000, 0, 0], ['FABRIKAM', 0, 500, 0]]);
+    assert.equal(insights(stored, { today: TODAY, fyStart: 4 }).compare, null, 'only when asked');
+    assert.equal(insights(stored, { today: TODAY, period: 'all', compare: true }).compare, null, 'none for all');
+    assert.deepEqual(insights(stored, { today: TODAY, scope: 'all', fyStart: 4, compare: true }).compare.before.ordered, 2900, 'everyone\'s');
+  });
+
+  it('lead times: median, average and count of each span, by department, supplier or requester; spans without both days, negative or absurd left out', () => {
+    let stored = recordOrders(null, [
+      // 5 days to approval, 30 to its first receipt, received in full then (its end).
+      po(1, { date: '2026-01-10', status: '3', received: 1000, source: 'received' }, { dateValidation: '2026-01-15', dateReception: '2026-02-14' }),
+      // 2 days, its first receipt 30 days after; still open.
+      po(2, { date: '2026-02-01', received: 200, supplierCode: 'F2', supplierName: 'CONTOSO SECURITY', requester: 'asmith' },
+        { dateValidation: '2026-02-03', dateReception: '2026-03-05' }),
+      // 10 days, 21 to its first receipt, closed 90 days after its approval.
+      po(3, { date: '2026-03-01', received: 400, source: 'closed', department: 'IT_INFRA' }, { dateValidation: '2026-03-11', dateReception: '2026-04-01', isSolde: 'true', dateSolde: '2026-06-09' }),
+      po(4, { date: '2026-03-02', status: '8' }, { dateValidation: '2026-03-05' }),
+      // Approved before its date (typed wrong), a receipt 5 years after: left out.
+      po(5, { date: '2026-04-10', received: 100 }, { dateValidation: '2021-04-01', dateReception: '2026-04-20' }),
+      po(6, { date: '2026-04-11' }),
+    ], { company: '100001', now: NOW });
+    // PO 2's next receipt: its first stays.
+    stored = recordOrders(stored, [po(2, { date: '2026-02-01', received: 500, supplierCode: 'F2', supplierName: 'CONTOSO SECURITY', requester: 'asmith' },
+      { dateValidation: '2026-02-03', dateReception: '2026-05-20' })], { company: '100001', now: NOW + 1000 });
+    const { facts } = insights(stored, { today: TODAY, scope: 'all' });
+    const lt = leadTimes(facts);
+    assert.deepEqual(lt.all, {
+      approval: { count: 3, median: 5, average: 5.7 }, receipt: { count: 3, median: 30, average: 27 }, end: { count: 2, median: 60, average: 60 },
+    });
+    assert.deepEqual(lt.pos.map((p) => [p.fact.number, p.approval, p.receipt, p.end]), [['1', 5, 30, 30], ['2', 2, 30, null], ['3', 10, 21, 90]]);
+    assert.deepEqual(lt.groups.map((g) => [g.key, g.count, g.approval.median, g.end.median]), [['IT_DIGITAL', 2, 3.5, 30], ['IT_INFRA', 1, 10, 90]], 'the most POs first');
+    assert.deepEqual(leadTimes(facts, { by: 'supplier' }).groups.map((g) => [g.label, g.count]), [['NORTHWIND IT', 2], ['CONTOSO SECURITY', 1]]);
+    assert.deepEqual(leadTimes(facts, { by: 'requester' }).groups.map((g) => g.key), ['jdoe', 'asmith']);
+    assert.equal(leadTimes([]).all.approval.median, null);
+  });
+
+  it('dormant commitments: approved, money left, nothing received for N months or more, whatever their date; the longest first', () => {
+    assert.deepEqual([monthsBetween('2026-08-27', TODAY), monthsBetween('2026-08-28', TODAY), monthsBetween('2026-08-31', '2026-11-30'), monthsBetween('2026-08-31', '2026-11-29')],
+      [3, 2, 3, 2], 'a month\'s last day stands for any later one');
+    const stored = recordOrders(null, [
+      po(1, { received: 300 }, { dateValidation: '2026-06-01', dateReception: '2026-08-27' }),
+      po(2, { received: 300 }, { dateValidation: '2026-06-01', dateReception: '2026-08-28' }),
+      po(3, { amount: 5000 }, { dateValidation: '2026-05-02', isBloque: 'true' }),
+      po(4, { date: '2025-06-01', amount: 800 }),
+      po(5, { received: 400, source: 'closed' }, { dateValidation: '2026-01-02', isSolde: 'true' }),
+      po(6, { received: 1000 }, { dateValidation: '2026-01-02', dateReception: '2026-02-01' }),
+      po(7, { status: '8', date: '2026-01-02' }),
+      po(8, { mine: false }, { dateValidation: '2026-01-02' }),
+    ], { company: '100001', now: NOW });
+    const data = insights(stored, { today: TODAY });
+    assert.ok(!data.facts.some((f) => f.number === '4'), 'dated last fiscal year');
+    const d = data.dormant;
+    assert.deepEqual(d.items.map((i) => [i.fact.number, i.from, i.months, i.amount, i.blocked]),
+      [['4', 'date', 17, 800, false], ['3', 'approval', 6, 5000, true], ['1', 'receipt', 3, 700, false]]);
+    assert.deepEqual([d.months, d.count, d.amount], [3, 3, 6500]);
+    assert.deepEqual(insights(stored, { today: TODAY, dormantMonths: 6 }).dormant.items.map((i) => i.fact.number), ['4', '3']);
+    assert.deepEqual(insights(stored, { today: TODAY, scope: 'all' }).dormant.items.map((i) => i.fact.number), ['4', '8', '3', '1'], 'everyone\'s');
+    assert.equal(insights(stored, { today: TODAY, state: 'completed' }).dormant.count, 0, 'the status filter holds');
+    assert.equal(dormantList(data.facts, { today: TODAY, months: 12 }).count, 0);
+    assert.deepEqual([financeOf({}).dormantMonths, financeOf({ finance: { dormantMonths: 12 } }).dormantMonths, financeOf({ finance: { dormantMonths: 1 } }).dormantMonths,
+      financeOf({ finance: { dormantMonths: '6' } }).dormantMonths], [3, 12, 3, 3], 'from 2 to 12 months, 3 by default');
+  });
+});
+
+describe('Finance 1.66: any period', () => {
+  it('reads a month, a fiscal quarter or a range of days besides the presets, which lists keep to', () => {
+    assert.deepEqual(PERIODS, ['fy', 'lastFy', '12m', 'all']);
+    assert.deepEqual(['fy', 'm:2026-11', 'q:2026-Q4', 'r:2026-10-01..2026-11-30'].map(periodOf),
+      [{ kind: 'preset', id: 'fy' }, { kind: 'month', ym: '2026-11' }, { kind: 'quarter', fy: 2026, q: 4 }, { kind: 'range', from: '2026-10-01', to: '2026-11-30' }]);
+    assert.deepEqual(['m:2026-13', 'q:2026-Q5', 'r:2026-11-30..2026-10-01', 'r:2026-02-30..2026-03-01', 'r:2016-01-01..2026-02-01', 'm:1999-12', 'month', ''].map(isPeriod),
+      [false, false, false, false, false, false, false, false], 'a month 13, a fifth quarter, days the wrong way round or not days, over ten years');
+    assert.deepEqual(periodRange('m:2028-02', TODAY), { period: 'm:2028-02', kind: 'month', from: '2028-02-01', to: '2028-02-29' });
+    assert.deepEqual(periodRange('q:2026-Q4', TODAY, 4), { period: 'q:2026-Q4', kind: 'quarter', from: '2027-01-01', to: '2027-03-31', fy: 2026, q: 4 },
+      'the fiscal year 2026/27\'s last quarter');
+    assert.deepEqual([quarterRange(2026, 1), quarterRange(2026, 3, 11)], [{ from: '2026-01-01', to: '2026-03-31' }, { from: '2027-05-01', to: '2027-07-31' }]);
+    assert.deepEqual(periodRange('r:2026-10-15..2026-11-02', TODAY), { period: 'r:2026-10-15..2026-11-02', kind: 'range', from: '2026-10-15', to: '2026-11-02' });
+    assert.deepEqual(periodRange('fy', TODAY), { period: 'fy', from: '2026-01-01', to: '2026-12-31', first: 2026, last: 2026 }, 'presets as before');
+  });
+
+  it('counts the POs of a month, a quarter or some days, month by month; compares them with the same a year before', () => {
+    const stored = recordOrders(null, [
+      po(1, { date: '2026-10-20', amount: 1000 }), po(2, { date: '2026-11-03', amount: 2000 }), po(3, { date: '2026-11-25', amount: 500 }),
+      po(4, { date: '2025-11-10', amount: 4000 }), po(5, { date: '2025-11-28', amount: 300 }), po(6, { date: '2025-10-01', amount: 700 }),
+    ], { company: '100001', now: NOW });
+    const month = insights(stored, { today: TODAY, period: 'm:2026-11', compare: true });
+    assert.deepEqual([month.facts.map((f) => f.number).sort(), month.months.map((m) => m.month)], [['2', '3'], ['2026-11']]);
+    assert.deepEqual([month.compare.toDate, month.compare.now.ordered, month.compare.before.ordered, month.compare.whole.period, month.compare.months[0].total],
+      [true, 2500, 4000, 'm:2025-11', 4300], 'November to the 27th against November 2025 to the 27th; its month in full beside');
+    const quarter = insights(stored, { today: TODAY, period: 'q:2026-Q4', compare: true });
+    assert.deepEqual([quarter.facts.length, quarter.months.length, quarter.compare.before.ordered, quarter.compare.whole.period], [3, 3, 4700, 'q:2025-Q4']);
+    const days = insights(stored, { today: TODAY, period: 'r:2026-10-15..2026-11-10', compare: true });
+    assert.deepEqual([days.facts.map((f) => f.number).sort(), days.months.map((m) => m.month), days.compare.toDate, days.compare.before.ordered],
+      [['1', '2'], ['2026-10', '2026-11'], false, 4000]);
+    assert.equal(insights(stored, { today: TODAY, period: 'm:2026-13' }).range.period, 'fy', 'not a period: this fiscal year');
   });
 });

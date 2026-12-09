@@ -185,6 +185,8 @@ function mergeRow(row, updates, rowIndex = 0) {
 
 // A line list kept for later sessions is written again when it changed, or once a day (1.64.1).
 const LINE_LIST_FRESH_MS = 24 * 3600 * 1000;
+// POs whose page reads are kept for this page (1.66, keepDetail).
+const DETAILS_MAX = 40;
 
 const exact = (rows, key, code) => rows.find((r) => String(r[key] ?? '').toUpperCase() === String(code).toUpperCase());
 
@@ -220,6 +222,23 @@ export class TalentiaService extends EventTarget {
     this.receptionSession = null;
     // The window Talentia's "Tous" list is read in (loadClosedOrders, 1.65).
     this.closedSession = null;
+    // That list's read in progress (`closedLoading`, of `closedLoadingFor`'s company), and whether the one after
+    // connecting is still to begin, behind the approved POs (`closedPending`, 1.66).
+    this.closedLoading = null;
+    this.closedLoadingFor = null;
+    this.closedPending = false;
+    // Whether that read after connecting is wanted now (1.66, set by the app: lib/list-snapshot.js fullListDue); null:
+    // always. `(company) => boolean | Promise<boolean>`.
+    this.wantsFullList = null;
+    // What PO pages read, kept for this page (1.66, keepDetail): by PO, for the lists as last read (`listsVersion`).
+    this.details = new Map();
+    this.listsVersion = 0;
+    this.detailWrites = 0;
+    // The POs whose view ("Visualiser") this page opened (1.66): opening it moves their texts to its working copy
+    // (README §7.8), so only these are read ahead through it (ui/po-preload.js).
+    this.viewed = new Set();
+    // When Talentia's usual lists were last read live (setOrders), or 0.
+    this.ordersAt = 0;
     // Receipt pages open in Talentia (each locks its PO until Réceptionner or Abandonner, observed 2026-11-28): released
     // when their receipt is left, and all at once when PO Boost's page closes (releaseReceipts).
     this.openReceipts = new Set();
@@ -259,7 +278,12 @@ export class TalentiaService extends EventTarget {
   }
 
   newClient() {
-    return new TalentiaClient({ baseUrl: this.baseUrl, fetchImpl: this.fetchImpl, log: this.logFn });
+    const client = new TalentiaClient({ baseUrl: this.baseUrl, fetchImpl: this.fetchImpl, log: this.logFn });
+    // A PO's view names its requester (1.66): told to onRequester({ login, name }), never in the way of a read.
+    client.onRequester = (found) => { try { this.onRequester?.(found); } catch { /* names only */ } };
+    // A PO's view opened (1.66): reads ahead may open it again (viewedOnce).
+    client.onView = (order) => { if (order?.number) this.viewed.add(this.detailKey(order)); };
+    return client;
   }
 
   // A Talentia window holds one function session (always N.1): opening a function replaces the previous one
@@ -294,6 +318,8 @@ export class TalentiaService extends EventTarget {
     this.receptionSession = null;
     this.closedSession = null;
     this.receptionLoading = false;
+    this.closedPending = false;
+    this.closedLoad = null;
     let step = 'session';
     try {
       this.progress('connect', 'session', 'running');
@@ -332,6 +358,9 @@ export class TalentiaService extends EventTarget {
       // Approved POs are read next, in the background: until then the pages say they are on their way, never that there
       // are none (1.63.1).
       this.receptionLoading = receptions !== false;
+      // Talentia's full list follows them (1.66): the POs to act on first, those received in full or closed after (its
+      // "Tous" answered in 10 s where the receipts list took 1.6 s, observed 2026-12-08).
+      this.closedPending = receptions !== false;
       const requester = header.defaults?.fkDemandeur || '';
       this.setState({
         status: 'connected', user, company: chosen, message: '', receptions,
@@ -342,7 +371,29 @@ export class TalentiaService extends EventTarget {
       // Approved POs (receipts list) load in the background so that connecting stays fast.
       this.receptionLoad = receptions === false ? Promise.resolve()
         : this.loadReceptionOrders(chosen).catch((err) => this.handleSignedOut(err)).finally(() => {
-          if (generation === this.generation) this.receptionsSettled();
+          if (generation !== this.generation) return;
+          // Still connected to that company, not read meanwhile (a page asked for it first), and wanted (1.66: not read
+          // again while recent, wantsFullList): read now, in the background too. Only a sign-out is thrown (said by
+          // loadClosedOrders); otherwise `closedOrders.ok` says.
+          const current = () => generation === this.generation && this.state.status === 'connected' && this.company === chosen;
+          const read = this.closedOrders?.company === chosen && this.closedOrders.generation === generation;
+          let wanted = false;
+          try {
+            wanted = !current() || read ? false : this.wantsFullList ? this.wantsFullList(chosen) : true;
+          } catch {
+            wanted = true;
+          }
+          const begin = (want) => {
+            if (generation !== this.generation) return null;
+            this.closedPending = false;
+            if (want && current()) return this.loadClosedOrders(chosen).catch(() => {});
+            // Not read now: the pages stop saying it is on its way.
+            this.dispatchEvent(new CustomEvent('closed-loading', { detail: { company: chosen, loading: false, skipped: true } }));
+            return null;
+          };
+          if (typeof wanted?.then === 'function') this.closedLoad = Promise.resolve(wanted).catch(() => true).then(begin);
+          else this.closedLoad = begin(wanted);
+          this.receptionsSettled();
         });
       return this.state;
     } catch (err) {
@@ -482,7 +533,7 @@ export class TalentiaService extends EventTarget {
     let viewing = session;
     for (const sample of candidates) {
       try {
-        await viewing.openView(sample);
+        await viewing.openView(sample, { background: true });
         return keep({ nature: natureCode, company, session: viewing, sample: sample.number });
       } catch (err) {
         if (err instanceof TalentiaError && err.kind === ErrorKind.SIGNED_OUT) throw err;
@@ -543,6 +594,11 @@ export class TalentiaService extends EventTarget {
   // `receiptPage`: for an approved PO Talentia offers no view of (observed 2026-11-27), its lines as its receipt page
   // shows them (receiptPageLines): for copies the user asked for (a new PO from it, Renew, Like last time, an export).
   async orderLines(order, { receiptPage = false } = {}) {
+    const stamp = this.detailsStamp();
+    const kept = (result) => {
+      this.keepDetail('lines', order, { fn: result.fn, lines: result.lines, offered: result.offered, fromReceipt: !!result.fromReceipt }, stamp);
+      return result;
+    };
     const fn = functionOf(order);
     const viewed = await readOnceMore(async (session) => {
       await this.listedIn(session, order);
@@ -552,10 +608,10 @@ export class TalentiaService extends EventTarget {
       const rows = await session.readLines();
       return { fn, lines: rows.map((r) => lineOfRow(r)), offered, session };
     }, () => this.openSession(fn));
-    if (viewed.lines || !receiptPage || order.source !== 'reception') return viewed;
+    if (viewed.lines || !receiptPage || order.source !== 'reception') return kept(viewed);
     try {
       const rows = await this.receiptPageLines(order);
-      return rows ? { ...viewed, lines: rows.map((r) => lineOfRow(r, { receipt: true })), fromReceipt: true } : viewed;
+      return kept(rows ? { ...viewed, lines: rows.map((r) => lineOfRow(r, { receipt: true })), fromReceipt: true } : viewed);
     } catch (err) {
       if (err instanceof TalentiaError && err.kind === ErrorKind.SIGNED_OUT) throw err;
       return viewed;
@@ -747,14 +803,17 @@ export class TalentiaService extends EventTarget {
   // window of its own: null for a PO that is not in Talentia's receipts list, or when Talentia offers no such page.
   async orderHistory(order) {
     if (functionOf(order) !== 'ENRDE') return null;
+    const stamp = this.detailsStamp();
     try {
-      return await readOnceMore(async (session) => {
+      const history = await readOnceMore(async (session) => {
         const rows = await this.revisionOf(session, order);
         if (!rows) return null;
-        const history = historyOf(rows, order);
-        if (!history) throw new TalentiaError(ErrorKind.PROTOCOL, 'Talentia\'s history page did not list this PO as expected.', { label: 'PO history', i18n: { key: 'err.historyList' } });
-        return history;
+        const read = historyOf(rows, order);
+        if (!read) throw new TalentiaError(ErrorKind.PROTOCOL, 'Talentia\'s history page did not list this PO as expected.', { label: 'PO history', i18n: { key: 'err.historyList' } });
+        return read;
       }, () => this.openSession('ENRDE'));
+      this.keepDetail('history', order, history, stamp);
+      return history;
     } catch (err) {
       this.handleSignedOut(err);
       throw err;
@@ -810,11 +869,14 @@ export class TalentiaService extends EventTarget {
   // offers no texts for it; else { available: true, notes } (lib/shared-notes.js sharedNoteOf, newest first). Reads only.
   async sharedNotes(order) {
     if (functionOf(order) !== 'ENRDE') return { available: false };
+    const stamp = this.detailsStamp();
     try {
-      return await readOnceMore(async (session) => {
+      const read = await readOnceMore(async (session) => {
         const notes = await this.textsOf(session, order);
         return notes ? { available: true, notes } : { available: false };
       }, () => this.openSession('ENRDE'));
+      this.keepDetail('notes', order, read, stamp);
+      return read;
     } catch (err) {
       this.handleSignedOut(err);
       throw err;
@@ -827,7 +889,7 @@ export class TalentiaService extends EventTarget {
   async withTexts(order, write, settle) {
     const name = `po-boost-texts:${order.company || this.company}:${order.id}`;
     try {
-      return await withLockIfFree(name, async (lock) => {
+      return await this.writing(order, () => withLockIfFree(name, async (lock) => {
         if (!lock) throw new TalentiaError(ErrorKind.VALIDATION, `A shared note of PO ${order.number} is being saved in another PO Boost tab: try again in a moment.`, { busy: true, i18n: { key: 'err.noteBusy', params: { po: order.number } } });
         if (functionOf(order) !== 'ENRDE') throw new TalentiaError(ErrorKind.VALIDATION, 'Talentia offers shared notes once the PO is approved.', { i18n: { key: 'err.notesNone' } });
         const session = await this.openSession('ENRDE');
@@ -856,7 +918,7 @@ export class TalentiaService extends EventTarget {
         }
         if (!after) throw unknown(failure);
         return settle(after, sent, failure);
-      });
+      }));
     } catch (err) {
       this.handleSignedOut(err);
       throw err;
@@ -987,6 +1049,7 @@ export class TalentiaService extends EventTarget {
   // approved yet (entry list). `session`: one that has just viewed this PO (orderLines()), else a new one.
   // Returns { available: false } or { available: true, session, target, items }.
   async openAttachments(order, { session = null } = {}) {
+    const stamp = this.detailsStamp();
     const fn = functionOf(order);
     // A session that viewed the PO, or null when Talentia offers no view of it.
     const viewing = async () => {
@@ -999,7 +1062,9 @@ export class TalentiaService extends EventTarget {
         if (s.none) return { available: false };
         const target = await s.openAttachments();
         if (!target || target.ref !== String(order.id)) return { available: false };
-        return { available: true, session: s, target, items: await s.listAttachments() };
+        const items = await s.listAttachments();
+        this.keepDetail('attachments', order, { available: true, items }, stamp);
+        return { available: true, session: s, target, items };
       }, viewing, session);
     } catch (err) {
       this.handleSignedOut(err);
@@ -1058,7 +1123,11 @@ export class TalentiaService extends EventTarget {
   // sent before and not listed is not sent again ('recent') unless `resend`.
   // Returns { before (the list before sending), items (the last list read), results, stopped (the error that stopped
   // sending, or null), earlier (the files sent before, settled) }. Throws only when nothing was sent.
-  async addAttachments(order, files, { onFile = () => {}, journal = null, resend = false } = {}) {
+  addAttachments(order, files, options) {
+    return this.writing(order, () => this.sendAttachments(order, files, options));
+  }
+
+  async sendAttachments(order, files, { onFile = () => {}, journal = null, resend = false } = {}) {
     const name = `po-boost-attachments:${order.company || this.company}:${order.id}`;
     // Whatever the screen or the storage do, it never changes what is said of the files.
     const tell = (i, state) => {
@@ -1290,7 +1359,61 @@ export class TalentiaService extends EventTarget {
     this.orders = orders;
     this.ordersComplete = complete;
     this.receptionListOk = receptionOk;
+    this.ordersAt = Date.now();
+    // Read again: what PO pages read before is read again too (1.66).
+    this.listsVersion += 1;
+    this.details.clear();
     this.dispatchEvent(new CustomEvent('orders', { detail: orders }));
+  }
+
+  // ---------------------------------------------------------------- what PO pages read, kept for this page (1.66)
+  // A PO's lines, its receipts and invoices ("Révision"), its attachments and its shared notes as last read live, in
+  // memory, DETAILS_MAX POs at most (those read last): its page shows them at once while it reads them again, and a row
+  // the pointer rests on is read ahead (ui/po-preload.js). Kept for the lists as read then (`listsVersion`): forgotten at
+  // each read of the lists, and as soon as anything is written to the PO. Only shown: a write always reads Talentia.
+  detailKey(order) {
+    return `${order?.company || this.company}|${order?.number || ''}|${order?.id || ''}`;
+  }
+
+  // When a read begins: what it reads is kept only if neither the lists were read again nor anything written since.
+  detailsStamp() {
+    return `${this.listsVersion}.${this.detailWrites}`;
+  }
+
+  // `kind`: 'lines' | 'history' | 'attachments' | 'notes'. `stamp`: detailsStamp() when the read began.
+  keepDetail(kind, order, value, stamp = this.detailsStamp()) {
+    if (stamp !== this.detailsStamp() || !order?.number || value === undefined) return;
+    const key = this.detailKey(order);
+    const entry = { ...(this.details.get(key) || {}), [kind]: { value, at: Date.now() } };
+    this.details.delete(key);
+    this.details.set(key, entry);
+    while (this.details.size > DETAILS_MAX) this.details.delete(this.details.keys().next().value);
+  }
+
+  // What was kept of `order` (`kind`), or undefined.
+  cachedDetail(kind, order) {
+    return order?.number ? this.details.get(this.detailKey(order))?.[kind]?.value : undefined;
+  }
+
+  // Whether this page opened `order`'s view already (a read ahead may then open it again).
+  viewedOnce(order) {
+    return !!order?.number && this.viewed.has(this.detailKey(order));
+  }
+
+  forgetDetails(order) {
+    if (order?.number) this.details.delete(this.detailKey(order));
+  }
+
+  // `run()` writes to `order`: what was kept of it goes, before and after (a read begun meanwhile is not kept either).
+  async writing(order, run) {
+    this.forgetDetails(order);
+    this.detailWrites += 1;
+    try {
+      return await run();
+    } finally {
+      this.detailWrites += 1;
+      this.forgetDetails(order);
+    }
   }
 
   // Approved POs still to receive (ENRDE), when the user has that function. Only a sign-out is thrown:
@@ -1367,11 +1490,12 @@ export class TalentiaService extends EventTarget {
   // full and the closed ones at once), in a window kept for it, without the POs still to receive (in `orders`). Talentia
   // not showing it: its lists of POs received in full and of closed POs, each in a window of its own (Talentia keeps which
   // list a window shows), read at once. Kept in `closedOrders` ({ company, orders, complete, ok, error, at, via: 'all' |
-  // 'lists' }), told as 'closed'. Only a sign-out is thrown.
-  async loadClosedOrders(company = this.company) {
-    if (this.closedLoading) return this.closedLoading;
-    this.closedLoading = (async () => {
-      const generation = this.generation;
+  // 'lists', generation: the connection's it began in }), told as 'closed'; its start and end told as 'closed-loading'
+  // ({ company, loading }, 1.66). One read of a company's at a time: a call meanwhile gets it. Only a sign-out is thrown.
+  loadClosedOrders(company = this.company) {
+    if (this.closedLoading && this.closedLoadingFor === company) return this.closedLoading;
+    const generation = this.generation;
+    const run = (async () => {
       try {
         let via = 'all';
         let lists = [await this.readModeList('all', company, this.closedSession)];
@@ -1391,7 +1515,7 @@ export class TalentiaService extends EventTarget {
         if (company === this.company) {
           this.closedOrders = {
             company, orders, complete: lists.every((l) => l.complete), ok: lists.every((l) => l.ok), error: lists.find((l) => l.error)?.error || null,
-            at: Date.now(), via,
+            at: Date.now(), via, generation,
           };
           this.dispatchEvent(new CustomEvent('closed', { detail: this.closedOrders }));
         }
@@ -1401,8 +1525,18 @@ export class TalentiaService extends EventTarget {
         this.handleSignedOut(err);
         throw err;
       }
-    })().finally(() => { this.closedLoading = null; });
-    return this.closedLoading;
+    })().finally(() => {
+      // Another company's read begun since (connected to it meanwhile) is that one's to end.
+      if (this.closedLoading !== run) return;
+      this.closedLoading = null;
+      this.closedLoadingFor = null;
+      this.dispatchEvent(new CustomEvent('closed-loading', { detail: { company, loading: false } }));
+    });
+    this.closedLoading = run;
+    this.closedLoadingFor = company;
+    // Told once the call returns: a page beginning it is not drawn again from within its own drawing.
+    queueMicrotask(() => this.dispatchEvent(new CustomEvent('closed-loading', { detail: { company, loading: true } })));
+    return run;
   }
 
   // Talentia's lists (entry, then receipts) of `company` read again, applied when it is the company connected to; resolves
@@ -1536,7 +1670,7 @@ export class TalentiaService extends EventTarget {
   // A confirmed receipt of `order`, entered and booked in one go (lib/talentia/receipt.js receive()).
   async receive(order, options) {
     try {
-      return await Receipt.receive(this, order, options);
+      return await this.writing(order, () => Receipt.receive(this, order, options));
     } catch (err) {
       this.handleSignedOut(err);
       throw err;
@@ -1560,7 +1694,11 @@ export class TalentiaService extends EventTarget {
   // invoicedBeyond).
   // A PO received in full (1.52, its `source` 'received') is found in Talentia's list of them; once its latest receipt is
   // cancelled, Talentia lists it with the POs to receive again (observed 2026-11-30): it is looked for there first.
-  async cancelReceipt(order, { shown, target = {}, journal = null }) {
+  cancelReceipt(order, options) {
+    return this.writing(order, () => this.cancelLatestReceipt(order, options));
+  }
+
+  async cancelLatestReceipt(order, { shown, target = {}, journal = null }) {
     const company = order.company || this.company;
     const po = String(order.number);
     const mode = listModeOf(order);

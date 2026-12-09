@@ -16,7 +16,9 @@ async function connected(t, scenario = {}) {
   t.after(() => mock.close());
   const service = new TalentiaService({ baseUrl: mock.url });
   assert.equal((await service.connect()).status, 'connected');
+  // Its lists read: the approved POs, then Talentia's full list (1.66).
   await service.receptionLoad;
+  await service.closedLoad;
   return { mock, service };
 }
 const requests = (mock, fragment) => mock.state.requests.filter((r) => r.path.includes(fragment));

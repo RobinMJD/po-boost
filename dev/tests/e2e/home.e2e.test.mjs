@@ -1,0 +1,247 @@
+// End-to-end test of Home by role and the data chip (1.66): the role chosen at the first start or in Settings & help changes
+// what Home shows first (the user's own POs, what they monitor of everyone's, or both); the top bar says how old the data
+// shown is, each source with when it was last read and a Refresh of its own. Against the local Talentia mock, in Chrome
+// for Testing.
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdir } from 'node:fs/promises';
+import path from 'node:path';
+import { startMockTalentia } from '../../mock-talentia/server.mjs';
+import { openPoBoost, until, pressHandled, localDay } from '../helpers/e2e.mjs';
+
+let mock;
+let app;
+let extId;
+let closeBrowser;
+const scriptErrors = [];
+const shots = process.env.E2E_SHOTS;
+const shot = async (name) => {
+  if (!shots) return;
+  await mkdir(shots, { recursive: true });
+  await app.screenshot({ path: path.join(shots, `${name}.png`) });
+};
+
+// Made-up POs: the user's two approved ones and one waiting for their manager in VDoc; colleagues' approved ones, one
+// approved six months ago with nothing received since (dormant), and one in approval VDoc says nothing of.
+const monthsAgo = (n) => {
+  const d = new Date();
+  d.setMonth(d.getMonth() - n, 2);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-02 00:00:00.0`;
+};
+const colleague = (login) => ({ fkDemandeur: login, createdBy: login.toUpperCase() });
+const ORDERS = [
+  { numeroEngagement: '95990', libelle: 'PRJ-09990 - Made-up consulting - A. SAMPLE', statusEngagement: '2', montantEngage: 12000, montantReception: 0 },
+  { numeroEngagement: '95991', libelle: 'PRJ-09991 - Made-up licences', statusEngagement: '2', montantEngage: 8000, montantReception: 0 },
+  { numeroEngagement: '95992', libelle: 'Waiting for my manager', statusEngagement: '8', montantEngage: 2500,
+    vdoc: { step: 'Validation Niveau 1', waitingFor: ['Jane ROE'], circuit: ['Jane ROE'] } },
+  { numeroEngagement: '95993', libelle: 'PRJ-09993 - Made-up audit', statusEngagement: '2', montantEngage: 6000, montantReception: 0, ...colleague('asmith') },
+  { numeroEngagement: '95994', libelle: 'PRJ-09994 - Made-up hosting', statusEngagement: '2', montantEngage: 9000, montantReception: 0, dateValidation: monthsAgo(6), ...colleague('bdurand') },
+  { numeroEngagement: '95995', libelle: 'A colleague\'s PO in approval', statusEngagement: '8', montantEngage: 1500, ...colleague('asmith'), vdoc: null },
+];
+
+before(async () => {
+  mock = await startMockTalentia({ port: 0, autoSignedIn: true, orders: ORDERS });
+  ({ app, extId, close: closeBrowser } = await openPoBoost({ name: 'home', build: { base: mock.url }, errors: scriptErrors }));
+  if (process.env.E2E_MOTION) await app.emulateMedia({ reducedMotion: 'no-preference' });
+});
+
+after(async () => {
+  await closeBrowser?.();
+  await mock?.close();
+});
+
+const stored = (keys) => app.evaluate((k) => chrome.storage.local.get(k), keys);
+// The sections of Home, in their order.
+const sections = () => app.locator('[data-testid="home-own"], [data-testid="home-monitor"]').evaluateAll((els) => els.map((e) => e.dataset.testid));
+// Every button on Home has a type and a name (as the main e2e test's audit asks).
+const unnamed = () => app.evaluate(() => [...document.querySelectorAll('#content button, #topbar button')]
+  .filter((b) => b.getAttribute('type') !== 'button' || !((b.textContent || '').trim() || (b.getAttribute('aria-label') || '').trim())).map((b) => b.outerHTML.slice(0, 120)));
+const chip = () => app.getByTestId('data-chip');
+// Nothing being read: the chip says how old the data is.
+const settled = () => app.waitForFunction(() => document.querySelector('[data-testid="data-chip"]')?.dataset.state === 'read', null, { timeout: 30000 });
+
+test('the role chosen at the first start: a user who monitors sees what they follow of everyone\'s first, then their own', async () => {
+  const welcome = app.getByTestId('welcome');
+  await welcome.waitFor({ timeout: 20000 });
+  assert.equal(await welcome.getByTestId('welcome-role-create').getAttribute('aria-pressed'), 'true', 'I create and receive by default');
+  await welcome.getByTestId('welcome-role-monitor').click();
+  assert.equal(await welcome.getByTestId('welcome-role-monitor').getAttribute('aria-pressed'), 'true');
+  await welcome.getByTestId('welcome-advanced').click();
+  await welcome.waitFor({ state: 'detached' });
+  const saved = (await stored(['settings'])).settings;
+  assert.deepEqual([saved.view, saved.role], ['advanced', 'monitor'], 'saved with the view');
+  await app.waitForFunction(() => document.querySelector('[data-testid="session-pill"]')?.dataset.status === 'connected', null, { timeout: 30000 });
+  assert.deepEqual(await sections(), ['home-monitor', 'home-own']);
+
+  // Loaded unpacked here (developer mode): a local copy, said by the tab's icons, the logo and a tag by the version (1.66).
+  const local = await app.evaluate(() => ({
+    install: document.documentElement.dataset.install, icons: [...document.querySelectorAll('link[rel~="icon"]')].map((l) => l.getAttribute('href')),
+    logo: document.querySelector('#brand .logo-mark img')?.getAttribute('src'), version: chrome.runtime.getManifest().version,
+  }));
+  assert.deepEqual(local, { install: 'local', icons: [`icons/dev/icon16.png?v=${local.version}`, `icons/dev/icon32.png?v=${local.version}`], logo: 'icons/dev/logo.svg', version: local.version });
+  const tag = app.locator('#sidebar-foot .version').getByTestId('local-tag');
+  assert.equal(await tag.innerText(), 'Local');
+  assert.match(await tag.getAttribute('title'), /^Loaded unpacked, in developer mode/);
+  if (shots) {
+    await mkdir(shots, { recursive: true });
+    await app.screenshot({ path: path.join(shots, '06-local-sidebar.png'), clip: { x: 0, y: 0, width: 300, height: 1000 } });
+  }
+
+  // The month's receipts across people: none done yet, the people with the most to do first, the way to the list.
+  const team = app.getByTestId('home-team');
+  await app.waitForFunction(() => Number(document.querySelector('[data-testid="home-team"]')?.dataset.all) >= 4, null, { timeout: 30000 });
+  assert.equal(await team.getAttribute('data-done'), '0');
+  assert.match(await team.getByTestId('home-team-done').innerText(), /^0 of \d+ done$/);
+  assert.match(await team.getByTestId('home-team-left').innerText(), /days? left, due by \d{1,2} [A-Z][a-z]{2}|Was due by/);
+  const behind = team.getByTestId('home-behind');
+  assert.ok(await behind.count() >= 3, 'the user and two colleagues');
+  assert.equal(await behind.first().getAttribute('data-todo'), '2', 'the most to do first');
+  assert.ok(await team.getByTestId('home-team-open').getAttribute('href'));
+
+  // The approvals waiting longest: the user's PO, with who it waits for as VDoc says; a colleague's VDoc says nothing of.
+  const waits = app.getByTestId('home-waits');
+  await waits.locator('[data-testid="home-wait"][data-po="95992"]').waitFor({ timeout: 30000 });
+  assert.match(await waits.locator('[data-testid="home-wait"][data-po="95992"]').innerText(), /Waiting for Jane ROE/);
+  assert.match(await waits.locator('[data-testid="home-wait"][data-po="95995"]').innerText(), /Approver not known/);
+  assert.equal(await waits.getAttribute('data-count'), '2');
+
+  // Dormant commitments, everyone's, from what the lists said: the way to their report.
+  const dormant = app.getByTestId('home-tile-dormant');
+  await app.waitForFunction(() => Number(document.querySelector('[data-testid="home-tile-dormant"]')?.dataset.count) >= 1, null, { timeout: 30000 });
+  assert.match(await dormant.getAttribute('href'), /^#reports\?report=dormant&scope=all$/);
+  // The user's own after: as before.
+  assert.equal(await app.getByTestId('home-own').getByTestId('home-tile-receive').count(), 1);
+  await settled();
+  await shot('01-home-monitor');
+  assert.deepEqual(scriptErrors, []);
+});
+
+test('the role changed in Settings & help: both (the user\'s own first), then I create and receive (Home as before)', async () => {
+  await app.goto(`chrome-extension://${extId}/app.html#settings`);
+  const role = app.getByTestId('pref-role');
+  await role.waitFor();
+  assert.equal(await role.inputValue(), 'monitor');
+  assert.deepEqual(await role.locator('option').allInnerTexts(), ['I create and receive (default)', 'I monitor', 'Both']);
+  assert.equal(await app.getByTestId('settings-reset-general').isVisible(), true, 'not the default: Back to defaults offered');
+  await role.selectOption('both');
+  await until(async () => (await stored(['settings'])).settings.role === 'both', { what: 'both saved' });
+  await app.getByTestId('nav-home').click();
+  await app.getByTestId('home-monitor').waitFor();
+  assert.deepEqual(await sections(), ['home-own', 'home-monitor']);
+  await app.getByTestId('home-team').waitFor();
+  await shot('02-home-both');
+
+  await app.goto(`chrome-extension://${extId}/app.html#settings`);
+  await app.getByTestId('settings-reset-general').click();
+  await until(async () => (await stored(['settings'])).settings.role === null, { what: 'back to the default: none chosen' });
+  await app.getByTestId('nav-home').click();
+  await app.getByTestId('home-own').waitFor();
+  assert.deepEqual(await sections(), ['home-own']);
+  assert.equal(await app.getByTestId('home-tile-dormant').count(), 0);
+  await app.waitForFunction(() => document.querySelector('[data-testid="home-tile-receive"]')?.dataset.count === '2', null, { timeout: 30000 });
+  assert.deepEqual(scriptErrors, []);
+});
+
+test('the data chip: how old the data is; each source with when it was read, refreshed on its own, said while it reads', async () => {
+  await settled();
+  assert.match(await chip().innerText(), /^Data (just read|\d+ min old)$/);
+  assert.match(await chip().getAttribute('aria-label'), /^Data freshness: Data (just read|\d+ min old)$/, 'named for screen readers');
+  assert.equal(await chip().getAttribute('aria-expanded'), 'false');
+  await chip().click();
+  const pop = app.getByTestId('data-pop');
+  await pop.waitFor();
+  assert.equal(await chip().getAttribute('aria-expanded'), 'true');
+  const rows = pop.locator('li[data-testid^="data-src-"]');
+  assert.deepEqual(await rows.evaluateAll((els) => els.map((e) => [e.dataset.testid, e.dataset.state])),
+    [['data-src-lists', 'read'], ['data-src-full', 'read'], ['data-src-vdoc', 'read']]);
+  for (const id of ['lists', 'full', 'vdoc']) assert.match(await pop.getByTestId(`data-when-${id}`).innerText(), /^Last read \d\d:\d\d · (just now|\d+ min ago)$/);
+  await shot('03-data-chip');
+
+  // Each source read again on its own, its line saying so until Talentia (or VDoc) answers; the chip too.
+  const sources = [
+    ['lists', ({ fn }) => fn === 'ENGDE'],
+    ['full', ({ fn }) => fn === 'ENRDE'],
+    ['vdoc', ({ path: p }) => p.startsWith('/vdoc/')],
+  ];
+  for (const [id, match] of sources) {
+    const row = pop.getByTestId(`data-src-${id}`);
+    const before = Number(await row.getAttribute('data-at'));
+    const release = mock.hold(match);
+    try {
+      await pop.getByTestId(`data-refresh-${id}`).click();
+      await app.waitForFunction((x) => document.querySelector(`[data-testid="data-src-${x}"]`)?.dataset.state === 'reading', id, { timeout: 10000 });
+      assert.equal(await pop.getByTestId(`data-refresh-${id}`).getAttribute('aria-busy'), 'true');
+      assert.equal(await chip().getAttribute('data-state'), 'reading');
+      assert.equal(await chip().getByTestId('data-chip-wait').count(), 1, 'a small turning icon, no spinner');
+      if (id === 'lists') await shot('04-data-chip-reading');
+    } finally {
+      release();
+    }
+    await app.waitForFunction(([x, at]) => {
+      const el = document.querySelector(`[data-testid="data-src-${x}"]`);
+      return el?.dataset.state === 'read' && Number(el.dataset.at) > at;
+    }, [id, before], { timeout: 30000 });
+  }
+  assert.equal(await app.locator('.df-pop .spinner, .df .spinner').count(), 0);
+
+  // Escape closes it, the focus back on the chip; a click elsewhere too.
+  await pop.getByTestId('data-refresh-vdoc').focus();
+  await pressHandled(app, 'Escape');
+  assert.equal(await pop.isVisible(), false);
+  assert.equal(await chip().getAttribute('aria-expanded'), 'false');
+  assert.equal(await app.evaluate(() => document.activeElement?.dataset.testid), 'data-chip');
+  await chip().click();
+  await pop.waitFor();
+  await app.mouse.click(700, 900);
+  assert.equal(await pop.isVisible(), false);
+  // In French.
+  await app.getByTestId('lang-fr').click();
+  await app.waitForFunction(() => /^Données lues/.test(document.querySelector('[data-testid="data-chip-age"]')?.textContent || ''), null, { timeout: 10000 });
+  await app.getByTestId('lang-en').click();
+  assert.deepEqual(scriptErrors, []);
+});
+
+test('for every role, at start: what to check again today first, the pinned views, and the counts as last read, "as of" their time', async () => {
+  // A PO to look at again today, and a pinned view (as Team and Purchase orders keep them).
+  await app.evaluate(async (today) => {
+    await chrome.storage.local.set({ poFollowups: { '100001|95990': { chases: [], next: today, note: 'Ask for the timesheet', at: Date.now() } } });
+    await window.__poBoost.saveSettings({ savedViews: [{ id: 'v_month1', name: 'Month-end', pinned: true, state: { stage: 'active', filter: 'due' } }] });
+  }, localDay());
+  assert.equal((await stored(['settings'])).settings.role ?? null, null, 'I create and receive (the default)');
+  // The lists as PO Boost kept them (ui/last-lists.js, a moment after each read).
+  await until(async () => !!(await stored(['listSnapshot'])).listSnapshot, { what: 'the lists kept' });
+  // Talentia not answering yet, as PO Boost opens: Home counts from the lists as last read.
+  const release = mock.hold(() => true);
+  try {
+    await app.reload();
+    await app.getByTestId('home-own').waitFor();
+    assert.equal(await app.getByTestId('session-pill').getAttribute('data-status'), 'connecting');
+    const order = await app.locator('[data-testid="home-followups"], [data-testid="home-own"], [data-testid="home-views"]').evaluateAll((els) => els.map((e) => e.dataset.testid));
+    assert.deepEqual(order, ['home-followups', 'home-own', 'home-views'], 'to check again first, the views after the counts');
+    assert.equal(await app.getByTestId('fu-item').getAttribute('data-po'), '95990');
+    assert.equal(await app.getByTestId('fu-open').count(), 0, 'not opened from the lists as last read');
+    assert.match(await app.getByTestId('home-view').getAttribute('href'), /^#orders\?stage=active&filter=due&view=v_month1$/);
+    assert.equal(await app.getByTestId('home-tile-receive').getAttribute('data-count'), '2', 'at once, without waiting for Talentia');
+    const asOf = app.getByTestId('home-own').getByTestId('home-as-of');
+    assert.match(await asOf.innerText(), /^as of \d\d:\d\d$/);
+    assert.ok(Number(await asOf.getAttribute('data-at')) > 0);
+    assert.deepEqual(await unnamed(), []);
+    await shot('05-home-as-of');
+    // A user who monitors: the same, the month across people counted from them too.
+    await app.evaluate(() => window.__poBoost.saveSettings({ role: 'monitor' }));
+    await app.getByTestId('home-monitor').waitFor();
+    assert.deepEqual(await app.locator('[data-testid="home-followups"], [data-testid="home-monitor"], [data-testid="home-own"]').evaluateAll((els) => els.map((e) => e.dataset.testid)),
+      ['home-followups', 'home-monitor', 'home-own']);
+    await app.waitForFunction(() => Number(document.querySelector('[data-testid="home-team"]')?.dataset.all) >= 4, null, { timeout: 10000 });
+    await app.getByTestId('home-monitor').getByTestId('home-as-of').waitFor();
+    assert.deepEqual(await unnamed(), []);
+  } finally {
+    release();
+  }
+  // Read live: no "as of" left.
+  await app.waitForFunction(() => document.querySelector('[data-testid="session-pill"]')?.dataset.status === 'connected', null, { timeout: 30000 });
+  await app.waitForFunction(() => !document.querySelector('[data-testid="home-as-of"]'), null, { timeout: 30000 });
+  assert.ok(Number(await app.getByTestId('home-team').getAttribute('data-all')) >= 4);
+  await app.evaluate(() => window.__poBoost.saveSettings({ role: null, savedViews: null }));
+  assert.deepEqual(scriptErrors, []);
+});

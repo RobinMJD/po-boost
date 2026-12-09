@@ -5,8 +5,9 @@
 import { ledgerOf, fullListAt } from './ledger.js';
 import { monthState } from './lifecycle.js';
 import { poPeriod, periodKey } from './pace.js';
-import { daysBetween, todayIso } from './format.js';
+import { daysBetween, todayIso, isValidIso } from './format.js';
 import { poKey } from './po-key.js';
+import { knownName } from './people.js';
 
 export const SCOPES = Object.freeze(['mine', 'all']);
 export const PERIODS = Object.freeze(['fy', 'lastFy', '12m', 'all']);
@@ -16,7 +17,9 @@ export const DIMENSIONS = Object.freeze(['supplier', 'department', 'costCenter',
 export const PARTS = Object.freeze(['received', 'toReceive', 'released', 'approval', 'entry']);
 // The Finance preferences (settings.finance, Settings & help > Finance): the month the fiscal year starts in (1 =
 // January), amounts in thousands, and whose POs the overview shows first.
-export const FINANCE_DEFAULTS = Object.freeze({ fyStart: 1, thousands: false, scope: 'mine', alertPct: 90 });
+export const FINANCE_DEFAULTS = Object.freeze({ fyStart: 1, thousands: false, scope: 'mine', alertPct: 90, dormantMonths: 3 });
+// After how many months without receipt an approved PO with money left is dormant (1.66, dormantList).
+export const DORMANT_MONTHS = Object.freeze({ min: 2, max: 12 });
 export function financeOf(settings) {
   const f = settings?.finance != null && typeof settings.finance === 'object' ? settings.finance : {};
   return {
@@ -25,6 +28,8 @@ export function financeOf(settings) {
     scope: SCOPES.includes(f.scope) ? f.scope : FINANCE_DEFAULTS.scope,
     // A budget line used this much (%) or more is said (Budgets, Home, the Finance overview, the review).
     alertPct: Number.isInteger(f.alertPct) && f.alertPct >= 50 && f.alertPct <= 100 ? f.alertPct : FINANCE_DEFAULTS.alertPct,
+    dormantMonths: Number.isInteger(f.dormantMonths) && f.dormantMonths >= DORMANT_MONTHS.min && f.dormantMonths <= DORMANT_MONTHS.max
+      ? f.dormantMonths : FINANCE_DEFAULTS.dormantMonths,
   };
 }
 
@@ -40,6 +45,7 @@ const pad = (n) => String(n).padStart(2, '0');
 const lastDay = (y, m) => new Date(y, m, 0).getDate();
 const monthOf = (iso) => (/^\d{4}-\d{2}/.test(iso || '') ? iso.slice(0, 7) : '');
 const dayOf = (ts) => (ts ? todayIso(new Date(ts)) : '');
+const isDay = (iso) => /^\d{4}-\d{2}-\d{2}$/.test(iso || '');
 
 // Where a PO stands for the figures:
 //   entry: being entered (Talentia status 0); approval: awaiting approval (8); open: approved, something left to receive;
@@ -82,6 +88,8 @@ export function factsOf(e) {
     notInvoiced: state === 'open' ? round(Math.max(0, seen - num(e.invoiced))) : 0,
     assumed, assumedAmount: assumed ? round(amount - seen) : 0,
     blocked: e.blocked === true, lastReceipt: e.lastReceipt || '', lastReceiptBy: e.lastReceiptBy || '',
+    // The first receipt PO Boost knows of (1.66, lib/ledger.js); kept before it was: the last one.
+    firstReceipt: e.firstReceipt || e.lastReceipt || '',
     approvedOn: e.approvedOn || '', realizationDate: e.realizationDate || '',
     firstSeen: num(e.firstSeen), lastSeen: num(e.lastSeen), goneAt: num(e.goneAt) || null,
     listedAs: e.listedAs || '', closed: e.closed === true, closedOn: e.closedOn || '',
@@ -100,9 +108,44 @@ export function fiscalYear(iso, start = 1) {
   return { from: `${first}-${pad(s)}-01`, to: `${last}-${pad(endMonth)}-${pad(lastDay(last, endMonth))}`, first, last };
 }
 
+// Any period (1.66): besides the presets (PERIODS, which lists keep to), one month ('m:2026-11'), one fiscal quarter
+// ('q:2026-Q4': the fourth quarter of the fiscal year starting in 2026, as fiscalQuarter names it) or a range of days,
+// both included ('r:2026-10-01..2026-11-30', ten years at most). periodOf() reads one: { kind: 'preset', id } |
+// { kind: 'month', ym } | { kind: 'quarter', fy, q } | { kind: 'range', from, to }, or null.
+export const PERIOD_KINDS = Object.freeze(['month', 'quarter', 'range']);
+const yearOk = (y) => y >= 2000 && y <= 2099;
+export function periodOf(value) {
+  const v = String(value ?? '');
+  if (PERIODS.includes(v)) return { kind: 'preset', id: v };
+  let m = /^m:(\d{4})-(0[1-9]|1[0-2])$/.exec(v);
+  if (m) return yearOk(Number(m[1])) ? { kind: 'month', ym: `${m[1]}-${m[2]}` } : null;
+  m = /^q:(\d{4})-Q([1-4])$/.exec(v);
+  if (m) return yearOk(Number(m[1])) ? { kind: 'quarter', fy: Number(m[1]), q: Number(m[2]) } : null;
+  m = /^r:(\d{4}-\d{2}-\d{2})\.\.(\d{4}-\d{2}-\d{2})$/.exec(v);
+  if (!m || !isValidIso(m[1]) || !isValidIso(m[2]) || m[2] < m[1] || ![m[1], m[2]].every((d) => yearOk(Number(d.slice(0, 4))))) return null;
+  return daysBetween(m[1], m[2]) < 3660 ? { kind: 'range', from: m[1], to: m[2] } : null;
+}
+export const isPeriod = (value) => !!periodOf(value);
+export const monthPeriod = (ym) => `m:${ym}`;
+export const quarterPeriod = (fy, q) => `q:${fy}-Q${q}`;
+export const rangePeriod = (from, to) => `r:${from}..${to}`;
+
+// The days of fiscal quarter `q` (1 to 4) of the fiscal year starting in year `fy`, in month `fyStart`.
+export function quarterRange(fy, q, fyStart = 1) {
+  const s = Math.min(12, Math.max(1, Math.trunc(num(fyStart)) || 1));
+  const first = s + (q - 1) * 3 - 1;
+  const [y1, m1] = [fy + Math.floor(first / 12), (first % 12) + 1];
+  const [y2, m2] = [fy + Math.floor((first + 2) / 12), ((first + 2) % 12) + 1];
+  return { from: `${y1}-${pad(m1)}-01`, to: `${y2}-${pad(m2)}-${pad(lastDay(y2, m2))}` };
+}
+
 // The days a period covers ('' = no bound): this fiscal year, the previous one, the last 12 months (this one included),
-// or all.
+// all; or (1.66, with its `kind`) a month, a fiscal quarter or a range of days.
 export function periodRange(period, today, fyStart = 1) {
+  const p = periodOf(period);
+  if (p?.kind === 'month') return { period, kind: 'month', from: `${p.ym}-01`, to: `${p.ym}-${pad(lastDay(Number(p.ym.slice(0, 4)), Number(p.ym.slice(5, 7))))}` };
+  if (p?.kind === 'quarter') return { period, kind: 'quarter', ...quarterRange(p.fy, p.q, fyStart), fy: p.fy, q: p.q };
+  if (p?.kind === 'range') return { period, kind: 'range', from: p.from, to: p.to };
   if (period === 'all') return { period, from: '', to: '' };
   const y = Number(today.slice(0, 4));
   const m = Number(today.slice(5, 7));
@@ -155,13 +198,16 @@ export function totalsOf(facts) {
 
 const total = (g) => g.ordered + g.approval + g.entry;
 
+// A group's label: a supplier's name, a requester's name when known (1.66, lib/people.js), else its key.
+const labelOf = (dim, f, key) => (dim === 'supplier' ? f.supplier || key : dim === 'requester' ? knownName(key) || key : key);
+
 // The POs by `dim` (a DIMENSIONS entry, or 'month'), largest first: count and parts of each group.
 export function groupBy(facts, dim) {
   const groups = new Map();
   for (const f of facts) {
     const key = dim === 'supplier' ? f.supplierCode || f.supplier : dim === 'month' ? f.month : String(f[dim] || '');
     let g = groups.get(key);
-    if (!g) groups.set(key, (g = { key, label: dim === 'supplier' ? f.supplier || key : key, count: 0, ordered: 0, ...zeros(PARTS) }));
+    if (!g) groups.set(key, (g = { key, label: labelOf(dim, f, key), count: 0, ordered: 0, ...zeros(PARTS) }));
     g.count += 1;
     g.ordered += f.ordered;
     for (const p of PARTS) g[p] += f[p];
@@ -236,13 +282,167 @@ export function watchList(facts, { today, periods = {} } = {}) {
   });
 }
 
+// ---------------------------------------------------------------- year over year, lead times, dormant commitments (1.66)
+
+const isoOf = (y, m, d) => `${y}-${pad(m)}-${pad(Math.min(d, lastDay(y, m)))}`;
+// Day `iso` a year before (29 February: the 28th).
+export const yearBefore = (iso) => isoOf(Number(iso.slice(0, 4)) - 1, Number(iso.slice(5, 7)), Number(iso.slice(8, 10)));
+
+// What a period is compared with ("Compare with last year"): the same days a year before (this fiscal year: the last
+// one; the last fiscal year: the one before; the last 12 months: the 12 before; 1.66: a month, a quarter or a range, the
+// same a year before); nothing for 'all'. A period running past today is compared to date (`toDate`): up to today,
+// against up to the same day a year before, so that a year under way is not set against a whole one. `current`,
+// `previous`: the days compared; `whole`: the previous period in full (`period`: its value, for a month, a quarter or a
+// range; `first`, `last`: its calendar years, for a fiscal year).
+export function compareRange(period, today, fyStart = 1) {
+  if (period === 'all' || !isPeriod(period)) return null;
+  const r = periodRange(period, today, fyStart);
+  const [y, m] = [Number(r.to.slice(0, 4)), Number(r.to.slice(5, 7))];
+  // A month's last day stands for the same month's a year before (29 February: the 28th, and the other way round).
+  const whole = { from: yearBefore(r.from), to: Number(r.to.slice(8, 10)) === lastDay(y, m) ? isoOf(y - 1, m, 31) : yearBefore(r.to) };
+  if (r.first) Object.assign(whole, { first: r.first - 1, last: r.last - 1 });
+  if (r.kind === 'month') whole.period = monthPeriod(whole.from.slice(0, 7));
+  if (r.kind === 'quarter') whole.period = quarterPeriod(r.fy - 1, r.q);
+  if (r.kind === 'range') whole.period = rangePeriod(whole.from, whole.to);
+  const toDate = r.from <= today && r.to > today;
+  return {
+    period: r.period, kind: r.kind || 'preset', toDate, whole,
+    current: { from: r.from, to: toDate ? today : r.to }, previous: { from: whole.from, to: toDate ? yearBefore(today) : whole.to },
+  };
+}
+
+// The change from `before` to `now` (0.12: 12 % more), or null when there was nothing before.
+export const changeOf = (now, before) => (before > 0 ? Math.round(((now - before) / before) * 10000) / 10000 : null);
+
+// The POs counted (`counted`, any date) of the period set against those of the same span a year before (compareRange):
+// the totals of each (`now`, `before`), the previous period's months (whole, as many as the period's, in its order) and
+// each supplier's amounts on both sides (`ordered`: approved; `total`: also awaiting approval or being entered), the
+// largest first; `nowFacts`, `beforeFacts`: the POs of each side.
+export function yearOverYear(counted, { period, today, fyStart = 1 } = {}) {
+  const span = compareRange(period, today, fyStart);
+  if (!span) return null;
+  const now = counted.filter((f) => inRange(f.date, span.current));
+  const before = counted.filter((f) => inRange(f.date, span.previous));
+  const suppliers = new Map();
+  const add = (list, side) => {
+    for (const f of list) {
+      const key = f.supplierCode || f.supplier;
+      let s = suppliers.get(key);
+      if (!s) suppliers.set(key, (s = { key, label: f.supplier || key, now: { count: 0, ordered: 0, total: 0 }, before: { count: 0, ordered: 0, total: 0 } }));
+      s[side].count += 1;
+      s[side].ordered += f.ordered;
+      s[side].total += f.ordered + f.approval + f.entry;
+    }
+  };
+  add(now, 'now');
+  add(before, 'before');
+  const list = [...suppliers.values()].map((s) => ({ ...s, now: rounded(s.now, ['ordered', 'total']), before: rounded(s.before, ['ordered', 'total']) }))
+    .sort((a, b) => b.now.total - a.now.total || b.before.total - a.before.total || a.label.localeCompare(b.label));
+  return {
+    ...span, now: totalsOf(now), before: totalsOf(before), nowFacts: now, beforeFacts: before,
+    months: monthly(counted.filter((f) => inRange(f.date, span.whole)), monthsOf(span.whole)), suppliers: list,
+  };
+}
+
+// Lead times, in days: from a PO's date to its approval ('approval'), from its approval to the first receipt PO Boost
+// knows of ('receipt': Talentia's full list gives only the last one, so for a PO first seen there, its last), and from its
+// approval to its end ('end': the day Talentia closed it, or its last receipt when received in full). A span without
+// both days, negative, or longer than LEAD_MAX (a date typed wrong) is left out.
+export const LEAD_KINDS = Object.freeze(['approval', 'receipt', 'end']);
+export const LEAD_GROUPS = Object.freeze(['department', 'supplier', 'requester']);
+export const LEAD_MAX = Object.freeze({ approval: 366, receipt: 1096, end: 1827 });
+
+// How a PO ended for its lead time: 'closed', 'received' (in full), or '' (not ended, or not known how: `assumed`).
+export function endOf(f) {
+  if (f.state !== 'completed' || f.assumed) return { how: '', on: '' };
+  if (f.closed) return { how: 'closed', on: f.closedOn };
+  return f.received >= f.amount - 0.005 ? { how: 'received', on: f.lastReceipt } : { how: '', on: '' };
+}
+
+export function leadTimesOf(f) {
+  const span = (from, to, kind) => {
+    if (!isDay(from) || !isDay(to)) return null;
+    const d = daysBetween(from, to);
+    return d >= 0 && d <= LEAD_MAX[kind] ? d : null;
+  };
+  if (f.state !== 'open' && f.state !== 'completed') return { approval: null, receipt: null, end: null };
+  return { approval: span(f.date, f.approvedOn, 'approval'), receipt: span(f.approvedOn, f.firstReceipt, 'receipt'), end: span(f.approvedOn, endOf(f).on, 'end') };
+}
+
+const median = (xs) => {
+  const s = [...xs].sort((a, b) => a - b);
+  const m = s.length >> 1;
+  return !s.length ? null : s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+};
+const statsOf = (xs) => ({ count: xs.length, median: median(xs), average: xs.length ? Math.round((xs.reduce((a, b) => a + b, 0) / xs.length) * 10) / 10 : null });
+
+// The lead times of `facts`: median, average and how many POs each is based on, for all (`all`) and by `by` (a
+// LEAD_GROUPS entry), the groups with the most POs first (their POs: `facts`); `pos`: each PO with at least one, and its
+// spans.
+export function leadTimes(facts, { by = 'department' } = {}) {
+  const dim = LEAD_GROUPS.includes(by) ? by : 'department';
+  const days = () => Object.fromEntries(LEAD_KINDS.map((k) => [k, []]));
+  const all = days();
+  const groups = new Map();
+  const pos = [];
+  for (const f of facts) {
+    const spans = leadTimesOf(f);
+    if (LEAD_KINDS.every((k) => spans[k] == null)) continue;
+    pos.push({ fact: f, ...spans });
+    const key = dim === 'supplier' ? f.supplierCode || f.supplier : String(f[dim] || '');
+    let g = groups.get(key);
+    if (!g) groups.set(key, (g = { key, label: labelOf(dim, f, key), count: 0, days: days(), facts: [] }));
+    g.count += 1;
+    g.facts.push(f);
+    for (const k of LEAD_KINDS) {
+      if (spans[k] == null) continue;
+      all[k].push(spans[k]);
+      g.days[k].push(spans[k]);
+    }
+  }
+  const stats = (d) => Object.fromEntries(LEAD_KINDS.map((k) => [k, statsOf(d[k])]));
+  return {
+    by: dim, count: pos.length, pos, all: stats(all),
+    groups: [...groups.values()].map((g) => ({ key: g.key, label: g.label, count: g.count, facts: g.facts, ...stats(g.days) }))
+      .sort((a, b) => b.count - a.count || String(a.label).localeCompare(String(b.label))),
+  };
+}
+
+// Whole months from day `from` to day `to` (31 August to 30 November: 3, a month's last day standing for any later one).
+export function monthsBetween(from, to) {
+  const [y1, m1, d1] = from.split('-').map(Number);
+  const [y2, m2, d2] = to.split('-').map(Number);
+  const months = (y2 - y1) * 12 + (m2 - m1);
+  return d2 >= d1 || d2 === lastDay(y2, m2) ? months : months - 1;
+}
+
+// Dormant commitments: approved POs still open with money left to receive, and nothing received for `months` months or
+// more, counted from their last receipt, else their approval, else their date (`from` says which). Finance can close them
+// in Talentia to free the budget they hold. The longest without receipt first; `amount`: what is left on them.
+export function dormantList(facts, { today, months = FINANCE_DEFAULTS.dormantMonths } = {}) {
+  const items = [];
+  for (const f of facts) {
+    if (f.state !== 'open' || f.closed || !(f.toReceive > 0)) continue;
+    const from = isDay(f.lastReceipt) ? 'receipt' : isDay(f.approvedOn) ? 'approval' : isDay(f.date) ? 'date' : '';
+    if (!from) continue;
+    const since = from === 'receipt' ? f.lastReceipt : from === 'approval' ? f.approvedOn : f.date;
+    if (since > today) continue;
+    const idle = monthsBetween(since, today);
+    if (idle >= months) items.push({ fact: f, from, since, months: idle, days: daysBetween(since, today), amount: f.toReceive, blocked: f.blocked });
+  }
+  items.sort((a, b) => a.since.localeCompare(b.since) || b.amount - a.amount);
+  return { months, items, count: items.length, amount: round(items.reduce((s, i) => s + i.amount, 0)) };
+}
+
 // Everything the Finance overview shows for `company` ('' = all), on day `today`. `periods`: the periods the user set
 // (store KEYS.periods). `state` (1.65): the POs counted, all or those in one state (STATE_FILTERS). `coverage`: how much of
 // it PO Boost knows (POs seen since when, counted as received in full, with no date; when Talentia's lists of POs received
-// in full and closed POs were last read in full, `full`).
-export function insights(stored, { today, scope = 'mine', period = 'fy', fyStart = 1, company = '', periods = {}, state = 'all' } = {}) {
+// in full and closed POs were last read in full, `full`). 1.66: `compare`, the same span a year before (yearOverYear, null
+// for 'all' or when not asked); `dormant`, the dormant commitments after `dormantMonths`, whatever their date.
+export function insights(stored, { today, scope = 'mine', period = 'fy', fyStart = 1, company = '', periods = {}, state = 'all', compare = false,
+  dormantMonths = FINANCE_DEFAULTS.dormantMonths } = {}) {
   const entries = Object.values(ledgerOf(stored)).filter((e) => isMap(e) && (!company || e.company === company));
-  const range = periodRange(PERIODS.includes(period) ? period : 'fy', today, fyStart);
+  const range = periodRange(isPeriod(period) ? period : 'fy', today, fyStart);
   const only = STATES.includes(state) ? state : null;
   const counted = entries.map(factsOf).filter((f) => f.state !== 'gone' && f.state !== 'other' && (scope === 'all' || f.mine) && (!only || f.state === only));
   const facts = counted.filter((f) => inRange(f.date, range));
@@ -251,6 +451,8 @@ export function insights(stored, { today, scope = 'mine', period = 'fy', fyStart
   const last = entries.map((e) => num(e.lastSeen)).filter(Boolean);
   return {
     range, facts, totals: totalsOf(facts), months: monthly(facts, months), watch: watchList(facts, { today, periods }),
+    compare: compare ? yearOverYear(counted, { period: range.period, today, fyStart }) : null,
+    dormant: dormantList(counted, { today, months: dormantMonths }),
     coverage: {
       pos: entries.length, since: seen.length ? Math.min(...seen) : null, at: last.length ? Math.max(...last) : null,
       undated: range.from ? counted.filter((f) => !f.date).length : 0,
@@ -300,7 +502,7 @@ export function pivot(facts, { by = 'supplier', split = 'parts', measure = 'tota
   for (const f of facts) {
     const key = groupKey(f, by, fyStart);
     let r = rows.get(key);
-    if (!r) rows.set(key, (r = { key, label: by === 'supplier' ? f.supplier || key : key, count: 0, cells: zeros(columns), total: 0, facts: [] }));
+    if (!r) rows.set(key, (r = { key, label: labelOf(by, f, key), count: 0, cells: zeros(columns), total: 0, facts: [] }));
     const v = measureOf(f, parts ? 'total' : measure);
     r.count += 1;
     r.facts.push(f);

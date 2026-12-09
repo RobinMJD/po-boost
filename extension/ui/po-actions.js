@@ -12,6 +12,7 @@ import { todayIso, dateFormat, localeOf } from '../lib/format.js';
 import { addMonths, monthsOfOrder, inValidationWindow, validationDayOf } from '../lib/receipt-months.js';
 import { poTables } from '../lib/reports.js';
 import { saveTables } from './exports.js';
+import { chaseMenuItems } from './chase.js';
 
 // `open(focus)`: its details (focus 'attachments' shows those first); `useAgain()`: a new draft from it (with its tip);
 // `renew()`: its Renew entry (ui/renew.js renewItem; null without a period);
@@ -74,6 +75,8 @@ export function poMenu(ctx, o, { sent = null, open, useAgain = null, useTip = ''
         { id: 'details', iconName: 'file', label: t('ra.details'), onSelect: () => open() },
         receive ? { id: 'receive', iconName: 'truck', label: t('ra.receive'), onSelect: receive } : null,
         ...monthItems(ctx, o, life),
+        // Ask its owner to receive it, or its approver to approve it (1.66, ui/chase.js).
+        ...chaseMenuItems(ctx, o, life),
         useAgain ? { id: 'use', iconName: 'copy', label: t('or.useAgain'), title: useTip, onSelect: useAgain } : null,
         renew ? renew() : null,
         'sep',
