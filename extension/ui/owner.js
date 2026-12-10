@@ -6,9 +6,9 @@ import { h, icon } from './dom.js';
 import { openModal, confirmDialog, toast, busyClick, dataWait } from './components.js';
 import { t, tn, errorText, getLanguage } from '../lib/i18n.js';
 import { displayDate } from '../lib/format.js';
-import { ownerOf, ownersOf, ownerLabel, canHoldOwnerText, isOwnerLogin, cleanOwnerName, MAX_OWNER_NAME } from '../lib/owner.js';
+import { ownerOf, ownersOf, ownerLabel, canHoldOwnerText, isOwnerLogin, cleanOwnerName, sameUser, MAX_OWNER_NAME } from '../lib/owner.js';
 import { ownerFallback } from '../lib/talentia/owners.js';
-import { colleaguesOf, userKey } from '../lib/cover.js';
+import { colleaguesOf } from '../lib/cover.js';
 import { orderKey } from '../lib/po-key.js';
 import { namedOwner, knownName } from './people.js';
 import { personPicker, loginOf } from './person-picker.js';
@@ -19,7 +19,7 @@ const SOURCE_ICONS = { talentia: 'shield', local: 'lock', requester: 'user' };
 
 // The user, as Talentia names them.
 const meOf = (ctx) => ({ login: String(ctx.service?.state?.requester || '').trim(), name: String(ctx.service?.state?.requesterLabel || '').trim() });
-const isMe = (ctx, login) => !!login && userKey(login) === userKey(meOf(ctx).login);
+const isMe = (ctx, login) => sameUser(login, meOf(ctx).login);
 // "John DOE (jdoe)"; the user: "John DOE (you)".
 // A login without a name: the one PO Boost knows for it (1.66, ui/people.js).
 const personText = (ctx, p) => (isMe(ctx, p?.login) ? t('ow.youSuffix', { name: knownName(p.login) || p.name || p.login }) : ownerLabel(namedOwner(p)));
@@ -30,12 +30,23 @@ export function ownerSource(owner) {
     icon(SOURCE_ICONS[owner.source], { size: 11 }), t(`ow.src.${owner.source}`));
 }
 
-// The Owner column's cell (ui/po-columns.js): its owner, its requester (quieter) when none is set.
+// Who created `order`: who entered it in Talentia, else its requester (as its list line always said, "by <name>").
+export const creatorOf = (order) => ({ login: String(order?.createdBy || order?.requester || '').trim().toLowerCase(), name: '' });
+// Its creator when another owner is set (1.67.0: both shown), else null.
+export function otherCreator(order, owner) {
+  const creator = creatorOf(order);
+  return owner.source !== 'requester' && creator.login && !sameUser(creator.login, owner.login) ? creator : null;
+}
+
+// The Owner column's cell (ui/po-columns.js): its owner, its requester (quieter) when none is set; its creator below
+// when another owner is set.
 export function ownerCell(ctx, order) {
   const owner = ownerOf(order, ownersOf(ctx));
   if (!owner.login) return h('span', { class: 'muted' }, '—');
+  const creator = otherCreator(order, owner);
   return h('span', { class: `ow-cell ${owner.source}`, 'data-testid': 'owner-cell', 'data-source': owner.source, 'data-tip': t(`ow.src.${owner.source}Tip`) },
-    owner.source === 'requester' ? null : icon(SOURCE_ICONS[owner.source], { size: 12 }), personText(ctx, owner));
+    owner.source === 'requester' ? null : icon(SOURCE_ICONS[owner.source], { size: 12 }), personText(ctx, owner),
+    creator ? h('span', { class: 'ow-cell-creator muted', 'data-testid': 'owner-cell-creator' }, t('ow.createdBy', { name: personText(ctx, creator) })) : null);
 }
 
 // `order`'s owner on its page: { el, dispose }. It follows every change (this tab, another one, the scan).
@@ -103,6 +114,8 @@ export function ownerPanel(ctx, order) {
       h('div', { class: 'ow-main' },
         h('div', { class: 'ow-line' }, h('span', { class: 'ow-k' }, t('ow.label')),
           h('b', { class: 'ow-name', 'data-testid': 'po-owner-name', 'data-login': owner.login }, owner.login ? personText(ctx, owner) : '—'), ownerSource(owner)),
+        otherCreator(order, owner) ? h('div', { class: 'ow-sub muted', 'data-testid': 'po-owner-creator' },
+          t('ow.createdBy', { name: personText(ctx, otherCreator(order, owner)) })) : null,
         owner.by && owner.source !== 'requester' ? h('div', { class: 'ow-sub muted', 'data-testid': 'po-owner-by' },
           owner.on ? t('ow.setBy', { name: personText(ctx, owner.by), date: displayDate(owner.on, lang) }) : t('ow.setByNoDate', { name: personText(ctx, owner.by) })) : null,
         rec?.other ? h('div', { class: 'ow-sub muted', 'data-testid': 'po-owner-other' }, t(`ow.other.${rec.other.source}`, { name: ownerLabel(rec.other) })) : null,
@@ -210,23 +223,35 @@ export function openOwnerDialog(ctx, orders) {
     if (k) requested.set(k, (requested.get(k) || 0) + 1);
   }
   const people = new Map();
-  const add = (login, name, rank, hint = null, count = 0) => {
+  // One entry per user (1.67): Talentia's lists write a long login cut to 10 characters (the requester) and whole (who
+  // entered the PO): the same user, kept under the whole login in lower case, with one count of their POs.
+  const add = (login, name, rank, hint = null, count = 0, { counted = false } = {}) => {
     const k = loginOf(login);
     if (!k || !isOwnerLogin(k)) return;
-    const was = people.get(k);
+    // A cut login is someone else's when two users' logins start the same: the same user only under the same name.
+    const sameName = (x) => !!name && !!people.get(x).name && people.get(x).name.toLowerCase() === name.toLowerCase();
+    const wasKey = people.has(k) ? k : [...people.keys()].find((x) => sameUser(x, k) && sameName(x));
+    const was = wasKey ? people.get(wasKey) : null;
     if (was) {
-      if (hint && !was.hints.includes(hint)) was.hints.push(hint);
+      if (k.length > wasKey.length) {
+        people.delete(wasKey);
+        was.login = k;
+        people.set(k, was);
+      }
+      if (hint && !was.hints.includes(hint) && !(counted && was.counted)) was.hints.push(hint);
+      was.counted ||= counted;
+      was.count = Math.max(was.count, count);
       was.rank = Math.min(was.rank, rank);
       if (!was.name && name) was.name = name;
       return;
     }
-    people.set(k, { login: String(login).trim(), name, rank, count, hints: hint ? [hint] : [] });
+    people.set(k, { login: k, name, rank, count, counted, hints: hint ? [hint] : [] });
   };
   if (me.login) add(me.login, nameFor(me.login, me.name), 0, t('ow.hint.you'));
   if (now?.login) add(now.login, nameFor(now.login, now.name), 1, t('ow.hint.current'));
   for (const c of colleaguesOf(lists, { me: me.login })) {
     const n = requested.get(c.code) || 0;
-    add(c.label, nameFor(c.label, c.name), 2, n ? tn('ow.hint.requester', n) : tn('ow.hint.onPos', c.count), c.count);
+    add(c.label, nameFor(c.label, c.name), 2, n ? tn('ow.hint.requester', n) : tn('ow.hint.onPos', c.count), c.count, { counted: true });
   }
   const seenCount = people.size;
   let everyone = false;

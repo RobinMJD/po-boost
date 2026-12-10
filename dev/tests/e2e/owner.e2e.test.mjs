@@ -82,6 +82,8 @@ before(async () => {
     po('97402', colleague('asmith')),
     po('97403', { statusEngagement: '8', dateValidation: '' }),
     po('97404', { ...colleague('bdurand'), texts: [{ name: given.title, text: given.text, from: today }] }),
+    // A colleague whose login is longer than Talentia's lists keep: its requester cut to 10 characters, who entered it whole.
+    po('97405', { fkDemandeur: 'mvanderber', createdBy: 'MVANDERBERG', fkEmetteur: 'mvanderber' }),
   ] });
   ({ app, close: closeBrowser } = await openPoBoost({ name: 'owner', build: { base: mock.url }, errors: scriptErrors }));
   if (process.env.E2E_MOTION) await app.emulateMedia({ reducedMotion: 'no-preference' });
@@ -117,13 +119,15 @@ test('an owner picked by searching the list, saved in Talentia once said for eve
   await dialog.waitFor();
   // What it is now; the user, then the colleagues the lists show, the current one picked; nothing to save yet.
   assert.match(await dialog.getByTestId('owner-now').innerText(), /^Now:\s*the requester, John DOE \(you\)\s*Requester$/);
-  assert.deepEqual(await options(dialog), [['jdoe', 'true'], ['asmith', 'false']]);
+  // One row per person (1.67): the long login, written cut and whole by the lists, once, whole.
+  assert.deepEqual(await options(dialog), [['jdoe', 'true'], ['asmith', 'false'], ['mvanderberg', 'false']]);
+  assert.match(await dialog.getByTestId('owner-option').nth(2).innerText(), /Marie VAN DER BERG\s+mvanderberg\s+requester of 1 PO$/);
   assert.match(await dialog.getByTestId('owner-option').first().innerText(), /John DOE\s+jdoe\s+you · current owner/);
   assert.match(await dialog.getByTestId('owner-option').nth(1).innerText(), /Anna SMITH\s+asmith\s+requester of 1 PO/);
   assert.deepEqual(await saveState(dialog), ['Save in Talentia', true]);
   assert.equal(await dialog.getByTestId('owner-login').isDisabled(), true, 'greyed until someone not in the list is asked for');
   assert.equal(await dialog.getByTestId('owner-name').isDisabled(), true);
-  assert.equal(await dialog.getByTestId('owner-people-count').innerText(), '2 people from Talentia\'s lists');
+  assert.equal(await dialog.getByTestId('owner-people-count').innerText(), '3 people from Talentia\'s lists');
   assert.equal(await dialog.getByTestId('owner-shared-warning').innerText(), 'Saved as a text of PO 97401 in Talentia: everyone who opens the PO reads it, and every PO Boost user sees this owner.');
   // The search box first.
   await app.waitForFunction(() => document.activeElement?.dataset.testid === 'owner-search', null, { timeout: 5000 });
@@ -147,11 +151,13 @@ test('an owner picked by searching the list, saved in Talentia once said for eve
   await toastSaying('Owner of PO 97401 saved in Talentia: Anna SMITH (asmith).');
   assert.equal(writes() - before, 1, 'one text');
   assert.deepEqual(textsOf('97401').map((x) => x.name), [OWNER_TITLE]);
-  assert.match(textsOf('97401')[0].textAttachment, /^Responsable \/ Owner : Anna SMITH \(asmith\)\r\nDéfini par \/ Set by : .*\(jdoe\), \d{2}\/\d{2}\/\d{4}\r\nGéré par PO Boost : modifiez-le depuis PO Boost\. \/ Managed by PO Boost: change it from PO Boost\.\r\n/);
+  assert.match(textsOf('97401')[0].textAttachment, /^Responsable \/ Owner : Anna SMITH \(asmith\)\r\nDéfini par \/ Set by : .*\(jdoe\), \d{4}-\d{2}-\d{2}\r\nGéré par PO Boost : modifiez-le depuis PO Boost\. \/ Managed by PO Boost: change it from PO Boost\.\r\n/);
   await app.waitForFunction(() => document.querySelector('[data-testid="po-owner"]')?.dataset.source === 'talentia', null, { timeout: 20000 });
   assert.equal(await panel.getByTestId('po-owner-name').innerText(), 'Anna SMITH (asmith)');
   assert.equal(await panel.getByTestId('owner-source').innerText(), 'Talentia, verified');
   assert.match(await panel.getByTestId('po-owner-by').innerText(), /^Set by John DOE \(you\) on /);
+  // Its creator beside its owner (1.67.0).
+  assert.equal(await panel.getByTestId('po-owner-creator').innerText(), 'Created by John DOE (you)');
   // Among its shared notes: the owner text, verified, changed from the owner only.
   await page.getByTestId('pd-tab-notes').click();
   const ownerNote = page.getByTestId('po-shared-notes').getByTestId('po-shared-owner');
@@ -168,7 +174,7 @@ test('an owner picked by searching the list, saved in Talentia once said for eve
   // Anna's now: not Mine any more; Everyone's says whose.
   await app.waitForFunction(() => !document.querySelector('[data-testid="talentia-table"] tr[data-po="97401"]'), null, { timeout: 20000 });
   await list('active', 'all');
-  assert.match(await row('97401').innerText(), /owner Anna SMITH/);
+  assert.match(await row('97401').getByTestId('po-whose').innerText(), /^by John DOE \(you\) · owner Anna SMITH$/, 'its creator and its owner (1.67.0)');
   assert.equal(await app.evaluate(() => window.__poBoost.service.orders.find((o) => o.number === '97401').mine), false);
 });
 
@@ -180,9 +186,9 @@ test('the Owner column: its owner, where it is kept, else its requester', async 
   await cols.getByTestId('columns-done').click();
   const cell = (n) => row(n).getByTestId('owner-cell');
   await cell('97401').waitFor();
-  assert.deepEqual([await cell('97401').innerText(), await cell('97401').getAttribute('data-source')], ['Anna SMITH (asmith)', 'talentia']);
+  assert.deepEqual([await cell('97401').innerText(), await cell('97401').getAttribute('data-source')], ['Anna SMITH (asmith)\nCreated by John DOE (you)', 'talentia'], 'its creator below (1.67.0)');
   assert.deepEqual([await cell('97402').innerText(), await cell('97402').getAttribute('data-source')], ['Anna SMITH (asmith)', 'requester']);
-  assert.deepEqual([await cell('97404').innerText(), await cell('97404').getAttribute('data-source')], ['John DOE (you)', 'talentia']);
+  assert.deepEqual([await cell('97404').innerText(), await cell('97404').getAttribute('data-source')], ['John DOE (you)\nCreated by Bruno DURAND (bdurand)', 'talentia'], 'a colleague\'s PO the user owns: its creator below');
   await shot('66-owner-column');
 });
 

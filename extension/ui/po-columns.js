@@ -15,8 +15,8 @@ import { lifecycleCell, approvalCell, monthCell, closedCell, poBoostTag, progres
 import { STAGE_COLUMNS, FIXED_COLUMNS, columnsOf, withColumns } from '../lib/stages.js';
 import { noteFlag } from './po-notes.js';
 import { entityLink } from './entity-link.js';
-import { ownerCell } from './owner.js';
-import { ownerOf, ownersOf, ownerLabel } from '../lib/owner.js';
+import { ownerCell, otherCreator, creatorOf } from './owner.js';
+import { ownerOf, ownersOf, ownerLabel, sameUser } from '../lib/owner.js';
 import { personEl, nameOfLogin, knownName, namedOwner } from './people.js';
 
 const day = (v) => String(v || '').slice(0, 10);
@@ -58,15 +58,27 @@ const person = (value, label) => ({
   export: { type: 'text', value, person: true },
 });
 // Where a PO stands, as words (exports).
-// Whose a colleague's PO is: "Managed by me" (1.43) when the user manages it, then "for <name>" while covering for its
-// owner, else "owner <name>" when its owner is set (1.66, lib/owner.js), "by <name>" otherwise.
+// Whose a PO is, under its description: for a colleague's, "Managed by me" (1.43) when the user manages it, then "for
+// <name>" while covering for its owner, else "by <name>"; with "owner <name>" beside it when another owner than its
+// creator is set (1.66, lib/owner.js; 1.67.0: both, the user's own POs too). Null for the user's own PO with no other
+// owner.
 function whose(o, env) {
+  const owner = o.owner?.login ? ownerOf(o, ownersOf(env.ctx)) : null;
+  const creator = owner ? otherCreator(o, owner) : null;
+  if (o.mine !== false && !creator) return null;
   const covered = env.covered?.(o);
   const managed = env.managed?.(o);
-  // Logins as their names when known (1.66, ui/people.js).
-  const login = o.owner?.login || o.createdBy || o.requester || '';
-  const by = o.owner?.login ? t('ow.whose', { name: o.owner.name || nameOfLogin(o.owner.login) }) : t('or.by', { name: nameOfLogin(o.createdBy || o.requester) });
-  if (!covered && !managed) return h('div', { class: 'sub', title: login || null, 'data-login': login || null }, by);
+  // Logins as their names when known (1.66, ui/people.js); the user: "(you)".
+  const me = String(env.ctx?.service?.state?.requester || '');
+  const named = (login, name) => {
+    const n = name || nameOfLogin(login);
+    return me && sameUser(login, me) ? t('ow.youSuffix', { name: n }) : n;
+  };
+  const byLogin = creatorOf(o).login;
+  const by = [byLogin ? t('or.by', { name: named(byLogin) }) : null,
+    creator || (owner && !byLogin) ? t('ow.whose', { name: named(owner.login, o.owner.name) }) : null].filter(Boolean).join(' · ');
+  const login = owner?.login || byLogin;
+  if (!covered && !managed) return h('div', { class: 'sub', title: login || null, 'data-login': login || null, 'data-testid': 'po-whose' }, by);
   return h('div', { class: 'sub whose' }, managed ? managedChip() : null,
     covered ? h('span', { class: 'cover-tag', 'data-testid': 'cover-tag', title: t('cv.tagTip', { name: nameOfLogin(covered) }) }, icon('users', { size: 12 }), t('cv.tag', { name: nameOfLogin(covered) }))
       : h('span', { class: 'owner', title: by }, by));
@@ -90,7 +102,7 @@ export const COLUMNS = Object.freeze({
     label: 'or.col.description', sort: { type: 'text', value: (r) => r.o.description }, export: { type: 'text', value: (r) => r.o.description },
     cell: (r, env) => h('td', { class: 'desc-cell' },
       h('div', null, r.o.description || h('span', { class: 'muted' }, t('or.untitled'))),
-      r.o.mine === false ? whose(r.o, env) : null,
+      whose(r.o, env),
       h('div', { class: 'sub alt-supplier' }, supplierLink(r, env)), env.on('marks') && r.o.number ? tagChips(env.marks(), r.o) : null),
   },
   supplier: {

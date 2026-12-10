@@ -62,7 +62,7 @@ describe('PO owners in Talentia', () => {
     await ownership.setTalentia(order, { login: 'asmith', name: 'Alice SMITH' });
     const [text] = textsOf(mock, '96201');
     assert.equal(text.name, OWNER_TITLE);
-    assert.match(text.textAttachment, /^Responsable \/ Owner : Alice SMITH \(asmith\)\r\nDéfini par \/ Set by : .+\(jdoe\), \d{2}\/\d{2}\/\d{4}\r\n.+\r\n\[PO Boost owner v1 · [\w-]{24}\]$/);
+    assert.match(text.textAttachment, /^Responsable \/ Owner : Alice SMITH \(asmith\)\r\nDéfini par \/ Set by : .+\(jdoe\), \d{4}-\d{2}-\d{2}\r\n.+\r\n\[PO Boost owner v1 · [\w-]{24}\]$/);
     // Who set it: "First LAST" (Talentia names the user "DOE John").
     assert.deepEqual(ownerOf(order, ctx.owners), { login: 'asmith', name: 'Alice SMITH', source: 'talentia', verified: true, by: { login: 'jdoe', name: 'John DOE' }, on: ownerOf(order, ctx.owners).on });
     assert.equal(mineOf(order, { owners: ctx.owners, me: service.state.requester }), false, 'the user\'s PO, now Alice\'s');
@@ -82,6 +82,44 @@ describe('PO owners in Talentia', () => {
     assert.deepEqual(textsOf(mock, '96201'), []);
     assert.equal(ownerOf(order, ctx.owners).source, 'requester');
     assert.deepEqual(writes(mock), ['saveTextAttachment.action', 'saveTextAttachment.action', 'deleteTextAttachment.action']);
+  });
+
+  it('a colleague\'s browser finds an owner whose text sits on the working copy, though Talentia\'s row says the PO has no texts (1.67)', async (t) => {
+    const owned = await ownerText({ company: '100001', number: '96204' }, { login: 'asmith', name: 'Alice SMITH', by: { login: 'jdoe', name: '' }, on: '2026-12-01' });
+    const { service, ownership, ctx } = await connected(t, { orders: [
+      approved({ numeroEngagement: '96204', texts: [{ name: owned.title, text: owned.text, entityType: 'EngEngagementEnteteTravail' }] }),
+    ] });
+    const order = service.orders.find((o) => o.number === '96204');
+    assert.equal(String(order.raw.hasTexte), 'false');
+    await scanned(ownership);
+    assert.deepEqual([ownerOf(order, ctx.owners).login, ownerOf(order, ctx.owners).verified], ['asmith', true]);
+  });
+
+  it('an owner set stays through list reads and scans once its text sits on the working copy (1.67.0: it went away after a few seconds)', async (t) => {
+    const { service, ownership, ctx } = await connected(t, { orders: [approved({ numeroEngagement: '96203' })] });
+    const order = () => service.orders.find((o) => o.number === '96203');
+    await ownership.setTalentia(order(), { login: 'jdoe', name: '' });
+    for (let i = 0; i < 2; i++) {
+      await service.refreshOrders();
+      await scanned(ownership);
+      assert.deepEqual([ownerOf(order(), ctx.owners).login, ownerOf(order(), ctx.owners).source], ['jdoe', 'talentia'], `after list read ${i + 1}`);
+    }
+  });
+
+  it('an owner text read only in part (its form refused: Talentia lists its first line only) keeps the owner known, and is never changed from that', async (t) => {
+    const { mock, service, ownership, ctx } = await connected(t, { orders: [approved({ numeroEngagement: '96202' })] });
+    const order = service.orders.find((o) => o.number === '96202');
+    await ownership.setTalentia(order, { login: 'asmith', name: 'Alice SMITH' });
+    assert.equal(ownerOf(order, ctx.owners).login, 'asmith');
+    const text = textsOf(mock, '96202')[0].textAttachment;
+    mock.setScenario({ textForm500: 99 });
+    const refused = await ownership.setTalentia(order, { login: 'bdurand', name: '' }).catch((err) => err);
+    assert.equal(refused.code, 'partial');
+    assert.equal(textsOf(mock, '96202')[0].textAttachment, text, 'nothing written');
+    assert.deepEqual([ownerOf(order, ctx.owners).login, ownerOf(order, ctx.owners).verified], ['asmith', true], 'the owner known stays');
+    mock.setScenario({ textForm500: 0 });
+    await ownership.setTalentia(order, { login: 'bdurand', name: '' });
+    assert.equal(ownerOf(order, ctx.owners).login, 'bdurand');
   });
 
   it('Talentia refusing the text (no right), or holding no texts (in approval): said, and kept in this browser instead', async (t) => {
@@ -129,7 +167,7 @@ describe('PO owners in Talentia', () => {
     assert.equal(ownership.lastRead(order).others.length, 0);
   });
 
-  it('reads in the background the owners of POs whose row says they have texts, one at a time in a window of its own; forgets them once they have none', async (t) => {
+  it('reads in the background the owners of the approved POs, one at a time in a window of its own; those with texts on the PO itself without moving them; keeps them once their texts moved to the working copy', async (t) => {
     const owned = await ownerText({ company: '100001', number: '96211' }, { login: 'asmith', name: 'Alice SMITH', by: { login: 'jdoe', name: '' }, on: '2026-12-01' });
     const { mock, service, ownership, ctx } = await connected(t, { orders: [
       approved({ numeroEngagement: '96211', texts: [{ name: owned.title, text: owned.text }] }),
@@ -143,26 +181,31 @@ describe('PO owners in Talentia', () => {
     await scanned(ownership);
     const order = service.orders.find((o) => o.number === '96211');
     assert.deepEqual([ownerOf(order, ctx.owners).login, ownerOf(order, ctx.owners).source], ['asmith', 'talentia']);
-    assert.equal(ownership.scanning.scanned, 2, 'the two POs with texts, nothing else');
-    // Each read: the PO's own texts only (the receipts list's row action); never its view, which would move its texts to
-    // its working copy (README §7.8), nor a receipt page.
-    assert.equal((mock.state.textReads || 0) - reads, 2);
+    assert.equal(ownership.scanning.scanned, 3, 'the approved POs (1.67: those whose row says they have no texts too), not the one in approval');
+    // Those with texts on the PO itself: those only (the receipts list's row action), never their view, which would move
+    // them to its working copy (README §7.8). The one with none: its view, which moves nothing, and its working copy's.
+    // Never a receipt page.
+    assert.equal((mock.state.textReads || 0) - reads, 3);
     const during = mock.state.requests.slice(seen).map((r) => r.path);
-    assert.deepEqual(during.filter((p) => /initSaisie|FROM_MENU_RECEPTION/.test(p)), [], 'no view, no receipt page');
+    const viewed = during.filter((p) => /initSaisie/.test(p)).map((p) => new URL(p, mock.url).searchParams.get('id'));
+    assert.deepEqual(viewed, [service.orders.find((o) => o.number === '96213').id], 'the view of the PO with no texts on itself only');
+    assert.deepEqual(during.filter((p) => /FROM_MENU_RECEPTION/.test(p)), [], 'no receipt page');
     assert.deepEqual([...textsOf(mock, '96211'), ...textsOf(mock, '96212')].map((x) => x.entityType), ['EngEngagementEntete', 'EngEngagementEntete'], 'their texts moved nowhere');
     assert.equal(mock.state.requests.filter((r) => /saveTextAttachment|deleteTextAttachment/.test(r.path)).length, 0, 'reads only');
     // Read again: not before a day.
     ownership.scan(1);
     await new Promise((resolve) => setTimeout(resolve, 20));
     while (ownership.scanning.running) await new Promise((resolve) => setTimeout(resolve, 20));
-    assert.equal(ownership.scanning.scanned, 2);
-    // Its texts deleted in Talentia: the next list says so, its owner is forgotten.
-    textsOf(mock, '96211').length = 0;
+    assert.equal(ownership.scanning.scanned, 3);
+    // Its texts moved to its working copy (someone opened its view): Talentia's row then says it has none (observed
+    // 2026-12-09, it counts those on the PO itself only). Its owner stays (1.67.0: it was forgotten at each scan).
+    for (const x of textsOf(mock, '96211')) x.entityType = 'EngEngagementEnteteTravail';
     await service.refreshOrders();
+    assert.equal(String(service.orders.find((o) => o.number === '96211').raw.hasTexte), 'false');
     ownership.scan(1);
     await new Promise((resolve) => setTimeout(resolve, 20));
     while (ownership.scanning.running) await new Promise((resolve) => setTimeout(resolve, 20));
-    assert.equal(ownerOf(service.orders.find((o) => o.number === '96211'), ctx.owners).source, 'requester');
+    assert.deepEqual([ownerOf(service.orders.find((o) => o.number === '96211'), ctx.owners).login, ownerOf(service.orders.find((o) => o.number === '96211'), ctx.owners).source], ['asmith', 'talentia']);
   });
 
   it('the scan opens a PO\'s view only when its texts are on its working copy already; texts found on the PO itself without an owner text leave the owner known as it is', async (t) => {
@@ -170,11 +213,13 @@ describe('PO owners in Talentia', () => {
     const [copied, mixed] = await Promise.all([owned('96221'), owned('96222')]);
     const COPY = 'EngEngagementEnteteTravail';
     const { mock, service, ownership, ctx, store } = await connected(t, { orders: [
-      // Someone opened its view: every text moved to its working copy.
-      approved({ numeroEngagement: '96221', texts: [{ name: copied.title, text: copied.text, entityType: COPY }] }),
+      approved({ numeroEngagement: '96221', texts: [{ name: copied.title, text: copied.text }] }),
       // Its owner text on its working copy, a note added on the PO itself since.
       approved({ numeroEngagement: '96222', texts: [{ name: mixed.title, text: mixed.text, entityType: COPY }, { name: 'Contact', text: 'Ask Jane' }] }),
     ] });
+    // Someone opened 96221's view since its row was read (the row still says it has texts): its text moved to its working
+    // copy.
+    textsOf(mock, '96221')[0].entityType = COPY;
     // 96222's owner known already (read on its page two days ago).
     const known = service.orders.find((o) => o.number === '96222');
     store.data.set('poOwnerCache', { '100001|96222': { record: { login: 'asmith', name: 'Alice SMITH', by: null, on: '2026-12-01', at: 1, noteId: '1' }, readAt: Date.now() - 2 * 864e5 } });

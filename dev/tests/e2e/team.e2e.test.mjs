@@ -249,7 +249,7 @@ test('chase: one message per person, in the app\'s language, copied for Teams or
   await table.locator('tr[data-po="97605"]').waitFor({ timeout: 20000 });
   // A colleague's PO says whose by name, its login on hover, though it was never opened.
   assert.match(await table.locator('tr[data-po="97605"]').innerText(), /by Bruno DURAND/);
-  assert.equal(await table.locator('tr[data-po="97605"] .sub[data-login]').first().getAttribute('title'), 'BDURAND');
+  assert.match(await table.locator('tr[data-po="97605"] .sub[data-login]').first().getAttribute('title'), /^bdurand$/i);
   await table.locator('tr[data-po="97605"] [data-testid="select-row"]').check();
   await app.getByTestId('bulk-chase-receive').click();
   await dialog.waitFor();

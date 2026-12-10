@@ -4,7 +4,7 @@
 // (KEYS.ownerCache), and a gentle background scan reads the owners of the POs whose Talentia row says they have texts:
 // one PO at a time, in a window of its own (never a receipt's), at most SCAN.max per connection, stopped by a sign-out,
 // without opening a PO's view when it can (scanTexts).
-import { ownerNotesOf, ownerText, mergeOwners, localOwnersOf, ownerCacheOf, withCachedOwner, withLocalOwner, forgetTextless, ownerScanQueue,
+import { ownerNotesOf, ownerText, mergeOwners, localOwnersOf, ownerCacheOf, withCachedOwner, withLocalOwner, ownerScanQueue,
   canHoldOwnerText, scanRank, textsFlag, withOwnerReadAgain } from '../owner.js';
 import { TEXT_ENTITY, COPY_TEXT_ENTITY, mergeNotes, byNewest } from '../shared-notes.js';
 import { orderKey } from '../po-key.js';
@@ -79,7 +79,10 @@ export function createOwnership({ service, store, events, onOwners = () => {}, b
     const out = await ownerNotesOf(notes, order);
     const key = orderKey(order);
     found.set(key, out);
-    const saved = await store.update(KEYS.ownerCache, (v) => withCachedOwner(v, order, out.owner) || v, {});
+    // A text still listed cut (its form not read, lib/talentia/service.js readNotes) may be its owner text: no owner found
+    // then proves nothing, and the owner known stays (1.67.0).
+    const partial = !out.owner && (Array.isArray(notes) ? notes : []).some((n) => n?.cut);
+    const saved = await store.update(KEYS.ownerCache, (v) => (partial ? withOwnerReadAgain(v, order) : withCachedOwner(v, order, out.owner)) || v, {});
     cache = ownerCacheOf(saved);
     publish([key]);
     events?.dispatchEvent(new CustomEvent('read', { detail: { key } }));
@@ -196,30 +199,27 @@ export function createOwnership({ service, store, events, onOwners = () => {}, b
     timer = setTimeout(() => { timer = null; run(); }, ms);
   }
 
-  async function forgetGone(orders) {
-    const next = forgetTextless(await store.get(KEYS.ownerCache, {}), orders);
-    if (!next) return;
-    const saved = await store.update(KEYS.ownerCache, (v) => forgetTextless(v, orders) || v, {});
-    cache = ownerCacheOf(saved);
-    publish();
-  }
-
-  // The scan's read of a PO's texts. Opening a PO's view ("Visualiser") moves every text of the PO to its working copy
-  // (README §7.8), which colleagues then find only from the view: the scan avoids it. It reads the texts on the PO itself
-  // first, from the receipts list's row action ("Textes", entityName=EngEngagementEntete), which moves nothing. It opens
-  // the view only when the row says the PO has texts and none are on the PO itself: they are on its working copy
-  // already, and nothing more moves. Never a receipt page. { notes, complete }, null when Talentia offers no texts page:
-  // `complete` false when texts were found on the PO itself (its working copy, which may hold older ones, is not read):
-  // an owner text found there counts; none found proves nothing (the owner known stays).
+  // The scan's read of a PO's texts. Opening a PO's view ("Visualiser") moves every text on the PO itself to its working
+  // copy (README §7.8), which colleagues then find only from the view. When the row says the PO has texts, the scan reads
+  // those on the PO itself first, from the receipts list's row action ("Textes", entityName=EngEngagementEntete), which
+  // moves nothing; any found there: read in part (its working copy, which may hold older ones, is not read, so nothing
+  // moves); an owner text found counts, none found proves nothing (the owner known stays). None there, or a row saying it
+  // has none (Talentia's flag counts the texts on the PO itself only, observed 2026-12-09; 1.67: read too): its view is
+  // opened, which moves nothing, and its working copy's texts read (read in part when Talentia offers no view or no
+  // texts page there). Never a receipt page. { notes, complete }, null when Talentia offers no texts page on the PO.
   async function scanTexts(s, order, listed) {
     if (listed) await s.backToSearch();
     else await service.listedIn(s, order);
-    if (!(await s.openTexts(order))) return null;
-    const own = await service.readNotes(s, order, TEXT_ENTITY);
-    if (own.length) return { notes: own, complete: false };
-    if (textsFlag(order) !== true) return { notes: [], complete: true };
-    await s.backToSearch();
-    const copy = (await s.openView(order, { background: true })) && (await s.openCopyTexts()) ? await service.readNotes(s, order, COPY_TEXT_ENTITY) : [];
+    let own = [];
+    if (textsFlag(order) === true) {
+      if (!(await s.openTexts(order))) return null;
+      own = await service.readNotes(s, order, TEXT_ENTITY);
+      if (own.length) return { notes: own, complete: false };
+      await s.backToSearch();
+    }
+    // No view, or no texts page on it, offered: its working copy cannot be read, which proves nothing.
+    if (!(await s.openView(order, { background: true })) || !(await s.openCopyTexts())) return { notes: own, complete: false };
+    const copy = await service.readNotes(s, order, COPY_TEXT_ENTITY);
     return { notes: mergeNotes(own, copy).sort(byNewest), complete: true };
   }
 
@@ -265,7 +265,6 @@ export function createOwnership({ service, store, events, onOwners = () => {}, b
         sessionMode = null;
         tried = new Set();
       }
-      await forgetGone(lists()).catch(() => {});
       while (scanned < SCAN_TUNE.max && !stopped) {
         if (service.state.status !== 'connected' || generation !== service.generation) return;
         if (busy()) {

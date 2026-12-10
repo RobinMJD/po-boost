@@ -4,8 +4,8 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  ownerText, parseOwnerText, ownerNotesOf, ownerOf, isOwnedBy, ownersOf, mineOf, tagOwners, mergeOwners, localOwnersOf, withLocalOwner, ownerCacheOf,
-  withCachedOwner, forgetTextless, compactOwnerCache, ownerScanQueue, canHoldOwnerText, OWNER_TITLE, OWNER_CACHE, OWNER_RESCAN_MS, MAX_OWNER_NAME,
+  ownerText, parseOwnerText, ownerNotesOf, ownerOf, isOwnedBy, ownersOf, mineOf, sameUser, tagOwners, mergeOwners, localOwnersOf, withLocalOwner, ownerCacheOf,
+  withCachedOwner, compactOwnerCache, ownerScanQueue, canHoldOwnerText, OWNER_TITLE, OWNER_CACHE, OWNER_RESCAN_MS, MAX_OWNER_NAME,
 } from '../../../extension/lib/owner.js';
 import { sentLength, MAX_TEXT, MAX_TITLE } from '../../../extension/lib/shared-notes.js';
 import { withMine } from '../../../extension/lib/ledger.js';
@@ -25,7 +25,7 @@ describe('the owner text in Talentia', () => {
     const lines = text.split('\n');
     assert.deepEqual(lines.slice(0, 3), [
       'Responsable / Owner : Alice SMITH (asmith)',
-      'Défini par / Set by : John DOE (jdoe), 08/12/2026',
+      'Défini par / Set by : John DOE (jdoe), 2026-12-08',
       'Géré par PO Boost : modifiez-le depuis PO Boost. / Managed by PO Boost: change it from PO Boost.',
     ]);
     assert.match(lines[3], /^\[PO Boost owner v1 · [A-Za-z0-9_-]{24}\]$/);
@@ -46,6 +46,8 @@ describe('the owner text in Talentia', () => {
     assert.equal((await read(`${text.replace(/\n/g, '\r\n')}\r\n  `)).verified, true, 'CRLF and trailing blanks');
     assert.equal((await read(text.replace(/ : /g, '\u00a0:\u00a0').replace(/\n/g, ' \n'))).verified, true, 'other spaces');
     assert.equal((await read(text.replace('Managed by PO Boost', 'Managed by PO BOOST'))).verified, true, 'the notice is not signed');
+    // Its day as 1.66 wrote it (DD/MM/YYYY): still read, still verified (the signature holds the day, not how it is written).
+    assert.equal((await read(text.replace('2026-12-08', '08/12/2026'))).verified, true, 'the day as 1.66 wrote it');
     // As the first texts said it (before the notice changed): still read, still verified.
     const older = text.replace(/^Géré par PO Boost.*$/m, 'Texte tenu par PO Boost : merci de ne pas le modifier, il est vérifié. / Kept by PO Boost: please do not edit it, it is checked.');
     assert.match(older, /Texte tenu par PO Boost/);
@@ -54,7 +56,7 @@ describe('the owner text in Talentia', () => {
       ['the owner\'s name', (t) => t.replace('Alice SMITH', 'Alice SMYTH')],
       ['the owner\'s code', (t) => t.replace('(asmith)', '(bdurand)')],
       ['who set it', (t) => t.replace('(jdoe)', '(mpoe)')],
-      ['the day', (t) => t.replace('08/12/2026', '09/12/2026')],
+      ['the day', (t) => t.replace('2026-12-08', '2026-12-09')], ['the day as 1.66 wrote it', (t) => t.replace('2026-12-08', '09/12/2026')],
       ['the signature', (t) => t.replace(/· (\w)/, (m, c) => `· ${c === 'A' ? 'B' : 'A'}`)],
       ['no signature', (t) => t.split('\n').slice(0, 3).join('\n')],
     ]) {
@@ -108,6 +110,12 @@ describe('whose a PO is', () => {
     assert.equal(mineOf(PO, { owners, me: 'asmith' }), true, 'a colleague\'s PO the user owns');
     assert.equal(mineOf(PO, { owners: {}, me: '' }), false, 'the user not known');
     assert.equal(mineOf(PO, { owners, service: { state: { requester: 'ASMITH' } } }), true, 'from PO Boost\'s ctx');
+    // Talentia cuts the user's own login to 10 characters (its PO form), an owner's is whole (1.67.0).
+    const long = { '100001|90001': { login: 'jean-pierre.martin', name: '', source: 'talentia' } };
+    assert.equal(mineOf(PO, { owners: long, me: 'jean-pierr' }), true, 'the user\'s login as Talentia cuts it');
+    assert.equal(mineOf(PO, { owners: long, me: 'jean-pier' }), false, 'not a cut: another user');
+    assert.equal(sameUser('JEAN-PIERRE.MARTIN', 'jean-pierr'), true);
+    assert.equal(sameUser('jdoe', 'jdo'), false);
     // Told to the lists in place, every page then reading `mine` (covering for its owner covers it).
     const rows = [{ ...PO }, { ...PO, number: '90002' }];
     tagOwners(rows, { owners, me: 'jdoe' });
@@ -137,20 +145,18 @@ describe('owners kept', () => {
     assert.deepEqual(local, {});
   });
 
-  it('read from Talentia: kept with when read, forgotten once its row says it has no texts, and after a while', () => {
+  it('read from Talentia: kept with when read, forgotten after a while', () => {
     const now = 100 * DAY;
     let cache = withCachedOwner({}, PO, { login: 'asmith', name: '', by: null, on: '', at: 1, noteId: '7' }, now);
     assert.deepEqual(ownerCacheOf(cache)['100001|90001'], { record: { login: 'asmith', name: '', by: null, on: '', at: 1, noteId: '7' }, readAt: now });
     assert.equal(withCachedOwner(cache, PO, { login: 'asmith', name: '', by: null, on: '', at: 1, noteId: '7' }, now + 1000), null, 'the same, just read: nothing written');
     cache = withCachedOwner(cache, { ...PO, number: '90002' }, null, now);
     assert.equal(cache['100001|90002'].record, null, 'read: no owner');
-    assert.equal(forgetTextless(cache, [{ ...PO, raw: { hasTexte: 'true' } }, { ...PO, number: '90003', raw: { hasTexte: false } }]), null, 'still has texts, or nothing kept');
-    assert.deepEqual(Object.keys(forgetTextless(cache, [{ ...PO, raw: { hasTexte: 'false' } }])), ['100001|90002']);
     assert.deepEqual(Object.keys(compactOwnerCache(cache, now + (OWNER_CACHE.days + 1) * DAY)), []);
     assert.equal(compactOwnerCache(cache, now), cache, 'nothing goes: the same object');
   });
 
-  it('is read in the background for POs whose row says they have texts, not read lately, the user\'s first', () => {
+  it('is read in the background for every PO Talentia can hold an owner text for, not read lately: the user\'s first, then those whose row says they have texts', () => {
     const now = 10 * DAY;
     const po = (number, extra) => ({ ...PO, number, id: number, raw: { hasTexte: 'true' }, ...extra });
     const orders = [
@@ -163,8 +169,10 @@ describe('owners kept', () => {
       po('7', { requester: 'bdurand', createdBy: 'bdurand' }),
     ];
     const cache = { '100001|6': { record: null, readAt: now - OWNER_RESCAN_MS / 2 } };
-    assert.deepEqual(ownerScanQueue(orders, cache, { now, me: 'jdoe' }).map((o) => o.number), ['5', '2', '7', '1']);
-    assert.deepEqual(ownerScanQueue(orders, cache, { now, me: 'jdoe', owners: { '100001|7': { login: 'JDOE' } }, skip: new Set(['100001|5']) }).map((o) => o.number), ['7', '2', '1']);
+    // 4: its row says it has no texts (1.67: read too, its texts may sit on its working copy), after those that do.
+    assert.deepEqual(ownerScanQueue(orders, cache, { now, me: 'jdoe' }).map((o) => o.number), ['5', '2', '4', '7', '1']);
+    assert.deepEqual(ownerScanQueue(orders, cache, { now, me: 'jdoe', owners: { '100001|7': { login: 'JDOE' } }, skip: new Set(['100001|5']) }).map((o) => o.number), ['7', '2', '4', '1']);
+    assert.equal(OWNER_RESCAN_MS, 4 * 3600e3, 'read again after 4 hours');
     assert.ok(canHoldOwnerText(po('1')) && !canHoldOwnerText(po('1', { source: 'entry' })) && !canHoldOwnerText({ ...PO, source: undefined }));
   });
 });

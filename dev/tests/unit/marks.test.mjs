@@ -40,6 +40,8 @@ describe('favorites and tags', () => {
     assert.deepEqual(m.pos['100001|95890'], { fav: false, tags: [], managed: true, desc: 'PRJ-01103 - Fabrikam', at: NOW });
     assert.ok(isManaged(m, theirs) && !isFollowed(m, theirs), 'managed, not followed');
     assert.ok(matchesMarks(m, theirs, { managed: true }) && !matchesMarks(m, { ...po('1'), mine: false }, { managed: true }));
+    // Its owner set to the user since (1.67): theirs now, still shown by "Managed by me", as its count says.
+    assert.ok(matchesMarks(m, { ...theirs, mine: true }, { managed: true }) && !isManaged(m, { ...theirs, mine: true }));
     const { marks, tag } = createTag(m, 'Q4');
     m = setFavorite(addTag(marks, theirs, tag.id), theirs, true);
     m = deleteTag(setFavorite(m, theirs, false), tag.id);

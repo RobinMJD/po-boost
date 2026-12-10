@@ -5313,10 +5313,18 @@ test('the quote with the PO: chosen while creating it, listed in the review, att
   const uploadsBefore = uploads();
   await acknowledgeReview(modal);
   assert.equal(uploads(), uploadsBefore, 'nothing attached before the PO exists');
+  // Talentia slow: once the PO is created, the review cannot be left until the quote is sent (1.67.0: it was dropped).
+  await mock.setScenario({ latencyMs: 300 });
   await modal.getByTestId('send-button').click();
   await modal.getByTestId('send-result').waitFor({ timeout: 60000 });
-  // Attached at once, then found in Talentia's list.
   const block = modal.getByTestId('attach-chosen');
+  if (!(await block.locator('[data-state="kept"]').count())) {
+    assert.equal(await modal.getByTestId('new-po-after-send').isDisabled(), true, 'its files still to send');
+    await pressHandled(app, 'Escape');
+    assert.equal(await modal.isVisible(), true, 'Escape does not close it');
+  }
+  await mock.setScenario({ latencyMs: 0 });
+  // Attached at once, then found in Talentia's list.
   await block.locator('[data-state="kept"]').waitFor({ timeout: 30000 });
   assert.equal(await app.getByTestId('confirm-ok').count(), 0, 'confirmed with the PO: not asked again');
   const po = (await modal.getByTestId('po-number').innerText()).trim();

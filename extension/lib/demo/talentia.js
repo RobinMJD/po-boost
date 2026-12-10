@@ -176,6 +176,8 @@ export const DEFAULT_SCENARIO = Object.freeze({
   // HTTP 500) and "Supprimer" ('fail', 'ignore').
   textSave: null,
   textDelete: null,
+  // Tests: how many times the next text forms ("Modifier") are refused.
+  textForm500: 0,
   textWriteDelayMs: 0,
   revision: null,
   receiptPage: 'ok',
@@ -1001,8 +1003,9 @@ function listCell(field, value) {
 function tsweList(orders, total) {
   if (!orders.length) return `{"total":${total},"additionalData":[],"aggregates":{},"data":{"fields":[],"rows":[]}}`;
   // Production sends one flat array of fields.length × rows values (observed with 1 and 44 rows).
-  // Whether a PO has texts, as Talentia's "hasTexte" says it (1.66: its own texts, kept here).
-  const cells = orders.flatMap((o) => D.LIST_FIELDS.map((f) => listCell(f, f === 'hasTexte' && Array.isArray(o.texts) ? String(o.texts.length > 0) : o.raw[f])));
+  // Whether a PO has texts, as Talentia's "hasTexte" says it: those on the PO itself only (observed 2026-12-09: false
+  // once they moved to its working copy).
+  const cells = orders.flatMap((o) => D.LIST_FIELDS.map((f) => listCell(f, f === 'hasTexte' && Array.isArray(o.texts) ? String(o.texts.some((x) => (x.entityType || TEXT_OWN) === TEXT_OWN)) : o.raw[f])));
   return `{"total":${total},"additionalData":[],"aggregates":{},"data":{"fields":${JSON.stringify(D.LIST_FIELDS)},"rows":[${cells.join(',')}]}}`;
 }
 
@@ -2025,7 +2028,9 @@ function listTexts(ctx, f, request) {
   const skip = Math.max(0, Number(request.skip) || 0);
   const take = Math.max(1, Number(request.take) || 25);
   const page = rows.slice(skip, skip + take);
-  const cells = page.flatMap((r) => TEXT_FIELDS.map((k) => JSON.stringify(r[k] ?? '')));
+  // A text of several lines listed as its first line and "..." (observed 2026-12-09): only its form holds it whole.
+  const listed = (r, k) => (k === 'textAttachment' && /\r?\n/.test(r[k] ?? '') ? `${String(r[k]).split(/\r?\n/)[0]}...` : r[k] ?? '');
+  const cells = page.flatMap((r) => TEXT_FIELDS.map((k) => JSON.stringify(listed(r, k))));
   return send(ctx, 200, `{"total":${rows.length},"additionalData":[],"aggregates":{},"data":{"fields":${page.length ? JSON.stringify(TEXT_FIELDS) : '[]'},"rows":[${cells.join(',')}]}}`,
     'application/x-tswe-list;charset=UTF-8');
 }
@@ -2061,6 +2066,11 @@ function textEdit(ctx) {
   const f = fnSession(ctx.session, ctx.query.get('sessionId'));
   const found = allTexts(ctx.state).find((x) => String(x.text.id) === ctx.query.get('ID_TEXT_ATTACHMENT'));
   if (!f.textsFor || !found) return talentia500(ctx);
+  // Tests: the form refused (a stale window), as many times as said.
+  if (ctx.state.scenario.textForm500 > 0) {
+    ctx.state.scenario.textForm500 -= 1;
+    return talentia500(ctx);
+  }
   const out = textFormPage(ctx, f, found.text);
   Object.assign(f, { page: 'textForm', textForm: { mode: 'update', id: found.text.id } });
   return html(ctx, 200, out);

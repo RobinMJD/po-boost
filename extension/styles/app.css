@@ -2327,7 +2327,9 @@ td.num > .ent-fig { align-items: flex-end; font-weight: 650; }
 .ow-src.talentia { border-color: var(--success); color: var(--success); background: var(--success-50); }
 .ow-src.local { border-color: var(--warning); color: var(--warning); background: var(--warning-50); }
 .ow-src[data-tip], .ow-cell[data-tip] { cursor: help; }
-.ow-cell { display: inline-flex; align-items: center; gap: 4px; }
+.ow-cell { display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+/* Its creator below when another owner is set (1.67.0). */
+.ow-cell-creator { flex-basis: 100%; font-size: 12px; }
 .ow-cell.requester { color: var(--muted); }
 .ow-cell.local svg { color: var(--warning); }
 .ow-cell.talentia svg { color: var(--success); }

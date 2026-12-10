@@ -449,7 +449,8 @@ export function openReview(ctx, draft, { onFinished, onUseAgain }) {
       }
     } finally {
       ctx.sending = false;
-      modal.setDismissible(true);
+      // Files chosen with the PO still to send (attachAfterSend): the dialog stays until they are (1.67.0).
+      modal.setDismissible(!attachBlock?.busy);
     }
   }
 

@@ -24,7 +24,8 @@ export const MAX_OWNER_NAME = 60;
 export const MAX_LOCAL_OWNERS = 2000;
 export const OWNER_CACHE = Object.freeze({ max: 3000, days: 400 });
 // A PO's texts read again for its owner by the background scan at most this often (lib/talentia/owners.js).
-export const OWNER_RESCAN_MS = 24 * 3600 * 1000;
+// A PO's owner read again in the background after 4 hours (1.67: 24 before).
+export const OWNER_RESCAN_MS = 4 * 3600 * 1000;
 const DAY = 24 * 3600 * 1000;
 
 // Built into PO Boost (see above: it detects texts edited by hand, not a determined forger).
@@ -39,6 +40,17 @@ const isMap = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
 
 // A user's code as compared: trimmed, lower case (as lib/cover.js userKey).
 const userKey = (v) => String(v ?? '').trim().toLowerCase();
+// Talentia's lists and its PO form cut logins to LIST_LOGIN characters (fkDemandeur, the user's own; README §7.9), an
+// owner's is whole (Talentia's list of users): the same user when equal, or when one is that cut of the other (1.67.0).
+const LIST_LOGIN = 10;
+export function sameUser(a, b) {
+  const x = userKey(a);
+  const y = userKey(b);
+  if (!x || !y) return false;
+  if (x === y) return true;
+  const [short, long] = x.length < y.length ? [x, y] : [y, x];
+  return short.length === LIST_LOGIN && long.startsWith(short);
+}
 export const isOwnerLogin = (v) => LOGIN.test(String(v ?? '').trim());
 // A name as kept and signed: one line, its spaces squeezed, no brackets (they frame the code), MAX_OWNER_NAME at most.
 export const cleanOwnerName = (v) => String(v ?? '').normalize('NFC').replace(INVISIBLE, ' ').replace(/[()[\]]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, MAX_OWNER_NAME).trim();
@@ -64,7 +76,6 @@ export const ownerLabel = (p) => (p?.name ? `${p.name} (${p.login})` : String(p?
 
 // ---------------------------------------------------------------- the text in Talentia
 
-const frDay = (iso) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}`;
 const payload = (order, { login, name, by, on }) => ['PO Boost owner', `v${OWNER_VERSION}`, String(order?.company ?? ''), String(order?.number ?? ''),
   userKey(login), name, userKey(by.login), by.name, on].map((s) => String(s).normalize('NFC')).join('\n');
 
@@ -93,7 +104,8 @@ export async function ownerText(order, owner, options) {
   const signature = await ownerSignature(order, rec, options);
   const text = [
     `Responsable / Owner : ${ownerLabel(rec)}`,
-    `Défini par / Set by : ${ownerLabel(rec.by)}, ${frDay(rec.on)}`,
+    // The day as international dates are written (1.67: DD/MM/YYYY before, still read).
+    `Défini par / Set by : ${ownerLabel(rec.by)}, ${rec.on}`,
     // Never signed nor read (texts written before 1.66 said "Texte tenu par PO Boost : merci de ne pas le modifier…").
     'Géré par PO Boost : modifiez-le depuis PO Boost. / Managed by PO Boost: change it from PO Boost.',
     `[PO Boost owner v${OWNER_VERSION} · ${signature}]`,
@@ -105,7 +117,7 @@ export async function ownerText(order, owner, options) {
 
 const SIGNATURE_LINE = /^[ \t\u00a0]*\[[ \t\u00a0]*PO[ \t\u00a0]*Boost[ \t\u00a0]+owner[ \t\u00a0]+v(\d{1,3})[ \t\u00a0]*[·•|:-][ \t\u00a0]*([A-Za-z0-9_-]{8,64})[ \t\u00a0]*\][ \t\u00a0]*$/im;
 const OWNER_LINE = /^[ \t\u00a0]*Responsable[ \t\u00a0]*\/[ \t\u00a0]*Owner[ \t\u00a0]*:[ \t\u00a0]*(.+?)[ \t\u00a0]*$/im;
-const BY_LINE = /^[ \t\u00a0]*D[ée]fini[ \t\u00a0]+par[ \t\u00a0]*\/[ \t\u00a0]*Set[ \t\u00a0]+by[ \t\u00a0]*:[ \t\u00a0]*(.+?)[ \t\u00a0]*,[ \t\u00a0]*(\d{1,2})\/(\d{1,2})\/(\d{4})[ \t\u00a0]*$/im;
+const BY_LINE = /^[ \t\u00a0]*D[ée]fini[ \t\u00a0]+par[ \t\u00a0]*\/[ \t\u00a0]*Set[ \t\u00a0]+by[ \t\u00a0]*:[ \t\u00a0]*(.+?)[ \t\u00a0]*,[ \t\u00a0]*(?:(\d{1,2})\/(\d{1,2})\/(\d{4})|(\d{4})-(\d{2})-(\d{2}))[ \t\u00a0]*$/im;
 const TITLE = /PO\s*Boost.*\b(Responsable|Owner)\b/i;
 
 // "John DOE (jdoe)" or "jdoe" → { login, name } (personOf's), or null.
@@ -124,7 +136,7 @@ export function parseOwnerText(note) {
   const ownerLine = OWNER_LINE.exec(text);
   if (!sig && !(ownerLine && TITLE.test(cleanTitle(note?.title)))) return null;
   const by = BY_LINE.exec(text);
-  const day = by ? `${by[4]}-${by[3].padStart(2, '0')}-${by[2].padStart(2, '0')}` : '';
+  const day = !by ? '' : by[5] ? `${by[5]}-${by[6]}-${by[7]}` : `${by[4]}-${by[3].padStart(2, '0')}-${by[2].padStart(2, '0')}`;
   return {
     version: sig ? Number(sig[1]) : 0,
     signature: sig ? sig[2] : '',
@@ -172,7 +184,7 @@ export function ownerOf(order, owners) {
 }
 
 // Whether `order`'s owner (ownerOf) is `login` (any case).
-export const isOwnedBy = (order, login, owners) => !!userKey(login) && userKey(ownerOf(order, owners).login) === userKey(login);
+export const isOwnedBy = (order, login, owners) => sameUser(ownerOf(order, owners).login, login);
 
 // The owners' map PO Boost holds now (ctx.owners), never null.
 export const ownersOf = (ctx) => (isMap(ctx?.owners) ? ctx.owners : {});
@@ -184,8 +196,8 @@ export function mineOf(order, env) {
   const me = userKey(env?.me ?? env?.service?.state?.requester);
   if (!me || !order) return false;
   const rec = order.number ? (env?.owners || {})[poKey(order.company, order.number)] : null;
-  if (rec?.login) return userKey(rec.login) === me;
-  return [order.requester, order.createdBy].some((v) => userKey(v) === me);
+  if (rec?.login) return sameUser(rec.login, me);
+  return [order.requester, order.createdBy].some((v) => sameUser(v, me));
 }
 
 // Talentia's list rows (`orders`, changed in place) told their owner and whether they are the user's: `owner` ({ login,
@@ -310,20 +322,6 @@ export function withOwnerReadAgain(stored, order, now = Date.now()) {
   return all;
 }
 
-// The cache without the POs Talentia's lists (`orders`) say have no texts any more (an owner text deleted in Talentia,
-// or every text): their owners are forgotten. Null when nothing goes.
-export function forgetTextless(stored, orders) {
-  const all = ownerCacheOf(stored);
-  let changed = false;
-  for (const o of Array.isArray(orders) ? orders : []) {
-    const key = orderKey(o);
-    if (textsFlag(o) === false && all[key]) {
-      delete all[key];
-      changed = true;
-    }
-  }
-  return changed ? all : null;
-}
 
 // The cache's retention (at start): an entry not read again for OWNER_CACHE.days goes, OWNER_CACHE.max at most (those
 // read last). Returns `stored` itself when nothing goes. Talentia's data: never in backups.
@@ -353,24 +351,27 @@ export function mergeOwners(local, cache) {
 }
 
 // The POs whose texts the background scan reads next (lib/talentia/owners.js), in order: those Talentia can hold an
-// owner text for, whose list row says they have texts, not read for OWNER_RESCAN_MS; the user's first (theirs, or
-// requested or created by them), the latest first. `skip`: poKeys left out (being written, read already).
+// owner text for, not read for OWNER_RESCAN_MS; the user's first (theirs, or requested or created by them), then those
+// whose row says they have texts on the PO itself, the latest first. Every one (1.67): Talentia's row flag does not count
+// the texts on a PO's working copy, where an owner text sits once anyone opened its view. `skip`: poKeys left out (being
+// written, read already).
 export function ownerScanQueue(orders, cache, { now = Date.now(), me = '', owners = {}, skip = null } = {}) {
   const seen = new Set();
   const queue = [];
   for (const o of Array.isArray(orders) ? orders : []) {
     const key = orderKey(o);
-    if (!canHoldOwnerText(o) || textsFlag(o) !== true || seen.has(key) || skip?.has(key)) continue;
+    if (!canHoldOwnerText(o) || seen.has(key) || skip?.has(key)) continue;
     seen.add(key);
     const e = cache?.[key];
     if (e && now - e.readAt < OWNER_RESCAN_MS) continue;
     queue.push(o);
   }
-  return queue.sort((a, b) => scanRank(a, { me, owners }) - scanRank(b, { me, owners }) || (Number(b.id) || 0) - (Number(a.id) || 0));
+  const flagged = (o) => (textsFlag(o) === true ? 0 : 1);
+  return queue.sort((a, b) => scanRank(a, { me, owners }) - scanRank(b, { me, owners }) || flagged(a) - flagged(b) || (Number(b.id) || 0) - (Number(a.id) || 0));
 }
 
 // 0 for a PO in the user's scope (the user's, or requested or created by them), else 1: the scan reads those first.
 export function scanRank(order, { me = '', owners = {} } = {}) {
   const who = userKey(me);
-  return who && (mineOf(order, { owners, me }) || [order?.requester, order?.createdBy].some((v) => userKey(v) === who)) ? 0 : 1;
+  return who && (mineOf(order, { owners, me }) || [order?.requester, order?.createdBy].some((v) => sameUser(v, who))) ? 0 : 1;
 }

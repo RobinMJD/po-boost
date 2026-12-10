@@ -1,7 +1,9 @@
 // lib/shared-notes.js: Talentia's texts of a PO read as shared notes, and a note checked before it is sent.
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { sharedNoteOf, isNoteOf, checkSharedNote, parisDay, sentLength, keptCut, sameNote, formHolds, formDay, MAX_TITLE, MAX_TEXT } from '../../../extension/lib/shared-notes.js';
+import {
+  sharedNoteOf, isNoteOf, checkSharedNote, parisDay, sentLength, keptCut, sameNote, formHolds, formDay, MAX_TITLE, MAX_TEXT, sameText, keptAs,
+} from '../../../extension/lib/shared-notes.js';
 
 // As listed on 2026-12-02 (its text shortened): fields as Talentia's list sends them.
 const row = {
@@ -13,12 +15,30 @@ const row = {
 describe('shared notes', () => {
   it('reads a text as Talentia lists it: Paris days, no end when it says a far-off day, never who wrote it', () => {
     assert.deepEqual(sharedNoteOf(row), {
-      id: '2', title: 'Suivi du projet', text: 'Phase\n2', from: '2026-11-30', until: null, createdAt: 1796214932793, modifiedAt: 1796215026827,
+      id: '2', title: 'Suivi du projet', text: 'Phase\n2', cut: false, from: '2026-11-30', until: null, createdAt: 1796214932793, modifiedAt: 1796215026827,
       entityId: '90061001', entityType: 'EngEngagementEntete', number: '96101', company: '100001', key: '100001__2_96101', type: 'NOTE', status: 'NOTE',
     });
     assert.equal(sharedNoteOf({ ...row, dateFin: 1803769200000 }).until, '2027-02-28');
     assert.equal(sharedNoteOf({ ...row, id: 'x' }), null);
     assert.equal(parisDay(Date.UTC(2026, 5, 30, 22)), '2026-07-01', 'Paris in summer');
+  });
+
+  it('a text of several lines, listed cut (its first line and "..."), is the same text as its whole one, never another', () => {
+    const listed = sharedNoteOf({ ...row, textAttachment: 'Responsable / Owner : Alice SMITH (asmith)...' });
+    assert.equal(listed.cut, true);
+    const whole = 'Responsable / Owner : Alice SMITH (asmith)\nDéfini par / Set by : jdoe, 01/12/2026';
+    assert.equal(sameText(listed, { text: whole }), true);
+    assert.equal(sameText(listed, { text: 'Responsable / Owner : Bob ROE (broe)\nx' }), false);
+    assert.equal(sameNote(listed, { ...listed, text: whole, cut: false }), true, 'same id, dates and change time');
+    assert.equal(sameNote(listed, { ...listed, text: whole, cut: false, modifiedAt: listed.modifiedAt + 1 }), false, 'changed since');
+    assert.equal(sameText(listed, { text: 'Responsable / Owner : Alice SMITH (asmith) rewritten' }), false, 'one line only: not what the list cuts');
+    assert.equal(sameText(listed, { text: 'Responsable / Owner : Alice SMITH (asmith) and more\nx' }), false, 'its first line must be the listed one');
+    // A cut text never proves what was written or what a form holds.
+    assert.equal(formHolds({ id: listed.id, name: listed.title, text: whole.replace(/\n/g, '\r\n'), dateDebut: '30/11/2026', dateFin: '' }, listed), false);
+    assert.equal(keptAs(listed, { title: listed.title, text: whole }), false);
+    const read = { ...listed, text: whole, cut: false };
+    assert.equal(formHolds({ id: listed.id, name: listed.title, text: whole.replace(/\n/g, '\r\n'), dateDebut: '30/11/2026', dateFin: '' }, read), true);
+    assert.equal(keptAs(read, { title: listed.title, text: whole }), true);
   });
 
   it('a text is the PO\'s only for its header or its working copy, id and number', () => {

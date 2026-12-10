@@ -388,6 +388,12 @@ describe('import', () => {
     const { updates, added } = applyImport(plan, { ...everything(plan), notes: true }, { poNotes: here }, { now: NOW });
     assert.equal(added.notes, 1);
     assert.deepEqual(updates.poNotes, { ...here, '100003|96104': { text: 'New one', at: NOW - 3000 } });
+    // Full here: none of this browser's pushed out for the file's newer ones (1.67.0).
+    const full = Object.fromEntries(Array.from({ length: 2000 }, (_, i) => [`100001|${80000 + i}`, { text: 'Old', at: i + 1 }]));
+    const fullPlan = planImport(file, { poNotes: full }, { now: NOW, unlocked: true });
+    const fullOut = applyImport(fullPlan, { ...everything(fullPlan), notes: true }, { poNotes: full }, { now: NOW });
+    assert.equal(fullOut.added.notes, 0);
+    assert.equal(fullOut.updates.poNotes, undefined, 'nothing changed');
 
     for (const bad of [{ ...file.poNotes[0], company: 'a|b' }, { ...file.poNotes[0], number: 'PO1' }, { ...file.poNotes[0], text: 'x'.repeat(5001) }, { ...file.poNotes[0], text: 3 }, 'x']) {
       assert.throws(() => planImport({ ...file, poNotes: [file.poNotes[1], bad] }, {}, { now: NOW, unlocked: true }),

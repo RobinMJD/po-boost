@@ -99,7 +99,9 @@ export function sharedNotes(ctx, order, { available = true, onCount = null } = {
       note.modifiedAt ? t('sn.changed', { when: whenText({ ts: note.modifiedAt, time: true }) }) : null,
     ].filter(Boolean).join(' · ');
     const edit = h('button', {
-      type: 'button', class: 'btn sm ghost', 'data-testid': 'po-shared-edit', disabled: busy, 'aria-label': t('sn.editLabel', { title: note.title }),
+      // Shown in part (1.67.0: Talentia lists its first line only, and its form could not be read): never edited from that.
+      type: 'button', class: 'btn sm ghost', 'data-testid': 'po-shared-edit', disabled: busy || note.cut, 'aria-label': t('sn.editLabel', { title: note.title }),
+      title: note.cut ? t('sn.partialTip') : null,
       onclick: () => { editing = note.id; render(); },
     }, icon('edit', { size: 14 }), t('sn.edit'));
     // Being deleted (a few seconds in Talentia): its button spins and says so.
@@ -119,6 +121,7 @@ export function sharedNotes(ctx, order, { available = true, onCount = null } = {
         h('span', { class: 'sn-note-actions' }, ...(ownerText?.verified ? [] : [edit, remove]))),
       ownerMark,
       h('div', { class: 'sn-note-text', 'data-testid': 'po-shared-text' }, note.text),
+      note.cut ? h('div', { class: 'sn-note-meta muted', 'data-testid': 'po-shared-partial' }, t('sn.partial')) : null,
       dates ? h('div', { class: 'sn-note-meta muted' }, dates) : null);
   }
 

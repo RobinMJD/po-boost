@@ -178,6 +178,20 @@ export function attachmentsBlock(ctx, order, { session = null, onBusy = () => {}
   // The attachment being fetched from Talentia ({ id, how: 'open' | 'save' }): one at a time.
   let fetching = null;
   let queued = initialFiles?.length ? [...initialFiles] : null;
+  // Files chosen before the PO existed: busy from the start, until they are sent or said not sent (1.67.0: the dialog
+  // closed meanwhile dropped them), the tab warning before it closes (ctx.attaching).
+  let holding = false;
+  const hold = () => {
+    holding = true;
+    ctx.attaching = (ctx.attaching || 0) + 1;
+    onBusy(true);
+  };
+  const release = () => {
+    if (!holding) return;
+    holding = false;
+    ctx.attaching -= 1;
+    onBusy(busy);
+  };
   // A file sent whose outcome is not known yet: no other file goes until Talentia's list tells (adding it again could
   // add it twice).
   const unsettled = () => batch.some((p) => p.state === 'unconfirmed');
@@ -429,14 +443,17 @@ export function attachmentsBlock(ctx, order, { session = null, onBusy = () => {}
     if (queued && !disposed) {
       const files = queued;
       queued = null;
-      if (phase === 'ready') add(files, { confirmed: true });
-      else {
-        const text = tn('att.queuedNotSent', files.length, { po: order.number, names: files.map((f) => shownName(f.name)).join(', ') });
-        toast(text, 'bad', 12000);
-        say(text);
-      }
+      if (phase === 'ready') await add(files, { confirmed: true });
+      else notSent(files);
     }
+    release();
   }
+
+  const notSent = (files) => {
+    const text = tn('att.queuedNotSent', files.length, { po: order.number, names: files.map((f) => shownName(f.name)).join(', ') });
+    toast(text, 'bad', 12000);
+    say(text);
+  };
 
   // One batch at a time; each file is sent, then looked for in Talentia's list. `resend`: the user's word to send again
   // files sent before that Talentia has not listed. `confirmed`: the user already agreed to share these files.
@@ -514,19 +531,32 @@ export function attachmentsBlock(ctx, order, { session = null, onBusy = () => {}
     });
   }
 
+  if (queued) hold();
   render();
   Promise.resolve(session).then((s) => {
     if (s !== false) return load(s || null);
     phase = 'unavailable';
     render();
+    if (queued) {
+      notSent(queued);
+      queued = null;
+    }
+    release();
     return onLoaded();
   }, () => load());
   return {
     el,
-    get busy() { return busy; },
+    get busy() { return busy || holding; },
     get loading() { return phase === 'waiting' || phase === 'loading'; },
     // How many files Talentia lists for the PO, once read (null before, or when it could not tell).
     get count() { return ['waiting', 'loading', 'error', 'unavailable'].includes(phase) ? null : items.length; },
-    dispose() { disposed = true; },
+    dispose() {
+      disposed = true;
+      if (queued) {
+        notSent(queued);
+        queued = null;
+      }
+      release();
+    },
   };
 }

@@ -33,18 +33,38 @@ export const cleanText = (text) => String(text ?? '').replace(/\r\n?/g, '\n').re
 // A title on one line, its spaces squeezed.
 export const cleanTitle = (title) => String(title ?? '').replace(INVISIBLE, '').replace(/\s+/g, ' ').trim();
 
-// A row of Talentia's list of texts (lib/talentia/parse.js tsweListRows): { id, title, text, from, until, createdAt,
-// modifiedAt, entityId, entityType, number and company (the PO its header names, when it does), type, status }, or null
-// when it is not understood (no id).
+// Talentia's list of texts shows a text of several lines as its first line followed by "..." (observed 2026-12-09: only
+// its form, "Modifier", holds it whole): a text listed so is `cut`, its whole text read from its form
+// (lib/talentia/service.js readNotes).
+export const LIST_CUT = '...';
+const prefixOf = (note) => note.text.slice(0, note.text.length - LIST_CUT.length);
+// A listed cut text `cut` and a whole one `whole`: the whole one has several lines, its first one the listed one.
+const cutOf = (cut, whole) => whole.text.includes('\n') && whole.text.split('\n')[0] === prefixOf(cut);
+
+// Whether `a` and `b` say the same text, either of them as the list cuts it (`cut`). Only to tell a note was not changed
+// since it was read (sameNote, with its change time): a cut text never proves what was written (keptAs, formHolds).
+export function sameText(a, b) {
+  if (!a || !b) return false;
+  if (a.text === b.text) return true;
+  if (a.cut && !b.cut) return cutOf(a, b);
+  if (b.cut && !a.cut) return cutOf(b, a);
+  return false;
+}
+
+// A row of Talentia's list of texts (lib/talentia/parse.js tsweListRows): { id, title, text, cut (its text as the list
+// cuts it, LIST_CUT), from, until, createdAt, modifiedAt, entityId, entityType, number and company (the PO its header
+// names, when it does), type, status }, or null when it is not understood (no id).
 export function sharedNoteOf(row) {
   if (!row || typeof row !== 'object') return null;
   const id = String(row.id ?? '');
   if (!ID.test(id)) return null;
   const headers = String(row.headers ?? '').split(';');
+  const text = cleanText(row.textAttachment);
   return {
     id,
     title: cleanTitle(row.name),
-    text: cleanText(row.textAttachment),
+    text,
+    cut: text.endsWith(LIST_CUT),
     from: parisDay(row.dateDebut),
     until: parisDay(row.dateFin),
     createdAt: stamp(row.creationDate),
@@ -95,7 +115,7 @@ export function checkSharedNote({ title, text } = {}) {
 }
 
 // Whether Talentia kept `note` as sent (`sent`: checkSharedNote's), whatever its line breaks.
-export const keptAs = (note, sent) => !!note && note.title === sent.title && note.text === sent.text;
+export const keptAs = (note, sent) => !!note && !note.cut && note.title === sent.title && note.text === sent.text;
 
 // Whether `note` is `sent` as Talentia would cut it at its limits (1.64.4): its title, its text (line breaks as Talentia
 // gets them, two characters each) longer than MAX_TITLE or MAX_TEXT, kept up to there; never any other prefix of it (a
@@ -110,7 +130,7 @@ export function keptCut(note, sent) {
 
 // Whether `a` and `b` are the same note as read: its id, title, text and dates, when it was changed, and when it was
 // created when both say it (1.64.4: Talentia gives a deleted text's id to another one).
-export const sameNote = (a, b) => !!a && !!b && a.id === b.id && a.title === b.title && a.text === b.text && a.from === b.from && a.until === b.until
+export const sameNote = (a, b) => !!a && !!b && a.id === b.id && a.title === b.title && sameText(a, b) && a.from === b.from && a.until === b.until
   && a.modifiedAt === b.modifiedAt && (a.createdAt == null || b.createdAt == null || a.createdAt === b.createdAt);
 
 // A day of Talentia's text form ("DD/MM/YYYY"), as a note says it (parisDay): "YYYY-MM-DD", null when empty or a day
@@ -126,7 +146,7 @@ export function formDay(value) {
 // Whether Talentia's form for a note ("Modifier": openTextForm's { id, name, text, dateDebut, dateFin }) holds `note` as
 // read (1.64.4): never a change sent to another text given its id meanwhile.
 export const formHolds = (form, note) => !!form && !!note && String(form.id) === note.id && cleanTitle(form.name) === note.title
-  && cleanText(form.text) === note.text && formDay(form.dateDebut) === note.from && formDay(form.dateFin) === note.until;
+  && !note.cut && cleanText(form.text) === note.text && formDay(form.dateDebut) === note.from && formDay(form.dateFin) === note.until;
 
 // Newest changed first.
 export const byNewest = (a, b) => (b.modifiedAt || b.createdAt || 0) - (a.modifiedAt || a.createdAt || 0) || Number(b.id) - Number(a.id);

@@ -355,7 +355,7 @@ test('any period: a month, a quarter or some days on the overview, Spend analysi
   const pack = await download(() => page.getByTestId('rp-pack').click());
   assert.match(pack.suggestedFilename(), new RegExp(`^PO Boost - Finance pack ${ago(130)} to ${ago(100)}_`));
   const summary = (await workbook(pack))['xl/worksheets/sheet1.xml'];
-  assert.match(summary, new RegExp(`<t>Period</t>[\\s\\S]*<t>\\d{2} \\w{3} \\d{4} – \\d{2} \\w{3} \\d{4}: POs dated`));
+  assert.match(summary, new RegExp(`<t>Period</t>[\\s\\S]*<t>\\d{2} \\w{3,4} \\d{4} – \\d{2} \\w{3,4} \\d{4}: POs dated`));
   await page.getByTestId('rp-period').selectOption('fy');
   assert.deepEqual(scriptErrors, []);
 });

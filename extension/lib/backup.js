@@ -30,7 +30,7 @@ import { readMarksSection, mapTags, mergeMarks, addPending, marksOf, newSalt, FI
 import { receiptMonthsOf } from './receipt-months.js';
 import { budgetLinesOf, budgetLinesForFile, readBudgetLines, planBudgetLines } from './budgets.js';
 import { notesMapOf, compactPoNotes, MAX_NOTES, MAX_NOTE } from './po-notes.js';
-import { followupsOf, followupsForFile, readFollowups, compactFollowups } from './followups.js';
+import { followupsOf, followupsForFile, readFollowups, compactFollowups, MAX_FOLLOWUPS } from './followups.js';
 import { localOwnersOf, ownersForFile, readOwnersSection, MAX_LOCAL_OWNERS } from './owner.js';
 import { poKey, isPoKey, parsePoKey } from './po-key.js';
 
@@ -881,7 +881,8 @@ export function applyImport(plan, choice, current, { now = Date.now(), newId = r
     const next = { ...cur };
     for (const n of plan.notes.add) {
       const key = poKey(n.company, n.number);
-      if (next[key]) continue;
+      // Never one of this browser's pushed out for room (1.67.0): added while there is some.
+      if (next[key] || Object.keys(next).length >= MAX_NOTES) continue;
       next[key] = { text: n.text, at: n.at };
       added.notes += 1;
     }
@@ -892,7 +893,7 @@ export function applyImport(plan, choice, current, { now = Date.now(), newId = r
     const next = followupsOf(current[KEYS.followups]);
     for (const f of plan.followups.add) {
       const key = poKey(f.company, f.number);
-      if (next[key]) continue;
+      if (next[key] || Object.keys(next).length >= MAX_FOLLOWUPS) continue;
       next[key] = structuredClone(f.entry);
       added.followups += 1;
     }

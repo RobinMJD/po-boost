@@ -110,7 +110,9 @@ describe('shared notes: a PO\'s texts in Talentia', () => {
     assert.deepEqual([changed.note.id, changed.note.title, changed.note.text, changed.note.from], [added.note.id, 'Suivi', 'Phase 2', todayIso()]);
     const update = new URLSearchParams(requests(mock, 'saveTextAttachment.action')[1].body);
     assert.deepEqual([update.get('id'), update.has('entityId'), update.get('dateDebut')], [added.note.id, false, isoToFr(todayIso())]);
-    assert.equal(requests(mock, `initUpdateTextAttachment.action?ID_TEXT_ATTACHMENT=${added.note.id}`).length, 1);
+    // Its form opened to read it whole each time it was listed cut (two lines, observed 2026-12-09: on the PO, then on its
+    // working copy after it was added; before it was changed), then to change it.
+    assert.equal(requests(mock, `initUpdateTextAttachment.action?ID_TEXT_ATTACHMENT=${added.note.id}`).length, 4);
     // The same again: nothing sent.
     const same = await service.saveSharedNote(order, { note: changed.note, title: 'Suivi', text: 'Phase 2' });
     assert.equal(same.unchanged, true);

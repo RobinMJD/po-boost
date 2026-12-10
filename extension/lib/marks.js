@@ -118,12 +118,15 @@ export const isFollowed = (marks, order) => { const m = markOf(marks, order); re
 // claim, in this browser: it still counts once the PO's owner (1.66, lib/owner.js) is someone else; a PO the user owns
 // is Mine already (`mine`).
 export const isManaged = (marks, order) => !!order && !order.mine && markOf(marks, order)?.managed === true;
+// Marked "Managed by me", whoever owns it now (1.67: a PO the user manages, then became the owner of, is still one of
+// those the filter shows, as its count says).
+export const markedManaged = (marks, order) => !!order && markOf(marks, order)?.managed === true;
 
 // Only favorites, POs managed by the user and/or POs with one of `tags` (ids), when asked.
 export function matchesMarks(marks, order, { favorites = false, managed = false, tags = [] } = {}) {
   const m = markOf(marks, order);
   if (favorites && !m?.fav) return false;
-  if (managed && !isManaged(marks, order)) return false;
+  if (managed && !markedManaged(marks, order)) return false;
   if (tags.length && !tags.some((id) => m?.tags.includes(id))) return false;
   return true;
 }

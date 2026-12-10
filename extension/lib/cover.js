@@ -3,7 +3,7 @@
 // entered each receipt). Kept in the settings of this browser, and in backups with the interface. Pure functions.
 // POs managed by the user (1.43, lib/marks.js isManaged) count the same way, one PO at a time. A PO's owner (1.66,
 // lib/owner.js: `order.owner`, told by tagOwners) is whose it is: covering for its owner covers it, not for its requester.
-import { isManaged } from './marks.js';
+import { isManaged, markedManaged } from './marks.js';
 
 export const MAX_COVERING = 10;
 const CODE = /^[a-z0-9][a-z0-9._@-]{0,63}$/;
@@ -78,6 +78,6 @@ export function coveredPeople(orders, covering) {
 export function matchesWhose(order, { managed = false, covered = [] } = {}, { covering = [], marks = null } = {}) {
   const codes = (covered || []).filter((c) => (covering || []).includes(c));
   if (!managed && !codes.length) return true;
-  if (managed && marks && isManaged(marks, order)) return true;
+  if (managed && marks && markedManaged(marks, order)) return true;
   return codes.includes(coveredFor(order, covering));
 }

@@ -236,10 +236,12 @@ test('the reminder at its time: the receipts due, as of when, once a day; never 
     texts: { title: `PO Boost — ${receipts} receipts due by today`, notifyTitle: 'Receipts to do', notify: `${receipts} receipts due by today`, open: 'Open PO Boost', asOf: 'as of yesterday' },
   });
   const notes = () => app.evaluate(() => chrome.notifications.getAll());
-  await app.evaluate(async ([key, value]) => {
+  // Not looked at today yet (the test above may have, past 09:00).
+  await app.evaluate(async ([key, value, reminded]) => {
+    await chrome.storage.local.set({ [reminded]: '2000-01-01' });
     await window.__poBoost.saveSettings({ receiptReminder: { on: true, days: 2, time: '00:00' } });
     await chrome.storage.local.set({ [key]: value });
-  }, [BADGE_KEY, state(3, 30)]);
+  }, [BADGE_KEY, state(3, 30), REMINDED_KEY]);
   await until(async () => (await stored([REMINDED_KEY]))[REMINDED_KEY] === today, { what: 'looked at today' });
   assert.deepEqual(Object.keys(await notes()), [NOTIFICATION_ID]);
   const icon = await iconNow();

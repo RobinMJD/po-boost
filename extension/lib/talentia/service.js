@@ -10,7 +10,7 @@ import { lineListKey, seededLineList } from './line-seed.js';
 import { isZip, unzipEntries, zipEntryBytes } from '../zip.js';
 import { historyOf } from '../order-history.js';
 import { invoicedBeyond } from '../receipt-history.js';
-import { sharedNoteOf, isNoteOf, checkSharedNote, keptAs, keptCut, sameNote, formHolds, byNewest, mergeNotes, NOTE_KIND, TEXT_ENTITY, COPY_TEXT_ENTITY } from '../shared-notes.js';
+import { sharedNoteOf, isNoteOf, checkSharedNote, keptAs, keptCut, sameNote, sameText, cleanText, formHolds, byNewest, mergeNotes, NOTE_KIND, TEXT_ENTITY, COPY_TEXT_ENTITY } from '../shared-notes.js';
 
 export const Phase = Object.freeze({
   PREPARING: 'preparing', // no write sent yet
@@ -857,10 +857,25 @@ export class TalentiaService extends EventTarget {
     return mergeNotes(own, copy).sort(byNewest);
   }
 
-  async readNotes(session, order, entity) {
+  // `order`'s texts on the page `session` shows (`entity`: whose), newest first. A text the list cuts (lib/shared-notes.js
+  // LIST_CUT: one of several lines) is read whole from its form ("Modifier", a read; the session is then left on it),
+  // unless `full` is false; a form that cannot be read leaves it as listed, and the next ones too.
+  async readNotes(session, order, entity, { full = true } = {}) {
     const notes = (await session.readTexts()).map(sharedNoteOf);
     if (notes.some((n) => !n)) throw new TalentiaError(ErrorKind.PROTOCOL, 'Talentia listed a text of the PO without its id.', { label: 'PO texts', i18n: { key: 'err.textsList' } });
     if (notes.some((n) => !isNoteOf(n, order, entity))) throw new TalentiaError(ErrorKind.PROTOCOL, 'Talentia listed the texts of another PO.', { label: 'PO texts', i18n: { key: 'err.textsOtherPo' } });
+    for (const note of full ? notes.filter((n) => n.cut) : []) {
+      let form;
+      try {
+        form = await session.openTextForm(note.id);
+      } catch (err) {
+        if (err instanceof TalentiaError && err.kind === ErrorKind.SIGNED_OUT) throw err;
+        break;
+      }
+      const text = cleanText(form.text);
+      if (String(form.id) !== note.id || !sameText(note, { text })) break;
+      Object.assign(note, { text, cut: false });
+    }
     return notes.sort(byNewest);
   }
 
@@ -940,6 +955,8 @@ export class TalentiaService extends EventTarget {
       if (note) {
         current = before.find((n) => n.id === note.id);
         if (!current) throw new TalentiaError(ErrorKind.VALIDATION, 'This shared note is no longer in Talentia: someone deleted it meanwhile.', { code: 'gone', i18n: { key: 'err.noteGone' } });
+        // Read in part (listed cut, its form not read, 1.67.0): never changed from what was not read whole.
+        if (current.cut || note.cut) throw new TalentiaError(ErrorKind.VALIDATION, 'PO Boost could not read this shared note whole from Talentia: try again in a moment.', { code: 'partial', i18n: { key: 'err.notePartial' } });
         // The same note, not only the same id (1.64.4): its dates and when it was created too.
         if (!sameNote(current, note)) throw changedNote('changing');
         if (keptAs(current, wrote)) return { listed: true, unchanged: true };
@@ -982,6 +999,12 @@ export class TalentiaService extends EventTarget {
       const alone = !failure && !sent.alerts?.length && sent.listed === true && fresh.length === 1 && keptCut(fresh[0], wrote);
       const kept = note ? after.find((n) => n.id === note.id && keptAs(n, wrote)) : fresh.find((n) => keptAs(n, wrote)) || (alone ? fresh[0] : null);
       if (kept) return { note: kept, notes: after, unchanged: !!sent.unchanged };
+      // Read again only in part (listed cut, its form not read): what Talentia kept is not known.
+      if (note && after.find((n) => n.id === note.id)?.cut) {
+        throw new TalentiaError(ErrorKind.PROTOCOL, `PO Boost could not read PO ${order.number}'s note whole again: whether the change was made is not known.`, {
+          outcome: 'unknown', cause: failure || undefined, notes: after, i18n: { key: 'err.noteUnknown', params: { po: order.number } },
+        });
+      }
       // Its answer lost (a timeout, the connection cut), or a note appeared that cannot be told to be this one: Talentia
       // may still keep it; said not known, the list as it is.
       if (fresh.length || (failure && (failure.outcome === 'unknown' || failure.kind === ErrorKind.TIMEOUT || failure.kind === ErrorKind.NETWORK))) {
@@ -1015,13 +1038,14 @@ export class TalentiaService extends EventTarget {
       if (!sameNote(current, note)) throw changedNote('deleting');
       onItsPage(session, current, order);
       // Its page's list read once more just before, the note still as confirmed (1.64.4): "Supprimer" deletes whatever text
-      // has that id when Talentia gets it. A PO without a view left its own texts page (textsOf): opened again first.
+      // has that id when Talentia gets it. Its page opened again first when the session left it (a PO without a view, or
+      // a text read whole from its form, 1.67.0); the list read as it is, its form not opened again.
       if (session.page !== 'texts') {
-        if (current.entityType !== TEXT_ENTITY) throw changedNote('deleting');
         await session.backToSearch();
-        if (!(await session.openTexts(order))) throw changedNote('deleting');
+        const back = current.entityType === TEXT_ENTITY ? await session.openTexts(order) : (await session.openView(order)) && (await session.openCopyTexts());
+        if (!back) throw changedNote('deleting');
       }
-      const again = (await this.readNotes(session, order, current.entityType)).find((n) => n.id === note.id);
+      const again = (await this.readNotes(session, order, current.entityType, { full: false })).find((n) => n.id === note.id);
       if (!again) return gone();
       if (!sameNote(again, note)) throw changedNote('deleting');
       try {
