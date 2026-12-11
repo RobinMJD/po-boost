@@ -512,3 +512,41 @@ test('forecast: each department and budget line at year end at the current pace,
   await app.evaluate(() => chrome.storage.local.remove('budgetLines'));
   assert.deepEqual(scriptErrors, []);
 });
+
+test('"+ Covered" (1.67): while the user covers for a colleague, the colleague\'s POs count with Mine on the Finance pages, on by default, remembered when left out', async () => {
+  // A colleague's PO, dated today.
+  await mock.setScenario({ orders: [...ORDERS, po('97131', NORTHWIND, { montantEngage: 7000, dateEngagement: today, dateValidation: today, fkDemandeur: 'asmith', createdBy: 'ASMITH', fkEmetteur: 'asmith' })] });
+  await app.evaluate(() => window.__poBoost.refreshOrders?.() ?? window.__poBoost.service.refreshOrders());
+  await app.waitForFunction(() => window.__poBoost.service.orders.some((o) => o.number === '97131'), null, { timeout: 30000 });
+  await app.getByTestId('nav-overview').click();
+  await app.getByTestId('ov-scope-mine').click();
+  await app.getByTestId('ov-period').selectOption('fy').catch(() => {});
+  const ordered = async () => Number(await app.getByTestId('ov-kpi-ordered').getAttribute('data-value'));
+  await app.getByTestId('ov-kpis').waitFor({ timeout: 20000 });
+  assert.equal(await app.getByTestId('ov-covered').count(), 0, 'nobody covered for: no chip');
+  const mine = await ordered();
+  await app.evaluate(() => window.__poBoost.saveSettings({ covering: ['asmith'] }));
+  const chip = app.getByTestId('ov-covered');
+  await chip.waitFor();
+  assert.equal(await chip.getAttribute('aria-pressed'), 'true', 'on by default');
+  await waitUntil(async () => Number(document.querySelector('[data-testid="ov-kpi-ordered"]')?.dataset.value) > 0);
+  assert.equal(await ordered(), mine + 7000, 'the colleague\'s PO counted with Mine');
+  assert.match(await app.getByTestId('ov-coverage').innerText(), /colleagues you cover for/);
+  await chip.click();
+  assert.equal(await app.getByTestId('ov-covered').getAttribute('aria-pressed'), 'false');
+  assert.equal(await ordered(), mine);
+  assert.equal(await recalled('finance.covered'), false, 'remembered');
+  // The same choice on Spend analysis and Reports.
+  await app.getByTestId('nav-reports').click();
+  assert.equal(await app.getByTestId('rp-covered').getAttribute('aria-pressed'), 'false');
+  await app.getByTestId('rp-covered').click();
+  assert.equal(await recalled('finance.covered'), true);
+  // Everyone's counts them anyway: the chip says so, not pressable.
+  await app.getByTestId('rp-scope-all').click();
+  assert.equal(await app.getByTestId('rp-covered').isDisabled(), true);
+  assert.deepEqual(await auditUi(), []);
+  await app.evaluate(() => window.__poBoost.saveSettings({ covering: [] }));
+  await app.getByTestId('rp-scope-mine').click();
+  assert.equal(await app.getByTestId('rp-covered').count(), 0);
+  assert.deepEqual(scriptErrors, []);
+});

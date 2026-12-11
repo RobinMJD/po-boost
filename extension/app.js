@@ -398,7 +398,12 @@ function applySettings(next) {
   if (welcome?.open && hasChosenView(ctx.settings)) welcome.close();
   // Saved views changed (here or in another tab): the menu's pinned ones follow (1.66).
   if (JSON.stringify(before.savedViews ?? null) !== JSON.stringify(ctx.settings.savedViews ?? null)) renderNav();
-  if (sameInterface(before, ctx.settings)) return;
+  // Covering for someone else now (1.67): the Finance pages' "+ Covered" shows, or goes, at once.
+  const coveringChanged = JSON.stringify(before.covering ?? []) !== JSON.stringify(ctx.settings.covering ?? []);
+  if (sameInterface(before, ctx.settings)) {
+    if (coveringChanged && ['overview', 'analysis', 'reports'].includes(ctx.route)) renderRoute();
+    return;
+  }
   renderChrome();
   if (ctx.route === 'settings') ctx.onSettingsChange?.();
   else renderRoute();

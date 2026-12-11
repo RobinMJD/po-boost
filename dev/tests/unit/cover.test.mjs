@@ -1,7 +1,7 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { coveringOf, coveredFor, ownOrCovered, colleaguesOf, withCovering, coveredPeople, matchesWhose, MAX_COVERING } from '../../../extension/lib/cover.js';
+import { coveringOf, coveredFor, coveredEntry, ownOrCovered, colleaguesOf, withCovering, coveredPeople, matchesWhose, MAX_COVERING } from '../../../extension/lib/cover.js';
 import { emptyMarks, setManaged } from '../../../extension/lib/marks.js';
 
 describe('covering for colleagues', () => {
@@ -22,6 +22,18 @@ describe('covering for colleagues', () => {
     const managed = { tags: [], pos: { '100001|7': { fav: false, tags: [], managed: true, desc: 'x', at: 1 } }, pending: [] };
     assert.ok(ownOrCovered({ mine: false, requester: 'bdurand', company: '100001', number: '7' }, [], managed), 'a PO the user manages');
     assert.ok(!ownOrCovered({ mine: false, requester: 'bdurand', company: '100001', number: '8' }, [], managed), 'not the colleague\'s others');
+  });
+
+  test('a long login Talentia\'s lists cut to 10 characters, and an owner set, are the colleague covered for (1.67)', () => {
+    assert.equal(coveredFor({ mine: false, requester: 'mvanderber', createdBy: 'MVANDERBERG' }, ['mvanderberg']), 'mvanderberg');
+    assert.equal(coveredFor({ mine: false, requester: 'bdurand', owner: { login: 'mvanderberg' } }, ['mvanderber']), 'mvanderber');
+    // A PO PO Boost keeps a record of (the Finance pages): its owner when set, else its requester or who entered it.
+    const owners = { '100001|7': { login: 'asmith' } };
+    assert.equal(coveredEntry({ company: '100001', number: '7', requester: 'bdurand', mine: false }, ['asmith'], owners), true, 'given to the colleague');
+    assert.equal(coveredEntry({ company: '100001', number: '7', requester: 'asmith', mine: false }, ['bdurand'], owners), false, 'given to someone else');
+    assert.equal(coveredEntry({ company: '100001', number: '8', requester: 'asmith', mine: false }, ['asmith'], owners), true);
+    assert.equal(coveredEntry({ company: '100001', number: '8', requester: 'asmith', mine: true }, ['asmith'], owners), false, 'the user\'s own');
+    assert.equal(coveredEntry({ company: '100001', number: '8', requester: 'asmith', mine: false }, [], owners), false);
   });
 
   test('offers the colleagues Talentia\'s lists show, the user apart, most POs first', () => {

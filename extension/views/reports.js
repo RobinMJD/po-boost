@@ -21,6 +21,7 @@ import { periodPicker, periodName, periodFileName } from '../ui/period-picker.js
 import { openPoDrill, drillMeasure } from '../ui/po-drill.js';
 import { closingPack, closingMonthOf } from '../lib/closing.js';
 import { validationDayOf, isMonth } from '../lib/receipt-months.js';
+import { financeAlso, coveredChip, scopeLabel } from '../ui/covered.js';
 
 const ICONS = Object.freeze({
   pos: 'list', open: 'truck', notInvoiced: 'fileText', approval: 'clock', supplierMonths: 'barChart', yoy: 'trendUp', dormant: 'alert', leadTimes: 'activity',
@@ -36,10 +37,11 @@ export function reportsData(ctx, { ledger, budgets, scope, period, state = 'all'
   const prefs = financeOf(ctx.settings);
   const today = todayIso();
   const company = ctx.service.company || ctx.settings.company || '';
-  const data = insights(ledger, { today, scope, period, fyStart: prefs.fyStart, company, state, compare: true, dormantMonths: prefs.dormantMonths });
+  const also = financeAlso(ctx, scope);
+  const data = insights(ledger, { today, scope, period, fyStart: prefs.fyStart, company, state, compare: true, dormantMonths: prefs.dormantMonths, also });
   const lines = isOn(ctx.settings, 'budgets') ? budgetLinesOf(budgets) : [];
   const budgetFacts = lines.length ? insights(ledger, { today, scope: 'all', period: 'all', fyStart: prefs.fyStart, company }).facts : [];
-  const yearFacts = insights(ledger, { today, scope, period: 'fy', fyStart: prefs.fyStart, company }).facts;
+  const yearFacts = insights(ledger, { today, scope, period: 'fy', fyStart: prefs.fyStart, company, also }).facts;
   const options = {
     facts: data.facts, budgetFacts, months: data.months.map((m) => m.month), lines, fyStart: prefs.fyStart, alertPct: prefs.alertPct, today,
     compare: data.compare, dormant: data.dormant, yearFacts,
@@ -63,7 +65,7 @@ export function financePack(ctx, { ledger, budgets, scope, period, state = 'all'
   const c = data.coverage;
   const summary = summaryTable({
     totals: data.totals, periodText, madeAt: displayDateTime(Date.now(), lang),
-    scopeText: state === 'all' ? t(`rp.scope.${scope}`) : t('rp.scopeState', { scope: t(`rp.scope.${scope}`), state: stateLabel(state) }),
+    scopeText: state === 'all' ? scopeLabel(ctx, scope, t(`rp.scope.${scope}`)) : t('rp.scopeState', { scope: scopeLabel(ctx, scope, t(`rp.scope.${scope}`)), state: stateLabel(state) }),
     coverageText: !since ? '' : c.full ? tn('rp.sum.coverageFull', c.pos, { since, at: displayDateTime(c.full, lang) }) : tn('rp.sum.coverageText', c.pos, { since }),
   });
   const name = t('rp.pack.file', { period: periodFileName(period, { fyStart, lang }) });
@@ -169,6 +171,7 @@ export function renderReports(ctx, root) {
     const r = got?.data.range;
     return h('div', { class: 'ov-toolbar', 'data-testid': 'rp-toolbar' },
       h('div', { class: 'seg', role: 'group', 'aria-label': t('ov.scope') }, ...SCOPES.map(scopeBtn)),
+      coveredChip(ctx, { scope, onChange: render, testId: 'rp-covered' }),
       h('label', { class: 'ov-period' }, h('span', { class: 'sr-only' }, t('ov.period')), icon('calendar', { size: 16 }), picker),
       stateSelect({
         testId: 'rp-state', value: state,
@@ -229,10 +232,10 @@ export function renderReports(ctx, root) {
     const month = closingMonth || closingMonthOf(today, validationDayOf(ctx.settings));
     const build = () => {
       const prefs = financeOf(ctx.settings);
-      const facts = insights(ledger, { today, scope, period: 'all', fyStart: prefs.fyStart, company: service.company || ctx.settings.company || '' }).facts;
+      const facts = insights(ledger, { today, scope, period: 'all', fyStart: prefs.fyStart, company: service.company || ctx.settings.company || '', also: financeAlso(ctx, scope) }).facts;
       return closingPack({
         ym: month, facts, rm: receiptMonths, periods, today, dormantMonths: prefs.dormantMonths, madeAt: displayDateTime(Date.now(), lang),
-        scopeText: t(`rp.scope.${scope}`), monthText: periodName(`m:${month}`, { lang }),
+        scopeText: scopeLabel(ctx, scope, t(`rp.scope.${scope}`)), monthText: periodName(`m:${month}`, { lang }),
       });
     };
     const input = h('input', {

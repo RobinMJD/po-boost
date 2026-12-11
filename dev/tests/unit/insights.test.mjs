@@ -143,6 +143,14 @@ describe('Finance insights', () => {
     assert.deepEqual(insights(stored, { today: TODAY, scope: 'all', state: 'completed' }).facts.map((x) => x.number).sort(), ['3', '4', '5', '6']);
     assert.deepEqual(insights(stored, { today: TODAY, scope: 'all', state: 'open' }).facts.map((x) => x.number), ['1']);
     assert.equal(insights(stored, { today: TODAY, scope: 'all', state: 'bogus' }).facts.length, 6, 'all');
+    // 'mine' with other POs counted as the user's (1.67: a covered colleague's), never with 'all'.
+    const mine = insights(stored, { today: TODAY, scope: 'mine' }).facts.length;
+    const first = Object.values(ledgerOf(stored)).find((e) => !e.mine);
+    const also = (e) => e === first;
+    if (first) {
+      assert.equal(insights(stored, { today: TODAY, scope: 'mine', also }).facts.length, mine + 1);
+      assert.equal(insights(stored, { today: TODAY, scope: 'all', also }).facts.length, 6);
+    }
     assert.deepEqual([all.coverage.full, insights(stored, { today: TODAY, company: '100002' }).coverage.full], [NOW + DAY, null]);
   });
 

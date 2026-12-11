@@ -178,6 +178,8 @@ export const DEFAULT_SCENARIO = Object.freeze({
   textDelete: null,
   // Tests: how many times the next text forms ("Modifier") are refused.
   textForm500: 0,
+  // Tests: Talentia answering the entry list empty when a window was opened after its criteria (observed 2026-12-10).
+  windowRace: false,
   textWriteDelayMs: 0,
   revision: null,
   receiptPage: 'ok',
@@ -906,6 +908,7 @@ function openFunction(ctx) {
   const allowed = (fn === 'ENGDE' && ctx.state.scenario.access) || (fn === 'ENRDE' && ctx.state.scenario.receptionAccess);
   if (!allowed || !/^\d+$/.test(n)) return redirect(ctx, 302, FORBIDDEN_URL);
   if (!s.windows.has(n)) s.windows.set(n, {});
+  s.windowOpens = (s.windowOpens || 0) + 1;
   // Production: a window holds ONE function session, always N.1. Opening a function (again, or another one)
   // replaces its state, so two clients sharing a window overwrite each other (observed 2026-11-26).
   const sid = `${n}.1`;
@@ -970,6 +973,7 @@ function selectCriteria(ctx) {
     return html(ctx, 200, injectAlerts(page(ctx, 'function-page.html', f), [`L'unité comptable ${company || '(vide)'} n'existe pas.`]));
   }
   Object.assign(f, { company, page: 'list', entry: null, viewOrderId: null, listMode: ctx.state.scenario.validerKeepsMode ? f.listMode : null });
+  f.criteriaOpens = ctx.session.windowOpens || 0;
   return html(ctx, 200, listPage(ctx, f));
 }
 
@@ -1020,6 +1024,11 @@ async function listOrders(ctx) {
   if (failures?.[fn] > 0) {
     ctx.state.scenario.listFailures = { ...failures, [fn]: failures[fn] - 1 };
     return jboss(ctx);
+  }
+  // A window opened since this one's criteria: the entry list answered empty, as Talentia did (observed 2026-12-10).
+  if (fn === 'ENGDE' && ctx.state.scenario.windowRace) {
+    await sleep(60);
+    if ((ctx.session.windowOpens || 0) !== f.criteriaOpens) return send(ctx, 200, tsweList([], 0), 'application/x-tswe-list;charset=UTF-8');
   }
   // The list only exists after the selection criteria (company) were applied in this function session.
   // ENGDE lists POs being entered or approved (0, 8); ENRDE lists approved POs still to receive (2).

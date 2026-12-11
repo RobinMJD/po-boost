@@ -1,5 +1,6 @@
 import { createTransport, parseJsonOrThrow, TalentiaError, ErrorKind } from './http.js';
 import { extractCsrf, sessionIdFromUrl } from './parse.js';
+import { counted } from './windows.js';
 
 export const APP = '/talentiafinance';
 // The only Talentia functions PO Boost opens (1.66): the PO list and entry, the receipts, and USERS for colleagues' names
@@ -70,9 +71,12 @@ export class TalentiaClient {
   // landed on (1.66: a function the user is refused lands elsewhere, docs §7.5).
   async openFunction(functionCode) {
     if (!OPENABLE_FUNCTIONS.includes(functionCode)) throw new TalentiaError(ErrorKind.PROTOCOL, `PO Boost does not open ${functionCode}.`, { i18n: { key: 'err.noFunction', params: { fn: String(functionCode) } } });
-    const sid = await this.ensureWindow();
-    const res = await this.http.request(`${APP}/dashboardFunction.action`, {
-      query: { function: functionCode, sessionId: sid }, label: `open ${functionCode}`,
+    // Counted while it opens (1.68, lib/talentia/windows.js): a list read meanwhile in another window is read again.
+    const res = await counted(async () => {
+      const sid = await this.ensureWindow();
+      return this.http.request(`${APP}/dashboardFunction.action`, {
+        query: { function: functionCode, sessionId: sid }, label: `open ${functionCode}`,
+      });
     });
     const fsid = sessionIdFromUrl(res.url);
     if (!fsid || !fsid.includes('.')) {

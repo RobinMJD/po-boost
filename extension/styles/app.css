@@ -2455,3 +2455,7 @@ button.ov-lead-stat:not(:disabled):hover { border-color: var(--primary); }
 
 /* Receive this month 1.66: on the title's line, at its end. */
 .orders-head .orders-head-action { margin-left: auto; }
+
+/* "+ Covered" on the Finance pages (1.67, ui/covered.js). */
+.cvf-chip { align-self: center; }
+.cvf-chip[disabled] { opacity: .55; cursor: default; }

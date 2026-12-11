@@ -1299,10 +1299,29 @@ describe('the lists read again (refreshOrders, 1.64.1)', () => {
     await sleep(100);
     assert.equal((await service.connect({ company: '100002' })).status, 'connected');
     assert.deepEqual((await refresh).map((o) => o.number).sort(), ['90100', '90101'], 'what it read, to its caller only');
-    assert.deepEqual([service.company, service.orders.map((o) => o.number), service.receptionLoading], ['100002', ['90200'], true]);
+    // That connection's lists only (its approved POs read already or still on their way: 1.68, a list read meanwhile in
+    // another window is read again).
+    assert.equal(service.company, '100002');
+    assert.ok(service.orders.some((o) => o.number === '90200') && service.orders.every((o) => o.number.startsWith('902')));
     await service.receptionLoad;
     assert.deepEqual(service.orders.map((o) => o.number).sort(), ['90200', '90201']);
     assert.ok(told.flat().every((n) => n.startsWith('902')), JSON.stringify(told));
+  });
+
+  it('a window opened while the entry list is read (its full list read meanwhile) never empties it: read again (1.68)', async (t) => {
+    const { mock, service } = await connectedService(t, { orders: [
+      { numeroEngagement: '90100', fkSociete: '100001', statusEngagement: '8' }, approved({ numeroEngagement: '90101', fkSociete: '100001' }),
+    ] });
+    mock.setScenario({ windowRace: true });
+    // Another window opened just after the entry list's criteria, while its list is read.
+    const lists = () => mock.state.requests.filter((r) => /listviews\/finance\/functions\/ENVDE/.test(r.path)).length;
+    const before = lists();
+    const refresh = service.refreshOrders();
+    while (lists() === before) await sleep(5);
+    await service.openSession('ENRDE');
+    const orders = await refresh;
+    assert.ok(orders.some((o) => o.number === '90100'), 'the PO in approval still listed');
+    assert.notEqual(service.ordersComplete, false);
   });
 
   it('one read at a time: calls made together share it, a call during a read gets one more read after it', async (t) => {

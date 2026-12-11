@@ -23,6 +23,7 @@ import { periodPicker, periodName } from '../ui/period-picker.js';
 import { remember, recall, remembers, forgetPrefix } from '../lib/prefs-memory.js';
 import { openPoDrill } from '../ui/po-drill.js';
 import { entityHref, entityOn } from '../ui/entity-link.js';
+import { financeAlso, coveredChip } from '../ui/covered.js';
 
 export function renderAnalysis(ctx, root) {
   const lang = getLanguage();
@@ -105,7 +106,7 @@ export function renderAnalysis(ctx, root) {
     if (destroyed) return;
     fullList();
     const company = service.company || ctx.settings.company || '';
-    const data = insights(stored, { today: todayIso(), scope: view.scope, period: view.period, fyStart: fyStart(), company, periods, state: view.state });
+    const data = insights(stored, { today: todayIso(), scope: view.scope, period: view.period, fyStart: fyStart(), company, periods, state: view.state, also: financeAlso(ctx, view.scope) });
     const table = pivot(data.facts, { by: view.by, split: view.split, measure: view.measure, fyStart: fyStart(), months: data.months.map((m) => m.month) });
     current = { facts: data.facts, months: data.months };
     // The dates the period covers end the table's summary line; with no table, the controls' line (1.35: no line of its own).
@@ -140,7 +141,7 @@ export function renderAnalysis(ctx, root) {
   // The table as shown (Reports on): its groups, columns and totals.
   function exportTable() {
     const company = service.company || ctx.settings.company || '';
-    const data = insights(stored, { today: todayIso(), scope: view.scope, period: view.period, fyStart: fyStart(), company, periods, state: view.state });
+    const data = insights(stored, { today: todayIso(), scope: view.scope, period: view.period, fyStart: fyStart(), company, periods, state: view.state, also: financeAlso(ctx, view.scope) });
     const table = pivot(data.facts, { by: view.by, split: view.split, measure: view.measure, fyStart: fyStart(), months: data.months.map((m) => m.month) });
     const many = table.columns.length > 12 || new Set(table.columns.map((k) => k.slice(0, 4))).size > 1;
     const name = t('rp.analysis.file', { by: groupName(view.by) });
@@ -167,6 +168,7 @@ export function renderAnalysis(ctx, root) {
       h('div', { class: 'seg', role: 'group', 'aria-label': t('ov.scope') }, ...SCOPES.map((id) => h('button', {
         type: 'button', class: 'seg-btn', 'aria-pressed': String(view.scope === id), 'data-testid': `ana-scope-${id}`, onclick: () => choose('scope', id),
       }, t(`ov.scope.${id}`)))),
+      coveredChip(ctx, { scope: view.scope, onChange: () => render(), testId: 'ana-covered' }),
       h('label', { class: 'ana-field' }, h('span', null, t('ov.period')),
         periodPicker({ value: view.period, fyStart: fyStart(), today: todayIso(), testId: 'ana-period', onChange: (next) => choose('period', next) })),
       select('state', 'ana-state', STATE_FILTERS.map((s) => [s, stateLabel(s)]), 'ov.state'),

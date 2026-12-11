@@ -24,6 +24,7 @@ import { exportButton } from '../ui/exports.js';
 import { financePack } from './reports.js';
 import { followFullList, fullListNote, fullListStatus, stateSelect, stateLabel } from '../ui/full-list.js';
 import { remember, recall, remembers, forgetPrefix } from '../lib/prefs-memory.js';
+import { financeAlso, coveredChip, scopeLabel, coveredNames } from '../ui/covered.js';
 
 const BY = Object.freeze(DIMENSIONS.filter((d) => d !== 'supplier'));
 // Rows a "To watch" section shows before "and N more"; groups the lead times list (1.66).
@@ -85,7 +86,7 @@ export function renderOverview(ctx, root) {
   // The POs behind a figure (1.66, ui/po-drill.js), of the period, scope and status shown.
   const drill = (title, facts, options = {}) => openPoDrill(ctx, {
     title, facts, exportName: `${t('ov.title')} - ${title}`, ledger: stored,
-    note: [periodName(period, { fyStart: financeOf(ctx.settings).fyStart }), t(`ov.scope.${scope}`), state === 'all' ? null : stateLabel(state)].filter(Boolean).join(' · '),
+    note: [periodName(period, { fyStart: financeOf(ctx.settings).fyStart }), scopeLabel(ctx, scope, t(`ov.scope.${scope}`)), state === 'all' ? null : stateLabel(state)].filter(Boolean).join(' · '),
     ...options,
   });
 
@@ -102,6 +103,7 @@ export function renderOverview(ctx, root) {
     const prefs = financeOf(ctx.settings);
     const data = insights(stored, {
       today: todayIso(), scope, period, fyStart: prefs.fyStart, company, periods, state, compare: compare && period !== 'all', dormantMonths: prefs.dormantMonths,
+      also: financeAlso(ctx, scope),
     });
     page.replaceChildren(head(), toolbar(data), ...(loaded ? body(data) : [h('div', { class: 'card empty' }, h('span', { class: 'spinner' }))]));
   }
@@ -162,6 +164,7 @@ export function renderOverview(ctx, root) {
     const days = (x) => ({ pFrom: displayDate(x.previous.from, lang), pTo: displayDate(x.previous.to, lang), to: displayDate(x.current.to, lang) });
     return h('div', { class: 'ov-toolbar', 'data-testid': 'ov-toolbar' },
       h('div', { class: 'seg', role: 'group', 'aria-label': t('ov.scope') }, ...SCOPES.map(scopeBtn)),
+      coveredChip(ctx, { scope, onChange: render, testId: 'ov-covered' }),
       h('label', { class: 'ov-period' }, h('span', { class: 'sr-only' }, t('ov.period')), icon('calendar', { size: 16 }), picker),
       stateSelect({
         testId: 'ov-state', value: state,
@@ -466,7 +469,7 @@ export function renderOverview(ctx, root) {
   function forecastCard() {
     const prefs = financeOf(ctx.settings);
     const today = todayIso();
-    const facts = insights(stored, { today, scope, period: 'fy', fyStart: prefs.fyStart, company: service.company || ctx.settings.company || '' }).facts;
+    const facts = insights(stored, { today, scope, period: 'fy', fyStart: prefs.fyStart, company: service.company || ctx.settings.company || '', also: financeAlso(ctx, scope) }).facts;
     const lines = isOn(ctx.settings, 'budgets') ? budgetLinesOf(budgets) : [];
     const list = departmentForecast(facts, { fyStart: prefs.fyStart, today, lines, alertPct: prefs.alertPct });
     if (!list.length) return null;
@@ -502,6 +505,7 @@ export function renderOverview(ctx, root) {
       T.count.assumed ? tn('ov.cov.assumed', T.count.assumed, { amount: full(T.assumedAmount) }) : '',
       c.undated ? tn('ov.cov.undated', c.undated) : '',
       t(`ov.cov.${scope}`),
+      financeAlso(ctx, scope) ? t('cvf.covLine', { names: coveredNames(ctx) }) : '',
       state === 'all' ? '' : t('ov.cov.state', { state: stateLabel(state) }),
     ].filter(Boolean);
     return h('section', { class: 'card ov-coverage', 'data-testid': 'ov-coverage' },

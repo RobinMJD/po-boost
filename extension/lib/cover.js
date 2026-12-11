@@ -4,6 +4,8 @@
 // POs managed by the user (1.43, lib/marks.js isManaged) count the same way, one PO at a time. A PO's owner (1.66,
 // lib/owner.js: `order.owner`, told by tagOwners) is whose it is: covering for its owner covers it, not for its requester.
 import { isManaged, markedManaged } from './marks.js';
+import { sameUser } from './owner.js';
+import { poKey } from './po-key.js';
 
 export const MAX_COVERING = 10;
 const CODE = /^[a-z0-9][a-z0-9._@-]{0,63}$/;
@@ -21,9 +23,24 @@ export function coveringOf(settings) {
 export const whoseOf = (order) => (order?.owner?.login ? [order.owner.login] : [order?.requester, order?.createdBy]);
 
 // The colleague a PO is covered for (its owner; else its requester, else who entered it), or null: none of the user's own.
+// A code Talentia's lists cut to 10 characters and the whole one are the same user (1.67, lib/owner.js sameUser).
 export function coveredFor(order, covering) {
   if (!order || order.mine || !covering?.length) return null;
-  return whoseOf(order).map(userKey).find((c) => c && covering.includes(c)) || null;
+  for (const v of whoseOf(order)) {
+    const found = covering.find((c) => sameUser(v, c));
+    if (found) return found;
+  }
+  return null;
+}
+
+// Whether a PO PO Boost keeps a record of (lib/ledger.js: company, number, requester, createdBy, mine) is a covered
+// colleague's (1.67: the Finance pages' "+ Covered"): not the user's, and its owner (`owners`: ctx.owners, lib/owner.js)
+// when one is set, else its requester or who entered it, among `covering`.
+export function coveredEntry(entry, covering, owners = {}) {
+  if (!entry || entry.mine === true || !covering?.length) return false;
+  const rec = entry.number ? owners?.[poKey(entry.company, entry.number)] : null;
+  const who = rec?.login ? [rec.login] : [entry.requester, entry.createdBy];
+  return who.some((v) => covering.some((c) => sameUser(v, c)));
 }
 
 // The user's own POs, those of the colleagues covered for, and those the user manages (`marks`: lib/marks.js marksOf).

@@ -439,12 +439,16 @@ export function dormantList(facts, { today, months = FINANCE_DEFAULTS.dormantMon
 // it PO Boost knows (POs seen since when, counted as received in full, with no date; when Talentia's lists of POs received
 // in full and closed POs were last read in full, `full`). 1.66: `compare`, the same span a year before (yearOverYear, null
 // for 'all' or when not asked); `dormant`, the dormant commitments after `dormantMonths`, whatever their date.
+// `also` (1.67): for scope 'mine', other POs counted as the user's (entry => true: a covered colleague's, lib/cover.js
+// coveredEntry).
 export function insights(stored, { today, scope = 'mine', period = 'fy', fyStart = 1, company = '', periods = {}, state = 'all', compare = false,
-  dormantMonths = FINANCE_DEFAULTS.dormantMonths } = {}) {
+  dormantMonths = FINANCE_DEFAULTS.dormantMonths, also = null } = {}) {
   const entries = Object.values(ledgerOf(stored)).filter((e) => isMap(e) && (!company || e.company === company));
   const range = periodRange(isPeriod(period) ? period : 'fy', today, fyStart);
   const only = STATES.includes(state) ? state : null;
-  const counted = entries.map(factsOf).filter((f) => f.state !== 'gone' && f.state !== 'other' && (scope === 'all' || f.mine) && (!only || f.state === only));
+  const extra = scope === 'mine' && typeof also === 'function' ? also : null;
+  const counted = entries.filter((e) => scope === 'all' || e.mine === true || (extra && extra(e))).map(factsOf)
+    .filter((f) => f.state !== 'gone' && f.state !== 'other' && (!only || f.state === only));
   const facts = counted.filter((f) => inRange(f.date, range));
   const months = monthsOf(range, facts);
   const seen = entries.map((e) => num(e.firstSeen)).filter(Boolean);

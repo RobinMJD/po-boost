@@ -3,6 +3,7 @@ import { APP } from './client.js';
 import { TalentiaError, ErrorKind, parseJsonOrThrow } from './http.js';
 import * as P from './parse.js';
 import { fmtMoney, fmtQty, frToIso, isoToFr, todayIso } from '../format.js';
+import { openings, idle as windowsIdle } from './windows.js';
 
 const E = `${APP}/engagement/enggestion`;
 export const PATHS = Object.freeze({
@@ -61,6 +62,8 @@ export const RECEIPT_AMOUNT_AJAX = 'engagement/enggestion/engEngagementLigne/onM
 export const RECEIPT_BUTTON = 'Réceptionner';
 
 export const LIST_COLLECTION = 'com.lswe.engagement.enggestion.engEngagementEnteteList';
+// A list read again at most this many times when a window was opened while it was read (1.68).
+const LIST_TRIES = 3;
 export const REVISION_COLLECTION = 'com.lswe.engagement.enggestion.itemRevision';
 // The receipts list's other lists (observed 2026-11-30): its "Réceptionnés" button shows the POs
 // received in full (status 3), its "Soldés" button the closed ones; each toggles, per window, and the button then offers
@@ -357,6 +360,10 @@ export class EngdeSession {
   }
 
   async selectCompany(company) {
+    // No window being opened while its list is chosen (1.68, lib/talentia/windows.js), and since when: listAllOrders
+    // reads it again when one was opened before it ends.
+    await windowsIdle();
+    this.criteriaSeq = openings();
     const sid = this.sid;
     const fn = this.fn;
     const conf = PO_FUNCTIONS[fn];
@@ -391,8 +398,28 @@ export class EngdeSession {
     this.company = company;
   }
 
-  // All of the user's POs: pages until `total` (Talentia may also ignore paging and send everything).
-  async listAllOrders({ pageSize = 200, maxPages = 50 } = {}) {
+  // All of the user's POs: pages until `total` (Talentia may also ignore paging and send everything). A window opened
+  // since its list was chosen (selectCompany) can make Talentia answer it empty (1.68, lib/talentia/windows.js): the list
+  // is then chosen again and read again, up to LIST_TRIES times; still not read clean, it is said read in part
+  // (`complete` false: no PO taken for one no longer listed). `verify` false: as it comes (a keep-alive).
+  async listAllOrders({ pageSize = 200, maxPages = 50, verify = true } = {}) {
+    for (let attempt = 1; ; attempt++) {
+      const read = await this.readListPages({ pageSize, maxPages });
+      if (!verify || this.criteriaSeq == null || openings() === this.criteriaSeq) return read;
+      if (attempt >= LIST_TRIES || !this.company) return { ...read, complete: false };
+      await this.chooseListAgain();
+    }
+  }
+
+  // The list this window showed chosen again: its company, then the list asked for (showList / showUsualList).
+  async chooseListAgain() {
+    const wanted = this.wantedList;
+    await this.selectCompany(this.company);
+    if (wanted === 'usual') await this.showUsualList();
+    else if (wanted && wanted !== this.listMode) await this.showList(wanted);
+  }
+
+  async readListPages({ pageSize = 200, maxPages = 50 } = {}) {
     const orders = [];
     const seen = new Set();
     let total = 0;
@@ -863,6 +890,7 @@ export class EngdeSession {
     if (this.fn !== 'ENRDE') throw new Error('Those lists are in the receipts function (ENRDE).');
     const conf = LIST_MODES[mode];
     if (!conf) throw new Error(`Unknown list ${mode}`);
+    this.wantedList = mode;
     if (this.listMode === mode) return;
     const res = await this.http.request(PATHS.criteriaReception, { query: { method: conf.method, sessionId: this.sid, push: 'true' }, label: `PO list (${mode})` });
     this.check(res, `PO list (${mode})`);
@@ -879,6 +907,7 @@ export class EngdeSession {
   // again, "Défaut" allAction, observed). Nothing sent when it shows the usual one or cannot be told. Throws when the page
   // does not then say it shows the usual list.
   async showUsualList() {
+    this.wantedList = 'usual';
     if (!Object.hasOwn(LIST_MODES, this.listMode ?? '')) return;
     const res = await this.http.request(PATHS.criteriaReception, { query: { method: LIST_MODES[this.listMode].method, sessionId: this.sid, push: 'true' }, label: 'PO list (default)' });
     this.check(res, 'PO list (default)');
@@ -1216,7 +1245,7 @@ export class EngdeSession {
     if (this.headerForm?.dropdowns?.some((d) => d.reference === '_lswe_isReceptionManuelle')) {
       await this.dropdown(this.headerForm, '_lswe_isReceptionManuelle');
     } else {
-      await this.listAllOrders({ pageSize: 1, maxPages: 1 });
+      await this.listAllOrders({ pageSize: 1, maxPages: 1, verify: false });
     }
   }
 }
