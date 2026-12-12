@@ -5,6 +5,7 @@
 // year by supplier, dormant commitments, lead times, the year-end forecast; `#reports?report=dormant` (the overview's way
 // here) shows that one; any period (ui/period-picker.js); each report's POs open (ui/po-drill.js); the month-end closing
 // pack (lib/closing.js), for a month of its own.
+import { financeCompanyFilter } from '../ui/companies.js';
 import { h, icon, keepFocus } from '../ui/dom.js';
 import { busyClick, toast } from '../ui/components.js';
 import { t, tn, getLanguage, errorText } from '../lib/i18n.js';
@@ -22,6 +23,7 @@ import { openPoDrill, drillMeasure } from '../ui/po-drill.js';
 import { closingPack, closingMonthOf } from '../lib/closing.js';
 import { validationDayOf, isMonth } from '../lib/receipt-months.js';
 import { financeAlso, coveredChip, scopeLabel } from '../ui/covered.js';
+import { companionFilesOn, companionExportCard } from '../ui/companion.js';
 
 const ICONS = Object.freeze({
   pos: 'list', open: 'truck', notInvoiced: 'fileText', approval: 'clock', supplierMonths: 'barChart', yoy: 'trendUp', dormant: 'alert', leadTimes: 'activity',
@@ -36,7 +38,7 @@ const NOUNS = Object.freeze({ supplierMonths: 'suppliers', yoy: 'suppliers', for
 export function reportsData(ctx, { ledger, budgets, scope, period, state = 'all' }) {
   const prefs = financeOf(ctx.settings);
   const today = todayIso();
-  const company = ctx.service.company || ctx.settings.company || '';
+  const company = ctx.financeCompany();
   const also = financeAlso(ctx, scope);
   const data = insights(ledger, { today, scope, period, fyStart: prefs.fyStart, company, state, compare: true, dormantMonths: prefs.dormantMonths, also });
   const lines = isOn(ctx.settings, 'budgets') ? budgetLinesOf(budgets) : [];
@@ -119,8 +121,8 @@ export function renderReports(ctx, root) {
     const got = loaded ? reportsData(ctx, { ledger, budgets, scope, period, state }) : null;
     page.replaceChildren(head(got), toolbar(got),
       ...(!loaded ? [h('div', { class: 'card empty' }, h('span', { class: 'spinner' }))]
-        : !got.data.coverage.pos ? [empty()]
-          : [closingCard(), h('div', { class: 'rp-grid' }, ...got.ids.map((id) => card(id, got.tables[id], id === shown))), coverage(got.data)]));
+        : !got.data.coverage.pos ? [companionCard(), empty()].filter(Boolean)
+          : [companionCard(), closingCard(), h('div', { class: 'rp-grid' }, ...got.ids.map((id) => card(id, got.tables[id], id === shown))), coverage(got.data)].filter(Boolean)));
     if (shown && got?.data.coverage.pos) {
       const el = page.querySelector(`[data-testid="rp-${shown}"]`);
       shown = null;
@@ -172,6 +174,7 @@ export function renderReports(ctx, root) {
     return h('div', { class: 'ov-toolbar', 'data-testid': 'rp-toolbar' },
       h('div', { class: 'seg', role: 'group', 'aria-label': t('ov.scope') }, ...SCOPES.map(scopeBtn)),
       coveredChip(ctx, { scope, onChange: render, testId: 'rp-covered' }),
+      financeCompanyFilter(ctx, { testId: 'rp-company', onChange: render }),
       h('label', { class: 'ov-period' }, h('span', { class: 'sr-only' }, t('ov.period')), icon('calendar', { size: 16 }), picker),
       stateSelect({
         testId: 'rp-state', value: state,
@@ -232,7 +235,7 @@ export function renderReports(ctx, root) {
     const month = closingMonth || closingMonthOf(today, validationDayOf(ctx.settings));
     const build = () => {
       const prefs = financeOf(ctx.settings);
-      const facts = insights(ledger, { today, scope, period: 'all', fyStart: prefs.fyStart, company: service.company || ctx.settings.company || '', also: financeAlso(ctx, scope) }).facts;
+      const facts = insights(ledger, { today, scope, period: 'all', fyStart: prefs.fyStart, company: ctx.financeCompany(), also: financeAlso(ctx, scope) }).facts;
       return closingPack({
         ym: month, facts, rm: receiptMonths, periods, today, dormantMonths: prefs.dormantMonths, madeAt: displayDateTime(Date.now(), lang),
         scopeText: scopeLabel(ctx, scope, t(`rp.scope.${scope}`)), monthText: periodName(`m:${month}`, { lang }),
@@ -265,6 +268,15 @@ export function renderReports(ctx, root) {
           },
         }, icon('eye', { size: 14 }), t('rp.view'))),
       h('p', { class: 'help rp-closing-note' }, t('rp.closing.note')));
+  }
+
+  // The snapshot for the organization's companion service (1.69, ui/companion.js): its POs in Talentia's lists as read now.
+  function companionCard() {
+    if (!companionFilesOn(ctx)) return null;
+    return companionExportCard(ctx, {
+      orders: () => (service.state.status === 'connected'
+        ? [...(service.orders || []), ...(service.closedOrders?.company === service.scope ? service.closedOrders.orders || [] : [])] : []),
+    });
   }
 
   function empty() {

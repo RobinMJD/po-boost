@@ -23,7 +23,7 @@ export function renderSupplier(ctx, root) {
   const service = ctx.service;
   const params = ctx.routeParams || new URLSearchParams();
   const code = (params.get('code') || '').trim();
-  const company = () => params.get('company') || service.company || ctx.settings.company || '';
+  const company = () => params.get('company') || ctx.financeCompany();
   const a = amounts(ctx);
   let scope = keptScope(ctx, 'entity.scope');
   let stored = null;

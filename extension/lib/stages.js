@@ -8,6 +8,7 @@
 //   all       every PO but drafts
 // Pure: lib/lifecycle.js's view of a PO in, its stage and quick filters out. Texts are i18n keys.
 import { ledgerOf, ledgerKey, ledgerValues } from './ledger.js';
+import { inScope } from './companies.js';
 
 export const STAGES = Object.freeze(['drafts', 'approval', 'active', 'closed', 'all']);
 // Each stage's quick filters, in the order shown. 'renew' (To renew) is set by the page (ui/renew.js renewalsOf). Closed
@@ -15,8 +16,8 @@ export const STAGES = Object.freeze(['drafts', 'approval', 'active', 'closed', '
 export const STAGE_FILTERS = Object.freeze({
   approval: Object.freeze(['you', 'waiting', 'email', 'entry', 'attention']),
   active: Object.freeze(['due', 'received', 'notRequired', 'blocked', 'later', 'renew']),
-  closed: Object.freeze(['inFull', 'closedOut', 'notApproved']),
-  all: Object.freeze(['inApproval', 'toReceive', 'inFull', 'closedOut']),
+  closed: Object.freeze(['inFull', 'marked', 'closedOut', 'notApproved']),
+  all: Object.freeze(['inApproval', 'toReceive', 'inFull', 'marked', 'closedOut']),
 });
 
 const APPROVAL_PHASES = new Set(['entry', 'attention', 'refused', 'approval', 'email', 'other']);
@@ -77,23 +78,41 @@ const num = (v) => Number(v) || 0;
 
 // How a PO Talentia's lists no longer show ended, as far as they said: 'beforeApproval' (it left them before approval:
 // refused, withdrawn or deleted), 'closed' (marked closed with something left to receive), 'received' (received in full),
-// or 'left' (it left the receipts list partly received: received in full or closed, which the lists do not say).
-// A PO Talentia lists among its POs received in full or closed (1.52, `listedAs`) is what that list says; one in status 3
-// (Réceptionné, 1.65) is received in full, as Talentia says.
+// 'marked' (1.72: Talentia marks it received, Réceptionné, status 3, with less received than ordered), or 'left' (it left
+// the receipts list partly received: received in full or closed, which the lists do not say).
+// A PO Talentia lists among its POs received in full or closed (1.52, `listedAs`) is what that list says; one Talentia
+// marks received (its list of POs received in full, or status 3) is received in full only when its amounts say so.
 export function closedStateOf(e) {
   if (e?.listedAs === 'closed') return 'closed';
-  if (e?.listedAs === 'received') return 'received';
+  const full = num(e?.received) >= num(e?.amount) - RECEIVED_TOLERANCE;
+  if (e?.listedAs === 'received') return full ? 'received' : 'marked';
   const status = String(e?.status ?? '');
   if (status === '0' || status === '8') return 'beforeApproval';
-  if (e.closed && num(e.received) < num(e.amount) - 0.005) return 'closed';
-  if (num(e.received) >= num(e.amount) - 0.005) return 'received';
-  if (status === '3') return 'received';
+  if (e.closed && !full) return 'closed';
+  if (full) return 'received';
+  if (status === '3') return 'marked';
   return 'left';
+}
+
+// A closed PO's state in words' values (1.72: 'marked' says its share received).
+export const closedParams = (e) => ({ pct: markedReceived({ status: '3', amount: e?.amount, received: e?.received })?.pct ?? 0 });
+
+// Received in full (1.72): what is received reaches what is ordered, within a cent; Talentia's status 3 alone does not
+// say so.
+export const RECEIVED_TOLERANCE = 0.01;
+export const receivedInFull = (o) => num(o?.received) >= num(o?.amount) - RECEIVED_TOLERANCE;
+// Talentia marks it received (status 3) with less received than ordered (1.72): its share received, in % (rounded, never
+// 100), and what was not received.
+export function markedReceived(o) {
+  if (String(o?.status ?? '') !== '3' || o?.closed === true || o?.raw?.isSolde === true || o?.raw?.isSolde === 'true' || receivedInFull(o)) return null;
+  const amount = num(o.amount);
+  const received = num(o.received);
+  return { pct: amount > 0 ? Math.min(99, Math.round((received / amount) * 100)) : 0, received, amount, missing: Math.round((amount - received) * 100) / 100 };
 }
 
 // The quick filters a closed PO is in (1.65; `life`: closedLife's).
 export function closedFiltersOf(life) {
-  const filter = { received: 'inFull', closed: 'closedOut', beforeApproval: 'notApproved' }[life?.state];
+  const filter = { received: 'inFull', marked: 'marked', closed: 'closedOut', beforeApproval: 'notApproved' }[life?.state];
   return new Set(filter ? [filter] : []);
 }
 
@@ -106,7 +125,7 @@ const closedAt = (e) => num(e.goneAt) || (e.listedAs ? dayStart(e.closedOn || e.
 // in full and closed POs show (1.65), the latest gone first.
 export function closedEntries(stored, { company = '' } = {}) {
   return Object.values(ledgerOf(stored))
-    .filter((e) => isMap(e) && (e.goneAt || e.listedAs) && e.number && (!company || e.company === company))
+    .filter((e) => isMap(e) && (e.goneAt || e.listedAs) && e.number && inScope(company, e.company))
     .sort((a, b) => closedAt(b) - closedAt(a) || String(b.number).localeCompare(String(a.number)));
 }
 
@@ -150,14 +169,15 @@ export function closedLife(e) {
     { id: 'approval', status: before ? 'unknown' : 'done', at: day(e.approvedOn), levels: [] },
     { id: 'email', status: before ? 'unknown' : 'done' },
     // Left partly received: received in full or closed, which the lists do not say.
-    { id: 'receipt', status: before || state === 'left' ? 'unknown' : 'done', received, amount, closed: state === 'closed' },
+    { id: 'receipt', status: before || state === 'left' ? 'unknown' : state === 'marked' ? 'attention' : 'done', received, amount, closed: state === 'closed', marked: state === 'marked' },
   ];
   // Said by Talentia's list of POs received in full or closed (1.52): its last receipt, or when it was closed.
   const listed = e.listedAs === 'received' || e.listedAs === 'closed';
-  const params = { when: num(e.goneAt), received, amount, last: e.lastReceipt || '', by: e.lastReceiptBy || '', closedOn: e.closedOn || '' };
+  const marked = state === 'marked' ? markedReceived({ status: '3', amount, received }) : null;
+  const params = { when: num(e.goneAt), received, amount, last: e.lastReceipt || '', by: e.lastReceiptBy || '', closedOn: e.closedOn || '', pct: marked?.pct ?? 0, missing: marked?.missing ?? 0 };
   return {
-    phase: 'closed', state, tone: before || state === 'closed' ? 'muted' : 'ok', who: [], me: false, next: null, docId: null,
-    title: { key: `lc.closed.${state}` },
+    phase: 'closed', state, tone: before || state === 'closed' ? 'muted' : state === 'marked' ? 'warn' : 'ok', who: [], me: false, next: null, docId: null,
+    title: { key: `lc.closed.${state}`, params: marked ? { pct: marked.pct } : undefined },
     note: !listed ? { key: 'lc.closed.since', params: { when: num(e.goneAt) } }
       : e.listedAs === 'closed' && e.closedOn ? { key: 'lc.closed.closedOn', params: { date: e.closedOn } }
         : e.lastReceipt ? { key: 'lc.closed.lastOn', params: { date: e.lastReceipt } } : null,
@@ -171,7 +191,7 @@ export function closedLife(e) {
 // The columns each stage can show (in the order offered), those it shows until the user chooses (settings.columns), and
 // those always shown: the PO, its description, and where it stands at that stage (its actions hang there).
 // 'owner' (1.66): the PO's owner (lib/owner.js ownerOf), its requester when none is set.
-const COMMON = ['owner', 'supplierCode', 'createdBy', 'requester', 'department', 'costCenter', 'project', 'nature'];
+const COMMON = ['company', 'currency', 'amountInCurrency', 'owner', 'supplierCode', 'createdBy', 'requester', 'department', 'costCenter', 'project', 'nature'];
 export const STAGE_COLUMNS = Object.freeze({
   approval: Object.freeze(['number', 'description', 'supplier', 'amount', 'date', 'approval', 'waiting', 'approver', 'realizationDate', ...COMMON]),
   active: Object.freeze(['number', 'description', 'supplier', 'amount', 'received', 'month', 'remaining', 'invoiced', 'lastReceipt', 'lastReceiptBy', 'date',
@@ -201,10 +221,18 @@ function cleanColumns(stage, ids) {
   return ['number', 'description', ...out];
 }
 
-// The columns stage `stage` shows (settings.columns, else its default ones).
+// Whether the lists hold several companies (1.71): their default columns then show each PO's company, after its
+// description (set as the companies listed change, app.js).
+let severalCompanies = false;
+export const showCompanyColumn = (on) => { severalCompanies = !!on; };
+
+// The columns stage `stage` shows (settings.columns, else its default ones: with the company while several are listed).
 export function columnsOf(settings, stage) {
   const saved = settings?.columns?.[stage];
-  return Array.isArray(saved) ? cleanColumns(stage, saved) : [...DEFAULT_COLUMNS[stage]];
+  if (Array.isArray(saved)) return cleanColumns(stage, saved);
+  const ids = [...DEFAULT_COLUMNS[stage]];
+  if (severalCompanies) ids.splice(2, 0, 'company');
+  return ids;
 }
 
 // settings.columns as it can be kept or carried by a backup: only the stages chosen, each cleaned; null for none.

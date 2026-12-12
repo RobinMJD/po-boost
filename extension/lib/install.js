@@ -4,6 +4,9 @@
 // "Local" tag by the version. Installed from the store ('normal'), or by another program ('sideload'), never. Not the
 // build's environment: a release ZIP unpacked is local too. Pure.
 export const VARIANTS = Object.freeze(['store', 'local']);
+// A local copy reloaded from its files (1.73, app.js): the page to open again once it is back ({ hash, at }), kept briefly.
+export const RELOAD_REOPEN = 'reloadReopen';
+export const RELOAD_REOPEN_MS = 60 * 1000;
 export const variantOf = (installType) => (installType === 'development' ? 'local' : 'store');
 
 // The toolbar icon of a local copy, every size (chrome.action.setIcon; the extensions page keeps the manifest's).

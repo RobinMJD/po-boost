@@ -6,6 +6,7 @@
 // Pure.
 import { boardOf, closingOf, approvalsOf } from './team.js';
 import { ledgerOf } from './ledger.js';
+import { inScope } from './companies.js';
 import { factsOf, dormantList, FINANCE_DEFAULTS } from './insights.js';
 
 export const HOME_PEOPLE = 5;
@@ -51,7 +52,7 @@ export function monitorFigures(entries, { today, now = Date.now(), receiptDue = 
 // The dormant commitments of `company` ('' = all) in the ledger (lib/ledger.js), everyone's, on `today`: approved POs with
 // money left and nothing received for `months` months or more. { count, amount, months }.
 export function dormantOf(ledger, { company = '', today, months = FINANCE_DEFAULTS.dormantMonths } = {}) {
-  const facts = Object.values(ledgerOf(ledger)).filter((e) => e && typeof e === 'object' && (!company || e.company === company)).map(factsOf)
+  const facts = Object.values(ledgerOf(ledger)).filter((e) => e && typeof e === 'object' && inScope(company, e.company)).map(factsOf)
     .filter((f) => f.state !== 'gone' && f.state !== 'other');
   const d = dormantList(facts, { today, months });
   return { count: d.count, amount: d.amount, months: d.months };

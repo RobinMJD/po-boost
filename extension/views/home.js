@@ -59,7 +59,7 @@ export function renderHome(ctx, root) {
     h('div', { class: 'page-head home-head', 'data-role': role },
       h('div', null, h('h1', null, t(hour < 12 ? 'hm.morning' : hour < 18 ? 'hm.afternoon' : 'hm.evening')), subtitle)),
     // "To check again today", for every role: it hides itself when there is none (or Team is off), and follows them.
-    followupsCard(ctx, { open: (order) => ctx.navigate('orders', { stage: 'all', po: order.number }) }),
+    followupsCard(ctx, { open: (order) => ctx.navigate('orders', { stage: 'all', po: order.number, company: order.company }) }),
     monitorFirst(role) ? monitorSection : null,
     ownSection,
     monitorFirst(role) ? null : monitorSection,
@@ -87,7 +87,7 @@ export function renderHome(ctx, root) {
     if (!isOn(ctx.settings, 'budgets') || !local.budgets) return null;
     const prefs = financeOf(ctx.settings);
     const today = todayIso();
-    const facts = insights(local.ledger, { today, scope: 'all', period: 'all', fyStart: prefs.fyStart, company: service.company || ctx.settings.company || '' }).facts;
+    const facts = insights(local.ledger, { today, scope: 'all', period: 'all', fyStart: prefs.fyStart, company: ctx.scope() }).facts;
     const alerts = budgetAlerts(budgetLinesOf(local.budgets), facts, { fyStart: prefs.fyStart, today, alertPct: prefs.alertPct });
     if (!alerts.length) return null;
     const pct = numberFormat(localeOf(getLanguage()), { style: 'percent', maximumFractionDigits: 0 }).format(alerts[0].share);
@@ -118,7 +118,7 @@ export function renderHome(ctx, root) {
     // Talentia's lists as read live, else (at start, signed out, the approved POs still on their way) as last read (1.66).
     const shown = shownLists(ctx);
     const listed = connected || shown.keptAt != null;
-    const company = connected ? service.company : listed ? shown.company : '';
+    const company = connected ? service.scope : listed ? shown.company : '';
     subtitle.textContent = company ? `${today} · ${t('hm.company', { company })}` : today;
     const sentIds = new Set(local.history.map((e) => e.draftId));
     const drafts = Object.values(local.drafts).filter((d) => d && !isEmptyDraft(d) && !sentIds.has(d.id)).length;
@@ -274,7 +274,7 @@ export function renderHome(ctx, root) {
   function dormantTile() {
     const finance = isOn(ctx.settings, 'reports') || isOn(ctx.settings, 'overview');
     if (!finance || !local.ledger) return null;
-    const company = service.company || ctx.settings.company || '';
+    const company = ctx.scope();
     const months = financeOf(ctx.settings).dormantMonths;
     if (dormantKept?.ledger !== local.ledger || dormantKept.company !== company || dormantKept.months !== months) {
       dormantKept = { ledger: local.ledger, company, months, value: dormantOf(local.ledger, { company, today: todayIso(), months }) };

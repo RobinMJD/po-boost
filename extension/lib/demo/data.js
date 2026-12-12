@@ -68,6 +68,9 @@ export function newLineRow({ idTemp, idTempAna, dateRealisation, axes }) {
 export const COMPANIES = Object.freeze([
   { ukCode: '100001', libelleSociete: 'SOCIETE 100001' },
   { ukCode: '100002', libelleSociete: 'SOCIETE DE TEST 100002' }, // mock
+  { ukCode: '100003', libelleSociete: 'SOCIETE DE TEST 100003' }, // mock (1.71: a third company)
+  // mock (1.71): more than five companies, read in two criteria posts
+  ...['100004', '100005', '100006', '100007'].map((ukCode) => ({ ukCode, libelleSociete: `SOCIETE DE TEST ${ukCode}` })),
 ]);
 
 export const NATURES = Object.freeze(JSON.parse(fixture('dropdown-nature.json')).data.map((n) => ({

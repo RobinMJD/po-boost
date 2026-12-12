@@ -41,7 +41,7 @@ export function watchIconBadge(ctx) {
     const rows = orders.map((o) => ({ mine: ownOrCovered(o, covering, kept), show: showOf(lifeOf(ctx, { order: o, sent: byOrder.get(o) })) }));
     const vdoc = ctx.vdoc?.enabled ? ctx.vdoc.state.status : 'off';
     const counts = badgeCounts(rows, { approvalsKnown: vdoc === 'ok' });
-    const company = service.company || '';
+    const company = service.scope || '';
     const month = todayIso().slice(0, 7);
     const deadline = receiptDueDay(month, receiptDueOf(ctx.settings));
     const soon = alertDaysOf(ctx.settings).soon;

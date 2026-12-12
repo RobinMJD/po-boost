@@ -63,11 +63,18 @@ describe('purchase orders by stage', () => {
   });
 
   it('says what Talentia\'s lists of POs received in full and closed POs say (1.52): which list, its last receipt or closing day', () => {
-    const row = (source, raw) => ({ company: '100001', number: '95521', amount: 11400, received: 10000, status: '3', source, raw: { dateReception: '2026-11-30', receptionBy: 'jroe', ...raw } });
-    const received = closedEntryOf(row('received', { isSolde: 'false' }));
-    assert.deepEqual([received.listedAs, closedStateOf(received), received.goneAt], ['received', 'received', null], 'Talentia says received in full, whatever the amounts');
+    const row = (source, raw, received = 10000) => ({ company: '100001', number: '95521', amount: 11400, received, status: '3', source, raw: { dateReception: '2026-11-30', receptionBy: 'jroe', ...raw } });
+    const received = closedEntryOf(row('received', { isSolde: 'false' }, 11400));
+    assert.deepEqual([received.listedAs, closedStateOf(received), received.goneAt], ['received', 'received', null]);
     const life = closedLife(received);
-    assert.deepEqual([life.title.key, life.note.key, life.note.params.date, life.hint.key], ['lc.closed.received', 'lc.closed.lastOn', '2026-11-30', 'lc.closed.receivedListed']);
+    assert.deepEqual([life.title.key, life.note.key, life.note.params.date, life.hint.key, life.tone], ['lc.closed.received', 'lc.closed.lastOn', '2026-11-30', 'lc.closed.receivedListed', 'ok']);
+    // Marked received by Talentia (status 3) with less received than ordered (1.72): not received in full.
+    const marked = closedEntryOf(row('received', { isSolde: 'false' }));
+    assert.equal(closedStateOf(marked), 'marked');
+    const markedLife = closedLife(marked);
+    assert.deepEqual([markedLife.title.key, markedLife.title.params.pct, markedLife.tone, markedLife.hint.key, markedLife.hint.params.missing, markedLife.byId.receipt.status],
+      ['lc.closed.marked', 88, 'warn', 'lc.closed.markedListed', 1400, 'attention']);
+    assert.deepEqual([...closedFiltersOf(markedLife)], ['marked']);
     const closed = closedEntryOf(row('closed', { isSolde: 'true', dateSolde: '2026-12-02' }));
     assert.deepEqual([closed.listedAs, closedStateOf(closed), closed.closedOn, closedLife(closed).note.key, closedLife(closed).hint.params.closedOn], ['closed', 'closed', '2026-12-02', 'lc.closed.closedOn', '2026-12-02']);
   });
@@ -85,8 +92,9 @@ describe('purchase orders by stage', () => {
       [['5', 'closed', 'closed'], ['2', '', 'beforeApproval'], ['1', '', 'left'], ['4', 'received', 'received']], 'by when they ended; not 3, still to receive');
     assert.equal(orderFromLedger(ended[0]).goneAt, new Date('2026-12-05T00:00:00').getTime(), 'the day Talentia closed it');
     assert.deepEqual(ended.map((e) => [...closedFiltersOf(closedLife(e))]), [['closedOut'], ['notApproved'], [], ['inFull']]);
-    // Status 3 (Réceptionné) is received in full, whatever was received.
-    assert.equal(closedStateOf({ status: '3', amount: 1000, received: 900, goneAt: NOW }), 'received');
+    // Status 3 (Réceptionné) is received in full only when its amounts say so (1.72): else marked received.
+    assert.equal(closedStateOf({ status: '3', amount: 1000, received: 900, goneAt: NOW }), 'marked');
+    assert.equal(closedStateOf({ status: '3', amount: 1000, received: 999.995, goneAt: NOW }), 'received', 'within a cent');
   });
 
   it('shows the columns chosen for each stage: the PO, its description and where it stands always; nothing a stage does not offer', () => {

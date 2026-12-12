@@ -18,7 +18,7 @@ export const FULL_LIST_FRESH = 10 * 60e3;
 const connected = (service) => service.state.status === 'connected';
 const reading = (service) => !!service.closedLoading;
 // This company's last read, if any.
-const knownOf = (service) => (service.closedOrders && service.closedOrders.company === service.company ? service.closedOrders : null);
+const knownOf = (service) => (service.closedOrders && service.closedOrders.company === service.scope ? service.closedOrders : null);
 
 // Each read in flight, as one promise that never fails (a page waiting on it is drawn again once it ends).
 const settled = new WeakMap();
@@ -41,10 +41,10 @@ export function readFullList(ctx, { force = false, ledger = null } = {}) {
   if (reading(service)) return quietOf(service.closedLoading);
   if (!force && tabHidden()) return null;
   const known = knownOf(service);
-  if (!force && ((known && Date.now() - known.at < FULL_LIST_FRESH) || fullListRecent(ctx, service.company, { ledger }))) return null;
+  if (!force && ((known && Date.now() - known.at < FULL_LIST_FRESH) || fullListRecent(ctx, service.scope, { ledger }))) return null;
   const last = failed.get(service);
-  if (!force && last && last.company === service.company && Date.now() - last.at < FULL_LIST_FRESH) return null;
-  const company = service.company;
+  if (!force && last && last.company === service.scope && Date.now() - last.at < FULL_LIST_FRESH) return null;
+  const company = service.scope;
   const run = service.loadClosedOrders();
   run.then(() => failed.delete(service), (err) => {
     failed.set(service, { company, at: Date.now() });
@@ -73,7 +73,11 @@ export function followFullList(ctx, redraw) {
 export function fullListStatus(ctx) {
   const service = ctx.service;
   if (!connected(service)) return null;
-  if (reading(service)) return h('span', { class: 'fl-status', 'data-testid': 'full-list-reading' }, dataWait(t('fl.reading'), { testId: 'full-list-wait' }), ' ', t('fl.reading'));
+  if (reading(service)) {
+    // Several companies' takes longer (1.71): said so.
+    const text = service.companies?.length > 1 ? t('fl.readingMany', { n: service.companies.length }) : t('fl.reading');
+    return h('span', { class: 'fl-status', 'data-testid': 'full-list-reading' }, dataWait(text, { testId: 'full-list-wait' }), ' ', text);
+  }
   if (knownOf(service)?.ok === false) return h('span', { class: 'fl-status bad', 'data-testid': 'full-list-failed' }, icon('alert', { size: 13 }), ' ', t('fl.failed'));
   return null;
 }

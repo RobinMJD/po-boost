@@ -1,4 +1,5 @@
 // PO Boost domain model and validation. Pure functions (unit-tested in Node).
+import { basisOf } from './continuation.js';
 import { lineTotalCents, isValidIso, daysBetween, todayIso, decimalsOf } from './format.js';
 
 export const LIMITS = Object.freeze({
@@ -108,12 +109,14 @@ function shiftedYears(lines, year = currentYear()) {
   return lines.map((l) => (YEAR.test(String(l.budgetYear ?? '')) ? String(Math.min(Number(l.budgetYear) + shift, 2099)) : null));
 }
 
-// A fresh draft built from a previous one (template, sent PO or Talentia PO).
+// A fresh draft built from a previous one (template, sent PO or Talentia PO). Made from a PO (`copiedFrom.from`: its
+// company and number, 1.70), it keeps what that PO's key attributes were (`basis`, lib/continuation.js): its review asks
+// whether the new PO continues it, to link them (lib/po-links.js).
 export function cloneAsNewDraft(source, { copiedFrom = null, keepDates = false } = {}) {
   const base = newDraft({ company: source.company });
   return {
     ...base,
-    copiedFrom,
+    copiedFrom: copiedFrom?.from ? { ...copiedFrom, basis: copiedFrom.basis || basisOf(source) } : copiedFrom,
     supplier: source.supplier ? { ...source.supplier } : null,
     description: source.description || '',
     department: source.department ? { ...source.department } : null,
@@ -144,7 +147,7 @@ function copiedLines(source) {
 // Where a draft copied from a Talentia PO came from, and what could not be copied (shown on the draft).
 export function copiedFromOrder(order, details) {
   return {
-    kind: 'talentia', label: `PO ${order.number}`,
+    kind: 'talentia', label: `PO ${order.number}`, from: { company: String(order.company || details.company || ''), number: String(order.number) },
     ...(details.headerOnly ? { headerOnly: true } : {}),
     ...(details.truncated ? { truncated: { total: details.lineCount, kept: details.lines.length } } : {}),
   };

@@ -1101,7 +1101,9 @@ describe('PO details (read-only)', () => {
     const details = await service.orderDetails(po);
     assert.deepEqual([details.lineCount, details.lines.length, details.truncated], [25, 20, true]);
     const draft = cloneAsNewDraft(details, { copiedFrom: copiedFromOrder(po, details) });
-    assert.deepEqual(draft.copiedFrom, { kind: 'talentia', label: 'PO 95950', truncated: { total: 25, kept: 20 } });
+    const { basis, ...from } = draft.copiedFrom;
+    assert.deepEqual(from, { kind: 'talentia', label: 'PO 95950', from: { company: '100001', number: '95950' }, truncated: { total: 25, kept: 20 } });
+    assert.equal(basis.lines.length, 20, 'what it was, for its review (1.70)');
     assert.equal(draft.lines.at(-1).description, 'Part 20');
   });
 
@@ -1297,6 +1299,8 @@ describe('the lists read again (refreshOrders, 1.64.1)', () => {
     service.addEventListener('orders', () => told.push(service.orders.map((o) => o.number)));
     const refresh = service.refreshOrders();
     await sleep(100);
+    // That company only (1.71: the companies listed are those chosen, with the one connected to).
+    service.wantedCompanies = ['100002'];
     assert.equal((await service.connect({ company: '100002' })).status, 'connected');
     assert.deepEqual((await refresh).map((o) => o.number).sort(), ['90100', '90101'], 'what it read, to its caller only');
     // That connection's lists only (its approved POs read already or still on their way: 1.68, a list read meanwhile in

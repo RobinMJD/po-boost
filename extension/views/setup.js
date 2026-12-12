@@ -12,6 +12,7 @@ import {
 import { INSECURE } from '../org.js';
 import { patternOf, reconcileOrigins } from '../lib/host-access.js';
 import { dateFormat, localeOf } from '../lib/format.js';
+import { dayOfMonthText } from '../lib/receipt-months.js';
 
 const VDOC_FIELDS = ['url', 'ordersApp', 'process', 'listBlock', 'listTitle', 'tasksBlock', 'tasksTitle', 'approvedState', 'sentState', 'mailWord'];
 const LOAD_TIMEOUT_MS = 15000;
@@ -203,7 +204,7 @@ export function openSetup({ first = false, current = null, candidate = null } = 
   function review() {
     const s = pending;
     // Every value, those that would change the settings in use marked (1.64.4).
-    const rows = s.demo ? [h('div', { class: 'k' }, t('org.k.talentia')), h('div', { class: 'v', 'data-testid': 'setup-r-talentia' }, t('org.demo'))]
+    const rows = s.demo ? [h('div', { class: 'k' }, t('org.k.talentia')), h('div', { class: 'v', 'data-testid': 'setup-r-talentia' }, t('org.demo')), ...companionRows(s, { ids: 'setup-r-' })]
       : orgRows(s, { ids: 'setup-r-', before: current && !current.demo ? current : null });
     const warnings = s.demo ? [] : [
       !isTalentiaCloud(s.talentia.url) ? t('org.warn.talentia', { host: new URL(s.talentia.url).host }) : null,
@@ -322,7 +323,7 @@ async function readLink(raw, keep) {
     result = parseOrgSettings(await res.text(), { source: { kind: 'url', label: url.host, url: url.toString() }, insecure: INSECURE });
   } catch (err) {
     result = {
-      problems: [err?.redirect ? { key: 'org.err.urlRedirect' } : err?.large ? { key: 'org.err.tooLarge' } : err?.status ? { key: 'org.err.fetch', params: { status: err.status } } : { key: 'org.err.fetchNet' }],
+      problems: [err?.redirect ? { key: 'org.err.urlRedirect' } : err?.large ? { key: 'org.err.tooLarge' } : [401, 403].includes(err?.status) ? { key: 'org.err.signIn', params: { status: err.status } } : err?.status ? { key: 'org.err.fetch', params: { status: err.status } } : { key: 'org.err.fetchNet' }],
     };
   }
   const needed = [...keep, ...(result.settings ? orgOrigins(result.settings) : [])];
@@ -366,8 +367,64 @@ export function orgRows(s, { ids, before = null } = {}) {
   if (s.lineLists.length || before?.lineLists?.length) {
     row(t('org.k.lists'), s.lineLists.length ? listsBox(s, ids) : '—', 'lists', { changed: !!before && listsOf(s) !== listsOf(before) });
   }
+  // The receipts' defaults (1.69): what applies until each user chooses (Settings & help → Receipts).
+  if (s.receipts || before?.receipts) {
+    const r = s.receipts || {};
+    const b = before?.receipts || {};
+    row(t('org.k.receipts'), s.receipts ? t('org.receiptsText') : '—', 'receipts', { changed: differs(JSON.stringify(r), JSON.stringify(b)) && !!before });
+    const month = (m) => dateFormat(localeOf(getLanguage()), { month: 'long' }).format(new Date(2026, m - 1, 1));
+    const day = (d) => dayOfMonthText(d, getLanguage());
+    const values = {
+      fiscalYearStart: (v) => month(v),
+      yearEndDay: (v) => (v === 0 ? t('st.yearEndLast') : t('st.yearEndOpt', { n: day(v) })),
+      validationDay: (v) => t('st.validationDayOpt', { n: day(v) }),
+    };
+    for (const field of Object.keys(values)) {
+      if (r[field] == null && b[field] == null) continue;
+      row(t(`org.f.receipts.${field}`), r[field] == null ? '—' : values[field](r[field]), `receipts-${field}`, { sub: true, changed: differs(String(r[field] ?? ''), String(b[field] ?? '')) });
+    }
+  }
+  rows.push(...companionRows(s, { ids, before }));
+  if (s.revision != null || before?.revision != null) row(t('org.k.revision'), s.revision != null ? String(s.revision) : '—', 'revision', { changed: differs(String(s.revision ?? ''), String(before?.revision ?? '')) });
   row(t('org.k.source'), sourceText(s), 'source');
   return rows;
+}
+
+// The companion service of the settings (format 2, 1.69), as .kv rows: its name and address, its API's path, its sign-in
+// (kept, not used yet), its features and its scope; what these settings would change marked. Nothing is sent to it: PO
+// Boost exchanges files with it for now, and asks for no access to its site.
+export function companionRows(s, { ids, before = null } = {}) {
+  const c = s.companion;
+  const b = before?.companion || null;
+  if (!c && !b) return [];
+  const rows = [];
+  const row = (k, v, id, { sub = false, changed = false } = {}) => rows.push(
+    h('div', { class: sub ? 'k sub' : 'k' }, k, changed ? [' ', h('span', { class: 'org-changed', 'data-testid': `${ids}changed` }, t('org.changed'))] : null),
+    h('div', { class: `v${sub ? ' sub' : ''}${changed ? ' changed' : ''}`, 'data-testid': `${ids}${id}`, 'data-changed': changed ? 'true' : null }, v));
+  const differs = (a, x) => !!before && JSON.stringify(a ?? null) !== JSON.stringify(x ?? null);
+  if (!c) {
+    row(t('org.k.companion'), t('org.companionNone'), 'companion', { changed: true });
+    return rows;
+  }
+  row(t('org.k.companion'), `${c.name} · ${new URL(c.url).host}`, 'companion', { changed: differs([c.name, c.url], b && [b.name, b.url]) });
+  row(t('org.f.companion.url'), c.url, 'companion-url', { sub: true, changed: differs(c.url, b?.url) });
+  row(t('org.f.companion.apiBase'), c.apiBase, 'companion-api', { sub: true, changed: differs(c.apiBase, b?.apiBase) });
+  row(t('org.f.companion.auth'), c.auth ? t('org.companionAuth', { tenant: c.auth.tenant, client: c.auth.clientId }) : '—', 'companion-auth', { sub: true, changed: differs(c.auth, b?.auth) });
+  const on = Object.entries(c.features).filter(([, v]) => v).map(([k]) => t(`org.feature.${k}`));
+  row(t('org.f.companion.features'), on.length ? on.join(', ') : t('org.companionNoFeature'), 'companion-features', { sub: true, changed: differs(c.features, b?.features) });
+  row(t('org.f.companion.scope'), scopeBox(c, ids), 'companion-scope', { sub: true, changed: differs(c.scope, b?.scope) });
+  rows.push(h('div', { class: 'k sub' }), h('div', { class: 'v sub muted', 'data-testid': `${ids}companion-note` }, t('org.companionNote')));
+  return rows;
+}
+
+// The companion's scope, counted; opened, its codes.
+function scopeBox(c, ids) {
+  const counts = [tn('org.scopeCompanies', c.scope.companies.length), tn('org.scopeSuppliers', c.scope.suppliers.length)].join(' · ');
+  if (!c.scope.companies.length && !c.scope.suppliers.length) return h('span', null, counts, ' ', h('span', { class: 'muted' }, t('org.scopeEmpty')));
+  return h('details', { class: 'org-lists', 'data-testid': `${ids}companion-scope-more` }, h('summary', null, counts),
+    h('div', { class: 'org-lists-body' },
+      h('div', null, h('b', null, t('org.scopeCompaniesLabel')), ' ', c.scope.companies.join(', ') || '—'),
+      h('div', null, h('b', null, t('org.scopeSuppliersLabel')), ' ', c.scope.suppliers.join(', ') || '—')));
 }
 
 // The starter lists, counted; opened, each list and its values (drawn once opened: up to 200 lists of 500).

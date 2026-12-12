@@ -142,6 +142,16 @@ describe('parseTsweJson', () => {
   it('parses strict JSON unchanged', () => {
     assert.deepEqual(P.parseTsweJson('{"total":0,"data":{"rows":[]}}'), { total: 0, data: { rows: [] } });
   });
+
+  it('reads a list whose label holds a raw tab or line break, as Talentia sends it (1.71); outside strings they stay whitespace', () => {
+    const raw = '{"total":2,\t"data":{"fields":["libelle","x"],\n"rows":["\u2022\tWorkshop","a\nb\r\u0001",,"q\\"\t"]}}';
+    assert.throws(() => JSON.parse(raw));
+    const list = P.parseTsweJson(raw);
+    assert.deepEqual(list.data.rows, ['\u2022\tWorkshop', 'a\nb\r\u0001', null, 'q"\t']);
+    assert.deepEqual(P.parseJsonText('{"a":"x\ty","b":["\n"]}'), { a: 'x\ty', b: ['\n'] });
+    assert.equal(P.escapeRawControls('{"a":"\\\\\t"}'), '{"a":"\\\\\\t"}');
+    assert.throws(() => P.parseJsonText('{"a":'));
+  });
 });
 
 describe('gridRows', () => {

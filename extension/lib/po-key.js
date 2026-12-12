@@ -18,10 +18,11 @@ export function parsePoKey(key) {
 }
 
 // Whether PO `key` is to be kept once Talentia's lists of a company, read in full, showed `orders`: listed there, or
-// another company's (`company`: the lists', with their rows' own). Reading one company's lists never forgets another's POs.
+// another company's (`company`: the lists', with their rows' own; several read together: their codes joined by ",",
+// 1.71). Reading one company's lists never forgets another's POs.
 export function stillListed(orders, company = '') {
   const list = Array.isArray(orders) ? orders : [];
   const listed = new Set(list.map(orderKey));
-  const companies = new Set([...(company ? [String(company)] : []), ...list.map((o) => String(o?.company || ''))]);
+  const companies = new Set([...String(company || '').split(',').filter(Boolean), ...list.map((o) => String(o?.company || ''))]);
   return (key) => listed.has(key) || !companies.has(parsePoKey(key)?.[0] ?? '');
 }

@@ -16,6 +16,7 @@
 // what this browser holds. Nothing already there is deleted or replaced; values keep their codes only (the form and the
 // review show Talentia's names); a draft that was sent is never brought back, as it would look unsent and could be sent
 // a second time.
+import { companiesSetting } from './companies.js';
 import { LIMITS, SPLITS, draftTotal, draftSignature, fingerprint, isEmptyDraft, normalizeText, ownReference } from './model.js';
 import { todayIso, isValidIso } from './format.js';
 import { Phase, UNSAFE_TO_RESEND } from './talentia/service.js';
@@ -316,6 +317,8 @@ function interfaceOut(settings) {
     ...(now.exportColumns ? { exportColumns: now.exportColumns } : {}),
     ...(now.role ? { role: now.role } : {}),
     ...(now.savedViews ? { savedViews: now.savedViews } : {}),
+    ...(typeof s.technicalNotes === 'boolean' ? { technicalNotes: s.technicalNotes } : {}),
+    ...(now.companies ? { companies: now.companies } : {}),
   };
 }
 
@@ -541,6 +544,8 @@ function readInterface(prefs) {
     exportColumns: exportColumnsSetting(prefs.exportColumns),
     role: roleSetting(prefs.role),
     savedViews: Array.isArray(prefs.savedViews) && prefs.savedViews.length <= 100 ? savedViewsSetting(prefs.savedViews) : null,
+    technicalNotes: typeof prefs.technicalNotes === 'boolean' ? prefs.technicalNotes : null,
+    companies: Array.isArray(prefs.companies) && prefs.companies.length <= 50 ? companiesSetting(prefs.companies) : null,
   };
   return Object.values(out).some((v) => v != null) ? out : null;
 }

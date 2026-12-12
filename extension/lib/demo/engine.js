@@ -1,6 +1,7 @@
 // The demo (1.64): PO Boost against its test copy of Talentia and VDoc (lib/demo/talentia.js), run in this page with the
 // demo's made-up purchase orders (lib/demo/scenario.js). Every request PO Boost sends to the demo's addresses is answered
 // here, as the servers would answer it; nothing leaves the browser.
+import { todayIso } from '../format.js';
 import { FIXTURE_NAMES, setFixtureReader } from './fixtures.js';
 import { DEMO_ORIGIN } from '../org-config.js';
 
@@ -32,12 +33,13 @@ const LATENCY_MS = 60;
 export async function startDemo({ origin = DEMO_ORIGIN } = {}) {
   await loadFixtures();
   const { createState, handle } = await import('./talentia.js');
-  const { demoOrders, withDemoOwners } = await import('./scenario.js');
+  const { demoOrders, withDemoOwners, withDemoLinks, demoPlan } = await import('./scenario.js');
   const { COMPANIES } = await import('./data.js');
   // Two of them with an owner text (1.66), signed for the demo's company.
-  const orders = await withDemoOwners(demoOrders(), { company: COMPANIES[0].ukCode });
+  const orders = await withDemoLinks(await withDemoOwners(demoOrders(), { company: COMPANIES[0].ukCode }), { company: COMPANIES[0].ukCode });
   // No log of the requests: the demo never reads it (1.64.1).
-  const state = createState({ autoSignedIn: true, latencyMs: LATENCY_MS, vdoc: 'ok', orders }, { log: false });
+  // Three companies the user may use (1.71): PO Boost lists them all.
+  const state = createState({ autoSignedIn: true, latencyMs: LATENCY_MS, vdoc: 'ok', orders, companyChoices: COMPANIES.slice(0, 3).map((c) => c.ukCode) }, { log: false });
   const jar = new Map();
 
   async function answer(url, init) {
@@ -103,5 +105,8 @@ export async function startDemo({ origin = DEMO_ORIGIN } = {}) {
     setItem: (k, v) => { items.set(k, String(v)); },
     removeItem: (k) => { items.delete(k); },
   };
-  return { fetch: demoFetch, addresses: [origin, 'https://eu1.getyooz.com'], state, pageStorage };
+  // The demo companion's sample receipt plan (1.69), as PO Boost keeps an imported one.
+  const { parsePlan } = await import('../companion-plan.js');
+  const plan = parsePlan(demoPlan(state.orders), { today: todayIso(), name: 'demo-receipt-plan.json' }).plan || null;
+  return { fetch: demoFetch, addresses: [origin, 'https://eu1.getyooz.com', 'https://companion.demo.invalid'], state, pageStorage, plan };
 }

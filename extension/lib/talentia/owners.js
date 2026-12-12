@@ -32,8 +32,9 @@ export function ownerFallback(err) {
 // changed, or null: all }), 'read' ({ key }: a PO's owner texts read, lastRead) and 'notes' ({ key, notes }: a PO's shared
 // notes as read after an owner change);
 // `onOwners(map)`: the owners' map (lib/owner.js mergeOwners) each time it changes; `busy()`: the user is sending
-// something (the scan waits).
-export function createOwnership({ service, store, events, onOwners = () => {}, busy = () => false, scan: tune = {} }) {
+// something (the scan waits); `onTexts(order, notes, { partial })`: every read of a PO's texts, told on (1.70: its linked
+// POs, lib/talentia/links.js).
+export function createOwnership({ service, store, events, onOwners = () => {}, busy = () => false, scan: tune = {}, onTexts = () => {} }) {
   const SCAN_TUNE = { ...SCAN, ...tune };
   const { KEYS } = store;
   let local = {};
@@ -82,6 +83,7 @@ export function createOwnership({ service, store, events, onOwners = () => {}, b
     // A text still listed cut (its form not read, lib/talentia/service.js readNotes) may be its owner text: no owner found
     // then proves nothing, and the owner known stays (1.67.0).
     const partial = !out.owner && (Array.isArray(notes) ? notes : []).some((n) => n?.cut);
+    try { await onTexts(order, notes, { partial: (Array.isArray(notes) ? notes : []).some((n) => n?.cut) }); } catch { /* the owner first */ }
     const saved = await store.update(KEYS.ownerCache, (v) => (partial ? withOwnerReadAgain(v, order) : withCachedOwner(v, order, out.owner)) || v, {});
     cache = ownerCacheOf(saved);
     publish([key]);
@@ -184,7 +186,7 @@ export function createOwnership({ service, store, events, onOwners = () => {}, b
   let stopped = false;
 
   // Talentia's lists as the service holds them: the usual ones, and its POs received in full or closed.
-  const lists = () => [...(service.orders || []), ...(service.closedOrders?.company === service.company ? service.closedOrders.orders || [] : [])];
+  const lists = () => [...(service.orders || []), ...(service.closedOrders?.company === service.scope ? service.closedOrders.orders || [] : [])];
   const modeOf = (o) => `${o.company || service.company}|${listModeOf(o) || 'usual'}`;
 
   // Whether a PO's texts are being written in some PO Boost tab (its Web Lock, lib/talentia/service.js withTexts).
@@ -225,6 +227,7 @@ export function createOwnership({ service, store, events, onOwners = () => {}, b
 
   // Texts read in part (scanTexts): an owner text found is kept; none found leaves the owner known as it is.
   async function readPart(order, notes) {
+    try { await onTexts(order, notes, { partial: true }); } catch { /* the owner first */ }
     const out = await ownerNotesOf(notes, order);
     const saved = await store.update(KEYS.ownerCache, (v) => (out.owner ? withCachedOwner(v, order, out.owner) : withOwnerReadAgain(v, order)) || v, {});
     cache = ownerCacheOf(saved);

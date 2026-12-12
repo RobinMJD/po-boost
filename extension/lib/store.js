@@ -11,6 +11,8 @@ import { compactFollowups } from './followups.js';
 import { compactPeople } from './people.js';
 import { compactOwnerCache } from './owner.js';
 import { compactSnapshot } from './list-snapshot.js';
+import { compactPlan } from './companion-plan.js';
+import { compactLinkCache } from './po-links.js';
 import { forgetAllPrefs } from './prefs-memory.js';
 import { todayIso } from './format.js';
 
@@ -141,6 +143,21 @@ export const KEYS = Object.freeze({
   people: 'people',
   // When Talentia's users (USERS, else the user lookup) were last read and how it went (lib/people.js directoryReadOf; no name).
   peopleRead: 'peopleRead',
+  // The companion's receipt plan last imported (1.69, lib/companion-plan.js): days, months and deliverables of one month's
+  // lines, no amount; deleted once that month's receipts are due. Never in backups.
+  companionPlan: 'companionPlan',
+  // "company|PO number" → the PO's linked POs as its Talentia text said them when last read ({ record, readAt }, 1.70,
+  // lib/po-links.js linkCacheOf). Talentia's data: never in backups.
+  linkCache: 'poLinkCache',
+  // "company|PO number" → links made or removed in this browser, waiting to be written in that PO's text (1.70,
+  // lib/po-links.js pendingOf). Never in backups.
+  linkPending: 'poLinkPending',
+  // The companies Talentia offered the user when last asked (1.71, lib/companies.js: { origin, at, list: [{ code, name }] }),
+  // for Settings & help signed out. Talentia's data: never in backups.
+  companyChoices: 'companyChoices',
+  // POs closed ("Solder") from PO Boost (1.72, lib/close-po.js): each written before Talentia is asked (no record, no write)
+  // and completed once Talentia's list tells; the 100 latest, a year at most. Never in backups.
+  closeJournal: 'poCloseJournal',
 });
 
 export async function get(key, fallback) {
@@ -264,6 +281,10 @@ export async function getAll() {
 // Files being added to a PO, or a receipt being booked: writes to Talentia under way in some tab.
 const isUploading = (held) => held.some((l) => String(l.name).startsWith('po-boost-attachments:') || String(l.name).startsWith('po-boost-receipt:'));
 export const isSending = (held) => held.some((l) => l.name === 'po-boost-send') || isUploading(held);
+// Any write under way in some tab (1.73): a send, files, a receipt or its cancellation, a close, a shared text (owner,
+// notes, links), or this browser's data being written. Reloading PO Boost waits for none of them: it is refused.
+const WRITE_LOCKS = ['po-boost-send', 'po-boost-attachments:', 'po-boost-receipt:', 'po-boost-close:', 'po-boost-texts:', 'po-boost-data', 'po-boost-store-'];
+export const isWriting = (held) => held.some((l) => WRITE_LOCKS.some((w) => String(l.name).startsWith(w)));
 export class BusyError extends Error {
   constructor() {
     super('A purchase order or files are being sent: wait until it is done.');
@@ -384,7 +405,7 @@ export async function compact(now = Date.now()) {
 
 function compactAll(now) {
   const keys = [KEYS.journals, KEYS.periods, KEYS.attachmentChecks, KEYS.ledger, KEYS.receiptMonths, KEYS.vdocBudgets, KEYS.poUnits, KEYS.poRates, KEYS.poNotes,
-    KEYS.lineLists, KEYS.followups, KEYS.ownerCache, KEYS.listSnapshot, KEYS.people];
+    KEYS.lineLists, KEYS.followups, KEYS.ownerCache, KEYS.listSnapshot, KEYS.people, KEYS.companionPlan, KEYS.linkCache];
   return updateMany(keys, (current) => ({
     [KEYS.journals]: compactJournals(current[KEYS.journals], now),
     [KEYS.periods]: compactPeriods(current[KEYS.periods]),
@@ -400,6 +421,8 @@ function compactAll(now) {
     [KEYS.ownerCache]: compactOwnerCache(current[KEYS.ownerCache], now),
     [KEYS.listSnapshot]: compactSnapshot(current[KEYS.listSnapshot], now),
     [KEYS.people]: compactPeople(current[KEYS.people], now),
+    [KEYS.companionPlan]: compactPlan(current[KEYS.companionPlan], todayIso(new Date(now))),
+    [KEYS.linkCache]: compactLinkCache(current[KEYS.linkCache], now),
   }));
 }
 

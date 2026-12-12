@@ -1,13 +1,26 @@
 // Exporting Purchase orders (1.46): the list as shown, or the POs ticked, saved as Excel or CSV with the columns the
 // list shows, or with columns of the user's choice: ticked in the order wanted in the file, the arrows moving them. The
 // choice is kept per stage at once (settings.exportColumns, lib/stages.js; in backups with the interface), so the next
-// export of the stage opens on it.
+// export of the stage opens on it. 1.69: the POs only (as before), or the POs with their lines (lib/po-lines-export.js:
+// each PO's lines read from Talentia, one at a time; Excel: a sheet of lines beside the POs'; CSV: one row per line),
+// remembered.
 import { h, icon, keepFocus } from './dom.js';
 import { openModal, toast, busyClick } from './components.js';
 import { t, tn } from '../lib/i18n.js';
 import { STAGE_COLUMNS, columnsOf, exportColumnsOf, withExportColumns } from '../lib/stages.js';
 import { COLUMNS, exportTable } from './po-columns.js';
 import { saveTables } from './exports.js';
+import { recall, remember } from '../lib/prefs-memory.js';
+import { collectOrderLines, linesTable, minutesLeft } from '../lib/po-lines-export.js';
+import { orderKey } from '../lib/po-key.js';
+
+// The POs only, or with their lines: the choice kept for the next export (lib/prefs-memory.js).
+export const LINES_PREF = 'export.ordersLines';
+// The PO's columns the sheet of lines repeats.
+const KEY_COLUMNS = ['number', 'description', 'supplier', 'status', 'date'];
+const CURRENCY_COLUMNS = ['currency', 'amountInCurrency'];
+// Whether a row's PO can be read in Talentia now (its lists hold it), else its lines are said not listed.
+const readable = (ctx, r) => ctx.service.state.status === 'connected' && !!r.o?.id && (r.kind === 'order' || (r.kind === 'ledger' && r.listed === true));
 
 // `rows`: what to save, in the list's order; `name`: the file's name (its date is added); `selection`: the POs ticked
 // (else the list as shown); `env`: the columns' (ui/po-columns.js).
@@ -25,6 +38,7 @@ export function exportOrdersDialog(ctx, { stage, rows, name, env, selection = fa
   const label = (id) => t(COLUMNS[id].label);
   const names = (list) => list.map(label).join(', ');
   const columns = () => (use === 'chosen' ? ids : shown);
+  let withLines = recall(LINES_PREF, 'po') === 'lines';
 
   // Kept at once, with the settings as stored now (another tab may have changed one).
   const save = () => ctx.saveSettings((s) => ({ exportColumns: withExportColumns(s, stage, { ids, use }).exportColumns ?? null }))
@@ -39,6 +53,24 @@ export function exportOrdersDialog(ctx, { stage, rows, name, env, selection = fa
     return { el, input, text };
   };
   const options = { shown: option('shown', 'eye', t('xc.shown')), chosen: option('chosen', 'columns', t('xc.chosen')) };
+  // The POs only, or with their lines (1.69).
+  const what = (value, iconName, title, text) => {
+    const input = h('input', {
+      type: 'radio', name: 'xc-what', value, 'data-testid': `xc-what-${value}`,
+      onchange: () => {
+        withLines = value === 'lines';
+        remember(LINES_PREF, value);
+        draw();
+      },
+    });
+    const el = h('label', { class: 'view-opt', 'data-what': value }, input, h('span', { class: 'view-icon' }, icon(iconName, { size: 18 })),
+      h('span', { class: 'opt-text' }, h('b', null, title), h('span', null, text)));
+    return { el, input };
+  };
+  const whats = {
+    po: what('po', 'file', t('xl.po'), t('xl.poText')),
+    lines: what('lines', 'list', t('xl.lines'), t('xl.linesText')),
+  };
   options.shown.text.textContent = t('xc.shownText', { names: names(shown) });
 
   const list = h('ol', { class: 'cols-list xc-list', 'data-testid': 'xc-list', 'aria-label': t('xc.chosen') });
@@ -66,6 +98,10 @@ export function exportOrdersDialog(ctx, { stage, rows, name, env, selection = fa
     for (const [value, o] of Object.entries(options)) {
       o.input.checked = use === value;
       o.el.classList.toggle('on', use === value);
+    }
+    for (const [value, o] of Object.entries(whats)) {
+      o.input.checked = (value === 'lines') === withLines;
+      o.el.classList.toggle('on', o.input.checked);
     }
     options.chosen.text.textContent = picked && ids.length ? names(ids) : t('xc.chosenNew');
     picker.hidden = use !== 'chosen';
@@ -108,8 +144,14 @@ export function exportOrdersDialog(ctx, { stage, rows, name, env, selection = fa
   }
 
   async function run(format) {
-    const cols = columns();
+    // A PO in another currency than its company's (1.71, Talentia's fkCodeDevise): its currency and amount in it too.
+    const foreign = rows.some((r) => String(r.o?.raw?.fkCodeDevise || '').trim());
+    const cols = foreign ? [...columns(), ...CURRENCY_COLUMNS.filter((id) => !columns().includes(id))] : columns();
     if (!cols.length) return;
+    if (withLines) {
+      await runWithLines(format, cols);
+      return;
+    }
     try {
       await saveTables({ name, format, settings: ctx.settings, tables: [exportTable(t(`or.stage.${stage}`), rows, cols, env)] });
       m.close();
@@ -118,11 +160,79 @@ export function exportOrdersDialog(ctx, { stage, rows, name, env, selection = fa
     }
   }
 
+  // ----- with lines (1.69): each PO's lines, kept ones reused, the others read one at a time; Stop keeps what was read.
+  const ctrl = new AbortController();
+  async function runWithLines(format, cols) {
+    const items = rows.map((r) => ({ key: r.key || orderKey(r.o), order: r.o, readable: readable(ctx, r) }));
+    const bar = h('progress', { max: '1', value: '0', 'data-testid': 'xl-progress', 'aria-label': t('xl.reading') });
+    const step = h('div', { class: 'muted', 'data-testid': 'xl-step' }, t('cx.starting'));
+    const eta = h('div', { class: 'muted', 'data-testid': 'xl-eta' });
+    const stop = h('button', { type: 'button', class: 'btn', 'data-testid': 'xl-stop', onclick: () => ctrl.abort() }, t('cx.stop'));
+    m.setDismissible(false);
+    m.setContent(h('div', { class: 'cx-body', 'data-testid': 'xl-reading' }, h('p', null, t('xl.reading')), bar, step, eta));
+    m.setFooter([stop]);
+    let got;
+    try {
+      got = await collectOrderLines({
+        service: ctx.service, items, busy: () => !!ctx.sending || ctx.attaching > 0, signal: ctrl.signal,
+        onProgress: ({ done, toRead, spent, order }) => {
+          bar.max = String(Math.max(1, toRead));
+          bar.value = String(done);
+          step.textContent = order ? t('xl.step', { done: done + 1, total: toRead, po: order.number }) : t('cx.making');
+          const left = toRead - done;
+          const min = minutesLeft(left, { done, spent });
+          eta.textContent = !order || !left ? '' : min <= 1 ? t('xl.etaShort') : t('xl.eta', { n: min });
+        },
+      });
+    } catch (err) {
+      m.setDismissible(true);
+      m.setContent(h('div', { class: 'banner bad', 'data-testid': 'xl-failed' }, icon('alert'), h('div', { class: 'grow' }, t('ex.failed', { error: err?.message || String(err) }))));
+      m.setFooter([h('button', { type: 'button', class: 'btn primary', 'data-testid': 'xl-close', onclick: () => m.close() }, t('g.close'))]);
+      return;
+    }
+    m.setDismissible(true);
+    const save = async () => {
+      const linesOf = (r) => got.lines.get(r.key || orderKey(r.o));
+      const sheetName = t(`or.stage.${stage}`);
+      const tables = format === 'csv'
+        ? [linesTable({ name: sheetName, head: exportTable(sheetName, rows, cols, env), rows, linesOf, t })]
+        : [exportTable(sheetName, rows, cols, env), linesTable({ name: t('xl.sheet'), head: keyHead(), rows, linesOf, t })];
+      try {
+        await saveTables({ name: `${name} - ${t('xl.file')}`, format, settings: ctx.settings, tables });
+        m.close();
+      } catch (err) {
+        toast(t('ex.failed', { error: err?.message || String(err) }), 'bad', 6000);
+      }
+    };
+    if (!got.stopped) {
+      await save();
+      return;
+    }
+    // Stopped: what was read can still be saved, the POs not read marked.
+    const missing = [...got.lines.values()].filter((x) => x.missing === 'stopped' || x.missing === 'signedOut').length;
+    m.setContent(h('div', { class: 'banner warn', 'data-testid': 'xl-stopped' }, icon('alert'),
+      h('div', { class: 'grow' }, tn('xl.stopped', missing))));
+    m.setFooter([
+      h('button', { type: 'button', class: 'btn ghost', 'data-testid': 'xl-discard', onclick: () => m.close() }, t('g.cancel')),
+      h('button', { type: 'button', class: 'btn primary', 'data-testid': 'xl-save-partial', onclick: busyClick(save) }, icon('download', { size: 14 }), t('xl.savePartial')),
+    ]);
+  }
+
+  // The PO's key columns, with its company after its number, for the sheet of lines.
+  function keyHead() {
+    const base = exportTable('', rows, KEY_COLUMNS, env);
+    return {
+      columns: [base.columns[0], { header: t('rp.col.company'), type: 'text' }, ...base.columns.slice(1)],
+      rows: base.rows.map((cells, i) => [cells[0], rows[i].o?.company || '', ...cells.slice(1)]),
+    };
+  }
+
   draw();
   const m = openModal({
-    title: selection ? t('xc.titleSelection') : t('xc.title', { stage: t(`or.stage.${stage}`) }), testId: 'orders-export-dialog',
+    title: selection ? t('xc.titleSelection') : t('xc.title', { stage: t(`or.stage.${stage}`) }), testId: 'orders-export-dialog', onClose: () => ctrl.abort(),
     content: h('div', null,
       h('p', { class: 'help', style: { marginTop: 0 }, 'data-testid': 'xc-lead' }, selection ? tn('xc.leadSelection', rows.length) : tn('xc.lead', rows.length)),
+      h('fieldset', { class: 'xc-use xc-what' }, h('legend', { class: 'sr-only' }, t('xl.what')), h('div', { class: 'view-opts' }, whats.po.el, whats.lines.el)),
       h('fieldset', { class: 'xc-use' }, h('legend', { class: 'sr-only' }, t('xc.columns')), h('div', { class: 'view-opts' }, options.shown.el, options.chosen.el)),
       picker),
     footer: [hint, h('button', { type: 'button', class: 'btn ghost', 'data-testid': 'xc-cancel', onclick: () => m.close() }, t('g.cancel')), csvBtn, xlsxBtn],

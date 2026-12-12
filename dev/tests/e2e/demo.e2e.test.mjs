@@ -71,12 +71,17 @@ test('the demo: made-up purchase orders from the built-in copy of Talentia and V
   await app.getByTestId('nav-orders').click();
   await app.getByTestId('stage-active').click();
   await table.locator('tr[data-po="90100"]').waitFor({ timeout: 30000 });
+  // The demo companion's sample receipt plan (1.69): its chips, and a PO the lists do not show.
+  await app.getByTestId('plan-banner').getByTestId('plan-not-found').waitFor({ timeout: 30000 });
+  assert.equal(await table.locator('tr[data-po="90100"]').getByTestId('plan-chip').innerText(), '8 days approved (Demo tracker)');
   await app.getByTestId('orders-receive-month').click();
   const batch = app.getByTestId('batch-dialog');
   const cards = batch.getByTestId('rb-card');
   await cards.first().getByTestId('rb-qty').waitFor({ timeout: 30000 });
   const due = await cards.evaluateAll((els) => els.map((e) => e.dataset.po));
   assert.ok(due.length >= 2, `due this month: ${due}`);
+  // Its approved days filled in (the user may change them).
+  assert.equal(await batch.locator('[data-testid="rb-card"][data-po="90100"]').getByTestId('rb-qty').inputValue(), '8');
   for (const po of due) await batch.locator(`[data-testid="rb-card"][data-po="${po}"]`).getByTestId('rb-qty').fill('1');
   await batch.getByTestId('rb-book').click();
   await app.getByTestId('confirm-ok').click();

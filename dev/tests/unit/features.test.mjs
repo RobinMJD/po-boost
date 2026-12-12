@@ -49,8 +49,8 @@ describe('features', () => {
     assert.deepEqual(featuresOff(off), ['templates', 'pace'], 'in the order Settings lists them');
     assert.equal(sameInterface(base, off), false);
     const chosen = interfaceOf({ ...off, colleagues: true });
-    assert.deepEqual(chosen, { view: 'advanced', featuresOff: ['templates', 'pace'], includeColleagues: true, compactLists: false, columns: null, createMode: null, covering: null, exportColumns: null, role: null, savedViews: null });
-    assert.deepEqual(interfaceOf({}), { view: null, featuresOff: [], includeColleagues: false, compactLists: false, columns: null, createMode: null, covering: null, exportColumns: null, role: null, savedViews: null });
+    assert.deepEqual(chosen, { view: 'advanced', featuresOff: ['templates', 'pace'], includeColleagues: true, compactLists: false, columns: null, createMode: null, covering: null, exportColumns: null, role: null, savedViews: null, technicalNotes: null, companies: null });
+    assert.deepEqual(interfaceOf({}), { view: null, featuresOff: [], includeColleagues: false, compactLists: false, columns: null, createMode: null, covering: null, exportColumns: null, role: null, savedViews: null, technicalNotes: null, companies: null });
     // The role (1.66): kept when PO Boost knows it, and comes back with the interface.
     assert.deepEqual([interfaceOf({ role: 'monitor' }).role, interfaceOf({ role: 'boss' }).role], ['monitor', null]);
     assert.deepEqual([withInterface({}, { ...interfaceOf({}), role: 'both' }).role, withInterface({ role: 'create' }, { ...interfaceOf({}), role: 'boss' }).role], ['both', 'create']);

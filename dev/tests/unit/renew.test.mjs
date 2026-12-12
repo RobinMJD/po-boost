@@ -57,7 +57,10 @@ describe('a renewal draft', () => {
     const { draft, next, text } = renewDraft(source, { order, period: Q4, today: '2026-11-28' });
     assert.deepEqual(next, { start: '2027-01-01', end: '2027-03-31', shift: { months: 3 } });
     assert.equal(text, 'updated');
-    assert.deepEqual(draft.copiedFrom, { kind: 'renewal', label: 'PO 96304', next: { start: '2027-01-01', end: '2027-03-31' }, text: 'updated' });
+    const { basis, from, ...copied } = draft.copiedFrom;
+    assert.deepEqual(copied, { kind: 'renewal', label: 'PO 96304', next: { start: '2027-01-01', end: '2027-03-31' }, text: 'updated' });
+    assert.equal(from.number, '96304', 'linked to the PO renewed once sent (1.70)');
+    assert.ok(basis);
     assert.equal(draft.description, 'Run Q1 2027 - Cloud licences');
     assert.equal(draft.headerNote, 'Licences Q1 2027');
     assert.deepEqual(draft.lines.map((l) => [l.budgetYear, l.reference, l.quantity, l.unitPrice]), [['2027', 'Q1 2027 seats', 10, 300], ['2028', null, 2, 300]]);

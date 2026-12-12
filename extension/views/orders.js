@@ -1,4 +1,4 @@
-import { h, icon, keepFocus } from '../ui/dom.js';
+import { h, icon, keepFocus, debounce as debounceLinks } from '../ui/dom.js';
 import { toast, confirmDialog, busyClick, progressPanel, connectPanel, copyText, attachMenu, menuItem, dataWait } from '../ui/components.js';
 import { rowMenu, rowOpener, followRowMenu } from '../ui/row-menu.js';
 import { poMenu, managedItem } from '../ui/po-actions.js';
@@ -34,10 +34,14 @@ import { poKey, orderKey } from '../lib/po-key.js';
 import { shownLists, asOfMark, asOfTime, fullListRecent } from '../ui/last-lists.js';
 import { tabHidden, onShown } from '../lib/visibility.js';
 import { recall, remember, forget, remembers } from '../lib/prefs-memory.js';
+import { scopeCompanies } from '../lib/companies.js';
+import { companyText, manyCompanies } from '../ui/companies.js';
 import { createPreloader } from '../ui/po-preload.js';
 import { viewsMenu } from '../ui/saved-views.js';
 import { findView, viewState, sameViewState } from '../lib/saved-views.js';
 import { knownName } from '../ui/people.js';
+import { companionFilesOn, importPlanButton, planBanner, planChips } from '../ui/companion.js';
+import { linksCount, linkedText } from '../ui/links.js';
 
 // Purchase orders (1.24): every PO in one place, by stage (lib/stages.js), each stage showing what matters there.
 //   Drafts       started in PO Boost, not sent yet (this browser)
@@ -64,10 +68,14 @@ export function renderOrders(ctx, root) {
   let { stage, filter: quick } = routeOf(ctx.routeParams, recall('orders.stage') || sessionStorage.getItem('orders.stage') || 'active');
   // A PO the address asks to open (?po=…, quick search, 1.33): opened once its row is there, then left out of the address.
   let openPo = /^\d{1,12}$/.test(ctx.routeParams?.get('po') || '') ? ctx.routeParams.get('po') : null;
+  // Its company, when the address says it (1.71: several companies listed).
+  const openCompany = /^[A-Za-z0-9_.-]{1,20}$/.test(ctx.routeParams?.get('company') || '') ? ctx.routeParams.get('company') : null;
   // Mine (and the ones followed) or everyone's: as last chosen; else as Settings & help says.
   const keptScope = recall('orders.scope') || sessionStorage.getItem('orders.scope') || (sessionStorage.getItem('orders.colleagues') === '1' ? 'all' : null);
   let scope = keptScope === 'all' || keptScope === 'mine' ? keptScope : ctx.settings.colleagues === true ? 'all' : 'mine';
   let period = [recall('orders.period'), sessionStorage.getItem('orders.period')].find((p) => PERIODS.includes(p)) || 'all';
+  // One company's POs only (1.71, several companies listed): '' for all of them.
+  let companyPick = typeof recall('orders.company') === 'string' ? recall('orders.company') : '';
   let search = '';
   // The saved view shown (1.66), while the list shows it as saved.
   let activeView = null;
@@ -129,6 +137,8 @@ export function renderOrders(ctx, root) {
     type: 'button', class: 'btn primary', 'data-testid': 'orders-receive-month', hidden: true,
     onclick: () => openBatchReceipt(ctx, dueRows.map((r) => r.o), { onDone: afterReceipt(ctx) }),
   }, icon('truck', { size: 16 }), h('span'));
+  // A companion's receipt plan imported from a file (1.69, ui/companion.js): Active, with the companion's file exchange.
+  const planImport = companionFilesOn(ctx) ? importPlanButton(ctx) : null;
   // Covering for colleagues (1.34): their POs count as the user's own (Mine, the receipts to do), here, at Home and in
   // quick search; chosen from the colleagues Talentia's lists show.
   const covering = () => coveringOf(ctx.settings);
@@ -176,6 +186,38 @@ export function renderOrders(ctx, root) {
   const periodSelect = h('select', { class: 'input', id: 'orders-period', 'data-testid': 'orders-period', onchange: (e) => setPeriod(e.target.value) });
   const periodEl = h('label', { class: 'ov-period orders-period', title: t('or.periodTip') }, h('span', { class: 'sr-only' }, t('ov.period')), icon('calendar', { size: 16 }), periodSelect);
   let periodSig = '';
+  // The companies listed (1.71): all of them, or one; shown while several are.
+  // Rarely changed (1.73): an icon only, its menu offering all companies or one; marked while one is chosen.
+  const companyBtn = h('button', { type: 'button', class: 'btn icon-only orders-company', 'data-testid': 'orders-company', 'aria-label': t('co.filter') },
+    icon('building', { size: 16 }), h('span', { class: 'dot', hidden: true }));
+  const pickCompany = (code) => {
+    companyPick = code;
+    remember('orders.company', companyPick || null);
+    paint();
+  };
+  const companyMenu = attachMenu(companyBtn, (close) => ['', ...companiesListed()].map((code) => {
+    const item = menuItem({
+      iconName: 'check', title: code ? companyText(ctx, code) : t('co.all'), testId: `orders-company-${code || 'all'}`,
+      onClick: () => { close(); pickCompany(code); },
+    });
+    item.setAttribute('role', 'menuitemradio');
+    item.setAttribute('aria-checked', String((companyOn() ? companyPick : '') === code));
+    return item;
+  }));
+  companyMenu.wrap.classList.add('company-menu');
+  const companyEl = companyMenu.wrap;
+  const companiesListed = () => scopeCompanies(ctx.scope());
+  const companyOn = () => !!companyPick && manyCompanies(ctx) && companiesListed().includes(companyPick);
+  // Several companies' full list takes longer (1.71: minutes for thousands of POs): said so.
+  const closedReadingText = () => (manyCompanies(ctx) ? t('or.closedReadingMany', { n: companiesListed().length }) : t('or.closedReading'));
+  function syncCompany() {
+    const on = companyOn();
+    const now = on ? companyText(ctx, companyPick) : t('co.all');
+    companyBtn.title = `${t('co.filterTip')}: ${now}`;
+    companyBtn.dataset.value = on ? companyPick : '';
+    companyBtn.classList.toggle('on', on);
+    companyBtn.lastChild.hidden = !on;
+  }
   // Each period named as in the Finance overview ("This fiscal year (2026)"): its options drawn again when a name changes.
   function syncPeriod() {
     const today = todayIso();
@@ -272,7 +314,7 @@ export function renderOrders(ctx, root) {
   // ready, "as of" that time.
   let listsMemo = null;
   const lists = () => {
-    const from = [service.orders, ctx.keptLists, service.closedOrders, service.state, service.receptionLoading, service.company, ctx.settings];
+    const from = [service.orders, ctx.keptLists, service.closedOrders, service.state, service.receptionLoading, service.scope, ctx.settings];
     if (!listsMemo || from.some((x, i) => x !== listsMemo.from[i])) listsMemo = { from, value: shownLists(ctx) };
     return listsMemo.value;
   };
@@ -386,7 +428,8 @@ export function renderOrders(ctx, root) {
     return !!d && (!rangeOf.from || d >= rangeOf.from) && (!rangeOf.to || d <= rangeOf.to);
   };
   const inStage = (rows, id, dated = true) => {
-    const shown = id === 'all' ? rows : rows.filter((r) => r.stage === id);
+    let shown = id === 'all' ? rows : rows.filter((r) => r.stage === id);
+    if (companyOn()) shown = shown.filter((r) => String(r.o.company || '') === companyPick);
     return dated && periodOn(id) ? shown.filter(inPeriod) : shown;
   };
   // What a stage shows from Talentia's lists is known once they are read; Drafts and Closed come from this browser.
@@ -423,8 +466,8 @@ export function renderOrders(ctx, root) {
     if (!force && tabHidden()) return null;
     const known = service.closedOrders;
     // One that failed in the last 10 minutes is not tried again by itself (no loop).
-    const tried = known && known.company === service.company && Date.now() - known.at < 10 * 60e3;
-    if (!service.closedLoading && !force && (tried || fullListRecent(ctx, service.company, { ledger: local?.ledger }))) return null;
+    const tried = known && known.company === service.scope && Date.now() - known.at < 10 * 60e3;
+    if (!service.closedLoading && !force && (tried || fullListRecent(ctx, service.scope, { ledger: local?.ledger }))) return null;
     closedReading = true;
     if (local) paint();
     return service.loadClosedOrders().catch((err) => toast(errorText(err), 'bad')).finally(() => {
@@ -456,9 +499,10 @@ export function renderOrders(ctx, root) {
   // What "Reset filters" sets back (1.66): Mine or everyone's as Settings & help says, every period, no quick filter,
   // favorites, tags, colleague or search; the choices remembered forgotten.
   const scopeDefault = () => (ctx.settings.colleagues === true ? 'all' : 'mine');
-  const filtered = () => scope !== scopeDefault() || period !== 'all' || !!quick || !!search.trim() || filtering(shownFilter()) || remembers('orders.scope', 'orders.period');
+  const filtered = () => scope !== scopeDefault() || period !== 'all' || !!quick || !!search.trim() || filtering(shownFilter()) || companyOn() || remembers('orders.scope', 'orders.period');
   function resetFilters() {
-    forget('orders.scope', 'orders.period');
+    forget('orders.scope', 'orders.period', 'orders.company');
+    companyPick = '';
     sessionStorage.removeItem('orders.scope');
     sessionStorage.removeItem('orders.period');
     scope = scopeDefault();
@@ -531,8 +575,9 @@ export function renderOrders(ctx, root) {
 
   // ----- actions
 
-  async function useAsStart(draft, label) {
-    await ctx.startNewDraft(cloneAsNewDraft(draft, { copiedFrom: { kind: 'history', label } }));
+  // `from`: the PO it was sent as (1.70: its review asks whether the new PO continues it).
+  async function useAsStart(draft, label, from = null) {
+    await ctx.startNewDraft(cloneAsNewDraft(draft, { copiedFrom: { kind: 'history', label, ...(from?.number ? { from: { company: String(from.company || draft.company || ''), number: String(from.number) } } : {}) } }));
     ctx.navigate('new');
   }
 
@@ -584,8 +629,8 @@ export function renderOrders(ctx, root) {
   // came from a file (what a file says is not proof), from Talentia while it lists it.
   function useAgainOf(r) {
     const fromRecord = !!r.sent?.draft && !r.sent.importedAt;
-    if (r.kind === 'order') return { run: fromRecord ? () => useAsStart(r.sent.draft, `PO ${r.o.number}`) : () => useOrderAsStart(r.o), tip: fromRecord ? t('or.useAgainSentTip') : t('or.useAgainTalentiaTip') };
-    if (r.sent?.draft) return { run: () => useAsStart(r.sent.draft, r.o.number ? `PO ${r.o.number}` : r.o.description), tip: t('or.useAgainSentTip') };
+    if (r.kind === 'order') return { run: fromRecord ? () => useAsStart(r.sent.draft, `PO ${r.o.number}`, r.o) : () => useOrderAsStart(r.o), tip: fromRecord ? t('or.useAgainSentTip') : t('or.useAgainTalentiaTip') };
+    if (r.sent?.draft) return { run: () => useAsStart(r.sent.draft, r.o.number ? `PO ${r.o.number}` : r.o.description, r.o.number ? r.o : null), tip: t('or.useAgainSentTip') };
     return null;
   }
   const onCheckOf = (r) => (r.sent ? () => checkSent(r.sent) : null);
@@ -679,6 +724,13 @@ export function renderOrders(ctx, root) {
   const env = {
     ctx, lang, on, marks, covered: (o) => coveredFor(o, covering()), managed: managedOf, get periods() { return local?.periods || null; }, get stage() { return stage; }, open: (r, focus) => openRow(r, focus), onCheck: onCheckOf,
     shows: (id) => columnsOf(ctx.settings, stage).includes(id),
+    // A companion's receipt plan's chips under the description (1.69), in Active.
+    plan: (o) => (planImport && stage === 'active' ? planChips(ctx, o) : null),
+    // How many POs it is linked to (1.70, ui/links.js).
+    linked: (o) => {
+      const n = linksCount(ctx, o);
+      return n ? h('span', { class: 'chip lk-row', 'data-testid': 'row-linked', title: linkedText(n) }, icon('layers', { size: 11 }), String(n)) : null;
+    },
   };
 
   // How many rows the list draws (1.66), and of which list; what reads ahead the row under the pointer (1.66).
@@ -822,8 +874,8 @@ export function renderOrders(ctx, root) {
     const waits = {
       approval: entryWait ? t('or.waitEntry') : null,
       active: receptionWait ? t('or.waitReception') : null,
-      closed: fullWait ? t('or.closedReading') : null,
-      all: entryWait ? t('or.waitEntry') : receptionWait ? t('or.waitReception') : fullWait ? t('or.closedReading') : null,
+      closed: fullWait ? closedReadingText() : null,
+      all: entryWait ? t('or.waitEntry') : receptionWait ? t('or.waitReception') : fullWait ? closedReadingText() : null,
     };
     const count = (id) => {
       if (id === 'drafts') return draftsShown().length;
@@ -868,9 +920,12 @@ export function renderOrders(ctx, root) {
     coverBtn.classList.toggle('on', n > 0);
     const dated = readsClosed(stage);
     if (dated) syncPeriod();
+    const companies = talentia && manyCompanies(ctx);
+    if (companies) syncCompany();
     resetBtn.hidden = !filtered();
-    toolbar.replaceChildren(...[searchInput, talentia ? scopeSeg : null, dated ? periodEl : null, talentia && stage !== 'closed' ? coverMenu.wrap : null, talentia ? refreshBtn : null, talentia ? columnsBtn : null,
-      talentia && on('reports') ? exportBtn : null, viewsEl, resetBtn, stage === 'approval' || stage === 'all' ? vdocChip : null].filter(Boolean));
+    toolbar.replaceChildren(...[searchInput, talentia ? scopeSeg : null, companies ? companyEl : null, dated ? periodEl : null, talentia && stage !== 'closed' ? coverMenu.wrap : null, talentia ? refreshBtn : null, talentia ? columnsBtn : null,
+      talentia && on('reports') ? exportBtn : null, viewsEl, resetBtn, stage === 'approval' || stage === 'all' ? vdocChip : null,
+      stage === 'active' ? planImport : null].filter(Boolean));
     if (stage !== 'active') receiveMonthBtn.hidden = true;
     coverFilter.update(coveredPeople(connected() ? service.orders || [] : [], covering()), shownFilter().covered);
     keepFocus(marksBar, () => marksBar.replaceChildren(...[stage !== 'drafts' && local
@@ -918,6 +973,15 @@ export function renderOrders(ctx, root) {
       if (stage === 'active' && service.state.receptions === false) {
         parts.push(h('div', { class: 'banner info', 'data-testid': 'receipts-no-access' }, icon('info'), h('div', { class: 'grow' }, t('rc.noAccess'))));
       }
+    }
+    // The receipt plan in use (1.69): what it holds, and its items whose PO the lists read now do not show.
+    if (stage === 'active' && planImport) {
+      const read = connected() && stageReady('active') && keptAt() == null && service.ordersComplete !== false;
+      const orders = read ? [...(service.orders || []), ...(service.closedOrders?.company === service.scope ? service.closedOrders.orders || [] : [])] : null;
+      const banner = planBanner(ctx, {
+        orders, canReceive: receivable, onReceive: read ? (list) => openBatchReceipt(ctx, list, { onDone: afterReceipt(ctx) }) : null,
+      });
+      if (banner) parts.push(banner);
     }
     notices.replaceChildren(...parts);
   }
@@ -1029,10 +1093,10 @@ export function renderOrders(ctx, root) {
   // showing them; whether it is being read, or could not be. All (`status`): only those last two.
   // When the full list shown was read (1.66: "as of", as last read until read again).
   function closedNote({ status = false } = {}) {
-    const known = connected() && service.closedOrders?.company === service.company ? service.closedOrders : null;
+    const known = connected() && service.closedOrders?.company === service.scope ? service.closedOrders : null;
     const full = lists().closed;
     const asOf = full ? h('span', { class: 'rp-note-asof' }, ' ', asOfMark(full.at, { testId: 'closed-as-of', tip: full.kept ? 'ls.fullKeptTip' : 'ls.fullTip' })) : null;
-    const read = fullListReading() ? h('span', { class: 'rp-note-read' }, ' ', dataWait(t('or.closedReading'), { testId: 'closed-wait' }), ' ', t('or.closedReading'))
+    const read = fullListReading() ? h('span', { class: 'rp-note-read' }, ' ', dataWait(closedReadingText(), { testId: 'closed-wait' }), ' ', closedReadingText())
       : known && known.ok === false ? h('span', { class: 'rp-note-read', 'data-testid': 'closed-failed' }, ' ', t('or.closedFailed')) : null;
     if (status) return read || asOf ? h('p', { class: 'rp-note muted', 'data-testid': 'closed-note' }, icon('info', { size: 14 }), asOf, read) : null;
     const since = Object.values(local?.ledger?.pos || {}).reduce((m, e) => Math.min(m, Number(e?.firstSeen) || Infinity), Infinity);
@@ -1098,7 +1162,7 @@ export function renderOrders(ctx, root) {
   const stageSignature = (rows) => rows.map((r) => `${r.key}:${r.stage}:${[...r.filters].join('+')}`).join(',');
 
   // What the rows come from: the browser's data, Talentia's lists, the settings, the scope and filters, the day.
-  const rowSources = () => [local, ctx.settings, ctx.receiptMonths, ctx.renewHidden, service.orders, service.closedOrders, service.state, service.company,
+  const rowSources = () => [local, ctx.settings, ctx.receiptMonths, ctx.renewHidden, service.orders, service.closedOrders, service.state, service.scope,
     service.ordersComplete, service.receptionListOk, loading, scope, marksFilter, todayIso(), ctx.keptLists, service.receptionLoading];
   function keepRows(rows) {
     built = { rows, from: rowSources() };
@@ -1132,11 +1196,12 @@ export function renderOrders(ctx, root) {
 
   function openAsked(rows) {
     if (!openPo) return;
-    const row = rows.find((r) => r.o.number === openPo && r.kind !== 'record') || rows.find((r) => r.o.number === openPo);
+    const asked = (r) => r.o.number === openPo && (!openCompany || String(r.o.company || '') === openCompany);
+    const row = rows.find((r) => asked(r) && r.kind !== 'record') || rows.find(asked);
     if (!row) {
       // Talentia's lists read, and no such PO: said once. Until they are read (approved POs too, and its full list the
       // first time, 1.66), it waits.
-      if (stageReady('all') && keptAt() == null && !(fullListComing() && service.closedOrders?.company !== service.company)) {
+      if (stageReady('all') && keptAt() == null && !(fullListComing() && service.closedOrders?.company !== service.scope)) {
         toast(t('pal.notFound', { po: openPo }), 'info', 6000);
         openPo = null;
         keepAddress();
@@ -1203,6 +1268,11 @@ export function renderOrders(ctx, root) {
   // A note written or cleared (1.55): its mark by the PO's number follows.
   const onNotes = () => { if (!destroyed && local) paint(); };
   ctx.noteEvents?.addEventListener('change', onNotes);
+  // A receipt plan imported or removed (1.69): its chips and banner follow.
+  ctx.planEvents?.addEventListener('change', onNotes);
+  // Links known or changed (1.70): each row's mark follows.
+  const onLinks = debounceLinks(() => { if (!destroyed && local) paint(); }, 300);
+  ctx.linkEvents?.addEventListener('change', onLinks);
   // A renewal hidden or postponed (1.63): To renew follows.
   const onRenewHidden = () => { if (!destroyed && !loading) renderAll(); };
   ctx.renewEvents?.addEventListener('change', onRenewHidden);
@@ -1256,6 +1326,8 @@ export function renderOrders(ctx, root) {
       ctx.onLedgerChange = null;
       ctx.vdoc?.removeEventListener('change', onVdocChange);
       ctx.noteEvents?.removeEventListener('change', onNotes);
+      ctx.planEvents?.removeEventListener('change', onNotes);
+      ctx.linkEvents?.removeEventListener('change', onLinks);
       ctx.renewEvents?.removeEventListener('change', onRenewHidden);
     },
   };

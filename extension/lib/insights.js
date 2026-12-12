@@ -3,11 +3,13 @@
 // look. Amounts are Talentia's, in the company's currency. A PO counts in the period of its date (Talentia's
 // dateEngagement).
 import { ledgerOf, fullListAt } from './ledger.js';
+import { inScope } from './companies.js';
 import { monthState } from './lifecycle.js';
 import { poPeriod, periodKey } from './pace.js';
 import { daysBetween, todayIso, isValidIso } from './format.js';
 import { poKey } from './po-key.js';
 import { knownName } from './people.js';
+import { effectiveOf } from './org-defaults.js';
 
 export const SCOPES = Object.freeze(['mine', 'all']);
 export const PERIODS = Object.freeze(['fy', 'lastFy', '12m', 'all']);
@@ -23,7 +25,8 @@ export const DORMANT_MONTHS = Object.freeze({ min: 2, max: 12 });
 export function financeOf(settings) {
   const f = settings?.finance != null && typeof settings.finance === 'object' ? settings.finance : {};
   return {
-    fyStart: Number.isInteger(f.fyStart) && f.fyStart >= 1 && f.fyStart <= 12 ? f.fyStart : FINANCE_DEFAULTS.fyStart,
+    // The user's own, else the organization's default (1.69, lib/org-defaults.js), else FINANCE_DEFAULTS.fyStart.
+    fyStart: effectiveOf(settings, 'fyStart'),
     thousands: f.thousands === true,
     scope: SCOPES.includes(f.scope) ? f.scope : FINANCE_DEFAULTS.scope,
     // A budget line used this much (%) or more is said (Budgets, Home, the Finance overview, the review).
@@ -443,7 +446,7 @@ export function dormantList(facts, { today, months = FINANCE_DEFAULTS.dormantMon
 // coveredEntry).
 export function insights(stored, { today, scope = 'mine', period = 'fy', fyStart = 1, company = '', periods = {}, state = 'all', compare = false,
   dormantMonths = FINANCE_DEFAULTS.dormantMonths, also = null } = {}) {
-  const entries = Object.values(ledgerOf(stored)).filter((e) => isMap(e) && (!company || e.company === company));
+  const entries = Object.values(ledgerOf(stored)).filter((e) => isMap(e) && inScope(company, e.company));
   const range = periodRange(isPeriod(period) ? period : 'fy', today, fyStart);
   const only = STATES.includes(state) ? state : null;
   const extra = scope === 'mine' && typeof also === 'function' ? also : null;

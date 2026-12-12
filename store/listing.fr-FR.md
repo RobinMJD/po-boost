@@ -20,6 +20,10 @@ PO Boost crée, suit et réceptionne vos commandes (engagements) Talentia Financ
 - Pages Finance pour toute période : où en est l’argent par rapport à l’an dernier, analyse des dépenses, délais, engagements dormants, prévisions de fin d’exercice, pages fournisseur, tableaux de bord des services, vos lignes budgétaires, et les rapports que demande la finance, dont un dossier de clôture mensuelle, en Excel ou CSV. Chaque chiffre ouvre les commandes qui le composent.
 - Suivi d’équipe : les réceptions du mois personne par personne, les validations par valideur, un calendrier des réceptions, des messages prêts pour demander une réception ou une validation (à copier dans Teams ou à ouvrir en brouillon d’e-mail), des suivis et une synthèse d’une page par personne.
 - Responsables : indiquez à qui est vraiment une commande, une fois pour tous, par un texte signé de la commande dans Talentia ; les collègues affichés par leur nom.
+- Commandes liées : reliez une commande à celles qui la renouvellent ou la remplacent (une vers plusieurs, plusieurs vers une), écrit sur chacune dans Talentia, et proposé lors d’un renouvellement.
+- Toutes les sociétés que votre compte Talentia peut utiliser, dans chaque liste, chiffre et export ; les commandes dans une autre devise montrent leur propre montant.
+- Solder une commande, avec chaque contrôle d’abord : refusé tant qu’une facture manque, et une confirmation claire de ce qui ne peut pas être annulé.
+- Exports avec les lignes de chaque commande (quantités, prix, reçu, reste, codes budgétaires), et un échange de fichiers facultatif avec le service de votre organisation (plans de réception en entrée, jours reçus en sortie, sans montants).
 - Rapide : les dernières listes s’affichent dès l’ouverture, les commandes actives sont lues en premier, et les longues listes restent fluides.
 - Recherche rapide, vues enregistrées, renouvellements, remplacement d’un collègue, favoris et étiquettes, pièces jointes, notes (les vôtres, et celles partagées dans Talentia), compteurs sur l’icône de la barre d’outils et rappel facultatif de fin de mois, sauvegardes chiffrées et modèles partagés.
 - En anglais et en français.

@@ -36,7 +36,7 @@ export function createFreshness(ctx) {
 
   const connected = () => service.state.status === 'connected';
   function sources() {
-    const known = service.closedOrders && service.closedOrders.company === service.company ? service.closedOrders : null;
+    const known = service.closedOrders && service.closedOrders.company === service.scope ? service.closedOrders : null;
     const status = ctx.vdoc?.state?.status;
     return [
       {
@@ -45,7 +45,7 @@ export function createFreshness(ctx) {
       },
       {
         id: 'full', on: typeof service.loadClosedOrders === 'function' && service.state.receptions !== false, at: known?.at || null, can: connected(),
-        kept: !known && kept?.company === service.company ? kept.at : null, reading: !!service.closedLoading || (connected() && !!service.closedPending), failed: known?.ok === false,
+        kept: !known && kept?.company === service.scope ? kept.at : null, reading: !!service.closedLoading || (connected() && !!service.closedPending), failed: known?.ok === false,
       },
       { id: 'vdoc', on: !!ctx.vdoc?.enabled, at: vdocAt || null, can: true, reading: status === 'loading', failed: VDOC_FAILED.has(status) },
     ];
@@ -120,7 +120,7 @@ export function createFreshness(ctx) {
 
   // The full list as this browser kept it, when this page has not read it yet.
   function readKept() {
-    const company = service.company;
+    const company = service.scope;
     if (!company || (service.closedOrders && service.closedOrders.company === company)) return;
     store.get(store.KEYS.ledger, null).then((v) => {
       kept = { company, at: fullListAt(v, company) };

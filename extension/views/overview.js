@@ -5,6 +5,7 @@
 // closed POs counted); a status filter narrows the figures to POs in one state. 1.66: "Compare with last year" (each key
 // figure's change, last year's months, each supplier's change), lead times, the dormant commitments, each department's
 // year-end forecast; any period (ui/period-picker.js); every figure opens the POs it counts (ui/po-drill.js).
+import { financeCompanyFilter } from '../ui/companies.js';
 import { h, icon, keepFocus } from '../ui/dom.js';
 import { busyClick, toast } from '../ui/components.js';
 import { t, tn, getLanguage, errorText } from '../lib/i18n.js';
@@ -99,7 +100,7 @@ export function renderOverview(ctx, root) {
   function draw() {
     if (destroyed) return;
     fullList();
-    const company = service.company || ctx.settings.company || '';
+    const company = ctx.financeCompany();
     const prefs = financeOf(ctx.settings);
     const data = insights(stored, {
       today: todayIso(), scope, period, fyStart: prefs.fyStart, company, periods, state, compare: compare && period !== 'all', dormantMonths: prefs.dormantMonths,
@@ -165,6 +166,7 @@ export function renderOverview(ctx, root) {
     return h('div', { class: 'ov-toolbar', 'data-testid': 'ov-toolbar' },
       h('div', { class: 'seg', role: 'group', 'aria-label': t('ov.scope') }, ...SCOPES.map(scopeBtn)),
       coveredChip(ctx, { scope, onChange: render, testId: 'ov-covered' }),
+      financeCompanyFilter(ctx, { testId: 'ov-company', onChange: render }),
       h('label', { class: 'ov-period' }, h('span', { class: 'sr-only' }, t('ov.period')), icon('calendar', { size: 16 }), picker),
       stateSelect({
         testId: 'ov-state', value: state,
@@ -219,7 +221,7 @@ export function renderOverview(ctx, root) {
     if (!isOn(ctx.settings, 'budgets') || !budgets) return null;
     const prefs = financeOf(ctx.settings);
     const today = todayIso();
-    const all = insights(stored, { today, scope: 'all', period: 'all', fyStart: prefs.fyStart, company: service.company || ctx.settings.company || '' }).facts;
+    const all = insights(stored, { today, scope: 'all', period: 'all', fyStart: prefs.fyStart, company: ctx.financeCompany() }).facts;
     const alerts = budgetAlerts(budgetLinesOf(budgets), all, { fyStart: prefs.fyStart, today, alertPct: prefs.alertPct });
     if (!alerts.length) return null;
     const list = alerts.slice(0, 3).map((a) => `${a.line.name} (${pct(a.share)})`).join(', ');
@@ -294,7 +296,7 @@ export function renderOverview(ctx, root) {
     const rows = top.map((g) => {
       const name = g.others ? tn('ov.others', g.others) : nameOf(g);
       // A supplier's or a department's name leads to its page (1.66, ui/entity-link.js), another group's to its analysis.
-      const page = (by === 'supplier' || by === 'department') && entityOn(ctx, by) ? entityHref(by, g.key, service.company || '') : '';
+      const page = (by === 'supplier' || by === 'department') && entityOn(ctx, by) ? entityHref(by, g.key, ctx.financeCompany()) : '';
       const href = g.others ? null : page || analysisHref({ by, open: g.key });
       const was = changes && !g.others ? changes.list.get(g.key) || { now: { total: 0 }, before: { total: 0 } } : null;
       const value = was ? [big(g.total), ' ', change(changes.compare, was.now.total, was.before.total, 'ov-supplier-change')] : big(g.total);
@@ -469,7 +471,7 @@ export function renderOverview(ctx, root) {
   function forecastCard() {
     const prefs = financeOf(ctx.settings);
     const today = todayIso();
-    const facts = insights(stored, { today, scope, period: 'fy', fyStart: prefs.fyStart, company: service.company || ctx.settings.company || '', also: financeAlso(ctx, scope) }).facts;
+    const facts = insights(stored, { today, scope, period: 'fy', fyStart: prefs.fyStart, company: ctx.financeCompany(), also: financeAlso(ctx, scope) }).facts;
     const lines = isOn(ctx.settings, 'budgets') ? budgetLinesOf(budgets) : [];
     const list = departmentForecast(facts, { fyStart: prefs.fyStart, today, lines, alertPct: prefs.alertPct });
     if (!list.length) return null;

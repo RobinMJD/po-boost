@@ -158,8 +158,10 @@ test('an owner picked by searching the list, saved in Talentia once said for eve
   assert.match(await panel.getByTestId('po-owner-by').innerText(), /^Set by John DOE \(you\) on /);
   // Its creator beside its owner (1.67.0).
   assert.equal(await panel.getByTestId('po-owner-creator').innerText(), 'Created by John DOE (you)');
-  // Among its shared notes: the owner text, verified, changed from the owner only.
+  // Among its shared notes: the owner text, verified, changed from the owner only; a technical note, hidden until
+  // Show technical notes is ticked (1.70).
   await page.getByTestId('pd-tab-notes').click();
+  await page.getByTestId('po-shared-technical-toggle').check({ timeout: 20000 });
   const ownerNote = page.getByTestId('po-shared-notes').getByTestId('po-shared-owner');
   await ownerNote.waitFor({ timeout: 20000 });
   assert.equal(await ownerNote.getAttribute('data-verified'), 'true');
@@ -227,10 +229,11 @@ test('a PO in approval: said kept in this browser only; everyone Talentia names 
   assert.equal(await search.inputValue(), '');
   assert.equal(await dialog.isVisible(), true, 'Escape cleared the search, the dialog stays');
   assert.deepEqual(await saveState(dialog), ['Keep in this browser', false]);
-  const reads = mock.state.textReads || 0;
+  // This PO's texts never asked of Talentia (the background scan may read other POs' meanwhile).
+  const reads = mock.state.textReadsOf?.['97403'] || 0;
   await dialog.getByTestId('owner-save').click();
   await toastSaying('Owner of PO 97403 kept in this browser only: Claire LEROY (cleroy).');
-  assert.equal((mock.state.textReads || 0) - reads, 0, 'nothing asked of Talentia');
+  assert.equal((mock.state.textReadsOf?.['97403'] || 0) - reads, 0, 'nothing asked of Talentia');
   await app.waitForFunction(() => document.querySelector('[data-testid="po-owner"]')?.dataset.source === 'local', null, { timeout: 20000 });
   assert.equal(await page.getByTestId('owner-source').innerText(), 'Only in this browser');
   await closeDialogs();
@@ -248,14 +251,18 @@ test('Talentia refusing the owner text (no right): said, kept in this browser wh
     await dialog.waitFor();
     // Someone not in the list: the fields open; a known code proposes its person.
     await dialog.getByTestId('owner-manual').click();
+    // The dialog redraws after each step: wait for the state before asserting it.
+    const loginOn = (on) => app.waitForFunction((want) => document.querySelector('[data-testid="owner-dialog"] [data-testid="owner-login"]')?.disabled === !want, on, { timeout: 10000 });
+    await loginOn(true);
     assert.equal(await dialog.getByTestId('owner-login').isDisabled(), false);
     assert.deepEqual((await options(dialog)).filter(([, on]) => on === 'true'), [], 'nobody picked meanwhile');
     assert.deepEqual(await saveState(dialog), ['Save in Talentia', true]);
     await dialog.getByTestId('owner-login').fill('not a code');
-    assert.equal(await dialog.getByTestId('owner-problem').isVisible(), true);
+    await dialog.getByTestId('owner-problem').waitFor({ state: 'visible', timeout: 10000 });
     await dialog.getByTestId('owner-login').fill('JDOE');
     assert.match(await dialog.getByTestId('owner-suggest').innerText(), /^John DOE \(jdoe\) is in the list\.\s*Pick$/);
     await dialog.getByTestId('owner-suggest-use').click();
+    await loginOn(false);
     assert.equal(await dialog.getByTestId('owner-login').isDisabled(), true);
     assert.deepEqual((await options(dialog)).filter(([, on]) => on === 'true'), [['jdoe', 'true']]);
     assert.deepEqual(await saveState(dialog), ['Save in Talentia', false]);

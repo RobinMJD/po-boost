@@ -6,6 +6,7 @@
 // all). It only reads: "Refresh" reads Talentia's lists again, its full list too (ui/full-list.js). 1.66: any period
 // (ui/period-picker.js); a row, a cell or a total opens its POs (ui/po-drill.js); a supplier's or a department's row, its
 // page (ui/entity-link.js).
+import { financeCompanyFilter } from '../ui/companies.js';
 import { h, icon, keepFocus } from '../ui/dom.js';
 import { busyClick, toast } from '../ui/components.js';
 import { createSorter } from '../ui/sort.js';
@@ -105,7 +106,7 @@ export function renderAnalysis(ctx, root) {
   function draw() {
     if (destroyed) return;
     fullList();
-    const company = service.company || ctx.settings.company || '';
+    const company = ctx.financeCompany();
     const data = insights(stored, { today: todayIso(), scope: view.scope, period: view.period, fyStart: fyStart(), company, periods, state: view.state, also: financeAlso(ctx, view.scope) });
     const table = pivot(data.facts, { by: view.by, split: view.split, measure: view.measure, fyStart: fyStart(), months: data.months.map((m) => m.month) });
     current = { facts: data.facts, months: data.months };
@@ -140,7 +141,7 @@ export function renderAnalysis(ctx, root) {
 
   // The table as shown (Reports on): its groups, columns and totals.
   function exportTable() {
-    const company = service.company || ctx.settings.company || '';
+    const company = ctx.financeCompany();
     const data = insights(stored, { today: todayIso(), scope: view.scope, period: view.period, fyStart: fyStart(), company, periods, state: view.state, also: financeAlso(ctx, view.scope) });
     const table = pivot(data.facts, { by: view.by, split: view.split, measure: view.measure, fyStart: fyStart(), months: data.months.map((m) => m.month) });
     const many = table.columns.length > 12 || new Set(table.columns.map((k) => k.slice(0, 4))).size > 1;
@@ -168,6 +169,7 @@ export function renderAnalysis(ctx, root) {
       h('div', { class: 'seg', role: 'group', 'aria-label': t('ov.scope') }, ...SCOPES.map((id) => h('button', {
         type: 'button', class: 'seg-btn', 'aria-pressed': String(view.scope === id), 'data-testid': `ana-scope-${id}`, onclick: () => choose('scope', id),
       }, t(`ov.scope.${id}`)))),
+      financeCompanyFilter(ctx, { testId: 'ana-company', onChange: render }),
       coveredChip(ctx, { scope: view.scope, onChange: () => render(), testId: 'ana-covered' }),
       h('label', { class: 'ana-field' }, h('span', null, t('ov.period')),
         periodPicker({ value: view.period, fyStart: fyStart(), today: todayIso(), testId: 'ana-period', onChange: (next) => choose('period', next) })),
@@ -250,7 +252,7 @@ export function renderAnalysis(ctx, root) {
       'aria-label': t('drill.open', { what: `${row ? groupLabel(view.by, row) : t('ana.totals')}${c ? `, ${columnLabel(view.split, c, many)}` : ''}` }),
       onclick: () => drill(row, c),
     }, text);
-    const pageOf = (r) => ((view.by === 'supplier' || view.by === 'department') && r.key && entityOn(ctx, view.by) ? entityHref(view.by, r.key, service.company || '') : '');
+    const pageOf = (r) => ((view.by === 'supplier' || view.by === 'department') && r.key && entityOn(ctx, view.by) ? entityHref(view.by, r.key, ctx.financeCompany()) : '');
     const tr = (r) => h('tr', { 'data-key': r.key, 'data-testid': 'ana-row', class: 'ana-row', onclick: (e) => { if (!e.target.closest('button, a')) drill(r); } },
       h('th', { scope: 'row', class: 'ana-group' }, h('button', {
         type: 'button', class: 'po-link', 'data-testid': 'ana-open', 'aria-label': t('ana.open', { name: groupLabel(view.by, r) }), onclick: () => drill(r),

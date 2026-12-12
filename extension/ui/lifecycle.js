@@ -68,7 +68,7 @@ function shown(params = {}) {
   for (const [k, form] of [['month', 'long'], ['prev', 'long'], ['mon', 'short'], ['prevMon', 'short']]) {
     if (/^\d{4}-\d{2}$/.test(out[k] || '')) out[k] = monthName(out[k], form);
   }
-  for (const k of ['received', 'amount', 'left']) if (typeof out[k] === 'number') out[k] = money(out[k]);
+  for (const k of ['received', 'amount', 'left', 'missing']) if (typeof out[k] === 'number') out[k] = money(out[k]);
   for (const k of ['last', 'start', 'end', 'closedOn', 'date']) if (/^\d{4}-\d{2}-\d{2}/.test(out[k] || '')) out[k] = displayDate(out[k], lang);
   for (const k of ['dueBy', 'until', 'from', 'marked', 'safe']) if (/^\d{4}-\d{2}-\d{2}$/.test(out[k] || '')) out[k] = dayMonth(out[k]);
   // Who received: their name when known (1.66, ui/people.js).
@@ -128,7 +128,7 @@ export function noteText(note) {
   if (!note) return '';
   if (note.text) return note.text;
   const p = { ...(note.params || {}) };
-  for (const k of ['received', 'amount']) if (typeof p[k] === 'number') p[k] = money(p[k]);
+  for (const k of ['received', 'amount', 'missing']) if (typeof p[k] === 'number') p[k] = money(p[k]);
   if (typeof p.when === 'number') p.when = whenText({ ts: p.when, time: false });
   return t(note.key, p);
 }
@@ -391,6 +391,7 @@ function markerIcon(status) {
 function stepTitle(s) {
   if (s.id === 'receipt' && s.status === 'current') return t(s.partial ? 'tl.receipt.partial' : 'tl.receipt.current');
   if (s.id === 'receipt' && s.status === 'done' && s.closed) return t('tl.receipt.closed');
+  if (s.id === 'receipt' && s.marked) return t('tl.receipt.marked');
   const key = `tl.${s.id}.${s.status}`;
   const text = t(key);
   return text === key ? t(`tl.${s.id}`) : text;
@@ -424,6 +425,7 @@ function stepDetails(ctx, life, s, { amounts = true } = {}) {
     case 'receipt:current': return [s.partial ? (amounts ? detail(t('tl.receivedOf', { received: money(s.received), amount: money(s.amount) })) : null) : detail(t('tl.receipt.waitText'))];
     case 'receipt:done': return [s.closed ? detail(t('tl.receipt.closedText')) : amounts ? detail(t('tl.receivedAll', { amount: money(s.amount) })) : null];
     case 'receipt:upcoming': return [detail(t('tl.receipt.upcomingText'), 'muted')];
+    case 'receipt:attention': return s.marked && amounts ? [detail(t('tl.receivedOf', { received: money(s.received), amount: money(s.amount) }), 'warn-text')] : [];
     default: return [];
   }
 }

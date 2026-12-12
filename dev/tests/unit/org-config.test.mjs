@@ -51,7 +51,7 @@ describe('organization settings', () => {
     assert.deepEqual(keys(parseOrgSettings('{not json')), ['org.err.json']);
     assert.deepEqual(keys(parseOrgSettings('[]')), ['org.err.notSettings']);
     assert.deepEqual(keys(parseOrgSettings({ format: 'something-else', ...minimal })), ['org.err.notSettings']);
-    assert.deepEqual(keys(parseOrgSettings({ version: 2, ...minimal })), ['org.err.version']);
+    assert.deepEqual(keys(parseOrgSettings({ version: 3, ...minimal })), ['org.err.version']);
     assert.deepEqual(keys(parseOrgSettings('x'.repeat(MAX_ORG_BYTES + 1))), ['org.err.tooLarge']);
     assert.deepEqual(keys(parseOrgSettings({ talentia: { url: 'https://acme.finance.talentiacloud.com', signInName: 'a/b' } })), ['org.err.signInName']);
     assert.deepEqual(keys(parseOrgSettings({ talentia: { signInName: 'acme' } })), ['org.err.talentiaUrl']);

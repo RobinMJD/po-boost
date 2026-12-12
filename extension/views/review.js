@@ -2,6 +2,8 @@ import { h, icon, clear } from '../ui/dom.js';
 import { openExternal } from '../ui/open.js';
 import { openModal, toast, busyClick } from '../ui/components.js';
 import { t, tn, getLanguage, errorText } from '../lib/i18n.js';
+import { refOf } from '../lib/po-links.js';
+import { continuationOf } from '../lib/continuation.js';
 import { draftTotal, fingerprint, findPossibleDuplicates, cloneAsNewDraft, draftSignature, lineReference, ownReference } from '../lib/model.js';
 import { displayMoney, displayNumber, displayDate, lineTotal, todayIso, numberFormat, localeOf } from '../lib/format.js';
 import * as store from '../lib/store.js';
@@ -81,6 +83,13 @@ export function openReview(ctx, draft, { onFinished, onUseAgain }) {
   };
   // The requester this review shows: the PO is sent for them only (1.64.4).
   const requester = reviewRequester(service);
+  // Made from a PO (1.70, lib/po-links.js): linked to it once sent, as its next one. A renewal is, unless unticked; any
+  // other copy asks, advised by how alike the two are (lib/continuation.js): the same key attributes, Yes chosen; else no
+  // answer chosen, what changed said.
+  const linkFrom = refOf(draft.copiedFrom?.from);
+  const renewal = !!linkFrom && draft.copiedFrom?.kind === 'renewal';
+  const likeness = linkFrom && !renewal ? continuationOf(draft, draft.copiedFrom.basis) : null;
+  state.link = !linkFrom ? false : renewal || likeness?.verdict === 'continuation' ? true : null;
   // Codes Talentia could not check in advance (no PO of this nature to read them from) need the user's explicit word.
   // Codes typed by hand are fine once Talentia checked them live.
   const unverified = () => state.codes != null && !state.codes.live;
@@ -163,11 +172,39 @@ export function openReview(ctx, draft, { onFinished, onUseAgain }) {
       renderCodesCheck(),
       renderDuplicates(),
       renderBudgetCheck(),
+      renderLinkChoice(),
       h('label', { class: 'check-row' },
         h('input', { type: 'checkbox', checked: state.confirmed, 'data-testid': 'confirm-checkbox', onchange: (e) => { state.confirmed = e.target.checked; renderFooter(); } }),
         h('span', null, h('b', null, t('rv.confirm')))));
     modal.setContent(body);
     renderFooter();
+  }
+
+  // Whether to link the new PO to the one it was made from (1.70).
+  function renderLinkChoice() {
+    if (!linkFrom) return null;
+    if (renewal) {
+      return h('div', { class: 'review-block rv-link', 'data-testid': 'review-link' },
+        h('label', { class: 'check-row', style: { marginBottom: 0 } },
+          h('input', { type: 'checkbox', checked: state.link === true, 'data-testid': 'review-link-box', onchange: (e) => { state.link = e.target.checked; renderFooter(); } }),
+          h('span', null, h('b', null, t('lk.rv.renewal', { po: linkFrom.number })), h('span', { class: 'help', style: { display: 'block' } }, t('lk.rv.help', { po: linkFrom.number })))));
+    }
+    const fieldText = (c) => t(`lk.ch.${c.field}`, { from: c.from || '—', to: c.to || '—' });
+    const advice = likeness.verdict === 'continuation'
+      ? t('lk.rv.same', { changed: likeness.changed.length ? fieldText(likeness.changed[0]) : '' })
+      : t(likeness.verdict === 'different' ? 'lk.rv.different' : 'lk.rv.unsure');
+    const choice = (value, label) => h('label', { class: 'pref-check' },
+      h('input', {
+        type: 'radio', name: 'rv-link', value, checked: state.link === (value === 'yes'), 'data-testid': `review-link-${value}`,
+        onchange: () => { state.link = value === 'yes'; renderFooter(); },
+      }), h('span', null, label));
+    return h('div', { class: `review-block rv-link${likeness.verdict === 'continuation' ? '' : ' warn'}`, 'data-testid': 'review-link', 'data-verdict': likeness.verdict },
+      h('h4', null, icon('layers', { size: 14 }), t('lk.rv.question', { po: linkFrom.number })),
+      h('p', { class: 'help', 'data-testid': 'review-link-advice' }, advice),
+      likeness.verdict !== 'continuation' && likeness.changed.length ? h('ul', { class: 'rv-link-changes', 'data-testid': 'review-link-changes' },
+        ...likeness.changed.map((c) => h('li', { 'data-field': c.field }, fieldText(c)))) : null,
+      h('div', { class: 'rv-link-choices' }, choice('yes', t('lk.rv.yes', { po: linkFrom.number })), choice('no', t('lk.rv.no'))),
+      h('p', { class: 'help' }, t('lk.rv.help', { po: linkFrom.number })));
   }
 
   const itemLabel = (i) => state.codes?.labels?.[i]?.item || draft.lines[i].item.label;
@@ -257,6 +294,7 @@ export function openReview(ctx, draft, { onFinished, onUseAgain }) {
       [!!state.codes?.problems.length, 'refused-codes'], [state.matches.length > 0 && !state.ackDup, 'ack-duplicate'],
       [unverified() && !state.ackUnverified, 'ack-unverified'], [dupIncomplete() && !state.ackIncomplete, 'ack-incomplete'],
       [service.state.status !== 'connected', 'session'], [requester.changed(), 'requester'], [!!ctx.sending || state.sending, 'sending'],
+      [state.link == null, 'link-answer'],
     ].filter(([blocked]) => blocked).map(([, why]) => why);
   }
   const canSend = () => sendBlockers().length === 0;
@@ -267,6 +305,7 @@ export function openReview(ctx, draft, { onFinished, onUseAgain }) {
     const connected = st === 'connected';
     modal.setFooter([
       connected ? null : h('span', { class: 'foot-note', 'data-testid': 'review-signed-out' }, icon('lock', { size: 14 }), t('rv.signInToSend')),
+      state.link == null && linkFrom ? h('span', { class: 'foot-note', 'data-testid': 'review-link-needed' }, icon('layers', { size: 14 }), t('lk.rv.answer', { po: linkFrom.number })) : null,
       ['signed_out', 'expired'].includes(st) && !ctx.signInFlow?.state
         ? h('button', { type: 'button', class: 'btn', 'data-testid': 'review-signin', onclick: busyClick(() => ctx.signIn(), { quiet: true }) }, icon('login', { size: 16 }), t('s.signInAgain')) : null,
       h('button', { type: 'button', class: 'btn', 'data-testid': 'review-cancel', onclick: () => modal.close() }, t('rv.cancel')),
@@ -422,6 +461,10 @@ export function openReview(ctx, draft, { onFinished, onUseAgain }) {
       };
       await addHistory(entry);
       state.sentRecord = entry;
+      // Linked to the PO it was made from, as the user said (1.70): waits in this browser until each can hold the text.
+      if (state.link === true && linkFrom && res.poNumber) {
+        ctx.links?.link(linkFrom, { company: String(draft.company || ''), number: String(res.poNumber) }).catch((err) => toast(errorText(err), 'bad', 8000));
+      }
       if (!res.reason) {
         await ctx.deleteDraft(draft.id);
         await ctx.startNewDraft();
@@ -529,7 +572,7 @@ export function openReview(ctx, draft, { onFinished, onUseAgain }) {
       h('button', { type: 'button', class: 'btn', 'data-testid': 'open-talentia', onclick: openTalentia }, icon('external', { size: 16 }), t('res.openTalentia')),
       h('button', {
         type: 'button', class: 'btn', 'data-testid': 'use-again-after-send', onclick: () => {
-          const copy = cloneAsNewDraft(draft, { copiedFrom: { kind: 'history', label: `PO ${res.poNumber}` } });
+          const copy = cloneAsNewDraft(draft, { copiedFrom: { kind: 'history', label: `PO ${res.poNumber}`, from: { company: String(draft.company || ''), number: String(res.poNumber) } } });
           state.finished = 'reuse';
           modal.close();
           onUseAgain?.(copy);
@@ -647,7 +690,7 @@ export function openReview(ctx, draft, { onFinished, onUseAgain }) {
       h('button', { type: 'button', class: 'btn', 'data-testid': 'open-talentia', onclick: openTalentia }, icon('external', { size: 16 }), t('res.openTalentia')),
       h('button', {
         type: 'button', class: 'btn primary', 'data-testid': 'result-make-copy', onclick: () => {
-          const copy = cloneAsNewDraft(draft, { copiedFrom: { kind: 'draft', label: j.poNumber ? `PO ${j.poNumber}` : draft.description } });
+          const copy = cloneAsNewDraft(draft, { copiedFrom: { kind: 'draft', label: j.poNumber ? `PO ${j.poNumber}` : draft.description, ...(j.poNumber ? { from: { company: String(draft.company || ''), number: String(j.poNumber) } } : {}) } });
           state.finished = 'reuse';
           modal.close();
           onUseAgain?.(copy);

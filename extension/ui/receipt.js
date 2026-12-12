@@ -10,6 +10,7 @@ import { TalentiaError, ErrorKind } from '../lib/talentia/http.js';
 import { lockBanner } from './receipt-lock.js';
 import { orderKey } from '../lib/po-key.js';
 import { nameOfLogin } from './people.js';
+import { planForReceipt, planDateProblem } from './companion.js';
 
 // Entering a receipt of an approved PO (1.36). Its lines come from Talentia's view (read-only); PO Boost checks the
 // quantities itself as they are typed, and nothing is sent to Talentia meanwhile: opening Talentia's receipt page locks
@@ -27,6 +28,9 @@ export function openReceiptDialog(ctx, order, { onDone = null } = {}) {
   // The PO in units, when known (its lines', or days at the rate the user entered: lib/po-rates.js unitsOfPo, 1.53).
   let units = null;
   let lines = null;
+  // A companion's receipt plan for this PO (1.69, ui/companion.js): what it fills in, once its checks passed on the lines
+  // just read.
+  let planned = null;
   let earlier = null;
   let lastMonth = null;
   let dateField = null;
@@ -74,6 +78,7 @@ export function openReceiptDialog(ctx, order, { onDone = null } = {}) {
       if (!read.lines?.length) throw new TalentiaError(ErrorKind.PROTOCOL, `No line of PO ${order.number} could be read.`, { i18n: { key: 'err.receiptNoLines', params: { po: order.number } } });
       plan = receiptPlan(order, read.lines);
       units = unitsOfPo(read.lines, order, rateOf(ctx.poRates, order));
+      planned = planForReceipt(ctx, order, read.lines, plan);
       earlier = unconfirmed;
       lines = null;
       entry();
@@ -105,10 +110,12 @@ export function openReceiptDialog(ctx, order, { onDone = null } = {}) {
     lines.setDisabled(booking);
     const res = lines.paint();
     drawFigures(res);
-    submitBtn.disabled = booking || !res.ready;
+    // Quantities a receipt plan filled in are for its month only (1.69).
+    const dated = planDateProblem(planned, date);
+    submitBtn.disabled = booking || !res.ready || !!dated;
     submitBtn.lastChild.textContent = t('rd.submit', { amount: money(res.amount) });
     why.textContent = booking ? '' : res.invalid || res.lines.some((l) => l.over) ? t('rd.why.fix')
-      : res.overTotal ? t('rd.why.overTotal', { left: money(plan.left) }) : !res.entered ? t('rd.why.none') : '';
+      : res.overTotal ? t('rd.why.overTotal', { left: money(plan.left) }) : !res.entered ? t('rd.why.none') : dated || '';
   }
 
   // Received already this month (Talentia's list says its latest receipt): said first, a new one adds to it.
@@ -121,10 +128,13 @@ export function openReceiptDialog(ctx, order, { onDone = null } = {}) {
 
   // The quantities typed are kept when coming back from Talentia's answer.
   function entry() {
-    lines = lines || receiptLines(plan, { prefix: 'rd', units, onChange: paint });
+    if (!lines) {
+      lines = receiptLines(plan, { prefix: 'rd', units, notes: planned?.notes, onChange: paint });
+      if (planned?.fills.size) lines.prefill(planned.fills);
+    }
     // The receipt date: today unless changed (last month's last day in one click while it is still open); sent to Talentia
     // with the receipt. Kept when coming back.
-    dateField = dateField || receiptDateField(ctx, { id: 'rd-date', prefix: 'rd', help: t('rd.dateHelp'), lastMonth, onChange: (iso) => { date = iso; } });
+    dateField = dateField || receiptDateField(ctx, { id: 'rd-date', prefix: 'rd', help: t('rd.dateHelp'), lastMonth, onChange: (iso) => { date = iso; paint(); } });
     const supplier = order.supplierName || order.supplierCode;
     m.setContent(h('div', { class: 'rd' },
       h('p', { class: 'rd-po' }, h('b', null, order.description || ''), supplier ? h('span', { class: 'muted' }, ` · ${supplier}`) : null),
@@ -132,6 +142,7 @@ export function openReceiptDialog(ctx, order, { onDone = null } = {}) {
       earlier ? h('div', { class: 'banner warn', 'data-testid': 'rd-unconfirmed' }, icon('alert'),
         h('div', { class: 'grow' }, t('rd.unconfirmed', { amount: money(earlier.amount), date: displayDate(earlier.date, lang), po: order.number }))) : null,
       alreadyThisMonth(),
+      planned?.banner || null,
       figures, dateField.el,
       lines.el,
       h('p', { class: 'rd-note' }, icon('info', { size: 14 }), h('span', null, t('rd.note')))));
@@ -144,7 +155,7 @@ export function openReceiptDialog(ctx, order, { onDone = null } = {}) {
 
   async function book() {
     const res = lines?.check();
-    if (!res?.ready || booking) return;
+    if (!res?.ready || booking || planDateProblem(planned, date)) return;
     const ok = await confirmDialog({
       title: t('rd.confirmTitle'), text: t('rd.confirmText', { amount: money(res.amount), po: order.number, date: displayDate(date, lang) }), confirmLabel: t('rc.receive'),
     });

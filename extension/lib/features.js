@@ -6,6 +6,7 @@
 // receiving purchase orders needs is never optional: the new PO form with its checks and duplicate protection, Purchase
 // orders (approvals and receipts) and each PO's details with its attachments, Settings & help with backups.
 
+import { companiesSetting } from './companies.js';
 import { columnsSetting, exportColumnsSetting } from './stages.js';
 import { CREATE_MODES } from './wizard.js';
 import { coveringOf } from './cover.js';
@@ -125,6 +126,10 @@ export const interfaceOf = (settings) => ({
   exportColumns: exportColumnsSetting(settings?.exportColumns),
   role: roleSetting(settings?.role),
   savedViews: savedViewsSetting(settings?.savedViews),
+  // PO Boost's own texts shown in a PO's Notes tab (1.70, ui/shared-notes.js): null until chosen.
+  technicalNotes: typeof settings?.technicalNotes === 'boolean' ? settings.technicalNotes : null,
+  // The companies listed (1.71, lib/companies.js): their codes, null until chosen (all of them).
+  companies: companiesSetting(settings?.companies),
 });
 
 // Settings with an interface (interfaceOf's shape) applied, the other settings kept.
@@ -140,6 +145,8 @@ export const withInterface = (settings, value) => ({
   ...(exportColumnsSetting(value.exportColumns) ? { exportColumns: exportColumnsSetting(value.exportColumns) } : {}),
   ...(roleSetting(value.role) ? { role: value.role } : {}),
   ...(savedViewsSetting(value.savedViews) ? { savedViews: savedViewsSetting(value.savedViews) } : {}),
+  ...(typeof value.technicalNotes === 'boolean' ? { technicalNotes: value.technicalNotes } : {}),
+  ...(companiesSetting(value.companies) ? { companies: companiesSetting(value.companies) } : {}),
 });
 
 // Settings with feature `id` turned on or off (the advanced view's choice, kept whatever the view).

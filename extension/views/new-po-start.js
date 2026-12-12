@@ -10,7 +10,9 @@ import { poBoostTag } from '../ui/lifecycle.js';
 import { isOn, hrefOf } from '../lib/features.js';
 import { STEPS, matchesQuery } from '../lib/wizard.js';
 
-const fromSent = (hi, po) => async () => ({ draft: cloneAsNewDraft(hi.draft, { copiedFrom: { kind: 'history', label: po ? `PO ${po}` : hi.draft.description } }) });
+const fromSent = (hi, po) => async () => ({
+  draft: cloneAsNewDraft(hi.draft, { copiedFrom: { kind: 'history', label: po ? `PO ${po}` : hi.draft.description, ...(po ? { from: { company: String(hi.draft.company || ''), number: String(po) } } : {}) } }),
+});
 const talentiaLoad = (service, o) => async () => {
   toast(t('sf.loadingPo', { po: o.number }), 'info');
   const details = await service.orderDetails(o);

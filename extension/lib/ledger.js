@@ -3,11 +3,12 @@
 // (ENRDE): a PO received in full or closed is in neither, but in the receipts function's lists of them (1.65: read with
 // its "Tous" list, lib/talentia/service.js loadClosedOrders; `listedAs` says which). The Finance pages count POs from here.
 // Talentia's data: it stays in this browser and is never in backups. A PO is forgotten 3 years after Talentia last listed
-// it; 5,000 POs at most (those listed last).
+// it; 12,000 POs at most (those listed last: 1.71, several companies).
 import { poKey } from './po-key.js';
 import { isoDay } from './days.js';
+import { inScope, scopeCompanies } from './companies.js';
 
-export const LEDGER_RETENTION = Object.freeze({ days: 1096, max: 5000 });
+export const LEDGER_RETENTION = Object.freeze({ days: 1096, max: 12000 });
 // A PO Talentia lists unchanged is written again (its "last seen" time) at most this often.
 const REFRESH_MS = 12 * 3600 * 1000;
 const DAY = 24 * 3600 * 1000;
@@ -51,7 +52,8 @@ const firstReceiptOf = (old, values) => {
   return known && (!values.lastReceipt || known < values.lastReceipt) ? known : values.lastReceipt;
 };
 
-// The ledger once Talentia listed `orders` (one company's lists). `lists`: which lists they are:
+// The ledger once Talentia listed `orders` (the lists of `company`: one company, or several read together, 1.71: their
+// scope key, lib/companies.js). `lists`: which lists they are:
 //   'open'    Talentia's usual lists, as TalentiaService.setOrders has them. `complete`: both were read in full, so a PO of
 //             `company` they no longer show has left them (`goneAt`); listed again, it is back. A PO the lists of POs
 //             received in full or closed show (`listedAs`) is not in them by design: it stays as those said (1.65).
@@ -79,14 +81,15 @@ export function recordOrders(stored, orders, { company = '', complete = false, n
   }
   if (complete && company) {
     for (const [key, e] of Object.entries(prev)) {
-      if (!isMap(e) || e.company !== company || e.goneAt || listed.has(key) || !!e.listedAs !== closedLists) continue;
+      if (!isMap(e) || !inScope(company, e.company) || e.goneAt || listed.has(key) || !!e.listedAs !== closedLists) continue;
       pos[key] = { ...e, goneAt: now };
       changed = true;
     }
     // Read again at each Refresh, and as PO Boost connects or a page opens once 6 hours old (1.66): written again at most
     // every REFRESH_MS, not each time.
-    if (closedLists && !(now - (Number(full[company]) || 0) < REFRESH_MS)) {
-      full = { ...full, [company]: now };
+    const each = scopeCompanies(company);
+    if (closedLists && each.some((c) => !(now - (Number(full[c]) || 0) < REFRESH_MS))) {
+      full = { ...full, ...Object.fromEntries(each.map((c) => [c, now])) };
       changed = true;
     }
   }
@@ -94,11 +97,16 @@ export function recordOrders(stored, orders, { company = '', complete = false, n
 }
 
 // When `company`'s lists of POs received in full and closed POs were last read in full (1.65; '' = the latest of any
-// company), or null.
+// company; several companies' scope key, 1.71: the oldest of theirs, null when one never was), or null.
 export function fullListAt(stored, company = '') {
   const full = fullOf(stored);
-  const times = (company ? [full[company]] : Object.values(full)).map(Number).filter((n) => Number.isFinite(n) && n > 0);
-  return times.length ? Math.max(...times) : null;
+  const valid = (n) => Number.isFinite(n) && n > 0;
+  if (!company) {
+    const times = Object.values(full).map(Number).filter(valid);
+    return times.length ? Math.max(...times) : null;
+  }
+  const times = scopeCompanies(company).map((c) => Number(full[c]));
+  return times.length && times.every(valid) ? Math.min(...times) : null;
 }
 
 // The retention above (at start). Returns `stored` itself when nothing goes.

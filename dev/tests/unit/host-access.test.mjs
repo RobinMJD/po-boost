@@ -121,6 +121,15 @@ describe('host access: a settings link', () => {
     assert.deepEqual((await readOrgLink(LINK)).problems.map((p) => p.key), ['org.err.urlRedirect']);
   });
 
+  it('a link that needs signing in (401, 403) says to save the file and load it; other errors stay as they were (1.72)', async () => {
+    for (const status of [401, 403]) {
+      fakeBrowser({ answer: () => ({ type: 'basic', ok: false, status, redirected: false, url: LINK, headers: new Headers(), text: async () => '' }) });
+      assert.deepEqual((await readOrgLink(LINK)).problems, [{ key: 'org.err.signIn', params: { status } }], String(status));
+    }
+    fakeBrowser({ answer: () => ({ type: 'basic', ok: false, status: 404, redirected: false, url: LINK, headers: new Headers(), text: async () => '' }) });
+    assert.deepEqual((await readOrgLink(LINK)).problems.map((p) => p.key), ['org.err.fetch']);
+  });
+
   it('reads the file, then lets its site go unless settings name it, the ones saved since by another tab too', async () => {
     fakeBrowser({ answer: () => ok(file()) });
     const read = await readOrgLink(LINK);

@@ -229,7 +229,11 @@ export function renderNewPo(ctx, root) {
     await ctx.setActiveDraft({
       ...structuredClone(draft), department: from.department, nature: from.nature, linesSplit: from.linesSplit,
       lines: from.lines.map((l) => ({ ...l, quantity: null })), updatedAt: Date.now(),
-      copiedFrom: { kind: 'like', label: kept.label || s.title, ...(kept.headerOnly ? { headerOnly: true } : {}), ...(kept.truncated ? { truncated: kept.truncated } : {}) },
+      copiedFrom: {
+        kind: 'like', label: kept.label || s.title, ...(kept.headerOnly ? { headerOnly: true } : {}), ...(kept.truncated ? { truncated: kept.truncated } : {}),
+        // The PO it is like, and what it was (1.70): its review asks whether the new PO continues it.
+        ...(kept.from ? { from: kept.from, basis: kept.basis } : {}),
+      },
     });
     loaded.after?.();
     ctx.navigate('new', guided ? { step: 'order' } : null);
@@ -1078,7 +1082,7 @@ export function renderNewPo(ctx, root) {
   }
 
   async function makeCopy() {
-    const copy = cloneAsNewDraft(draft, { copiedFrom: { kind: 'draft', label: journal?.poNumber ? `PO ${journal.poNumber}` : draft.description } });
+    const copy = cloneAsNewDraft(draft, { copiedFrom: { kind: 'draft', label: journal?.poNumber ? `PO ${journal.poNumber}` : draft.description, ...(journal?.poNumber ? { from: { company: String(draft.company || ''), number: String(journal.poNumber) } } : {}) } });
     await ctx.startNewDraft(copy);
     rerender();
   }

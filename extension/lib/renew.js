@@ -176,7 +176,11 @@ export function renewDraft(source, { order, period, today = todayIso(), lang = '
   const desc = again(source.description || '');
   const text = desc.changed ? 'updated' : desc.named ? 'kept' : 'none';
   const draft = cloneAsNewDraft(source, {
-    copiedFrom: { ...copiedFrom, kind: 'renewal', label: `PO ${order.number}`, next: { start: next.start, end: next.end }, text },
+    copiedFrom: {
+      ...copiedFrom, kind: 'renewal', label: `PO ${order.number}`, next: { start: next.start, end: next.end }, text,
+      // The PO renewed (1.70): the new one is linked to it as its next once sent, unless the user unticks it.
+      from: { company: String(order.company || source.company || ''), number: String(order.number) },
+    },
   });
   draft.description = desc.text;
   draft.headerNote = again(draft.headerNote).text;

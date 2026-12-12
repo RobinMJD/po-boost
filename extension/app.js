@@ -12,7 +12,7 @@ import * as store from './lib/store.js';
 import { setLanguage, getLanguage, t, tn, errorText } from './lib/i18n.js';
 import { newDraft, isEmptyDraft } from './lib/model.js';
 import { h, icon, logo, clear, debounce } from './ui/dom.js';
-import { toast, busyClick, openModal } from './ui/components.js';
+import { toast, busyClick, openModal, confirmDialog } from './ui/components.js';
 import { openExternal } from './ui/open.js';
 import { installTooltips, hideTooltip } from './ui/tooltip.js';
 import { recordOrders } from './lib/ledger.js';
@@ -54,13 +54,19 @@ import { setDemoAddresses, demoAddress } from './lib/demo/guard.js';
 import { watchIconBadge } from './ui/icon-badge.js';
 import { createFreshness } from './ui/freshness.js';
 import { isLocal } from './ui/install-mark.js';
+import { RELOAD_REOPEN } from './lib/install.js';
 import { createOwnership } from './lib/talentia/owners.js';
+import { createLinks } from './lib/talentia/links.js';
+import { knownName as knownPersonName } from './lib/people.js';
 import { tagOwners, mineOf } from './lib/owner.js';
 import { withMine } from './lib/ledger.js';
 import { installLastLists } from './ui/last-lists.js';
 import { whenShown, everyWhileShown } from './lib/visibility.js';
 import { usePrefsStorage } from './lib/prefs-memory.js';
 import { savedViewsNav } from './ui/saved-views.js';
+import { companiesSetting, scopeKey, scopeCompanies } from './lib/companies.js';
+import { showCompanyColumn } from './lib/stages.js';
+import { financeCompany } from './ui/companies.js';
 
 const VERSION = chrome.runtime.getManifest().version;
 
@@ -202,7 +208,8 @@ ctx.setActiveDraft = async (draft) => {
 // Makes `source` (or a new empty draft) the draft being edited. An empty previous draft is dropped; any other one stays
 // in My purchase orders > Drafts, and the user is told so (unless the caller deletes it itself).
 ctx.startNewDraft = async (source = null, { notifyKept = true } = {}) => {
-  const company = ctx.service.company || ctx.settings.company || '';
+  // A new PO's company: the user's own in Talentia (1.71), else the one connected to.
+  const company = ctx.service.state.user?.company || ctx.service.company || ctx.settings.company || '';
   const draft = source || newDraft({ company });
   if (!draft.company) draft.company = company;
   const previous = ctx.draft;
@@ -327,7 +334,26 @@ function renderBrand() {
 
 // A local copy, loaded unpacked (1.66, ui/install-mark.js): said by the version.
 function localTag() {
-  return h('span', { class: 'local-tag', 'data-testid': 'local-tag', title: t('app.localTip') }, t('app.local'));
+  return h('span', { class: 'local-tag', 'data-testid': 'local-tag', title: t('app.localTip'), ondblclick: () => reloadFromFiles() }, t('app.local'));
+}
+
+// A local copy reloaded from its files (1.73): double-click on "Local". Never during a write in any tab (refused, said);
+// asked first, as every PO Boost tab closes. The background reopens this page once PO Boost is back (RELOAD_REOPEN).
+let reloading = false;
+async function reloadFromFiles() {
+  if (!isLocal() || reloading) return;
+  if (ctx.sending || ctx.attaching > 0 || store.isWriting((await navigator.locks?.query?.())?.held || [])) {
+    toast(t('app.reloadBusy'), 'bad', 7000);
+    return;
+  }
+  if (!(await confirmDialog({ title: t('app.reloadTitle'), text: t('app.reloadText'), confirmLabel: t('app.reloadGo') }))) return;
+  if (store.isWriting((await navigator.locks?.query?.())?.held || [])) {
+    toast(t('app.reloadBusy'), 'bad', 7000);
+    return;
+  }
+  reloading = true;
+  await chrome.storage.local.set({ [RELOAD_REOPEN]: { hash: location.hash || '', at: Date.now() } });
+  chrome.runtime.reload();
 }
 
 // Amounts hidden for a demo (ui/money-mask.js): on or off in one click, beside the language.
@@ -400,6 +426,10 @@ function applySettings(next) {
   if (JSON.stringify(before.savedViews ?? null) !== JSON.stringify(ctx.settings.savedViews ?? null)) renderNav();
   // Covering for someone else now (1.67): the Finance pages' "+ Covered" shows, or goes, at once.
   const coveringChanged = JSON.stringify(before.covering ?? []) !== JSON.stringify(ctx.settings.covering ?? []);
+  // Other companies chosen (1.71, here or in another tab): the lists are read again for them.
+  if (scopeKey(companiesSetting(before.companies) || []) !== scopeKey(companiesSetting(ctx.settings.companies) || [])) {
+    ctx.service.setWantedCompanies(companiesSetting(ctx.settings.companies)).catch(() => {});
+  }
   if (sameInterface(before, ctx.settings)) {
     if (coveringChanged && ['overview', 'analysis', 'reports'].includes(ctx.route)) renderRoute();
     return;
@@ -450,7 +480,7 @@ function renderTopbar() {
   const pill = h('span', { class: `pill ${STATUS_STYLE[st] || ''}`, 'data-testid': 'session-pill', 'data-status': st },
     h('span', { class: 'dot' }),
     st === 'connected' ? connectedLabel() : label,
-    st === 'connected' && user ? h('small', null, `· ${ctx.service.state.requesterLabel || user.userName} · ${ctx.service.company}`) : null);
+    st === 'connected' && user ? h('small', null, `· ${ctx.service.state.requesterLabel || user.userName} · ${ctx.service.company}${ctx.service.companies.length > 1 ? ` +${ctx.service.companies.length - 1}` : ''}`) : null);
   const actions = [];
   if (['signed_out', 'expired'].includes(st)) {
     // Every Sign in button waits quietly: the sign-in banner shows the wait (one loading animation, 1.44.3).
@@ -538,7 +568,37 @@ function renderChrome() {
   renderVdocHelp();
 }
 
-ctx.connect = () => ctx.service.connect({ company: ctx.draft?.company || ctx.settings.company });
+ctx.connect = () => {
+  // The companies listed (1.71): those chosen in Settings & help, else all those Talentia offers.
+  ctx.service.wantedCompanies = companiesSetting(ctx.settings.companies);
+  return ctx.service.connect({ company: ctx.draft?.company || ctx.settings.company });
+};
+// The companies the pages count (1.71, lib/companies.js scopeKey: '' = all of those kept).
+ctx.scope = () => ctx.service.scope || ctx.keptScope || ctx.settings.company || '';
+// The company the Finance pages count (1.71: their company filter, ui/companies.js).
+ctx.financeCompany = () => financeCompany(ctx);
+// The companies Talentia offered the user when last asked (1.71: Settings & help shows them signed out too).
+ctx.companyChoices = () => (ctx.service.state.companyChoices?.length ? ctx.service.state.companyChoices : ctx.keptCompanyChoices || []);
+// Several companies listed (1.71): the lists' default columns show each PO's company, once the POs read really come from
+// more than one (1.73: a user whose POs are all in one company keeps the room for their descriptions).
+const followCompanies = () => {
+  if (scopeCompanies(ctx.scope()).length < 2) return showCompanyColumn(false);
+  const seen = new Set();
+  for (const o of [...(ctx.service.orders || []), ...(ctx.service.closedOrders?.orders || [])]) {
+    if (o?.company) seen.add(o.company);
+    if (seen.size > 1) break;
+  }
+  return showCompanyColumn(seen.size > 1);
+};
+ctx.service.addEventListener('orders', followCompanies);
+ctx.service.addEventListener('closed', followCompanies);
+ctx.service.addEventListener('state', () => {
+  followCompanies();
+  const list = ctx.service.state.companyChoices;
+  if (!Array.isArray(list) || !list.length || JSON.stringify(list) === JSON.stringify(ctx.keptCompanyChoices || [])) return;
+  ctx.keptCompanyChoices = list;
+  store.set(store.KEYS.companyChoices, { origin: CONFIG.baseUrl, at: Date.now(), list }).catch(() => {});
+});
 
 // Every sign-in opens in a tab of a temporary "PO Boost" tab group, in the background (1.44).
 ctx.authTabs = createAuthTabs({ api: chrome, log: (entry) => ctx.service.logFn(entry) });
@@ -677,7 +737,24 @@ ctx.service.addEventListener('closed', tagLists);
 ctx.ownership = createOwnership({
   service: ctx.service, store, events: ctx.ownerEvents, busy: () => ctx.sending || ctx.attaching > 0,
   onOwners: (owners) => { ctx.owners = owners; },
+  // Every PO's texts read: its linked POs too (1.70).
+  onTexts: (order, notes, options) => ctx.links?.read(order, notes, options),
 });
+// Linked POs (1.70, lib/po-links.js, lib/talentia/links.js): read with the owners' texts, written on both POs, waiting in
+// this browser while one cannot hold a text yet; `ctx.linkEvents` says 'change' as they change.
+ctx.linkEvents = new EventTarget();
+ctx.links = createLinks({
+  service: ctx.service, store, events: ctx.linkEvents, busy: () => ctx.sending || ctx.attaching > 0,
+  me: () => {
+    const login = String(ctx.service.state.requester || '').trim();
+    return { login, name: knownPersonName(login) || String(ctx.service.state.requesterLabel || '').trim() };
+  },
+  alsoRead: (order, notes) => { ctx.ownership.read(order, notes).catch(() => {}); },
+});
+// Talentia's lists read: what waits is written where it now can be (once the tab shows).
+const flushLinks = () => { if (!ctx.service.receptionLoading) whenShown('links', () => ctx.links.flush().catch(() => {})); };
+ctx.service.addEventListener('orders', flushLinks);
+ctx.service.addEventListener('closed', flushLinks);
 ctx.ownerEvents.addEventListener('change', debounce(() => {
   if (ctx.stale) return;
   tagLists();
@@ -691,7 +768,11 @@ ctx.ownerEvents.addEventListener('change', debounce(() => {
 const scanOwners = () => { if (!ctx.service.receptionLoading) whenShown('owners', () => ctx.ownership.scan()); };
 ctx.service.addEventListener('orders', scanOwners);
 ctx.service.addEventListener('closed', scanOwners);
-store.onChange((changes) => { if (!store.isReset(changes)) ctx.ownership.follow(changes); });
+store.onChange((changes) => {
+  if (store.isReset(changes)) return;
+  ctx.ownership.follow(changes);
+  ctx.links.follow(changes);
+});
 
 // Talentia's POs received in full and closed POs, read (1.52): the pages showing them follow. The ledger keeps what those
 // lists say, for the Finance pages (1.65): they follow its change.
@@ -709,7 +790,8 @@ ctx.service.addEventListener('orders', () => {
   // The lists and their company as told (the service tells only its current company's): read now, not once the writes
   // below run (another company may be chosen meanwhile, 1.64.1).
   const orders = ctx.service.orders || [];
-  const company = ctx.service.company;
+  // The companies listed (1.71: their scope key, lib/companies.js).
+  const company = ctx.service.scope;
   if (orders.length) store.update(store.KEYS.history, (all) => withLastSeen(all, orders) || all, []).catch(() => {});
   if (orders.length) syncMarks(orders).catch(() => {});
   // Each approved PO's latest receipt, month by month (lib/receipt-months.js): Talentia's lists only show the latest.
@@ -809,6 +891,10 @@ ctx.setPoRate = (order, rate) => store.update(store.KEYS.poRates, (v) => withPoR
 // kept in memory too, every tab following (`ctx.noteEvents` says 'change').
 ctx.poNotes = {};
 ctx.noteEvents = new EventTarget();
+// The companion's receipt plan last imported (1.69, ui/companion.js planNow: only while its month is open); 'change' as
+// it is imported, removed, or changed in another tab.
+ctx.companionPlan = null;
+ctx.planEvents = new EventTarget();
 ctx.setPoNote = (order, text) => store.update(store.KEYS.poNotes, (v) => withPoNote(v, order, text), {})
   .then((saved) => {
     ctx.poNotes = notesMapOf(saved);
@@ -1023,6 +1109,10 @@ store.onChange((changes) => {
     ctx.noteEvents.dispatchEvent(new Event('change'));
   }
   if (changes[store.KEYS.renewHidden]) renewHiddenChanged(changes[store.KEYS.renewHidden].newValue);
+  if (changes[store.KEYS.companionPlan]) {
+    ctx.companionPlan = changes[store.KEYS.companionPlan].newValue ?? null;
+    ctx.planEvents.dispatchEvent(new Event('change'));
+  }
   if (changes[store.KEYS.receiptLocks]) {
     ctx.receiptLocks = locksOf(changes[store.KEYS.receiptLocks].newValue);
     ctx.lockEvents.dispatchEvent(new Event('change'));
@@ -1074,9 +1164,16 @@ for (const type of ['dragover', 'drop']) {
   setPeople(ctx.people);
   ctx.peopleReads = directoryReadsOf(await store.get(store.KEYS.peopleRead, null));
   ctx.renewHidden = renewHiddenMapOf(await store.get(store.KEYS.renewHidden, {}));
+  // The demo's sample receipt plan (1.69), for its companion: once per demo, for this month's POs.
+  if (DEMO?.plan && (await store.get(store.KEYS.companionPlan, undefined)) === undefined) await store.set(store.KEYS.companionPlan, DEMO.plan).catch(() => {});
+  ctx.companionPlan = await store.get(store.KEYS.companionPlan, null);
+  const keptChoices = await store.get(store.KEYS.companyChoices, null);
+  ctx.keptCompanyChoices = keptChoices?.origin === CONFIG.baseUrl && Array.isArray(keptChoices.list) ? keptChoices.list : [];
   await ctx.ownership.load().catch(() => {});
+  await ctx.links.load().catch(() => {});
   // The lists as last read, shown at once until read again (1.66).
   await installLastLists(ctx, { origin: CONFIG.baseUrl }).catch(() => {});
+  followCompanies();
   setLanguage(ctx.settings.lang || 'en');
   applyFlags();
   await loadActiveDraft();

@@ -14,8 +14,10 @@
 // date or flag for it.
 import { orderKey, isPoKey } from './po-key.js';
 import { isoDay, zonedMidnight, PARIS } from './days.js';
+import { effectiveOf } from './org-defaults.js';
 
-export const RM_LIMITS = Object.freeze({ months: 24, pos: 3000 });
+// 1.71: sized for several companies' lists (about 10,000 POs).
+export const RM_LIMITS = Object.freeze({ months: 24, pos: 12000 });
 export const VALIDATION_DAY = 1;
 const YM = /^\d{4}-(0[1-9]|1[0-2])$/;
 const DAY = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
@@ -41,10 +43,8 @@ export function monthEnd(ym) {
 // A day of the month as said in the user's language: "1er" in French.
 export const dayOfMonthText = (n, lang) => (lang === 'fr' && Number(n) === 1 ? '1er' : String(n));
 // The day finance validates month `ym`'s receipts on (Settings & help): day `vd` of the next month.
-export const validationDayOf = (settings) => {
-  const d = Number(settings?.receiptValidationDay);
-  return Number.isInteger(d) && d >= 1 && d <= 28 ? d : VALIDATION_DAY;
-};
+// The user's own, else the organization's default (1.69, lib/org-defaults.js), else VALIDATION_DAY.
+export const validationDayOf = (settings) => effectiveOf(settings, 'validationDay');
 export const validationDate = (ym, vd = VALIDATION_DAY) => `${addMonths(ym, 1)}-${pad(vd)}`;
 // The day before `iso`: what is said as a deadline when finance works "around" a day (1.61), so that none reads it as
 // that whole day.
@@ -77,10 +77,8 @@ export function daysLeftUntil(today, day) {
 // (settings.receiptYearEndDay, Settings & help: 1 to 28, or 0 for its last day as any month; YEAR_END_DAY by default).
 // `fyStart`: the month the fiscal year starts in (Settings & help → Finance; 1 = January, so December is its last).
 export const YEAR_END_DAY = 15;
-export const yearEndDayOf = (settings) => {
-  const d = settings?.receiptYearEndDay;
-  return Number.isInteger(d) && d >= 0 && d <= 28 ? d : YEAR_END_DAY;
-};
+// The user's own, else the organization's default (1.69, lib/org-defaults.js), else YEAR_END_DAY.
+export const yearEndDayOf = (settings) => effectiveOf(settings, 'yearEndDay');
 export const fyLastMonth = (fyStart = 1) => ((Number(fyStart) + 10) % 12) + 1;
 // The day month `ym`'s receipts are due by: its last day, or day `yearEndDay` of the fiscal year's last month.
 export function receiptDueDay(ym, { fyStart = 1, yearEndDay = YEAR_END_DAY } = {}) {

@@ -4,7 +4,7 @@
 
 PO Boost is a Microsoft Edge extension for people who buy through Talentia Finance. It works through your own Talentia session and Talentia's own pages, with checks and shortcuts around them: the same work, just faster and nicer.
 
-Current version: **v1.68.0**
+Current version: **v1.72.0**
 
 ![PO Boost's purchase orders, by stage](store/assets/en/1-purchase-orders.png)
 
@@ -13,7 +13,7 @@ Current version: **v1.68.0**
 - **New purchase orders, guided or on one page.** Talentia's own lists while you type (suppliers, departments, natures, categories, items, units), every code checked with Talentia before anything is sent, and drafts saved as you go. Start from a template, a purchase order you sent, or any of yours in Talentia.
 - **Duplicate protection.** A possible duplicate is shown before sending, and a send interrupted halfway is never repeated blindly.
 - **Each purchase order followed to the end.** Its status in one line, every approval level and who it waits for (from VDoc), your next action, and what is received against the time gone.
-- **Receipts.** Enter what was received line by line, or this month's receipts of all your purchase orders in one screen. PO Boost checks the quantities first, books each receipt once, then checks it on Talentia's list. The latest receipt can be cancelled while finance has not validated its month.
+- **Receipts.** Enter what was received line by line, or this month's receipts of all your purchase orders in one screen. PO Boost checks the quantities first, books each receipt once, then checks it on Talentia's list. The latest receipt can be cancelled while finance has not validated its month. A purchase order can be closed (Talentia's *Solder*) once every invoice is booked: PO Boost refuses while one is missing, and asks for a clear confirmation.
 - **Every purchase order, closed ones too.** Talentia's full list (*Tous*): purchase orders received in full or closed, however old, with quick filters and a period. The last lists show the moment PO Boost opens, and active purchase orders are read first.
 - **Finance pages.** Where the money stands against last year, spend analysis, lead times, dormant commitments, year-end forecasts, supplier pages and department scorecards, your budget lines, and the reports finance asks for (a month-end closing pack too), as Excel or CSV, counting every purchase order Talentia lists you, for any period. Every figure opens the purchase orders behind it.
 - **Team monitoring.** The month's receipts person by person, approvals by approver, a receipt calendar, ready messages asking to receive or approve (for Teams or an e-mail), follow-ups, and a one-page summary per person.
@@ -64,6 +64,9 @@ Everything that ties PO Boost to one organization lives in its settings, never i
 | `talentia.signInName` | The name in Talentia's sign-in link, after `/talentiaAuth/sso/`. |
 | `vdoc` | Optional, for approvals in VDoc: its address (`url`), its purchase order application (`ordersApp`), process (`process`), lists (`listBlock`, `tasksBlock`) and their titles (`listTitle`, `tasksTitle`), the state once approved (`approvedState`), the state once sent to the supplier (`sentState`), and the word naming the e-mail step (`mailWord`). Its names (`ordersApp`, `process`, `listBlock`, `tasksBlock`) are never dots alone (`.`, `..`); `approvedState`, `sentState` and `mailWord` have at least 4 characters, and a PO is sent when its VDoc state is `sentState`, or starts with it followed by neither a letter nor a digit (accents, case and spacing aside). |
 | `lineLists` | Optional starter lists of categories, subcategories, items and units, offered before Talentia's own lists are read. |
+| `version`, `revision` | The format: `1`, or `2` (1.69) for settings with a companion service; `revision`, optional, an integer the organization raises with each change. |
+| `receipts` | Optional (format 2): the organization's defaults for three receipt settings, each optional: `fiscalYearStart` (1–12), `yearEndDay` (the fiscal year's last month's due day, 1–28, or 0 for its last day) and `validationDay` (finance's validation day, 1–28). They apply until a user chooses their own in *Settings & help → Receipts*. |
+| `companion` | Optional (format 2): the organization's companion service, which PO Boost exchanges files with (a receipt plan imported, a snapshot in days exported): its name, address, API path, sign-in (kept for a later version), features and the companies and suppliers it may see. See [docs/companion.md](docs/companion.md). |
 
 See [`docs/organization-settings.sample.json`](docs/organization-settings.sample.json) for a complete example, with placeholder values. *Settings & help → General → Export the settings file* writes the file in use, ready for colleagues. Settings loaded from a link can be loaded again from it. A link is read without following a redirect, and never from a page under `/talentiafinance/`, `/talentiaAdmin/`, `/talentiaAuth/` or `/vdoc/`, on any site: some of Talentia's and VDoc's pages change data when opened.
 
@@ -75,6 +78,7 @@ See [`docs/organization-settings.sample.json`](docs/organization-settings.sample
 - It never sees a password. It reads Talentia's session cookies only to keep a one-way digest of them, so that a receipt page left open after a crash is closed in the right session.
 - Every write to Talentia (a purchase order, a receipt, a cancellation, a file, a shared note, an owner) happens only after you confirm it, and is checked on Talentia's own lists afterwards. A few reads change Talentia's state as its own pages do, without asking, and save nothing: checking whether a locked purchase order still is (or reading its lines when Talentia offers no view of it) opens its receipt page and leaves it at once (*Abandonner*); a receipt page left open by a crash is left at the next start; opening a purchase order's view (for its lines, its notes or its owner, also ahead of time and in a gentle background scan) makes Talentia keep its shared notes there. [SECURITY.md](SECURITY.md) says when, and why.
 - It opens only the two purchase order functions of Talentia and, for colleagues' names, its list of users (when your account may), keeping only each login and name. The `alarms` permission and the optional `notifications` permission (asked for only when you turn the reminder on) keep the counts on its toolbar icon current and show an optional reminder (off by default); nothing is sent anywhere.
+- A companion service named in the settings (1.69) is never contacted: PO Boost reads the receipt plan file you import and saves a snapshot file (days only, no amounts, no names) that you give it yourself.
 - The demo runs a built-in copy of Talentia and VDoc in its tab: nothing is sent anywhere, and what you do in it stays apart from your own data.
 
 Read the complete [privacy policy](PRIVACY.md).

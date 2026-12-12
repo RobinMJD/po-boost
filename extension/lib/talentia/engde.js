@@ -4,6 +4,7 @@ import { TalentiaError, ErrorKind, parseJsonOrThrow } from './http.js';
 import * as P from './parse.js';
 import { fmtMoney, fmtQty, frToIso, isoToFr, todayIso } from '../format.js';
 import { openings, idle as windowsIdle } from './windows.js';
+import { companyBatches, companyChoicesOf } from '../companies.js';
 
 const E = `${APP}/engagement/enggestion`;
 export const PATHS = Object.freeze({
@@ -38,6 +39,10 @@ export const PATHS = Object.freeze({
   // "Réception Annulation": a GET that writes, without form or token; cancels the PO's latest receipt only (observed
   // 2026-11-27 and 2026-11-30).
   receiptCancel: `${E}/engagement/enggestion/engEngagementLigne/receptionAnnulation.action`,
+  // "Solder" (observed 2026-12-11): a GET that writes, without form, token or confirmation, offered only by the row menu
+  // of the PO management list's "Tous" (ENGDE allAction); it closes the PO for good (isSolde, dateSolde) and answers the
+  // list page, without a message.
+  solder: `${E}/engagement/enggestion/engEngagementEntete/solder.action`,
   // "Révision" (observed 2026-11-30): a PO's history page (its receipts and their invoices), its
   // list (read as Talentia's list widget does), the row menu of that list, and an invoice's attachments page.
   revision: `${E}/engagement/enggestion/engEngagementEntete/revision.action`,
@@ -64,6 +69,9 @@ export const RECEIPT_BUTTON = 'Réceptionner';
 export const LIST_COLLECTION = 'com.lswe.engagement.enggestion.engEngagementEnteteList';
 // A list read again at most this many times when a window was opened while it was read (1.68).
 const LIST_TRIES = 3;
+// How long a list may take (1.71): "Tous" over two companies, 3,204 POs, took about 130 s on Talentia's side (observed
+// 2026-12-11); choosing the list, switching it and each page of it are given this long.
+export const LIST_TIMEOUT_MS = 240000;
 export const REVISION_COLLECTION = 'com.lswe.engagement.enggestion.itemRevision';
 // The receipts list's other lists (observed 2026-11-30): its "Réceptionnés" button shows the POs
 // received in full (status 3), its "Soldés" button the closed ones; each toggles, per window, and the button then offers
@@ -109,7 +117,7 @@ export const PO_FUNCTIONS = Object.freeze({
     criteria: PATHS.criteriaReception,
     criteriaPage: 'engEnrde/criteresEnrde',
     visibleColumns: ['fkSociete', 'numeroEngagement', 'libelle', 'dateEngagement', 'fkFournisseur', 'fkNature', 'fkCodeService',
-      'montantEngage', 'montantReception', 'montantFacture', 'valueSatut', 'isBloque', 'fkMotifExclusion', 'isSolde'],
+      'montantEngage', 'montantReception', 'montantFacture', 'valueSatut', 'isBloque', 'fkMotifExclusion', 'isSolde', 'fkCodeDevise', 'montantHTDevise'],
   },
 });
 
@@ -230,6 +238,17 @@ export function cancelActionPath(action, { id, sid }) {
   const u = parseLocal(action.url);
   if (!u || `${APP}${u.pathname}` !== PATHS.receiptCancel) return null;
   return sameQuery(u, { id: String(id), sessionId: String(sid), push: 'true' }) ? cancelPath(id, sid) : null;
+}
+
+// "Solder" among the actions Talentia offers for a row of the PO management list's "Tous" (1.72): exactly the captured
+// request, for this PO (`id`) in this function session (`sid`), with push=true. Anything else (another page, PO, session
+// or host, another parameter) is never followed; the path is then built by PO Boost, not taken as given.
+export const solderPath = (id, sid) => `${PATHS.solder}?id=${encodeURIComponent(id)}&sessionId=${encodeURIComponent(sid)}&push=true`;
+export function solderActionPath(action, { id, sid }) {
+  if (!action || typeof action.url !== 'string' || !id || !sid) return null;
+  const u = parseLocal(action.url);
+  if (!u || `${APP}${u.pathname}` !== PATHS.solder) return null;
+  return sameQuery(u, { id: String(id), sessionId: String(sid), push: 'true' }) ? solderPath(id, sid) : null;
 }
 
 // "Révision" among the actions Talentia offers for a row of the receipts list: exactly the captured page, for this PO
@@ -359,7 +378,22 @@ export class EngdeSession {
     }
   }
 
+  // The companies Talentia's criteria page offers the user (1.71, its first company field's list: [{ code, name }]); null
+  // when the page offers none (read from the page this window opened, before a list is chosen).
+  async companyChoices() {
+    const base = P.extractDropdownPayloads(this.criteriaHtml).find((d) => d.reference === 'fkSociete1');
+    if (!base) return null;
+    const body = P.buildDropdownRequest(base, {});
+    const res = await this.ajax(PATHS.dropdowns, { method: 'POST', query: { sessionId: this.sid }, json: body, accept: 'json', label: 'list companies', timeoutMs: 30000 });
+    this.check(res, 'list companies');
+    return companyChoicesOf(parseJsonOrThrow(res, 'list companies'));
+  }
+
+  // Talentia's list chosen for one company or up to five at once (1.71: its five company fields; the rows say their
+  // company).
   async selectCompany(company) {
+    const companies = (Array.isArray(company) ? company : [company]).map((c) => String(c ?? '').trim()).filter(Boolean).slice(0, 5);
+    const named = companies.join(', ');
     // No window being opened while its list is chosen (1.68, lib/talentia/windows.js), and since when: listAllOrders
     // reads it again when one was opened before it ends.
     await windowsIdle();
@@ -376,14 +410,13 @@ export class EngdeSession {
       ['fkCodeFonction', fn], ['explicitInjectionID', ''], ['beanName', ''], ['selectionName', ''],
       ['saveAsScenarioCommand', '0'], ['selectAsScenarioEvent', '0'], ['isScenarioSelected', ''], ['autoSave', '0'], ['savingTest', '0'],
       ['scenarioId_input', ''], ['scenarioId', ''],
-      ['fkSociete1_input', company], ['fkSociete1', company],
-      ...pair('fkSociete2'), ...pair('fkSociete3'), ...pair('fkSociete4'), ...pair('fkSociete5'),
+      ...[1, 2, 3, 4, 5].flatMap((i) => [[`fkSociete${i}_input`, companies[i - 1] || ''], [`fkSociete${i}`, companies[i - 1] || '']]),
       ...[1, 2, 3, 4, 5].flatMap((i) => [[`fkEtablissementHiddenField${i}`, ''], ...pair(`fkEtablissement${i}`)]),
       ...pair('fkTypeTiersDebut'), ...pair('fkTypeTiersFin'),
       ...['fkTiers', 'fkResponsable', 'fkService', 'fkAxeAnalytique', 'fkDemandeur', 'fkDateEngagement', 'fkNature', 'fkNumeroEngagement']
         .flatMap((f) => [[`${f}Debut`, ''], [`${f}Fin`, '']]),
     ];
-    const res = await this.http.request(conf.criteria, { method: 'POST', query: { method: 'defaultAction', sessionId: sid }, form, label: `select company (${fn})` });
+    const res = await this.http.request(conf.criteria, { method: 'POST', query: { method: 'defaultAction', sessionId: sid }, form, label: `select company (${fn})`, timeoutMs: LIST_TIMEOUT_MS });
     this.check(res, 'select company');
     this.absorb(res.text, 'list');
     // The list a window shows stays its own (observed 2026-11-30); whether "Valider" goes back to the usual one is not
@@ -393,9 +426,60 @@ export class EngdeSession {
     if (alerts.length) throw new TalentiaError(ErrorKind.VALIDATION, alerts.join(' • '), { field: 'company', outcome: 'rejected' });
     // Without the list grid the selection was not applied, and the list would come back empty instead of failing.
     if (!res.text.includes('engEngagementEnteteValue')) {
-      throw new TalentiaError(ErrorKind.PROTOCOL, `Talentia did not open the purchase order list for company ${company}.`, { i18n: { key: 'err.noList', params: { company } } });
+      throw new TalentiaError(ErrorKind.PROTOCOL, `Talentia did not open the purchase order list for company ${named}.`, { i18n: { key: 'err.noList', params: { company: named } } });
     }
-    this.company = company;
+    this.company = companies.length > 1 ? companies : companies[0];
+  }
+
+  // The list of `companies` (1.71): chosen and read five companies at a time (`prepare(session)` then shows the list
+  // wanted), merged, each PO once (its company and id). A company Talentia refuses (its criteria said so) is read alone
+  // and left out (`refused`, the list then said read in part); every one refused: that refusal is thrown.
+  async listCompanies(companies, prepare = null, options = {}) {
+    const orders = [];
+    const seen = new Set();
+    const refused = [];
+    let total = 0;
+    let complete = true;
+    let lastError = null;
+    const read = async (batch) => {
+      await this.selectCompany(batch);
+      if (prepare) await prepare(this);
+      const got = await this.listAllOrders(options);
+      total += got.total;
+      complete &&= got.complete;
+      for (const o of got.orders) {
+        const key = `${o.company}|${o.id || `#${o.number}`}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        orders.push(o);
+      }
+    };
+    const refusal = (err) => err instanceof TalentiaError && err.kind === ErrorKind.VALIDATION && err.field === 'company';
+    const batches = companyBatches(companies);
+    for (const batch of batches) {
+      try {
+        await read(batch);
+      } catch (err) {
+        if (!refusal(err)) throw err;
+        lastError = err;
+        if (batch.length === 1) {
+          refused.push(batch[0]);
+          continue;
+        }
+        for (const one of batch) {
+          try {
+            await read([one]);
+          } catch (e) {
+            if (!refusal(e)) throw e;
+            lastError = e;
+            refused.push(one);
+          }
+        }
+      }
+    }
+    const all = batches.flat();
+    if (all.length && refused.length === all.length) throw lastError;
+    return { orders, total, complete: complete && !refused.length, refused };
   }
 
   // All of the user's POs: pages until `total` (Talentia may also ignore paging and send everything). A window opened
@@ -416,6 +500,7 @@ export class EngdeSession {
     const wanted = this.wantedList;
     await this.selectCompany(this.company);
     if (wanted === 'usual') await this.showUsualList();
+    else if (wanted === 'all' && this.fn === 'ENGDE') await this.showAllEntry();
     else if (wanted && wanted !== this.listMode) await this.showList(wanted);
   }
 
@@ -429,7 +514,7 @@ export class EngdeSession {
         filterable: 'true', isort: [{ dir: 'asc', field: 'fkSociete' }], formatters: [], take: String(pageSize), skip: (page - 1) * pageSize,
         page, pageSize: String(pageSize), defaultLoading: 'ALL', visibleColumns: PO_FUNCTIONS[this.fn].visibleColumns,
       };
-      const res = await this.ajax(PATHS.listView, { method: 'POST', query: { sessionId: this.sid }, json: body, accept: 'tsweList', label: `list POs (${this.fn})` });
+      const res = await this.ajax(PATHS.listView, { method: 'POST', query: { sessionId: this.sid }, json: body, accept: 'tsweList', label: `list POs (${this.fn})`, timeoutMs: LIST_TIMEOUT_MS });
       this.check(res, 'list POs');
       let list;
       try { list = P.parseTsweJson(res.text); } catch { list = parseJsonOrThrow(res, 'list POs'); }
@@ -442,7 +527,7 @@ export class EngdeSession {
       }
       let added = 0;
       for (const o of P.tsweListRows(list).map(normalizeOrderRow)) {
-        const key = o.id || o.number;
+        const key = `${o.company}|${o.id || `#${o.number}`}`;
         if (seen.has(key)) continue;
         seen.add(key);
         orders.push(o);
@@ -882,6 +967,44 @@ export class EngdeSession {
     return { alerts: P.extractAlerts(res.text) };
   }
 
+  // The PO management list's "Tous" (1.72, observed 2026-12-11: every PO of the companies chosen, whatever its status,
+  // closed or not; its row menu offers "Solder"), in this window: the list read next (listAllOrders) is that one. The
+  // company must be selected first (selectCompany). Throws when the page does not show the list.
+  async showAllEntry() {
+    if (this.fn !== 'ENGDE') throw new Error('That list is in the PO management function (ENGDE).');
+    this.wantedList = 'all';
+    if (this.listMode === 'all') return;
+    const res = await this.http.request(PATHS.criteria, { query: { method: LIST_MODES.all.method, sessionId: this.sid, push: 'true' }, label: 'PO list (all, ENGDE)', timeoutMs: LIST_TIMEOUT_MS });
+    this.check(res, 'PO list (all, ENGDE)');
+    this.absorb(res.text, 'list');
+    const shown = listModeOf(res.text);
+    if ((shown && shown !== 'all') || !res.text.includes('engEngagementEnteteValue')) {
+      throw new TalentiaError(ErrorKind.PROTOCOL, 'Talentia did not show its list of all POs.', { label: 'PO list (all, ENGDE)', i18n: { key: 'err.listMode' } });
+    }
+    this.listMode = 'all';
+  }
+
+  // "Solder" as Talentia offers it for `order` (a row of the PO management list's "Tous", 1.72): its path, or null when it
+  // is not offered. A read (the row's menu); the menu entries offered are kept in `offeredActions`.
+  async solderOffered(order) {
+    if (this.fn !== 'ENGDE' || this.listMode !== 'all') throw new Error('A PO is closed from the PO management list\'s "Tous" (ENGDE).');
+    const actions = await this.rowActions(order);
+    this.offeredActions = actions.map((a) => a?.text).filter(Boolean);
+    return actions.map((a) => solderActionPath(a, { id: order.id, sid: this.sid })).find(Boolean) || null;
+  }
+
+  // WRITE, irreversible (1.72): "Solder" (a GET, as Talentia's page sends it). Talentia closes the PO and answers the list
+  // page (its usual list), without a message (observed). Never prefetched, never retried; a redirect is never followed
+  // (the outcome is then not known: an error). Returns { alerts }: what Talentia's page said.
+  async solder(path) {
+    if (!String(path).startsWith(`${PATHS.solder}?`)) throw new Error('Not a "Solder" request.');
+    const res = await this.http.request(path, { label: 'close PO', write: true, redirect: 'refuse', timeoutMs: 60000 });
+    this.check(res, 'close PO');
+    this.absorb(res.text, 'list');
+    this.listMode = null;
+    return { alerts: P.extractAlerts(res.text), list: res.text.includes('engEngagementEnteteValue') };
+  }
+
   // The receipts list's POs received in full ('received'), closed ('closed') or all of them ('all', "Tous", 1.65) in this
   // window, as its buttons show them (a read: Talentia keeps which list a window shows, observed): the list read next
   // (listAllOrders) is that one. The company must be selected first (selectCompany). Throws when the page does not say it
@@ -892,7 +1015,7 @@ export class EngdeSession {
     if (!conf) throw new Error(`Unknown list ${mode}`);
     this.wantedList = mode;
     if (this.listMode === mode) return;
-    const res = await this.http.request(PATHS.criteriaReception, { query: { method: conf.method, sessionId: this.sid, push: 'true' }, label: `PO list (${mode})` });
+    const res = await this.http.request(PATHS.criteriaReception, { query: { method: conf.method, sessionId: this.sid, push: 'true' }, label: `PO list (${mode})`, timeoutMs: LIST_TIMEOUT_MS });
     this.check(res, `PO list (${mode})`);
     this.absorb(res.text, 'list');
     const shown = listModeOf(res.text);
@@ -909,7 +1032,7 @@ export class EngdeSession {
   async showUsualList() {
     this.wantedList = 'usual';
     if (!Object.hasOwn(LIST_MODES, this.listMode ?? '')) return;
-    const res = await this.http.request(PATHS.criteriaReception, { query: { method: LIST_MODES[this.listMode].method, sessionId: this.sid, push: 'true' }, label: 'PO list (default)' });
+    const res = await this.http.request(PATHS.criteriaReception, { query: { method: LIST_MODES[this.listMode].method, sessionId: this.sid, push: 'true' }, label: 'PO list (default)', timeoutMs: LIST_TIMEOUT_MS });
     this.check(res, 'PO list (default)');
     this.absorb(res.text, 'list');
     this.listMode = listModeOf(res.text);

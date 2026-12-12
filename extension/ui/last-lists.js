@@ -24,12 +24,14 @@ const keyOf = (o) => `${o.company || ''}|${o.number || ''}`;
 export async function installLastLists(ctx, { origin = '' } = {}) {
   const service = ctx.service;
   ctx.keptLists = snapshotOf(await store.get(store.KEYS.listSnapshot, null).catch(() => null), { origin });
+  // The companies whose lists were kept last (1.71: one key for those listed together), until connected.
+  ctx.keptScope = newestScope(ctx.keptLists);
   // What the lists were as this connection began: what "a PO left them" is told against.
   let before = null;
   let wasConnected = false;
   service.addEventListener('state', () => {
     const connected = service.state.status === 'connected';
-    if (connected && !wasConnected) before = ctx.keptLists.companies[service.company] || null;
+    if (connected && !wasConnected) before = ctx.keptLists.companies[service.scope] || null;
     wasConnected = connected;
   });
   // The ledger's time of each company's full list, as seen when PO Boost last connected (fullListReadAt).
@@ -38,7 +40,7 @@ export async function installLastLists(ctx, { origin = '' } = {}) {
     const ledger = await store.get(store.KEYS.ledger, null).catch(() => null);
     ctx.ledgerFullAt = { ...ctx.ledgerFullAt, [company]: fullListAt(ledger, company) };
     const complete = service.ordersComplete === true && service.receptionListOk === true;
-    const kept = before && company === service.company ? before : ctx.keptLists.companies[company] || null;
+    const kept = before && company === service.scope ? before : ctx.keptLists.companies[company] || null;
     return fullListDue({ company, ledger, kept, live: service.orders, complete }) != null;
   };
 
@@ -55,14 +57,14 @@ export async function installLastLists(ctx, { origin = '' } = {}) {
   service.addEventListener('orders', () => {
     if (service.state.status !== 'connected' || service.receptionLoading) return;
     if (service.receptionListOk == null && service.state.receptions !== false) return;
-    const company = service.company;
+    const company = service.scope;
     const orders = service.orders || [];
     const complete = service.ordersComplete === true && (service.receptionListOk === true || service.state.receptions === false);
     save((kept) => withLists(kept, { origin, company, orders, complete, receptionOk: service.receptionListOk }));
   });
   service.addEventListener('closed', (e) => {
     const closed = e.detail;
-    if (!isMap(closed) || !closed.ok || closed.company !== service.company) return;
+    if (!isMap(closed) || !closed.ok || closed.company !== service.scope) return;
     save((kept) => withClosed(kept, { origin, company: closed.company, closed }));
   });
 
@@ -75,16 +77,17 @@ export async function installLastLists(ctx, { origin = '' } = {}) {
   });
 }
 
+const newestScope = (kept) => Object.entries(kept?.companies || {}).sort((a, b) => (Number(b[1].at) || 0) - (Number(a[1].at) || 0))[0]?.[0] || '';
+
 // The lists a page shows (1.66): Talentia's as read live; until they are, those kept (lib/list-snapshot.js). Connected,
-// the approved POs still on their way: the live entry list with the approved POs kept. `company`: the one connected to,
-// else the one asked for, else the one kept last.
+// the approved POs still on their way: the live entry list with the approved POs kept. `company`: the companies listed
+// (1.71, their scope key: lib/companies.js), else those kept last.
 //   { company, orders, keptAt (null: all live), stale (Set of the orders shown from what is kept),
 //     closed: { orders, at, kept (from what is kept: not read in this page), ok } | null }
 export function shownLists(ctx) {
   const service = ctx.service;
   const snap = ctx.keptLists?.companies || {};
-  const newest = Object.entries(snap).sort((a, b) => (Number(b[1].at) || 0) - (Number(a[1].at) || 0))[0]?.[0] || '';
-  const company = service.company || ctx.settings?.company || newest;
+  const company = service.scope || ctx.settings?.company || newestScope(ctx.keptLists);
   const kept = snap[company] || null;
   const connected = service.state.status === 'connected';
   let orders = [];

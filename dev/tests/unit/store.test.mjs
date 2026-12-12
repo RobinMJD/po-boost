@@ -144,3 +144,15 @@ describe('store: the demo', () => {
     }
   });
 });
+
+describe('a write under way, for reloading a local copy (1.73)', () => {
+  it('is any send, files, receipt, close, shared text or data being written; reading or a page is not', async () => {
+    const { isWriting } = await import('../../../extension/lib/store.js');
+    const held = (...names) => names.map((name) => ({ name, mode: 'exclusive' }));
+    for (const name of ['po-boost-send', 'po-boost-attachments:100001:1', 'po-boost-receipt:100001:2', 'po-boost-close:100001:3', 'po-boost-texts:100001:4', 'po-boost-data', 'po-boost-store-journals']) {
+      assert.equal(isWriting(held(name)), true, name);
+    }
+    assert.equal(isWriting(held('po-boost-page:abc', 'po-boost-badge', 'po-boost-talentia-windows', 'po-boost-reminder')), false);
+    assert.equal(isWriting([]), false);
+  });
+});

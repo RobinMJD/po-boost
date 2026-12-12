@@ -2459,3 +2459,63 @@ button.ov-lead-stat:not(:disabled):hover { border-color: var(--primary); }
 /* "+ Covered" on the Finance pages (1.67, ui/covered.js). */
 .cvf-chip { align-self: center; }
 .cvf-chip[disabled] { opacity: .55; cursor: default; }
+
+/* A companion's receipt plan (1.69, ui/companion.js) */
+.plan-chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.plan-chip { padding: 2px 8px; font-size: 11.5px; gap: 4px; }
+.plan-chip.wait { background: var(--primary-50); color: var(--text-2); border-color: var(--primary-100); }
+.plan-chip.warn { background: var(--warning-50); color: var(--text); border-color: color-mix(in srgb, var(--warning) 30%, transparent); }
+.plan-note { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 4px; font-size: 12px; }
+.plan-note .bad { color: var(--danger); font-weight: 600; }
+.plan-banner .plan-from, .plan-banner .plan-missing { font-size: 12.5px; margin-top: 2px; }
+.plan-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.plan-items { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 4px; }
+.plan-receipt { margin-bottom: 12px; }
+.plan-import { display: inline-flex; }
+.rp-companion .warn-text { color: var(--warning); }
+.cx-body progress { width: 100%; margin: 8px 0; }
+.org-default { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+/* Linked POs (1.70, ui/links.js) and technical notes (ui/shared-notes.js) */
+.lk-panel { display: grid; gap: 14px; }
+.lk-head { display: flex; gap: 12px; align-items: flex-start; justify-content: space-between; }
+.lk-head .help { margin: 0; }
+.lk-side h5 { margin: 0 0 6px; font-size: 13px; }
+.lk-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.lk-item { border: 1px solid var(--border); border-radius: 10px; padding: 8px 12px; background: var(--surface-2); }
+.lk-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.lk-desc { flex: 1; min-width: 120px; }
+.lk-sub { font-size: 12px; margin-top: 2px; }
+.lk-arrow { color: var(--muted); }
+.lk-state { padding: 2px 8px; font-size: 11.5px; gap: 4px; }
+.lk-state.wait { background: var(--primary-50); border-color: var(--primary-100); }
+.lk-state.warn { background: var(--warning-50); color: var(--text); border-color: color-mix(in srgb, var(--warning) 30%, transparent); }
+.lk-chip { cursor: pointer; padding: 2px 8px; font-size: 11.5px; gap: 4px; margin-left: 8px; }
+.lk-results { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.lk-pick { width: 100%; justify-content: flex-start; text-align: left; }
+.rv-link.warn { border-color: color-mix(in srgb, var(--warning) 40%, transparent); }
+.rv-link-choices { display: flex; gap: 18px; flex-wrap: wrap; margin: 6px 0; }
+.rv-link-changes { margin: 4px 0; padding-left: 18px; font-size: 13px; }
+.sn-tech-toggle { margin: 0 0 8px; font-size: 13px; }
+.sn-tech { display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; color: var(--muted); }
+.sn-note.technical { border-style: dashed; }
+.lk-row { padding: 1px 6px; font-size: 11px; gap: 3px; margin-left: 6px; vertical-align: middle; }
+
+/* Closing a PO (1.72, ui/close-po.js) */
+.cl-body { display: grid; gap: 12px; }
+.cl-what ul { margin: 4px 0 0; padding-left: 20px; }
+.cl-rule p { margin: 0; }
+.cl-rule p + p { margin-top: 4px; }
+.cl-figs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.cl-fig { display: grid; gap: 2px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; }
+.cl-fig .k { font-size: 12px; color: var(--muted); }
+.cl-check b { font-weight: 600; }
+
+/* 1.73: a list's company filter as an icon and its menu (rarely changed), and chips in a narrow cell keep to one line. */
+.btn.orders-company { position: relative; }
+.btn.orders-company.on { border-color: var(--primary-100); background: var(--primary-50); color: var(--primary-700, var(--primary)); }
+.btn.orders-company .dot { position: absolute; top: 5px; right: 5px; width: 7px; height: 7px; border-radius: 50%; background: var(--primary); }
+.company-menu .menu-item[aria-checked="false"] > .icon { visibility: hidden; }
+.sub.whose { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
+.cover-tag { white-space: nowrap; max-width: 100%; min-width: 0; }
+.cover-tag .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.cover-tag svg { flex: none; }

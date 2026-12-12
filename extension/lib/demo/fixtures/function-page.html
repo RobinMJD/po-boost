@@ -17,6 +17,10 @@
 <input type="hidden" name="fkCodeFonction" value="ENGDE"/>
 <label for="fkSociete1">Société</label>
 <input id="fkSociete1" name="fkSociete1" value="" type="text" maxlength="6"/>
+<input id="fkSociete2" name="fkSociete2" value="" type="text" maxlength="6"/>
+<input id="fkSociete3" name="fkSociete3" value="" type="text" maxlength="6"/>
+<input id="fkSociete4" name="fkSociete4" value="" type="text" maxlength="6"/>
+<input id="fkSociete5" name="fkSociete5" value="" type="text" maxlength="6"/>
 <label for="fkDateEngagementDebut">Date d'engagement</label>
 <input id="fkDateEngagementDebut" name="fkDateEngagementDebut" value="" type="text"/>
 <input id="fkDateEngagementFin" name="fkDateEngagementFin" value="{{TODAY_ISO}}" type="text"/>
@@ -26,6 +30,7 @@
 <button type="submit" id="validate" name="validate" value="Valider">Valider</button>
 </form>
 <script type="text/javascript">
+$('#fkSociete1').tsweKendoCombo({ parameterMap: function (options, operation) { var payload = {"reference": "fkSociete1", "finderParams": "listMethod=getSocietesValidesWithFamilleSecurite,entiteListCombo.id=crit.fkSociete1.1700000000301", "lineSelection": "fkSociete1_content.ukCode:fkSociete1", "columns": "ukCode:10,libelleSociete:30,,", "maxElements": 10, "entityProperty": "fkSociete1", "postOnSelect": false}; return JSON.stringify($.extend(options, payload)); } });
 $('#fkDemandeurDebut').tsweExtendedCombo({ payloads: [
   {"page":0,"pageSize":0,"search":null,"criteriaKey":"ENGDE_fkDemandeurDebut_Utilisateur","consultationId":"c1000000-0000-4000-8000-000000000101","cancellable":false,"function":"ENGDE","property":"fkDemandeurDebut","payloadType":"FinanceEntityPayload","parameters":[],"entity":{"name":null,"type":"cst","value":"Utilisateur"},"columns":["ukCode","libelleUtilisateur"],"whereExpression":"ORDER BY ukCode","uniteGestion":{"name":"UniteGestionUkCode","type":"ctxdta","value":"UG01"},"dateReference":{"name":"dateRef","type":"ctxdta","value":"2026-11-30"},"allParameters":[{"name":null,"type":"cst","value":"Utilisateur"},{"name":"UniteGestionUkCode","type":"ctxdta","value":"UG01"},{"name":"dateRef","type":"ctxdta","value":"2026-11-30"}]}
 ] });

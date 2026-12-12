@@ -58,6 +58,9 @@
 //                        textSave and textDelete 'denied' (1.66, not observed, its wording assumed): the texts page with
 //                        an alert saying the user may not change texts, nothing kept or deleted (a user without that right)
 //   textWriteDelayMs     delay added before answering a PO text's save or delete
+//   companyChoices       the companies the criteria page's company field offers (1.71, its dropdown; observed 2026-12-11:
+//                        [{ ukCode, libelleSociete }]): their codes (default: the first company only); 'refused' → HTTP 500
+//   companyRefused       company codes the criteria refuse ("L'unité comptable … n'existe pas."), as if the user had lost them
 //
 // A scenario order may also give `receipts` ([{ amount, date, by }], oldest first: each receipt Talentia keeps) and
 // `invoices` ([{ number, date, amount, receipt (the receipt's number, from 1), link (its Yooz link; null: no file) }]).
@@ -127,6 +130,8 @@ const PATHS = Object.freeze({
   receiptAbandon: `${E}/engagement/enggestion/engEngagementLigne/abandonENDRE.action`,
   receiptDate: `${E}/engEngagementLigne/onBonLivraisonReceptionChanged.jsp`,
   receiptCancel: `${E}/engagement/enggestion/engEngagementLigne/receptionAnnulation.action`,
+  // "Solder" (observed 2026-12-11): a GET from the PO management list's "Tous" row menu.
+  solder: `${E}/engagement/enggestion/engEngagementEntete/solder.action`,
   revision: `${E}/engagement/enggestion/engEngagementEntete/revision.action`,
   listViews: `${APP}/services/private/api/listviews`,
   revisionAction: `${APP}/services/private/api/engrevision/listaction`,
@@ -201,6 +206,14 @@ export const DEFAULT_SCENARIO = Object.freeze({
   // (login/accessDenied); usersEmpty, its list holds nobody.
   usersDenied: false,
   usersEmpty: false,
+  // The companies the criteria page offers (1.71): null (the first company only), their codes, or 'refused'; those the
+  // criteria refuse.
+  companyChoices: null,
+  companyRefused: null,
+  // "Solder" (1.72): null (closes the PO), 'fail', 'lost', 'redirect', 'ignore' or 'refused' (see solderPo); solderHidden:
+  // the row menu offers no "Solder".
+  solder: null,
+  solderHidden: false,
 });
 
 // ---------------------------------------------------------------- state
@@ -791,6 +804,12 @@ function listPage(ctx, f) {
 function listModeToggle(ctx) {
   const f = fnSession(ctx.session, ctx.query.get('sessionId'));
   const mode = { receptAction: 'received', soldeAction: 'closed', allAction: 'all' }[ctx.query.get('method')];
+  // The PO management list's "Tous" (1.72, observed 2026-12-11): every PO, whatever its status, closed or not.
+  if (ctx.path === PATHS.criteria) {
+    if ((f.fn || 'ENGDE') !== 'ENGDE' || !f.company || mode !== 'all' || ctx.query.get('push') !== 'true') return talentia500(ctx);
+    Object.assign(f, { listMode: f.listMode === 'all' ? null : 'all', page: 'list', entry: null, viewOrderId: null });
+    return html(ctx, 200, listPage(ctx, f));
+  }
   if ((f.fn || 'ENGDE') !== 'ENRDE' || !f.company || !mode || ctx.query.get('push') !== 'true') return talentia500(ctx);
   ctx.state.listModeToggles = (ctx.state.listModeToggles || 0) + 1;
   const next = f.listMode === mode || (mode === 'all' && ctx.state.scenario.allListBroken) ? null : mode;
@@ -968,11 +987,16 @@ function selectCriteria(ctx) {
   const fn = ctx.path === PATHS.criteriaReception ? 'ENRDE' : 'ENGDE';
   const sent = [ctx.form.get('fkCodeFonction'), ctx.form.get('_currentTransaction')].filter(Boolean);
   if ((f.fn || 'ENGDE') !== fn || sent.some((v) => v !== fn)) return jboss(ctx);
-  const company = (ctx.form.get('fkSociete1') || '').trim();
-  if (!D.findCompany(company)) {
-    return html(ctx, 200, injectAlerts(page(ctx, 'function-page.html', f), [`L'unité comptable ${company || '(vide)'} n'existe pas.`]));
+  // Its five company fields (1.71, observed 2026-12-11: filled 1 and 2, or 2 and 3 with 1 empty): the list holds every
+  // company named.
+  const companies = [...new Set([1, 2, 3, 4, 5].map((i) => (ctx.form.get(`fkSociete${i}`) || '').trim()).filter(Boolean))];
+  const refused = ctx.state.scenario.companyRefused || [];
+  const bad = companies.filter((c) => !D.findCompany(c) || refused.includes(c));
+  if (!companies.length || bad.length) {
+    return html(ctx, 200, injectAlerts(page(ctx, 'function-page.html', f), (bad.length ? bad : ['(vide)']).map((c) => `L'unité comptable ${c} n'existe pas.`)));
   }
-  Object.assign(f, { company, page: 'list', entry: null, viewOrderId: null, listMode: ctx.state.scenario.validerKeepsMode ? f.listMode : null });
+  const company = companies[0];
+  Object.assign(f, { company, companies, page: 'list', entry: null, viewOrderId: null, listMode: ctx.state.scenario.validerKeepsMode ? f.listMode : null });
   f.criteriaOpens = ctx.session.windowOpens || 0;
   return html(ctx, 200, listPage(ctx, f));
 }
@@ -1000,7 +1024,10 @@ function listCell(field, value) {
   const scale = D.LIST_NUMBER_FORMAT[field];
   if (field === 'montantReception' && !Number(value)) return '0';
   if (scale !== undefined) return (Number(value) || 0).toFixed(scale);
-  return JSON.stringify(value == null ? '' : String(value));
+  // A tab in a label is sent as it is, not escaped (observed 2026-12-11: a label pasted with "•\t", which made the answer
+  // invalid JSON).
+  const text = value == null ? '' : String(value);
+  return `"${text.replace(/[\\"]/g, '\\$&').replace(/[\u0000-\u0008\u000a-\u001f]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`)}"`;
 }
 
 // One row → flat `rows` (as captured); several rows → array of arrays.
@@ -1036,11 +1063,12 @@ async function listOrders(ctx) {
   // the three at once.
   const toReceive = (o) => o.raw.statusEngagement === '2' && !isSolde(o) && Number(o.raw.montantReception || 0) < Number(o.raw.montantEngage || 0);
   const receivedInFull = (o) => o.raw.statusEngagement === '3' && !isSolde(o);
-  const inScope = (f.fn || 'ENGDE') !== 'ENRDE' ? (o) => ['0', '8'].includes(o.raw.statusEngagement)
+  const inScope = (f.fn || 'ENGDE') !== 'ENRDE' ? (f.listMode === 'all' ? () => true : (o) => ['0', '8'].includes(o.raw.statusEngagement))
     : f.listMode === 'received' ? receivedInFull
       : f.listMode === 'closed' ? isSolde
         : f.listMode === 'all' ? (o) => toReceive(o) || receivedInFull(o) || isSolde(o) : toReceive;
-  let orders = f.company ? ctx.state.orders.filter((o) => o.raw.fkSociete === f.company && inScope(o)) : [];
+  const listed = f.companies || (f.company ? [f.company] : []);
+  let orders = listed.length ? ctx.state.orders.filter((o) => listed.includes(o.raw.fkSociete) && inScope(o)) : [];
   for (const sort of [...(request.isort || [])].reverse()) {
     const dir = sort?.dir === 'desc' ? -1 : 1;
     orders = [...orders].sort((a, b) => dir * String(a.raw[sort.field] ?? '').localeCompare(String(b.raw[sort.field] ?? '')));
@@ -1065,6 +1093,9 @@ function listAction(ctx) {
   if ((f.fn || 'ENGDE') === 'ENRDE') {
     const order = findOrder(ctx.state, id);
     offered.data = enrdeActions(id, sid, { view: ctx.state.scenario.receptionActions === 'view', received: Number(order?.raw.montantReception) > 0, status: order?.raw.statusEngagement, closed: !!order && isSolde(order) });
+  } else if (f.listMode === 'all') {
+    const order = findOrder(ctx.state, id);
+    offered.data = engdeAllActions(id, sid, { solder: !!order && ['2', '3'].includes(order.raw.statusEngagement) && !isSolde(order) && !ctx.state.scenario.solderHidden });
   }
   return json(ctx, offered);
 }
@@ -1141,6 +1172,8 @@ function dropdowns(ctx) {
   const body = ctx.json;
   if (body && typeof body.criteriaKey === 'string' && /_Utilisateur$/.test(body.criteriaKey)) return userLookup(ctx, body);
   if (body && /^textAttachment(Type|Status)$/.test(body.reference) && body.collectionName) return textDropdown(ctx, fnSession(ctx.session, ctx.query.get('sessionId')), body);
+  // The criteria page's company field (1.71): the companies the user may list.
+  if (body?.reference === 'fkSociete1' && /getSocietesValidesWithFamilleSecurite/.test(body.finderParams || '')) return companyChoices(ctx);
   if (!onPage(ctx, ctx.query.get('sessionId'), ['create', 'lines', 'view'])) return jboss(ctx);
   // Payloads are copied from the rendered page; a hand-made one without finderParams is not understood.
   if (!body || typeof body.reference !== 'string' || typeof body.finderParams !== 'string') return jboss(ctx);
@@ -1161,6 +1194,16 @@ function dropdowns(ctx) {
   } else {
     data = [];
   }
+  return json(ctx, { total: data.length, data, additionalData: null, aggregates: null });
+}
+
+// The companies the criteria page's company field offers (1.71, scenario companyChoices), on that page only.
+function companyChoices(ctx) {
+  if (!onPage(ctx, ctx.query.get('sessionId'), ['function', 'list'])) return jboss(ctx);
+  const how = ctx.state.scenario.companyChoices;
+  if (how === 'refused') return jboss(ctx);
+  const codes = Array.isArray(how) ? how : [D.COMPANIES[0].ukCode];
+  const data = D.COMPANIES.filter((c) => codes.includes(c.ukCode));
   return json(ctx, { total: data.length, data, additionalData: null, aggregates: null });
 }
 
@@ -1623,6 +1666,50 @@ function enrdeActions(id, sid, { view, received, status = '2', closed = false })
   ].filter(Boolean);
 }
 
+// The row menu of the PO management list's "Tous" (1.72, observed 2026-12-11): "Solder" last, for a PO approved or
+// received not closed yet.
+function engdeAllActions(id, sid, { solder }) {
+  const base = '/engagement/enggestion/engagement/enggestion';
+  const q = encodeURIComponent(String(id));
+  const action = (text, url) => ({
+    text, nonInternationalizedText: text, cssClass: null, spriteCssClass: null, url, absoluteUrl: null, content: null, imageUrl: null,
+    behavior: null, onclick: null, tableAction: null,
+  });
+  return [
+    action('Visualiser', `${base}/engEngagementLigne/initSaisie.action?id=${q}&sessionId=${sid}&operation=view&INIT_ENG_TRAVAIL=INIT_ENG_TRAVAIL`),
+    action('Copier', `${base}/engEngagementLigne/initSaisie.action?id=${q}&sessionId=${sid}&operation=copy`),
+    action('Editer', `${base}/engEngagementEntete/editer.action?id=${q}&sessionId=${sid}&push=true`),
+    action('Révision', `${base}/engEngagementEntete/revision.action?id=${q}&sessionId=${sid}&push=true`),
+    action('Pièces jointes', `${base}/visualisationEngagement/piecesJointes.action?entityName=EngEngagementEntete&id=${q}&sessionId=${sid}&TEMP_ATTACHMENT=false&push=true`),
+    action('Textes', `${base}/visualisationEngagement/textes.action?entityName=EngEngagementEntete&id=${q}&sessionId=${sid}&TEMP_ATTACHMENT=false&push=true`),
+    solder ? action('Solder', `${base}/engEngagementEntete/solder.action?id=${q}&sessionId=${sid}&push=true`) : null,
+  ].filter(Boolean);
+}
+
+// "Solder" (1.72, observed 2026-12-11): closes the PO at once (isSolde, dateSolde today), no form, no token, no message;
+// answers the list page, its usual list. Scenario `solder`: null (closes), 'fail' (HTTP 500, nothing), 'lost' (closes,
+// then HTTP 500), 'redirect' (a redirect, nothing), 'ignore' (the list page, nothing closed), 'refused' (the list page
+// with an alert, nothing).
+function solderPo(ctx) {
+  ctx.state.solderCalls = (ctx.state.solderCalls || 0) + 1;
+  const f = fnSession(ctx.session, ctx.query.get('sessionId'));
+  const order = findOrder(ctx.state, ctx.query.get('id'));
+  const how = ctx.state.scenario.solder;
+  if (!f || (f.fn || 'ENGDE') !== 'ENGDE' || !order || ctx.query.get('push') !== 'true' || how === 'fail') return talentia500(ctx);
+  if (how === 'redirect') return redirect(ctx, 302, FORBIDDEN_URL);
+  if (how === 'refused') {
+    Object.assign(f, { listMode: null, page: 'list' });
+    return html(ctx, 200, injectAlerts(listPage(ctx, f), ['Solde impossible.']));
+  }
+  if (how !== 'ignore' && ['2', '3'].includes(order.raw.statusEngagement) && !isSolde(order)) {
+    Object.assign(order.raw, { isSolde: 'true', dateSolde: dateParts().iso });
+    ctx.state.solded = [...(ctx.state.solded || []), order.raw.numeroEngagement];
+  }
+  if (how === 'lost') return talentia500(ctx);
+  Object.assign(f, { listMode: null, page: 'list', entry: null, viewOrderId: null });
+  return html(ctx, 200, listPage(ctx, f));
+}
+
 const RECEIPT_COLUMNS = Object.freeze(['tsweRowInfo', 'id', 'idTemp', 'action', 'oldMontantHT', 'oldQuantite', 'oldPrixUnitaire', 'fkCategorie', 'fkFamille',
   'fkArticle', 'referenceExterne', 'libelle', 'dateRealisation', 'quantite', 'fkUniteOeuvre', 'prixUnitaire', 'montantHT', 'fkSens', 'fkCodeTVA', 'quantiteSolde',
   'montantSolde', 'quantiteRecu', 'quantiteRefus', 'motifRefus', 'montantRecu', 'quantiteReceptionne', 'montantReceptionne', 'fkRubrique', 'fkCompte', 'fkAxe0',
@@ -2010,6 +2097,8 @@ function openTexts(ctx) {
   const ok = entity === TEXT_OWN || (entity === TEXT_COPY && f.page === 'view' && f.viewOrderId === order?.raw.id);
   if (!order || (f.fn || 'ENGDE') !== 'ENRDE' || !ok) return talentia500(ctx);
   ctx.state.textReads = (ctx.state.textReads || 0) + 1;
+  // Which PO's (tests: a background scan reads others meanwhile).
+  ctx.state.textReadsOf = { ...(ctx.state.textReadsOf || {}), [order.raw.numeroEngagement]: ((ctx.state.textReadsOf || {})[order.raw.numeroEngagement] || 0) + 1 };
   Object.assign(f, { textsFor: order.raw.id, textsEntity: entity, page: 'texts', textForm: null });
   return redirect(ctx, 302, `${ctx.origin}${PATHS.dashboardControl}?path=manageTextAttachment/entity&push=true&sessionId=${encodeURIComponent(f.sid)}`);
 }
@@ -2351,6 +2440,8 @@ const ROUTES = new Map([
   [`POST ${PATHS.attachmentList}`, listAttachments],
   [`GET ${PATHS.revision}`, revisionPage],
   [`GET ${PATHS.criteriaReception}`, listModeToggle],
+  [`GET ${PATHS.criteria}`, listModeToggle],
+  [`GET ${PATHS.solder}`, solderPo],
   [`POST ${PATHS.listViews}`, listViews],
   [`POST ${PATHS.revisionAction}`, revisionAction],
   [`GET ${PATHS.pieceAttachments}`, openPieceAttachments],

@@ -1,4 +1,4 @@
-import { isLoginPage } from './parse.js';
+import { isLoginPage, parseJsonText } from './parse.js';
 
 export const ErrorKind = Object.freeze({
   SIGNED_OUT: 'signed_out',
@@ -235,7 +235,7 @@ export function createTransport({ baseUrl, fetchImpl, log = () => {}, name = 'Ta
 
 export function parseJsonOrThrow(res, label) {
   try {
-    return JSON.parse(res.text);
+    return parseJsonText(res.text);
   } catch {
     throw new TalentiaError(ErrorKind.PROTOCOL, `Unexpected answer from Talentia (${label}, HTTP ${res.status})`, { status: res.status, i18n: { key: 'err.unexpected', params: { label, code: res.status } } });
   }

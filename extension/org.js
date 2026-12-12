@@ -5,6 +5,7 @@ import { CONFIG } from './config.js';
 import { ORG_KEY, storedOrgSettings, lineSeedsOf, vdocOrdersUrl } from './lib/org-config.js';
 import { setVdocSettings } from './lib/vdoc/settings.js';
 import { setLineSeeds } from './lib/talentia/line-seed.js';
+import { setOrgDefaults } from './lib/org-defaults.js';
 import { useDemoArea, KEYS } from './lib/store.js';
 
 // Development builds talk to the local mock (http: CONFIG.insecure, dev/scripts/build-dev.mjs); a released PO Boost only
@@ -23,6 +24,8 @@ export const ORG = await read();
 if (ORG) {
   setVdocSettings(ORG.vdoc);
   setLineSeeds(lineSeedsOf(ORG));
+  // The organization's defaults of the receipts settings (1.69): what applies until the user chooses.
+  setOrgDefaults(ORG.receipts);
   // The demo's data never mixes with the user's own: it lives in this page, with the demo's templates (lib/store.js).
   if (ORG.demo) {
     const { DEMO_TEMPLATES } = await import('./lib/demo/scenario.js');

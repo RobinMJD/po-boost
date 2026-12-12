@@ -13,6 +13,7 @@ import { receiptLines, receiptDateField, openLastMonth } from './receipt-lines.j
 import { rateOf, unitsOfPo } from '../lib/po-rates.js';
 import { TalentiaError, ErrorKind } from '../lib/talentia/http.js';
 import { lockBanner } from './receipt-lock.js';
+import { planForReceipt, planDateProblem } from './companion.js';
 
 // More would make too long a screen, and too many receipts in one go.
 export const BATCH_MAX = 20;
@@ -26,7 +27,8 @@ export function openBatchReceipt(ctx, orders, { onDone = null } = {}) {
   const money = (n) => displayMoney(n, lang);
   const month = todayIso().slice(0, 7);
   const list = orders.slice(0, BATCH_MAX);
-  const items = list.map((order) => ({ order, state: 'waiting', plan: null, lines: null, error: null, earlier: null, last: null, result: null }));
+  // `planned`: what a companion's receipt plan fills in on the PO (1.69, ui/companion.js).
+  const items = list.map((order) => ({ order, state: 'waiting', plan: null, planned: null, lines: null, error: null, earlier: null, last: null, result: null }));
   let date = todayIso();
   let booking = false;
   let closed = false;
@@ -52,7 +54,7 @@ export function openBatchReceipt(ctx, orders, { onDone = null } = {}) {
 
   // The date of every receipt: today unless changed; sent to Talentia with each receipt. While last month is still open
   // for one of these POs, its last day is one click away (1.37).
-  const dateOf = (lastMonth) => receiptDateField(ctx, { id: 'rb-date', prefix: 'rb', help: t('rb.dateHelp'), lastMonth, tipKey: 'rb.lastMonthTip', onChange: (iso) => { date = iso; } });
+  const dateOf = (lastMonth) => receiptDateField(ctx, { id: 'rb-date', prefix: 'rb', help: t('rb.dateHelp'), lastMonth, tipKey: 'rb.lastMonthTip', onChange: (iso) => { date = iso; paint(); } });
   let dateField = dateOf(null);
   const head = h('div', { class: 'rb-head' }, dateField.el, h('div', { class: 'rb-tools' }, fillAll, summary));
   openLastMonth(ctx, list).then((lastMonth) => {
@@ -109,7 +111,7 @@ export function openBatchReceipt(ctx, orders, { onDone = null } = {}) {
       body.replaceChildren(h('div', { class: 'muted rb-skipped', 'data-testid': 'rb-skipped' }, icon('eyeOff', { size: 14 }), t('rb.skipped')));
       return;
     }
-    body.replaceChildren(...[lockBanner(ctx, it.order, { testId: 'rb-locked' }), it.lines.el].filter(Boolean));
+    body.replaceChildren(...[lockBanner(ctx, it.order, { testId: 'rb-locked' }), it.planned?.banner, it.lines.el].filter(Boolean));
   }
 
   // This month's receipt of the PO marked not required (this browser), and the PO left out of this screen.
@@ -126,6 +128,8 @@ export function openBatchReceipt(ctx, orders, { onDone = null } = {}) {
   // ----- what can be booked
 
   const checked = () => items.filter((it) => it.lines).map((it) => ({ it, res: it.lines.check() }));
+  // Quantities a receipt plan filled in are for its month only (1.69): the date's problem, or null.
+  const dateProblem = () => items.map((it) => (it.lines ? planDateProblem(it.planned, date) : null)).find(Boolean) || null;
 
   function paint() {
     if (closed) return;
@@ -141,8 +145,9 @@ export function openBatchReceipt(ctx, orders, { onDone = null } = {}) {
     fillAll.hidden = !items.some((it) => it.lines?.hasLast);
     summary.textContent = ready.length ? tn('rb.ready', ready.length, { amount: money(total) }) : '';
     bookBtn.lastChild.textContent = ready.length ? tn('rb.book', ready.length, { amount: money(total) }) : t('rb.bookNone');
-    bookBtn.disabled = booking || !ready.length || wrong;
-    why.textContent = booking ? '' : wrong ? t('rb.why.error') : !ready.length ? (opening ? t('rb.why.opening') : t('rb.why.none')) : '';
+    const dated = dateProblem();
+    bookBtn.disabled = booking || !ready.length || wrong || !!dated;
+    why.textContent = booking ? '' : wrong ? t('rb.why.error') : !ready.length ? (opening ? t('rb.why.opening') : t('rb.why.none')) : dated || '';
   }
 
   // ----- reading: one PO at a time, from Talentia's view (nothing locked)
@@ -161,7 +166,10 @@ export function openBatchReceipt(ctx, orders, { onDone = null } = {}) {
       else {
         const plan = receiptPlan(it.order, read.lines);
         const units = unitsOfPo(read.lines, it.order, rateOf(ctx.poRates, it.order));
-        Object.assign(it, { state: 'ready', plan, last, lines: receiptLines(plan, { prefix: 'rb', po: it.order.number, last, units, emptyText: t('rb.notThisTime'), onChange: paint }) });
+        const planned = planForReceipt(ctx, it.order, read.lines, plan);
+        const lines = receiptLines(plan, { prefix: 'rb', po: it.order.number, last, units, notes: planned?.notes, emptyText: t('rb.notThisTime'), onChange: paint });
+        Object.assign(it, { state: 'ready', plan, planned, last, lines });
+        if (planned?.fills.size) lines.prefill(planned.fills);
       }
     } catch (err) {
       Object.assign(it, { state: 'failed', error: err });
@@ -184,7 +192,7 @@ export function openBatchReceipt(ctx, orders, { onDone = null } = {}) {
 
   async function book() {
     const chosen = checked().filter(({ res }) => res.ready);
-    if (!chosen.length || booking) return;
+    if (!chosen.length || booking || dateProblem()) return;
     const total = roundMoney(chosen.reduce((s, { res }) => s + res.amount, 0));
     const ok = await confirmDialog({
       title: tn('rb.confirmTitle', chosen.length),

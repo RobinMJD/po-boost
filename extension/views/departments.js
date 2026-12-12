@@ -9,6 +9,7 @@
 //   budgets      the budget lines naming it (Budgets).
 // Each figure opens its POs (ui/entity-drill.js). A department's page adds its top suppliers, its people (each PO's
 // owner, lib/owner.js) and its POs. It only reads, and works signed out from the ledger (this month's receipts apart).
+import { financeCompanyFilter } from '../ui/companies.js';
 import { h, icon, keepFocus } from '../ui/dom.js';
 import { busyClick, toast } from '../ui/components.js';
 import { t, tn, errorText } from '../lib/i18n.js';
@@ -44,7 +45,7 @@ function departmentData(ctx, redraw) {
     stored: null, periods: {}, history: [], budgets: null, loaded: false,
   };
   let seq = 0;
-  const company = () => service.company || ctx.settings.company || '';
+  const company = () => ctx.financeCompany();
   const connected = () => service.state.status === 'connected';
 
   // This month's receipt of each PO Talentia lists (signed in), as Home reads it; null when not known.
@@ -109,6 +110,7 @@ function pageTools(ctx, data, { prefix, render, fullList }) {
     }));
     select.value = data.state.period;
     return h('div', { class: 'ov-toolbar no-print', 'data-testid': `${prefix}-toolbar` },
+      financeCompanyFilter(ctx, { testId: `${prefix}-company`, onChange: () => render() }),
       scopeSwitch({
         scope: data.state.scope, testId: `${prefix}-scope`,
         onChange: (id) => {

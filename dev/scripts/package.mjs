@@ -434,6 +434,19 @@ export async function checkRelease(dir = EXTENSION, { changelog = null } = {}) {
   } catch (err) {
     say(`lib/backup.js: could not be checked (${err.message})`);
   }
+  // Home's What's new (lib/whats-new.js) says every release: its newest entry is this version, each item with an English
+  // and a French text (1.73.0: required before publishing).
+  try {
+    const { WHATS_NEW } = await import(pathToFileURL(path.join(dir, 'lib/whats-new.js')).href);
+    const { _dictionaries: STRINGS } = await import(pathToFileURL(path.join(dir, 'lib/i18n.js')).href).catch(() => ({}));
+    const top = WHATS_NEW?.[0];
+    if (!top || top.version !== version || !top.items?.length) say(`lib/whats-new.js: no What's new entry for ${version} (Home's changelog)`);
+    else if (STRINGS) {
+      for (const key of top.items) for (const lang of Object.keys(STRINGS)) if (!STRINGS[lang]?.[key]) say(`lib/i18n.js: ${key} has no ${lang} text`);
+    }
+  } catch (err) {
+    say(`lib/whats-new.js: could not be checked (${err.message})`);
+  }
   if (changelog != null && version && !new RegExp(`^\\| ${version.replace(/\./g, '\\.')} \\|`, 'm').test(changelog)) {
     say(`CHANGELOG.md: no line for ${version}`);
   }

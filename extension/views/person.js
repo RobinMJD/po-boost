@@ -78,7 +78,7 @@ export function renderPerson(ctx, root) {
     page.replaceChildren(
       h('div', { class: 'page-head person-head' },
         h('div', null, h('h1', { 'data-testid': 'person-name' }, t('ps.title', { name })),
-          h('p', null, [when, service.company ? t('hm.company', { company: service.company }) : null, login && name !== login ? login : null].filter(Boolean).join(' · '))),
+          h('p', null, [when, service.scope ? t('hm.company', { company: service.scope.split(',').join(', ') }) : null, login && name !== login ? login : null].filter(Boolean).join(' · '))),
         h('div', { class: 'head-actions no-print' },
           h('a', { class: 'btn', href: hrefOf('team'), 'data-testid': 'person-back' }, icon('arrowLeft', { size: 16 }), t('ps.back')), print)),
       ...status,

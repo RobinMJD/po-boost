@@ -22,7 +22,7 @@ export const OWNER_TITLE = 'PO Boost · Responsable / Owner';
 export const MAX_OWNER_NAME = 60;
 // Owners kept in this browser (local), and owners read from Talentia (the cache, for the lists).
 export const MAX_LOCAL_OWNERS = 2000;
-export const OWNER_CACHE = Object.freeze({ max: 3000, days: 400 });
+export const OWNER_CACHE = Object.freeze({ max: 12000, days: 400 });
 // A PO's texts read again for its owner by the background scan at most this often (lib/talentia/owners.js).
 // A PO's owner read again in the background after 4 hours (1.67: 24 before).
 export const OWNER_RESCAN_MS = 4 * 3600 * 1000;
@@ -56,7 +56,7 @@ export const isOwnerLogin = (v) => LOGIN.test(String(v ?? '').trim());
 export const cleanOwnerName = (v) => String(v ?? '').normalize('NFC').replace(INVISIBLE, ' ').replace(/[()[\]]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, MAX_OWNER_NAME).trim();
 
 // A person as kept: { login, name } ('' when the name is the code itself or unknown), or null.
-function personOf(v) {
+export function personOf(v) {
   if (!isMap(v) || !isOwnerLogin(v.login)) return null;
   const login = String(v.login).trim();
   const name = cleanOwnerName(v.name);
@@ -86,15 +86,19 @@ function base64url(bytes) {
 }
 
 let keyPromise = null;
-// The signature of `owner` (ownerRecord's, with `by` and `on`) on `order`, base64url. `key`: another key (tests).
-export async function ownerSignature(order, owner, { key = SIGNING_KEY } = {}) {
+// The signature of `text` (a payload of lines), base64url: the owner texts' and the linked POs' (1.70, lib/po-links.js).
+// `key`: another key (tests).
+export async function signedPayload(text, { key = SIGNING_KEY } = {}) {
   const subtle = globalThis.crypto.subtle;
   const usedKey = key === SIGNING_KEY
     ? await (keyPromise ||= subtle.importKey('raw', new TextEncoder().encode(SIGNING_KEY), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']))
     : await subtle.importKey('raw', new TextEncoder().encode(key), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
-  const mac = new Uint8Array(await subtle.sign('HMAC', usedKey, new TextEncoder().encode(payload(order, owner))));
+  const mac = new Uint8Array(await subtle.sign('HMAC', usedKey, new TextEncoder().encode(text)));
   return base64url(mac.slice(0, SIGNATURE_BYTES));
 }
+
+// The signature of `owner` (ownerRecord's, with `by` and `on`) on `order`, base64url. `key`: another key (tests).
+export const ownerSignature = (order, owner, options) => signedPayload(payload(order, owner), options);
 
 // `order`'s owner text ({ title, text }, as lib/shared-notes.js checkSharedNote takes it): `owner` set by `owner.by` on
 // `owner.on`. Throws when the owner cannot be written (no code, nobody who set it, no day).

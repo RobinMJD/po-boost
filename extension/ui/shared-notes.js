@@ -4,11 +4,12 @@
 // beyond the page: Talentia holds them. Text being written is kept while this tab is open.
 import { h, icon } from './dom.js';
 import { confirmDialog, toast, busyClick, dataWait } from './components.js';
-import { t, errorText, getLanguage } from '../lib/i18n.js';
+import { t, tn, errorText, getLanguage } from '../lib/i18n.js';
 import { displayDate } from '../lib/format.js';
 import { MAX_TITLE, MAX_TEXT, checkSharedNote, sentLength } from '../lib/shared-notes.js';
 import { whenText } from './lifecycle.js';
-import { orderKey } from '../lib/po-key.js';
+import { orderKey, poKey } from '../lib/po-key.js';
+import { technicalKind, technicalShown, TECHNICAL_SETTING } from '../lib/po-links.js';
 
 // The notes last read per PO, shown at once when its page opens again (read again behind).
 const known = new Map();
@@ -37,7 +38,11 @@ export function sharedNotes(ctx, order, { available = true, onCount = null } = {
     return open.el;
   };
 
-  const count = () => onCount?.(state === 'ready' ? notes.length : null);
+  // PO Boost's own texts (its owner's, its linked POs', 1.70) are technical: shown only when the user asks (one choice
+  // for every PO, kept in the settings), said apart then; their owner and links show in their own places anyway.
+  const showTechnical = () => technicalShown(ctx.settings);
+  const shownNotes = () => (showTechnical() ? notes : notes.filter((n) => !technicalKind(n)));
+  const count = () => onCount?.(state === 'ready' ? shownNotes().length : null);
 
   async function load() {
     if (!available || disposed) return;
@@ -76,6 +81,11 @@ export function sharedNotes(ctx, order, { available = true, onCount = null } = {
   };
   // An owner text (1.66): verified, it is changed from the PO's owner (above its tabs), not here; not verified (its
   // signature does not match: edited outside PO Boost?), it is a note like any other, said so.
+  // A links text PO Boost wrote (1.70): changed from the Linked POs tab, not here.
+  const linksVerified = (note) => {
+    const rec = ctx.links?.cache?.[poKey(order.company || ctx.service.company, order.number)]?.record;
+    return !!rec?.verified && rec.noteId === note.id;
+  };
   const ownerTextOf = (note) => ctx.ownership?.lastRead(order)?.texts.find((x) => x.note.id === note.id) || null;
   const onOwnerNotes = (e) => {
     if (disposed || e.detail?.key !== key) return;
@@ -84,6 +94,10 @@ export function sharedNotes(ctx, order, { available = true, onCount = null } = {
   };
   ctx.ownerEvents?.addEventListener('notes', onOwnerNotes);
   ctx.ownerEvents?.addEventListener('read', onOwnerNotes);
+  // A links text written (1.70): the list follows; the technical notes shown or hidden on another PO's page: here too.
+  ctx.linkEvents?.addEventListener('notes', onOwnerNotes);
+  const onTechnical = () => { if (!disposed && editing == null) render(); };
+  ctx.noteEvents?.addEventListener('technical', onTechnical);
 
   const head = () => h('div', { class: 'notes-head' },
     h('span', { class: 'notes-icon', 'aria-hidden': 'true' }, icon('users', { size: 16 })),
@@ -112,14 +126,16 @@ export function sharedNotes(ctx, order, { available = true, onCount = null } = {
       onclick: busyClick(() => removeNote(note), { quiet: true }),
     }, icon('trash', { size: 14 }), t(deleting ? 'sn.deleting' : 'sn.delete'));
     const ownerText = ownerTextOf(note);
+    const kind = technicalKind(note);
+    const techMark = kind ? h('span', { class: 'sn-tech', 'data-testid': 'po-shared-technical', 'data-kind': kind }, icon('sliders', { size: 12 }), t(`sn.technical.${kind}`)) : null;
     const ownerMark = ownerText ? h('span', {
       class: `sn-owner${ownerText.verified ? ' verified' : ''}`, 'data-testid': 'po-shared-owner', 'data-verified': String(ownerText.verified),
       'data-tip': t(ownerText.verified ? 'sn.ownerVerifiedTip' : 'sn.ownerUnverifiedTip'),
     }, icon(ownerText.verified ? 'shield' : 'alert', { size: 12 }), t(ownerText.verified ? 'sn.ownerVerified' : 'sn.ownerUnverified')) : null;
-    return h('li', { class: `sn-note${deleting ? ' deleting' : ''}`, 'data-testid': 'po-shared-note', 'data-id': note.id },
+    return h('li', { class: `sn-note${deleting ? ' deleting' : ''}${kind ? ' technical' : ''}`, 'data-testid': 'po-shared-note', 'data-id': note.id, 'data-technical': kind || null },
       h('div', { class: 'sn-note-head' }, h('b', { class: 'sn-note-title', 'data-testid': 'po-shared-title-text' }, note.title),
-        h('span', { class: 'sn-note-actions' }, ...(ownerText?.verified ? [] : [edit, remove]))),
-      ownerMark,
+        h('span', { class: 'sn-note-actions' }, ...(ownerText?.verified || linksVerified(note) ? [] : [edit, remove]))),
+      techMark, ownerMark,
       h('div', { class: 'sn-note-text', 'data-testid': 'po-shared-text' }, note.text),
       note.cut ? h('div', { class: 'sn-note-meta muted', 'data-testid': 'po-shared-partial' }, t('sn.partial')) : null,
       dates ? h('div', { class: 'sn-note-meta muted' }, dates) : null);
@@ -252,10 +268,23 @@ export function sharedNotes(ctx, order, { available = true, onCount = null } = {
         h('button', { type: 'button', class: 'btn sm', 'data-testid': 'po-shared-retry', onclick: busyClick(load) }, icon('refresh', { size: 14 }), t('s.retry')))];
     }
     if (editing == null) open = { for: null, el: null };
-    const list = notes.map((n) => (editing === n.id ? h('li', { class: 'sn-note editing' }, editorOf(n)) : noteItem(n)));
+    const shown = shownNotes();
+    const hidden = notes.length - shown.length;
+    const list = shown.map((n) => (editing === n.id ? h('li', { class: 'sn-note editing' }, editorOf(n)) : noteItem(n)));
+    const toggle = h('label', { class: 'pref-check sn-tech-toggle', title: t('sn.technicalTip') },
+      h('input', {
+        type: 'checkbox', checked: showTechnical(), 'data-testid': 'po-shared-technical-toggle',
+        onchange: busyClick(async (e) => {
+          await ctx.saveSettings({ [TECHNICAL_SETTING]: e.target.checked });
+          ctx.noteEvents?.dispatchEvent(new Event('technical'));
+          render();
+        }, { quiet: true }),
+      }),
+      h('span', null, t('sn.technicalShow'), hidden ? h('span', { class: 'muted', 'data-testid': 'po-shared-technical-hidden' }, ` (${tn('sn.technicalHidden', hidden)})`) : null));
     return [
       failure ? h('p', { class: 'muted sn-stale', 'data-testid': 'po-shared-stale' }, icon('alert', { size: 14 }), t('sn.stale', { error: errorText(failure) })) : null,
-      notes.length ? h('ul', { class: 'sn-list' }, ...list) : editing === 'new' ? null : h('p', { class: 'muted pn-empty', 'data-testid': 'po-shared-empty' }, t('sn.empty')),
+      toggle,
+      shown.length ? h('ul', { class: 'sn-list' }, ...list) : editing === 'new' ? null : h('p', { class: 'muted pn-empty', 'data-testid': 'po-shared-empty' }, t('sn.empty')),
       editing === 'new' ? editorOf(null) : null,
       editing === 'new' ? null : h('div', { class: 'pn-foot' },
         reading ? h('span', { class: 'muted' }, dataWait(t('sn.reading'), { testId: 'po-shared-wait' })) : h('span'),
@@ -280,6 +309,8 @@ export function sharedNotes(ctx, order, { available = true, onCount = null } = {
       disposed = true;
       ctx.ownerEvents?.removeEventListener('notes', onOwnerNotes);
       ctx.ownerEvents?.removeEventListener('read', onOwnerNotes);
+      ctx.linkEvents?.removeEventListener('notes', onOwnerNotes);
+      ctx.noteEvents?.removeEventListener('technical', onTechnical);
     },
   };
 }

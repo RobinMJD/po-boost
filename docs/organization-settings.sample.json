@@ -1,6 +1,7 @@
 {
   "format": "po-boost-organization",
-  "version": 1,
+  "version": 2,
+  "revision": 1,
   "name": "Your organization",
   "talentia": {
     "url": "https://yourcompany.finance.talentiacloud.com",
@@ -59,5 +60,34 @@
         ["U", "Units"]
       ]
     }
-  ]
+  ],
+  "receipts": {
+    "fiscalYearStart": 1,
+    "yearEndDay": 15,
+    "validationDay": 1
+  },
+  "companion": {
+    "protocol": 1,
+    "name": "Example tracker",
+    "url": "https://tracker.example.com",
+    "apiBase": "/api/po-boost/v1",
+    "auth": {
+      "type": "entra",
+      "tenant": "00000000-0000-0000-0000-000000000000",
+      "clientId": "00000000-0000-0000-0000-000000000000",
+      "scope": "api://00000000-0000-0000-0000-000000000000/example-tracker/PoBoost.Sync"
+    },
+    "features": {
+      "fileExchange": true,
+      "snapshotPush": false,
+      "receiptAcks": false,
+      "receiptPlan": false,
+      "peopleNames": false,
+      "invoicesInSnapshot": false
+    },
+    "scope": {
+      "companies": ["100001"],
+      "suppliers": ["F000001", "F000002"]
+    }
+  }
 }

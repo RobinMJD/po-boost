@@ -2,10 +2,13 @@
 // code: Talentia Finance's address and its sign-in name, VDoc's address and the names of its purchase order application,
 // and optional starter line lists. Loaded at first start from a file or a link the organization provides, or typed in;
 // exported from Settings to give colleagues. Pure functions: parsed, checked and normalized here, stored by the caller.
+// Format 2 (1.69) adds the settings' `revision` and an optional companion service (`companion`, docs/companion.md): the
+// organization's own service PO Boost exchanges receipt plans and snapshots with, as files for now. Format 1 stays valid
+// and means no companion.
 
 export const ORG_KEY = 'orgSettings';
 export const ORG_FORMAT = 'po-boost-organization';
-export const ORG_VERSION = 1;
+export const ORG_VERSION = 2;
 // A settings file is small: larger is not one.
 export const MAX_ORG_BYTES = 512 * 1024;
 
@@ -182,6 +185,9 @@ export function parseOrgSettings(input, { source = null, insecure = false } = {}
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { problems: [{ key: 'org.err.notSettings' }] };
   if (raw.format != null && raw.format !== ORG_FORMAT) return { problems: [{ key: 'org.err.notSettings' }] };
   if (raw.version != null && (!Number.isInteger(raw.version) || raw.version > ORG_VERSION || raw.version < 1)) return { problems: [{ key: 'org.err.version' }] };
+  // A companion, and the receipts' defaults, need format 2: a file of format 1 never has them.
+  if (raw.companion != null && raw.version !== 2) return { problems: [{ key: 'org.err.companionVersion', path: 'version' }] };
+  if (raw.receipts != null && raw.version !== 2) return { problems: [{ key: 'org.err.receiptsVersion', path: 'version' }] };
   const problems = [];
   const name = text(raw.name ?? '', 80);
   if (name == null) problems.push({ key: 'org.err.name', path: 'name' });
@@ -194,13 +200,120 @@ export function parseOrgSettings(input, { source = null, insecure = false } = {}
   const lists = raw.lineLists == null ? [] : raw.lineLists;
   if (!Array.isArray(lists) || lists.length > MAX_LISTS) problems.push({ key: 'org.err.lists', path: 'lineLists' });
   const lineLists = Array.isArray(lists) ? lists.slice(0, MAX_LISTS).map((l, i) => listOf(l, i, problems)).filter(Boolean) : [];
+  const revision = raw.revision == null ? null : raw.revision;
+  if (revision != null && (!Number.isInteger(revision) || revision < 0 || revision > MAX_REVISION)) problems.push({ key: 'org.err.revision', path: 'revision' });
+  const companion = companionOf(raw.companion, problems, insecure);
+  const receipts = receiptsOf(raw.receipts, problems);
   if (problems.length) return { problems };
+  const v2 = revision != null || !!companion || !!receipts;
   return {
     settings: {
-      format: ORG_FORMAT, version: ORG_VERSION, name: name || '', talentia: { url: address.origin, signInName }, vdoc, lineLists,
+      format: ORG_FORMAT, version: v2 ? 2 : 1, name: name || '', talentia: { url: address.origin, signInName }, vdoc, lineLists,
+      ...(revision != null ? { revision } : {}), ...(companion ? { companion } : {}), ...(receipts ? { receipts } : {}),
       source: sourceOf(source),
     },
   };
+}
+
+// ---------------------------------------------------------------- the receipts' defaults (format 2, 1.69)
+
+// The organization's defaults of three receipt settings (lib/org-defaults.js): the month its fiscal year starts in (1 to
+// 12), the fiscal year's last month's due day (1 to 28, or 0 for its last day) and finance's validation day (1 to 28).
+// Each optional; other names ignored. Null when none is given.
+export const ORG_RECEIPT_RANGES = Object.freeze({ fiscalYearStart: [1, 12], yearEndDay: [0, 28], validationDay: [1, 28] });
+function receiptsOf(raw, problems) {
+  if (raw == null) return null;
+  if (typeof raw !== 'object' || Array.isArray(raw)) {
+    problems.push({ key: 'org.err.receipts', path: 'receipts' });
+    return null;
+  }
+  const out = {};
+  for (const [field, [min, max]] of Object.entries(ORG_RECEIPT_RANGES)) {
+    const v = raw[field];
+    if (v == null) continue;
+    if (!Number.isInteger(v) || v < min || v > max) problems.push({ key: 'org.err.receiptsField', path: `receipts.${field}`, params: { min, max } });
+    else out[field] = v;
+  }
+  return Object.keys(out).length ? out : null;
+}
+
+// ---------------------------------------------------------------- the companion service (format 2, 1.69)
+
+// The settings' revision: an integer the organization raises with each change.
+const MAX_REVISION = 2 ** 31 - 1;
+// The companion protocol versions this PO Boost speaks (docs/companion.md).
+export const COMPANION_PROTOCOLS = Object.freeze([1]);
+// What a companion may offer, each off unless the settings turn it on; other names are ignored (a later version's).
+export const COMPANION_FEATURES = Object.freeze(['fileExchange', 'snapshotPush', 'receiptAcks', 'receiptPlan', 'peopleNames', 'invoicesInSnapshot']);
+// Talentia's company and supplier codes, as the companion's scope names them; how many at most.
+export const SCOPE_CODE_RE = /^[A-Za-z0-9_-]{1,20}$/;
+export const SCOPE_LIMITS = Object.freeze({ companies: 50, suppliers: 5000 });
+const GUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const API_SCOPE_RE = /^[A-Za-z0-9:/._~-]{1,200}$/;
+// A path on the companion's own site: segments of plain characters, never `.` or `..`, no query, no fragment.
+const API_SEGMENT_RE = /^[A-Za-z0-9_~-][A-Za-z0-9._~-]{0,63}$/;
+
+export function apiBaseOf(value) {
+  const v = typeof value === 'string' ? value.trim() : '';
+  if (!v.startsWith('/') || v.length > 200 || /[?#%\\]/.test(v)) return null;
+  const parts = v.replace(/\/+$/, '').split('/').slice(1);
+  if (!parts.length || parts.some((p) => !API_SEGMENT_RE.test(p) || /^\.+$/.test(p))) return null;
+  return `/${parts.join('/')}`;
+}
+
+function companionOf(raw, problems, insecure) {
+  if (raw == null) return null;
+  const fail = (key, path, params) => { problems.push({ key, path: `companion${path ? `.${path}` : ''}`, ...(params ? { params } : {}) }); return null; };
+  if (typeof raw !== 'object' || Array.isArray(raw)) return fail('org.err.companion', '');
+  const before = problems.length;
+  if (!COMPANION_PROTOCOLS.includes(raw.protocol)) fail('org.err.companionProtocol', 'protocol');
+  const name = text(raw.name, 80);
+  if (!name) fail('org.err.companionName', 'name');
+  const address = addressOf(raw.url, { insecure });
+  if (!address) fail('org.err.companionUrl', 'url');
+  const apiBase = apiBaseOf(raw.apiBase);
+  if (!apiBase) fail('org.err.companionApi', 'apiBase');
+  let auth = null;
+  if (raw.auth != null) {
+    const a = raw.auth;
+    if (!a || typeof a !== 'object' || Array.isArray(a) || a.type !== 'entra' || !GUID_RE.test(String(a.tenant ?? '')) || !GUID_RE.test(String(a.clientId ?? ''))
+      || !API_SCOPE_RE.test(String(a.scope ?? ''))) fail('org.err.companionAuth', 'auth');
+    else auth = { type: 'entra', tenant: String(a.tenant).toLowerCase(), clientId: String(a.clientId).toLowerCase(), scope: String(a.scope) };
+  }
+  const features = Object.fromEntries(COMPANION_FEATURES.map((f) => [f, false]));
+  if (raw.features != null) {
+    if (typeof raw.features !== 'object' || Array.isArray(raw.features)) fail('org.err.companionFeatures', 'features');
+    else {
+      for (const f of COMPANION_FEATURES) {
+        const v = raw.features[f];
+        if (v == null) continue;
+        if (typeof v !== 'boolean') fail('org.err.companionFeatures', `features.${f}`);
+        else features[f] = v;
+      }
+    }
+  }
+  const scope = { companies: [], suppliers: [] };
+  if (raw.scope != null && (typeof raw.scope !== 'object' || Array.isArray(raw.scope))) fail('org.err.companionScope', 'scope');
+  else {
+    for (const part of ['companies', 'suppliers']) {
+      const list = raw.scope?.[part] ?? [];
+      if (!Array.isArray(list) || list.length > SCOPE_LIMITS[part] || list.some((c) => typeof c !== 'string' || !SCOPE_CODE_RE.test(c.trim()))) {
+        fail('org.err.companionScope', `scope.${part}`, { max: SCOPE_LIMITS[part] });
+      } else scope[part] = [...new Set(list.map((c) => c.trim()))];
+    }
+  }
+  if (problems.length > before) return null;
+  return { protocol: raw.protocol, name, url: address.origin, apiBase, auth, features, scope };
+}
+
+// The companion of `settings` (null without one), and whether it exchanges files (Reports → Export for companion,
+// Purchase orders → Import receipt plan).
+export const companionOfSettings = (settings) => settings?.companion || null;
+export const companionFiles = (settings) => settings?.companion?.features?.fileExchange === true;
+// Whether a PO is in the companion's scope: its company and its supplier listed (an empty list holds none, never all).
+export function inCompanionScope(companion, company, supplier) {
+  const scope = companion?.scope;
+  return !!scope && scope.companies.includes(String(company ?? '').trim()) && scope.suppliers.includes(String(supplier ?? '').trim());
 }
 
 const sourceOf = (source) => {
@@ -218,17 +331,28 @@ export function storedOrgSettings(value, { insecure = false } = {}) {
 
 // The demo's settings (1.64): those of its copy of Talentia (lib/demo/organization.js), always at the demo's own
 // address, which cannot exist: made-up data in this page, nothing sent anywhere. Null when not the demo's.
+// The demo's companion (1.69): made up, at an address that cannot exist, exchanging files only (the demo's sample receipt
+// plan, lib/demo/scenario.js). Demo settings saved by an earlier version get it too.
 export function demoOrgSettings(base) {
-  const { settings } = parseOrgSettings({ ...base, name: 'Demo' }, { source: { kind: 'demo', at: base?.source?.at } });
+  const { settings } = parseOrgSettings({ ...base, version: 2, name: 'Demo', companion: base?.companion || DEMO_COMPANION }, { source: { kind: 'demo', at: base?.source?.at } });
   if (!settings || settings.talentia.url !== DEMO_ORIGIN || (settings.vdoc && settings.vdoc.url !== DEMO_ORIGIN)) return null;
+  if (settings.companion && settings.companion.url !== DEMO_COMPANION.url) return null;
   return { ...settings, demo: true };
 }
 // Never a real address: `.invalid` cannot be registered (RFC 2606).
 export const DEMO_ORIGIN = 'https://talentia.demo.invalid';
+export const DEMO_COMPANION = Object.freeze({
+  protocol: 1, name: 'Demo tracker', url: 'https://companion.demo.invalid', apiBase: '/api/po-boost/v1',
+  auth: Object.freeze({ type: 'entra', tenant: '00000000-0000-0000-0000-000000000000', clientId: '00000000-0000-0000-0000-000000000000', scope: 'api://00000000-0000-0000-0000-000000000000/demo-tracker/PoBoost.Sync' }),
+  features: Object.freeze({ fileExchange: true, snapshotPush: false, receiptAcks: false, receiptPlan: false, peopleNames: false, invoicesInSnapshot: true }),
+  scope: Object.freeze({ companies: Object.freeze(['100001']), suppliers: Object.freeze(['F900101', 'F900105', 'F900106', 'F900607']) }),
+});
 
 // The settings file to give colleagues: what any browser needs, without where this one got it from.
 export function exportOrgSettings(settings) {
-  const out = { format: ORG_FORMAT, version: ORG_VERSION };
+  const v2 = settings.revision != null || !!settings.companion || !!settings.receipts;
+  const out = { format: ORG_FORMAT, version: v2 ? 2 : 1 };
+  if (settings.revision != null) out.revision = settings.revision;
   if (settings.name) out.name = settings.name;
   out.talentia = { url: settings.talentia.url, signInName: settings.talentia.signInName };
   if (settings.vdoc) out.vdoc = Object.fromEntries(Object.entries(settings.vdoc).filter(([, v]) => v !== ''));
@@ -237,6 +361,14 @@ export function exportOrgSettings(settings) {
       company: l.company, nature: l.nature, field: l.field, ...(l.category ? { category: l.category } : {}), ...(l.subcategory ? { subcategory: l.subcategory } : {}),
       ...(l.seenAt ? { seenAt: l.seenAt } : {}), items: l.items.map((it) => (l.field === 'unit' ? [it.code, it.label] : [it.code, it.label, it.account].filter((v, i) => i < 2 || v))),
     }));
+  }
+  if (settings.receipts) out.receipts = { ...settings.receipts };
+  const c = settings.companion;
+  if (c) {
+    out.companion = {
+      protocol: c.protocol, name: c.name, url: c.url, apiBase: c.apiBase, ...(c.auth ? { auth: { ...c.auth } } : {}),
+      features: { ...c.features }, scope: { companies: [...c.scope.companies], suppliers: [...c.scope.suppliers] },
+    };
   }
   return out;
 }

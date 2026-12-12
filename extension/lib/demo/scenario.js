@@ -2,6 +2,7 @@
 // same ones (dev/scripts/store-assets.mjs). Plain data: no fixture needed to read it.
 import { todayIso, dateFormat } from '../format.js';
 import { ownerText } from '../owner.js';
+import { linksText } from '../po-links.js';
 
 // The purchase orders as Talentia and VDoc show them (lib/demo/talentia.js makeOrder), as of `now`.
 export function demoOrders(now = new Date()) {
@@ -58,6 +59,23 @@ export function demoOrders(now = new Date()) {
       montantFacture: 25200, raisonSocialeTiers: 'ADATUM CONSULTING', libelleTiersCourt: 'ADATUM CONSULTI', fkFournisseur: 'F900101', isSolde: 'true',
       dateEngagement: lastYear(3, 3), dateValidation: lastYear(3, 5), dateReception: lastYear(10, 30), receptionBy: 'jdoe', dateSolde: lastYear(11, 16),
       lines: [{ libelle: 'Cloud migration - days', quantite: 40, prixUnitaire: 720, montantHT: 28800 }] },
+    // Marked received by Talentia (status 3) with less received than ordered, and less invoiced than received (1.72): shown
+    // "Marked received · 90%", and not closed by PO Boost while an invoice is missing.
+    { numeroEngagement: '95942', libelle: 'PRJ-01003 - Security operations support', statusEngagement: '3', valueSatut: 'Réceptionné', montantEngage: 26000,
+      montantReception: 23400, montantFacture: 20800, nombreFacture: '1', isBloque: 'true', ...CONTOSO, dateEngagement: daysAgo(150), dateValidation: daysAgo(148),
+      dateReception: daysAgo(20), receptionBy: 'jdoe', lines: [{ libelle: 'Security operations - days', quantite: 26, prixUnitaire: 1000, montantHT: 26000, quantiteReceptionne: 23.4, montantReceptionne: 23400 }],
+      receipts: [{ amount: 20800, date: daysAgo(60), by: 'jdoe' }, { amount: 2600, date: daysAgo(20), by: 'jdoe' }],
+      invoices: [{ number: 'INV-2026-0042', date: daysAgo(40), amount: 20800, receipt: 1, link: null }] },
+    // Two other companies the user may use (1.71): PO Boost lists them all. One label pasted with a tab (Talentia sends it
+    // as it is); one PO in another currency than its company's.
+    { numeroEngagement: '96410', fkSociete: '100002', libelle: 'Office move - project management', statusEngagement: '2', montantEngage: 18000, montantReception: 6300,
+      raisonSocialeTiers: 'ADATUM CONSULTING', libelleTiersCourt: 'ADATUM CONSULTI', fkFournisseur: 'F900101', dateEngagement: daysAgo(60), dateValidation: daysAgo(58),
+      dateReception: lastMonth(27), receptionBy: 'jdoe', lines: [{ libelle: 'Project management - days', quantite: 20, prixUnitaire: 900, montantHT: 18000 }] },
+    { numeroEngagement: '96415', fkSociete: '100002', libelle: '•\tWorkshop catering - quarterly', statusEngagement: '8', montantEngage: 2400, ...FABRIKAM,
+      lines: [{ libelle: 'Catering - quarters', quantite: 4, prixUnitaire: 600, montantHT: 2400 }] },
+    { numeroEngagement: '96720', fkSociete: '100003', libelle: 'Cloud subscription - US region', statusEngagement: '2', montantEngage: 11000, montantReception: 2750,
+      fkCodeDevise: 'USD', montantHTDevise: 12000, ...FABRIKAM, dateEngagement: daysAgo(45), dateValidation: daysAgo(44), dateReception: lastMonth(25), receptionBy: 'jdoe',
+      lines: [{ libelle: 'Cloud subscription - months', quantite: 12, prixUnitaire: 916.67, montantHT: 11000 }] },
   ];
 }
 
@@ -74,6 +92,63 @@ export async function withDemoOwners(orders, { company, now = new Date() } = {})
   };
   await add('95946', { login: 'jroe', name: 'Jane ROE', by: { login: 'jdoe', name: 'John DOE' }, on: daysAgo(20) });
   await add('95970', { login: 'mpoe', name: 'Max POE', by: { login: 'jdoe', name: 'John DOE' }, on: daysAgo(20) }, (text) => text.replace('Max POE', 'Maxime POE'));
+  return orders;
+}
+
+// The demo companion's receipt plan (1.69, lib/companion-plan.js, docs/companion.md) for this month, as a companion would
+// send it, for the demo's own POs (`orders`: lib/demo/talentia.js state.orders, their lines' ids): one approved, one
+// approved but received since the plan was made (refused: refresh the plan), one waiting for approval, one needing
+// attention, and one for a PO the demo's lists do not show. Made up; closes on the month's last day.
+export function demoPlan(orders, now = new Date()) {
+  const today = todayIso(now);
+  const month = today.slice(0, 7);
+  const last = todayIso(new Date(now.getFullYear(), now.getMonth() + 1, 0));
+  const received = (l) => Math.round(((Number(l.montantReceptionne) || 0) / (Number(l.prixUnitaire) || 1)) * 10000) / 10000;
+  const item = (ref, number, fields) => {
+    const o = orders.find((x) => x.raw.numeroEngagement === number);
+    const l = o?.lines?.[0];
+    if (!o || !l) return null;
+    return {
+      ref, revision: 1, company: String(o.raw.fkSociete || '100001'), poNumber: number, lineId: String(l.id), poLabel: String(o.raw.libelle || ''),
+      lineLabel: String(l.libelle || ''), unit: 'day', lineReceivedAtPlan: received(l), ...fields,
+    };
+  };
+  const items = [
+    item('rp_demo_1', '90100', { status: 'approved', quantity: 8, components: { approvedThisMonth: 8, carriedOver: 0, advanceUsed: 0 }, people: [{ ref: 'p_demo_1' }], approvedAt: `${today}T08:00:00Z` }),
+    item('rp_demo_2', '95983', { status: 'approved', quantity: 3, people: [{ ref: 'p_demo_2' }] }),
+    item('rp_demo_3', '95970', { status: 'confirmed', quantity: 6, waitingFor: 'approval', people: [{ ref: 'p_demo_3' }] }),
+    item('rp_demo_4', '95929', { status: 'needs_attention', reason: 'amendment_pending', quantity: null }),
+    { ref: 'rp_demo_5', revision: 1, status: 'approved', company: '100001', poNumber: '95990', lineId: '90009990', unit: 'day', quantity: 4, lineReceivedAtPlan: 0 },
+  ].filter(Boolean);
+  // Received since the plan was made: 2 days more than the plan knew.
+  const stale = items.find((it) => it.ref === 'rp_demo_2');
+  if (stale) stale.lineReceivedAtPlan += 2;
+  return { schema: 'companion.receipt-plan', version: 1, month, generatedAt: `${today}T07:30:00Z`, closesOn: last, items };
+}
+
+// Linked POs (1.70, lib/po-links.js), written on both POs as PO Boost writes them: last year's backup service renewed,
+// and a cloud migration replaced by two narrower POs. Signed for `company`; added to `orders` in place.
+export async function withDemoLinks(orders, { company, now = new Date() } = {}) {
+  const on = todayIso(new Date(now.getTime() - 25 * 86400000));
+  const by = { login: 'jdoe', name: 'John DOE' };
+  const ref = (number) => ({ company, number });
+  const links = new Map();
+  const add = (from, to) => {
+    for (const [po, side, other] of [[from, 'next', to], [to, 'previous', from]]) {
+      const l = links.get(po) || { previous: [], next: [] };
+      l[side].push(ref(other));
+      links.set(po, l);
+    }
+  };
+  add('95874', '95970');
+  add('95851', '95929');
+  add('95851', '95946');
+  for (const [number, l] of links) {
+    const order = orders.find((o) => o.numeroEngagement === number);
+    if (!order) continue;
+    const { title, text } = await linksText(ref(number), { ...l, by, on });
+    order.texts = [...(order.texts || []), { name: title, text, from: on, at: now.getTime() - 25 * 86400000 }];
+  }
   return orders;
 }
 

@@ -9,7 +9,7 @@ import { t, tn, getLanguage, relativeTime } from '../lib/i18n.js';
 import * as store from '../lib/store.js';
 import { visiblePages, isOn } from '../lib/features.js';
 import { matchSentRecords, showOf } from '../lib/lifecycle.js';
-import { stageOf, closedEntries, orderFromLedger, closedKey } from '../lib/stages.js';
+import { stageOf, closedEntries, orderFromLedger, closedKey, closedStateOf, closedEntryOf, closedParams } from '../lib/stages.js';
 import { draftTotal, isEmptyDraft } from '../lib/model.js';
 import { displayMoney } from '../lib/format.js';
 import { searchPalette } from '../lib/palette.js';
@@ -59,28 +59,28 @@ async function itemsOf(ctx) {
   }
 
   // Purchase orders: Talentia's, then the closed ones PO Boost kept that its lists no longer show.
-  const company = service.company || ctx.settings.company || '';
+  const company = ctx.scope();
   for (const { o, life, show } of lives) {
     items.push({
       kind: 'po', key: `o:${orderKey(o)}`, icon: 'file', number: String(o.number), label: `${t('tl.poNumber', { po: o.number })} · ${o.description || ''}`,
       sub: [o.supplierName || o.supplierCode, displayMoney(o.amount, lang), phaseText(life)].filter(Boolean).join(' · '),
       text: [o.supplierName, o.supplierCode, o.createdBy, o.requester, knownName(o.requester), knownName(o.createdBy)].filter(Boolean).join(' '),
       idle: mine(o) && (show.has('due') || show.has('you')),
-      run: () => ctx.navigate('orders', { stage: stageOf(life), po: o.number }),
+      run: () => ctx.navigate('orders', { stage: stageOf(life), po: o.number, company: o.company }),
     });
   }
   const listed = new Set(orders.map(orderKey));
   // Talentia's POs received in full and closed POs (1.52), once read.
-  const closedListed = service.closedOrders?.company === company ? service.closedOrders.orders : [];
+  const closedListed = service.closedOrders?.company === service.scope ? service.closedOrders.orders : [];
   for (const o of closedListed) {
     const key = orderKey(o);
     if (listed.has(key)) continue;
     listed.add(key);
     items.push({
       kind: 'po', key: `c:${key}`, icon: 'checkCircle', number: String(o.number), label: `${t('tl.poNumber', { po: o.number })} · ${o.description || ''}`,
-      sub: [o.supplierName || o.supplierCode, displayMoney(o.amount, lang), t(o.source === 'closed' ? 'lc.closed.closed' : 'lc.closed.received')].filter(Boolean).join(' · '),
+      sub: [o.supplierName || o.supplierCode, displayMoney(o.amount, lang), t(`lc.closed.${closedStateOf(closedEntryOf(o))}`, closedParams(o))].filter(Boolean).join(' · '),
       text: [o.supplierName, o.supplierCode, o.createdBy, o.requester, knownName(o.requester), knownName(o.createdBy)].filter(Boolean).join(' '),
-      run: () => ctx.navigate('orders', { stage: 'closed', po: o.number }),
+      run: () => ctx.navigate('orders', { stage: 'closed', po: o.number, company: o.company }),
     });
   }
   for (const e of closedEntries(ledger, { company })) {
@@ -90,7 +90,7 @@ async function itemsOf(ctx) {
       kind: 'po', key: `l:${closedKey(e)}`, icon: 'checkCircle', number: String(o.number), label: `${t('tl.poNumber', { po: o.number })} · ${o.description || ''}`,
       sub: [o.supplierName || o.supplierCode, displayMoney(o.amount, lang), t('or.stage.closed')].filter(Boolean).join(' · '),
       text: [o.supplierName, o.supplierCode].filter(Boolean).join(' '),
-      run: () => ctx.navigate('orders', { stage: 'closed', po: o.number }),
+      run: () => ctx.navigate('orders', { stage: 'closed', po: o.number, company: o.company }),
     });
   }
 

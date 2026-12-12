@@ -1,0 +1,60 @@
+{
+  "schema": "companion.receipt-plan",
+  "version": 1,
+  "month": "2026-12",
+  "generatedAt": "2026-12-14T07:30:00Z",
+  "closesOn": "2026-12-16",
+  "items": [
+    {
+      "ref": "rp_000001",
+      "revision": 2,
+      "status": "approved",
+      "company": "100001",
+      "poNumber": "97001",
+      "lineId": "90000501",
+      "poLabel": "PRJ-00001 - Data engineer Q4 2026",
+      "lineLabel": "Data engineer - days",
+      "unit": "day",
+      "quantity": 19.75,
+      "lineReceivedAtPlan": 17,
+      "components": { "approvedThisMonth": 17.75, "carriedOver": 2, "advanceUsed": 0 },
+      "people": [{ "ref": "p_0001", "name": "Jane ROE" }],
+      "approvedAt": "2026-12-11T10:02:00Z"
+    },
+    {
+      "ref": "rp_000002",
+      "revision": 1,
+      "status": "approved",
+      "company": "100001",
+      "poNumber": "97002",
+      "lineId": "90000502",
+      "unit": "month",
+      "quantity": 1,
+      "lineReceivedAtPlan": 8,
+      "people": [{ "ref": "p_0002" }, { "ref": "p_0003" }]
+    },
+    {
+      "ref": "rp_000003",
+      "revision": 1,
+      "status": "confirmed",
+      "company": "100001",
+      "poNumber": "97003",
+      "lineId": "90000503",
+      "unit": "day",
+      "quantity": 18,
+      "lineReceivedAtPlan": 0,
+      "waitingFor": "approval"
+    },
+    {
+      "ref": "rp_000004",
+      "revision": 1,
+      "status": "needs_attention",
+      "reason": "line_unlinked",
+      "company": "100001",
+      "poNumber": "97004",
+      "lineId": null,
+      "unit": "deliverable",
+      "quantity": null
+    }
+  ]
+}

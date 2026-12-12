@@ -1,4 +1,4 @@
-PURPOSE: PO Boost creates, follows and receives purchase orders in an organization's Talentia Finance (a company ERP), through the user's own Talentia session.
+PURPOSE: PO Boost creates, follows and receives purchase orders in an organization's Talentia Finance, through the user's own Talentia session.
 
 ACCESS: Real use needs a Talentia Finance account; none can be shared. Please test with the BUILT-IN DEMO: a copy of Talentia and VDoc inside the extension, with made-up data. In the demo nothing is sent to any server, no permission is asked, and what you do stays in its tab.
 
@@ -7,7 +7,7 @@ TEST (Edge, submitted package):
 2. "Start the demo", then "Start the demo" again on "Check these settings". Choose "Use the advanced view". Top bar: "Demo", "Connected to Talentia".
 3. Purchase orders > All: POs in approval (VDoc levels), to receive, received in full or closed.
 4. Active > "Receive this month": type a quantity (e.g. 1) on each card, book, confirm: each receipt is booked once, then read back.
-5. Open PO 90100: tabs Overview, Receipts, Follow-up, Lines, Notes, Files, Details. Notes > "Add a shared note" warns it is shared.
+5. Open PO 90100: tabs Overview, Receipts, Follow-up, Lines, Notes, Files, Linked POs, Details. Notes > "Add a shared note" warns it is shared.
 6. In approval > PO 95980 > Files: add any PDF, confirm ("Add to Talentia").
 7. Monitoring > Team: month-end board; a person's send icon ("Ask to receive") builds a message to copy; nothing is sent.
 8. "New purchase order": guided steps, then "Create purchase order" returns a demo PO number.

@@ -703,8 +703,50 @@ export function parseAjaxResponse(xml) {
   return { values: Object.fromEntries(Object.entries(values)) };
 }
 
-// application/x-tswe-json may contain array elisions ("[1,,3]"); turn them into nulls.
-export function parseTsweJson(text) {
+// Talentia's JSON may hold raw control characters inside its strings (1.71, observed 2026-12-11: a label pasted with a
+// tab, in a list of 3 MB), which JSON.parse refuses for the whole answer: each is written escaped ("\t", "\u0001"), in one
+// pass; outside strings (whitespace) they are left as they are.
+const CONTROL_ESCAPES = { 8: '\\b', 9: '\\t', 10: '\\n', 12: '\\f', 13: '\\r' };
+export function escapeRawControls(text) {
+  const s = String(text ?? '');
+  if (!/[\u0000-\u001f]/.test(s)) return s;
+  let out = '';
+  let last = 0;
+  let inString = false;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (!inString) {
+      if (c === 0x22) inString = true;
+      continue;
+    }
+    if (c === 0x5c) {
+      i++;
+      continue;
+    }
+    if (c === 0x22) inString = false;
+    else if (c < 0x20) {
+      out += s.slice(last, i) + (CONTROL_ESCAPES[c] || `\\u${c.toString(16).padStart(4, '0')}`);
+      last = i + 1;
+    }
+  }
+  return out + s.slice(last);
+}
+
+// JSON.parse, once more with raw control characters escaped inside strings when it fails (escapeRawControls).
+export function parseJsonText(text) {
+  try {
+    return JSON.parse(text);
+  } catch (err) {
+    const fixed = escapeRawControls(text);
+    if (fixed === String(text ?? '')) throw err;
+    return JSON.parse(fixed);
+  }
+}
+
+// application/x-tswe-json may contain array elisions ("[1,,3]"); turn them into nulls. Raw control characters inside
+// strings are escaped (parseJsonText).
+export function parseTsweJson(raw) {
+  const text = escapeRawControls(raw);
   try {
     return JSON.parse(text);
   } catch {

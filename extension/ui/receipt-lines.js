@@ -59,7 +59,8 @@ export function receiptDateField(ctx, { id, prefix, help, lastMonth = null, tipK
 // `units`: the PO in units (lib/po-rates.js unitsOfPo), when known: amounts say what they come to ("≈ 2.6 J"), and with a
 // day rate the user entered (an estimate), a line by amount also takes days: its amount is then days × rate, and that
 // amount is what Talentia is sent (1.53).
-export function receiptLines(plan, { prefix = 'rd', po = null, last = null, emptyText = null, units = null, onChange = () => {} } = {}) {
+// `notes`: Map line index → elements said under that line (a companion's receipt plan, 1.69: ui/companion.js).
+export function receiptLines(plan, { prefix = 'rd', po = null, last = null, emptyText = null, units = null, notes = null, onChange = () => {} } = {}) {
   const lang = getLanguage();
   const money = (n) => displayMoney(n, lang);
   const entries = new Map();
@@ -122,7 +123,7 @@ export function receiptLines(plan, { prefix = 'rd', po = null, last = null, empt
         ? h('td', { class: 'num muted', 'data-testid': `${prefix}-expected`, title: t('rd.expectedUnknown') }, '—')
         : h('td', { class: 'num', 'data-testid': `${prefix}-expected` }, displayNumber(line.expectedQuantity, lang), h('div', { class: 'sub' }, money(line.expectedAmount)));
     r.tr = h('tr', { 'data-line': String(line.index), 'data-mode': line.byAmount ? 'amount' : 'quantity' },
-      h('td', { class: 'desc-cell' }, h('div', null, line.description || '—'), sub ? h('div', { class: 'sub' }, sub) : null),
+      h('td', { class: 'desc-cell' }, h('div', null, line.description || '—'), sub ? h('div', { class: 'sub' }, sub) : null, ...(notes?.get(line.index) || [])),
       line.byAmount
         ? h('td', { class: 'num' }, h('span', { class: 'muted' }, t('rd.byAmount')), h('div', { class: 'sub' }, t('rd.ofAmount', { amount: money(line.amount) })))
         : h('td', { class: 'num' }, money(line.unitPrice), line.unit ? h('div', { class: 'sub' }, t('rd.per', { unit: line.unit })) : null),
@@ -185,6 +186,19 @@ export function receiptLines(plan, { prefix = 'rd', po = null, last = null, empt
     // The quantities of last time on the lines left empty.
     fillFromLast() {
       for (const r of rows) if (r.lastQty > 0 && !r.input.value.trim()) setQty(r, r.lastQty);
+    },
+    // A companion's receipt plan (1.69): `fills` (Map line index → { value }: a quantity, or an amount on a line by amount)
+    // typed in, as the user would; resolves to the lines filled in.
+    prefill(fills) {
+      const done = [];
+      for (const r of rows) {
+        const f = fills?.get(r.line.index);
+        if (!f || !(f.value > 0) || !r.line.open || r.line.byAmount !== !!f.byAmount) continue;
+        setQty(r, f.value);
+        r.tr.dataset.plan = 'filled';
+        done.push(r.line.index);
+      }
+      return done;
     },
     focus() {
       const r = rows.find((x) => !x.input.disabled);

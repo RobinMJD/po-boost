@@ -8,10 +8,12 @@
 // full list's POs received in full and closed ones (TalentiaService.closedOrders).
 import { orderKey } from './po-key.js';
 import { ledgerOf, fullListAt } from './ledger.js';
+import { inScope } from './companies.js';
 
 export const SNAPSHOT_DAYS = 7;
 export const SNAPSHOT_COMPANIES = 3;
-const MAX_ORDERS = 3000;
+// 1.71: several companies' lists (3,204 POs for two, observed 2026-12-11).
+const MAX_ORDERS = 12000;
 const DAY = 24 * 3600 * 1000;
 // Talentia's full list read when connecting only when the last one is older than this, or a PO left the usual lists
 // since (1.66: "Tous" took 10 s, observed 2026-12-08); Refresh reads it always.
@@ -102,7 +104,7 @@ export function fullListDue({ company, ledger = null, kept = null, live = [], co
   if (!fullAt) return 'never';
   if (now - fullAt > FULL_LIST_MAX_AGE) return 'old';
   for (const e of Object.values(ledgerOf(ledger))) {
-    if (isMap(e) && e.company === company && !e.listedAs && Number(e.goneAt) > fullAt) return 'left';
+    if (isMap(e) && inScope(company, e.company) && !e.listedAs && Number(e.goneAt) > fullAt) return 'left';
   }
   if (complete && kept?.complete && Array.isArray(kept.orders)) {
     const listed = new Set((Array.isArray(live) ? live : []).map(orderKey));

@@ -190,7 +190,7 @@ export function periodFromText(text, options) {
 // [from, to] where in `text` it is written; `groups`: where each of its days, months, quarters, halves and years is,
 // roles as in RULES). Frozen: the same text and year give the same answer, kept (1.64.1: every paint asks it of every PO,
 // two or three times).
-const READ_LIMIT = 5000;
+const READ_LIMIT = 15000;
 const known = new Map();
 export function periodParts(text, { year = new Date().getFullYear() } = {}) {
   const source = String(text ?? '');

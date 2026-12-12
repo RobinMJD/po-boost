@@ -6,6 +6,7 @@ import { t } from '../lib/i18n.js';
 import { ledgerOf } from '../lib/ledger.js';
 import { orderFromLedger, closedEntryOf } from '../lib/stages.js';
 import { poKey } from '../lib/po-key.js';
+import { inScope } from '../lib/companies.js';
 import { openPoDetails } from '../views/po-details.js';
 
 // A PO's details: as Talentia's lists hold it (its usual lists, then its lists of POs received in full or closed), else
@@ -15,7 +16,7 @@ export function openFact(ctx, f, ledger) {
   const same = (o) => String(o.number) === f.number && (!o.company || o.company === f.company);
   const live = (service.orders || []).find(same);
   if (live) return openPoDetails(ctx, live, {});
-  const closed = service.closedOrders?.company === f.company ? (service.closedOrders.orders || []).find(same) : null;
+  const closed = inScope(service.closedOrders?.company, f.company) && service.closedOrders ? (service.closedOrders.orders || []).find(same) : null;
   if (closed) {
     const entry = closedEntryOf(closed);
     const on = entry.closedOn || entry.lastReceipt;
@@ -23,7 +24,7 @@ export function openFact(ctx, f, ledger) {
   }
   const e = ledgerOf(ledger)[poKey(f.company, f.number)];
   if (e && (e.goneAt || e.listedAs)) return openPoDetails(ctx, orderFromLedger(e), { archived: true });
-  return ctx.navigate('orders', { stage: f.state === 'open' ? 'active' : f.state === 'completed' ? 'closed' : 'approval', po: f.number });
+  return ctx.navigate('orders', { stage: f.state === 'open' ? 'active' : f.state === 'completed' ? 'closed' : 'approval', po: f.number, company: f.company });
 }
 
 export const poButton = (ctx, f, ledger, onOpen = null) => h('button', {

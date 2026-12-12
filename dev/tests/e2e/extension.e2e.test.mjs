@@ -728,7 +728,7 @@ test('POs Talentia no longer lists are under Closed, saying how they ended; a se
   assert.equal(await details.locator('.pd').getAttribute('data-stage'), 'closed');
   assert.match(await details.getByTestId('po-fact-ended').innerText(), /Left before approval|Sortie avant validation/);
   // Its sections in tabs (1.62), its progress first; nothing read from Talentia (it would not find it).
-  assert.deepEqual(await details.getByTestId('pd-tabs').getByRole('tab').evaluateAll((els) => els.map((e) => e.dataset.testid)), ['pd-tab-overview', 'pd-tab-lines', 'pd-tab-notes', 'pd-tab-details']);
+  assert.deepEqual(await details.getByTestId('pd-tabs').getByRole('tab').evaluateAll((els) => els.map((e) => e.dataset.testid)), ['pd-tab-overview', 'pd-tab-lines', 'pd-tab-notes', 'pd-tab-links', 'pd-tab-details']);
   assert.equal(await details.getByTestId('pd-tab-overview').getAttribute('aria-selected'), 'true');
   assert.deepEqual(await details.locator('li.tl-step').evaluateAll((els) => els.map((e) => [e.dataset.step, e.dataset.status])),
     [['created', 'done'], ['submitted', 'done'], ['approval', 'unknown'], ['email', 'unknown'], ['receipt', 'unknown']]);
@@ -1921,7 +1921,7 @@ test('rows: a click opens a PO; its ⋮ menu copies its number, a summary or an 
   // Its sections in tabs (1.62): in approval, its progress first (with VDoc's budget); no receipts yet. Its follow-up
   // (chasing its approvers) in a tab of its own (1.66).
   assert.deepEqual(await details.getByTestId('pd-tabs').getByRole('tab').evaluateAll((els) => els.map((e) => e.dataset.testid.replace('pd-tab-', ''))),
-    ['overview', 'followup', 'lines', 'notes', 'files', 'details']);
+    ['overview', 'followup', 'lines', 'notes', 'links', 'files', 'details']);
   // By keyboard: the arrows go from tab to tab.
   await details.getByTestId('pd-tab-overview').focus();
   await app.keyboard.press('ArrowRight');
@@ -2609,7 +2609,7 @@ test('receipts: entered without opening anything in Talentia, more than expected
   assert.match(await page.getByTestId('po-fact-remaining').innerText(), /€19,440\.00/);
   assert.match(await page.getByTestId('po-fact-last').innerText(), /Last receipt\s+No receipt yet/i);
   assert.deepEqual(await page.getByTestId('pd-tabs').getByRole('tab').evaluateAll((els) => els.map((e) => e.dataset.testid.replace('pd-tab-', ''))),
-    ['overview', 'receipts', 'followup', 'lines', 'notes', 'files', 'details']);
+    ['overview', 'receipts', 'followup', 'lines', 'notes', 'links', 'files', 'details']);
   await page.getByTestId('pd-panel-overview').getByTestId('po-received').waitFor();
   assert.deepEqual(await auditUi(app), [], 'an active PO\'s page');
   await shot(app, '72-po-active');

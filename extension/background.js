@@ -4,7 +4,7 @@ import { ORG_KEY, storedOrgSettings, vdocOrdersUrl } from './lib/org-config.js';
 import {
   BADGE_KEY, REMINDED_KEY, SETTINGS_KEY, REMINDER_ALARM, BADGE_ALARM, NOTIFICATION_ID, NOTIFY_PERMISSION, DUE_HREF, badgeView, reminderPlan,
 } from './lib/badge.js';
-import { variantOf, titleFor, LOCAL_ICONS } from './lib/install.js';
+import { variantOf, titleFor, LOCAL_ICONS, RELOAD_REOPEN, RELOAD_REOPEN_MS } from './lib/install.js';
 
 const APP_URL = chrome.runtime.getURL('app.html');
 const INSECURE = CONFIG.environment === 'development' || CONFIG.insecure === true;
@@ -45,6 +45,16 @@ chrome.runtime.onInstalled.addListener(async (details) => {
   followBadge();
   if (details.reason === 'install') openApp();
 });
+
+// A local copy reloaded from its files (1.73, app.js reloadFromFiles): its page opened again, once, if asked just before.
+// chrome.runtime.reload() fires no onInstalled: checked each time this worker starts (the ask is kept a minute at most).
+async function reopenAfterReload() {
+  const { [RELOAD_REOPEN]: asked } = await chrome.storage.local.get(RELOAD_REOPEN).catch(() => ({}));
+  if (!asked) return;
+  await chrome.storage.local.remove(RELOAD_REOPEN).catch(() => {});
+  const hash = typeof asked.hash === 'string' && /^#[\w\-/?=&.%:]{0,300}$/.test(asked.hash) ? asked.hash : '';
+  if (Number.isFinite(asked.at) && Date.now() - asked.at >= 0 && Date.now() - asked.at < RELOAD_REOPEN_MS) await openApp(hash);
+}
 
 chrome.runtime.onStartup.addListener(() => {
   installHeaderRules();
@@ -140,3 +150,5 @@ const installed = chrome.management.getSelf().then((info) => variantOf(info.inst
 async function showInstall() {
   if ((await installed) === 'local') await chrome.action.setIcon({ path: { ...LOCAL_ICONS } }).catch(() => {});
 }
+
+reopenAfterReload().catch(() => {});

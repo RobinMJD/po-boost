@@ -6,7 +6,7 @@
 import { h, icon, keepFocus } from './dom.js';
 import { openModal } from './components.js';
 import { t, tn } from '../lib/i18n.js';
-import { displayMoney, displayDate } from '../lib/format.js';
+import { displayMoney, displayDate, displayNumber } from '../lib/format.js';
 import { favoriteButton, tagChips, managedChip } from './marks.js';
 import { attachmentFlag } from './attachments.js';
 import { orderMeter } from './pace.js';
@@ -18,8 +18,11 @@ import { entityLink } from './entity-link.js';
 import { ownerCell, otherCreator, creatorOf } from './owner.js';
 import { ownerOf, ownersOf, ownerLabel, sameUser } from '../lib/owner.js';
 import { personEl, nameOfLogin, knownName, namedOwner } from './people.js';
+import { companyText } from './companies.js';
 
 const day = (v) => String(v || '').slice(0, 10);
+// What a PO in another currency amounts to in it (1.71), or null.
+const foreignAmount = (r) => (String(r.o?.raw?.fkCodeDevise || '').trim() && r.o.raw.montantHTDevise !== '' && r.o.raw.montantHTDevise != null && Number.isFinite(Number(r.o.raw.montantHTDevise)) ? Number(r.o.raw.montantHTDevise) : null);
 const num = (v) => Number(v) || 0;
 const share = (o) => (num(o.amount) > 0 ? num(o.received) / num(o.amount) : null);
 const approved = (r) => String(r.o.status) === '2';
@@ -80,7 +83,7 @@ function whose(o, env) {
   const login = owner?.login || byLogin;
   if (!covered && !managed) return h('div', { class: 'sub', title: login || null, 'data-login': login || null, 'data-testid': 'po-whose' }, by);
   return h('div', { class: 'sub whose' }, managed ? managedChip() : null,
-    covered ? h('span', { class: 'cover-tag', 'data-testid': 'cover-tag', title: t('cv.tagTip', { name: nameOfLogin(covered) }) }, icon('users', { size: 12 }), t('cv.tag', { name: nameOfLogin(covered) }))
+    covered ? h('span', { class: 'cover-tag', 'data-testid': 'cover-tag', title: t('cv.tagTip', { name: nameOfLogin(covered) }) }, icon('users', { size: 12 }), h('span', { class: 'nm' }, t('cv.tag', { name: nameOfLogin(covered) })))
       : h('span', { class: 'owner', title: by }, by));
 }
 
@@ -103,7 +106,9 @@ export const COLUMNS = Object.freeze({
     cell: (r, env) => h('td', { class: 'desc-cell' },
       h('div', null, r.o.description || h('span', { class: 'muted' }, t('or.untitled'))),
       whose(r.o, env),
-      h('div', { class: 'sub alt-supplier' }, supplierLink(r, env)), env.on('marks') && r.o.number ? tagChips(env.marks(), r.o) : null),
+      h('div', { class: 'sub alt-supplier' }, supplierLink(r, env)), env.on('marks') && r.o.number ? tagChips(env.marks(), r.o) : null,
+      r.kind === 'order' ? env.plan?.(r.o) || null : null,
+      r.o?.number ? env.linked?.(r.o) || null : null),
   },
   supplier: {
     label: 'or.col.supplier', th: 'col-supplier', sort: { type: 'text', value: (r) => r.o.supplierName || r.o.supplierCode },
@@ -170,6 +175,19 @@ export const COLUMNS = Object.freeze({
   approvedOn: date((r) => day(r.o.raw?.dateValidation), 'or.col.approvedOn'),
   realizationDate: date((r) => day(r.o.realizationDate), 'or.col.realizationDate'),
   supplierCode: text((r) => r.o.supplierCode, 'or.col.supplierCode'),
+  // A PO in another currency than its company's (1.71, Talentia's fkCodeDevise; empty: the company's): its currency, and
+  // its amount in it (montantHTDevise).
+  currency: text((r) => String(r.o.raw?.fkCodeDevise || '').trim(), 'or.col.currency'),
+  amountInCurrency: {
+    label: 'or.col.amountInCurrency', th: 'num', sort: { type: 'number', value: foreignAmount },
+    export: { type: 'number', value: foreignAmount },
+    cell: (r, env) => h('td', { class: 'num' }, foreignAmount(r) == null ? muted() : `${displayNumber(foreignAmount(r), env.lang, 2)} ${String(r.o.raw.fkCodeDevise).trim()}`),
+  },
+  // Its company (1.71): its code, named on hover.
+  company: {
+    label: 'or.col.company', th: 'col-company', sort: { type: 'text', value: (r) => r.o.company }, export: { type: 'text', value: (r) => r.o.company },
+    cell: (r, env) => h('td', { class: 'nowrap col-company', title: r.o.company ? companyText(env.ctx, r.o.company) : null, 'data-testid': 'po-company' }, r.o.company || muted()),
+  },
   createdBy: person((r) => r.o.createdBy, 'or.col.createdBy'),
   requester: person((r) => r.o.requester, 'or.col.requester'),
   department: { ...text((r) => r.o.department, 'or.col.department'),

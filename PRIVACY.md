@@ -1,6 +1,6 @@
 # PO Boost Privacy Policy
 
-Effective date: December 9, 2026
+Effective date: December 11, 2026
 
 PO Boost is a browser extension that creates, follows and receives purchase orders in Talentia Finance, through the user's own Talentia session. It has no server of its own.
 
@@ -14,10 +14,13 @@ PO Boost may process the following data in your browser profile:
 - Your own notes on purchase orders, and the shared notes on them (Talentia's texts of a purchase order), which PO Boost shows, and adds, changes or deletes in Talentia when you ask.
 - What Talentia and VDoc show about your purchase orders, and about your colleagues' purchase orders that Talentia's lists show you (received in full and closed ones included): statuses, receipts, invoiced amounts, invoice numbers and their links to Yooz, who created each and who last received it, approval steps, approvers' names and comments, and budget use.
 - Your name and login as Talentia shows them, and your colleagues' names: from Talentia's list of users when your account may open it, otherwise from the purchase order pages you open, Talentia's user lookup or VDoc. Of each colleague, only their login and name are kept, never an e-mail address, a right or anything else.
+- The companies Talentia lets you use (1.71): their codes and names as Talentia's criteria page offers them, and those you chose to list (with the interface, in backups).
+- The purchase orders linked to one another (1.70): their numbers and companies, who linked them and when, written as a text of each in Talentia, or kept in this browser until Talentia can hold it.
 - The owner of a purchase order: the owner's and the setter's Talentia codes and names, and the day. When you set one, PO Boost writes it, signed, as a text of the purchase order in Talentia, which everyone who opens it there reads, or keeps it in your browser only; it also reads by itself, in the background, the owners other PO Boost users wrote there (one purchase order at a time, 40 per connection at most).
 - Your follow-ups: whom you asked to receive or approve which purchase orders, when, and the day to check again. The chase messages PO Boost prepares are copied or opened as an e-mail draft by you; PO Boost sends none.
 - How many of your receipts are due and purchase orders wait for you, for the toolbar icon and the optional reminder.
 - A one-way digest (SHA-256) of the session cookies your browser sends to Talentia Finance, never the cookies themselves.
+- With a companion service in your organization settings (1.69): its name, address and settings; the receipt plan file you import (purchase order and line references, quantities in days, months or deliverables, the companion's references for people and, when the settings allow it, their names), kept until its month's receipts are due; and the snapshot file you export (your scope's purchase orders, lines and receipts in days, with Talentia logins, never amounts or names), made in your browser and saved where it saves downloads.
 
 ## How Data Is Used
 
@@ -40,9 +43,10 @@ What PO Boost reads of Talentia and VDoc (purchase orders, owners, colleagues' n
 - PO Boost sends data only to the Talentia Finance and VDoc addresses in your organization settings, through your own session, when you use the feature concerned.
 - When you load organization settings from a link, PO Boost reads that one file, with your session on that site, without following a redirect, and never from a page of Talentia's or VDoc's applications; your browser asks you first.
 - *Run diagnostics* (*Settings & help → Help*) shows its checks on screen only. **Copy report** puts a report for support on your clipboard, only when you click it, for you to give to whom you choose; PO Boost sends it nowhere. It says how each check went (outcome, time, counts, an error's kind and status), Talentia's product version, your browser's and PO Boost's versions, PO Boost's recent requests by name (never their address), the times of the recent connections and whether Finance's session changed at each, and whether Talentia and VDoc are on Talentia's cloud: no address, name, code, number or text of Talentia's.
-- An owner you save in Talentia is a text of the purchase order: everyone who can open the purchase order in Talentia reads it.
+- An owner you save in Talentia is a text of the purchase order: everyone who can open the purchase order in Talentia reads it. So are linked purchase orders (1.70): their numbers, who linked them (code and name) and the day, written on each purchase order linked.
 - A chase message goes only where you paste or send it: its e-mail draft opens in your e-mail program without a recipient.
 - An invoice's Yooz page opens in a new tab only when you ask, as a link would.
+- PO Boost never contacts a companion service named in your settings: you import its receipt plan and give it the snapshot file yourself.
 - PO Boost has no server of its own: the developer receives none of your data. No analytics, no tracking, no advertising. Nothing is sold, rented or transferred to third parties.
 
 ## Permissions

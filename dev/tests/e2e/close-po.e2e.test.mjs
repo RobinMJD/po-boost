@@ -1,0 +1,171 @@
+// End-to-end test of closing a PO ("Solder", 1.72, ui/close-po.js) and of POs Talentia marks received with less received
+// than ordered ("Marked received · n%"). Against the local Talentia mock (signed in), in Chrome for Testing; made-up POs.
+// Run: node --test --test-concurrency=1 tests/e2e/close-po.e2e.test.mjs   (from po-boost/dev). Screenshots go to $E2E_SHOTS.
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdir } from 'node:fs/promises';
+import path from 'node:path';
+import { startMockTalentia } from '../../mock-talentia/server.mjs';
+import { openPoBoost, until } from '../helpers/e2e.mjs';
+import { todayIso } from '../../../extension/lib/format.js';
+
+let mock;
+let app;
+let closeBrowser;
+const scriptErrors = [];
+const shots = process.env.E2E_SHOTS;
+const shot = async (name) => {
+  if (!shots) return;
+  await mkdir(shots, { recursive: true });
+  await app.screenshot({ path: path.join(shots, `${name}.png`) });
+};
+
+const daysAgo = (n) => todayIso(new Date(Date.now() - n * 864e5));
+const po = (n, fields) => ({
+  numeroEngagement: n, fkFournisseur: 'F900607', raisonSocialeTiers: 'NORTHWIND IT', dateEngagement: daysAgo(120), dateValidation: daysAgo(118), isSolde: 'false', ...fields,
+});
+const ORDERS = [
+  // Marked received at 91 %, and less invoiced than received: never closed by PO Boost.
+  po('97701', { libelle: 'Support desk - managed service', statusEngagement: '3', valueSatut: 'Réceptionné', montantEngage: 24000, montantReception: 21800, montantFacture: 19600,
+    dateReception: daysAgo(15), receptionBy: 'jdoe', receipts: [{ amount: 21800, date: daysAgo(15), by: 'jdoe' }], invoices: [{ number: 'INV-0001', date: daysAgo(10), amount: 19600, receipt: 1, link: null }] }),
+  // Marked received, every invoice booked: can be closed.
+  po('97702', { libelle: 'Network audit', statusEngagement: '3', valueSatut: 'Réceptionné', montantEngage: 12000, montantReception: 10000, montantFacture: 10000,
+    dateReception: daysAgo(30), receptionBy: 'jdoe', receipts: [{ amount: 10000, date: daysAgo(30), by: 'jdoe' }], invoices: [{ number: 'INV-0002', date: daysAgo(20), amount: 10000, receipt: 1, link: null }] }),
+  // Approved, nothing received nor invoiced.
+  po('97703', { libelle: 'Training - unused', statusEngagement: '2', montantEngage: 5000, montantReception: 0, montantFacture: 0 }),
+  // Received in full.
+  po('97704', { libelle: 'Licences', statusEngagement: '3', valueSatut: 'Réceptionné', montantEngage: 3000, montantReception: 3000, montantFacture: 3000, dateReception: daysAgo(40) }),
+];
+const solderCalls = () => mock.state.requests.filter((r) => r.path.includes('solder.action')).length;
+const closedRow = (n) => app.getByTestId('talentia-table').locator(`tr[data-po="${n}"]`);
+
+async function openPo(n) {
+  // The page of the PO before gone first (closing it may still be under way): never two pages at once.
+  await app.getByTestId('po-details').waitFor({ state: 'detached', timeout: 20000 });
+  await closedRow(n).getByTestId('po-open').click();
+  const page = app.getByTestId('po-details');
+  await page.waitFor();
+  return page;
+}
+
+before(async () => {
+  mock = await startMockTalentia({ port: 0, autoSignedIn: true });
+  await mock.setScenario({ orders: ORDERS });
+  ({ app, close: closeBrowser } = await openPoBoost({ name: 'close-po', build: { base: mock.url }, errors: scriptErrors }));
+  if (process.env.E2E_MOTION) await app.emulateMedia({ reducedMotion: 'no-preference' });
+  await app.getByTestId('welcome').waitFor({ timeout: 20000 });
+  await app.getByTestId('welcome-advanced').click();
+  await app.waitForFunction(() => document.querySelector('[data-testid="session-pill"]')?.dataset.status === 'connected', null, { timeout: 30000 });
+  // The fiscal year ends next month: today is in its last two months.
+  const month = new Date().getMonth() + 1;
+  await app.getByTestId('nav-settings').click();
+  await app.getByTestId('settings-tab-receipts').click();
+  await app.getByTestId('pref-fy-start').selectOption(String(((month + 1) % 12) + 1));
+  await app.getByTestId('nav-orders').click();
+  await app.getByTestId('stage-closed').click();
+  await closedRow('97702').waitFor({ timeout: 30000 });
+});
+
+after(async () => {
+  await closeBrowser?.();
+  await mock?.close();
+});
+
+test('a PO Talentia marks received with less received than ordered says so, apart from those received in full', async () => {
+  assert.match(await closedRow('97701').innerText(), /Marked received · 91%/);
+  assert.doesNotMatch(await closedRow('97701').innerText(), /Received in full/);
+  assert.match(await closedRow('97704').innerText(), /Received in full/);
+  await app.getByTestId('quick-inFull').click();
+  await until(async () => (await closedRow('97701').count()) === 0);
+  assert.equal(await closedRow('97704').count(), 1);
+  await app.getByTestId('quick-marked').click();
+  await closedRow('97701').waitFor();
+  assert.equal(await closedRow('97702').count(), 1);
+  await app.getByTestId('quick-all').click();
+  const page = await openPo('97701');
+  assert.match(await page.getByTestId('po-fact-ended').innerText(), /Marked received · 91%/);
+  assert.match(await page.getByTestId('po-sections').innerText(), /€21,800\.00 of €24,000\.00 was received \(€2,200\.00 not received\)/);
+  await shot('s1-marked-received');
+  await page.getByTestId('po-details-close').click();
+  await page.waitFor({ state: 'detached' });
+  assert.deepEqual(scriptErrors, []);
+});
+
+test('blocked while more is received than invoiced: said why, nothing sent; Remind me later', async () => {
+  const page = await openPo('97701');
+  await page.getByTestId('po-solder').click();
+  const dialog = app.getByTestId('close-po-dialog');
+  await dialog.getByTestId('close-po-blocked').waitFor({ timeout: 20000 });
+  assert.match(await dialog.getByTestId('close-po-blocked').innerText(), /€21,800\.00 received but only €19,600\.00 invoiced \(€2,200\.00 not invoiced\)[\s\S]*every invoice is received and booked in Talentia/);
+  assert.equal(await dialog.getByTestId('close-po-confirm').count(), 0, 'no way to close it from PO Boost');
+  assert.equal(await dialog.getByTestId('close-po-history').count(), 1);
+  await shot('s2-close-blocked');
+  await dialog.getByTestId('close-po-remind').click();
+  await dialog.waitFor({ state: 'detached' });
+  assert.equal(solderCalls(), 0);
+  await page.getByTestId('po-details-close').click();
+  assert.deepEqual(scriptErrors, []);
+});
+
+test('the confirmation: irreversible, the invoices rule and the year-end warning; closes only once ticked and typed; Cancel does nothing', async () => {
+  const page = await openPo('97702');
+  await page.getByTestId('po-solder').click();
+  const dialog = app.getByTestId('close-po-dialog');
+  await dialog.getByTestId('close-po-confirm').waitFor({ timeout: 20000 });
+  assert.match(await dialog.locator('h2').innerText(), /Close PO 97702: irreversible/);
+  assert.match(await dialog.getByTestId('close-po-rule').innerText(), /All invoices for this PO must already be received and booked in Talentia/);
+  assert.match(await dialog.getByTestId('close-po-year-end').innerText(), /next year's budget/);
+  assert.match(await dialog.getByTestId('close-po-what').innerText(), /€2,000\.00/);
+  assert.match(await dialog.getByTestId('close-po-fig-invoices').innerText(), /1$/);
+  assert.doesNotMatch(await dialog.innerText(), /null|undefined/);
+  assert.equal(await app.evaluate(() => document.activeElement?.dataset.testid), 'close-po-cancel', 'Cancel has the focus');
+  const confirm = dialog.getByTestId('close-po-confirm');
+  assert.equal(await confirm.isDisabled(), true);
+  await dialog.getByTestId('close-po-check').check();
+  assert.equal(await confirm.isDisabled(), true, 'the number typed too');
+  await dialog.getByTestId('close-po-typed').fill('97701');
+  assert.equal(await confirm.isDisabled(), true, 'another number');
+  await dialog.getByTestId('close-po-typed').fill('97702');
+  assert.equal(await confirm.isDisabled(), false);
+  await dialog.getByTestId('close-po-check').uncheck();
+  assert.equal(await confirm.isDisabled(), true);
+  await shot('s3-close-confirm');
+  await dialog.getByTestId('close-po-cancel').click();
+  await dialog.waitFor({ state: 'detached' });
+  assert.equal(solderCalls(), 0, 'Cancel sends nothing');
+  await page.getByTestId('po-details-close').click();
+  assert.deepEqual(scriptErrors, []);
+});
+
+test('closing it: one request, said closed, and the PO shows as closed', async () => {
+  const page = await openPo('97702');
+  await page.getByTestId('po-solder').click();
+  const dialog = app.getByTestId('close-po-dialog');
+  await dialog.getByTestId('close-po-confirm').waitFor({ timeout: 20000 });
+  await dialog.getByTestId('close-po-check').check();
+  await dialog.getByTestId('close-po-typed').fill('97702');
+  await dialog.getByTestId('close-po-confirm').click();
+  await app.getByText(/PO 97702 is closed in Talentia \(on \d{4}-\d{2}-\d{2}\)/).waitFor({ timeout: 30000 });
+  assert.equal(solderCalls(), 1);
+  await page.waitFor({ state: 'detached' });
+  await until(async () => /Closed/.test(await closedRow('97702').innerText()) && !/Marked received/.test(await closedRow('97702').innerText()), { timeout: 30000 });
+  await app.getByTestId('quick-closedOut').click();
+  await closedRow('97702').waitFor();
+  await app.getByTestId('quick-all').click();
+  assert.deepEqual(scriptErrors, []);
+});
+
+test('a PO with nothing received nor invoiced: closing it releases all of it, said so', async () => {
+  await app.getByTestId('stage-active').click();
+  const row = app.getByTestId('talentia-table').locator('tr[data-po="97703"]');
+  await row.waitFor({ timeout: 30000 });
+  await row.getByTestId('po-open').click();
+  const page = app.getByTestId('po-details');
+  await page.getByTestId('po-solder').click();
+  const dialog = app.getByTestId('close-po-dialog');
+  await dialog.getByTestId('close-po-unused').waitFor({ timeout: 20000 });
+  await dialog.getByTestId('close-po-cancel').click();
+  await page.getByTestId('po-details-close').click();
+  assert.equal(solderCalls(), 1);
+  assert.deepEqual(scriptErrors, []);
+});

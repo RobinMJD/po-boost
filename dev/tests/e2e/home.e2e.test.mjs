@@ -82,6 +82,20 @@ test('the role chosen at the first start: a user who monitors sees what they fol
   const tag = app.locator('#sidebar-foot .version').getByTestId('local-tag');
   assert.equal(await tag.innerText(), 'Local');
   assert.match(await tag.getAttribute('title'), /^Loaded unpacked, in developer mode/);
+  // Double-click reloads it from its files (1.73): never during a write in some tab, and asked first (Cancel: nothing).
+  assert.match(await tag.getAttribute('title'), /Double-click to reload it from its files\.$/);
+  await app.evaluate(() => { window.__heldSend = new Promise((free) => { window.__freeSend = free; }); navigator.locks.request('po-boost-send', () => window.__heldSend); });
+  await until(async () => (await app.evaluate(async () => (await navigator.locks.query()).held.some((l) => l.name === 'po-boost-send'))));
+  await tag.dblclick();
+  await app.getByText('Something is being sent or saved in a PO Boost tab: reload once it is done.').waitFor();
+  assert.equal(await app.getByTestId('confirm-ok').count(), 0, 'not even asked');
+  await app.evaluate(() => window.__freeSend());
+  await until(async () => !(await app.evaluate(async () => (await navigator.locks.query()).held.some((l) => l.name === 'po-boost-send'))));
+  await tag.dblclick();
+  await app.getByText('Reload PO Boost from its files?').waitFor();
+  await app.getByTestId('confirm-cancel').click();
+  assert.equal(await app.evaluate(async () => Object.keys(await chrome.storage.local.get('reloadReopen')).length), 0, 'cancelled: nothing asked of the background');
+  assert.equal(await app.evaluate(() => document.documentElement.dataset.install), 'local', 'still here');
   if (shots) {
     await mkdir(shots, { recursive: true });
     await app.screenshot({ path: path.join(shots, '06-local-sidebar.png'), clip: { x: 0, y: 0, width: 300, height: 1000 } });

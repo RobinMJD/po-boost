@@ -12,7 +12,7 @@ import { exportMarks } from '../lib/marks.js';
 import { GROUPS, FEATURES, ESSENTIALS, viewOf, featuresOff, withFeature, isOn, pageOn, pageOf, hrefOf } from '../lib/features.js';
 import { financeOf, SCOPES, FINANCE_DEFAULTS, DORMANT_MONTHS } from '../lib/insights.js';
 import {
-  validationDayOf, dayOfMonthText, alertDaysOf, validAlertDays, ALERT_DAYS, ALERT_LEVELS, yearEndDayOf, fyLastMonth, VALIDATION_DAY, YEAR_END_DAY,
+  validationDayOf, dayOfMonthText, alertDaysOf, validAlertDays, ALERT_DAYS, ALERT_LEVELS, yearEndDayOf, fyLastMonth,
   receiptDueDay, monthEnd, validationDate,
 } from '../lib/receipt-months.js';
 import { createModeOf, DEFAULT_CREATE_MODE } from '../lib/wizard.js';
@@ -23,13 +23,15 @@ import { notesMapOf } from '../lib/po-notes.js';
 import { followupsOf } from '../lib/followups.js';
 import { RENEW_BEFORE_DAYS, RENEW_AFTER_DAYS, RENEW_USED } from '../lib/renew.js';
 import { exportOrgSettings, formatOrgSettings, orgOrigins, isTalentiaCloud, isVdocCloud } from '../lib/org-config.js';
-import { openSetup, readOrgLink, orgRows, problemText } from './setup.js';
+import { openSetup, readOrgLink, orgRows, companionRows, problemText } from './setup.js';
 import { downloadBlob } from '../ui/exports.js';
 import { reconcileOrigins } from '../lib/host-access.js';
 import { MARKS_KEY } from '../lib/talentia/session-mark.js';
 import { iconCountsOn, reminderOf, reminderShown, validTime, REMINDER_DAYS, REMINDER_DEFAULTS, NOTIFY_PERMISSION } from '../lib/badge.js';
 import { ROLES, DEFAULT_ROLE, roleOf } from '../lib/roles.js';
 import { forget } from '../lib/prefs-memory.js';
+import { withOwnValue, ownValueOf, orgDefaultOf, defaultOf } from '../lib/org-defaults.js';
+import { companiesCard } from '../ui/companies.js';
 
 // Settings & help, in tabs (the address keeps the one shown: #settings?tab=data), each setting in one of them (1.60):
 // General, Features, Lists, Receipts, Finance (while a Finance page shows), Data & backups, Help. Each choice says its
@@ -134,21 +136,48 @@ export function renderSettings(ctx, root) {
   const validationSelect = h('select', {
     class: 'input', id: 'pref-validation-day', 'data-testid': 'pref-validation-day', 'aria-describedby': 'pref-validation-day-help',
     onchange: busyChange(async (e) => {
-      await ctx.saveSettings({ receiptValidationDay: Number(e.target.value) });
+      await ctx.saveSettings((s) => withOwnValue(s, 'validationDay', Number(e.target.value)));
       toast(t('st.saved'));
     }),
-  }, ...Array.from({ length: 28 }, (_, i) => h('option', { value: String(i + 1) }, dflt(t('st.validationDayOpt', { n: dayOfMonthText(i + 1, getLanguage()) }), i + 1 === VALIDATION_DAY))));
+  }, ...Array.from({ length: 28 }, (_, i) => h('option', { value: String(i + 1) }, dflt(t('st.validationDayOpt', { n: dayOfMonthText(i + 1, getLanguage()) }), i + 1 === defaultOf('validationDay')))));
   validationSelect.value = String(validationDayOf(ctx.settings));
   // The fiscal year's last month closes earlier (1.58, lib/receipt-months.js receiptDueDay): its receipts are due by this
   // day (15 by default), or its last day as any month. Named after that month (the fiscal year's start, just above).
   const yearEndSelect = h('select', {
     class: 'input', id: 'pref-year-end', 'data-testid': 'pref-year-end', 'aria-describedby': 'pref-year-end-help',
     onchange: busyChange(async (e) => {
-      await ctx.saveSettings({ receiptYearEndDay: Number(e.target.value) });
+      await ctx.saveSettings((s) => withOwnValue(s, 'yearEndDay', Number(e.target.value)));
       toast(t('st.saved'));
     }),
-  }, ...Array.from({ length: 28 }, (_, i) => h('option', { value: String(i + 1) }, dflt(t('st.yearEndOpt', { n: dayOfMonthText(i + 1, getLanguage()) }), i + 1 === YEAR_END_DAY))),
-  h('option', { value: '0' }, t('st.yearEndLast')));
+  }, ...Array.from({ length: 28 }, (_, i) => h('option', { value: String(i + 1) }, dflt(t('st.yearEndOpt', { n: dayOfMonthText(i + 1, getLanguage()) }), i + 1 === defaultOf('yearEndDay')))),
+  h('option', { value: '0' }, dflt(t('st.yearEndLast'), defaultOf('yearEndDay') === 0)));
+  // The organization's default of each (1.69, organization settings `receipts`, lib/org-defaults.js): said under its
+  // control, with a way back to it once the user chose another.
+  const orgValueText = (name, v) => (name === 'fyStart' ? monthName(v) : name === 'yearEndDay'
+    ? (v === 0 ? t('st.yearEndLast') : t('st.yearEndOpt', { n: dayOfMonthText(v, getLanguage()) })) : t('st.validationDayOpt', { n: dayOfMonthText(v, getLanguage()) }));
+  const orgHints = { fyStart: h('div', { class: 'help org-default', 'data-testid': 'org-default-fyStart' }),
+    validationDay: h('div', { class: 'help org-default', 'data-testid': 'org-default-validationDay' }),
+    yearEndDay: h('div', { class: 'help org-default', 'data-testid': 'org-default-yearEndDay' }) };
+  function drawOrgHints() {
+    for (const [name, el] of Object.entries(orgHints)) {
+      const org = orgDefaultOf(name);
+      el.hidden = org == null;
+      if (org == null) {
+        el.replaceChildren();
+        continue;
+      }
+      const own = ownValueOf(ctx.settings, name);
+      el.replaceChildren(icon('building', { size: 12 }), h('span', null, t('st.orgDefault', { value: orgValueText(name, org) })),
+        ...(own != null ? [' · ', h('button', {
+          type: 'button', class: 'link-btn', 'data-testid': `org-default-use-${name}`,
+          onclick: busyClick(async () => {
+            await ctx.saveSettings((s) => withOwnValue(s, name, null));
+            refresh();
+            toast(t('st.saved'));
+          }),
+        }, t('st.useOrgDefault'))] : []));
+    }
+  }
   const yearEndLabel = h('label', { for: 'pref-year-end' });
   const drawYearEnd = () => {
     const { fyStart } = financeOf(ctx.settings);
@@ -359,8 +388,15 @@ export function renderSettings(ctx, root) {
   // Finance (lib/insights.js financeOf): the month the fiscal year starts in, whose POs the Finance pages show first,
   // amounts in thousands. Saved at once.
   const financeCard = h('div', { class: 'card', 'data-testid': 'finance-card' });
+  // The Finance preferences as kept: the fiscal year's start only when the user chose it (1.69: else the organization's
+  // default applies, lib/org-defaults.js).
+  const financeKept = (s) => {
+    const { fyStart, ...rest } = financeOf(s);
+    const own = ownValueOf(s, 'fyStart');
+    return own != null ? { ...rest, fyStart: own } : rest;
+  };
   const saveFinance = async (patch) => {
-    await ctx.saveSettings((s) => ({ finance: { ...financeOf(s), ...patch } }));
+    await ctx.saveSettings((s) => ({ finance: { ...financeKept(s), ...patch } }));
     toast(t('st.saved'));
   };
   function drawFinance() {
@@ -474,8 +510,11 @@ export function renderSettings(ctx, root) {
   // The month the fiscal year starts in (lib/insights.js financeOf): the year-end deadline below and the Finance pages' years.
   const fySelect = h('select', {
     class: 'input', id: 'pref-fy', 'data-testid': 'pref-fy-start', 'aria-describedby': 'pref-fy-help',
-    onchange: busyChange((e) => saveFinance({ fyStart: Number(e.target.value) })),
-  }, ...Array.from({ length: 12 }, (_, i) => h('option', { value: String(i + 1) }, dflt(monthName(i + 1), i + 1 === FINANCE_DEFAULTS.fyStart))));
+    onchange: busyChange(async (e) => {
+      await ctx.saveSettings((s) => withOwnValue(s, 'fyStart', Number(e.target.value)));
+      toast(t('st.saved'));
+    }),
+  }, ...Array.from({ length: 12 }, (_, i) => h('option', { value: String(i + 1) }, dflt(monthName(i + 1), i + 1 === defaultOf('fyStart')))));
   // This month's receipt as the Receipts settings make it: due when, yellow, orange and red from when, booked when.
   const summary = h('div', { class: 'banner info rc-summary', 'data-testid': 'receipts-summary' });
   function drawReceipts() {
@@ -524,14 +563,14 @@ export function renderSettings(ctx, root) {
       renewChanged();
     }),
     receipts: resetButton('receipts',
-      () => financeOf(ctx.settings).fyStart !== FINANCE_DEFAULTS.fyStart || validationDayOf(ctx.settings) !== VALIDATION_DAY
-        || yearEndDayOf(ctx.settings) !== YEAR_END_DAY || !sameDays(alertDaysOf(ctx.settings), ALERT_DAYS)
+      () => ['fyStart', 'validationDay', 'yearEndDay'].some((name) => ownValueOf(ctx.settings, name) != null) || !sameDays(alertDaysOf(ctx.settings), ALERT_DAYS)
         || !iconCountsOn(ctx.settings) || JSON.stringify(reminderOf(ctx.settings)) !== JSON.stringify(REMINDER_DEFAULTS),
       async () => {
-        await ctx.saveSettings((s) => ({
-          finance: { ...financeOf(s), fyStart: FINANCE_DEFAULTS.fyStart }, receiptValidationDay: VALIDATION_DAY, receiptYearEndDay: YEAR_END_DAY, receiptAlertDays: null,
-          iconCounts: true, receiptReminder: null,
-        }));
+        // Back to the defaults: the organization's when it has some (1.69), else PO Boost's.
+        await ctx.saveSettings((s) => {
+          const out = ['fyStart', 'validationDay', 'yearEndDay'].reduce((acc, name) => ({ ...acc, ...withOwnValue({ ...s, ...acc }, name, null) }), {});
+          return { ...out, receiptAlertDays: null, iconCounts: true, receiptReminder: null };
+        });
         // The reminder off: its permission let go.
         notifyRefused = false;
         await letNotifyGo();
@@ -543,7 +582,7 @@ export function renderSettings(ctx, root) {
         || !['auto', undefined, null].includes(ctx.settings.csvSeparator);
     }, () => ctx.saveSettings((s) => ({
       finance: {
-        ...financeOf(s), scope: FINANCE_DEFAULTS.scope, thousands: FINANCE_DEFAULTS.thousands, alertPct: FINANCE_DEFAULTS.alertPct, dormantMonths: FINANCE_DEFAULTS.dormantMonths,
+        ...financeKept(s), scope: FINANCE_DEFAULTS.scope, thousands: FINANCE_DEFAULTS.thousands, alertPct: FINANCE_DEFAULTS.alertPct, dormantMonths: FINANCE_DEFAULTS.dormantMonths,
       },
       csvSeparator: 'auto',
     }))),
@@ -551,6 +590,8 @@ export function renderSettings(ctx, root) {
 
   const field = (...children) => h('div', { class: 'field' }, ...children);
   const orgCard = organizationCard(ctx);
+  // The companies listed (1.71).
+  const companies = companiesCard(ctx);
   const generalCard = h('div', { class: 'card', 'data-testid': 'general-card' }, h('h3', null, icon('sliders'), t('st.tab.general')), h('p', null, t('st.generalText')),
     field(h('label', { for: 'pref-language' }, t('st.language')), langSelect, h('div', { class: 'help' }, t('st.languageHelp'))),
     field(h('label', { for: 'pref-role' }, t('role.label')), roleSelect, h('div', { class: 'help', id: 'pref-role-help' }, t('role.help'))),
@@ -567,9 +608,10 @@ export function renderSettings(ctx, root) {
     field(renewBox), renewHiddenRow);
   const receiptsCard = h('div', { class: 'card', 'data-testid': 'receipts-card' }, h('h3', null, icon('truck'), t('st.tab.receipts')), h('p', null, t('st.rc.text')),
     summary,
-    field(h('label', { for: 'pref-fy' }, t('st.fin.fyStart')), fySelect, h('div', { class: 'help', id: 'pref-fy-help' }, t('st.rc.fyHelp'))),
-    field(h('label', { for: 'pref-validation-day' }, t('st.validationDay')), validationSelect, h('div', { class: 'help', id: 'pref-validation-day-help' }, t('st.validationDayHelp'))),
-    field(yearEndLabel, yearEndSelect, h('div', { class: 'help', id: 'pref-year-end-help' }, t('st.yearEndHelp'))),
+    field(h('label', { for: 'pref-fy' }, t('st.fin.fyStart')), fySelect, orgHints.fyStart, h('div', { class: 'help', id: 'pref-fy-help' }, t('st.rc.fyHelp'))),
+    field(h('label', { for: 'pref-validation-day' }, t('st.validationDay')), validationSelect, orgHints.validationDay,
+      h('div', { class: 'help', id: 'pref-validation-day-help' }, t('st.validationDayHelp'))),
+    field(yearEndLabel, yearEndSelect, orgHints.yearEndDay, h('div', { class: 'help', id: 'pref-year-end-help' }, t('st.yearEndHelp'))),
     h('div', { class: 'field', role: 'group', 'aria-labelledby': 'pref-reminders-label', 'data-testid': 'pref-reminders' },
       h('div', { class: 'label', id: 'pref-reminders-label' }, t('st.alerts')),
       h('div', { class: 'alert-rows' }, ...alertRows), alertError,
@@ -610,7 +652,7 @@ export function renderSettings(ctx, root) {
     class: 'settings-grid', role: 'tabpanel', id: `settings-panel-${id}`, 'aria-labelledby': `settings-tab-${id}`, 'data-testid': `settings-${id}`,
   }, ...cards);
   const panels = {
-    general: panel('general', generalCard, orgCard), features: panel('features', interfaceCard), lists: panel('lists', listsCard, renewCard, tags.el),
+    general: panel('general', generalCard, companies.el, orgCard), features: panel('features', interfaceCard), lists: panel('lists', listsCard, renewCard, tags.el),
     receipts: panel('receipts', receiptsCard, iconCard), finance: panel('finance', financeCard), data: panel('data', backupCard),
     help: panel('help', connCard, diagCard, shortcutsCard, newsCard, aboutCard),
   };
@@ -657,6 +699,8 @@ export function renderSettings(ctx, root) {
     drawYearEnd();
     yearEndSelect.removeAttribute('aria-busy');
     drawReceipts();
+    drawOrgHints();
+    companies.draw();
     fySelect.removeAttribute('aria-busy');
     drawIconCard();
     demoBox.querySelector('input').checked = !!ctx.moneyMask?.on;
@@ -681,6 +725,7 @@ export function renderSettings(ctx, root) {
   drawInterface();
   drawFinance();
   drawReceipts();
+  drawOrgHints();
   drawRenewHidden();
   tags.el.hidden = !isOn(ctx.settings, 'marks');
 
@@ -888,7 +933,10 @@ export function renderSettings(ctx, root) {
     location.reload();
   }
 
-  ctx.onSessionChange = renderConnection;
+  ctx.onSessionChange = () => {
+    renderConnection();
+    companies.draw();
+  };
   ctx.onSettingsChange = refresh;
   ctx.onMaskChange = refresh;
   ctx.vdoc?.addEventListener('change', renderConnection);
@@ -913,7 +961,8 @@ function organizationCard(ctx) {
   const org = ctx.config.org;
   const card = h('div', { class: 'card', 'data-testid': 'org-card' });
   // All of them (1.64.4): VDoc's names and states, and the starter lists' values.
-  const rows = org && !org.demo ? orgRows(org, { ids: 'org-' }) : [];
+  // The demo's companion (1.69) shows too: it is what the demo's receipt plan comes from.
+  const rows = org && !org.demo ? orgRows(org, { ids: 'org-' }) : org?.demo ? companionRows(org, { ids: 'org-' }) : [];
   const exportBtn = h('button', {
     type: 'button', class: 'btn', 'data-testid': 'org-export',
     onclick: () => {

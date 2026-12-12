@@ -3,6 +3,7 @@
 // where each PO Talentia lists stands for this month's receipt (as Home counts it) and the budget lines. Pure.
 import { t } from './i18n.js';
 import { ledgerOf } from './ledger.js';
+import { inScope } from './companies.js';
 import {
   factsOf, fiscalYear, periodRange, totalsOf, groupBy, leadTimes, dormantList, PARTS, FINANCE_DEFAULTS,
 } from './insights.js';
@@ -24,7 +25,7 @@ export const departmentKeyOf = (f) => String(f.department || '');
 
 // Every PO PO Boost can count, whatever its date: of `company` ('' = all), the user's ('mine') or everyone's ('all').
 export function entityFacts(stored, { company = '', scope = 'all' } = {}) {
-  return Object.values(ledgerOf(stored)).filter((e) => isMap(e) && (!company || e.company === company)).map(factsOf)
+  return Object.values(ledgerOf(stored)).filter((e) => isMap(e) && inScope(company, e.company)).map(factsOf)
     .filter((f) => f.state !== 'gone' && f.state !== 'other' && (scope === 'all' || f.mine));
 }
 

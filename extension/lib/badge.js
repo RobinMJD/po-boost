@@ -96,7 +96,7 @@ export function readBadgeState(v) {
   const texts = {};
   for (const k of TEXTS) texts[k] = typeof v.texts[k] === 'string' ? v.texts[k].slice(0, 300) : '';
   return {
-    v: 1, at: Number(v.at), company: typeof v.company === 'string' ? v.company.slice(0, 40) : '', month: v.month, deadline: v.deadline,
+    v: 1, at: Number(v.at), company: typeof v.company === 'string' ? v.company.slice(0, 1100) : '', month: v.month, deadline: v.deadline,
     receipts: v.receipts, approvals: v.approvals, soon: Number.isInteger(v.soon) && v.soon >= 2 && v.soon <= 31 ? v.soon : SOON, texts,
   };
 }

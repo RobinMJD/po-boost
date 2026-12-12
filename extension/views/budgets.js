@@ -41,7 +41,7 @@ export function renderBudgets(ctx, root) {
   const prefs = () => financeOf(ctx.settings);
   const fyName = (first) => (prefs().fyStart === 1 ? String(first) : `${first}/${String(first + 1).slice(2)}`);
   // Everyone's POs PO Boost saw, whatever their date: each line keeps to its own fiscal year.
-  const facts = () => insights(ledger, { today: todayIso(), scope: 'all', period: 'all', fyStart: prefs().fyStart, company: ctx.service.company || ctx.settings.company || '' }).facts;
+  const facts = () => insights(ledger, { today: todayIso(), scope: 'all', period: 'all', fyStart: prefs().fyStart, company: ctx.financeCompany() }).facts;
 
   function render() {
     keepFocus(page, draw);

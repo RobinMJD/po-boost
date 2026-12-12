@@ -1,5 +1,6 @@
 import { h, icon, clear } from '../ui/dom.js';
 import { openModal, busyClick, linkButton, promptDialog, toast, dataWait } from '../ui/components.js';
+import { closePoDialog, closeOffered } from '../ui/close-po.js';
 import { receiptHistory } from '../ui/receipt-history.js';
 import { t, tn, getLanguage, errorText } from '../lib/i18n.js';
 import { displayMoney, displayDate, displayNumber, lineTotal, todayIso } from '../lib/format.js';
@@ -13,10 +14,12 @@ import { markEditor, managedSwitch } from '../ui/marks.js';
 import { attachmentsBlock } from '../ui/attachments.js';
 import { createSorter } from '../ui/sort.js';
 import { isOn } from '../lib/features.js';
-import { closedLife, closedStateOf, stageOf, closedEntryOf } from '../lib/stages.js';
+import { closedLife, closedStateOf, closedParams, stageOf, closedEntryOf } from '../lib/stages.js';
 import { openReceiptDialog, receivable } from '../ui/receipt.js';
 import { lastQuantities } from '../lib/receipts.js';
 import { lockBanner } from '../ui/receipt-lock.js';
+import { planBox } from '../ui/companion.js';
+import { linksPanel } from '../ui/links.js';
 import { unitsOfLines } from '../lib/receipt-plan.js';
 import { linesOfUnits, unitsKey, draftUnitsLines } from '../lib/po-units.js';
 import { rateOf, estimatedUnits } from '../lib/po-rates.js';
@@ -94,7 +97,12 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
   // Its owner (1.66, ui/owner.js): a PO of Talentia's, listed or kept by PO Boost.
   const ownerBox = order?.number && ctx.ownership ? ownerPanel(ctx, order) : null;
   let attachBox = null;
+  let linksBox = null;
+  // How many POs it is linked to (1.70), in its header: opens its Linked POs tab.
+  const linkedChip = h('button', { type: 'button', class: 'chip lk-chip', 'data-testid': 'po-linked', hidden: true, 'aria-label': t('pd.tab.links'), onclick: () => select('links', { focusTab: true }) });
   let footer = [];
+  // Closed from here (1.72), its replacement to be linked: its page opens again on Linked POs.
+  let linkAfter = false;
   // The stage the page is laid out for, as when it opened (what VDoc says later updates the figures, not the layout).
   const stage = archived || closedListed ? 'closed' : !order ? 'record' : stageOf(lifeOf(ctx, { order, sent }));
 
@@ -118,6 +126,7 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
       managedBox?.dispose();
       ownerBox?.dispose();
       attachBox?.dispose();
+      linksBox?.dispose();
     },
   });
   openDialogs.set(key, modal);
@@ -253,7 +262,7 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
     progressBody.replaceChildren(lifecycleTimeline(ctx, life, { actions, comments: found?.doc.approverComments || [], extra: { receipt }, amounts: !order }));
     head.replaceChildren(
       h('div', { class: 'pd-head-main' }, phaseChip(life), record ? poBoostTag(record) : null,
-        h('span', { class: 'pd-desc' }, order?.description || draft()?.description || '')),
+        h('span', { class: 'pd-desc' }, order?.description || draft()?.description || ''), linkedChip),
       h('div', { class: 'pd-links' },
         managedBox?.el || null,
         receiveBtn && receivable(order) ? receiveBtn : null,
@@ -387,13 +396,21 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
         ordered(),
         fact('received', t('rc.received'), money(received), receivedSub),
         fact('invoiced', t('rc.invoiced'), money(order.invoiced)),
-        fact('ended', t('pd.fact.ended'), t(`lc.closed.${closedStateOf(ledger)}`), endedOn),
+        fact('ended', t('pd.fact.ended'), t(`lc.closed.${closedStateOf(ledger)}`, closedParams(ledger)), endedOn),
       ];
     } else {
       list = [
         fact('ordered', t('pd.ordered'), money(record?.amount ?? draftTotal(draft() || { lines: [] }))),
         fact('sent', t('pd.sentOn'), record?.sentAt ? whenText({ ts: record.sentAt, time: true }) : ''),
       ];
+    }
+    // A PO in another currency than its company's (1.71, Talentia's fkCodeDevise): its currency and amount in it, after
+    // its amount (in its company's currency).
+    const currency = String(order?.raw?.fkCodeDevise || '').trim();
+    if (currency) {
+      const inCurrency = order.raw.montantHTDevise !== '' && order.raw.montantHTDevise != null && Number.isFinite(Number(order.raw.montantHTDevise))
+        ? `${displayNumber(Number(order.raw.montantHTDevise), lang, 2)} ${currency}` : currency;
+      list.splice(1, 0, fact('currency', t('pd.fact.currency'), inCurrency, t('pd.fact.currencySub', { company: order.company || '—' })));
     }
     facts.replaceChildren(...list.filter(Boolean));
   }
@@ -429,7 +446,7 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
     const p = life.hint.params;
     // A time PO Boost noted: its day here, not UTC's (1.64.1).
     const day = (ts) => (ts ? displayDate(todayIso(new Date(ts)), lang) : '');
-    return t(life.hint.key, { ...p, when: day(p.when), received: displayMoney(p.received, lang), amount: displayMoney(p.amount, lang), last: p.last ? displayDate(p.last, lang) : '—', by: p.by || '—', closedOn: p.closedOn ? displayDate(p.closedOn, lang) : '—' });
+    return t(life.hint.key, { ...p, when: day(p.when), received: displayMoney(p.received, lang), amount: displayMoney(p.amount, lang), missing: displayMoney(p.missing ?? 0, lang), last: p.last ? displayDate(p.last, lang) : '—', by: p.by || '—', closedOn: p.closedOn ? displayDate(p.closedOn, lang) : '—' });
   }
 
   // What VDoc could not say, and what the user can do about it.
@@ -492,7 +509,7 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
         [t('f.nature'), order.nature],
         [t('f.poDate'), date(order.date)], [t('f.realizationDate'), date(raw.dateRealisation)],
         [t('f.requester'), (raw.fkDemandeur || order.requester || order.createdBy) ? personEl(raw.fkDemandeur || order.requester || order.createdBy) : ''],
-        [t('pd.talentiaStatus'), archived ? t(`lc.closed.${closedStateOf(order.ledger)}`) : order.statusLabel || order.status],
+        [t('pd.talentiaStatus'), archived ? t(`lc.closed.${closedStateOf(order.ledger)}`, closedParams(order.ledger)) : order.statusLabel || order.status],
         [t('f.headerNote'), raw.texteEntete],
       ]));
     }
@@ -562,6 +579,16 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
     listed, shareable: listed && stage !== 'approval',
     onCount: (c) => setCount('notes', c),
   }) : null;
+  // Its linked POs (1.70, ui/links.js): a PO with a number, in Talentia's lists or sent with PO Boost.
+  linksBox = noteOrder && ctx.links ? linksPanel(ctx, noteOrder, {
+    onCount: (n) => {
+      setCount('links', n);
+      linkedChip.hidden = !n;
+      linkedChip.setAttribute('aria-label', n ? tn('lk.count', n) : t('pd.tab.links'));
+      linkedChip.replaceChildren(icon('layers', { size: 12 }), h('span', null, n ? tn('lk.count', n) : ''));
+    },
+    onOpen: (ref) => { modal.close(); ctx.navigate('orders', { stage: 'all', po: ref.number, company: ref.company }); },
+  }) : null;
   // Its receipts (1.49): an approved PO's, Talentia's list or what PO Boost kept of it.
   receiptsBox = listed && (stage === 'active' || stage === 'closed')
     ? receiptHistory(ctx, order, { units: () => unitsOf(unitLines()), onChanged: () => afterReceipt(), invoiced: stage !== 'closed', onCount: (n) => setCount('receipts', n) }) : null;
@@ -579,19 +606,20 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
     // The user's follow-up of it, its chasing and its receipt calendar (1.66, ui/followups.js): a tab of its own, for a PO
     // Talentia lists.
     followup: listed && !closedListed ? followupBlock(ctx, order) : null,
+    links: linksBox?.el || null,
     files: attachBox ? h('div', { class: 'review-block', id: `pd-attachments-${key.replace(/[^A-Za-z0-9_-]/g, '-')}`, 'data-testid': 'po-attachments-block' }, attachBox.el) : null,
     details: h('div', { class: 'pd-details' }, headerBlock(), stage === 'approval' ? null : budgetBox, stage === 'record' ? null : sentBlock()),
   };
   const TABS = {
-    approval: ['overview', 'followup', 'lines', 'notes', 'files', 'details'],
-    active: ['overview', 'receipts', 'followup', 'lines', 'notes', 'files', 'details'],
-    closed: ['overview', 'receipts', 'lines', 'notes', 'files', 'details'],
-    record: ['overview', 'lines', 'notes', 'details'],
+    approval: ['overview', 'followup', 'lines', 'notes', 'links', 'files', 'details'],
+    active: ['overview', 'receipts', 'followup', 'lines', 'notes', 'links', 'files', 'details'],
+    closed: ['overview', 'receipts', 'lines', 'notes', 'links', 'files', 'details'],
+    record: ['overview', 'lines', 'notes', 'links', 'details'],
   };
-  const TAB_ICONS = { overview: 'activity', receipts: 'truck', followup: 'send', lines: 'list', notes: 'fileText', files: 'paperclip', details: 'info' };
+  const TAB_ICONS = { overview: 'activity', receipts: 'truck', followup: 'send', lines: 'list', notes: 'fileText', links: 'layers', files: 'paperclip', details: 'info' };
   const tabIds = TABS[stage].filter((id) => sections[id]);
   const uid = key.replace(/[^A-Za-z0-9_-]/g, '-');
-  let current = focus === 'attachments' && sections.files ? 'files' : 'overview';
+  let current = focus === 'attachments' && sections.files ? 'files' : ['receipts', 'links'].includes(focus) && sections[focus] && TABS[stage].includes(focus) ? focus : 'overview';
   function select(id, { focusTab = false } = {}) {
     if (!panels[id]) return;
     current = id;
@@ -603,6 +631,7 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
       panels[tid].hidden = !on;
     }
     if (focusTab) tabButtons[id].focus();
+    if (id === 'links') linksBox?.shown();
   }
   const tabBar = h('div', {
     class: 'pd-tabs', role: 'tablist', 'aria-label': t('pd.tabs'), 'data-testid': 'pd-tabs',
@@ -654,10 +683,37 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
   ctx.lockEvents?.addEventListener('change', onLocks);
   if (stage === 'active' && listed && ctx.lockOf?.(order)) checkLock(false);
   ctx.clock?.addEventListener('tick', onClock);
-  modal.setContent(h('div', { class: 'pd', 'data-stage': stage }, head, lockBox, facts, renewNote, markBox?.el || null, ownerBox?.el || null, main));
+  // A companion's receipt plan's items for it (1.69, ui/companion.js).
+  const planEl = stage === 'active' && listed ? planBox(ctx, order) : null;
+  modal.setContent(h('div', { class: 'pd', 'data-stage': stage }, head, lockBox, planEl, facts, renewNote, markBox?.el || null, ownerBox?.el || null, main));
   footer = [
     onUseAgain ? h('button', { type: 'button', class: 'btn', 'data-testid': 'po-details-use', onclick: () => { modal.close(); onUseAgain(); } }, icon('copy', { size: 16 }), t('or.useAgain')) : null,
     onRenew && stage === 'active' ? h('button', { type: 'button', class: 'btn', 'data-testid': 'po-details-renew', title: t('rn.renewTipShort'), onclick: () => { modal.close(); onRenew(); } }, icon('calendar', { size: 16 }), t('rn.renew')) : null,
+    // Close it in Talentia ("Solder", 1.72): irreversible; read and confirmed first (ui/close-po.js).
+    !archived && closeOffered(order) ? h('button', {
+      type: 'button', class: 'btn ghost danger', 'data-testid': 'po-solder', title: t('cl.buttonTip'),
+      onclick: () => {
+        if (ctx.service.state.status !== 'connected') {
+          toast(t('cl.signedOut'), 'info');
+          return;
+        }
+        closePoDialog(ctx, order, {
+          onHistory: () => select('receipts', { focusTab: true }),
+          onClosed: () => {
+            modal.close();
+            const company = order.company || '';
+            Promise.all([ctx.service.refreshOrders().catch(() => {}), ctx.service.loadClosedOrders?.().catch(() => {})]).then(() => {
+              ctx.onOrdersChange?.();
+              if (!linkAfter) return;
+              const same = (o) => o.number === order.number && (o.company || '') === company;
+              const now = (ctx.service.closedOrders?.orders || []).find(same) || (ctx.service.orders || []).find(same);
+              if (now) openPoDetails(ctx, now, { focus: 'links' });
+            });
+          },
+          onLink: () => { linkAfter = true; },
+        });
+      },
+    }, icon('lock', { size: 16 }), t('cl.button')) : null,
     h('button', { type: 'button', class: 'btn primary', 'data-testid': 'po-details-close', onclick: () => modal.close() }, t('g.close')),
   ].filter(Boolean);
   modal.setFooter(footer);

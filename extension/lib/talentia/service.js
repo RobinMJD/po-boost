@@ -10,6 +10,9 @@ import { lineListKey, seededLineList } from './line-seed.js';
 import { isZip, unzipEntries, zipEntryBytes } from '../zip.js';
 import { historyOf } from '../order-history.js';
 import { invoicedBeyond } from '../receipt-history.js';
+import { chosenCompanies, scopeKey, inScope } from '../companies.js';
+import { closeEligible, closeVerdict, closeFacts, CLOSE_TOLERANCE } from '../close-po.js';
+import { isoDay } from '../days.js';
 import { sharedNoteOf, isNoteOf, checkSharedNote, keptAs, keptCut, sameNote, sameText, cleanText, formHolds, byNewest, mergeNotes, NOTE_KIND, TEXT_ENTITY, COPY_TEXT_ENTITY } from '../shared-notes.js';
 
 export const Phase = Object.freeze({
@@ -128,7 +131,7 @@ export function mergeOrderLists(entry = [], reception = [], requester = '') {
   const byKey = new Map();
   for (const [source, list] of [['entry', entry], ['reception', reception]]) {
     for (const o of list) {
-      const key = o.id || `#${o.number}`;
+      const key = `${o.company || ''}|${o.id || `#${o.number}`}`;
       if (!byKey.has(key)) byKey.set(key, { ...o, source, mine: isMine(o, requester) });
     }
   }
@@ -226,6 +229,8 @@ export class TalentiaService extends EventTarget {
     // connecting is still to begin, behind the approved POs (`closedPending`, 1.66).
     this.closedLoading = null;
     this.closedLoadingFor = null;
+    // The companies the user chose to list (1.71, Settings & help: null = all those Talentia offers), set by the page.
+    this.wantedCompanies = null;
     this.closedPending = false;
     // Whether that read after connecting is wanted now (1.66, set by the app: lib/list-snapshot.js fullListDue); null:
     // always. `(company) => boolean | Promise<boolean>`.
@@ -302,6 +307,33 @@ export class TalentiaService extends EventTarget {
     return this.state.company || this.state.user?.company || '';
   }
 
+  // The companies listed (1.71): those chosen among those Talentia offers, else the company connected to.
+  get companies() {
+    const list = Array.isArray(this.state.companies) ? this.state.companies.filter(Boolean) : [];
+    return list.length ? list : [this.company].filter(Boolean);
+  }
+
+  // The companies listed as one key (lib/companies.js scopeKey: one company's is its code).
+  get scope() {
+    return scopeKey(this.companies);
+  }
+
+  // The companies the user chose (null = all): applied now; connected, the lists are read again for them (resolves once
+  // the usual lists are, the full list following).
+  setWantedCompanies(chosen) {
+    this.wantedCompanies = Array.isArray(chosen) && chosen.length ? [...chosen] : null;
+    if (this.state.status !== 'connected') return Promise.resolve(false);
+    const before = this.scope;
+    const companies = chosenCompanies({ chosen: this.wantedCompanies, available: (this.state.companyChoices || []).map((c) => c.code), main: this.company });
+    if (scopeKey(companies) === before) return Promise.resolve(false);
+    this.closedOrders = null;
+    this.setState({ companies });
+    return this.refreshOrders(companies).then(() => {
+      this.loadClosedOrders(companies).catch(() => {});
+      return true;
+    });
+  }
+
   async connect({ company } = {}) {
     if (this.connecting) return this.connecting;
     this.connecting = this._connect(company).finally(() => { this.connecting = null; });
@@ -348,8 +380,16 @@ export class TalentiaService extends EventTarget {
       step = 'form';
       this.progress('connect', 'form', 'running', { company: chosen });
       const header = await EngdeSession.open(this.client);
-      await header.selectCompany(chosen);
-      const entryOrders = await header.listOrders();
+      // The companies the user may list (1.71), as Talentia's criteria page offers them; not said: the user's own.
+      const choices = await header.companyChoices().catch((err) => {
+        if (err instanceof TalentiaError && err.kind === ErrorKind.SIGNED_OUT) throw err;
+        return null;
+      });
+      const companies = chosenCompanies({ chosen: this.wantedCompanies, available: (choices || []).map((c) => c.code), main: chosen });
+      const entry = await header.listCompanies(companies.length ? companies : [chosen]);
+      const entryOrders = entry.orders;
+      // The new-PO form opens for the company connected to.
+      if (companies.length !== 1 || companies[0] !== chosen) await header.selectCompany(chosen);
       await header.openCreateForm();
       this.progress('connect', 'form', 'done', { company: chosen });
       this.progress('connect', 'end', 'done');
@@ -363,32 +403,33 @@ export class TalentiaService extends EventTarget {
       this.closedPending = receptions !== false;
       const requester = header.defaults?.fkDemandeur || '';
       this.setState({
-        status: 'connected', user, company: chosen, message: '', receptions,
+        status: 'connected', user, company: chosen, companies, companyChoices: choices || [], companiesRefused: entry.refused || [], message: '', receptions,
         requester, requesterLabel: header.defaults?.fkDemandeurLibelle || user.userName,
         poDate: frToIso(header.defaults?.dateEngagement) || todayIso(), connectedAt: Date.now(),
       });
-      this.setOrders(mergeOrderLists(entryOrders, [], requester), true);
+      this.setOrders(mergeOrderLists(entryOrders, [], requester), entry.complete !== false);
+      const scope = scopeKey(companies);
       // Approved POs (receipts list) load in the background so that connecting stays fast.
       this.receptionLoad = receptions === false ? Promise.resolve()
-        : this.loadReceptionOrders(chosen).catch((err) => this.handleSignedOut(err)).finally(() => {
+        : this.loadReceptionOrders(companies).catch((err) => this.handleSignedOut(err)).finally(() => {
           if (generation !== this.generation) return;
           // Still connected to that company, not read meanwhile (a page asked for it first), and wanted (1.66: not read
           // again while recent, wantsFullList): read now, in the background too. Only a sign-out is thrown (said by
           // loadClosedOrders); otherwise `closedOrders.ok` says.
-          const current = () => generation === this.generation && this.state.status === 'connected' && this.company === chosen;
-          const read = this.closedOrders?.company === chosen && this.closedOrders.generation === generation;
+          const current = () => generation === this.generation && this.state.status === 'connected' && this.scope === scope;
+          const read = this.closedOrders?.company === scope && this.closedOrders.generation === generation;
           let wanted = false;
           try {
-            wanted = !current() || read ? false : this.wantsFullList ? this.wantsFullList(chosen) : true;
+            wanted = !current() || read ? false : this.wantsFullList ? this.wantsFullList(scope) : true;
           } catch {
             wanted = true;
           }
           const begin = (want) => {
             if (generation !== this.generation) return null;
             this.closedPending = false;
-            if (want && current()) return this.loadClosedOrders(chosen).catch(() => {});
+            if (want && current()) return this.loadClosedOrders(companies).catch(() => {});
             // Not read now: the pages stop saying it is on its way.
-            this.dispatchEvent(new CustomEvent('closed-loading', { detail: { company: chosen, loading: false, skipped: true } }));
+            this.dispatchEvent(new CustomEvent('closed-loading', { detail: { company: scope, loading: false, skipped: true } }));
             return null;
           };
           if (typeof wanted?.then === 'function') this.closedLoad = Promise.resolve(wanted).catch(() => true).then(begin);
@@ -498,9 +539,34 @@ export class TalentiaService extends EventTarget {
     return { label: v.natureLibelle || code, manualReceipt: v.isReceptionManuelle === '1' };
   }
 
+  // The companies Talentia offers the user, read again (1.71: Settings & help's Refresh), in a window of its own; the
+  // companies listed follow (those chosen among them).
+  async refreshCompanyChoices() {
+    try {
+      const s = await this.openSession();
+      const choices = await s.companyChoices();
+      if (!choices?.length) return choices || [];
+      const companies = chosenCompanies({ chosen: this.wantedCompanies, available: choices.map((c) => c.code), main: this.company });
+      const changed = scopeKey(companies) !== this.scope;
+      this.setState({ companyChoices: choices, ...(changed ? { companies } : {}) });
+      if (changed) {
+        this.closedOrders = null;
+        this.refreshOrders(companies).then(() => this.loadClosedOrders(companies)).catch(() => {});
+      }
+      return choices;
+    } catch (err) {
+      this.handleSignedOut(err);
+      throw err;
+    }
+  }
+
+  // The companies the new-PO form offers (1.71: those listed first; all of them when none of those is offered).
   async listCompanies() {
     const rows = await this.withHeader((s) => s.dropdown(s.headerForm, 'fkSociete', {}));
-    return rows.map((r) => ({ code: r.ukCode, label: r.libelleSociete || r.ukCode }));
+    const all = rows.map((r) => ({ code: r.ukCode, label: r.libelleSociete || r.ukCode }));
+    const listed = new Set(this.companies);
+    const mine = all.filter((c) => listed.has(c.code));
+    return mine.length ? [...mine, ...all.filter((c) => !listed.has(c.code))] : all;
   }
 
   // Line lookups come from a read-only view of one of the user's POs with the same nature (another's only when the user
@@ -1379,6 +1445,22 @@ export class TalentiaService extends EventTarget {
   }
 
   // receptionOk: true/false once the receipts list was (not) read, null when unknown or not available to the user.
+  // The usual lists of `companies` read now, applied: those listed, in place of what was; some of them only (1.71, as a PO
+  // just sent's company), their POs in place of theirs, the others' kept; other companies': not applied. `refused`: the
+  // companies Talentia refused to list.
+  applyLists(companies, orders, complete, receptionOk, refused = []) {
+    const read = [].concat(companies).map(String);
+    if (scopeKey(read) === this.scope) {
+      this.receptionLoading = false;
+      const now = [...new Set(refused)];
+      if (now.join() !== (this.state.companiesRefused || []).join()) this.setState({ companiesRefused: now });
+      this.setOrders(orders, complete, receptionOk);
+    } else if (this.orders && read.every((c) => inScope(this.scope, c))) {
+      const others = this.orders.filter((o) => !read.includes(String(o.company || '')));
+      this.setOrders([...others, ...orders], this.ordersComplete !== false && complete, this.receptionListOk === false ? false : receptionOk);
+    }
+  }
+
   setOrders(orders, complete, receptionOk = null) {
     this.orders = orders;
     this.ordersComplete = complete;
@@ -1443,16 +1525,15 @@ export class TalentiaService extends EventTarget {
   // Approved POs still to receive (ENRDE), when the user has that function. Only a sign-out is thrown:
   // otherwise `ok: false` tells the caller that the list is missing.
   // `client` must not host another live session (null = a new window).
+  // `company`: one company, or several (1.71, read five at a time).
   async readReceptionList(client, company, session = null) {
     if (this.state.receptions === false) return { orders: [], complete: true, ok: false, skipped: true, session: null };
     try {
       // Read once more from a new window when refused as an old page's read is (a kept session, or a first try).
       return await readOnceMore(async (s) => {
-        await s.selectCompany(company);
         // A window kept or used for another list may still show it (1.65).
-        await s.showUsualList();
-        const { orders, complete } = await s.listAllOrders();
-        return { orders, complete, ok: true, session: s };
+        const { orders, complete, refused } = await s.listCompanies([].concat(company), (w) => w.showUsualList());
+        return { orders, complete, ok: true, session: s, refused };
       }, (() => {
         let first = !session && client;
         return () => {
@@ -1467,12 +1548,12 @@ export class TalentiaService extends EventTarget {
     }
   }
 
-  async loadReceptionOrders(company = this.company) {
+  async loadReceptionOrders(companies = this.companies) {
     const generation = this.generation;
     this.progress('reception', 'reception', 'running');
     let reception;
     try {
-      reception = await this.readReceptionList(null, company, this.receptionSession);
+      reception = await this.readReceptionList(null, companies, this.receptionSession);
     } catch (err) {
       this.progress('reception', 'reception', 'failed');
       this.progress('reception', 'end', 'failed');
@@ -1483,7 +1564,7 @@ export class TalentiaService extends EventTarget {
     // Connected again meanwhile: that connection's window and lists are its own (1.64.1).
     if (generation !== this.generation) return;
     this.receptionSession = reception.session;
-    if (company !== this.company) return;
+    if (scopeKey(companies) !== this.scope) return;
     const entry = (this.orders || []).filter((o) => o.source !== 'reception');
     this.receptionLoading = false;
     this.setOrders(mergeOrderLists(entry, reception.orders, this.state.requester), this.ordersComplete !== false && reception.complete, receptionOk(reception));
@@ -1498,9 +1579,7 @@ export class TalentiaService extends EventTarget {
     const sourceOf = mode === 'all' ? (o) => listedAsOf(o.raw) || 'reception' : () => mode;
     try {
       return await readOnceMore(async (s) => {
-        await s.selectCompany(company);
-        await s.showList(mode);
-        const { orders, complete } = await s.listAllOrders();
+        const { orders, complete } = await s.listCompanies([].concat(company), (w) => w.showList(mode));
         return { orders: orders.map((o) => ({ ...o, source: sourceOf(o), mine: isMine(o, this.state.requester) })), complete, ok: true, session: s };
       }, () => this.openSession('ENRDE'), session);
     } catch (err) {
@@ -1516,27 +1595,30 @@ export class TalentiaService extends EventTarget {
   // list a window shows), read at once. Kept in `closedOrders` ({ company, orders, complete, ok, error, at, via: 'all' |
   // 'lists', generation: the connection's it began in }), told as 'closed'; its start and end told as 'closed-loading'
   // ({ company, loading }, 1.66). One read of a company's at a time: a call meanwhile gets it. Only a sign-out is thrown.
-  loadClosedOrders(company = this.company) {
+  // `companies`: those listed (1.71); `company` in what is kept and told is their scope key (lib/companies.js).
+  loadClosedOrders(companies = this.companies) {
+    const list = [].concat(companies);
+    const company = scopeKey(list);
     if (this.closedLoading && this.closedLoadingFor === company) return this.closedLoading;
     const generation = this.generation;
     const run = (async () => {
       try {
         let via = 'all';
-        let lists = [await this.readModeList('all', company, this.closedSession)];
+        let lists = [await this.readModeList('all', list, this.closedSession)];
         // Connected again meanwhile: that connection's windows are its own (1.64.1).
         if (generation === this.generation) this.closedSession = lists[0].session;
         if (!lists[0].ok && lists[0].error instanceof TalentiaError && lists[0].error.kind === ErrorKind.PROTOCOL) {
           via = 'lists';
-          lists = await Promise.all([this.readModeList('received', company), this.readModeList('closed', company)]);
+          lists = await Promise.all([this.readModeList('received', list), this.readModeList('closed', list)]);
         }
         const seen = new Set();
         const orders = lists.flatMap((l) => l.orders).filter((o) => {
-          const key = o.id || `#${o.number}`;
+          const key = `${o.company}|${o.id || `#${o.number}`}`;
           if (!listModeOf(o) || seen.has(key)) return false;
           seen.add(key);
           return true;
         });
-        if (company === this.company) {
+        if (company === this.scope) {
           this.closedOrders = {
             company, orders, complete: lists.every((l) => l.complete), ok: lists.every((l) => l.ok), error: lists.find((l) => l.error)?.error || null,
             at: Date.now(), via, generation,
@@ -1566,22 +1648,24 @@ export class TalentiaService extends EventTarget {
   // Talentia's lists (entry, then receipts) of `company` read again, applied when it is the company connected to; resolves
   // to them. One read at a time (1.64.1): a call while a read is in progress queues one more read after it (that read may
   // have started before what the caller wants to see, as a receipt just booked), shared by every call made meanwhile.
-  refreshOrders(company = this.company) {
+  refreshOrders(companies = this.companies) {
     if (!this.client) return Promise.reject(new TalentiaError(ErrorKind.SIGNED_OUT, 'Not connected', { i18n: { key: 'err.notConnected' } }));
-    const queued = this.refreshQueued.get(company);
+    const list = [].concat(companies);
+    const key = scopeKey(list);
+    const queued = this.refreshQueued.get(key);
     if (queued) return queued;
     const read = this.refreshTail.then(() => {
-      this.refreshQueued.delete(company);
-      return this.readOrders(company);
+      this.refreshQueued.delete(key);
+      return this.readOrders(list);
     });
-    this.refreshQueued.set(company, read);
+    this.refreshQueued.set(key, read);
     this.refreshTail = read.catch(() => {});
     return read;
   }
 
   // One read of the lists (refreshOrders). Connected again meanwhile (another company, or the same one): what that
   // connection set is left alone, nothing read is applied (1.64.1).
-  async readOrders(company) {
+  async readOrders(companies) {
     if (!this.client) throw new TalentiaError(ErrorKind.SIGNED_OUT, 'Not connected', { i18n: { key: 'err.notConnected' } });
     const generation = this.generation;
     const current = () => generation === this.generation;
@@ -1600,21 +1684,17 @@ export class TalentiaService extends EventTarget {
       const entry = await readOnceMore(async (s) => {
         list = s;
         if (current()) this.listSession = s;
-        await s.selectCompany(company);
-        return s.listAllOrders();
+        return s.listCompanies(companies);
       }, () => this.openSession(), list);
       this.progress('orders', 'entry', 'done', { count: entry.orders.length });
       step = 'reception';
       this.progress('orders', 'reception', 'running');
-      const reception = await this.readReceptionList(null, company, current() ? this.receptionSession : null);
+      const reception = await this.readReceptionList(null, companies, current() ? this.receptionSession : null);
       this.progress('orders', 'reception', reception.skipped ? 'skipped' : reception.ok ? 'done' : 'failed', { count: reception.orders.length });
       const orders = mergeOrderLists(entry.orders, reception.orders, this.state.requester);
       if (current()) {
         this.receptionSession = reception.session;
-        if (company === this.company) {
-          this.receptionLoading = false;
-          this.setOrders(orders, entry.complete && reception.complete, receptionOk(reception));
-        }
+        this.applyLists(companies, orders, entry.complete && reception.complete, receptionOk(reception), [...(entry.refused || []), ...(reception.refused || [])]);
       }
       this.progress('orders', 'end', 'done');
       return orders;
@@ -1674,21 +1754,20 @@ export class TalentiaService extends EventTarget {
     // One new window, used for the two lists one after the other.
     const client = this.newClient();
     const s = await EngdeSession.open(client);
-    await s.selectCompany(company);
-    const entry = await s.listAllOrders();
+    const entry = await s.listCompanies([].concat(company));
     const reception = await this.readReceptionList(client, company);
     const result = {
       orders: mergeOrderLists(entry.orders, reception.orders, this.state.requester),
       complete: entry.complete && reception.complete,
       receptionOk: receptionOk(reception),
     };
-    if (company === this.company) this.setOrders(result.orders, result.complete, result.receptionOk);
+    this.applyLists([].concat(company), result.orders, result.complete, result.receptionOk, [...(entry.refused || []), ...(reception.refused || [])]);
     return result;
   }
 
   async verify(poNumber, company = this.company) {
     const { orders, complete } = await this.freshOrders(company);
-    return { order: orders.find((o) => o.number === String(poNumber)) || null, complete, orders };
+    return { order: orders.find((o) => o.number === String(poNumber) && (!o.company || !company || o.company === company)) || null, complete, orders };
   }
 
   // A confirmed receipt of `order`, entered and booked in one go (lib/talentia/receipt.js receive()).
@@ -1805,6 +1884,103 @@ export class TalentiaService extends EventTarget {
     if (journal) await journal.finish({ ...entry, outcome, after, amount, checkedAt: Date.now(), ...(refusal ? { message: refusal } : {}) });
     if (failure) this.handleSignedOut(failure);
     return { outcome: refusal && outcome === 'notCancelled' ? 'refused' : outcome, message: refusal, before, after, amount, last, failure };
+  }
+
+  // ---------------------------------------------------------------- closing a PO ("Solder", 1.72)
+
+  // `order`'s row in the PO management list's "Tous" of its company, read now in a window of its own (or `session`), with
+  // whether Talentia offers to close it (its row menu, asked when PO Boost may offer it: lib/close-po.js closeEligible).
+  // Reads only. Throws when the list does not hold it.
+  async readForClose(order, session = null) {
+    const company = order.company || this.company;
+    const po = String(order.number);
+    return readOnceMore(async (s) => {
+      await s.selectCompany(company);
+      await s.showAllEntry();
+      const { orders } = await s.listAllOrders();
+      const row = orders.find((o) => sameOrder(o, order) && (!o.company || o.company === company));
+      if (!row) throw new TalentiaError(ErrorKind.VALIDATION, `PO ${po} is not in Talentia's list of all POs.`, { code: 'notListed', i18n: { key: 'err.closeNotListed', params: { po } } });
+      const eligible = closeEligible(row);
+      const path = eligible.ok ? await s.solderOffered(row) : null;
+      return { session: s, row, path, eligible };
+    }, () => this.openSession('ENGDE'), session);
+  }
+
+  // What closing `order` would do, read now (1.72): its row in Talentia's "Tous" (ENGDE) and whether Talentia offers
+  // "Solder" for it, its amounts' verdict (lib/close-po.js closeVerdict: 'blocked' while more is received than invoiced),
+  // and the figures the confirmation shows (with its history, "Révision", read in a window of its own: its invoices).
+  // Reads only. { row, offered, eligible, verdict, facts, history }.
+  async closeCheck(order) {
+    try {
+      const found = await this.readForClose(order);
+      let history = null;
+      try {
+        history = await this.orderHistory(order);
+      } catch (err) {
+        if (err instanceof TalentiaError && err.kind === ErrorKind.SIGNED_OUT) throw err;
+      }
+      return { row: found.row, offered: !!found.path, eligible: found.eligible, verdict: closeVerdict(found.row), facts: closeFacts(found.row, history), history };
+    } catch (err) {
+      this.handleSignedOut(err);
+      throw err;
+    }
+  }
+
+  // WRITE, irreversible (1.72): closes `order` in Talentia ("Solder"), once the user confirmed it with the figures shown
+  // (`expected`: { ordered, received, invoiced }). Its row read again just before, in the window that sends it: still the
+  // PO confirmed, not closed, not more received than invoiced, and Talentia still offering it; otherwise nothing is sent.
+  // Then the one GET, recorded before (no record, no write) and after in `journal` ({ start(entry), finish(entry) }),
+  // never retried; then the list read again. Resolves to { outcome: 'closed' (the list says it is: isSolde) | 'notClosed'
+  // (Talentia answered, the PO is not closed) | 'refused' (Talentia said why: `message`) | 'unknown' (no clean answer and
+  // nothing read since says so), closedOn, failure }.
+  closeOrder(order, options) {
+    return this.writing(order, () => this.closeOrderOnce(order, options));
+  }
+
+  async closeOrderOnce(order, { expected = null, journal = null } = {}) {
+    const company = order.company || this.company;
+    const po = String(order.number);
+    const fail = (code, key, message) => new TalentiaError(ErrorKind.VALIDATION, message, { code, i18n: { key, params: { po } } });
+    let found;
+    try {
+      found = await this.readForClose(order);
+      const { row } = found;
+      if (!found.eligible.ok) throw fail('closed', found.eligible.reason === 'closed' ? 'err.closeClosed' : 'err.closeNotOffered', `PO ${po} cannot be closed now.`);
+      if (closeVerdict(row).kind === 'blocked') throw fail('notInvoiced', 'err.closeNotInvoiced', `More of PO ${po} is received than invoiced: it is not closed.`);
+      const differs = (a, b) => b != null && Math.abs((Number(a) || 0) - Number(b)) > CLOSE_TOLERANCE / 2;
+      if (expected && (differs(row.amount, expected.ordered) || differs(row.received, expected.received) || differs(row.invoiced, expected.invoiced))) {
+        throw fail('changed', 'err.closeChanged', `PO ${po} changed in Talentia since it was shown.`);
+      }
+      if (!found.path) throw fail('notOffered', 'err.closeNotOffered', `Talentia does not offer to close PO ${po}.`);
+    } catch (err) {
+      this.handleSignedOut(err);
+      throw err;
+    }
+    const entry = {
+      id: `s_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`, company, poId: String(order.id), po, at: Date.now(), outcome: 'sending',
+      facts: { ordered: Number(found.row.amount) || 0, received: Number(found.row.received) || 0, invoiced: Number(found.row.invoiced) || 0 },
+    };
+    if (journal) await journal.start(entry);
+    let failure = null;
+    let refusal = null;
+    try {
+      const answer = await found.session.solder(found.path);
+      refusal = answer?.alerts?.length ? answer.alerts.join(' • ').slice(0, 300) : null;
+    } catch (err) {
+      failure = err;
+    }
+    let outcome = 'unknown';
+    let closedOn = null;
+    try {
+      // Read in the window that asked for it, once Talentia answered it; else in a new one.
+      const now = (await this.readForClose(order, failure ? null : found.session)).row;
+      const closed = now.raw?.isSolde === true || now.raw?.isSolde === 'true';
+      closedOn = closed ? isoDay(now.raw?.dateSolde) || null : null;
+      outcome = closed ? 'closed' : failure ? 'unknown' : 'notClosed';
+    } catch { /* unknown */ }
+    if (journal) await journal.finish({ ...entry, outcome, closedOn, checkedAt: Date.now(), ...(refusal ? { message: refusal } : {}) });
+    if (failure) this.handleSignedOut(failure);
+    return { outcome: outcome === 'notClosed' && refusal ? 'refused' : outcome, message: refusal, closedOn, failure };
   }
 
   // `order`'s row in Talentia's lists read now (in `session`, else a new window): the POs to receive, then, for a PO read

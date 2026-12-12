@@ -1,0 +1,154 @@
+// End-to-end test of several companies listed (1.71, lib/companies.js, ui/companies.js): every company Talentia offers by
+// default (Settings & help, General, Companies), the lists showing each PO's company and filtering by company, Finance
+// counting them all (or one), the export holding them all, a PO in another currency showing it. Against the local Talentia
+// mock (signed in), in Chrome for Testing; made-up POs dated from today.
+// Run: node --test --test-concurrency=1 tests/e2e/companies.e2e.test.mjs   (from po-boost/dev). Screenshots go to $E2E_SHOTS.
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdir, readFile } from 'node:fs/promises';
+import path from 'node:path';
+import { startMockTalentia } from '../../mock-talentia/server.mjs';
+import { unzip } from '../helpers/unzip.mjs';
+import { openPoBoost, until } from '../helpers/e2e.mjs';
+import { todayIso } from '../../../extension/lib/format.js';
+
+let mock;
+let app;
+let closeBrowser;
+const scriptErrors = [];
+const shots = process.env.E2E_SHOTS;
+const shot = async (name) => {
+  if (!shots) return;
+  await mkdir(shots, { recursive: true });
+  await app.screenshot({ path: path.join(shots, `${name}.png`) });
+};
+
+const daysAgo = (n) => todayIso(new Date(Date.now() - n * 864e5));
+const approved = (n, company, fields) => ({
+  numeroEngagement: n, fkSociete: company, statusEngagement: '2', fkFournisseur: 'F900607', raisonSocialeTiers: 'NORTHWIND IT', montantReception: 0,
+  dateEngagement: daysAgo(10), dateValidation: daysAgo(9), ...fields,
+});
+const ORDERS = [
+  approved('97501', '100001', { libelle: 'Platform support', montantEngage: 10000 }),
+  approved('97502', '100002', { libelle: 'Office move - project management', montantEngage: 5000 }),
+  approved('97503', '100002', { libelle: 'Cloud subscription - US region', montantEngage: 11000, fkCodeDevise: 'USD', montantHTDevise: 12000 }),
+];
+
+async function download(act) {
+  const [file] = await Promise.all([app.waitForEvent('download', { timeout: 60000 }), act()]);
+  return file;
+}
+function rowsOf(xml) {
+  return [...xml.matchAll(/<row[^>]*>(.*?)<\/row>/gs)].map(([, row]) => {
+    const out = [];
+    for (const [, col, text, value] of row.matchAll(/<c r="([A-Z]+)\d+"[^>]*?(?:\/>|>(?:<is><t[^>]*>(.*?)<\/t><\/is>|<v>(.*?)<\/v>)?<\/c>)/gs)) {
+      out[[...col].reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0) - 1] = text ?? value ?? '';
+    }
+    return Array.from({ length: out.length }, (_, i) => out[i] ?? '');
+  });
+}
+const listed = () => app.getByTestId('talentia-table').locator('tr[data-po]').evaluateAll((rows) => rows.map((r) => r.dataset.po).sort());
+
+before(async () => {
+  mock = await startMockTalentia({ port: 0, autoSignedIn: true });
+  await mock.setScenario({ orders: ORDERS, companyChoices: ['100001', '100002'] });
+  ({ app, close: closeBrowser } = await openPoBoost({ name: 'companies', build: { base: mock.url }, launch: { acceptDownloads: true }, errors: scriptErrors }));
+  if (process.env.E2E_MOTION) await app.emulateMedia({ reducedMotion: 'no-preference' });
+  await app.getByTestId('welcome').waitFor({ timeout: 20000 });
+  await app.getByTestId('welcome-advanced').click();
+  await app.waitForFunction(() => document.querySelector('[data-testid="session-pill"]')?.dataset.status === 'connected', null, { timeout: 30000 });
+});
+
+after(async () => {
+  await closeBrowser?.();
+  await mock?.close();
+});
+
+test('every company offered by default: the lists show each PO\'s company and filter by it; a PO in another currency says so', async () => {
+  await app.getByTestId('nav-settings').click();
+  const card = app.getByTestId('companies-card');
+  await card.getByTestId('company-choice-100002').waitFor({ timeout: 20000 });
+  assert.equal(await card.getByTestId('company-choice-100001').isChecked(), true);
+  assert.equal(await card.getByTestId('company-choice-100002').isChecked(), true);
+  assert.match(await card.innerText(), /100001 - SOCIETE 100001[\s\S]*100002 - SOCIETE DE TEST 100002/);
+  await shot('c1-companies-setting');
+
+  await app.getByTestId('nav-orders').click();
+  await app.getByTestId('stage-all').click();
+  const table = app.getByTestId('talentia-table');
+  await table.locator('tr[data-po="97503"]').waitFor({ timeout: 30000 });
+  assert.deepEqual(await listed(), ['97501', '97502', '97503']);
+  assert.ok((await table.locator('thead th').allInnerTexts()).some((x) => /^company/i.test(x.trim())), 'a Company column');
+  assert.equal(await table.locator('tr[data-po="97502"] [data-testid="po-company"]').innerText(), '100002');
+  // One company's POs only, then all again.
+  // An icon only (1.73), its menu offering all companies or one; marked while one is chosen.
+  const pick = app.getByTestId('orders-company');
+  assert.equal(await pick.innerText(), '', 'no text, only its icon');
+  await pick.click();
+  assert.equal(await app.getByTestId('orders-company-all').getAttribute('aria-checked'), 'true');
+  await app.getByTestId('orders-company-100002').click();
+  await until(async () => (await listed()).join() === '97502,97503');
+  assert.equal(await pick.getAttribute('data-value'), '100002');
+  assert.match(await pick.getAttribute('title'), /100002/);
+  await shot('c2-company-filter');
+  await pick.click();
+  assert.equal(await app.getByTestId('orders-company-100002').getAttribute('aria-checked'), 'true');
+  await app.getByTestId('orders-company-all').click();
+  await until(async () => (await listed()).length === 3);
+  assert.equal(await pick.getAttribute('data-value'), '');
+
+  // Its currency and its amount in it, on its page.
+  await table.locator('tr[data-po="97503"] [data-testid="po-open"]').click();
+  const details = app.getByTestId('po-details');
+  await details.getByTestId('po-fact-currency').waitFor({ timeout: 20000 });
+  assert.match(await details.getByTestId('po-fact-currency').innerText(), /12,000\s+USD[\s\S]*company 100002/);
+  await shot('c3-foreign-currency');
+  await app.keyboard.press('Escape');
+  await details.waitFor({ state: 'detached' });
+  assert.deepEqual(scriptErrors, []);
+});
+
+test('the export holds every company\'s POs with their company, and the currency of a PO in another one', async () => {
+  await app.getByTestId('orders-export').click();
+  const dialog = app.getByTestId('orders-export-dialog');
+  await dialog.waitFor();
+  assert.equal(await dialog.getByTestId('xc-what-po').isChecked(), true);
+  const file = await download(() => dialog.getByTestId('xc-xlsx').click());
+  const files = await unzip(new Uint8Array(await readFile(await file.path())));
+  const [head, ...rows] = rowsOf(files['xl/worksheets/sheet1.xml']);
+  const col = (name) => head.indexOf(name);
+  assert.ok(col('Company') > 0 && col('Currency') > 0 && col('Amount in currency') > 0, head.join('|'));
+  assert.deepEqual(rows.map((r) => [r[0], r[col('Company')], r[col('Currency')] ?? '', r[col('Amount in currency')] ?? '']).sort((a, b) => a[0].localeCompare(b[0])), [
+    ['97501', '100001', '', ''], ['97502', '100002', '', ''], ['97503', '100002', 'USD', '12000'],
+  ]);
+  assert.deepEqual(scriptErrors, []);
+});
+
+test('Finance counts every company listed, or one; a company unticked leaves the lists', async () => {
+  await app.getByTestId('nav-overview').click();
+  await app.getByTestId('ov-scope-all').click();
+  await app.getByTestId('ov-period').selectOption('all');
+  const ordered = () => app.getByTestId('ov-kpi-ordered').getAttribute('data-value');
+  await until(async () => (await ordered()) === '26000');
+  assert.match(await app.getByTestId('ov-company-note').innerText(), /each company's currency/);
+  await app.getByTestId('ov-company').selectOption('100002');
+  await until(async () => (await ordered()) === '16000');
+  await shot('c4-finance-company');
+  await app.getByTestId('ov-company').selectOption('');
+  await until(async () => (await ordered()) === '26000');
+
+  // Company 100002 unticked: the lists read again without it, and no Company column any more.
+  await app.getByTestId('nav-settings').click();
+  await app.getByTestId('company-choice-100002').uncheck();
+  await until(async () => (await app.evaluate(() => window.__poBoost.service.scope)) === '100001');
+  await app.getByTestId('nav-orders').click();
+  await until(async () => (await listed()).join() === '97501');
+  assert.ok(!(await app.getByTestId('talentia-table').locator('thead th').allInnerTexts()).some((x) => /^company/i.test(x.trim())));
+  assert.equal(await app.getByTestId('orders-company').count(), 0);
+  // Both again.
+  await app.getByTestId('nav-settings').click();
+  await app.getByTestId('company-choice-100002').check();
+  await until(async () => (await app.evaluate(() => window.__poBoost.service.scope)) === '100001,100002');
+  assert.equal(await app.evaluate(() => window.__poBoost.settings.companies ?? null), null, 'all of them: nothing chosen');
+  assert.deepEqual(scriptErrors, []);
+});
