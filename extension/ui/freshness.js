@@ -14,6 +14,8 @@ import * as store from '../lib/store.js';
 import { fullListAt } from '../lib/ledger.js';
 import { readFullList } from './full-list.js';
 import { ageOf, freshnessOf } from '../lib/freshness.js';
+import { currentReads, partialText } from './list-reads.js';
+import { partialOf } from '../lib/list-reads.js';
 
 const VDOC_FAILED = new Set(['signed_out', 'error', 'unavailable']);
 
@@ -61,12 +63,16 @@ export function createFreshness(ctx) {
     return a.unit === 'now' ? t(`${key}.now`) : tn(`${key}.${a.unit}`, a.n);
   }
 
+  // The lists read in part (1.79): said on the chip (amber, its tooltip) and in the panel, by list.
+  const partialNow = () => partialOf(currentReads(ctx));
   function drawChip() {
     const f = freshnessOf(sources());
-    el.hidden = !f.shown && !open;
+    const partial = partialNow();
+    el.hidden = !f.shown && !open && !partial.length;
     chip.dataset.state = f.reading ? 'reading' : 'read';
+    chip.dataset.partial = partial.length ? 'true' : 'false';
     chip.dataset.at = f.at ? String(f.at) : '';
-    chip.title = t('df.tip');
+    chip.title = partial.length ? `${t('df.tip')}\n${t('df.partialTip')}\n${partial.map(partialText).join('\n')}` : t('df.tip');
     // Named whatever it shows (hidden before any read too): what it is and how old the data is.
     chip.setAttribute('aria-label', t('df.label', { state: f.reading ? t('df.reading') : f.at ? ageText(f.at) : t('df.never') }));
     chip.replaceChildren(...(f.reading
@@ -86,6 +92,8 @@ export function createFreshness(ctx) {
       h('div', { class: 'df-what' }, h('b', null, t(`df.${s.id}`)), h('span', { class: 'sub' }, t(`df.${s.id}Help`))),
       h('div', { class: 'df-when', 'data-testid': `data-when-${s.id}` }, ...when),
       !working && s.failed ? h('div', { class: 'df-note', 'data-testid': `data-failed-${s.id}` }, icon('alert', { size: 12 }), t(`df.failed.${s.id}`)) : null,
+      ...(working ? [] : partialNow().filter((p) => p.full === (s.id === 'full') && s.id !== 'vdoc')
+        .map((p) => h('div', { class: 'df-note warn', 'data-testid': `data-partial-${s.id}` }, icon('alert', { size: 12 }), partialText(p)))),
       // Never disabled: the focus stays on it while it reads.
       h('button', {
         type: 'button', class: 'btn sm', 'data-testid': `data-refresh-${s.id}`, 'aria-label': t('df.refreshOf', { what: t(`df.${s.id}`) }),
@@ -165,7 +173,7 @@ export function createFreshness(ctx) {
     listsReading = e.detail.step !== 'end';
     draw();
   });
-  for (const type of ['state', 'closed', 'closed-loading']) service.addEventListener(type, draw);
+  for (const type of ['state', 'closed', 'closed-loading', 'list-reads']) service.addEventListener(type, draw);
   ctx.vdoc?.addEventListener('change', () => {
     if (ctx.vdoc.state.status === 'ok') vdocAt = ctx.vdoc.state.at || Date.now();
     draw();

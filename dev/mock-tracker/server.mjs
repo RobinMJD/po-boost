@@ -12,6 +12,10 @@
 // Tracker 0.33.0 (1.77): the manifest's `features` (`finalReceipt`, scenario `finalReceipt`), `final` on acknowledgments
 // (the closing receipt, its other acknowledgments, `po-closed-in-talentia`, `final-mismatch`, `final-not-cancellable`,
 // `final-invalid`), a closed PO never offered again, and a person page's `pos` (setPeople: `{ id, name, pos }`).
+// Tracker 0.34.0 (PO Boost 1.79): the feature `autoReceipt` (scenario `autoReceipt`): snapshots of export schema 1.0 to
+// 1.3 (1.3 only with the feature; each PO's `autoReceipt` true marks it, a later false clears the mark: `autoPos`), and
+// the feedback `auto_receipt` (`verified: false`, every line's `quantity: null`, no `talentiaReceiptNo`, `final` or
+// `reason`; otherwise 400 with `args.field`; a replay of the same key: the first answer, other content: 409).
 // Usage: const t = await startMockTracker({ port: 0 }); … t.setPlan(plan); t.setScenario({ actAs: true }); await t.close();
 import http from 'node:http';
 import crypto from 'node:crypto';
@@ -34,10 +38,13 @@ export async function startMockTracker({ port = 0, host = '127.0.0.1', name = 'E
     receipts: new Map(), // idempotency key → { content, answer, msg }
     // Tracker 0.33.0 (1.77): the POs a final receipt closed (company|poNumber → { on, receiptNo, talentiaUser }).
     closedPos: new Map(),
+    // Tracker 0.34.0: the POs a snapshot marked received automatically (company|poNumber).
+    autoPos: new Set(),
+    snapshotDocs: new Map(), // id → the document sent
     snapshots: new Map(), // id → dto
     people: [], // { id, name } the user may receive for
     calls: [], // { method, path, headers, body }
-    scenario: { finalReceipt: true, contextDelay: 0, filterInvalid: false, actAs: false, rateLimit: 60, ownWork: [], unknownPos: [], schemaInvalid: false, failPlanWindow: null, dropActions: [], refuseSameOrigin: false, relabel: null, moveReceipts: false, version: false, forbidden: false, badToken: false, notModified: false },
+    scenario: { finalReceipt: true, autoReceipt: false, contextDelay: 0, filterInvalid: false, actAs: false, rateLimit: 60, ownWork: [], unknownPos: [], schemaInvalid: false, failPlanWindow: null, dropActions: [], refuseSameOrigin: false, relabel: null, moveReceipts: false, version: false, forbidden: false, badToken: false, notModified: false },
     rate: [],
     settings,
   };
@@ -66,7 +73,8 @@ export async function startMockTracker({ port = 0, host = '127.0.0.1', name = 'E
     const month = state.plan?.month || new Date().toISOString().slice(0, 7);
     return {
       schema: 'companion.manifest', version: 1, revision: state.revision, provider: { name, version: state.scenario.finalReceipt ? '0.33.0' : '0.30.0' }, user: { name: user, firstName: user.split(' ')[0] },
-      ...(state.scenario.finalReceipt ? { features: ['finalReceipt', 'somethingLater'] } : {}),
+      ...(state.scenario.finalReceipt || state.scenario.autoReceipt
+        ? { features: [...(state.scenario.finalReceipt ? ['finalReceipt'] : []), ...(state.scenario.autoReceipt ? ['autoReceipt'] : []), 'somethingLater'] } : {}),
       openMonth: month, closesOn: `${month}-28`,
       antiforgery: { path: '/api/antiforgery', header: 'X-XSRF-TOKEN', field: 'token' }, postHeaders: { 'X-Act-As-Session': 'none' },
       actions: all.filter((a) => !state.scenario.dropActions.includes(a.id)).map((a) => (state.scenario.relabel && a.id === 'reviewPlan' ? { ...a, label: state.scenario.relabel } : a)),
@@ -91,7 +99,7 @@ button.ghost{background:#fff;color:#2456d8}#setup{display:none}#log{font-size:13
 <script>
 (() => {
   const ORIGIN = location.origin;
-  const PEOPLE = ${JSON.stringify(state.people)};
+  const PEOPLE = ${JSON.stringify(state.people.map((x) => (Array.isArray(x.pos) ? { ...x, pos: x.pos.filter((q) => !state.autoPos.has(`${q.company}|${q.po}`)) } : x)))};
   const rnd = (n) => Array.from(crypto.getRandomValues(new Uint8Array(n)), (b) => b.toString(16).padStart(2, '0')).join('');
   // The page load's nonce: every hello of this load (each arrival on a page) carries it.
   let nonce = rnd(16);
@@ -186,12 +194,12 @@ button.ghost{background:#fff;color:#2456d8}#setup{display:none}#log{font-size:13
   }
 
   // The dry run's report, as the tracker answers (made-up: counts only).
-  function dryRun(id, text) {
+  function dryRun(id, text, schemaVersion = '1.2') {
     return {
       id, extractedAt: new Date().toISOString().slice(0, 16).replace('T', ' '), talentiaUser: 'jdoe', source: 'file', status: 'DryRun',
       sha256: crypto.createHash('sha256').update(text).digest('hex'), createdAt: new Date().toISOString(), createdBy: 'Jane DOE', appliedAt: null, appliedBy: null,
       report: {
-        parse: { schemaVersion: '1.2', companies: { 100001: '' }, refused: null, companiesOutsideScope: ['100009'] },
+        parse: { schemaVersion, companies: { 100001: '' }, refused: null, companiesOutsideScope: ['100009'] },
         plan: {
           posCreated: 2, posUpdated: 1, posUnchanged: 3, linesAdded: 4, linesUpdated: 1, linesRemoved: 0, receiptsAdded: 3, receiptsUpdated: 0, receiptsMissing: 0,
           suppliersCreated: [], closedMonthFills: [], proposals: [{ poNumber: '97601' }],
@@ -263,7 +271,8 @@ button.ghost{background:#fff;color:#2456d8}#setup{display:none}#log{font-size:13
         if (state.scenario.filterInvalid || (personId && (po || company || line)) || ((company || line) && !po) || (company && line)) return problem(res, 400, 'plan.filter-invalid');
         const strip = (it) => { const { shares, lineNo, ...rest } = it; return rest; };
         // A PO a final receipt closed is never offered again (0.33.0).
-        let items = state.plan.items.filter((it) => !state.closedPos.has(`${it.company}|${it.poNumber}`));
+        // A PO marked received automatically (0.34.0) is never offered either.
+        let items = state.plan.items.filter((it) => !state.closedPos.has(`${it.company}|${it.poNumber}`) && !state.autoPos.has(`${it.company}|${it.poNumber}`));
         if (personId) {
           if (!state.people.some((x) => x.id === personId)) return problem(res, 404, 'not-found');
           items = items.flatMap((it) => (it.shares || []).filter((sh) => sh.personId === personId)
@@ -295,6 +304,14 @@ button.ghost{background:#fff;color:#2456d8}#setup{display:none}#log{font-size:13
         const kept = state.receipts.get(key);
         // A replay: the same answer, as a 200.
         if (kept) return kept.content === content ? json(res, 200, kept.answer) : problem(res, 409, 'poboost.idempotency-conflict');
+        // Received automatically (0.34.0): only with the feature; nothing of a receipt on it.
+        if (msg.outcome === 'auto_receipt') {
+          if (!state.scenario.autoReceipt) return problem(res, 400, 'poboost.schema-invalid');
+          if ('final' in msg) return problemArgs(res, 400, 'poboost.final-invalid', { field: 'final' });
+          for (const field of ['talentiaReceiptNo', 'reason']) if (field in msg) return problemArgs(res, 400, 'poboost.schema-invalid', { field });
+          if (msg.verified !== false) return problemArgs(res, 400, 'poboost.schema-invalid', { field: 'verified' });
+          if (!msg.lines.length || msg.lines.some((l) => l.quantity !== null)) return problemArgs(res, 400, 'poboost.schema-invalid', { field: 'quantity' });
+        }
         // Final receipts (0.33.0): `final: true` only, only on a received and verified receipt; before 0.33.0 an unknown
         // field. One receipt is (company, poNumber, talentiaReceiptNo).
         if ('final' in msg && !state.scenario.finalReceipt) return problem(res, 400, 'poboost.schema-invalid');
@@ -320,8 +337,16 @@ button.ghost{background:#fff;color:#2456d8}#setup{display:none}#log{font-size:13
         const type = req.headers['content-type'] || '';
         const text = body.toString('utf8');
         if (!/^multipart\/form-data/.test(type) || !/name="files"/.test(text)) return problem(res, 400, 'snapshot.files');
+        // The document's export schema (0.34.0: 1.0 to 1.3; 1.3 with the feature only, each PO's autoReceipt a boolean).
+        let doc = null;
+        try { doc = JSON.parse(/\r\n\r\n(\{[\s\S]*\})\s*\r\n--/.exec(text)?.[1] || 'null'); } catch { doc = null; }
+        const schemaVersion = String(doc?.exportSchema ?? '');
+        if (!doc || !['1.0', '1.1', '1.2', '1.3'].includes(schemaVersion) || (schemaVersion === '1.3' && !state.scenario.autoReceipt)) return problem(res, 400, 'snapshot.schema');
+        if (schemaVersion === '1.3' && (doc.pos || []).some((x) => typeof x.autoReceipt !== 'boolean')) return problemArgs(res, 400, 'snapshot.schema', { field: 'autoReceipt' });
+        if (schemaVersion !== '1.3' && (doc.pos || []).some((x) => 'autoReceipt' in x)) return problemArgs(res, 400, 'snapshot.schema', { field: 'autoReceipt' });
         const id = crypto.randomUUID();
-        const dto = dryRun(id, text);
+        const dto = dryRun(id, text, schemaVersion);
+        state.snapshotDocs.set(id, doc);
         state.snapshots.set(id, dto);
         return json(res, 200, dto);
       }
@@ -333,6 +358,15 @@ button.ghost{background:#fff;color:#2456d8}#setup{display:none}#log{font-size:13
           state.snapshots.set(follow[1], { ...dto, status: 'Discarded' });
           res.writeHead(204);
           return res.end();
+        }
+        // Applied (0.34.0): a 1.3 document's POs marked received automatically, or the mark cleared.
+        const doc = state.snapshotDocs.get(follow[1]);
+        if (doc?.exportSchema === '1.3') {
+          for (const x of doc.pos || []) {
+            const k = `${x.company}|${x.poNumber}`;
+            if (x.autoReceipt === true) state.autoPos.add(k);
+            else state.autoPos.delete(k);
+          }
         }
         const applied = { ...dto, status: 'Applied', appliedAt: new Date().toISOString(), appliedBy: user.user, report: { ...dto.report, result: dto.report.plan } };
         state.snapshots.set(follow[1], applied);

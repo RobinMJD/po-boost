@@ -2310,6 +2310,8 @@ td.num > .ent-fig { align-items: flex-end; font-weight: 650; }
 .df-what .sub, .df-when .sub { font-size: 12px; color: var(--muted); }
 .df-when { grid-column: 1; font-size: 13px; color: var(--text-2); }
 .df-note { grid-column: 1; display: flex; align-items: center; gap: 4px; font-size: 12px; color: var(--danger); }
+.df-note.warn { color: var(--warning); }
+.df-chip[data-partial="true"] { border-color: var(--warning); color: var(--warning); }
 .df-row > .btn { grid-column: 2; grid-row: 1 / span 3; }
 .df-row > .btn[aria-disabled="true"] { opacity: .6; cursor: default; }
 .df-pop .help { margin: 8px 0 0; font-size: 12px; color: var(--muted); }
@@ -2883,3 +2885,6 @@ body.popup-page { width: 320px; min-height: 0; margin: 0; background: var(--surf
   .guide[data-mode="all"] .guide-chapter + .guide-chapter { break-before: page; }
 }
 .modal-head .modal-help { margin-left: auto; margin-right: 4px; display: inline-flex; }
+/* Talentia's lists as read (1.79, Settings & help → Data). */
+.lr .ok-text { color: var(--success); font-weight: 600; }
+.lr .warn-text { color: var(--warning); font-weight: 600; }

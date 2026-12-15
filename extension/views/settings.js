@@ -1,4 +1,5 @@
 import { h, icon, clear, keepFocus } from '../ui/dom.js';
+import { listReadsCard } from '../ui/list-reads.js';
 import { contentOf } from '../lib/guide.js';
 import { toast, confirmDialog, busyClick } from '../ui/components.js';
 import { exportBackupDialog, fileChooser, importFromFile } from '../ui/transfer.js';
@@ -708,7 +709,8 @@ export function renderSettings(ctx, root) {
     orders: panel('orders', listsCard, renewCard, tags.el),
     receipts: panel('receipts', receiptsCard, iconCard, planCard),
     finance: panel('finance', financeCard),
-    data: panel('data', backupCard, resetCard),
+    // Talentia's lists as read (1.79): each list and company, in full or not, and diagnostics to copy.
+    data: panel('data', listReadsCard(ctx, { version: ctx.version }), backupCard, resetCard),
     help: panel('help', guideCard(), newsCard, shortcutsCard, diagCard, aboutCard),
   };
   // Search settings (1.74): every tab's cards and rows, those matching shown (their tab named above them), the rows

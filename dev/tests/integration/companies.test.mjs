@@ -39,9 +39,13 @@ describe('several companies (1.71)', () => {
     assert.deepEqual(service.orders.map((o) => `${o.company}|${o.number}`).sort(), ['100001|96101', '100001|96102', '100002|96201', '100002|96202']);
     assert.equal(service.orders.find((o) => o.number === '96201').description, '\u2022\tWorkshop catering', 'its raw tab read');
     assert.equal(service.ordersComplete, true);
-    // The entry list and the receipts list each in one criteria post naming both companies; the full list too.
+    // The entry list and the receipts list each in one criteria post naming both companies; the full list (1.79) one
+    // company at a time, each read until Talentia's total.
     assert.ok(criteriaPosts(mock, 'ENGDE').some((f) => named(f).join() === '100001,100002'));
-    assert.ok(criteriaPosts(mock, 'ENRDE').length >= 1 && criteriaPosts(mock, 'ENRDE').every((f) => named(f).join() === '100001,100002'));
+    const enrde = criteriaPosts(mock, 'ENRDE').map((f) => named(f).join());
+    assert.ok(enrde.includes('100001,100002') && enrde.includes('100001') && enrde.includes('100002'), enrde.join(' | '));
+    assert.ok(enrde.every((n) => ['100001,100002', '100001', '100002'].includes(n)), enrde.join(' | '));
+    assert.deepEqual(service.closedOrders.parts.map((p) => [p.list, p.companies.join(), p.complete]), [['all', '100001', true], ['all', '100002', true]]);
     assert.equal(service.closedOrders.company, '100001,100002');
     // The new-PO form opened for the company connected to: chosen alone last.
     assert.deepEqual(named(criteriaPosts(mock, 'ENGDE').at(-1)), ['100001']);

@@ -46,8 +46,9 @@ const ORDERS = [
     lines: [{ quantite: 10, prixUnitaire: 700, fkUniteOeuvre: 'J', montantReceptionne: 1400, quantiteReceptionne: 2 }] }),
   approved('97103', { fkFournisseur: 'F900106', raisonSocialeTiers: 'FABRIKAM', montantEngage: 9000, dateEngagement: lastMonthDay,
     lines: [{ quantite: 10, prixUnitaire: 900, fkUniteOeuvre: 'J' }] }),
-  // A colleague's, received in full: in the scope, whatever the user's view (1.76.2).
-  approved('97106', { statusEngagement: '3', fkDemandeur: 'someone', createdBy: 'someone', montantEngage: 3000, montantReception: 3000, dateEngagement: lastMonthDay, dateReception: lastMonthDay, receptionBy: 'someone',
+  // A colleague's, received in full: in the scope, whatever the user's view (1.76.2). Received automatically by Talentia
+  // (1.79: its isReceptionManuelle false).
+  approved('97106', { isReceptionManuelle: 'false', statusEngagement: '3', fkDemandeur: 'someone', createdBy: 'someone', montantEngage: 3000, montantReception: 3000, dateEngagement: lastMonthDay, dateReception: lastMonthDay, receptionBy: 'someone',
     lines: [{ quantite: 3, prixUnitaire: 1000, fkUniteOeuvre: 'J', montantReceptionne: 3000, quantiteReceptionne: 3 }] }),
   // Another supplier: not in the companion's scope.
   approved('97104', { fkFournisseur: 'F900105', raisonSocialeTiers: 'CONTOSO SECURITY', montantEngage: 5000, dateEngagement: lastMonthDay,
@@ -217,7 +218,7 @@ test('a receipt plan imported: its review opens (ready, blocked, waiting, not fo
   assert.deepEqual(scriptErrors, []);
 });
 
-test('Reports → Export for companion: every PO of its scope (a colleague\'s too, the view on Mine), counted first, their lines and receipts in days, without amounts or names (export 1.2)', async () => {
+test('Reports → Export for companion: every PO of its scope (a colleague\'s too, the view on Mine), counted first, their lines and receipts in days, without amounts or names (export 1.3, 1.79)', async () => {
   // The user's view on Mine (1.76.2): it changes nothing to what is exported, and stays so.
   await app.getByTestId('nav-orders').click();
   await app.getByTestId('scope-mine').click();
@@ -233,10 +234,11 @@ test('Reports → Export for companion: every PO of its scope (a colleague\'s to
   const [download] = await Promise.all([app.waitForEvent('download', { timeout: 60000 }), dialog.getByTestId('cx-start').click()]);
   assert.match(download.suggestedFilename(), /^PO Boost - Companion snapshot_\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}\.json$/);
   const doc = JSON.parse(await readFile(await download.path(), 'utf8'));
-  assert.deepEqual([doc.schema, doc.version, doc.exportSchema, doc.talentiaUser], ['companion.snapshot', 1, '1.2', 'jdoe']);
+  assert.deepEqual([doc.schema, doc.version, doc.exportSchema, doc.talentiaUser], ['companion.snapshot', 1, '1.3', 'jdoe'], 'a file: always 1.3 (1.79)');
   assert.deepEqual(doc.scope, COMPANION.scope);
   assert.deepEqual(doc.pos.map((p) => p.poNumber).sort(), ['97101', '97102', '97103', '97106']);
   assert.equal(doc.pos.find((p) => p.poNumber === '97106').requesterLogin, 'someone', 'a colleague\'s PO');
+  assert.deepEqual(doc.pos.map((p) => [p.poNumber, p.autoReceipt]).sort(), [['97101', false], ['97102', false], ['97103', false], ['97106', true]], 'received automatically: autoReceipt');
   assert.equal('invoices' in doc, false, 'invoices only when the settings ask for them');
   const p1 = doc.pos.find((p) => p.poNumber === '97101');
   assert.deepEqual([p1.dayBasis, p1.daysOrdered, p1.lineCount], ['day', 20, 1]);

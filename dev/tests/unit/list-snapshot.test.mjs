@@ -78,12 +78,18 @@ describe('the lists as last read', () => {
   it('counts a full list read in the last 6 hours as recent as a page opens: read here, kept, or the ledger\'s', () => {
     const now = Date.now();
     const service = { closedOrders: null };
-    const ctx = { service, keptLists: withClosed(null, { origin: ORIGIN, company: '100001', closed: { ok: true, at: now - 7 * HOUR, orders: [] }, now }) };
+    // Read in part (1.79): never counted as read, whatever its time.
+    const partial = { service, keptLists: withClosed(null, { origin: ORIGIN, company: '100001', closed: { ok: true, complete: false, at: now - 60e3, orders: [] }, now }) };
+    assert.deepEqual([fullListReadAt(partial, '100001'), fullListRecent(partial, '100001')], [null, false], 'kept, read in part a minute ago');
+    service.closedOrders = { company: '100001', at: now - 60e3, ok: true, complete: false, orders: [] };
+    assert.equal(fullListRecent({ service }, '100001'), false, 'read here in part');
+    service.closedOrders = null;
+    const ctx = { service, keptLists: withClosed(null, { origin: ORIGIN, company: '100001', closed: { ok: true, complete: true, at: now - 7 * HOUR, orders: [] }, now }) };
     assert.deepEqual([fullListReadAt(ctx, '100001'), fullListRecent(ctx, '100001')], [now - 7 * HOUR, false], 'kept, 7 hours old');
     assert.equal(fullListRecent(ctx, 'OTHER'), false, 'never read');
     service.closedOrders = { company: '100001', at: now - 60e3, ok: false, orders: [] };
     assert.equal(fullListRecent(ctx, '100001'), false, 'a read that failed does not count');
-    service.closedOrders = { company: '100001', at: now - 60e3, ok: true, orders: [] };
+    service.closedOrders = { company: '100001', at: now - 60e3, ok: true, complete: true, orders: [] };
     assert.equal(fullListRecent(ctx, '100001'), true, 'read here a minute ago');
     service.closedOrders = null;
     const ledger = recordOrders(null, [po('95521', { source: 'received' })], { company: '100001', complete: true, lists: 'closed', now: now - 2 * HOUR });

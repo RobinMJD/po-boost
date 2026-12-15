@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import {
   pageScriptOf, requestOf, outboxOf, withEntries, waitingOf, acksOf, outboxCounts, OUTBOX_LIMITS, wantsPage, offOf,
 } from '../../../extension/lib/service-state.js';
-import { receiptKey } from '../../../extension/lib/service-protocol.js';
+import { receiptKey, ackForSend, takesAutoReceipt } from '../../../extension/lib/service-protocol.js';
 
 const SERVICE = { id: 'example-tracker', origin: 'https://tracker.example.com', features: { receivePlan: 'allow', pageHandoff: 'allow' } };
 const now = Date.parse('2026-12-14T10:00:00Z');
@@ -73,5 +73,52 @@ describe('acknowledgments of a review\'s results', () => {
     assert.deepEqual(acks.map((a) => [a.kind, a.key, a.body.outcome, a.body.lines.length, a.body.talentiaReceiptNo ?? null]),
       [['feedback', 'rp_e:1:not_found', 'not_found', 1, null], ['feedback', 'rp_f:1:check_failed', 'check_failed', 1, null]]);
     assert.equal(/amount|name/i.test(JSON.stringify(acks)), false);
+  });
+  // 1.79 (tracker 0.34.0): a plan item on a PO Talentia receives by itself when invoiced.
+  const auto = { row: row('rp_h', '97660', '9766001', { reasons: [{ key: 'rpr.b.auto' }] }), outcome: 'blocked', value: null };
+  it('a PO received automatically: auto_receipt, without Report blocked lines, only to a service that takes it', async () => {
+    const all = [...results, auto];
+    const shape = (a) => [a.kind, a.key, a.body.outcome];
+    // The feature: auto_receipt for it, whatever Report blocked lines says; the other blocked lines only when asked.
+    let acks = await acksOf({ results: all, service: 'example-tracker', date: '2026-12-14', receiptNos: new Map(), talentiaUser: 'jdoe', autoReceipt: true, now });
+    assert.deepEqual(acks.map(shape), [['feedback', 'rp_h:1:auto_receipt', 'auto_receipt']]);
+    const [a] = acks;
+    assert.deepEqual(a.body, {
+      schema: 'companion.receipt', version: 1, company: '100001', poNumber: '97660',
+      lines: [{ lineId: '9766001', unit: 'day', quantity: null, planRef: 'rp_h', planRevision: 1 }], outcome: 'auto_receipt', talentiaUser: 'jdoe', verified: false,
+    }, 'quantity null, not verified; no receipt number, no reason, no final');
+    assert.deepEqual(ackForSend({ ...a, final: true }, { features: ['finalReceipt', 'autoReceipt'] }), a.body, 'never final');
+    acks = await acksOf({ results: all, service: 'example-tracker', date: '2026-12-14', receiptNos: new Map(), blocked: true, autoReceipt: true, now });
+    assert.deepEqual(acks.map(shape), [['feedback', 'rp_h:1:auto_receipt', 'auto_receipt'], ['feedback', 'rp_e:1:not_found', 'not_found'], ['feedback', 'rp_f:1:check_failed', 'check_failed']],
+      'once: never also check_failed');
+    // Without the feature: as before (1.78), a blocked line reported as check_failed only when asked.
+    acks = await acksOf({ results: all, service: 'example-tracker', date: '2026-12-14', receiptNos: new Map(), now });
+    assert.deepEqual(acks, []);
+    acks = await acksOf({ results: all, service: 'example-tracker', date: '2026-12-14', receiptNos: new Map(), blocked: true, now });
+    assert.deepEqual(acks.map(shape).at(-1), ['feedback', 'rp_h:1:check_failed', 'check_failed']);
+    assert.ok(!acks.some((x) => x.body.outcome === 'auto_receipt'));
+    // The gate: the manifest's features.
+    assert.deepEqual([takesAutoReceipt({ features: ['finalReceipt', 'autoReceipt'] }), takesAutoReceipt({ features: ['finalReceipt'] }), takesAutoReceipt({}), takesAutoReceipt(null)],
+      [true, false, false, false]);
+  });
+  it('an auto_receipt refused: said plainly and kept (a different result there: 409; its details: any 400); others as before', async () => {
+    const { autoProblemOf } = await import('../../../extension/ui/service-actions.js');
+    const { answerProblem } = await import('../../../extension/lib/service-protocol.js');
+    const autoEntry = { body: { outcome: 'auto_receipt' } };
+    const of = (entry, status, json) => {
+      const answer = { status, json };
+      return autoProblemOf(entry, { ...answer, problem: answerProblem(answer) })?.key;
+    };
+    assert.equal(of(autoEntry, 409, { code: 'poboost.idempotency-conflict' }), 'svc.err.autoConflict');
+    assert.equal(of(autoEntry, 400, { code: 'poboost.final-invalid', args: { field: 'final' } }), 'svc.err.autoInvalid');
+    assert.equal(of(autoEntry, 400, { code: 'poboost.schema-invalid', args: { field: 'verified' } }), 'svc.err.autoInvalid');
+    assert.equal(of(autoEntry, 401, null), 'svc.err.signIn', 'sign in: a stop, as for any result');
+    // Tracker 0.35.1: the PO known there as received automatically: said, kept, never sent again.
+    assert.equal(of(autoEntry, 409, { code: 'po.auto-receipt' }), 'svc.err.autoKnown');
+    assert.equal(of({ body: { outcome: 'received' } }, 409, { code: 'po.auto-receipt' }), 'svc.err.autoKnown');
+    const { KEPT_PROBLEMS } = await import('../../../extension/ui/service-actions.js');
+    assert.ok(KEPT_PROBLEMS.includes('svc.err.autoKnown'), 'never retried');
+    assert.equal(of({ body: { outcome: 'received' } }, 409, { code: 'poboost.idempotency-conflict' }), 'svc.err.conflict', 'a receipt: as before');
+    assert.equal(autoProblemOf(autoEntry, { status: 201, problem: null }), null);
   });
 });

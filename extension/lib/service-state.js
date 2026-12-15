@@ -2,7 +2,7 @@
 // results waiting to send, a request for PO Boost's page), each service's page script and the address it runs on, and
 // the outbox's entries. No browser call here: the background, the popup and the pages share it.
 import { servicesOf, serviceUsable, allows } from './services.js';
-import { receiptAck, receiptKey, feedbackKey, scopeOf } from './service-protocol.js';
+import { receiptAck, receiptKey, feedbackKey, scopeOf, AUTO_RECEIPT_OUTCOME } from './service-protocol.js';
 
 // chrome.storage.local: the manifest the user confirmed for each service ({ [id]: { manifest, at, etag } }), and the
 // results waiting to send (the outbox). chrome.storage.session (extension pages and the background only): the request
@@ -79,7 +79,10 @@ export const waitingOf = (outbox, service = null) => outboxOf(outbox).filter((e)
 // could not receive (a check failed, not found). Days only; the login Talentia knows. A final receipt (1.77: `final` on
 // its results, booked through Talentia's final receipt and read back) marks its entry `final`: sent so where the service
 // takes it (service-protocol.js ackForSend), on every acknowledgment of that receipt.
-export async function acksOf({ results, service, date, receiptNos, talentiaUser = '', blocked = false, now = Date.now() }) {
+// `autoReceipt` (1.79: the service's manifest lists "autoReceipt"): each item on a PO Talentia receives by itself when
+// invoiced gets an `auto_receipt` feedback, without `blocked` (quantity null, not verified, no receipt number, no reason);
+// otherwise such an item is one of the blocked lines, as before.
+export async function acksOf({ results, service, date, receiptNos, talentiaUser = '', blocked = false, autoReceipt = false, now = Date.now() }) {
   const out = [];
   const byPo = new Map();
   for (const r of results.filter((x) => x.outcome === 'received')) {
@@ -99,8 +102,17 @@ export async function acksOf({ results, service, date, receiptNos, talentiaUser 
     const body = receiptAck({ company: po.company, poNumber: po.poNumber, receiptNo, date, lines, reason: po.reasons[0] || null, talentiaUser, verified: true });
     out.push({ key: await receiptKey({ company: po.company, poNumber: po.poNumber, receiptNo, date, lines }), service, kind: 'receipt', body, status: 'waiting', at: now, ...(po.final ? { final: true } : {}) });
   }
+  const isAuto = (r) => (r.row.reasons || []).some((x) => x.key === 'rpr.b.auto');
+  if (autoReceipt) {
+    for (const r of results.filter((x) => x.outcome === 'blocked' && isAuto(x))) {
+      const it = r.row.item;
+      const outcome = AUTO_RECEIPT_OUTCOME;
+      const { reason, ...body } = receiptAck({ company: it.company, poNumber: it.poNumber, lines: [{ lineId: it.lineId, unit: it.unit, quantity: null, planRef: it.ref, planRevision: it.revision ?? 0 }], outcome, talentiaUser });
+      out.push({ key: feedbackKey({ planRef: it.ref, planRevision: it.revision ?? 0, outcome }), service, kind: 'feedback', body, status: 'waiting', at: now });
+    }
+  }
   if (blocked) {
-    for (const r of results.filter((x) => x.outcome === 'blocked')) {
+    for (const r of results.filter((x) => x.outcome === 'blocked' && !(autoReceipt && isAuto(x)))) {
       const it = r.row.item;
       const outcome = (r.row.reasons || []).some((x) => x.key === 'rpr.b.lineNotFound') ? 'not_found' : 'check_failed';
       const body = receiptAck({ company: it.company, poNumber: it.poNumber, lines: [{ lineId: it.lineId, unit: it.unit, quantity: null, planRef: it.ref, planRevision: it.revision ?? 0 }], outcome, talentiaUser });

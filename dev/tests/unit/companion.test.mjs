@@ -9,7 +9,7 @@ import {
 } from '../../../extension/lib/org-config.js';
 import { parsePlan, activePlan, compactPlan, planEndOf, checkPlanItem, planNotFound, planItemsOf, inPlanMonth, PLAN_LIMITS } from '../../../extension/lib/companion-plan.js';
 import { lineBasis, receivedFromAmount, poDays, receiptLineSplits, lineRemainder } from '../../../extension/lib/companion-days.js';
-import { snapshotOfPo, snapshotDocument, snapshotProblems, scopedOrders, ownerTag, monthLocked, exportCompanies, exportOrders, exportEstimate, PACE_MS, SNAPSHOT_FIELDS, LINK_FIELDS } from '../../../extension/lib/companion-snapshot.js';
+import { snapshotOfPo, snapshotDocument, snapshotProblems, scopedOrders, ownerTag, monthLocked, exportCompanies, exportOrders, exportEstimate, PACE_MS, SNAPSHOT_FIELDS, LINK_FIELDS, posFieldsOf, EXPORT_SCHEMA, LIVE_FALLBACK_SCHEMA } from '../../../extension/lib/companion-snapshot.js';
 import { linksForSnapshot, linkCacheOf, pendingOf } from '../../../extension/lib/po-links.js';
 import { compact, KEYS } from '../../../extension/lib/store.js';
 import { setOrgDefaults, effectiveOf, ownValueOf, withOwnValue, orgDefaultOf } from '../../../extension/lib/org-defaults.js';
@@ -290,8 +290,8 @@ describe('snapshot for the companion', () => {
     const part = snapshotOfPo({ order, lines, history, owner, links, today, invoices: true });
     const doc = snapshotDocument({ parts: [part], scope: { companies: ['100001'], suppliers: ['F000001'] }, talentiaUser: 'jdoe', extractedAt: '2026-12-11T14:00:00.000Z', invoices: true });
     assert.deepEqual(snapshotProblems(doc), []);
-    for (const [k, fields] of Object.entries(SNAPSHOT_FIELDS)) for (const row of doc[k]) assert.deepEqual(Object.keys(row), fields, k);
-    assert.deepEqual([doc.schema, doc.version, doc.exportSchema], ['companion.snapshot', 1, '1.2']);
+    for (const [k, fields] of Object.entries({ ...SNAPSHOT_FIELDS, pos: posFieldsOf('1.3') })) for (const row of doc[k]) assert.deepEqual(Object.keys(row), fields, k);
+    assert.deepEqual([doc.schema, doc.version, doc.exportSchema], ['companion.snapshot', 1, '1.3'], 'a file: always 1.3 (1.79)');
     const text = JSON.stringify(doc);
     for (const leak of ['16000', '4000', '2400', '1600', '800', 'montant', 'amount', 'Price', 'price', 'DOE John', 'John DOE', 'Jane ROE', '€']) assert.equal(text.includes(leak), false, leak);
     assert.equal(/Name"/.test(text.replace(/"supplierName"/g, '')), false, 'no person name field');
@@ -315,6 +315,24 @@ describe('snapshot for the companion', () => {
     // Anything else is caught.
     assert.deepEqual(snapshotProblems({ ...doc, pos: [{ ...po, amount: 16000 }] }), ['pos[0].amount: not allowed']);
     assert.deepEqual(snapshotProblems({ ...doc, debug: true }), ['envelope: debug']);
+  });
+
+  it('export schema 1.3 (1.79): each PO\'s autoReceipt, true exactly when Talentia\'s isReceptionManuelle is false; 1.2 without it', () => {
+    assert.deepEqual([EXPORT_SCHEMA, LIVE_FALLBACK_SCHEMA], ['1.3', '1.2']);
+    const of = (flag) => ({ ...order, raw: { ...order.raw, isReceptionManuelle: flag } });
+    assert.deepEqual([false, 'false', '0', true, 'true', undefined].map((f) => snapshotOfPo({ order: of(f), today }).po.autoReceipt), [true, true, true, false, false, false]);
+    const part13 = snapshotOfPo({ order: of('false'), lines, history, today });
+    const doc13 = snapshotDocument({ parts: [part13], scope: {} });
+    assert.deepEqual([doc13.exportSchema, Object.keys(doc13.pos[0]).at(-1), snapshotProblems(doc13)], ['1.3', 'autoReceipt', []]);
+    // 1.2, as sent to a service without the feature: exactly as before.
+    const part12 = snapshotOfPo({ order: of('false'), lines, history, today, schema: '1.2' });
+    const doc12 = snapshotDocument({ parts: [part12], scope: {}, schema: '1.2' });
+    assert.deepEqual([doc12.exportSchema, Object.keys(doc12.pos[0]), snapshotProblems(doc12)], ['1.2', SNAPSHOT_FIELDS.pos, []]);
+    assert.deepEqual({ ...part13.po, autoReceipt: undefined }, { ...part12.po, autoReceipt: undefined }, 'the only change from 1.2');
+    // Caught: the field in 1.2, not a boolean in 1.3, another schema.
+    assert.deepEqual(snapshotProblems({ ...doc12, pos: [doc13.pos[0]] }), ['pos[0].autoReceipt: not allowed']);
+    assert.deepEqual(snapshotProblems({ ...doc13, pos: [{ ...doc13.pos[0], autoReceipt: 'yes' }] }), ['pos[0].autoReceipt: not true or false']);
+    assert.deepEqual(snapshotProblems({ ...doc13, exportSchema: '1.4' }), ['exportSchema: 1.4', 'pos[0].autoReceipt: not allowed']);
   });
 
   it('says an owner text not signed by PO Boost, and none known', () => {

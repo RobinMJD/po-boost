@@ -621,7 +621,8 @@ describe('receipts: entering one (ENRDE, Réception partielle)', () => {
       await assert.rejects(session.listAllOrders(), (err) => err.kind === ErrorKind.PROTOCOL && err.i18n.key === 'err.unexpected', answer);
     }
     text = '{"total":0,"additionalData":[],"aggregates":{},"data":{"fields":[],"rows":[]}}';
-    assert.deepEqual(await session.listAllOrders(), { orders: [], total: 0, complete: true });
+    const empty = await session.listAllOrders();
+    assert.deepEqual([empty.orders, empty.total, empty.complete], [[], 0, true]);
   });
 
   it('replays Abandonner only where the session digest taken before the page was asked for is the current one (1.64.4)', async (t) => {

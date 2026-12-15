@@ -247,6 +247,9 @@ export const FEATURE_RE = /^[a-zA-Z][a-zA-Z0-9]{0,39}$/;
 export const featuresOf = (raw) => (Array.isArray(raw) ? [...new Set(raw.filter((f) => typeof f === 'string' && FEATURE_RE.test(f)))].slice(0, 32) : []);
 // Whether the service takes `final` on an acknowledgment (1.77: `"finalReceipt"` among its features).
 export const takesFinal = (manifest) => Array.isArray(manifest?.features) && manifest.features.includes('finalReceipt');
+// Whether the service takes POs received automatically (1.79: `"autoReceipt"` among its features): the snapshot's
+// export schema 1.3 (each PO's `autoReceipt`), and the plan feedback `auto_receipt`. Otherwise 1.2 and no such feedback.
+export const takesAutoReceipt = (manifest) => Array.isArray(manifest?.features) && manifest.features.includes('autoReceipt');
 
 export function manifestOf(raw) {
   if (typeof raw === 'string') {
@@ -463,6 +466,8 @@ export function answerProblem(answer) {
   if (code === 'poboost.own-work') return { key: 'svc.err.ownWork', code };
   if (code === 'poboost.po-unknown') return { key: 'svc.err.poUnknown', code };
   if (code === 'poboost.schema-invalid') return { key: 'svc.err.schema', code };
+  // The service knows the PO is received automatically by Talentia (tracker 0.35.1, 1.79): said, never sent again.
+  if (code === 'po.auto-receipt') return { key: 'svc.err.autoKnown', code };
   // Final receipts (tracker 0.33.0, 1.77): the PO already closed there, a final receipt never cancelled, its details
   // refused, a receipt recorded final acknowledged without it. Their arguments said only when they look as they should.
   const args = isMap(answer.json?.args) ? answer.json.args : isMap(answer.json) ? answer.json : {};
@@ -503,7 +508,9 @@ async function sha256Hex(text) {
 export async function receiptKey({ company, poNumber, receiptNo, date, lines }) {
   return `${company}:${poNumber}:r${receiptNo}:${date}:${(await sha256Hex(canonicalLines(lines))).slice(0, 12)}`;
 }
-// A plan item's feedback key (no receipt: not found, a check failed).
+// A plan item's feedback key (no receipt: not found, a check failed, received automatically).
+// `auto_receipt` (1.79): a plan item on a PO Talentia receives by itself when invoiced (lib/auto-receipt.js).
+export const AUTO_RECEIPT_OUTCOME = 'auto_receipt';
 export const feedbackKey = ({ planRef, planRevision, outcome }) => `${planRef}:${planRevision ?? 0}:${outcome}`;
 
 // A receipt acknowledgment's body (`companion.receipt` v1): only what Talentia confirmed, days (or months, a deliverable),

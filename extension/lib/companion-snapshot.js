@@ -10,11 +10,17 @@ import { effectiveOf } from './org-defaults.js';
 import { validationDate, validationDayOf, receiptDueDay, yearEndDayOf, fyLastMonth } from './receipt-months.js';
 import { waitQuiet } from './po-lines-export.js';
 import { lineBasis, isDayBasis, receivedFromAmount, poDays, receiptLineSplits, round4 } from './companion-days.js';
+import { autoReceived } from './auto-receipt.js';
 
 export const SNAPSHOT_SCHEMA = 'companion.snapshot';
 export const SNAPSHOT_VERSION = 1;
 // 1.2 (PO Boost 1.70): 1.1 and each PO's linked POs (`links`, `linksSetBy`, `linksSetOn`).
-export const EXPORT_SCHEMA = '1.2';
+// 1.3 (PO Boost 1.79): 1.2 and each PO's `autoReceipt` (true exactly when Talentia's `isReceptionManuelle` is false: the
+// PO is received by Talentia when invoiced). The file export is always 1.3; sent live, 1.3 only to a service whose
+// manifest lists "autoReceipt" (lib/service-protocol.js takesAutoReceipt), else 1.2 as before.
+export const EXPORT_SCHEMAS = Object.freeze(['1.2', '1.3']);
+export const EXPORT_SCHEMA = '1.3';
+export const LIVE_FALLBACK_SCHEMA = '1.2';
 // What a companion accepts at most (docs/companion.md).
 export const SNAPSHOT_LIMITS = Object.freeze({ bytes: 2 * 1024 * 1024, items: 5000 });
 
@@ -29,6 +35,8 @@ export const SNAPSHOT_FIELDS = Object.freeze({
   receiptLines: Object.freeze(['company', 'poNumber', 'receiptNo', 'date', 'lineId', 'days', 'confidence']),
   invoices: Object.freeze(['poNumber', 'company', 'invoiceNo', 'date', 'month', 'days', 'daysStatus']),
 });
+// A PO's fields in export schema `schema`: 1.3 adds `autoReceipt` (last).
+export const posFieldsOf = (schema) => (schema === '1.3' ? [...SNAPSHOT_FIELDS.pos, 'autoReceipt'] : SNAPSHOT_FIELDS.pos);
 // A PO's linked POs (1.2): each { po, company, relation, verified, pending }, nothing else.
 export const LINK_FIELDS = Object.freeze(['po', 'company', 'relation', 'verified', 'pending']);
 const ENVELOPE = Object.freeze(['schema', 'version', 'exportSchema', 'extractedAt', 'talentiaUser', 'scope', 'pos', 'lines', 'receipts', 'receiptLines', 'invoices']);
@@ -70,7 +78,7 @@ export function ownerTag(order, { owners = {}, lastRead = () => null } = {}) {
 // One PO's part of the snapshot. `order`: as Talentia's lists give it; `lines`: its view's (lineOfRow), or null when not
 // read; `history`: its receipts and invoices (lib/order-history.js historyOf), or null; `owner`: ownerTag's.
 // `links`: its linked POs (lib/po-links.js linksForSnapshot: { links, setBy, setOn }), or null.
-export function snapshotOfPo({ order, lines = null, history = null, owner = null, links = null, today, settings = {}, invoices = false }) {
+export function snapshotOfPo({ order, lines = null, history = null, owner = null, links = null, today, settings = {}, invoices = false, schema = EXPORT_SCHEMA }) {
   const company = String(order.company || '');
   const poNumber = String(order.number);
   const raw = order.raw || {};
@@ -89,7 +97,7 @@ export function snapshotOfPo({ order, lines = null, history = null, owner = null
   });
   const known = receipts.length && receipts.every((r) => r.days != null);
   const daysReceived = receipts.length ? (known ? round4(receipts.reduce((s, r) => s + r.days, 0)) : null) : (days.dayLines.length && history ? 0 : null);
-  const po = pick(SNAPSHOT_FIELDS.pos, {
+  const po = pick(posFieldsOf(schema), {
     poNumber, company, id: textOrNull(order.id), label: String(order.description || ''), poDate: dayOrNull(order.date), supplierCode: textOrNull(order.supplierCode),
     supplierName: textOrNull(order.supplierName), costCentre: textOrNull(order.department), nature: textOrNull(order.nature), status: textOrNull(order.status),
     blocked: yes(raw.isBloque), closed: yes(raw.isSolde), closingDate: dayOrNull(raw.dateSolde), requesterLogin: textOrNull(order.requester),
@@ -98,6 +106,8 @@ export function snapshotOfPo({ order, lines = null, history = null, owner = null
     ...(owner || { ownerLogin: null, ownerSetBy: null, ownerSetOn: null, ownerVerified: null }),
     links: (links?.links || []).map((l) => ({ po: String(l.po), company: String(l.company), relation: l.relation, verified: l.verified ?? null, pending: l.pending === true })),
     linksSetBy: links?.setBy || null, linksSetOn: links?.setOn || null,
+    // 1.3: received by Talentia when invoiced (left out of 1.2: pick keeps its fields only).
+    autoReceipt: autoReceived(order),
   });
   const lineRows = list.map((l) => {
     const basis = lineBasis(l);
@@ -167,10 +177,10 @@ export function exportEstimate(orders, pace = PACE_MS) {
 }
 
 // The document: `parts` (snapshotOfPo's), `scope` the companion's.
-export function snapshotDocument({ parts, scope, talentiaUser = '', extractedAt = new Date().toISOString(), invoices = false }) {
+export function snapshotDocument({ parts, scope, talentiaUser = '', extractedAt = new Date().toISOString(), invoices = false, schema = EXPORT_SCHEMA }) {
   const all = (k) => parts.flatMap((p) => p[k]);
   return {
-    schema: SNAPSHOT_SCHEMA, version: SNAPSHOT_VERSION, exportSchema: EXPORT_SCHEMA, extractedAt, talentiaUser: String(talentiaUser || ''),
+    schema: SNAPSHOT_SCHEMA, version: SNAPSHOT_VERSION, exportSchema: schema, extractedAt, talentiaUser: String(talentiaUser || ''),
     scope: { companies: [...(scope?.companies || [])], suppliers: [...(scope?.suppliers || [])] },
     pos: parts.map((p) => p.po), lines: all('lines'), receipts: all('receipts'), receiptLines: all('receiptLines'),
     ...(invoices ? { invoices: all('invoices') } : {}),
@@ -185,7 +195,9 @@ export const snapshotItems = (doc) => ['pos', 'lines', 'receipts', 'receiptLines
 export function snapshotProblems(doc) {
   const out = [];
   for (const key of Object.keys(doc || {})) if (!ENVELOPE.includes(key)) out.push(`envelope: ${key}`);
-  for (const [part, fields] of Object.entries(SNAPSHOT_FIELDS)) {
+  if (!EXPORT_SCHEMAS.includes(doc?.exportSchema)) out.push(`exportSchema: ${doc?.exportSchema}`);
+  const allowed = { ...SNAPSHOT_FIELDS, pos: posFieldsOf(doc?.exportSchema) };
+  for (const [part, fields] of Object.entries(allowed)) {
     for (const [i, row] of (doc?.[part] || []).entries()) {
       for (const [k, v] of Object.entries(row)) {
         if (!fields.includes(k)) out.push(`${part}[${i}].${k}: not allowed`);
@@ -203,7 +215,8 @@ export function snapshotProblems(doc) {
               return undefined;
             });
           }
-        } else if (v !== null && typeof v === 'object') out.push(`${part}[${i}].${k}: not a plain value`);
+        } else if (part === 'pos' && k === 'autoReceipt' && typeof v !== 'boolean') out.push(`${part}[${i}].autoReceipt: not true or false`);
+        else if (v !== null && typeof v === 'object') out.push(`${part}[${i}].${k}: not a plain value`);
       }
     }
   }
@@ -214,7 +227,8 @@ export function snapshotProblems(doc) {
 // Reads the scope's POs from Talentia, one at a time, and makes the document. `orders`: Talentia's lists as read (all
 // companies'), `companion` the settings', `owners`/`lastRead` (ownerTag), `busy()` true while something is being sent
 // (the read waits), `onProgress({ done, total, order })`, `signal` to stop (an AbortError is thrown, nothing made).
-export async function collectSnapshot({ service, orders, companion, settings = {}, today, owners = {}, lastRead = () => null, linksOf = () => null, busy = () => false, onProgress = () => {}, signal = null, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
+// `schema` (1.79): the export schema made (EXPORT_SCHEMA, else LIVE_FALLBACK_SCHEMA for a service without autoReceipt).
+export async function collectSnapshot({ service, orders, companion, settings = {}, today, schema = EXPORT_SCHEMA, owners = {}, lastRead = () => null, linksOf = () => null, busy = () => false, onProgress = () => {}, signal = null, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
   const scoped = scopedOrders(orders, companion);
   const invoices = companion?.features?.invoicesInSnapshot === true;
   const parts = [];
@@ -230,8 +244,8 @@ export async function collectSnapshot({ service, orders, companion, settings = {
     const withHistory = ['reception', 'received', 'closed'].includes(order.source);
     const history = withHistory ? await service.orderHistory(order) : null;
     stopped();
-    parts.push(snapshotOfPo({ order, lines: read?.lines || null, history, owner: ownerTag(order, { owners, lastRead }), links: linksOf(order), today, settings, invoices }));
+    parts.push(snapshotOfPo({ order, lines: read?.lines || null, history, owner: ownerTag(order, { owners, lastRead }), links: linksOf(order), today, settings, invoices, schema }));
   }
   onProgress({ done: scoped.length, total: scoped.length, order: null });
-  return snapshotDocument({ parts, scope: companion?.scope, talentiaUser: service.state.requester || service.state.user?.login || '', invoices });
+  return snapshotDocument({ parts, scope: companion?.scope, talentiaUser: service.state.requester || service.state.user?.login || '', invoices, schema });
 }

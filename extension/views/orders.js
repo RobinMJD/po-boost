@@ -1,4 +1,5 @@
 import { h, icon, keepFocus, debounce as debounceLinks } from '../ui/dom.js';
+import { partialBanner } from '../ui/list-reads.js';
 import { toast, confirmDialog, busyClick, progressPanel, connectPanel, copyText, attachMenu, menuItem, dataWait } from '../ui/components.js';
 import { rowMenu, rowOpener, followRowMenu } from '../ui/row-menu.js';
 import { poMenu, managedItem } from '../ui/po-actions.js';
@@ -1012,7 +1013,7 @@ export function renderOrders(ctx, root) {
     const coverHere = talentia && stage !== 'closed';
     scopeSeg.replaceChildren(...['mine', 'all'].map((id) => h('button', {
       type: 'button', class: 'seg-btn', 'aria-pressed': String(scope === id), 'data-testid': `scope-${id}`, title: t(`or.scopeTip.${id}`), onclick: () => setScope(id),
-    }, t(`ov.scope.${id}`))), coverHere ? coverMenu.wrap : null);
+    }, t(`ov.scope.${id}`))), ...(coverHere ? [coverMenu.wrap] : []));
     coverBtn.lastChild.textContent = n ? t('cv.segOn', { n }) : t('cv.button');
     coverBtn.title = n ? `${tn('cv.buttonOn', n)}: ${covering().map((c) => nameOfLogin(c)).join(', ')}` : t('cv.tip');
     coverBtn.classList.toggle('on', n > 0);
@@ -1100,6 +1101,11 @@ export function renderOrders(ctx, root) {
       if (stage === 'active' && service.state.receptions === false) {
         parts.push(h('div', { class: 'banner info', 'data-testid': 'receipts-no-access' }, icon('info'), h('div', { class: 'grow' }, t('rc.noAccess'))));
       }
+    }
+    // A list read in part, by list and company (1.79): never in silence (the usual lists' failure is said just above).
+    if (fromTalentia(stage) || stage === 'closed') {
+      const pb = partialBanner(ctx, { testId: 'orders-lists-partial', skipUsual: service.receptionListOk === false });
+      if (pb) parts.push(pb);
     }
     // The receipt plan in use (1.69): what it holds, and its items whose PO the lists read now do not show.
     if (stage === 'active' && planImport) {

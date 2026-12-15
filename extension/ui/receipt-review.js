@@ -21,8 +21,8 @@ import {
 import { allows } from '../lib/services.js';
 import { serviceById } from '../lib/service-state.js';
 import { afterReview, resultSummary, reportResult, problemText, planKey, reachBox, sendEntries } from './service-actions.js';
-import { reachProblem } from '../lib/service-client.js';
-import { sameScope } from '../lib/service-protocol.js';
+import { reachProblem, confirmedManifest } from '../lib/service-client.js';
+import { sameScope, takesAutoReceipt } from '../lib/service-protocol.js';
 import { askReasonOf } from '../lib/org-config.js';
 import { receiptJournal, unconfirmedReceipt } from '../lib/receipts.js';
 import { planNow, planServiceOf, planServiceName, planNames, planNeedsService, pickService, reasonText, monthName } from './companion.js';
@@ -100,6 +100,8 @@ export function openPlanReview(ctx, { orders, onDone = null, onWithout = null, l
   // 1.69 companion's (files only).
   const sendsTo = () => { const s = planService; return s && allows(s, 'sendReceipts') && serviceById(ctx.config?.org, s.id) ? s : null; };
   let told = false;
+  // Whether the plan's service takes POs received automatically (1.79: its confirmed manifest lists "autoReceipt").
+  let autoTaken = false;
   const tell = (status, summary = '') => { if (!told && live?.request) { told = true; reportResult(live.request, status, summary); } };
   const m = openModal({ title: titleOf(), size: 'xl', testId: 'review-dialog', help: guideLink('review', { dialog: true }), onClose: () => { closed = true; current = null; tell('cancelled'); } });
   current = m;
@@ -148,6 +150,7 @@ export function openPlanReview(ctx, { orders, onDone = null, onWithout = null, l
       }
       reads.set(key, read);
     }
+    if (sendsTo()) autoTaken = takesAutoReceipt((await confirmedManifest(sendsTo()).catch(() => null))?.manifest);
     if (!closed) review();
   })();
 
@@ -240,7 +243,13 @@ export function openPlanReview(ctx, { orders, onDone = null, onWithout = null, l
       chips, ...groups,
       r.groups.length ? null : h('p', { class: 'muted', 'data-testid': 'rv-nothing' }, t('rpr.nothing')),
       notNow));
-    m.setFooter([outboxNote, totals, without, cancel, go].filter(Boolean));
+    // Nothing to receive but items on POs Talentia receives by itself (1.79): one button tells the service so, entering
+    // nothing in Talentia (else the service would keep offering those days).
+    const autoRows = r.groups.flatMap((g) => g.rows).filter((row) => row.state === 'blocked' && row.reasons.some((x) => x.key === 'rpr.b.auto'));
+    const tellOnly = !!sendTo && autoTaken && autoRows.length > 0 && !r.groups.some((g) => g.rows.some((row) => row.state !== 'blocked'));
+    const tellBtn = tellOnly ? h('button', { type: 'button', class: 'btn primary', 'data-testid': 'rv-tell', onclick: busyClick(() => tellAuto(autoRows)) },
+      icon('send', { size: 16 }), t('svc.r.tell', { service })) : null;
+    m.setFooter(tellOnly ? [without, cancel, tellBtn].filter(Boolean) : [outboxNote, totals, without, cancel, go].filter(Boolean));
     paint();
     // Cancel first: nothing is entered by a key pressed by mistake.
     cancel.focus();
@@ -518,6 +527,25 @@ export function openPlanReview(ctx, { orders, onDone = null, onWithout = null, l
     ]);
     m.el.querySelector('[data-testid="rv-done-close"]')?.focus();
     onDone?.();
+  }
+
+  // ----- POs received automatically only (1.79): the service told, through the same outbox and sending; nothing entered.
+  async function tellAuto(rows) {
+    const svc = sendsTo();
+    if (!svc || entering || closed) return;
+    entering = true;
+    m.setDismissible(false);
+    const results = rows.map((row) => ({ row, outcome: 'blocked' }));
+    const sent = await afterReview(ctx, { service: svc, tabId: live?.tabId ?? null, results, date: todayIso(), send: true, blocked: false }).catch(() => null);
+    entering = false;
+    m.setDismissible(true);
+    const all = !!sent && !sent.stop && !sent.problems && sent.sent > 0;
+    m.setContent(h('div', { class: 'rv', 'data-testid': 'rv-told-box' }, all
+      ? h('div', { class: 'banner ok', 'data-testid': 'rv-told' }, icon('checkCircle'), h('span', { class: 'grow' }, t('svc.r.told', { service })))
+      : sentBanner(svc, sent || { entries: [] })));
+    tell(all ? 'done' : 'failed', '');
+    m.setFooter([h('button', { type: 'button', class: 'btn primary', 'data-testid': 'rv-done-close', onclick: () => m.close() }, t('rpr.done'))]);
+    m.el.querySelector('[data-testid="rv-done-close"]')?.focus();
   }
 
   // What became of the results for the service: sent, waiting (unticked, or a stop), or kept with a problem.

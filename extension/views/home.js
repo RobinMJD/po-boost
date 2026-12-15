@@ -1,4 +1,5 @@
 import { h, icon, keepFocus } from '../ui/dom.js';
+import { partialBanner } from '../ui/list-reads.js';
 import { autoReceived } from '../lib/auto-receipt.js';
 import { busyClick, dataWait } from '../ui/components.js';
 import { t, tn, getLanguage } from '../lib/i18n.js';
@@ -176,7 +177,9 @@ export function renderHome(ctx, root) {
     const asOf = () => (shown.keptAt != null ? [asOfMark(shown.keptAt, { testId: 'home-as-of' })] : []);
     ownAsOf.replaceChildren(...asOf());
     monAsOf.replaceChildren(...asOf());
-    standNote.replaceChildren(...(covering.length ? [coverNote(covering)] : []), ...(!connected && st !== 'connecting'
+    // A list read in part (1.79): said here too, with Read again.
+    const partial = partialBanner(ctx, { testId: 'home-lists-partial' });
+    standNote.replaceChildren(...(covering.length ? [coverNote(covering)] : []), ...(partial ? [partial] : []), ...(!connected && st !== 'connecting'
       ? [h('div', { class: 'banner info', 'data-testid': 'home-signed-out' }, icon('lock'), h('div', { class: 'grow' }, t('hm.signInToSee')),
         ['signed_out', 'expired', 'idle'].includes(st) && !ctx.signInFlow?.state ? signInBtn : null)]
       : []));

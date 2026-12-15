@@ -75,6 +75,17 @@ const LIST_TRIES = 3;
 // How long a list may take (1.71): "Tous" over two companies, 3,204 POs, took about 130 s on Talentia's side (observed
 // 2026-12-11); choosing the list, switching it and each page of it are given this long.
 export const LIST_TIMEOUT_MS = 240000;
+// A list's pages (1.79): asked LIST_PAGE_SIZE rows at a time; when Talentia answers a first page with fewer rows than
+// asked while it has more (it caps the page), the list is read again from its start LIST_PAGE_FALLBACK at a time (the size
+// read since 1.0), and that size is used for the rest of the session's reads. At most LIST_MAX_ROWS rows a list (a
+// safety cap, far above any list seen: a list cut there is said read in part). Before 1.79: 50 pages of 200, 10,000
+// rows, which cut a wide access's full list (several companies sorted by company) in silence.
+export const LIST_PAGE_SIZE = 1000;
+export const LIST_PAGE_FALLBACK = 200;
+export const LIST_MAX_ROWS = 200000;
+let listPageSize = LIST_PAGE_SIZE;
+// For the tests: the page size learnt forgotten.
+export const resetListPageSize = () => { listPageSize = LIST_PAGE_SIZE; };
 export const REVISION_COLLECTION = 'com.lswe.engagement.enggestion.itemRevision';
 // The receipts list's other lists (observed 2026-11-30): its "Réceptionnés" button shows the POs
 // received in full (status 3), its "Soldés" button the closed ones; each toggles, per window, and the button then offers
@@ -461,19 +472,25 @@ export class EngdeSession {
   // The list of `companies` (1.71): chosen and read five companies at a time (`prepare(session)` then shows the list
   // wanted), merged, each PO once (its company and id). A company Talentia refuses (its criteria said so) is read alone
   // and left out (`refused`, the list then said read in part); every one refused: that refusal is thrown.
-  async listCompanies(companies, prepare = null, options = {}) {
+  // `perCompany` (1.79, Talentia's full list): one company per selection, in turn, each read until Talentia's total; one
+  // failing (other than a sign-out) is said (`parts`) and the others read on; every one failing: its error is thrown.
+  // `parts` (1.79): each read's companies, Talentia's total, the rows read, whether in full, and why not (`reason`: 'cap',
+  // 'race', 'short', 'failed', 'refused'; `error` for a failure). `onProgress({ companies, read, total })` as pages come.
+  async listCompanies(companies, prepare = null, { perCompany = false, onProgress = null, ...options } = {}) {
     const orders = [];
     const seen = new Set();
     const refused = [];
+    const parts = [];
     let total = 0;
     let complete = true;
     let lastError = null;
     const read = async (batch) => {
       await this.selectCompany(batch);
       if (prepare) await prepare(this);
-      const got = await this.listAllOrders(options);
+      const got = await this.listAllOrders({ ...options, onPage: onProgress ? (p) => onProgress({ companies: batch, ...p }) : null });
       total += got.total;
       complete &&= got.complete;
+      parts.push({ companies: [...batch], total: got.total, read: got.orders.length, complete: got.complete, reason: got.complete ? null : got.reason || 'short' });
       for (const o of got.orders) {
         const key = `${o.company}|${o.id || `#${o.number}`}`;
         if (seen.has(key)) continue;
@@ -482,11 +499,27 @@ export class EngdeSession {
       }
     };
     const refusal = (err) => err instanceof TalentiaError && err.kind === ErrorKind.VALIDATION && err.field === 'company';
-    const batches = companyBatches(companies);
+    const signedOut = (err) => err instanceof TalentiaError && err.kind === ErrorKind.SIGNED_OUT;
+    const batches = perCompany ? [...new Set(companies.map((c) => String(c ?? '').trim()).filter(Boolean))].map((c) => [c]) : companyBatches(companies);
+    const failed = [];
     for (const batch of batches) {
       try {
         await read(batch);
       } catch (err) {
+        if (perCompany && !refusal(err) && !signedOut(err)) {
+          // One company failing does not cut the others (1.79): tried once more, then said, and the others read on.
+          try {
+            await read(batch);
+            continue;
+          } catch (again) {
+            if (signedOut(again)) throw again;
+          }
+          lastError = err;
+          failed.push(batch[0]);
+          complete = false;
+          parts.push({ companies: [...batch], total: null, read: 0, complete: false, reason: 'failed', error: err?.message || String(err) });
+          continue;
+        }
         if (!refusal(err)) throw err;
         lastError = err;
         if (batch.length === 1) {
@@ -504,20 +537,21 @@ export class EngdeSession {
         }
       }
     }
+    for (const c of refused) parts.push({ companies: [c], total: null, read: 0, complete: false, reason: 'refused' });
     const all = batches.flat();
-    if (all.length && refused.length === all.length) throw lastError;
-    return { orders, total, complete: complete && !refused.length, refused };
+    if (all.length && refused.length + failed.length === all.length) throw lastError;
+    return { orders, total, complete: complete && !refused.length, refused, failed, parts };
   }
 
   // All of the user's POs: pages until `total` (Talentia may also ignore paging and send everything). A window opened
   // since its list was chosen (selectCompany) can make Talentia answer it empty (1.68, lib/talentia/windows.js): the list
   // is then chosen again and read again, up to LIST_TRIES times; still not read clean, it is said read in part
   // (`complete` false: no PO taken for one no longer listed). `verify` false: as it comes (a keep-alive).
-  async listAllOrders({ pageSize = 200, maxPages = 50, verify = true } = {}) {
+  async listAllOrders({ pageSize = null, maxRows = LIST_MAX_ROWS, verify = true, onPage = null } = {}) {
     for (let attempt = 1; ; attempt++) {
-      const read = await this.readListPages({ pageSize, maxPages });
+      const read = await this.readListPages({ pageSize, maxRows, onPage });
       if (!verify || this.criteriaSeq == null || openings() === this.criteriaSeq) return read;
-      if (attempt >= LIST_TRIES || !this.company) return { ...read, complete: false };
+      if (attempt >= LIST_TRIES || !this.company) return { ...read, complete: false, reason: 'race' };
       await this.chooseListAgain();
     }
   }
@@ -531,10 +565,26 @@ export class EngdeSession {
     else if (wanted && wanted !== this.listMode) await this.showList(wanted);
   }
 
-  async readListPages({ pageSize = 200, maxPages = 50 } = {}) {
+  // A list's pages until Talentia's total (1.79: no fixed number of pages; at most `maxRows`). `pageSize` null: the size
+  // learnt (LIST_PAGE_SIZE, else LIST_PAGE_FALLBACK once Talentia capped a page); given, as asked. Returns { orders,
+  // total, complete, pageSize, reason ('cap' at maxRows, 'short' when Talentia stopped giving rows; null in full) }.
+  async readListPages({ pageSize = null, maxRows = LIST_MAX_ROWS, onPage = null } = {}) {
+    const size = pageSize || listPageSize;
+    const probe = !pageSize && size > LIST_PAGE_FALLBACK;
+    const got = await this.readListPagesOf(size, maxRows, onPage, probe);
+    // A first page capped by Talentia (fewer rows than asked while it has more): the list read again at the usual size.
+    if (probe && got.capped) {
+      listPageSize = LIST_PAGE_FALLBACK;
+      return this.readListPagesOf(LIST_PAGE_FALLBACK, maxRows, onPage);
+    }
+    return got;
+  }
+
+  async readListPagesOf(pageSize, maxRows, onPage, probe = false) {
     const orders = [];
     const seen = new Set();
     let total = 0;
+    const maxPages = Math.max(1, Math.ceil(maxRows / pageSize));
     for (let page = 1; page <= maxPages; page++) {
       const body = {
         componentId: 'engEngagementEnteteValue', sessionId: this.sid, sessionList: true, collectionName: LIST_COLLECTION,
@@ -552,17 +602,23 @@ export class EngdeSession {
       if (!Number.isInteger(total) || total < 0 || (total > 0 && !Array.isArray(list?.data?.rows))) {
         throw new TalentiaError(ErrorKind.PROTOCOL, `Unexpected answer from Talentia (list POs, HTTP ${res.status})`, { status: res.status, label: 'list POs', i18n: { key: 'err.unexpected', params: { label: 'list POs', code: res.status } } });
       }
+      const rows = P.tsweListRows(list);
+      // Talentia capping the page asked (1.79): fewer rows than asked on the first page while it has more.
+      if (probe && page === 1 && rows.length > 0 && rows.length < Math.min(pageSize, total)) return { orders: [], total, complete: false, pageSize, reason: 'short', capped: true };
       let added = 0;
-      for (const o of P.tsweListRows(list).map(normalizeOrderRow)) {
+      for (const o of rows.map(normalizeOrderRow)) {
         const key = `${o.company}|${o.id || `#${o.number}`}`;
         if (seen.has(key)) continue;
         seen.add(key);
         orders.push(o);
         added++;
+        if (orders.length >= maxRows) break;
       }
-      if (!added || orders.length >= total) break;
+      onPage?.({ read: orders.length, total });
+      if (!added || orders.length >= total || orders.length >= maxRows) break;
     }
-    return { orders, total, complete: orders.length >= total };
+    const complete = orders.length >= total;
+    return { orders, total, complete, pageSize, reason: complete ? null : orders.length >= maxRows ? 'cap' : 'short' };
   }
 
   async listOrders(options) {
@@ -1449,7 +1505,7 @@ export class EngdeSession {
     if (this.headerForm?.dropdowns?.some((d) => d.reference === '_lswe_isReceptionManuelle')) {
       await this.dropdown(this.headerForm, '_lswe_isReceptionManuelle');
     } else {
-      await this.listAllOrders({ pageSize: 1, maxPages: 1, verify: false });
+      await this.listAllOrders({ pageSize: 1, maxRows: 1, verify: false });
     }
   }
 }

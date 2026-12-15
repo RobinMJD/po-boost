@@ -11,7 +11,7 @@ import { todayIso, displayNumber } from '../lib/format.js';
 import { allows, serviceName, serviceHost } from '../lib/services.js';
 import {
   LIMITS, actionOf, actionPath, followPath, snapshotReportOf, answerTitle, actionsAllowed, scopeKey, sameScope,
-  ackForSend,
+  ackForSend, takesAutoReceipt, AUTO_RECEIPT_OUTCOME,
 } from '../lib/service-protocol.js';
 import {
   REQUEST_KEY, serviceById, connectedServices, requestOf, outboxOf, withEntries, waitingOf, outboxCounts, acksOf,
@@ -23,6 +23,7 @@ import { wantsPage } from '../lib/service-state.js';
 import { parsePlan } from '../lib/companion-plan.js';
 import { parseOrgAddition, addLayer, sameSettings, newSource, layersOf } from '../lib/org-merge.js';
 import { exportDialog, monthName } from './companion.js';
+import { EXPORT_SCHEMA, LIVE_FALLBACK_SCHEMA } from '../lib/companion-snapshot.js';
 import { problemText as orgProblemText, LAYERS_KEY } from '../views/setup.js';
 import { INSECURE } from '../org.js';
 
@@ -363,7 +364,9 @@ export async function afterReview(ctx, { service, tabId = null, results, date, s
   }
   onReceiptNos?.(receiptNos);
   const talentiaUser = ctx.service.state.requester || ctx.service.state.user?.login || ctx.service.state.user?.userId || '';
-  const entries = await acksOf({ results, service: service.id, date, receiptNos, talentiaUser, blocked });
+  // POs received automatically (1.79): said to a service that takes it (its manifest as confirmed for this review).
+  const autoReceipt = takesAutoReceipt((await confirmedManifest(service).catch(() => null))?.manifest);
+  const entries = await acksOf({ results, service: service.id, date, receiptNos, talentiaUser, blocked, autoReceipt });
   await store.update(store.KEYS.serviceOutbox, (v) => withEntries(v, entries), []).catch(() => {});
   if (!entries.length) return { sent: 0, kept: 0, entries };
   if (!send) return { sent: 0, kept: entries.length, entries };
@@ -375,8 +378,16 @@ export async function afterReview(ctx, { service, tabId = null, results, date, s
 // kept with the entry (409, 403, 404, 400: dropped only when the user asks), or a stop (sign in, acting as someone, too
 // many requests, no tab: those left waiting). Resolves to { sent, problems, stop }.
 // The service's refusals of one result, kept with it until the user drops it (1.77: the final receipts' too).
-const KEPT_PROBLEMS = Object.freeze(['svc.err.conflict', 'svc.err.ownWork', 'svc.err.poUnknown', 'svc.err.schema',
-  'svc.err.poClosed', 'svc.err.finalNotCancellable', 'svc.err.finalInvalid', 'svc.err.finalMismatch']);
+export const KEPT_PROBLEMS = Object.freeze(['svc.err.conflict', 'svc.err.ownWork', 'svc.err.poUnknown', 'svc.err.schema',
+  'svc.err.poClosed', 'svc.err.finalNotCancellable', 'svc.err.finalInvalid', 'svc.err.finalMismatch', 'svc.err.autoConflict', 'svc.err.autoInvalid', 'svc.err.autoKnown']);
+// An `auto_receipt` refused (1.79, tracker 0.34.0): a different result kept there for that line (409), or its details
+// refused (any 400); said plainly, kept, never sent again by itself.
+export function autoProblemOf(entry, answer) {
+  if (entry?.body?.outcome !== AUTO_RECEIPT_OUTCOME || !answer?.problem) return answer?.problem || null;
+  if (answer.problem.key === 'svc.err.conflict') return { ...answer.problem, key: 'svc.err.autoConflict' };
+  if (answer.status === 400) return { ...answer.problem, key: 'svc.err.autoInvalid' };
+  return answer.problem;
+}
 export async function sendEntries(ctx, service, keys, { tabId = null } = {}) {
   const got = await ensureManifest(ctx, service, { tabId });
   const action = got.manifest ? actionOf(got.manifest, 'sendReceipts', allowedOf(service)) : null;
@@ -389,11 +400,14 @@ export async function sendEntries(ctx, service, keys, { tabId = null } = {}) {
   for (const key of keys) {
     const entry = all.find((e) => e.key === key && e.status !== 'sent');
     if (!entry) continue;
+    // An `auto_receipt` (1.79) only to a service that takes it: left waiting otherwise (its manifest changed since).
+    if (entry.body?.outcome === AUTO_RECEIPT_OUTCOME && !takesAutoReceipt(got.manifest)) continue;
     const answer = await viaTab(service, {
       // A final receipt's `final` only where the service takes it (1.77).
       method: 'POST', path: action.path, body: { json: ackForSend(entry, got.manifest) }, idempotencyKey: entry.key, max: LIMITS.manifest,
       post: { antiforgery: got.manifest.antiforgery, headers: got.manifest.postHeaders },
     }, { tabId: got.tabId ?? tabId });
+    if (answer.problem) answer.problem = autoProblemOf(entry, answer);
     if (!answer.problem) {
       Object.assign(entry, { status: 'sent', sentAt: Date.now(), problem: null });
       sent += 1;
@@ -550,7 +564,8 @@ async function sendSnapshot(ctx, service, req) {
     reportResult(req, status, summary);
   };
   return exportDialog(ctx, {
-    service, onEnd: (status) => end(status),
+    // Export schema 1.3 (each PO's autoReceipt, 1.79) only to a service that takes it; 1.2 otherwise, as before.
+    service, schema: takesAutoReceipt(got.manifest) ? EXPORT_SCHEMA : LIVE_FALLBACK_SCHEMA, onEnd: (status) => end(status),
     onDoc: (doc, m, text) => {
       let dryRun = null;
       m.setTitle(t('svc.snap.title', { service: nameOf(service) }));

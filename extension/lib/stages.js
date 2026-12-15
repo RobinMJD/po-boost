@@ -142,10 +142,13 @@ const closedAt = (e) => num(e.goneAt) || (e.listedAs ? dayStart(e.closedOn || e.
 
 // The POs of `company` Talentia's usual lists no longer show (the ledger keeps them), and those its lists of POs received
 // in full and closed POs show (1.65), the latest gone first.
+// Each one's time read once (1.79: tens of thousands of POs, a day parsed at each comparison took most of a page's draw).
 export function closedEntries(stored, { company = '' } = {}) {
   return Object.values(ledgerOf(stored))
     .filter((e) => isMap(e) && (e.goneAt || e.listedAs) && e.number && inScope(company, e.company))
-    .sort((a, b) => closedAt(b) - closedAt(a) || String(b.number).localeCompare(String(a.number)));
+    .map((e) => ({ e, at: closedAt(e), n: String(e.number) }))
+    .sort((a, b) => b.at - a.at || (b.n < a.n ? -1 : b.n > a.n ? 1 : 0))
+    .map((x) => x.e);
 }
 
 export const closedKey = (e) => ledgerKey(e.company, e.number);

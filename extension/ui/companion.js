@@ -11,7 +11,7 @@ import { displayNumber, displayDate, todayIso, dateFormat, localeOf } from '../l
 import * as store from '../lib/store.js';
 import { serviceFor, servicesOf, serviceName, allows } from '../lib/services.js';
 import { parsePlan, activePlan, planItemsOf, planNotFound, planLastDay, PLAN_LIMITS, PLAN_REASONS } from '../lib/companion-plan.js';
-import { collectSnapshot, snapshotProblems, snapshotItems, exportCompanies, exportOrders, exportEstimate, PACE_MS, SNAPSHOT_LIMITS } from '../lib/companion-snapshot.js';
+import { collectSnapshot, snapshotProblems, snapshotItems, exportCompanies, exportOrders, exportEstimate, PACE_MS, SNAPSHOT_LIMITS, EXPORT_SCHEMA } from '../lib/companion-snapshot.js';
 import { remember, recall } from '../lib/prefs-memory.js';
 import { exportFileName, toJsonText } from '../lib/backup.js';
 import { ownersOf } from '../lib/owner.js';
@@ -285,8 +285,9 @@ const heldOrders = (ctx) => {
 // lines and history, one at a time, with its progress and a Stop; then the file.
 // `onDoc(doc, m)` (1.75): the document made, handed over in the same dialog instead of saved (sent to the service).
 // `onEnd(status)`: the dialog closed before (cancelled, stopped or failed). `service`: the service it is for (1.75.1: the
-// one that asked, or the one chosen): its scope and invoices, never another's.
-export function exportDialog(ctx, { onDoc = null, onEnd = null, service = null } = {}) {
+// one that asked, or the one chosen): its scope and invoices, never another's. `schema`: the export schema (1.79: a file
+// always EXPORT_SCHEMA, 1.3; sent live, what the service takes).
+export function exportDialog(ctx, { onDoc = null, onEnd = null, service = null, schema = EXPORT_SCHEMA } = {}) {
   const c = companionOf(ctx, service || snapshotServiceOf(ctx));
   let ctrl = new AbortController();
   let handed = false;
@@ -372,7 +373,7 @@ export function exportDialog(ctx, { onDoc = null, onEnd = null, service = null }
     const began = Date.now();
     try {
       doc = await collectSnapshot({
-        service: ctx.service, orders, companion: c, settings: ctx.settings, today: todayIso(), owners: ownersOf(ctx), lastRead: (o) => ctx.ownership?.lastRead?.(o) || null, linksOf: (o) => ctx.links?.forSnapshot(o) || null,
+        service: ctx.service, orders, companion: c, settings: ctx.settings, today: todayIso(), schema, owners: ownersOf(ctx), lastRead: (o) => ctx.ownership?.lastRead?.(o) || null, linksOf: (o) => ctx.links?.forSnapshot(o) || null,
         busy: () => !!ctx.sending || ctx.attaching > 0, signal: ctrl.signal,
         onProgress: ({ done, total, order }) => {
           bar.max = String(Math.max(1, total));

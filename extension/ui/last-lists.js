@@ -6,7 +6,7 @@
 // What is kept is never what a write starts from: pages offer no receipt on a row shown from it, and every write reads
 // Talentia first, as always.
 import * as store from '../lib/store.js';
-import { snapshotOf, withLists, withClosed, fullListDue, FULL_LIST_MAX_AGE } from '../lib/list-snapshot.js';
+import { snapshotOf, withLists, withClosed, fullListDue, packSnapshot, FULL_LIST_MAX_AGE } from '../lib/list-snapshot.js';
 import { fullListAt } from '../lib/ledger.js';
 import { onShown } from '../lib/visibility.js';
 import { dateFormat, localeOf } from '../lib/format.js';
@@ -52,7 +52,8 @@ export async function installLastLists(ctx, { origin = '' } = {}) {
   const persist = debounce(() => {
     if (ctx.stale) return;
     const value = ctx.keptLists;
-    store.set(store.KEYS.listSnapshot, Object.keys(value.companies).length ? value : null).catch(() => {});
+    // Written packed (1.79): a full list's older POs compact (lib/list-snapshot.js packSnapshot).
+    store.set(store.KEYS.listSnapshot, Object.keys(value.companies).length ? packSnapshot(value) : null).catch(() => {});
   }, 1000);
   service.addEventListener('orders', () => {
     if (service.state.status !== 'connected' || service.receptionLoading) return;
@@ -60,7 +61,9 @@ export async function installLastLists(ctx, { origin = '' } = {}) {
     const company = service.scope;
     const orders = service.orders || [];
     const complete = service.ordersComplete === true && (service.receptionListOk === true || service.state.receptions === false);
-    save((kept) => withLists(kept, { origin, company, orders, complete, receptionOk: service.receptionListOk }));
+    const reads = service.listReads || {};
+    const diag = [...(reads.entry?.parts || []), ...(reads.reception?.parts || [])];
+    save((kept) => withLists(kept, { origin, company, orders, complete, receptionOk: service.receptionListOk, diag }));
   });
   service.addEventListener('closed', (e) => {
     const closed = e.detail;
@@ -117,9 +120,13 @@ export function shownLists(ctx) {
 // Boost connected); null when never.
 export function fullListReadAt(ctx, company, { ledger = null } = {}) {
   const live = ctx.service.closedOrders;
+  // Read in part (1.79): not read, whatever its time.
+  const kept = ctx.keptLists?.companies?.[company]?.closed;
+  if (live?.company === company && live.ok !== false && live.complete === false) return null;
+  if (!(live?.company === company && live.ok !== false) && kept && kept.complete !== true) return null;
   const times = [
     live?.company === company && live.ok !== false ? live.at : 0,
-    ctx.keptLists?.companies?.[company]?.closed?.at,
+    kept?.complete === true ? kept.at : 0,
     ledger ? fullListAt(ledger, company) : 0,
     ctx.ledgerFullAt?.[company],
   ].map(Number).filter((n) => Number.isFinite(n) && n > 0);

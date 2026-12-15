@@ -68,6 +68,8 @@
 //   orders               replaces the PO list ([] = none). Items are list-row fields (e.g. { numeroEngagement, libelle,
 //                        fkNature, statusEngagement, montantEngage }) applied over the sample PO #90100, plus `lines`.
 //   listFailures         { ENGDE: n, ENRDE: m } → the next n (m) PO list reads of that function answer HTTP 500 (JBoss page)
+//   listPageMax          (1.79) at most this many rows per list page, whatever was asked (0: as asked)
+//   listFailCompanies    (1.79) companies whose full list (receipts function, "Tous") answers HTTP 500 (JBoss page)
 //   financeSso           how Finance gets signed in (docs §3.2). 'tile' (default, like production): the SSO signs in to the
 //                        identity provider and the portal only; Finance opens from the portal's Finance tile
 //                        (/talentiaAdmin/SSOServlet). 'portal': the SSO also signs in to Finance. 'refused': the tile lands on
@@ -193,6 +195,8 @@ export const DEFAULT_SCENARIO = Object.freeze({
   listaction500: 0,
   financeSso: 'tile',
   listFailures: null,
+  listPageMax: 0,
+  listFailCompanies: null,
   // The receipts list's "Tous" (1.65): true, Talentia answers it with the usual list (its buttons say so).
   allListBroken: false,
   // "Valider" (the company selected) in a window showing another list of the receipts function: true, it stays on it
@@ -1077,12 +1081,16 @@ async function listOrders(ctx) {
         : f.listMode === 'all' ? (o) => toReceive(o) || receivedInFull(o) || isSolde(o) : toReceive;
   const listed = f.companies || (f.company ? [f.company] : []);
   let orders = listed.length ? ctx.state.orders.filter((o) => listed.includes(o.raw.fkSociete) && inScope(o)) : [];
+  if (fn === 'ENRDE' && f.listMode === 'all' && (ctx.state.scenario.listFailCompanies || []).some((c) => listed.includes(c))) return jboss(ctx);
+  // A plain comparison (1.79): lists of tens of thousands of POs, sorted at each page.
   for (const sort of [...(request.isort || [])].reverse()) {
     const dir = sort?.dir === 'desc' ? -1 : 1;
-    orders = [...orders].sort((a, b) => dir * String(a.raw[sort.field] ?? '').localeCompare(String(b.raw[sort.field] ?? '')));
+    const key = (o) => String(o.raw[sort.field] ?? '');
+    orders = [...orders].sort((a, b) => { const x = key(a); const y = key(b); return dir * (x < y ? -1 : x > y ? 1 : 0); });
   }
   const skip = Number(request.skip) || 0;
-  const take = Number(request.take ?? request.pageSize) || 50;
+  const asked = Number(request.take ?? request.pageSize) || 50;
+  const take = ctx.state.scenario.listPageMax > 0 ? Math.min(asked, ctx.state.scenario.listPageMax) : asked;
   return send(ctx, 200, tsweList(orders.slice(skip, skip + take), orders.length), 'application/x-tswe-list;charset=UTF-8');
 }
 
