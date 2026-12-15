@@ -550,6 +550,9 @@ export function attachmentsBlock(ctx, order, { session = null, onBusy = () => {}
     get loading() { return phase === 'waiting' || phase === 'loading'; },
     // How many files Talentia lists for the PO, once read (null before, or when it could not tell).
     get count() { return ['waiting', 'loading', 'error', 'unavailable'].includes(phase) ? null : items.length; },
+    // Talentia's list read again (1.83, the page's Refresh), in `session` when one is open on the PO; not while files are
+    // being sent, one is being fetched or it is being read.
+    reload: (session = null) => (fetching ? Promise.resolve() : load(session || null)),
     dispose() {
       disposed = true;
       if (queued) {

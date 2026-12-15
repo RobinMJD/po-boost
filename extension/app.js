@@ -70,6 +70,7 @@ import { companiesSetting, scopeKey, scopeCompanies } from './lib/companies.js';
 import { showCompanyColumn } from './lib/stages.js';
 import { financeCompany } from './ui/companies.js';
 import { watchServiceRequests, planKey } from './ui/service-actions.js';
+import { poRefreshHooks } from './lib/po-refresh.js';
 
 const VERSION = chrome.runtime.getManifest().version;
 
@@ -901,6 +902,9 @@ ctx.noteEvents = new EventTarget();
 // it is imported, removed, or changed in another tab.
 ctx.companionPlan = null;
 ctx.planEvents = new EventTarget();
+// What a PO's page's Refresh reads besides Talentia (1.83, lib/po-refresh.js): a service's PO information or plan items,
+// read live; none added, nothing.
+ctx.poRefresh = poRefreshHooks();
 ctx.setPoNote = (order, text) => store.update(store.KEYS.poNotes, (v) => withPoNote(v, order, text), {})
   .then((saved) => {
     ctx.poNotes = notesMapOf(saved);

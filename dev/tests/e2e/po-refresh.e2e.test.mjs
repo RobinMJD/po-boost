@@ -1,4 +1,5 @@
-// End-to-end test of a PO's page after a write from it (1.77, views/po-details.js refreshAfterWrite): the PO read again
+// End-to-end test of a PO's page after a write from it (1.77, views/po-details.js refreshAfterWrite), and of its Refresh
+// in its top bar (1.83), with its star and tags there: the PO read again
 // from Talentia and its page drawn again in place, saying what was done at its top; "Updating from Talentia…" with the old
 // figures greyed while it is read; the list behind it following; not read, the page closed and the user told to open it
 // again. Against the local Talentia mock (signed in), in Chrome for Testing; made-up POs.
@@ -30,7 +31,7 @@ const consultant = (n) => ({
   receipts: [{ amount: 4000, date: daysAgo(20), by: 'jdoe' }],
   lines: [{ libelle: 'Consultant - days', quantite: 20, prixUnitaire: 800, montantHT: 16000, fkUniteOeuvre: 'J', montantReceptionne: 4000, quantiteReceptionne: 5 }],
 });
-const ORDERS = [consultant('97821'), consultant('97822')];
+const ORDERS = [consultant('97821'), consultant('97822'), consultant('97823'), consultant('97824'), consultant('97825')];
 const activeRow = (n) => app.getByTestId('talentia-table').locator(`tr[data-po="${n}"]`);
 
 async function openPo(n) {
@@ -135,5 +136,109 @@ test('not read again: the page closes once the dialog over it is, and the user i
   await page.waitFor({ state: 'detached', timeout: 20000 });
   await app.locator('.toast').filter({ hasText: 'Open the PO again to see its new figures.' }).waitFor();
   assert.match(await app.locator('.toast').filter({ hasText: 'Open the PO again' }).innerText(), /Received 1 J on .+\. Open the PO again to see its new figures\./);
+  assert.deepEqual(scriptErrors, []);
+});
+
+test('Refresh in its top bar: the PO read again from Talentia, the page and the list row follow; one at a time', async () => {
+  const page = await openPo('97823');
+  const top = page.getByTestId('po-top');
+  for (const id of ['po-favorite', 'po-tags', 'po-read-ago', 'po-refresh-btn']) assert.equal(await top.getByTestId(id).count(), 1, id);
+  assert.match(await top.getByTestId('po-read-ago').innerText(), /^Read (just now|\d+ min ago)$/);
+  await page.evaluate((el) => { el.dataset.same = 'yes'; });
+  // Changed in Talentia meanwhile.
+  const changed = mock.state.orders.find((o) => o.raw.numeroEngagement === '97823');
+  changed.raw.libelle = 'Data engineer - renamed';
+  changed.lines[0].libelle = 'Consultant - days renamed';
+  await holdReread();
+  const refresh = top.getByTestId('po-refresh-btn');
+  await refresh.click();
+  await until(async () => (await app.evaluate(() => window.__reread.calls)) === 1, { what: 'the PO read again' });
+  assert.equal(await page.getByTestId('po-updating').innerText(), 'Reading this PO again from Talentia…');
+  assert.equal(await refresh.getAttribute('aria-disabled'), 'true');
+  // Clicked again meanwhile (offered as not available, still clickable for its focus): not read twice.
+  await refresh.click({ force: true });
+  await app.waitForTimeout(200);
+  assert.equal(await app.evaluate(() => window.__reread.calls), 1);
+  await shot('v183-po-refreshing');
+  await app.evaluate(() => window.__reread.release());
+  await page.getByTestId('po-updating').waitFor({ state: 'hidden', timeout: 20000 });
+  await until(async () => (await page.getByTestId('po-lines-table').innerText()).includes('Consultant - days renamed'), { what: 'its lines read again' });
+  assert.match(await page.innerText(), /Data engineer - renamed/);
+  assert.equal(await page.getAttribute('data-same'), 'yes', 'drawn again in place');
+  assert.equal(await page.getByTestId('po-refresh-failed').isVisible(), false);
+  assert.equal(await top.getByTestId('po-read-ago').innerText(), 'Read just now');
+  await until(async () => (await refresh.getAttribute('aria-disabled')) === 'false', { what: 'Refresh offered again' });
+  await shot('v183-po-refreshed');
+  // Its row in the list behind follows, without the lists being read again.
+  await until(async () => /Data engineer - renamed/.test(await activeRow('97823').innerText()), { what: 'the list row' });
+  await page.getByTestId('po-details-close').click();
+  await page.waitFor({ state: 'detached' });
+  assert.deepEqual(scriptErrors, []);
+});
+
+test('Refresh not read: the page stays as it was, and says what failed', async () => {
+  const page = await openPo('97824');
+  const received = await page.getByTestId('po-fact-received').innerText();
+  await holdReread(true);
+  await page.getByTestId('po-refresh-btn').click();
+  await until(async () => (await app.evaluate(() => window.__reread.calls)) === 1, { what: 'the PO read again' });
+  await app.evaluate(() => window.__reread.release());
+  const failed = page.getByTestId('po-refresh-failed');
+  await failed.waitFor({ timeout: 20000 });
+  assert.match(await failed.innerText(), /^Not read again from Talentia: .*Talentia did not answer.* What is shown is as it was read before\.$/s);
+  assert.equal(await page.getByTestId('po-updating').isVisible(), false);
+  assert.doesNotMatch(await page.locator('.pd').getAttribute('class'), /pd-stale/);
+  assert.equal(await page.getByTestId('po-fact-received').innerText(), received);
+  assert.equal(await page.getByTestId('po-refresh-btn').getAttribute('aria-disabled'), 'false');
+  await shot('v183-po-refresh-failed');
+  await page.getByTestId('po-details-close').click();
+  await page.waitFor({ state: 'detached' });
+  assert.deepEqual(scriptErrors, []);
+});
+
+test('its star and tags in the top bar: saved as before; tags that do not fit fold into "+N"', async () => {
+  const page = await openPo('97825');
+  const top = page.getByTestId('po-top');
+  const marks = () => app.evaluate(async () => (await chrome.storage.local.get('poMarks')).poMarks);
+  const mark = async () => Object.entries((await marks())?.pos || {}).find(([k]) => k.endsWith('|97825'))?.[1];
+  const star = top.getByTestId('po-favorite');
+  assert.equal(await star.innerText(), '', 'the star alone');
+  await star.click();
+  await top.locator('[data-testid="po-favorite"][aria-pressed="true"]').waitFor();
+  await until(async () => (await mark())?.fav === true, { what: 'its star saved' });
+  const names = ['TAG-TEST-1', 'TAG-TEST-2', 'TAG-TEST-3', 'TAG-TEST-4', 'TAG-TEST-5', 'TAG-TEST-6'];
+  for (const name of names) {
+    await top.getByTestId('po-tag-add').click();
+    await top.getByTestId('po-tag-input').fill(name);
+    await top.getByTestId('po-tag-input').press('Enter');
+    await top.getByTestId('po-tag').filter({ hasText: name }).waitFor();
+  }
+  await until(async () => (await mark())?.tags?.length === names.length, { what: 'its tags saved' });
+  assert.equal(await page.locator('.pd [data-testid="po-tags"]').count(), 0, 'no row of their own under the figures');
+  await until(async () => (await activeRow('97825').getByTestId('po-tag').count()) > 0, { what: 'the list row\'s tags' });
+  // A narrow window: those that do not fit are "+N", which shows them all.
+  const size = app.viewportSize();
+  await app.setViewportSize({ width: 720, height: size.height });
+  const more = top.getByTestId('po-tags-more');
+  await more.waitFor({ timeout: 5000 });
+  const folded = Number((await more.innerText()).replace('+', ''));
+  assert.ok(folded >= 1 && folded < names.length, `+${folded}`);
+  assert.equal(await top.locator('[data-testid="po-tag"]:visible').count(), names.length - folded);
+  assert.match(await more.getAttribute('aria-label'), new RegExp(`^${folded} more tags?: `));
+  await shot('v183-po-tags-folded');
+  await more.click();
+  assert.equal(await more.getAttribute('aria-expanded'), 'true');
+  assert.equal(await top.locator('[data-testid="po-tag"]:visible').count(), names.length);
+  await more.click();
+  await app.setViewportSize(size);
+  await until(async () => !(await more.isVisible()), { what: 'all of them on the line again' });
+  // Removed from the top bar.
+  await top.getByTestId('po-tag').filter({ hasText: 'TAG-TEST-6' }).getByTestId('po-tag-remove').click();
+  await top.getByTestId('po-tag').filter({ hasText: 'TAG-TEST-6' }).waitFor({ state: 'detached' });
+  await until(async () => (await mark())?.tags?.length === names.length - 1, { what: 'the tag removed' });
+  await star.click();
+  await until(async () => !(await mark())?.fav, { what: 'its star removed' });
+  await page.getByTestId('po-details-close').click();
+  await page.waitFor({ state: 'detached' });
   assert.deepEqual(scriptErrors, []);
 });

@@ -117,7 +117,8 @@ export function notesPanel(ctx, order, { listed = false, shareable = false, onCo
   const mine = poNotes(ctx, order, { onCount: (n) => { counts.mine = n; tell(); } });
   const shared = listed ? sharedNotes(ctx, order, { available: shareable, onCount: (n) => { counts.shared = n; tell(); } }) : null;
   const el = h('div', { class: `notes-grid${shared ? '' : ' one'}`, 'data-testid': 'po-notes-panel' }, mine.el, shared?.el || null);
-  return { el, dispose: () => { mine.dispose(); shared?.dispose(); } };
+  // reload (1.83, the page's Refresh): its shared notes read again from Talentia (the user's own are this browser's).
+  return { el, reload: () => shared?.reload() || Promise.resolve(), dispose: () => { mine.dispose(); shared?.dispose(); } };
 }
 
 // A PO with a note, in the lists: a small mark showing the note on hover, as written.

@@ -172,8 +172,14 @@ const problemText = (problem) => t(`mk.err.${problem}`);
 
 // PO details: the PO's star, its tags (each removable) and a way to add one, existing or new by its name. Follows
 // changes made in other PO Boost tabs; `dispose()` stops that.
-export function markEditor(order) {
-  const el = h('div', { class: 'mk-tags', 'data-testid': 'po-tags', 'aria-busy': 'true' });
+// `compact` (1.83, the top bar of a PO's page): the star alone, the tags on one line, "+" to add one; the tags that do
+// not fit fold into "+N", which shows them all. `fit()` folds them again for the room there is now (the page calls it
+// as that room changes).
+export function markEditor(order, { compact = false } = {}) {
+  const el = h('div', { class: compact ? 'mk-tags compact' : 'mk-tags', 'data-testid': 'po-tags', 'aria-busy': 'true' });
+  let chips = [];
+  let more = null;
+  let unfolded = false;
   // The star stays the same button (a save under way, and the focus, stay on it); the rest is drawn again.
   let star = null;
   const rest = h('span', { class: 'mk-rest' });
@@ -188,12 +194,12 @@ export function markEditor(order) {
     el.removeAttribute('aria-busy');
     if (star) star.sync(marks);
     else {
-      star = favoriteButton(order, marks, { labelled: true });
+      star = favoriteButton(order, marks, { labelled: !compact });
       el.append(star, rest);
     }
     const tags = tagsOfOrder(marks, order);
-    rest.replaceChildren(h('span', { class: 'mk-tags-label' }, icon('tag', { size: 14 }), t('mk.tags')),
-      ...tags.map((tg) => tagChip(tg, h('button', {
+    const full = tags.length >= MARK_LIMITS.tagsPerPo;
+    chips = tags.map((tg) => tagChip(tg, h('button', {
         type: 'button', class: 'tag-x', 'aria-label': t('mk.removeTag', { name: tg.name }), title: t('mk.removeTag', { name: tg.name }), 'data-testid': 'po-tag-remove',
         onclick: busyClick(async (e) => {
           // The second click of a double click would land on the next tag's ×, drawn where this one was.
@@ -206,14 +212,59 @@ export function markEditor(order) {
           }
           render('add');
         }),
-      }, icon('x', { size: 11 })))),
-      adding ? adder() : h('button', {
-        type: 'button', class: 'btn sm ghost', 'data-testid': 'po-tag-add', disabled: tags.length >= MARK_LIMITS.tagsPerPo,
-        title: tags.length >= MARK_LIMITS.tagsPerPo ? problemText('poFull') : null,
+      }, icon('x', { size: 11 }))));
+    more = compact ? h('button', {
+      type: 'button', class: 'btn sm ghost mk-more', 'data-testid': 'po-tags-more', hidden: true, 'aria-expanded': String(unfolded),
+      onclick: () => { unfolded = !unfolded; fit(); },
+    }) : null;
+    const addBtn = compact
+      ? h('button', {
+        type: 'button', class: 'btn sm ghost icon-only mk-add', 'data-testid': 'po-tag-add', disabled: full,
+        'aria-label': t('mk.addTag'), title: full ? problemText('poFull') : t('mk.addTag'),
         onclick: () => { adding = true; render('input'); },
-      }, icon('plus', { size: 14 }), t('mk.addTag')));
+      }, icon('plus', { size: 14 }))
+      : h('button', {
+        type: 'button', class: 'btn sm ghost', 'data-testid': 'po-tag-add', disabled: full,
+        title: full ? problemText('poFull') : null,
+        onclick: () => { adding = true; render('input'); },
+      }, icon('plus', { size: 14 }), t('mk.addTag'));
+    rest.replaceChildren(...[compact ? null : h('span', { class: 'mk-tags-label' }, icon('tag', { size: 14 }), t('mk.tags')),
+      ...chips, more, adding ? adder() : addBtn].filter(Boolean));
+    el.classList.toggle('adding', adding);
+    fit();
     if (focus === 'input') el.querySelector('input')?.focus();
     if (focus === 'add') el.querySelector('[data-testid="po-tag-add"]')?.focus();
+  }
+
+  // Compact: the tags that do not fit on the line hidden from the last one, "+N" naming them; all of them shown (on as
+  // many lines as they need) while a tag is being added or "+N" was clicked.
+  function fit() {
+    if (!compact || disposed || !more) return;
+    for (const c of chips) c.hidden = false;
+    more.hidden = true;
+    const open = unfolded || adding;
+    el.classList.toggle('open', open);
+    const over = () => el.scrollWidth > el.clientWidth + 1;
+    let hiddenTags = [];
+    if (!open && el.isConnected && over()) {
+      more.hidden = false;
+      for (let i = chips.length - 1; i >= 0 && over(); i -= 1) {
+        chips[i].hidden = true;
+        hiddenTags = [chips[i], ...hiddenTags];
+      }
+    }
+    if (unfolded && chips.length) {
+      more.hidden = false;
+      more.textContent = '−';
+      more.setAttribute('aria-label', t('mk.lessTags'));
+      more.title = t('mk.lessTags');
+    } else if (hiddenTags.length) {
+      const names = hiddenTags.map((c) => c.textContent.trim()).join(', ');
+      more.textContent = `+${hiddenTags.length}`;
+      more.setAttribute('aria-label', tn('mk.moreTags', hiddenTags.length, { names }));
+      more.title = names;
+    }
+    more.setAttribute('aria-expanded', String(unfolded));
   }
 
   // Type a name: an existing tag is taken as it is, a new one is created; Enter adds, Escape cancels.
@@ -309,7 +360,7 @@ export function markEditor(order) {
     marks = m;
     render();
   }, () => render());
-  return { el, dispose() { disposed = true; unsubscribe?.(); } };
+  return { el, fit, dispose() { disposed = true; unsubscribe?.(); } };
 }
 
 // ---------------------------------------------------------------- list filters

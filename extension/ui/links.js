@@ -121,6 +121,16 @@ export function linksPanel(ctx, order, { onCount = null, onOpen = null } = {}) {
       await ctx.links.check(near).catch(() => {});
       await ctx.links.flush(near).catch(() => {});
     },
+    // Refreshed (1.83, the page's Refresh): the same, the POs linked to it read again however lately they were.
+    async refresh() {
+      if (disposed) return;
+      checked = true;
+      await ctx.links.flush([me]).catch(() => {});
+      const chain = chainOf(me, ctx.links.graph);
+      const near = [...chain.previous, ...chain.next].filter((x) => x.depth === 1).map((x) => x.ref);
+      await ctx.links.check(near, { force: true }).catch(() => {});
+      await ctx.links.flush(near).catch(() => {});
+    },
     dispose() {
       disposed = true;
       ctx.linkEvents?.removeEventListener('change', onChange);

@@ -39,6 +39,7 @@ import { orderKey } from '../lib/po-key.js';
 import { ownerPanel } from '../ui/owner.js';
 import { entityLink } from '../ui/entity-link.js';
 import { poTabsOf } from '../lib/tab-order.js';
+import { ageOf } from '../lib/freshness.js';
 
 // Dialogs open per PO: opening the same one again (a second click, a double click) shows the one already open.
 const openDialogs = new Map();
@@ -120,6 +121,21 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
   // The stage the page is laid out for, as when it opened (what VDoc says later updates the figures, not the layout).
   const stage = archived || closedListed ? 'closed' : !order ? 'record' : stageOf(lifeOf(ctx, { order, sent }));
 
+  // Its top bar (1.83), for a PO Talentia lists: its star and tags, when it was read and Refresh, beside its number.
+  const topBar = listed ? h('div', { class: 'pd-top', 'data-testid': 'po-top' }) : null;
+  // When what is shown of it was read from Talentia (its row, alone or with its list; 0: not known).
+  let readAt = listed ? ctx.service.orderReadAt?.(order) || 0 : 0;
+  const readAgo = listed ? h('span', { class: 'pd-read-ago', 'data-testid': 'po-read-ago', hidden: true }) : null;
+  const refreshBtn = listed ? h('button', {
+    type: 'button', class: 'btn ghost sm icon-only pd-refresh', 'data-testid': 'po-refresh-btn', 'aria-label': t('pd.refresh'), title: t('pd.refreshTip'),
+    onclick: () => forceRefresh(),
+  }, icon('refresh', { size: 16 })) : null;
+  // A refresh, or a write's reading again, running (refreshAfterWrite).
+  let refreshing = false;
+  // The page drawn (what Refresh waits for is known from then on).
+  let barReady = false;
+  const onWriting = () => { if (modal.open) drawRefreshBtn(); };
+
   const onVdocChange = () => {
     if (!modal.open) return;
     // Signed in meanwhile (in the tab Connect opened, or in VDoc itself): read again. Otherwise show what VDoc says now.
@@ -127,9 +143,11 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
     else renderProgress();
   };
   const modal = openModal({
-    title: po ? t('pd.title', { po }) : t('pd.titleRecord'), testId: 'po-details', size: 'xl',
+    title: po ? t('pd.title', { po }) : t('pd.titleRecord'), testId: 'po-details', size: 'xl', headExtra: topBar,
     onClose: () => {
       openDialogs.delete(key);
+      ctx.service.removeEventListener?.('writing', onWriting);
+      topFit?.disconnect();
       ctx.vdoc?.removeEventListener('change', onVdocChange);
       ctx.lockEvents?.removeEventListener('change', onLocks);
       ctx.clock?.removeEventListener('tick', onClock);
@@ -150,7 +168,7 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
   linesPending = !!linesRead;
   if (listed) {
     // Favorites and tags, when shown (Settings & help).
-    markBox = isOn(ctx.settings, 'marks') ? markEditor(order) : null;
+    markBox = isOn(ctx.settings, 'marks') ? markEditor(order, { compact: true }) : null;
     // While files are being sent the dialog stays open, whatever closes it: it would lose what Talentia kept.
     attachBox = attachmentsBlock(ctx, order, {
       session: linesRead.then((r) => (r.lines ? r.session : false), () => null),
@@ -163,9 +181,45 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
         modal.setDismissible(!busy);
         for (const button of footer) button.disabled = busy;
         if (!busy) setCount('files', attachBox.count);
+        drawRefreshBtn();
       },
     });
     paceBox = makePace();
+    topBar.append(...[markBox?.el, h('span', { class: 'pd-top-gap' }), readAgo, refreshBtn].filter(Boolean));
+    ctx.service.addEventListener?.('writing', onWriting);
+  }
+  // Its tags fold into "+N" as the room beside its number changes.
+  const topFit = markBox && typeof ResizeObserver === 'function' ? new ResizeObserver(() => markBox?.fit()) : null;
+  if (topFit) topFit.observe(topBar);
+
+  // "Read 3 min ago": kept up to date with the clock (onClock).
+  function drawReadAgo() {
+    if (!readAgo) return;
+    const a = ageOf(readAt);
+    readAgo.hidden = !a;
+    if (!a) return;
+    readAgo.textContent = t('pd.readAgo', { ago: a.unit === 'now' ? t('df.ago.now') : tn(`df.ago.${a.unit}`, a.n) });
+    const at = new Date(readAt);
+    readAgo.title = t('pd.readTip', { time: `${todayIso(at)} ${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')}` });
+  }
+  drawReadAgo();
+  // Refresh waits while the PO is being read again or written to (here, in a dialog over the page, or its files sent).
+  const refreshBusy = () => refreshing || childOpen || !!attachBox?.busy || !!ctx.service.writingTo?.(order);
+  function drawRefreshBtn() {
+    if (!refreshBtn || !barReady) return;
+    const busy = refreshBusy();
+    // Not `disabled`: a disabled button loses the keyboard's focus. Clicks are ignored all the same.
+    refreshBtn.setAttribute('aria-disabled', String(busy));
+    refreshBtn.classList.toggle('busy', busy);
+    refreshBtn.classList.toggle('spinning', refreshing);
+    refreshBtn.setAttribute('aria-busy', String(refreshing));
+    refreshBtn.title = busy && !refreshing ? t('pd.refreshBusy') : t('pd.refreshTip');
+  }
+  // Refresh (1.83): the PO read again from Talentia as after a write (refreshAfterWrite), what PO Boost kept of it
+  // forgotten first; the page drawn again in place (opened again on the same tab when its layout changed).
+  function forceRefresh() {
+    if (!refreshBtn || refreshBusy()) return null;
+    return refreshAfterWrite(() => '', { force: true, focus: () => (current === 'files' ? 'attachments' : current) });
   }
 
   function makePace() {
@@ -227,7 +281,11 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
     }
   }
   // The month's last hours (1.54): its state says the time left, kept up to date.
-  const onClock = () => { if (modal.open) renderProgress(); };
+  const onClock = () => {
+    if (!modal.open) return;
+    renderProgress();
+    drawReadAgo();
+  };
   const onLocks = () => {
     if (!modal.open) return;
     renderLock();
@@ -254,7 +312,12 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
   let childOpen = false;
   const child = () => {
     childOpen = true;
-    return () => { childOpen = false; afterChild(); };
+    drawRefreshBtn();
+    return () => {
+      childOpen = false;
+      drawRefreshBtn();
+      afterChild();
+    };
   };
   const openReceive = () => openReceiptDialog(ctx, order, {
     onDone: (r) => {
@@ -290,7 +353,14 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
   // it is read, "Updating from Talentia…" and the figures greyed (never shown as current). Its layout changed (received in
   // full, closed, to receive again): opened again as Talentia lists it, once the dialog over it is closed. Not read: the
   // page closed, the user told to open it again. The lists behind it follow (ui/receipt.js listsAfterWrite).
-  const updatingLine = h('div', { class: 'pd-updating', 'data-testid': 'po-updating', role: 'status', hidden: true }, h('span', { class: 'spinner sm' }), h('span', null, t('pd.updating')));
+  const updatingText = h('span', null, t('pd.updating'));
+  const updatingLine = h('div', { class: 'pd-updating', 'data-testid': 'po-updating', role: 'status', hidden: true }, h('span', { class: 'spinner sm' }), updatingText);
+  // What a refresh could not read again (1.83): what is shown stays as read before, said here.
+  const refreshLine = h('div', { class: 'banner warn pd-refresh-failed', 'data-testid': 'po-refresh-failed', role: 'alert', hidden: true });
+  const showRefreshFailed = (text) => {
+    refreshLine.replaceChildren(icon('alert'), h('div', { class: 'grow' }, text || ''));
+    refreshLine.hidden = !text;
+  };
   const doneLine = h('div', { class: 'banner ok pd-done', 'data-testid': 'po-write-done', role: 'status', hidden: true });
   let reopenWith = null;
   const showDone = (text) => {
@@ -315,20 +385,56 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
   };
   const totalText = (r) => () => (r?.outcome === 'received' ? t('pd.done.total', { amount: unitText(r.amount), date: dayOf(r) }) : '');
   const cancelText = (r) => (now) => (r?.outcome === 'cancelled' ? t(now ? 'pd.done.cancel' : 'pd.done.cancelShort', { amount: unitText(r.amount), left: now ? unitText(leftOf(now)) : '' }) : '');
-  async function refreshAfterWrite(textOf = () => '', { row = null, focus = null } = {}) {
+  // `force` (1.83, Refresh): read with refreshOrder (what was kept of it forgotten, after the lists' read under way); its
+  // list row, their snapshot and the ledger follow it (TalentiaService.applyRow), the lists are not read again. Not read:
+  // the page stays as it was, said at its top (never closed). Its lines, receipts, files, notes, linked POs, VDoc and
+  // what services add (ctx.poRefresh) read again too. One at a time (refreshRun).
+  let refreshRun = Promise.resolve();
+  function refreshAfterWrite(textOf = () => '', options = {}) {
+    const run = refreshRun.then(() => rereadNow(textOf, options));
+    refreshRun = run.catch(() => {});
+    return run;
+  }
+  async function rereadNow(textOf, { row = null, focus = null, force = false } = {}) {
+    if (!modal.open) return;
+    refreshing = true;
+    drawRefreshBtn();
+    try {
+      await rereadPage(textOf, { row, focus, force });
+    } finally {
+      refreshing = false;
+      if (modal.open) drawRefreshBtn();
+    }
+  }
+  async function rereadPage(textOf, { row, focus, force }) {
     const pd = modal.el.querySelector('.pd');
+    const unstale = () => {
+      pd?.classList.remove('pd-stale');
+      pd?.removeAttribute('aria-busy');
+      updatingLine.hidden = true;
+    };
     pd?.classList.add('pd-stale');
     pd?.setAttribute('aria-busy', 'true');
+    updatingText.textContent = t(force ? 'pd.refreshing' : 'pd.updating');
     updatingLine.hidden = false;
     doneLine.hidden = true;
+    refreshLine.hidden = true;
     let now = null;
+    let failure = null;
     try {
-      now = await ctx.service.rereadOrder(order, { row });
-    } catch {
+      now = force ? await ctx.service.refreshOrder(order) : await ctx.service.rereadOrder(order, { row });
+    } catch (err) {
+      failure = err;
       now = null;
     }
-    listsAfterWrite(ctx);
+    if (!force) listsAfterWrite(ctx);
     if (!modal.open) return;
+    if (!now && force) {
+      unstale();
+      showRefreshFailed(failure ? t('pd.refresh.failed', { error: errorText(failure) }) : t('pd.refresh.notListed'));
+      return;
+    }
+    if (now) readAt = Date.now();
     if (!now) {
       // Never shown as current: closed (once the dialog over it is), the user told to open it again.
       gone = [textOf(null), t('pd.reopen')].filter(Boolean).join(' ');
@@ -345,11 +451,14 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
     }
     Object.assign(order, now);
     // Its lines, read again too before it is shown current (what each received, what Talentia's menu offers now).
-    const read = await ctx.service.orderLines(order).catch(() => null);
+    let linesFailure = null;
+    const read = await ctx.service.orderLines(order).catch((err) => {
+      linesFailure = err;
+      return null;
+    });
     if (!modal.open) return;
-    pd?.classList.remove('pd-stale');
-    pd?.removeAttribute('aria-busy');
-    updatingLine.hidden = true;
+    unstale();
+    drawReadAgo();
     if (read?.lines) {
       lines = read.lines;
       totalOn = !!read.totalOffered;
@@ -366,8 +475,26 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
     }
     renderProgress();
     readLastBooked();
-    receiptsBox?.reload();
-    showDone(text);
+    if (!force) {
+      receiptsBox?.reload();
+      showDone(text);
+      return;
+    }
+    // Refresh: the rest read again too (each part says itself what it could not read), in the session its lines opened.
+    if (read?.lines) ctx.rememberUnits?.(order, read.lines);
+    const parts = [
+      receiptsBox?.reload(),
+      attachBox?.reload?.(read?.lines ? read.session : null),
+      notesBox?.reload?.(),
+      linksBox?.refresh?.(),
+      inVdoc ? loadVdoc() : null,
+    ];
+    const hooks = ctx.poRefresh ? ctx.poRefresh.run(order).catch((err) => [err]) : Promise.resolve([]);
+    const [failed] = await Promise.all([hooks, Promise.allSettled(parts)]);
+    if (!modal.open) return;
+    drawPlan();
+    const missed = [linesFailure ? `${t('pd.refresh.lines')} (${errorText(linesFailure)})` : null, ...failed.map((err) => errorText(err))].filter(Boolean);
+    showRefreshFailed(missed.length ? t('pd.refresh.partly', { what: missed.join(' · ') }) : '');
   }
   let gone = null;
   function afterChild() {
@@ -743,7 +870,8 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
   // One order whatever the stage (1.83, lib/tab-order.js): a stage leaves out the tabs it does not use, never moves one.
   const tabIds = poTabsOf(stage, (id) => !!sections[id]);
   const uid = key.replace(/[^A-Za-z0-9_-]/g, '-');
-  let current = focus === 'attachments' && tabIds.includes('files') ? 'files' : ['receipts', 'links'].includes(focus) && tabIds.includes(focus) ? focus : 'overview';
+  // `focus`: 'attachments' (after a send), or a tab (a page opened again after a refresh, on the tab it showed).
+  let current = focus === 'attachments' && tabIds.includes('files') ? 'files' : typeof focus === 'string' && tabIds.includes(focus) ? focus : 'overview';
   function select(id, { focusTab = false } = {}) {
     if (!panels[id]) return;
     current = id;
@@ -807,8 +935,12 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
   ctx.lockEvents?.addEventListener('change', onLocks);
   if (stage === 'active' && listed && ctx.lockOf?.(order)) checkLock(false);
   ctx.clock?.addEventListener('tick', onClock);
-  // A companion's receipt plan's items for it (1.69, ui/companion.js).
-  const planEl = stage === 'active' && listed ? planBox(ctx, order) : null;
+  // A companion's receipt plan's items for it (1.69, ui/companion.js), drawn again after a refresh.
+  const planSlot = h('div', { class: 'pd-plan-slot' });
+  function drawPlan() {
+    planSlot.replaceChildren(...[stage === 'active' && listed ? planBox(ctx, order) : null].filter(Boolean));
+  }
+  drawPlan();
   // What a service says of it (1.82, ui/service-po.js): only where a service's manifest declares it. Its receipt plan for
   // this PO and its scoped snapshot open PO Boost's own reviews (ui/service-actions.js), this page closed first.
   const runService = (action, service) => {
@@ -831,7 +963,7 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
   // Received automatically by Talentia when invoiced (1.78): said once, with what it means.
   const autoNote = order && autoReceived(order) ? h('div', { class: 'banner info pd-auto', 'data-testid': 'po-auto-note' }, icon('zap'),
     h('div', { class: 'grow' }, h('b', null, t('auto.short')), ' ', t('auto.help'), ' ', guideLink('auto', { dialog: true }))) : null;
-  modal.setContent(h('div', { class: 'pd', 'data-stage': stage }, updatingLine, doneLine, head, autoNote, lockBox, missingBox, planEl, svcPoBox?.el || null, facts, renewNote, markBox?.el || null, ownerBox?.el || null, main));
+  modal.setContent(h('div', { class: 'pd', 'data-stage': stage }, updatingLine, doneLine, refreshLine, head, autoNote, lockBox, missingBox, planSlot, svcPoBox?.el || null, facts, renewNote, ownerBox?.el || null, main));
   footer = [
     onUseAgain ? h('button', { type: 'button', class: 'btn', 'data-testid': 'po-details-use', onclick: () => { modal.close(); onUseAgain(); } }, icon('copy', { size: 16 }), t('or.useAgain')) : null,
     onRenew && stage === 'active' ? h('button', { type: 'button', class: 'btn', 'data-testid': 'po-details-renew', title: t('rn.renewTipShort'), onclick: () => { modal.close(); onRenew(); } }, icon('calendar', { size: 16 }), t('rn.renew')) : null,
@@ -856,6 +988,8 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
     h('button', { type: 'button', class: 'btn primary', 'data-testid': 'po-details-close', onclick: () => modal.close() }, t('g.done')),
   ].filter(Boolean);
   modal.setFooter(footer);
+  barReady = true;
+  drawRefreshBtn();
   renderProgress();
   if (notice) showDone(notice);
   // Asked to receive it (1.77): its Receive, as its button opens it; otherwise its page says why it is not to receive.

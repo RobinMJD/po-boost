@@ -1471,6 +1471,68 @@ describe('what a PO\'s page reads, kept for the page (1.66)', () => {
   });
 });
 
+describe('a PO\'s page\'s Refresh (1.83, refreshOrder)', () => {
+  it('forgets what was kept of the PO (a read under way is not kept either), reads it again and applies it to the lists', async (t) => {
+    const { mock, service } = await connectedService(t, { orders: [approved({ numeroEngagement: '96311', libelle: 'TEST - before', montantEngage: 1000 })] });
+    const order = service.orders.find((o) => o.number === '96311');
+    await service.orderLines(order);
+    assert.ok(service.cachedDetail('lines', order));
+    const readBefore = service.orderReadAt(order);
+    assert.ok(readBefore > 0, 'read with its list');
+    orderNumbered(mock, '96311').raw.libelle = 'TEST - after';
+    let told = 0;
+    service.addEventListener('orders', () => { told += 1; });
+    const late = service.orderHistory(order);
+    const now = await service.refreshOrder(order);
+    await late;
+    assert.equal(now.description, 'TEST - after');
+    assert.equal(service.orders.find((o) => o.number === '96311').description, 'TEST - after', 'its row in the lists');
+    assert.deepEqual(['lines', 'history'].map((k) => service.cachedDetail(k, order)), [undefined, undefined]);
+    assert.ok(told >= 1, 'the lists told');
+    assert.ok(service.orderReadAt(order) >= readBefore);
+  });
+
+  it('waits for the lists\' read under way; a list not read is said, the PO no longer listed is null', async (t) => {
+    const { service } = await connectedService(t, { orders: [approved({ numeroEngagement: '96312', montantEngage: 1000 })] });
+    const order = service.orders.find((o) => o.number === '96312');
+    let release;
+    service.refreshTail = new Promise((resolve) => { release = resolve; });
+    let reads = 0;
+    const reread = service.rereadOrder.bind(service);
+    service.rereadOrder = (...args) => { reads += 1; return reread(...args); };
+    const read = service.refreshOrder(order);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.equal(reads, 0, 'not beside the lists\' read');
+    release();
+    assert.equal((await read).number, '96312');
+    service.rereadOrder = reread;
+    // Neither list read: said, never null (null would say no list holds it).
+    service.readReceptionList = async () => ({ orders: [], complete: false, ok: false, session: null, error: new Error('list down') });
+    service.rowAfterTotal = async () => { throw new TalentiaError(ErrorKind.NETWORK, 'TEST - Talentia did not answer'); };
+    await assert.rejects(service.refreshOrder(order), /did not answer/);
+    assert.ok(service.orders.some((o) => o.number === '96312'), 'its row kept as it was');
+    // Read, and no list holds it.
+    service.rowAfterTotal = async () => null;
+    assert.equal(await service.refreshOrder(order), null);
+    // Without a connection: signed out.
+    const alone = new TalentiaService({ baseUrl: 'http://127.0.0.1:9' });
+    await assert.rejects(alone.refreshOrder(order), (err) => err.kind === ErrorKind.SIGNED_OUT);
+  });
+
+  it('says which POs are being written to (writingTo, \'writing\')', async (t) => {
+    const { service } = await connectedService(t, { orders: [approved({ numeroEngagement: '96313', montantEngage: 1000 })] });
+    const order = service.orders.find((o) => o.number === '96313');
+    const told = [];
+    service.addEventListener('writing', (e) => told.push(e.detail.running));
+    assert.equal(service.writingTo(order), false);
+    await service.writing(order, async () => { assert.equal(service.writingTo(order), true); });
+    assert.equal(service.writingTo(order), false);
+    assert.deepEqual(told, [true, false]);
+    await assert.rejects(service.writing(order, async () => { throw new Error('TEST - refused'); }), /refused/);
+    assert.equal(service.writingTo(order), false, 'a write that failed too');
+  });
+});
+
 describe('the windows PO Boost keeps, refused as an old page\'s are (1.64.1)', () => {
   it('line lookups and the codes\' check: the PO view opened again in a new window', async (t) => {
     const { mock, service } = await connectedService(t);

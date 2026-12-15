@@ -246,6 +246,10 @@ export class TalentiaService extends EventTarget {
     this.viewed = new Set();
     // When Talentia's usual lists were last read live (setOrders), or 0.
     this.ordersAt = 0;
+    // When each PO was read alone since (applyRow, 1.83), by detailKey; and the writes to POs running now, by detailKey
+    // (writing): told as 'writing'.
+    this.rowsAt = new Map();
+    this.writesOn = new Map();
     // Receipt pages open in Talentia (each locks its PO until Réceptionner or Abandonner, observed 2026-11-28): released
     // when their receipt is left, and all at once when PO Boost's page closes (releaseReceipts).
     this.openReceipts = new Set();
@@ -1538,6 +1542,7 @@ export class TalentiaService extends EventTarget {
     const source = listedAsOf(row.raw) || (String(row.status) === '2' ? 'reception' : before?.source || 'reception');
     const now = { ...(before || {}), ...row, source, mine: before?.mine ?? isMine(row, this.state.requester) };
     this.forgetDetails(now);
+    this.rowsAt.set(this.detailKey(now), Date.now());
     if (this.orders) {
       const others = this.orders.filter((o) => !same(o));
       this.orders = source === 'reception' ? [...others, now] : others;
@@ -1553,17 +1558,58 @@ export class TalentiaService extends EventTarget {
 
   // `order` read again from Talentia now (1.77, a PO's page after a write): `row` when a write just read it, else its row
   // in its company's receipts list, else in the PO management list's "Tous"; applied (applyRow). Null when no list holds it.
-  async rereadOrder(order, { row = null } = {}) {
+  // `strict` (1.83, refreshOrder): a list that could not be read is thrown (null: read, and no list holds it).
+  async rereadOrder(order, { row = null, strict = false } = {}) {
     const company = String(order.company || this.company);
     const same = (o) => sameOrder(o, order) && (!o.company || String(o.company) === company);
     let now = row && same(row) ? row : null;
     // Not read (Talentia's lists refused or failed): null, never the old figures as current.
     if (!now) {
-      const list = await this.readReceptionList(null, [company]).catch(() => null);
+      const list = await this.readReceptionList(null, [company]).catch((err) => {
+        if (strict) throw err;
+        return null;
+      });
       if (list?.ok) now = list.orders.find(same) || null;
     }
-    if (!now) now = await this.rowAfterTotal(order, company).catch(() => null);
+    if (!now) {
+      now = await this.rowAfterTotal(order, company).catch((err) => {
+        if (strict) throw err;
+        return null;
+      });
+    }
     return now ? this.applyRow(now) : null;
+  }
+
+  // A PO's page's Refresh (1.83): what was kept of `order` forgotten (a read under way is not kept either), then the PO
+  // read again as after a write (rereadOrder, strict): its row in the lists PO Boost holds, their snapshot and the ledger
+  // follow (applyRow). After the lists' read under way, never beside it (refreshTail, as exportLists). Resolves to the row
+  // as the lists now hold it, null when no list holds it; a list not read is thrown.
+  refreshOrder(order) {
+    if (!this.client) return Promise.reject(new TalentiaError(ErrorKind.SIGNED_OUT, 'Not connected', { i18n: { key: 'err.notConnected' } }));
+    this.forgetDetails(order);
+    this.detailWrites += 1;
+    const read = this.refreshTail.then(() => {
+      this.forgetDetails(order);
+      this.detailWrites += 1;
+      return this.rereadOrder(order, { strict: true });
+    });
+    this.refreshTail = read.catch(() => {});
+    return read;
+  }
+
+  // When what PO Boost holds of `order`'s row was read (ms, 0: not known): read alone since the lists (applyRow), else with
+  // its list.
+  orderReadAt(order) {
+    if (!order?.number) return 0;
+    const alone = this.rowsAt.get(this.detailKey(order)) || 0;
+    const closed = this.closedOrders?.orders?.some((o) => sameOrder(o, order) && String(o.company || '') === String(order.company || '')) ? this.closedOrders.at || 0 : 0;
+    const listed = order.source === 'reception' || !closed ? this.ordersAt || 0 : closed;
+    return Math.max(alone, listed);
+  }
+
+  // Whether a write to `order` is running (writing).
+  writingTo(order) {
+    return !!order?.number && (this.writesOn.get(this.detailKey(order)) || 0) > 0;
   }
 
   // ---------------------------------------------------------------- what PO pages read, kept for this page (1.66)
@@ -1613,11 +1659,19 @@ export class TalentiaService extends EventTarget {
   async writing(order, run) {
     this.forgetDetails(order);
     this.detailWrites += 1;
+    const key = this.detailKey(order);
+    const tell = (n) => {
+      if (n > 0) this.writesOn.set(key, n);
+      else this.writesOn.delete(key);
+      this.dispatchEvent(new CustomEvent('writing', { detail: { key, running: n > 0 } }));
+    };
+    tell((this.writesOn.get(key) || 0) + 1);
     try {
       return await run();
     } finally {
       this.detailWrites += 1;
       this.forgetDetails(order);
+      tell((this.writesOn.get(key) || 0) - 1);
     }
   }
 

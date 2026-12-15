@@ -189,12 +189,13 @@ export function createLinks({ service, store, events = null, busy = () => false,
 
   // The texts of the POs `refs` read when not read for OWNER_RESCAN_MS (a PO's Linked POs tab: whether the other side
   // says the link), one at a time, those Talentia's lists hold and can hold texts for. Resolves to how many were read.
-  async function check(refs) {
+  // `force` (1.83, a PO's page's Refresh): however lately they were read.
+  async function check(refs, { force = false } = {}) {
     let n = 0;
     for (const r of refs) {
       const ref = refOf(r);
       const e = ref ? cache[refKey(ref)] : null;
-      if (!ref || (e && Date.now() - e.readAt < OWNER_RESCAN_MS)) continue;
+      if (!ref || (!force && e && Date.now() - e.readAt < OWNER_RESCAN_MS)) continue;
       const order = listed(ref);
       if (!order || !canHoldOwnerText(order) || busy()) continue;
       try {

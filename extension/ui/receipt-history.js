@@ -332,5 +332,5 @@ export function receiptHistory(ctx, order, { units = () => null, onChanged = nul
   render();
   load();
   loadHistory();
-  return { el, render, reload: () => { load(); loadHistory(); }, dispose: () => { disposed = true; } };
+  return { el, render, reload: () => Promise.all([load(), loadHistory()]), dispose: () => { disposed = true; } };
 }

@@ -2515,6 +2515,25 @@ button.ov-lead-stat:not(:disabled):hover { border-color: var(--primary); }
 .pd-updating { display: flex; gap: 8px; align-items: center; font-size: 13px; color: var(--muted); margin-bottom: 10px; }
 .pd-updating[hidden], .pd-done[hidden] { display: none; }
 .pd.pd-stale > :not(.pd-updating):not(.pd-done) { opacity: .45; pointer-events: none; transition: opacity .15s; }
+.pd-refresh-failed[hidden] { display: none; }
+.pd-plan-slot { display: contents; }
+/* A PO's top bar (1.83): its star and tags on one line ("+N" for those that do not fit), when it was read and Refresh. */
+.modal-head:has(> .pd-top) { gap: 12px; }
+.modal-head:has(> .pd-top) h2 { flex: none; white-space: nowrap; }
+.modal-head:has(> .pd-top) .modal-help { margin-left: 0; }
+.pd-top { flex: 1 1 0; min-width: 0; display: flex; align-items: center; gap: 10px; }
+.pd-top .mk-tags.compact { flex: 0 1 auto; min-width: 0; margin-top: 0; min-height: 28px; padding: 2px; gap: 6px; flex-wrap: nowrap; overflow: hidden; }
+.pd-top .mk-tags.compact.open { flex-wrap: wrap; overflow: visible; }
+.mk-tags.compact .tag-chip, .mk-tags.compact .mk-add, .mk-tags.compact .mk-more { flex: none; }
+.mk-tags.compact .mk-add, .mk-tags.compact .mk-more { height: 26px; }
+.mk-tags.compact .mk-add { width: 26px; }
+.mk-more { min-width: 30px; padding: 0 8px; font-size: 12px; font-weight: 650; }
+.pd-top-gap { margin-left: auto; }
+.pd-read-ago { flex: none; font-size: 12.5px; color: var(--muted); white-space: nowrap; }
+.pd-refresh.busy { opacity: .55; cursor: not-allowed; }
+.pd-refresh.spinning { cursor: progress; }
+.pd-refresh.spinning .icon { animation: spin 1s linear infinite; }
+@media (prefers-reduced-motion: reduce) { .pd-refresh.spinning .icon { animation: none; } }
 .pd-done { margin-bottom: 12px; }
 /* 1.77: a final receipt chosen in a receipt review: its PO's group in red, its note under the head. */
 .seg button[aria-checked="true"] { background: var(--surface); color: var(--text); box-shadow: var(--shadow); }
