@@ -67,6 +67,7 @@ import { savedViewsNav } from './ui/saved-views.js';
 import { companiesSetting, scopeKey, scopeCompanies } from './lib/companies.js';
 import { showCompanyColumn } from './lib/stages.js';
 import { financeCompany } from './ui/companies.js';
+import { watchServiceRequests, planKey } from './ui/service-actions.js';
 
 const VERSION = chrome.runtime.getManifest().version;
 
@@ -1110,9 +1111,14 @@ store.onChange((changes) => {
   }
   if (changes[store.KEYS.renewHidden]) renewHiddenChanged(changes[store.KEYS.renewHidden].newValue);
   if (changes[store.KEYS.companionPlan]) {
-    ctx.companionPlan = changes[store.KEYS.companionPlan].newValue ?? null;
+    const next = changes[store.KEYS.companionPlan].newValue ?? null;
+    // Another plan (from another tab, a file, removed): no ETag kept for the one before applies (1.75.2).
+    if (planKey(next) !== planKey(ctx.companionPlan)) ctx.planEtags = {};
+    ctx.companionPlan = next;
     ctx.planEvents.dispatchEvent(new Event('change'));
   }
+  // The results waiting for a service (1.75): sent or added from another tab, the banners follow.
+  if (changes[store.KEYS.serviceOutbox]) ctx.planEvents.dispatchEvent(new Event('outbox'));
   if (changes[store.KEYS.receiptLocks]) {
     ctx.receiptLocks = locksOf(changes[store.KEYS.receiptLocks].newValue);
     ctx.lockEvents.dispatchEvent(new Event('change'));
@@ -1183,6 +1189,8 @@ for (const type of ['dragover', 'drop']) {
   window.addEventListener('hashchange', renderRoute);
   // The first start (also the first after the update that brought views): Simplified or Advanced, asked once.
   if (!hasChosenView(ctx.settings)) welcome = openWelcome(ctx);
+  // A service's page that offered something, or the toolbar's popup (1.75, ui/service-actions.js): its request, for this tab.
+  watchServiceRequests(ctx).catch(() => {});
   await ctx.connect();
 })();
 

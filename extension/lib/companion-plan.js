@@ -22,6 +22,11 @@ export const STALE_TOLERANCE = 0.001;
 const CODE_RE = /^[A-Za-z0-9_-]{1,20}$/;
 const LINE_RE = /^[A-Za-z0-9_-]{1,30}$/;
 const REF_RE = /^[A-Za-z0-9_.:-]{1,64}$/;
+// An item's ref (1.76): a line's, or a person's share of it (`<lineRef>/p/<12 hex digits>`, a plan read for one person,
+// as the tracker 0.30.0 makes it).
+export const ITEM_REF_RE = /^[A-Za-z0-9_.:-]{1,64}(\/p\/[a-f0-9]{12})?$/;
+// Whether an item is a person's share of its line.
+export const isShare = (item) => /\/p\/[a-f0-9]{12}$/.test(String(item?.ref ?? ''));
 const REASON_RE = /^[a-z][a-z0-9_]{0,39}$/;
 const MONTH_RE = /^(\d{4})-(0[1-9]|1[0-2])$/;
 const INVISIBLE = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g;
@@ -49,7 +54,7 @@ function itemOf(raw, i, problems) {
   const path = `items[${i}]`;
   const bad = (key, field) => { problems.push({ key, path: field ? `${path}.${field}` : path }); return null; };
   if (!isMap(raw)) return bad('cpl.err.item');
-  if (typeof raw.ref !== 'string' || !REF_RE.test(raw.ref)) return bad('cpl.err.ref', 'ref');
+  if (typeof raw.ref !== 'string' || !ITEM_REF_RE.test(raw.ref)) return bad('cpl.err.ref', 'ref');
   if (!Number.isInteger(raw.revision) || raw.revision < 0 || raw.revision > 1e6) return bad('cpl.err.revision', 'revision');
   if (!PLAN_STATUSES.includes(raw.status)) return bad('cpl.err.status', 'status');
   if (typeof raw.company !== 'string' || !CODE_RE.test(raw.company)) return bad('cpl.err.company', 'company');
@@ -62,11 +67,16 @@ function itemOf(raw, i, problems) {
   if (q == null) {
     if (raw.unit !== 'deliverable' && !attention) return bad('cpl.err.quantity', 'quantity');
   } else if (typeof q !== 'number' || !Number.isFinite(q) || q < 0 || q > PLAN_LIMITS.quantity) return bad('cpl.err.quantity', 'quantity');
-  else if (raw.unit === 'day' && !steps(q, 4)) return bad('cpl.err.quarter', 'quantity');
+  // Days in quarter days, or else four decimals at most: a quantity not in quarter days is shown to check (1.74).
+  else if (raw.unit === 'day' && !decimals4(q)) return bad('cpl.err.quarter', 'quantity');
   else if (raw.unit === 'month' && !steps(q, 2)) return bad('cpl.err.half', 'quantity');
   else if (raw.unit === 'deliverable' && q !== 1) return bad('cpl.err.deliverable', 'quantity');
   const at = raw.lineReceivedAtPlan;
   if (at != null && (typeof at !== 'number' || !Number.isFinite(at) || at < 0 || at > 100000 || !decimals4(at))) return bad('cpl.err.receivedAtPlan', 'lineReceivedAtPlan');
+  // What was validated, and received of it (1.76: "Received 8 of 16"), in the item's unit; optional.
+  const amount = (v) => v == null || (typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 100000 && decimals4(v));
+  if (!amount(raw.validated)) return bad('cpl.err.validated', 'validated');
+  if (!amount(raw.received)) return bad('cpl.err.validated', 'received');
   const reason = raw.reason == null ? null : raw.reason;
   if (attention ? typeof reason !== 'string' || !REASON_RE.test(reason) : reason != null && (typeof reason !== 'string' || !REASON_RE.test(reason))) return bad('cpl.err.reason', 'reason');
   const poLabel = text(raw.poLabel, 200);
@@ -96,7 +106,7 @@ function itemOf(raw, i, problems) {
   if (raw.approvedAt != null && !validInstant(raw.approvedAt)) return bad('cpl.err.date', 'approvedAt');
   return {
     ref: raw.ref, revision: raw.revision, status: raw.status, company: raw.company, poNumber: raw.poNumber, lineId, unit: raw.unit, quantity: q ?? null,
-    lineReceivedAtPlan: at ?? null, reason, poLabel, lineLabel, waitingFor, components, people, approvedAt: raw.approvedAt ?? null,
+    lineReceivedAtPlan: at ?? null, validated: raw.validated ?? null, received: raw.received ?? null, reason, poLabel, lineLabel, waitingFor, components, people, approvedAt: raw.approvedAt ?? null,
   };
 }
 
@@ -127,16 +137,18 @@ export function parsePlan(input, { today, settings = {}, name = '', now = Date.n
     if (item) items.push(item);
     if (problems.length >= 10) break;
   }
-  // One item per line to receive: two approved for the same line could not both fill it in.
-  const seen = new Set();
+  // One item per line to receive: two approved for the same line could not both fill it in; but people's shares of one
+  // line may be (1.76.1), and a line's own item beside them (what is carried over): the review adds them up per line.
+  const seen = new Map();
   const refs = new Set();
   for (const [i, it] of items.entries()) {
     if (refs.has(it.ref)) problems.push({ key: 'cpl.err.duplicateRef', path: `items[${i}].ref` });
     refs.add(it.ref);
     if (it.status !== 'approved') continue;
     const key = `${it.company}|${it.poNumber}|${it.lineId}`;
-    if (seen.has(key)) problems.push({ key: 'cpl.err.duplicateLine', path: `items[${i}]`, params: { po: it.poNumber } });
-    seen.add(key);
+    const before = seen.get(key);
+    if (before && !isShare(before) && !isShare(it)) problems.push({ key: 'cpl.err.duplicateLine', path: `items[${i}]`, params: { po: it.poNumber } });
+    if (!before || isShare(before)) seen.set(key, it);
   }
   if (problems.length) return { problems: problems.slice(0, 10) };
   const closesOn = raw.closesOn ?? null;

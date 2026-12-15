@@ -23,7 +23,7 @@ import { openPoDrill, drillMeasure } from '../ui/po-drill.js';
 import { closingPack, closingMonthOf } from '../lib/closing.js';
 import { validationDayOf, isMonth } from '../lib/receipt-months.js';
 import { financeAlso, coveredChip, scopeLabel } from '../ui/covered.js';
-import { companionFilesOn, companionExportCard } from '../ui/companion.js';
+import { snapshotFilesOn, companionExportCard } from '../ui/companion.js';
 
 const ICONS = Object.freeze({
   pos: 'list', open: 'truck', notInvoiced: 'fileText', approval: 'clock', supplierMonths: 'barChart', yoy: 'trendUp', dormant: 'alert', leadTimes: 'activity',
@@ -270,13 +270,11 @@ export function renderReports(ctx, root) {
       h('p', { class: 'help rp-closing-note' }, t('rp.closing.note')));
   }
 
-  // The snapshot for the organization's companion service (1.69, ui/companion.js): its POs in Talentia's lists as read now.
+  // The snapshot for the organization's companion service (1.69, ui/companion.js): every PO of its scope, read from
+  // Talentia when it exports (1.76.2).
   function companionCard() {
-    if (!companionFilesOn(ctx)) return null;
-    return companionExportCard(ctx, {
-      orders: () => (service.state.status === 'connected'
-        ? [...(service.orders || []), ...(service.closedOrders?.company === service.scope ? service.closedOrders.orders || [] : [])] : []),
-    });
+    if (!snapshotFilesOn(ctx)) return null;
+    return companionExportCard(ctx);
   }
 
   function empty() {

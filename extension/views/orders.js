@@ -3,6 +3,7 @@ import { toast, confirmDialog, busyClick, progressPanel, connectPanel, copyText,
 import { rowMenu, rowOpener, followRowMenu } from '../ui/row-menu.js';
 import { poMenu, managedItem } from '../ui/po-actions.js';
 import { t, tn, getLanguage, relativeTime, errorText } from '../lib/i18n.js';
+import { ageOf } from '../lib/freshness.js';
 import { draftTotal, cloneAsNewDraft, isEmptyDraft, copiedFromOrder } from '../lib/model.js';
 import { displayMoney, displayDate, todayIso } from '../lib/format.js';
 import * as store from '../lib/store.js';
@@ -37,10 +38,13 @@ import { recall, remember, forget, remembers } from '../lib/prefs-memory.js';
 import { scopeCompanies } from '../lib/companies.js';
 import { companyText, manyCompanies } from '../ui/companies.js';
 import { createPreloader } from '../ui/po-preload.js';
-import { viewsMenu } from '../ui/saved-views.js';
+import { viewsMenu, viewItems } from '../ui/saved-views.js';
 import { findView, viewState, sameViewState } from '../lib/saved-views.js';
-import { knownName } from '../ui/people.js';
-import { companionFilesOn, importPlanButton, planBanner, planChips } from '../ui/companion.js';
+import { knownName, nameOfLogin } from '../ui/people.js';
+import { companionFilesOn, importPlanButton, planBanner, planChips, planNow } from '../ui/companion.js';
+import { openPlanReview } from '../ui/receipt-review.js';
+import { outboxDialog, waitingResults } from '../ui/service-actions.js';
+import { serviceName } from '../lib/services.js';
 import { linksCount, linkedText } from '../ui/links.js';
 
 // Purchase orders (1.24): every PO in one place, by stage (lib/stages.js), each stage showing what matters there.
@@ -94,6 +98,8 @@ export function renderOrders(ctx, root) {
   let forceVdoc = false;
   // The rows drawn last (for Export), and what decided each PO's stage (VDoc changing it redraws the page).
   let shownRows = [];
+  // The rows the stages were last counted from (Refresh's tint, 1.74).
+  let tabRows = [];
   let stagesSeen = '';
   // Every row the page can show, and what they were built from: kept while only how they are shown changes (the search,
   // a quick filter, the stage, the order), built again once anything they come from does (1.64.1).
@@ -105,10 +111,10 @@ export function renderOrders(ctx, root) {
   let barSig = '';
 
   const tabsEl = h('div', { class: 'tabs stage-tabs', role: 'tablist', 'aria-label': t('or.stages') });
-  const toolbar = h('div', { class: 'toolbar' });
+  const toolbar = h('div', { class: 'toolbar or-toolbar', 'data-testid': 'orders-toolbar' });
   const filterBar = h('div');
   const marksBar = h('div');
-  const filterRow = h('div', { class: 'filter-row' }, filterBar, marksBar);
+  const filterRow = h('div', { class: 'filter-row', 'data-testid': 'orders-chips' }, filterBar, marksBar);
   const notices = h('div');
   const bulkEl = h('div', { class: 'bulk-host', 'data-testid': 'bulk-host' });
   const body = h('div', { class: 'orders-body' });
@@ -116,12 +122,16 @@ export function renderOrders(ctx, root) {
     class: 'input search', type: 'search', placeholder: t('or.search'), 'aria-label': t('or.search'), 'data-testid': 'orders-filter',
     oninput: (e) => { search = e.target.value; paint(); },
   });
-  // The list's tools are icons, each named on hover and for screen readers: the list keeps the screen (1.35).
+  // Refresh (1.74): in the head, beside the stages and Active's main action, named, with how old the list is (as the top
+  // bar's data chip says it); "Reading…" while Talentia is read, tinted while the list shown is as last read.
+  const refreshIcon = h('span', { class: 'rf-icon' }, icon('refresh', { size: 16 }));
+  const refreshLabel = h('span', { class: 'rf-label' }, t('or.refresh'));
+  const refreshAge = h('span', { class: 'rf-age', 'data-testid': 'orders-refresh-age' });
   const refreshBtn = h('button', {
-    type: 'button', class: 'btn icon-only', 'data-testid': 'orders-refresh', title: t('or.refreshTip'), 'aria-label': t('or.refreshTip'),
+    type: 'button', class: 'btn rf-btn', 'data-testid': 'orders-refresh', title: t('or.refreshTip'),
     // The page shows the wait (Talentia's steps): the button only waits with it.
     onclick: busyClick(() => refreshTalentia(), { quiet: true }),
-  }, icon('refresh', { size: 16 }));
+  }, refreshIcon, h('span', { class: 'rf-text' }, refreshLabel, refreshAge));
   // The list as shown (its stage, filters and order), each PO's state as the list says it (Reports on), with the columns
   // shown or the user's own (ui/po-export.js).
   const exportBtn = h('button', {
@@ -135,10 +145,39 @@ export function renderOrders(ctx, root) {
   let dueRows = [];
   const receiveMonthBtn = h('button', {
     type: 'button', class: 'btn primary', 'data-testid': 'orders-receive-month', hidden: true,
-    onclick: () => openBatchReceipt(ctx, dueRows.map((r) => r.o), { onDone: afterReceipt(ctx) }),
+    onclick: () => {
+      const batch = () => openBatchReceipt(ctx, dueRows.map((r) => r.o), { onDone: afterReceipt(ctx) });
+      // A receipt plan for this month (1.74): its review first, this screen one click away.
+      if (planImport && planNow(ctx)) reviewPlan({ onWithout: batch });
+      else batch();
+    },
   }, icon('truck', { size: 16 }), h('span'));
-  // A companion's receipt plan imported from a file (1.69, ui/companion.js): Active, with the companion's file exchange.
-  const planImport = companionFilesOn(ctx) ? importPlanButton(ctx) : null;
+  // A service's receipt plan imported from a file (1.69, ui/companion.js): Active, with a service allowed to send plans; its
+  // review opens once imported (1.74, ui/receipt-review.js).
+  const planImport = companionFilesOn(ctx) ? importPlanButton(ctx, { onImported: () => reviewPlan() }) : null;
+  // The review of the plan in use, on Talentia's lists read live (not those kept: 1.66).
+  function reviewPlan({ onWithout = null, live = null } = {}) {
+    if (!connected() || !stageReady('active') || keptAt() != null) {
+      toast(t('ls.receiveWait'), 'info', 6000);
+      return;
+    }
+    openPlanReview(ctx, {
+      orders: () => [...(service.orders || []), ...(service.closedOrders?.company === service.scope ? service.closedOrders.orders || [] : [])],
+      onDone: afterReceipt(ctx), onWithout, live,
+    });
+  }
+  // A plan read live from its service's tab (1.75, ui/service-actions.js): its review opened once Active's lists are read.
+  function reviewPending() {
+    const p = ctx.pendingReview;
+    if (!p || destroyed || stage !== 'active' || !connected() || !stageReady('active') || keptAt() != null) return;
+    ctx.pendingReview = null;
+    reviewPlan({ live: { tabId: p.tabId, request: p.request, service: p.service, scope: p.scope || {} } });
+  }
+  const onPlanReview = () => { if (!destroyed) reviewPending(); };
+  // The results waiting to send to a service (1.75): a banner on Active, Send opens their dialog.
+  let waiting = [];
+  const readWaiting = () => waitingResults(ctx).then((w) => { waiting = w; if (!destroyed && local) renderNotices(); }, () => {});
+  const onOutbox = () => readWaiting();
   // Covering for colleagues (1.34): their POs count as the user's own (Mine, the receipts to do), here, at Home and in
   // quick search; chosen from the colleagues Talentia's lists show.
   const covering = () => coveringOf(ctx.settings);
@@ -177,7 +216,19 @@ export function renderOrders(ctx, root) {
     onclick: () => columnsDialog(ctx, stage, () => paint()),
   }, icon('columns', { size: 16 }));
   // Views saved (1.66, ui/saved-views.js): this one saved, another opened (its address: the page opens on it).
-  const viewsEl = viewsMenu(ctx, { state: () => currentState(), current: () => activeView?.id || null, onOpen: (view) => ctx.navigate('orders', { stage: view.state.stage, filter: view.state.filter, view: view.id }) });
+  const viewOpts = { state: () => currentState(), current: () => activeView?.id || null, onOpen: (view) => ctx.navigate('orders', { stage: view.state.stage, filter: view.state.filter, view: view.id }) };
+  const viewsEl = viewsMenu(ctx, viewOpts);
+  // The view tools in one group (1.74.1), and, when the list is narrower, all of them in one View menu instead.
+  const toolsGroup = h('div', { class: 'tb-tools', role: 'group', 'aria-label': t('or.viewTools') });
+  const viewMenuBtn = h('button', { type: 'button', class: 'btn tb-viewmenu', 'data-testid': 'orders-view-menu', title: t('or.viewTools') },
+    icon('sliders', { size: 16 }), h('span', null, t('or.viewMenu')), icon('chevronDown', { size: 14 }));
+  const viewMenu = attachMenu(viewMenuBtn, (close) => [
+    stage !== 'drafts' ? menuItem({ iconName: 'columns', title: t('cols.button'), testId: 'view-menu-columns', onClick: () => { close(); columnsDialog(ctx, stage, () => paint()); } }) : null,
+    stage !== 'drafts' && on('reports') ? menuItem({ iconName: 'download', title: t('or.exportTip'), testId: 'view-menu-export', onClick: () => { close(); exportBtn.click(); } }) : null,
+    stage !== 'drafts' ? h('div', { class: 'menu-sep', role: 'separator' }) : null,
+    ...viewItems(ctx, viewOpts, close),
+  ].filter(Boolean));
+  viewMenu.wrap.classList.add('tb-viewmenu-wrap');
   // Every filter back to how the list opens (1.66), the choices remembered forgotten: shown while one is set.
   const resetBtn = h('button', { type: 'button', class: 'btn ghost', 'data-testid': 'orders-reset-filters', title: t('or.resetFiltersTip'), hidden: true, onclick: () => resetFilters() },
     icon('x', { size: 16 }), h('span', null, t('or.resetFilters')));
@@ -244,7 +295,9 @@ export function renderOrders(ctx, root) {
   const titleEl = h('h1', { title: t('or.subtitle') }, t('or.title'));
   // Active's main action at the end of the title's line (1.66), not alone on a line of the tools when they wrap.
   receiveMonthBtn.classList.add('orders-head-action');
-  const headEl = h('div', { class: 'orders-head' }, titleEl, tabsEl, receiveMonthBtn);
+  // The page's actions (1.74.1): Refresh, Import receipt plan (Active), then its main one.
+  const headActions = h('div', { class: 'orders-head-actions' }, refreshBtn, planImport, receiveMonthBtn);
+  const headEl = h('div', { class: 'orders-head' }, titleEl, tabsEl, headActions);
   root.append(headEl, toolbar, filterRow, notices, vdocBanner, bulkEl, body);
 
   // The title and the stages on one line: when they would not fit, the stages lose their icons. (New purchase order is
@@ -253,14 +306,26 @@ export function renderOrders(ctx, root) {
     if (!headEl.isConnected) return;
     headEl.classList.remove('tight');
     if (tabsEl.getBoundingClientRect().top > titleEl.getBoundingClientRect().top + 4) headEl.classList.add('tight');
-    // Receive this month (1.66): its count alone beside the stages when its words would put it on a line of its own.
+    // Receive this month (1.66): its count alone beside the stages when its words would put it on a line of its own;
+    // Refresh (1.74) gives way first: its age, then its word (an icon, named on hover).
     const label = receiveMonthBtn.lastChild;
     label.textContent = receiveMonthBtn.dataset.full || '';
     receiveMonthBtn.classList.remove('compact');
-    if (!receiveMonthBtn.hidden && receiveMonthBtn.getBoundingClientRect().top > tabsEl.getBoundingClientRect().top + 4) {
+    refreshBtn.classList.remove('rf-short', 'rf-icon-only');
+    planImport?.classList.remove('compact');
+    // In turn, until they fit beside the stages: the stages' icons, Refresh's age (then in its tooltip), Receive this
+    // month's words, Import receipt plan's words (then its tooltip), Refresh's word. Still on a line of their own:
+    // Refresh keeps its word there.
+    const wraps = () => headActions.getBoundingClientRect().top > tabsEl.getBoundingClientRect().top + 4;
+    if (wraps()) headEl.classList.add('tight');
+    if (wraps()) refreshBtn.classList.add('rf-short');
+    if (!receiveMonthBtn.hidden && wraps()) {
       label.textContent = receiveMonthBtn.dataset.short || '';
       receiveMonthBtn.classList.add('compact');
     }
+    if (planImport && !planImport.hidden && wraps()) planImport.classList.add('compact');
+    if (wraps()) refreshBtn.classList.add('rf-icon-only');
+    if (wraps()) refreshBtn.classList.remove('rf-icon-only');
   };
   let headWidth = 0;
   const headObserver = typeof ResizeObserver === 'function' ? new ResizeObserver(([entry]) => {
@@ -864,6 +929,7 @@ export function renderOrders(ctx, root) {
   // ----- the page's parts
 
   function renderTabs(rows) {
+    tabRows = rows;
     // What each Talentia stage still waits for (1.66): its mark says it, in place of its count until first known (its
     // count beside it while read again). In approval: the entry list; Active: the receipts list; Closed: the full list;
     // All: the three. Drafts never; signed out, none.
@@ -902,36 +968,82 @@ export function renderOrders(ctx, root) {
       n == null ? (wait ? h('span', { class: 'count wait' }, wait) : null)
         : h('span', { class: `count${old ? ' stale' : ''}`, 'data-stale': old ? '1' : null, 'data-tip': old ? t('ls.countAsOf', { when: asOfTime(old) }) : null }, String(n), wait));
     }));
+    drawRefresh();
     fitHead();
   }
 
+  // The chips' row faded at an edge with more beyond it (1.74.1).
+  function fadeChips() {
+    requestAnimationFrame(() => {
+      const more = filterRow.scrollWidth - filterRow.clientWidth;
+      filterRow.classList.toggle('fade-start', filterRow.scrollLeft > 1);
+      filterRow.classList.toggle('fade-end', more > 1 && filterRow.scrollLeft < more - 1);
+    });
+  }
+  filterRow.addEventListener('scroll', fadeChips, { passive: true });
+
   // What the stage is for is its tab's tooltip (1.44: no line of its own). Quick filters and marks hidden: no empty row.
   function placeHelp() {
-    filterRow.hidden = !filterBar.childElementCount && !marksBar.childElementCount;
+    // The chips on one line (1.74.1), scrolled sideways when too many; Reset filters at their end while one is set.
+    if (resetBtn.parentElement !== filterRow) filterRow.append(resetBtn);
+    filterRow.hidden = !filterBar.childElementCount && !marksBar.childElementCount && resetBtn.hidden;
+    fadeChips();
   }
 
   function renderToolbar() {
-    scopeSeg.replaceChildren(...['mine', 'all'].map((id) => h('button', {
-      type: 'button', class: 'seg-btn', 'aria-pressed': String(scope === id), 'data-testid': `scope-${id}`, title: t(`or.scopeTip.${id}`), onclick: () => setScope(id),
-    }, t(`ov.scope.${id}`))));
     const talentia = stage !== 'drafts';
     const n = covering().length;
-    coverBtn.lastChild.textContent = n ? tn('cv.buttonOn', n) : t('cv.button');
+    // Whose POs (1.74.1): Mine, Everyone's, and Covering in the same control, its menu from there.
+    const coverHere = talentia && stage !== 'closed';
+    scopeSeg.replaceChildren(...['mine', 'all'].map((id) => h('button', {
+      type: 'button', class: 'seg-btn', 'aria-pressed': String(scope === id), 'data-testid': `scope-${id}`, title: t(`or.scopeTip.${id}`), onclick: () => setScope(id),
+    }, t(`ov.scope.${id}`))), coverHere ? coverMenu.wrap : null);
+    coverBtn.lastChild.textContent = n ? t('cv.segOn', { n }) : t('cv.button');
+    coverBtn.title = n ? `${tn('cv.buttonOn', n)}: ${covering().map((c) => nameOfLogin(c)).join(', ')}` : t('cv.tip');
     coverBtn.classList.toggle('on', n > 0);
     const dated = readsClosed(stage);
     if (dated) syncPeriod();
     const companies = talentia && manyCompanies(ctx);
     if (companies) syncCompany();
     resetBtn.hidden = !filtered();
-    toolbar.replaceChildren(...[searchInput, talentia ? scopeSeg : null, companies ? companyEl : null, dated ? periodEl : null, talentia && stage !== 'closed' ? coverMenu.wrap : null, talentia ? refreshBtn : null, talentia ? columnsBtn : null,
-      talentia && on('reports') ? exportBtn : null, viewsEl, resetBtn, stage === 'approval' || stage === 'all' ? vdocChip : null,
-      stage === 'active' ? planImport : null].filter(Boolean));
+    // Row 1 (1.74.1): the filters on the left (search, whose, company, period), the view tools on the right in one group
+    // (Columns, Export, Views; one View menu when the list is narrower), the stage's status chip between. Row 2: the chips.
+    const tools = [talentia ? columnsBtn : null, talentia && on('reports') ? exportBtn : null, viewsEl].filter(Boolean);
+    toolsGroup.replaceChildren(...tools);
+    toolbar.replaceChildren(...[
+      h('div', { class: 'tb-filters', role: 'group', 'aria-label': t('or.filtersGroup') }, searchInput,
+        h('div', { class: 'tb-controls' }, talentia ? scopeSeg : null, companies ? companyEl : null, dated ? periodEl : null)),
+      stage === 'approval' || stage === 'all' ? vdocChip : null,
+      toolsGroup, viewMenu.wrap,
+    ].filter(Boolean));
+    if (planImport) planImport.hidden = stage !== 'active';
+    refreshBtn.hidden = !talentia;
     if (stage !== 'active') receiveMonthBtn.hidden = true;
-    coverFilter.update(coveredPeople(connected() ? service.orders || [] : [], covering()), shownFilter().covered);
+    // Colleagues by name (1.74.1), their login on hover.
+    coverFilter.update(coveredPeople(connected() ? service.orders || [] : [], covering()).map((p) => ({ ...p, label: knownName(p.code) || p.label, login: p.label })), shownFilter().covered);
     keepFocus(marksBar, () => marksBar.replaceChildren(...[stage !== 'drafts' && local
       ? markFilters(allMarks(), shownFilter(), onMarksFilter, { marksOn: on('marks'), whose: coverFilter.el }) : null].filter(Boolean)));
     if (refreshBtn.dataset.busy !== '1') refreshBtn.disabled = !connected() || loading;
+    drawRefresh();
   }
+
+  // Refresh's words: Reading… while read; else how old the list shown is, tinted when it is as last read (not live yet).
+  function drawRefresh() {
+    const reading = loading || refreshBtn.dataset.busy === '1' || service.state.status === 'connecting';
+    const kept = stage !== 'drafts' && inStage(tabRows, stage).some((r) => r.stale);
+    const at = kept ? lists().keptAt : service.ordersAt || lists().keptAt;
+    const age = ageOf(at);
+    refreshBtn.dataset.state = reading ? 'reading' : kept ? 'old' : 'fresh';
+    refreshBtn.classList.toggle('old', !reading && kept);
+    refreshBtn.setAttribute('aria-busy', reading ? 'true' : 'false');
+    refreshIcon.replaceChildren(reading ? dataWait(t('df.reading'), { testId: 'orders-refresh-wait' }) : icon('refresh', { size: 16 }));
+    refreshLabel.textContent = reading ? t('df.reading') : t('or.refresh');
+    refreshAge.textContent = reading || !age ? '' : age.unit === 'now' ? t('df.age.now') : tn(`df.age.${age.unit}`, age.n);
+    refreshBtn.title = [t('or.refreshTip'), refreshAge.textContent, kept && !reading ? t('or.refreshOld') : ''].filter(Boolean).join(' · ');
+    refreshBtn.setAttribute('aria-label', [refreshLabel.textContent, refreshAge.textContent, kept && !reading ? t('or.refreshOld') : ''].filter(Boolean).join(', '));
+  }
+  // The age said again each half minute, while the page shows.
+  const refreshTimer = setInterval(() => { if (!headEl.isConnected) clearInterval(refreshTimer); else drawRefresh(); }, 30000);
 
   // The stage's quick filters, each with how many POs it holds (those holding none are left out, but the one shown).
   function renderFilters(rows) {
@@ -978,10 +1090,16 @@ export function renderOrders(ctx, root) {
     if (stage === 'active' && planImport) {
       const read = connected() && stageReady('active') && keptAt() == null && service.ordersComplete !== false;
       const orders = read ? [...(service.orders || []), ...(service.closedOrders?.company === service.scope ? service.closedOrders.orders || [] : [])] : null;
-      const banner = planBanner(ctx, {
-        orders, canReceive: receivable, onReceive: read ? (list) => openBatchReceipt(ctx, list, { onDone: afterReceipt(ctx) }) : null,
-      });
+      const banner = planBanner(ctx, { orders, onReview: read ? () => reviewPlan() : null });
       if (banner) parts.push(banner);
+      if (read && ctx.pendingReview) setTimeout(reviewPending, 0);
+    }
+    if (stage === 'active') {
+      for (const w of waiting) {
+        parts.push(h('div', { class: 'banner info', 'data-testid': 'svc-outbox-banner', 'data-service': w.service.id }, icon('send'),
+          h('div', { class: 'grow' }, tn('svc.ob.banner', w.entries.length, { service: serviceName(w.service, getLanguage()) })),
+          h('button', { type: 'button', class: 'btn sm', 'data-testid': 'svc-outbox-open', onclick: () => outboxDialog(ctx, w.service) }, icon('send', { size: 14 }), t('svc.ob.open'))));
+      }
     }
     notices.replaceChildren(...parts);
   }
@@ -1270,6 +1388,9 @@ export function renderOrders(ctx, root) {
   ctx.noteEvents?.addEventListener('change', onNotes);
   // A receipt plan imported or removed (1.69): its chips and banner follow.
   ctx.planEvents?.addEventListener('change', onNotes);
+  ctx.planEvents?.addEventListener('review', onPlanReview);
+  ctx.planEvents?.addEventListener('outbox', onOutbox);
+  readWaiting();
   // Links known or changed (1.70): each row's mark follows.
   const onLinks = debounceLinks(() => { if (!destroyed && local) paint(); }, 300);
   ctx.linkEvents?.addEventListener('change', onLinks);
@@ -1319,6 +1440,7 @@ export function renderOrders(ctx, root) {
       moreWatch?.disconnect();
       window.removeEventListener('beforeprint', printAll);
       headObserver?.disconnect();
+      clearInterval(refreshTimer);
       clearTimeout(ordersTimer);
       ctx.onSessionChange = null;
       ctx.onOrdersChange = null;
@@ -1327,6 +1449,8 @@ export function renderOrders(ctx, root) {
       ctx.vdoc?.removeEventListener('change', onVdocChange);
       ctx.noteEvents?.removeEventListener('change', onNotes);
       ctx.planEvents?.removeEventListener('change', onNotes);
+      ctx.planEvents?.removeEventListener('review', onPlanReview);
+      ctx.planEvents?.removeEventListener('outbox', onOutbox);
       ctx.linkEvents?.removeEventListener('change', onLinks);
       ctx.renewEvents?.removeEventListener('change', onRenewHidden);
     },

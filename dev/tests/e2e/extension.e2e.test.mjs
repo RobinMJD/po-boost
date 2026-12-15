@@ -679,7 +679,8 @@ test('approved POs from the receipts list show in Purchase orders, Active; colle
   await app.getByTestId('orders-refresh').click();
   const table = app.getByTestId('talentia-table');
   await table.locator('tr[data-po="95950"]').waitFor({ timeout: 20000 });
-  assert.equal(await app.locator('.orders-head a, .orders-head .btn:not([data-testid="orders-receive-month"])').count(), 0, 'the title and the stages, and Active\'s Receive this month (1.66): New purchase order is the menu\'s');
+  assert.equal(await app.locator('.orders-head a, .orders-head .btn:not([data-testid="orders-receive-month"]):not([data-testid="orders-refresh"])').count(), 0, 'the title and the stages, Refresh (1.74) and Active\'s Receive this month (1.66): New purchase order is the menu\'s');
+  assert.equal(await app.locator('.orders-head [data-testid="orders-refresh"]').count(), 1, 'Refresh in the head (1.74)');
   assert.equal(await app.getByTestId('orders-receive-month').isVisible(), false, 'Receive this month: in Active only');
   assert.equal(await table.locator('tr[data-po="95951"]').count(), 0);
   await app.getByTestId('scope-all').click();
@@ -1057,8 +1058,10 @@ async function resizeTo(page, width) {
   await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
 }
 
-// Settings & help, on one of its tabs (general, features, lists, receipts, finance, data, help).
-async function openSettings(page, tab = 'general') {
+// Settings & help, on one of its tabs (you, org, features, orders, receipts, finance, data, help; 1.74: general and lists
+// are you and orders).
+async function openSettings(page, asked = 'you') {
+  const tab = { general: 'you', lists: 'orders' }[asked] || asked;
   await page.getByTestId('nav-settings').click();
   await page.getByTestId(`settings-tab-${tab}`).click();
   await page.getByTestId(`settings-${tab}`).waitFor();
@@ -2457,11 +2460,11 @@ test('views: the simplified view keeps what creating and receiving POs needs; th
   assert.deepEqual(await storage(app, kept), before);
 });
 
-test('settings: seven tabs, each setting in one; each choice says its default and each tab goes back to its defaults; the fiscal year with the receipts; Help gathers connections, shortcuts and what is new', async () => {
+test('settings: eight tabs, each setting in one; each choice says its default and each card goes back to its defaults; the fiscal year with the receipts; Organization has the connection, Help shortcuts and what is new', async () => {
   await closeDialogs(app);
   await openSettings(app, 'general');
   assert.deepEqual(await app.getByTestId('settings-tabs').getByRole('tab').allInnerTexts(),
-    ['General', 'Features', 'Lists', 'Receipts', 'Finance', 'Data & backups', 'Help']);
+    ['You', 'Organization', 'Pages & features', 'Purchase orders', 'Receipts', 'Finance', 'Data & backups', 'Help']);
   // General: the default said; changed, its tab offers to go back.
   const start = app.getByTestId('start-page-select');
   assert.equal(await start.locator('option[value="home"]').innerText(), 'Home (default)');
@@ -2499,17 +2502,19 @@ test('settings: seven tabs, each setting in one; each choice says its default an
   // Lists: colleagues' POs, compact rows and tags.
   await openSettings(app, 'lists');
   await app.getByTestId('pref-colleagues').waitFor();
-  assert.equal(await app.getByTestId('settings-lists').getByTestId('tags-card').count(), 1);
-  // Help: Talentia and VDoc, diagnostics, shortcuts, what is new.
-  await openSettings(app, 'help');
+  assert.equal(await app.getByTestId('settings-orders').getByTestId('tags-card').count(), 1);
+  // Organization: Talentia and VDoc (1.74); Help: diagnostics, shortcuts, what is new.
+  await openSettings(app, 'org');
   assert.match(await app.getByTestId('st-vdoc').innerText(), /\S/);
+  assert.deepEqual(await auditUi(app), [], 'Organization');
+  await openSettings(app, 'help');
   assert.match(await app.getByTestId('shortcuts-card').innerText(), /Ctrl\+K[\s\S]*Search a PO/);
   assert.match(await app.getByTestId('settings-whats-new').innerText(), /^New in PO Boost \d+\.\d+\.\d+/);
   assert.deepEqual(await auditUi(app), [], 'Help');
   // An earlier address opens its tab (Data & backups, as before).
   await app.evaluate(() => { location.hash = '#settings?tab=data'; });
   await app.getByTestId('settings-data').waitFor();
-  assert.equal(await app.getByTestId('settings-data').getByTestId('tags-card').count(), 0, 'tags now in Lists');
+  assert.equal(await app.getByTestId('settings-data').getByTestId('tags-card').count(), 0, 'tags in Purchase orders');
 });
 
 test('settings: lists can open with colleagues\' POs and compact rows, kept in backups with the view; Settings tabs keep their address', async () => {
@@ -2983,14 +2988,14 @@ test('this month\'s receipt goes from green to yellow, orange and red as it fall
     assert.deepEqual(await shows(8, 'warn'), ['warn', '8 days left']);
     assert.equal(await cell.getAttribute('data-tip-advice'), 'Ask each external resource for their time now, so this receipt is entered by 15 Dec.');
     assert.deepEqual(await shows(13, 'bad'), ['bad', '3 days left']);
-    assert.equal(await cell.getAttribute('data-tip-advice'), 'Urgent: get each external resource\'s time today and enter this receipt by the end of 15 Dec (23:59, Paris time): finance runs the accruals on 1 Jan.');
+    assert.equal(await cell.getAttribute('data-tip-advice'), 'Urgent: get each external resource\'s time today and enter this receipt by the end of 15 Dec (23:59, Paris time): finance closes the fiscal year early, so this month\'s receipts are due that day.');
     // The pointer on it: the state in its colour, what it means, the latest receipt, what to do (1.61).
     await cell.hover();
     const tooltip = tab.getByTestId('tooltip');
     await tooltip.waitFor();
     // A login shows as its name once PO Boost knows it (1.66, ui/people.js).
     assert.deepEqual([await tooltip.locator('.tooltip-title').innerText(), (await tooltip.locator('.tooltip-meta').innerText()).replace('John DOE', 'jdoe'), await tooltip.locator('.tooltip-advice').innerText()],
-      ['To receive · Dec · 3 days left', `Last receipt on 20 Nov ${y}, by jdoe.`, 'Urgent: get each external resource\'s time today and enter this receipt by the end of 15 Dec (23:59, Paris time): finance runs the accruals on 1 Jan.']);
+      ['To receive · Dec · 3 days left', `Last receipt on 20 Nov ${y}, by jdoe.`, 'Urgent: get each external resource\'s time today and enter this receipt by the end of 15 Dec (23:59, Paris time): finance closes the fiscal year early, so this month\'s receipts are due that day.']);
     assert.match(await tooltip.locator('.tooltip-body').innerText(), /^Approved and running: nothing received yet for December, due by the end of 15 Dec/);
     assert.match(await tooltip.getAttribute('class'), /\brich\b.*\btone-bad\b/);
     await shot(tab, '82-tooltip-rich');
@@ -5214,7 +5219,7 @@ test('renew and like last time: a PO whose period ends soon is offered for renew
   const hide = app.getByTestId('renew-hide');
   await hide.waitFor();
   assert.equal(await hide.getByTestId('renew-hide-po').isChecked(), true, 'this PO, unless all are picked');
-  assert.match(await hide.innerText(), /For this PO[\s\S]*For all POs[\s\S]*Either can be undone in Settings & help → Lists → Renewals\./);
+  assert.match(await hide.innerText(), /For this PO[\s\S]*For all POs[\s\S]*Either can be undone in Settings & help → Purchase orders → Renewals\./);
   await hide.getByTestId('renew-hide-all').check();
   assert.deepEqual(await auditUi(app), [], 'hide a renewal');
   await shot(app, '94c-renew-hide');
@@ -5423,14 +5428,15 @@ test('covering for a colleague: chosen from the colleagues the lists show, their
   await theirs.waitFor({ timeout: 10000 });
   assert.match(await theirs.getByTestId('cover-tag').innerText(), /for (asmith|Anna SMITH)/);
   assert.equal(await table.locator('tr[data-po="97003"]').count(), 0);
-  assert.match(await app.getByTestId('orders-cover').innerText(), /Covering 1 colleague/);
+  assert.match(await app.getByTestId('orders-cover').innerText(), /Covering \(1\)/);
+  assert.match(await app.getByTestId('orders-cover').getAttribute('title'), /Covering 1 colleague: (asmith|Anna SMITH)/);
   assert.match(await app.getByTestId('orders-receive-month').innerText(), /Receive this month \(2\)/);
   assert.deepEqual(await app.evaluate(() => window.__poBoost.settings.covering), ['asmith']);
   await shot(app, '101-covering');
   // Show only, beside Managed by me: their POs. One colleague: one click.
   const pos = () => table.locator('tbody tr[data-po]').evaluateAll((rows) => rows.map((r) => r.dataset.po).sort());
   const coveredChip = app.getByTestId('filter-covered');
-  assert.match(await coveredChip.innerText(), /For asmith\s*1/);
+  assert.match(await coveredChip.innerText(), /For (asmith|Anna SMITH)\s*1/);
   await coveredChip.click();
   await table.locator('tr[data-po="97001"]').waitFor({ state: 'detached' });
   assert.deepEqual(await pos(), ['97002']);
@@ -5452,12 +5458,12 @@ test('covering for a colleague: chosen from the colleagues the lists show, their
   assert.deepEqual(await pos(), ['97003']);
   assert.deepEqual(await ticked(), ['asmith:false', 'bdurand:true']);
   assert.equal(await app.getByTestId('filter-covered-all').getAttribute('aria-checked'), 'mixed');
-  assert.match(await coveredChip.innerText(), /For bdurand\s*1/);
+  assert.match(await coveredChip.innerText(), /For (bdurand|Bruno DURAND)\s*1/);
   await ticks.filter({ hasText: 'asmith' }).click();
   await table.locator('tr[data-po="97002"]').waitFor();
   assert.deepEqual(await pos(), ['97002', '97003'], 'their POs, not the user\'s own');
   assert.equal(await app.getByTestId('filter-covered-all').getAttribute('aria-checked'), 'true');
-  assert.match(await coveredChip.innerText(), /For asmith, bdurand\s*2/);
+  assert.match(await coveredChip.innerText(), /For (asmith|Anna SMITH), (bdurand|Bruno DURAND)\s*2/);
   assert.deepEqual(await auditUi(app), [], 'colleagues covered filter');
   await shot(app, '101b-covered-filter');
   await app.getByTestId('filter-covered-all').click();
@@ -5467,7 +5473,7 @@ test('covering for a colleague: chosen from the colleagues the lists show, their
   await app.getByTestId('orders-cover').click();
   await items.filter({ hasText: 'bdurand' }).click();
   await table.locator('tr[data-po="97003"]').waitFor({ state: 'detached' });
-  assert.match(await coveredChip.innerText(), /For asmith\s*1/);
+  assert.match(await coveredChip.innerText(), /For (asmith|Anna SMITH)\s*1/);
   // Home counts them too, says so, and stops in one click.
   await app.getByTestId('nav-home').click();
   const note = app.getByTestId('home-covering');

@@ -110,7 +110,7 @@ function pageTools(ctx, data, { prefix, render, fullList }) {
     }));
     select.value = data.state.period;
     return h('div', { class: 'ov-toolbar no-print', 'data-testid': `${prefix}-toolbar` },
-      financeCompanyFilter(ctx, { testId: `${prefix}-company`, onChange: () => render() }),
+      // Whose first, then the company (1.74.1: as every list's filters).
       scopeSwitch({
         scope: data.state.scope, testId: `${prefix}-scope`,
         onChange: (id) => {
@@ -119,6 +119,7 @@ function pageTools(ctx, data, { prefix, render, fullList }) {
           render();
         },
       }),
+      financeCompanyFilter(ctx, { testId: `${prefix}-company`, onChange: () => render() }),
       h('label', { class: 'ov-period' }, h('span', { class: 'sr-only' }, t('ov.period')), icon('calendar', { size: 16 }), select),
       h('span', { class: 'ov-span', 'data-testid': `${prefix}-span` }, range.from ? t('ent.dep.span', { from: amounts(ctx).date(range.from), to: amounts(ctx).date(range.to) }) : t('ov.spanAll')));
   }

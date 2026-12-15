@@ -66,6 +66,7 @@ after(async () => {
 
 test('every company offered by default: the lists show each PO\'s company and filter by it; a PO in another currency says so', async () => {
   await app.getByTestId('nav-settings').click();
+  await app.getByTestId('settings-tab-org').click();
   const card = app.getByTestId('companies-card');
   await card.getByTestId('company-choice-100002').waitFor({ timeout: 20000 });
   assert.equal(await card.getByTestId('company-choice-100001').isChecked(), true);
@@ -139,6 +140,7 @@ test('Finance counts every company listed, or one; a company unticked leaves the
 
   // Company 100002 unticked: the lists read again without it, and no Company column any more.
   await app.getByTestId('nav-settings').click();
+  await app.getByTestId('settings-tab-org').click();
   await app.getByTestId('company-choice-100002').uncheck();
   await until(async () => (await app.evaluate(() => window.__poBoost.service.scope)) === '100001');
   await app.getByTestId('nav-orders').click();
@@ -147,6 +149,7 @@ test('Finance counts every company listed, or one; a company unticked leaves the
   assert.equal(await app.getByTestId('orders-company').count(), 0);
   // Both again.
   await app.getByTestId('nav-settings').click();
+  await app.getByTestId('settings-tab-org').click();
   await app.getByTestId('company-choice-100002').check();
   await until(async () => (await app.evaluate(() => window.__poBoost.service.scope)) === '100001,100002');
   assert.equal(await app.evaluate(() => window.__poBoost.settings.companies ?? null), null, 'all of them: nothing chosen');

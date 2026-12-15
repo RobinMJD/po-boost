@@ -135,6 +135,37 @@ export function scopedOrders(orders, companion) {
   });
 }
 
+// An export's companies (1.76.2): those of the companion's scope, else (none listed: all) every company Talentia offers
+// the user (`choices`), else those PO Boost lists (`listed`). Never what a page shows.
+export function exportCompanies(companion, { choices = [], listed = [] } = {}) {
+  const codes = (list) => [...new Set((Array.isArray(list) ? list : []).map((c) => String((c && typeof c === 'object' ? c.code : c) ?? '').trim()).filter(Boolean))];
+  const scope = codes(companion?.scope?.companies);
+  if (scope.length) return scope;
+  const offered = codes(choices);
+  return offered.length ? offered : codes(listed);
+}
+
+// The POs an export reads (1.76.2): every PO of its scope Talentia's lists hold (`read`, exportLists'), whoever raised
+// it, whatever page or view the user has open; for a company whose lists could not all be read (`failed`), also those
+// PO Boost holds for it (`held`). Each PO once.
+export function exportOrders({ read = [], failed = [], held = [], companion }) {
+  const partial = new Set(failed.map((f) => String(f.company)));
+  return scopedOrders([...read, ...held.filter((o) => partial.has(String(o?.company ?? '')))], companion);
+}
+
+// What an export will take (1.76.2), said before it starts: its POs, their suppliers, and about how many minutes at
+// `pace` (ms per PO read: the last export's, else PACE_MS).
+export const PACE_MS = 4000;
+export function exportEstimate(orders, pace = PACE_MS) {
+  const list = Array.isArray(orders) ? orders : [];
+  const ms = Number.isFinite(pace) && pace > 0 ? Math.min(pace, 120e3) : PACE_MS;
+  return {
+    pos: list.length,
+    suppliers: new Set(list.map((o) => String(o?.supplierCode ?? ''))).size,
+    minutes: list.length ? Math.max(1, Math.ceil((list.length * ms) / 60e3)) : 0,
+  };
+}
+
 // The document: `parts` (snapshotOfPo's), `scope` the companion's.
 export function snapshotDocument({ parts, scope, talentiaUser = '', extractedAt = new Date().toISOString(), invoices = false }) {
   const all = (k) => parts.flatMap((p) => p[k]);

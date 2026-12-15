@@ -31,10 +31,10 @@ after(async () => {
 test('the demo: made-up purchase orders from the built-in copy of Talentia and VDoc, said everywhere, nothing sent anywhere', async () => {
   const setup = app.getByTestId('setup');
   await setup.waitFor();
-  await setup.getByTestId('setup-demo').click();
+  await setup.getByTestId('setup-choice-demo').click();
   const review = setup.getByTestId('setup-review');
   await review.waitFor();
-  assert.equal(await review.getByTestId('setup-r-talentia').innerText(), 'Demo with made-up data');
+  assert.equal(await review.getByTestId('setup-s-talentia').innerText(), 'Demo with made-up data');
   assert.equal(await review.getByTestId('setup-warning').count(), 0);
   await review.getByTestId('setup-use').click();
   await app.getByTestId('welcome').waitFor({ timeout: 20000 });
@@ -71,17 +71,36 @@ test('the demo: made-up purchase orders from the built-in copy of Talentia and V
   await app.getByTestId('nav-orders').click();
   await app.getByTestId('stage-active').click();
   await table.locator('tr[data-po="90100"]').waitFor({ timeout: 30000 });
-  // The demo companion's sample receipt plan (1.69): its chips, and a PO the lists do not show.
+  // Refresh in the head (1.74), named, beside Receive this month, with the list's age; the toolbar in groups.
+  const refresh = app.locator('.orders-head').getByTestId('orders-refresh');
+  await app.setViewportSize({ width: 1440, height: 1000 });
+  await app.waitForFunction(() => document.querySelector('[data-testid="orders-refresh"]')?.dataset.state === 'fresh', null, { timeout: 30000 });
+  assert.match(await refresh.innerText(), /^Refresh(\s+Data (just read|\d+ min old))?$/);
+  assert.match(await refresh.getAttribute('title'), /Read Talentia's lists again · Data (just read|\d+ min old)/);
+  assert.equal(await app.locator('.toolbar [data-testid="orders-refresh"]').count(), 0);
+  // The view tools in one group (1.74.1), Import receipt plan in the head.
+  assert.equal(await app.locator('[data-testid="orders-toolbar"] .tb-tools [data-testid="orders-columns"]').count(), 1);
+  assert.equal(await app.locator('.orders-head [data-testid="plan-import"]').count(), 1);
+  // The demo service's sample receipt plan (1.69, 1.74): its chips, and a PO the lists do not show.
   await app.getByTestId('plan-banner').getByTestId('plan-not-found').waitFor({ timeout: 30000 });
-  assert.equal(await table.locator('tr[data-po="90100"]').getByTestId('plan-chip').innerText(), '8 days approved (Demo tracker)');
+  assert.equal(await table.locator('tr[data-po="90100"]').getByTestId('plan-chip').innerText(), '8 days approved (Demo consumption tracker)');
+  // Receive this month opens the plan's review first (1.74): every state of it; this month's screen one click away.
   await app.getByTestId('orders-receive-month').click();
+  const planReview = app.getByTestId('review-dialog');
+  await planReview.getByTestId('rv-review').waitFor({ timeout: 60000 });
+  assert.deepEqual(await planReview.getByTestId('rv-line').evaluateAll((els) => els.map((e) => [e.dataset.ref, e.dataset.state])), [
+    ['rp_demo_1', 'ready'], ['rp_demo_6', 'ready'], ['rp_demo_7', 'check'], ['rp_demo_2', 'blocked'], ['rp_demo_8', 'blocked'], ['rp_demo_9', 'blocked'],
+  ]);
+  assert.deepEqual(await planReview.locator('[data-testid="rv-line"][data-state="blocked"] [data-testid="rv-reason-text"]').evaluateAll((els) => els.map((e) => e.dataset.reason)),
+    ['rpr.b.over', 'rpr.b.stale', 'rpr.b.unit']);
+  for (const id of ['waiting', 'attention', 'not-found']) await planReview.getByTestId(`rv-${id}`).waitFor();
+  await shot('92b-demo-review');
+  await planReview.getByTestId('rv-without').click();
   const batch = app.getByTestId('batch-dialog');
   const cards = batch.getByTestId('rb-card');
   await cards.first().getByTestId('rb-qty').waitFor({ timeout: 30000 });
   const due = await cards.evaluateAll((els) => els.map((e) => e.dataset.po));
   assert.ok(due.length >= 2, `due this month: ${due}`);
-  // Its approved days filled in (the user may change them).
-  assert.equal(await batch.locator('[data-testid="rb-card"][data-po="90100"]').getByTestId('rb-qty').inputValue(), '8');
   for (const po of due) await batch.locator(`[data-testid="rb-card"][data-po="${po}"]`).getByTestId('rb-qty').fill('1');
   await batch.getByTestId('rb-book').click();
   await app.getByTestId('confirm-ok').click();
@@ -148,7 +167,7 @@ test('the demo: made-up purchase orders from the built-in copy of Talentia and V
   await app.keyboard.press('Escape');
 
   // Settings: the demo, and the way to the organization's own settings.
-  await app.goto(`chrome-extension://${extId}/app.html#settings`);
+  await app.goto(`chrome-extension://${extId}/app.html#settings?tab=org`);
   const card = app.getByTestId('org-card');
   await card.waitFor();
   assert.match(await card.innerText(), /Demo: made-up purchase orders/);

@@ -87,6 +87,8 @@ export function openModal({ title, content, footer = [], size = '', dismissible 
   // The second click of the double click that opened the dialog may land outside it: it does not close it. Nor does it
   // act in it: a box ticked unseen, or a button of the dialog pressed without being read.
   const openedAt = Date.now();
+  // Said on the dialog: until when a key's activation is not taken (the browser tests wait for it).
+  dialog.dataset.keysFrom = String(openedAt + 400);
   // Nor does a keyboard activation right after it opened (Enter still down from the button that opened it: 1.47.1).
   dialog.addEventListener('click', (e) => {
     if ((e.detail > 1 && Date.now() - openedAt < 800) || (e.detail === 0 && e.isTrusted && Date.now() - openedAt < 400)) {

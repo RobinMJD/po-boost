@@ -12,6 +12,7 @@ import { compactPeople } from './people.js';
 import { compactOwnerCache } from './owner.js';
 import { compactSnapshot } from './list-snapshot.js';
 import { compactPlan } from './companion-plan.js';
+import { outboxOf } from './service-state.js';
 import { compactLinkCache } from './po-links.js';
 import { forgetAllPrefs } from './prefs-memory.js';
 import { todayIso } from './format.js';
@@ -158,6 +159,11 @@ export const KEYS = Object.freeze({
   // POs closed ("Solder") from PO Boost (1.72, lib/close-po.js): each written before Talentia is asked (no record, no write)
   // and completed once Talentia's list tells; the 100 latest, a year at most. Never in backups.
   closeJournal: 'poCloseJournal',
+  // Receipts entered from a service's plan that the user and Talentia confirmed (1.74; 1.75: one acknowledgment per
+  // receipt, lib/service-state.js): days only, waiting for the service's tab; 500 entries, 90 days at most. Never in backups.
+  serviceOutbox: 'serviceOutbox',
+  // The manifests confirmed of the services worked with through their tab (1.75, lib/service-state.js).
+  serviceManifests: 'serviceManifests',
 });
 
 export async function get(key, fallback) {
@@ -395,6 +401,13 @@ export function compactLineLists(lists, now = Date.now()) {
   return Object.fromEntries(kept.sort((a, b) => readAt(b[1]) - readAt(a[1])).slice(0, RETENTION.lineLists));
 }
 
+// Receipt results waiting to send (1.74): those older than 90 days dropped, 500 lines at most.
+function compactOutbox(stored, now) {
+  if (stored == null) return stored;
+  const kept = outboxOf(stored, now);
+  return Array.isArray(stored) && kept.length === stored.length ? stored : kept;
+}
+
 // Applies the retention rules above, and the ledger's (lib/ledger.js), at start; the ledger moved to its buckets if an
 // earlier version kept it whole (1.66), and buckets no longer in use removed.
 export async function compact(now = Date.now()) {
@@ -405,7 +418,7 @@ export async function compact(now = Date.now()) {
 
 function compactAll(now) {
   const keys = [KEYS.journals, KEYS.periods, KEYS.attachmentChecks, KEYS.ledger, KEYS.receiptMonths, KEYS.vdocBudgets, KEYS.poUnits, KEYS.poRates, KEYS.poNotes,
-    KEYS.lineLists, KEYS.followups, KEYS.ownerCache, KEYS.listSnapshot, KEYS.people, KEYS.companionPlan, KEYS.linkCache];
+    KEYS.lineLists, KEYS.followups, KEYS.ownerCache, KEYS.listSnapshot, KEYS.people, KEYS.companionPlan, KEYS.linkCache, KEYS.serviceOutbox];
   return updateMany(keys, (current) => ({
     [KEYS.journals]: compactJournals(current[KEYS.journals], now),
     [KEYS.periods]: compactPeriods(current[KEYS.periods]),
@@ -423,6 +436,7 @@ function compactAll(now) {
     [KEYS.people]: compactPeople(current[KEYS.people], now),
     [KEYS.companionPlan]: compactPlan(current[KEYS.companionPlan], todayIso(new Date(now))),
     [KEYS.linkCache]: compactLinkCache(current[KEYS.linkCache], now),
+    [KEYS.serviceOutbox]: compactOutbox(current[KEYS.serviceOutbox], now),
   }));
 }
 

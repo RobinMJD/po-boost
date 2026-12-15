@@ -5,7 +5,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { startMockTalentia } from '../../mock-talentia/server.mjs';
 import { TalentiaService } from '../../../extension/lib/talentia/service.js';
-import { collectSnapshot, snapshotProblems } from '../../../extension/lib/companion-snapshot.js';
+import { collectSnapshot, snapshotProblems, exportOrders } from '../../../extension/lib/companion-snapshot.js';
 import { parsePlan, checkPlanItem } from '../../../extension/lib/companion-plan.js';
 import { todayIso } from '../../../extension/lib/format.js';
 
@@ -100,5 +100,35 @@ describe('companion: snapshot and receipt plan against the mock', () => {
     const again = await service.orderLines(order);
     const check = checkPlanItem(plan.items[0], { plan, lines: again.lines, today });
     assert.deepEqual([check.status, check.reason, check.params], ['check_failed', 'stale', { now: 6, then: 5 }]);
+  });
+
+  it('an export\'s lists (1.76.2): every PO of the scope\'s companies, whoever raised it, received in full or closed too; the pages\' lists left as they are', async (t) => {
+    const others = [
+      approved({ numeroEngagement: '97010', fkDemandeur: 'someone', montantEngage: 3000, lines: [{ quantite: 3, prixUnitaire: 1000, fkUniteOeuvre: 'J' }] }),
+      approved({ numeroEngagement: '97011', fkDemandeur: 'someone', statusEngagement: '3', montantEngage: 2000, montantReception: 2000, lines: [{ quantite: 2, prixUnitaire: 1000, fkUniteOeuvre: 'J', montantReceptionne: 2000 }] }),
+      approved({ numeroEngagement: '97012', fkDemandeur: 'someone', isSolde: 'true', montantEngage: 2000, lines: [{ quantite: 2, prixUnitaire: 1000, fkUniteOeuvre: 'J' }] }),
+    ];
+    const mock = await startMockTalentia({ autoSignedIn: true, orders: [...ORDERS, ...others] });
+    t.after(() => mock.close());
+    const service = new TalentiaService({ baseUrl: mock.url });
+    assert.equal((await service.connect()).status, 'connected');
+    await service.receptionLoad;
+    await service.closedLoad;
+    // As when the full list was read recently: PO Boost holds only the usual lists.
+    service.closedOrders = null;
+    const held = service.orders;
+    const got = await service.exportLists(['100001']);
+    assert.deepEqual(got.failed, []);
+    const pos = exportOrders({ read: got.orders, failed: got.failed, held, companion: COMPANION });
+    assert.deepEqual(pos.map((o) => o.number).sort(), ['97001', '97002', '97010', '97011', '97012']);
+    assert.deepEqual(pos.filter((o) => o.requester === 'someone').map((o) => [o.number, o.source]).sort(), [['97010', 'reception'], ['97011', 'received'], ['97012', 'closed']]);
+    assert.equal(service.orders, held, 'the pages\' lists as they were');
+    assert.equal(service.closedOrders, null);
+    // A company whose lists cannot all be read: said, with what was read.
+    mock.setScenario({ listFailures: { ENRDE: 20 } });
+    const part = await service.exportLists(['100001']);
+    assert.deepEqual(part.failed.map((f) => f.company), ['100001']);
+    const kept = exportOrders({ read: part.orders, failed: part.failed, held, companion: COMPANION });
+    assert.ok(['97001', '97002'].every((n) => kept.some((o) => o.number === n)), 'the POs PO Boost holds for it still go');
   });
 });

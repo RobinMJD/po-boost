@@ -1579,8 +1579,8 @@ export class TalentiaService extends EventTarget {
     const sourceOf = mode === 'all' ? (o) => listedAsOf(o.raw) || 'reception' : () => mode;
     try {
       return await readOnceMore(async (s) => {
-        const { orders, complete } = await s.listCompanies([].concat(company), (w) => w.showList(mode));
-        return { orders: orders.map((o) => ({ ...o, source: sourceOf(o), mine: isMine(o, this.state.requester) })), complete, ok: true, session: s };
+        const { orders, complete, refused } = await s.listCompanies([].concat(company), (w) => w.showList(mode));
+        return { orders: orders.map((o) => ({ ...o, source: sourceOf(o), mine: isMine(o, this.state.requester) })), complete, ok: true, session: s, refused };
       }, () => this.openSession('ENRDE'), session);
     } catch (err) {
       if (err instanceof TalentiaError && err.kind === ErrorKind.SIGNED_OUT) throw err;
@@ -1707,6 +1707,76 @@ export class TalentiaService extends EventTarget {
         this.closedSession = null;
         this.handleSignedOut(err);
       }
+      throw err;
+    }
+  }
+
+  // ---------------------------------------------------------------- every PO of some companies, for an export (1.76.2)
+
+  // Every PO Talentia lists for each of `companies`, whoever raised it and whatever PO Boost's pages show or hold: its
+  // entry list (being entered, in approval) and its receipts function's "Tous" (to receive, received in full, closed; its
+  // lists of each when Talentia does not show "Tous"), as Talentia's lists are read for the pages, one company at a time,
+  // in windows of their own, applied nowhere (the pages' lists, view and filters stay as they are). After the lists being
+  // read (one read of Talentia's lists at a time: refreshOrders' queue, the approved POs and the full list read after
+  // connecting). { orders (tagged with their `source` and whether `mine`), failed: [{ company, error }] }: a company whose
+  // lists could not all be read (refused, an error), its POs read kept. Only a sign-out is thrown; `signal` stops it.
+  exportLists(companies, { signal = null, onCompany = () => {} } = {}) {
+    if (!this.client) return Promise.reject(new TalentiaError(ErrorKind.SIGNED_OUT, 'Not connected', { i18n: { key: 'err.notConnected' } }));
+    const read = this.refreshTail.then(async () => {
+      for (const busy of ['receptionLoad', 'closedLoad', 'closedLoading']) await Promise.resolve(this[busy]).catch(() => {});
+      return this.readExportLists(companies, { signal, onCompany });
+    });
+    this.refreshTail = read.catch(() => {});
+    return read;
+  }
+
+  async readExportLists(companies, { signal = null, onCompany = () => {} } = {}) {
+    const list = [...new Set([].concat(companies).map((c) => String(c ?? '').trim()).filter(Boolean))];
+    const byKey = new Map();
+    const failed = new Map();
+    const add = (rows) => {
+      for (const o of rows) {
+        const key = `${o.company || ''}|${o.id || `#${o.number}`}`;
+        if (!byKey.has(key)) byKey.set(key, o);
+      }
+    };
+    const fail = (company, error) => { if (!failed.has(company)) failed.set(company, error || null); };
+    const signedOut = (err) => err instanceof TalentiaError && err.kind === ErrorKind.SIGNED_OUT;
+    let entrySession = null;
+    let fullSession = null;
+    try {
+      for (const [i, company] of list.entries()) {
+        if (signal?.aborted) throw Object.assign(new Error('Stopped'), { name: 'AbortError' });
+        onCompany({ company, done: i, total: list.length });
+        // The receipts function's lists first (an approved PO is read through it).
+        if (this.state.receptions !== false) {
+          let lists = [await this.readModeList('all', [company], fullSession)];
+          fullSession = lists[0].session || null;
+          if (!lists[0].ok && lists[0].error instanceof TalentiaError && lists[0].error.kind === ErrorKind.PROTOCOL) {
+            lists = [await this.readReceptionList(null, [company]), await this.readModeList('received', [company]), await this.readModeList('closed', [company])];
+            lists[0].orders = lists[0].orders.map((o) => ({ ...o, source: 'reception', mine: isMine(o, this.state.requester) }));
+          }
+          for (const l of lists) add(l.orders);
+          const bad = lists.find((l) => !l.ok || !l.complete || l.refused?.length);
+          if (bad) fail(company, bad.error || null);
+        }
+        try {
+          const entry = await readOnceMore(async (s) => {
+            entrySession = s;
+            return s.listCompanies([company]);
+          }, () => this.openSession(), entrySession);
+          add(entry.orders.map((o) => ({ ...o, source: 'entry', mine: isMine(o, this.state.requester) })));
+          if (!entry.complete) fail(company, null);
+        } catch (err) {
+          if (signedOut(err)) throw err;
+          entrySession = null;
+          fail(company, err);
+        }
+      }
+      onCompany({ company: null, done: list.length, total: list.length });
+      return { orders: [...byKey.values()], failed: [...failed].map(([company, error]) => ({ company, error })) };
+    } catch (err) {
+      this.handleSignedOut(err);
       throw err;
     }
   }

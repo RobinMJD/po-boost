@@ -33,7 +33,9 @@ const NET_RULE_CHECKS = Object.freeze([
 ]);
 // What a release holds: any other file in extension/ stops it (a capture, notes, macOS metadata…).
 const FILES = [
-  /^(manifest\.json|app\.html|app\.js|boot\.js|org\.js|background\.js|config\.js|THIRD_PARTY_NOTICES\.txt)$/,
+  /^(manifest\.json|app\.html|app\.js|boot\.js|org\.js|background\.js|config\.js|popup\.html|popup\.js|THIRD_PARTY_NOTICES\.txt)$/,
+  // PO Boost's page script on the services' sites the user allowed (1.75).
+  /^service\/page\.js$/,
   /^(lib|lib\/demo|lib\/talentia|lib\/vdoc|ui|views)\/[a-z][a-z0-9-]*\.js$/,
   /^styles\/[a-z][a-z0-9-]*\.css$/,
   // icons/dev/: a local copy's (1.66, dev/scripts/dev-icons.mjs).
@@ -46,14 +48,16 @@ const FILES = [
 // The languages of the manifest's texts (1.64.3): the store offers a listing in each, and only in those.
 const LOCALES = ['en_US', 'fr'];
 const MESSAGES = ['description', 'actionTitle'];
-const REQUIRED = ['manifest.json', 'app.html', 'app.js', 'boot.js', 'org.js', 'background.js', 'config.js', 'THIRD_PARTY_NOTICES.txt',
+const REQUIRED = ['manifest.json', 'app.html', 'app.js', 'boot.js', 'org.js', 'background.js', 'config.js', 'popup.html', 'popup.js', 'service/page.js', 'THIRD_PARTY_NOTICES.txt',
   ...LOCALES.map((locale) => `_locales/${locale}/messages.json`)];
 // unlimitedStorage: what PO Boost keeps can outgrow the 10 MB the browser gives an extension otherwise (the ledger alone
 // is about 3 MB at its 5,000 POs), past which saving fails, and sending with it (1.64.1).
 // cookies: only to tell whether Finance's session is the one a receipt page was opened in (a digest, never kept as is).
 // tabGroups: sign-in tabs in a "PO Boost" group of their own (1.44).
 // alarms: the icon's counts kept current, and the month-end reminder at the time chosen (1.66, lib/badge.js).
-const PERMISSIONS = ['storage', 'unlimitedStorage', 'declarativeNetRequestWithHostAccess', 'cookies', 'tabGroups', 'alarms'];
+// scripting (1.75): PO Boost's page script registered for the services' sites the user allowed (an optional host
+// permission each), and nowhere else (background.js, service/page.js).
+const PERMISSIONS = ['storage', 'unlimitedStorage', 'declarativeNetRequestWithHostAccess', 'cookies', 'tabGroups', 'alarms', 'scripting'];
 // notifications: the month-end reminder's, asked only as the user turns it on (1.66): optional, so that an update never
 // turns PO Boost off until its users accept a new permission.
 const OPTIONAL_PERMISSIONS = ['notifications'];
@@ -162,9 +166,10 @@ const BACKGROUND_RULES = [
 // The browser's APIs background.js uses, each by its name (chrome.<namespace>.<name>): none reached by a computed name
 // (chrome[…], chrome.x[…]), through another name for chrome or for the global object, or by escapes in a name. Of
 // chrome.management, getSelf alone (1.66: whether PO Boost was loaded unpacked; no permission needed); of chrome.permissions,
-// whether the reminder may notify, and its changes (1.66).
+// whether the reminder may notify, and its changes (1.66); of chrome.scripting (1.75), PO Boost's page script registered
+// for the services' sites allowed.
 const COMPUTED_ACCESS = [
-  /\bchrome\b(?!\s*\.\s*(?:runtime|tabs|windows|action|storage|declarativeNetRequest|alarms|notifications|i18n|management\s*\.\s*getSelf|permissions\s*\.\s*(?:contains|onAdded|onRemoved))\b)/,
+  /\bchrome\b(?!\s*\.\s*(?:runtime|tabs|windows|action|storage|declarativeNetRequest|alarms|notifications|i18n|scripting\s*\.\s*(?:getRegisteredContentScripts|registerContentScripts|unregisterContentScripts)|management\s*\.\s*getSelf|permissions\s*\.\s*(?:contains|onAdded|onRemoved))\b)/,
   /\bchrome(?:\s*\??\.\s*[\w$]+)*\s*(?:\?\.)?\s*\[/,
   /\b(?:globalThis|self|window|Reflect|eval|Function|importScripts)\b|\bimport\s*\(|\\u/,
 ];
@@ -413,7 +418,22 @@ export async function checkRelease(dir = EXTENSION, { changelog = null } = {}) {
     for (const [re, what] of FORBIDDEN) if (re.test(content)) say(`${name}: ${what}`);
     if (name.endsWith('.svg') && ACTIVE_SVG.test(content)) say(`${name}: an image with a script or a link`);
     if (name !== 'app.js' && content.includes('__poBoost')) say(`${name}: the development hook`);
+    // No site and no other extension may message PO Boost (1.75: its page script talks to its own background only).
+    if (name.endsWith('.js') && /onMessageExternal|onConnectExternal/.test(content)) say(`${name}: listens to other extensions or sites`);
   }
+  // PO Boost's page script on a service's site (1.75): never the page's content, storage or cookies, never another kind
+  // of request, and every message it takes checked against PO Boost's own id.
+  const page = text('service/page.js');
+  if (/\bdocument\b|cookie|localStorage|sessionStorage|indexedDB|innerHTML|XMLHttpRequest|WebSocket|EventSource|sendBeacon|\beval\b|Function\(/.test(page)) say('service/page.js: reads the page or makes another kind of request');
+  if (!/sender\.id !== chrome\.runtime\.id/.test(page) || !/event\.source !== window \|\| event\.origin !== ORIGIN/.test(page)) say('service/page.js: a message is not checked');
+  // 1.75.1: every request to an absolute address on the origin taken at document_start, never a path the page's <base>
+  // could send elsewhere: `fetch(` only ever called on sameOriginUrl(...), itself resolving against ORIGIN and checking it.
+  const fetches = page.match(/\bfetch\s*\(/g) || [];
+  const guarded = page.match(/\bfetch\(sameOriginUrl\(/g) || [];
+  const helper = /function sameOriginUrl\(path\) \{\s*const url = new URL\(path, `\$\{ORIGIN\}\/`\);\s*if \(url\.origin !== ORIGIN\) throw new Error\('refused'\);\s*return url\.href;\s*\}/.test(page);
+  const origin = (page.match(/\bORIGIN\s*=(?!=)/g) || []).length === 1 && /const ORIGIN = location\.origin;/.test(page);
+  if (!fetches.length || fetches.length !== guarded.length || !helper || !origin) say('service/page.js: a request not bound to the service\'s origin');
+  if (!/sender\.id !== chrome\.runtime\.id/.test(text('background.js'))) say('background.js: a message is not checked');
   const app = text('app.js');
   if ((app.match(/__poBoost/g) || []).length !== 1 || !HOOK.test(app)) say('app.js: the development hook is not kept to development builds');
   for (const problem of talentiaFunctionProblems(files)) say(problem);

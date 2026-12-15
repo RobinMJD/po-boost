@@ -5,6 +5,11 @@ import {
   BADGE_KEY, REMINDED_KEY, SETTINGS_KEY, REMINDER_ALARM, BADGE_ALARM, NOTIFICATION_ID, NOTIFY_PERMISSION, DUE_HREF, badgeView, reminderPlan,
 } from './lib/badge.js';
 import { variantOf, titleFor, LOCAL_ICONS, RELOAD_REOPEN, RELOAD_REOPEN_MS } from './lib/install.js';
+import { allows } from './lib/services.js';
+import { offerOf, contextOf, pageUrlOf, rateCheck, FEATURE_OF, messageId } from './lib/service-protocol.js';
+import {
+  connectedServices, serviceAt, serviceById, wantsPage, originPattern, pageScriptOf, requestOf, REQUEST_KEY, BUSY_KEY, TABS_KEY, RATES_KEY, MANIFESTS_KEY, BUSY_MS, OFF_KEY, offOf,
+} from './lib/service-state.js';
 
 const APP_URL = chrome.runtime.getURL('app.html');
 const INSECURE = CONFIG.environment === 'development' || CONFIG.insecure === true;
@@ -25,22 +30,25 @@ async function installHeaderRules() {
   await chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds: [HEADER_RULE_ID, VDOC_RULE_ID], addRules });
 }
 
-// PO Boost's tab brought forward, else opened (on `hash`, a page of it: the reminder opens the receipts due, 1.66).
+// PO Boost's tab brought forward, else opened (on `hash`, a page of it: the reminder opens the receipts due, 1.66). Its
+// tab's id (1.75: a service's request is for that tab).
 async function openApp(hash = '') {
   const contexts = await chrome.runtime.getContexts({ contextTypes: ['TAB'] });
   const existing = contexts.find((c) => c.documentUrl && c.documentUrl.startsWith(APP_URL));
   if (existing && existing.tabId > 0) {
     await chrome.tabs.update(existing.tabId, { active: true });
     if (existing.windowId > 0) await chrome.windows.update(existing.windowId, { focused: true });
-    return;
+    return existing.tabId;
   }
-  await chrome.tabs.create({ url: `${APP_URL}${hash}` });
+  const tab = await chrome.tabs.create({ url: `${APP_URL}${hash}` });
+  return tab.id;
 }
 
 chrome.action.onClicked.addListener(() => { openApp(); });
 
 chrome.runtime.onInstalled.addListener(async (details) => {
   await installHeaderRules();
+  followServices();
   showInstall();
   followBadge();
   if (details.reason === 'install') openApp();
@@ -58,13 +66,17 @@ async function reopenAfterReload() {
 
 chrome.runtime.onStartup.addListener(() => {
   installHeaderRules();
+  followServices();
   showInstall();
   followBadge();
 });
 
 // New settings (the setup, Settings & help): the rules follow at once.
 chrome.storage.onChanged.addListener((changes, area) => {
-  if (area === 'local' && changes[ORG_KEY]) installHeaderRules();
+  if (area === 'local' && changes[ORG_KEY]) {
+    installHeaderRules();
+    followServices();
+  } else if (area === 'local' && changes[OFF_KEY]) followServices();
 });
 
 // ---------- the icon's counts and the month-end reminder (1.66, lib/badge.js) ----------
@@ -131,8 +143,12 @@ followNotifications();
 chrome.permissions.onAdded.addListener(() => {
   followNotifications();
   followBadge();
+  followServices();
 });
-chrome.permissions.onRemoved.addListener(() => { followBadge(); });
+chrome.permissions.onRemoved.addListener(() => {
+  followBadge();
+  followServices();
+});
 
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area !== 'local') return;
@@ -152,3 +168,207 @@ async function showInstall() {
 }
 
 reopenAfterReload().catch(() => {});
+
+// ---------- connected services (1.75, docs/companion.md, lib/service-state.js) ----------
+// Each service of the organization's settings that PO Boost works with through its tab (`channel` companion/1, `auth`
+// session) and whose site the user allowed: PO Boost's page script registered for that origin only (top frame, isolated
+// world, document_start), unregistered once the service or the permission is gone; PO Boost's popup on its tabs, the
+// icon opening PO Boost everywhere else. The page's offers open PO Boost on its review; nothing is applied or sent
+// before the user confirms there.
+const EXT_URL = chrome.runtime.getURL('');
+const session = chrome.storage.session;
+
+async function allowedServices() {
+  const org = await organization().catch(() => null);
+  const out = [];
+  const off = offOf((await chrome.storage.local.get(OFF_KEY).catch(() => ({})))?.[OFF_KEY]);
+  for (const s of connectedServices(org)) {
+    if (!wantsPage(s) || off.includes(s.id)) continue;
+    if (await chrome.permissions.contains({ origins: [originPattern(s.origin)] }).catch(() => false)) out.push(s);
+  }
+  return { org, services: out };
+}
+
+let reconciling = Promise.resolve();
+function followServices() {
+  reconciling = reconciling.then(reconcileServices).catch(() => {});
+  return reconciling;
+}
+async function reconcileServices() {
+  const { services } = await allowedServices();
+  const wanted = new Map(services.map((s) => [pageScriptOf(s).id, pageScriptOf(s)]));
+  const registered = await chrome.scripting.getRegisteredContentScripts();
+  const ours = registered.filter((r) => r.id.startsWith('svc-'));
+  const stale = ours.filter((r) => !wanted.has(r.id) || JSON.stringify(r.matches) !== JSON.stringify(wanted.get(r.id).matches)).map((r) => r.id);
+  if (stale.length) await chrome.scripting.unregisterContentScripts({ ids: stale });
+  const kept = new Set(ours.map((r) => r.id).filter((id) => !stale.includes(id)));
+  const add = [...wanted.values()].filter((r) => !kept.has(r.id));
+  if (add.length) await chrome.scripting.registerContentScripts(add);
+  // The popup on the tabs of those services, none elsewhere.
+  const tabs = await chrome.tabs.query({});
+  for (const tab of tabs) await popupFor(tab, services);
+}
+
+async function popupFor(tab, services = null) {
+  if (!tab || !(tab.id > 0)) return;
+  let origin = '';
+  try {
+    origin = tab.url ? new URL(tab.url).origin : '';
+  } catch { origin = ''; }
+  const list = services || (await allowedServices()).services;
+  const on = !!origin && list.some((s) => s.origin === origin);
+  await chrome.action.setPopup({ tabId: tab.id, popup: on ? 'popup.html' : '' }).catch(() => {});
+}
+chrome.tabs.onUpdated.addListener((tabId, change, tab) => {
+  if (change.url || change.status === 'loading') popupFor(tab);
+});
+chrome.tabs.onActivated.addListener(({ tabId }) => {
+  chrome.tabs.get(tabId).then((tab) => popupFor(tab), () => {});
+});
+chrome.tabs.onRemoved.addListener(async (tabId) => {
+  const { [TABS_KEY]: tabs = {}, [BUSY_KEY]: busy = null } = await session.get([TABS_KEY, BUSY_KEY]).catch(() => ({}));
+  if (tabs[tabId]) {
+    delete tabs[tabId];
+    await session.set({ [TABS_KEY]: tabs }).catch(() => {});
+  }
+  // PO Boost's tab closed during an offer's review: the offer is over (said cancelled to its page).
+  if (busy && busy.appTabId === tabId) await endOffer(busy.id, { status: 'cancelled', summary: '' });
+});
+
+// The offer under way: one at a time, forgotten after BUSY_MS.
+async function busyNow() {
+  const { [BUSY_KEY]: busy = null } = await session.get(BUSY_KEY).catch(() => ({}));
+  return busy && Date.now() - (Number(busy.at) || 0) < BUSY_MS ? busy : null;
+}
+async function endOffer(requestId, { status, summary }) {
+  const busy = await busyNow();
+  if (!busy || busy.id !== requestId) return;
+  await session.remove(BUSY_KEY).catch(() => {});
+  // Back to the offering tab only while it still shows that service's site (1.75.1).
+  const tab = busy.tabId > 0 && busy.nonce ? await chrome.tabs.get(busy.tabId).catch(() => null) : null;
+  let origin = '';
+  try {
+    origin = tab?.url ? new URL(tab.url).origin : '';
+  } catch { origin = ''; }
+  if (tab && origin && origin === busy.origin) {
+    await chrome.tabs.sendMessage(busy.tabId, { kind: 'svc-result', origin: busy.origin, nonce: busy.nonce, action: busy.action, status, summary }, { frameId: 0, ...(busy.documentId ? { documentId: busy.documentId } : {}) }).catch(() => {});
+  }
+}
+
+// A request for PO Boost's page (an offer, a popup's action): kept for its tab, which takes it (ui/service-actions.js).
+async function handOver(request) {
+  const appTabId = await openApp();
+  await session.set({ [REQUEST_KEY]: { ...request, appTabId, at: Date.now() } });
+  return appTabId;
+}
+
+// From PO Boost's page script on a service's tab: the page's hello (answered when the service may use the channel), and
+// its offers.
+async function fromPage(msg, sender) {
+  const origin = new URL(sender.url).origin;
+  const { services } = await allowedServices();
+  const service = services.find((s) => s.origin === origin);
+  if (!service) return null;
+  const tabId = sender.tab.id;
+  if (msg.kind === 'svc-hello') {
+    if (typeof msg.nonce !== 'string' || !/^[A-Za-z0-9_-]{8,128}$/.test(msg.nonce)) return null;
+    const { [TABS_KEY]: tabs = {} } = await session.get(TABS_KEY).catch(() => ({}));
+    // The document that said hello (Chromium 106+, no permission needed): PO Boost's requests go to that one only. Its
+    // context (1.76, checked: contextOf), the latest one of that tab and page, for the popup.
+    tabs[tabId] = {
+      // Its page's address (1.76.1: origin, path and query, no fragment): the context holds for that page only. The page
+      // script's own address now (the sender's stays the document's first after an in-app navigation), on the sender's
+      // origin only.
+      nonce: msg.nonce, service: service.id, origin, at: Date.now(), context: contextOf(msg.context), url: helloUrl(msg.url, sender.url),
+      ...(typeof sender.documentId === 'string' ? { documentId: sender.documentId } : {}),
+    };
+    await session.set({ [TABS_KEY]: tabs });
+    // The channel answered only when the service may hand pages over.
+    return allows(service, 'pageHandoff') ? { ok: true, version: chrome.runtime.getManifest().version } : null;
+  }
+  if (!allows(service, 'pageHandoff')) return null;
+  // An offer: the nonce this tab's hello gave, an action the service may do (and its manifest offers, once confirmed),
+  // five a minute at most, one at a time.
+  const { [TABS_KEY]: tabs = {}, [RATES_KEY]: rates = {}, [MANIFESTS_KEY]: manifests = {} } = {
+    ...(await session.get([TABS_KEY, RATES_KEY]).catch(() => ({}))), ...(await chrome.storage.local.get(MANIFESTS_KEY).catch(() => ({}))),
+  };
+  const known = tabs[tabId];
+  if (!known || known.service !== service.id || known.nonce !== msg.nonce) return null;
+  const offer = offerOf(msg.payload);
+  if (!offer) return { status: 'failed', summary: 'invalid' };
+  if (!allows(service, FEATURE_OF[offer.action])) return { status: 'failed', summary: 'not allowed' };
+  const confirmed = manifests[service.id]?.raw;
+  if (confirmed && !confirmedKinds(confirmed).includes(offer.action)) return { status: 'failed', summary: 'not offered' };
+  const rate = rateCheck(rates[tabId]);
+  rates[tabId] = rate.times;
+  await session.set({ [RATES_KEY]: rates });
+  if (!rate.ok) return { status: 'failed', summary: 'rate' };
+  if (await busyNow()) return { status: 'failed', summary: 'busy' };
+  const id = `of_${messageId()}`;
+  // Its scope (1.76): what the page offered (a person, a PO, a line), with the person's name the page gave as context.
+  const label = offer.scope?.personId && known.context?.kind === 'person' && known.context.personId === offer.scope.personId ? known.context.personName : null;
+  const appTabId = await handOver({ id, action: offer.action, month: offer.month || null, scope: offer.scope || null, label, service: service.id, tabId, offer: true });
+  await session.set({ [BUSY_KEY]: { id, tabId, nonce: msg.nonce, action: offer.action, appTabId, service: service.id, origin: service.origin, documentId: known.documentId || null, at: Date.now() } });
+  return { status: 'opened' };
+}
+// The address a hello was said on: the page script's (checked: a string on the sender's own origin), else the sender's.
+function helloUrl(said, senderUrl) {
+  const own = typeof said === 'string' && said.length <= 2000 ? pageUrlOf(said) : '';
+  const base = pageUrlOf(senderUrl);
+  try {
+    return own && new URL(own).origin === new URL(base).origin ? own : base;
+  } catch {
+    return base;
+  }
+}
+// The kinds a confirmed manifest offers (its raw text, read again).
+function confirmedKinds(raw) {
+  try {
+    const m = JSON.parse(raw);
+    return Array.isArray(m?.actions) ? m.actions.map((a) => a?.kind).filter((k) => typeof k === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+// From PO Boost's own pages (its tab, its popup): a request handed to PO Boost's tab, an offer's result, the services
+// followed again.
+async function fromExtension(msg) {
+  if (msg.kind === 'svc-request') {
+    const request = requestOf({ ...msg.request, id: `rq_${messageId()}`, offer: false });
+    if (!request) return null;
+    const org = await organization().catch(() => null);
+    if (!serviceById(org, request.service)) return null;
+    await handOver(request);
+    return { ok: true };
+  }
+  if (msg.kind === 'svc-result') {
+    if (typeof msg.requestId !== 'string' || !['done', 'cancelled', 'failed'].includes(msg.status)) return null;
+    await endOffer(msg.requestId, { status: msg.status, summary: typeof msg.summary === 'string' ? msg.summary.slice(0, 200) : '' });
+    return { ok: true };
+  }
+  if (msg.kind === 'svc-open') {
+    await openApp();
+    return { ok: true };
+  }
+  if (msg.kind === 'svc-follow') {
+    await followServices();
+    return { ok: true };
+  }
+  return null;
+}
+
+// Every message checked: PO Boost's own id, then either a page script on an allowed service's tab (top frame) or one of
+// PO Boost's own pages; anything else is ignored. No other extension or site can send (externally_connectable: none).
+chrome.runtime.onMessage.addListener((msg, sender, respond) => {
+  if (sender.id !== chrome.runtime.id || !msg || typeof msg !== 'object' || typeof msg.kind !== 'string') return false;
+  const fromOwnPage = typeof sender.url === 'string' && sender.url.startsWith(EXT_URL);
+  let work = null;
+  if (fromOwnPage && ['svc-request', 'svc-result', 'svc-open', 'svc-follow'].includes(msg.kind)) work = fromExtension(msg);
+  else if (!fromOwnPage && ['svc-hello', 'svc-offer'].includes(msg.kind) && sender.tab?.id > 0 && sender.frameId === 0 && typeof sender.url === 'string') work = fromPage(msg, sender);
+  if (!work) return false;
+  work.then((answer) => respond(answer ?? null), () => respond(null));
+  return true;
+});
+
+followServices();

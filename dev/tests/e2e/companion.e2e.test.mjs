@@ -46,6 +46,9 @@ const ORDERS = [
     lines: [{ quantite: 10, prixUnitaire: 700, fkUniteOeuvre: 'J', montantReceptionne: 1400, quantiteReceptionne: 2 }] }),
   approved('97103', { fkFournisseur: 'F900106', raisonSocialeTiers: 'FABRIKAM', montantEngage: 9000, dateEngagement: lastMonthDay,
     lines: [{ quantite: 10, prixUnitaire: 900, fkUniteOeuvre: 'J' }] }),
+  // A colleague's, received in full: in the scope, whatever the user's view (1.76.2).
+  approved('97106', { statusEngagement: '3', fkDemandeur: 'someone', createdBy: 'someone', montantEngage: 3000, montantReception: 3000, dateEngagement: lastMonthDay, dateReception: lastMonthDay, receptionBy: 'someone',
+    lines: [{ quantite: 3, prixUnitaire: 1000, fkUniteOeuvre: 'J', montantReceptionne: 3000, quantiteReceptionne: 3 }] }),
   // Another supplier: not in the companion's scope.
   approved('97104', { fkFournisseur: 'F900105', raisonSocialeTiers: 'CONTOSO SECURITY', montantEngage: 5000, dateEngagement: lastMonthDay,
     lines: [{ quantite: 5, prixUnitaire: 1000, fkUniteOeuvre: 'J' }] }),
@@ -86,6 +89,7 @@ after(async () => {
 
 test('Settings & help shows the companion (format 2), contacted by nothing, and exports it with the settings', async () => {
   await app.getByTestId('nav-settings').click();
+  await app.getByTestId('settings-tab-org').click();
   const card = app.getByTestId('org-card');
   await card.waitFor();
   assert.equal(await card.getByTestId('org-companion').innerText(), 'Example tracker · companion.example.com');
@@ -131,7 +135,7 @@ test('the organization\'s receipt defaults: December due on the 16th until the u
   assert.deepEqual(await app.evaluate(async () => (await chrome.storage.local.get('settings')).settings.userSet), []);
 });
 
-test('a receipt plan imported: chips on its POs, those the lists do not show said, an approved item filled in by quantity, one received since refused', async () => {
+test('a receipt plan imported: its review opens (ready, blocked, waiting, not found), a line received by quantity, chips on its POs', async () => {
   await app.getByTestId('nav-orders').click();
   await app.getByTestId('stage-active').click();
   const table = app.getByTestId('talentia-table');
@@ -139,13 +143,42 @@ test('a receipt plan imported: chips on its POs, those the lists do not show sai
   await app.getByTestId('plan-import').waitFor();
   assert.equal(await app.getByTestId('plan-banner').count(), 0);
   await app.getByTestId('plan-file-input').setInputFiles([{ name: 'receipt-plan.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(planFile())) }]);
+  // Its review opens at once (1.74), each line checked against Talentia.
+  const review = app.getByTestId('review-dialog');
+  await review.getByTestId('rv-review').waitFor({ timeout: 30000 });
+  assert.match(await review.getByTestId('rv-source').innerText(), /From Example tracker · receipt-plan\.json · plan of \d{4}-\d{2}-\d{2} 07:30/);
+  assert.equal(await review.getByTestId('rv-chip-ready').innerText(), '1 line ready · 6 days');
+  assert.equal(await review.getByTestId('rv-chip-blocked').innerText(), '1 line blocked');
+  assert.equal(await review.getByTestId('rv-chip-waiting').innerText(), '1 waiting for approval');
+  assert.equal(await review.getByTestId('rv-chip-notFound').innerText(), '1 not found in your Talentia lists');
+  const lineOfRef = (ref) => review.locator(`[data-testid="rv-line"][data-ref="${ref}"]`);
+  assert.equal(await lineOfRef('rp_a').getAttribute('data-state'), 'ready');
+  assert.equal(await lineOfRef('rp_a').getByTestId('rv-line-check').isChecked(), true);
+  assert.equal(await lineOfRef('rp_a').getByTestId('rv-qty').inputValue(), '6');
+  // Received since the plan was made (2 days; the plan knew none): blocked, never tickable.
+  assert.equal(await lineOfRef('rp_b').getAttribute('data-state'), 'blocked');
+  assert.equal(await lineOfRef('rp_b').getByTestId('rv-line-check').isDisabled(), true);
+  assert.match(await lineOfRef('rp_b').getByTestId('rv-checks').innerText(), /2 received now, the plan knew 0\): refresh the plan/);
+  assert.match(await review.getByTestId('rv-not-found').innerText(), /PO 97105 \(company 100001\)/);
+  assert.equal(await review.getByTestId('rv-send-next').count(), 0, 'the companion takes no results');
+  await shot('c3-plan-review');
+  // The user confirms; the receipt is entered as any other, by quantity.
+  await review.getByTestId('rv-receive').click();
+  assert.deepEqual(await app.getByTestId('rv-confirm-list').locator('li').allInnerTexts(), [`PO 97101 · Engineer - days · 6 days · ${today}`.replace('Engineer - days', await lineOfRef('rp_a').locator('td').nth(1).locator('div').first().innerText())]);
+  await app.getByTestId('confirm-ok').click();
+  await review.getByTestId('rv-done').waitFor({ timeout: 60000 });
+  assert.equal(await review.getByTestId('rv-summary').innerText(), '1 received · 6 days · 1 blocked');
+  const booked = orderOf('97101');
+  assert.deepEqual([booked.raw.montantReception, booked.lines[0].quantiteReceptionne], [8800, 11], 'received by quantity: 6 days');
+  await review.getByTestId('rv-done-close').click();
+  await review.waitFor({ state: 'detached' });
+
   const banner = app.getByTestId('plan-banner');
   await banner.waitFor({ timeout: 10000 });
   assert.equal(await banner.getAttribute('data-month'), month);
   assert.equal(await banner.getByTestId('plan-counts').innerText(), '3 approved · 1 waiting for approval · 1 needs attention');
   await banner.getByTestId('plan-not-found').waitFor({ timeout: 20000 });
   assert.match(await banner.getByTestId('plan-not-found').innerText(), /Not found in your Talentia lists: PO 97105 \(100001, 1 item\)/);
-  assert.equal(await table.locator('tr[data-po="97101"]').getByTestId('plan-chip').innerText(), '6 days approved (Example tracker)');
   assert.deepEqual(await table.locator('tr[data-po="97103"]').getByTestId('plan-chip').allInnerTexts(),
     ['4 days waiting for approval', 'Needs attention: a change is waiting for approval']);
   assert.equal(await table.locator('tr[data-po="97104"]').getByTestId('plan-chip').count(), 0);
@@ -153,42 +186,12 @@ test('a receipt plan imported: chips on its POs, those the lists do not show sai
   const stored = await app.evaluate(async () => (await chrome.storage.local.get('companionPlan')).companionPlan);
   assert.deepEqual([stored.month, stored.endsOn, stored.items.length, 'futureField' in stored], [month, lastDay, 5, false]);
   await shot('c2-plan-active');
-
-  // The approved item: its 6 days filled in, by quantity, after reading the line again in Talentia.
-  await table.locator('tr[data-po="97101"]').getByTestId('receipt-open').click();
-  const dialog = app.getByTestId('receipt-dialog');
-  await dialog.getByTestId('rd-lines').waitFor({ timeout: 20000 });
-  assert.equal(await dialog.getByTestId('plan-note').getAttribute('data-status'), 'filled');
-  assert.equal(await dialog.getByTestId('rd-qty').inputValue(), '6');
-  assert.equal(await dialog.getByTestId('rd-qty').getAttribute('data-mode'), 'quantity');
-  await until(async () => !(await dialog.getByTestId('rd-submit').isDisabled()));
-  // Its quantities are for the plan's month only: another date is refused until put back.
-  await dialog.getByTestId('rd-date').fill(lastMonthDay);
-  await dialog.getByTestId('rd-date').dispatchEvent('change');
-  await until(async () => dialog.getByTestId('rd-submit').isDisabled());
-  assert.match(await dialog.getByTestId('rd-why').innerText(), /The receipt plan is for .+: date the receipt within it/);
-  await dialog.getByTestId('rd-date').fill(today);
-  await dialog.getByTestId('rd-date').dispatchEvent('change');
-  await until(async () => !(await dialog.getByTestId('rd-submit').isDisabled()));
-  await shot('c3-plan-filled');
-  // The user confirms; the receipt is entered as any other.
-  await dialog.getByTestId('rd-submit').click();
-  await app.getByTestId('confirm-ok').click();
-  await dialog.getByTestId('rd-booked').waitFor({ timeout: 30000 });
-  const booked = orderOf('97101');
-  assert.deepEqual([booked.raw.montantReception, booked.lines[0].quantiteReceptionne], [8800, 11], 'received by quantity: 6 days');
-  await dialog.getByTestId('rd-close').click();
-
-  // Received since the plan was made (2 days; the plan knew none): refused, nothing filled in.
-  await table.locator('tr[data-po="97102"]').getByTestId('receipt-open').click();
-  await dialog.getByTestId('rd-lines').waitFor({ timeout: 20000 });
-  const failed = dialog.getByTestId('plan-failed');
-  assert.equal(await failed.getAttribute('data-reason'), 'stale');
-  assert.match(await failed.innerText(), /received 2 in Talentia, the plan knew 0.*refresh the plan/);
-  assert.equal(await dialog.getByTestId('rd-qty').inputValue(), '');
-  assert.equal(await dialog.getByTestId('rd-submit').isDisabled(), true);
-  await shot('c4-plan-stale');
-  await dialog.getByTestId('rd-cancel').click();
+  // Review & receive opens it again; a PO's receipt is no longer filled in by the plan (its review does it).
+  await banner.getByTestId('plan-review').click();
+  await review.getByTestId('rv-review').waitFor({ timeout: 30000 });
+  assert.match(await lineOfRef('rp_a').getByTestId('rv-checks').innerText(), /refresh the plan/, 'received since: the plan is stale now');
+  await review.getByTestId('rv-cancel').click();
+  await review.waitFor({ state: 'detached' });
 
   // The PO's page lists its items.
   await table.locator('tr[data-po="97103"]').getByTestId('po-open').click();
@@ -202,26 +205,38 @@ test('a receipt plan imported: chips on its POs, those the lists do not show sai
   await banner.getByTestId('plan-remove').click();
   await banner.waitFor({ state: 'detached' });
   assert.equal(await table.getByTestId('plan-chip').count(), 0);
-  // Imported again for the export below.
+  // Imported again for the export below (its review closed).
   await app.getByTestId('plan-file-input').setInputFiles([{ name: 'receipt-plan.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(planFile())) }]);
+  await review.getByTestId('rv-review').waitFor({ timeout: 30000 });
+  await review.getByTestId('rv-cancel').click();
   await banner.waitFor();
   // Another month's plan is not taken.
   await app.getByTestId('plan-file-input').setInputFiles([{ name: 'old.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({ ...planFile(), month: '2020-01', closesOn: '2020-01-31' })) }]);
   await app.locator('.toast.bad').filter({ hasText: /This plan is for .+2020, whose receipts are closed/ }).waitFor();
   assert.equal(await banner.getAttribute('data-month'), month);
+  assert.deepEqual(scriptErrors, []);
 });
 
-test('Reports → Export for companion: its scope\'s POs, their lines and receipts in days, without amounts or names (export 1.2)', async () => {
+test('Reports → Export for companion: every PO of its scope (a colleague\'s too, the view on Mine), counted first, their lines and receipts in days, without amounts or names (export 1.2)', async () => {
+  // The user's view on Mine (1.76.2): it changes nothing to what is exported, and stays so.
+  await app.getByTestId('nav-orders').click();
+  await app.getByTestId('scope-mine').click();
+  assert.equal(await app.getByTestId('scope-mine').getAttribute('aria-pressed'), 'true');
   await app.getByTestId('nav-reports').click();
   const card = app.getByTestId('rp-companion');
   await card.waitFor({ timeout: 30000 });
-  await until(async () => (await card.getAttribute('data-count')) === '3', { timeout: 30000 });
-  const [download] = await Promise.all([app.waitForEvent('download', { timeout: 60000 }), card.getByTestId('rp-companion-export').click()]);
+  await card.getByTestId('rp-companion-export').click();
+  const dialog = app.getByTestId('cx-dialog');
+  await dialog.getByTestId('cx-ready').waitFor({ timeout: 60000 });
+  assert.equal(await dialog.getByTestId('cx-count').innerText(), '4 POs · 2 suppliers · about 1 min');
+  assert.equal(await dialog.getByTestId('cx-partial').count(), 0);
+  const [download] = await Promise.all([app.waitForEvent('download', { timeout: 60000 }), dialog.getByTestId('cx-start').click()]);
   assert.match(download.suggestedFilename(), /^PO Boost - Companion snapshot_\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}\.json$/);
   const doc = JSON.parse(await readFile(await download.path(), 'utf8'));
   assert.deepEqual([doc.schema, doc.version, doc.exportSchema, doc.talentiaUser], ['companion.snapshot', 1, '1.2', 'jdoe']);
   assert.deepEqual(doc.scope, COMPANION.scope);
-  assert.deepEqual(doc.pos.map((p) => p.poNumber).sort(), ['97101', '97102', '97103']);
+  assert.deepEqual(doc.pos.map((p) => p.poNumber).sort(), ['97101', '97102', '97103', '97106']);
+  assert.equal(doc.pos.find((p) => p.poNumber === '97106').requesterLogin, 'someone', 'a colleague\'s PO');
   assert.equal('invoices' in doc, false, 'invoices only when the settings ask for them');
   const p1 = doc.pos.find((p) => p.poNumber === '97101');
   assert.deepEqual([p1.dayBasis, p1.daysOrdered, p1.lineCount], ['day', 20, 1]);
@@ -229,10 +244,23 @@ test('Reports → Export for companion: its scope\'s POs, their lines and receip
   assert.ok(doc.receiptLines.length >= 1 && doc.receiptLines.every((r) => r.confidence === 'exact'));
   const text = JSON.stringify(doc);
   for (const leak of ['16000', '8800', '7000', 'montant', 'amount', 'Price', 'requesterName', 'creatorName', 'DOE John', 'John DOE']) assert.equal(text.includes(leak), false, leak);
-  const dialog = app.getByTestId('cx-dialog');
   await dialog.getByTestId('cx-done').waitFor();
-  assert.match(await dialog.getByTestId('cx-done').innerText(), /3 POs · 3 lines/);
+  assert.match(await dialog.getByTestId('cx-done').innerText(), /4 POs · 4 lines/);
   await shot('c5-export');
   await dialog.getByTestId('cx-close').click();
+  await app.getByTestId('nav-orders').click();
+  assert.equal(await app.getByTestId('scope-mine').getAttribute('aria-pressed'), 'true', 'the view still on Mine');
+  assert.equal(await app.evaluate(() => JSON.parse(localStorage.getItem('poBoost.prefs'))['orders.scope']), 'mine');
+  // A company's full list that cannot be read: said before anything is read; Cancel makes nothing.
+  await mock.setScenario({ listFailures: { ENRDE: 50 } });
+  await app.getByTestId('nav-reports').click();
+  await card.getByTestId('rp-companion-export').click();
+  await dialog.getByTestId('cx-ready').waitFor({ timeout: 60000 });
+  assert.equal(await dialog.getByTestId('cx-partial-company').innerText().then((x) => x.split(' (')[0]), 'Only part of 100001\'s POs could be read: the export will miss the others.');
+  assert.equal(await dialog.getByTestId('cx-start').innerText(), 'Export anyway');
+  await shot('c6-export-partial');
+  await dialog.getByTestId('cx-cancel').click();
+  await dialog.waitFor({ state: 'detached' });
+  await mock.setScenario({ listFailures: null });
   assert.deepEqual(scriptErrors, []);
 });

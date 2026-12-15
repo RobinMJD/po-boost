@@ -1,14 +1,14 @@
-# Companion service protocol (phase 0: files)
+# Companion service protocol (files; services, 1.74; connected services, `companion/1`, 1.75)
 
-PO Boost can work with a **companion service**: a service an organization runs to follow the work its purchase orders pay for (people's days, months, deliverables), such as a consumption or timesheet tracker. The companion never calls Talentia. PO Boost stays the only bridge, and only when the user acts. This page specifies what PO Boost 1.69 implements: **files only**. Sign-in and an HTTPS API come in later versions and use the same documents.
+PO Boost can work with a **companion service**: a service an organization runs to follow the work its purchase orders pay for (people's days, months, deliverables), such as a consumption or timesheet tracker. The companion never calls Talentia. PO Boost stays the only bridge, and only when the user acts. This page specifies what PO Boost implements: **files** (1.69), the organization's **services** (`services[]`, 1.74) and the **review** of a receipt plan before its receipts are entered (1.74), and, since 1.75, services **connected through their own site** with the user's session there ([`companion/1`](#connected-services-companion1-po-boost-175)), which exchange the same documents.
 
 Principles:
 
 - **Settings, not code.** The companion is named in the organization settings (format 2). Nothing a companion sends is code: every document is data, checked strictly.
 - **Days only.** Amounts in euros never leave the browser. PO Boost converts Talentia's amounts to days (or months) with each line's unit price; the companion sends and receives days, months or deliverables.
-- **The user confirms every Talentia write.** A receipt plan only *fills in* quantities in PO Boost's existing receipt screens; the user checks them and confirms, and the receipt is entered exactly as any other.
+- **The user confirms every Talentia write.** A receipt plan opens a review (1.74): the user ticks, may lower, and confirms; each receipt is entered exactly as any other.
 - **No names in snapshots.** Logins identify people; names never leave the browser.
-- **No access to the companion's site in phase 0.** PO Boost asks for no permission for it and never contacts it.
+- **Only the sites the user allowed.** PO Boost works on a service's site only once the user allowed it there (an optional host permission, asked when they click **Allow PO Boost on …**), and only for a service the organization's settings name. It uses the user's own session on that site: no app, no token, no sign-in of its own.
 
 ## Organization settings, format 2
 
@@ -45,7 +45,7 @@ A settings file of `"version": 2` may hold a `revision` (an integer the organiza
 | `apiBase` | A path on that site, starting with `/`: plain segments, never `.` or `..`, no query, fragment, `%` or backslash. Kept for later versions. |
 | `auth` | Optional. `type` `entra`, `tenant` and `clientId` as GUIDs, a `scope`. Stored and shown only: phase 0 signs in to nothing. |
 | `features` | Booleans, each off unless set: `fileExchange` (the files below), `snapshotPush`, `receiptAcks`, `receiptPlan` (later versions), `peopleNames` (names in the plan shown), `invoicesInSnapshot`. Unknown names are ignored. |
-| `scope` | `companies` (Talentia company codes, 50 at most) and `suppliers` (Talentia supplier codes, 5,000 at most): codes of letters, digits, `-` and `_`. Only POs whose company **and** supplier are listed are shared; an empty list shares nothing, never everything. Since PO Boost 1.71 one snapshot holds every company PO Boost lists (Settings & help, General, *Companies*); a company of the scope PO Boost does not list is named beside **Export for companion**. |
+| `scope` | `companies` (Talentia company codes, 50 at most) and `suppliers` (Talentia supplier codes, 5,000 at most): codes of letters, digits, `-` and `_`. Only POs whose supplier is listed are shared: no supplier listed shares **nothing** (data minimisation). Their company must be listed too, except that no company listed means **all the companies the user lists in PO Boost** (no restriction; PO Boost 1.74.1, before which it shared nothing). Since PO Boost 1.71 one snapshot holds every company PO Boost lists (Settings & help, Organization, *Companies*); a company of the scope PO Boost does not list is named beside **Export for companion**. |
 
 A format 2 file may also give the organization's defaults for three receipt settings, which the plan's end and the snapshot's `monthLocked` use too:
 
@@ -53,9 +53,45 @@ A format 2 file may also give the organization's defaults for three receipt sett
 "receipts": { "fiscalYearStart": 1, "yearEndDay": 16, "validationDay": 1 }
 ```
 
-Each is optional and an integer: `fiscalYearStart` 1–12 (the fiscal year's first month), `yearEndDay` 0–28 (the fiscal year's last month's due day; 0: its last day, as any month), `validationDay` 1–28 (finance's validation day, in the next month). Other names are ignored. They apply until a user chooses their own in *Settings & help → Receipts*; a user's choice always wins. Keep `yearEndDay` equal to the companion's year-end closing day.
+Each is optional and an integer: `fiscalYearStart` 1–12 (the fiscal year's first month), `yearEndDay` 0–28 (the fiscal year's last month's due day; 0: its last day, as any month), `validationDay` 1–28 (finance's validation day, in the next month). Other names are ignored. They apply until a user chooses their own in *Settings & help → Receipts*; a user's choice always wins. `askReason` (1.76, `true` or `false`, `false` unless said): whether a quantity lowered in a receipt plan's review asks why; without it, lowering is routine and its acknowledgment says `partial`. Keep `yearEndDay` equal to the companion's year-end closing day.
 
 *Settings & help → Organization* shows the companion (name, address, API path, sign-in, features, scope), and the settings file it exports keeps the block as read.
+
+## Services (format 2, PO Boost 1.74)
+
+A format 2 file may list the services the organization works with in `services` (10 at most). A service may do only what its settings allow: each feature is `allow` or `deny`, and `deny` unless said. A service never switches on more than its settings allow.
+
+```json
+"services": [
+  {
+    "id": "example-tracker",
+    "name": { "en": "Example consumption tracker", "fr": "Suivi des consommations (exemple)" },
+    "origin": "https://tracker.example.com",
+    "manifest": "/po-boost/manifest.json",
+    "channel": "companion/1",
+    "auth": "session",
+    "features": { "receivePlan": "allow", "sendSnapshot": "allow", "sendReceipts": "allow", "settingsRefresh": "deny", "pageHandoff": "deny", "peopleNames": "allow" },
+    "scope": { "companies": ["100001"], "suppliers": ["F000001", "F000002"] }
+  }
+]
+```
+
+| Field | Rule |
+|---|---|
+| `id` | 3–40 characters of `a-z`, `0-9` and `-`, unique (`companion` is taken by a `companion` block). |
+| `name` | `{ "en", "fr" }`, 60 characters each at most (one of them is enough: the other takes it), or one text for both. |
+| `origin` | `https`, one plain host, no credentials, no path, query or fragment (refused rather than dropped); never Talentia's or VDoc's address, nor a host of their clouds. |
+| `manifest` | A path on that same site, as `apiBase` above: the service's description PO Boost reads through its tab (1.75, [below](#the-manifest)). |
+| `channel` | `companion/1`. Another channel is kept and shown, and the service is said unusable by this version. |
+| `auth` | `session`: the service's own signed-in session in its tab (no token in PO Boost). Anything else is kept and shown, and the service is said unusable. |
+| `features` | `receivePlan` (its receipt plan: a file, or read through its tab), `sendSnapshot` (*Export for companion*: a file, or sent through its tab, checked first), `sendReceipts` (the review's results, sent through its tab), `settingsRefresh` (new settings read through its tab, reviewed), `pageHandoff` (its page's **Send to PO Boost** buttons), `peopleNames` (people's names in its plan shown). Each `allow` or `deny`; unknown names are ignored. The features are a ceiling: the service's manifest can offer less, never more. |
+| `scope` | As the companion's: `companies` (none listed: all the user's companies) and `suppliers` (none listed: nothing shared). Shown as *All your companies* / *N companies*, and *No supplier: nothing shared* / *N suppliers*, their codes on hover. |
+
+A `companion` block (1.69) is still read and shown as a service of id `companion`, exchanging files only: `fileExchange` allows `receivePlan` and `sendSnapshot`, `peopleNames` allows `peopleNames`. When both exist, the receipt plan and the snapshot go with the first service of `services` that allows them, then the companion.
+
+**One service, once (1.74.1).** When an entry of `services` has the companion's address (`origin` equal to the companion's `url`), the companion block is that service's **legacy alias**: PO Boost shows and uses one service. The entry of `services` wins for its name, features, scope, channel and sign-in; the companion only fills a feature the service does not name (its `fileExchange`: receipt plans and snapshots as files allowed) and says whether invoices go in the snapshot. Its API path and Microsoft Entra sign-in are not shown for a service using its own session. Two entries of `services` at one address in one file are refused; added on top, a service with the id or the address of one in use replaces it in place. The settings file exported keeps both, as loaded.
+
+*Settings & help → Organization → Services* shows each service and each value with its source: *Built-in* (PO Boost's default, e.g. a feature not given: `deny`) or *Organization settings (rev N)*; its connection (1.75) shows *Not allowed yet* (**Allow PO Boost on {host}**), *Allowed · Open {service} and sign in*, or *Connected: signed in as {name}* with *Options from {service} (rev N)*. New settings (file, link or **paste**, replacing those in use or added on top of them: [settings in layers](organization-settings.md#settings-in-layers)) show, before they are used, what changes in the services: added, removed, `origin`, features, scope; changes of `origin`, `auth` or `scope` are marked sensitive, in red.
 
 ## Receipt plan (companion → PO Boost)
 
@@ -81,19 +117,20 @@ A complete example: [`companion-receipt-plan.sample.json`](companion-receipt-pla
 | Field | Rule |
 |---|---|
 | `month` | `yyyy-MM`. A plan is taken only during its own month, until `closesOn` (or, without it, the month's due day as *Settings & help → Receipts* says it, the organization's `receipts` defaults included: its last day, the fiscal year's last month's earlier day). Another month's plan is refused. |
-| `closesOn` | Optional, `yyyy-MM-dd`, not before the month. Receipts filled in from the plan are dated within the month, never after it. |
-| `ref`, `revision` | The item's stable id (letters, digits, `_ . : -`, 64 at most) and its revision. Two items never share a `ref`. |
-| `status` | `approved`: filled in once every check passes. `confirmed`: shown as *waiting for approval*, never filled in. `needs_attention` with `reason` (`line_unlinked`, `work_without_line`, `line_overrun`, `split_unknown`, `amendment_pending`, `transfer_to_confirm`; another code is shown as is): shown, never filled in. |
-| `company`, `poNumber`, `lineId` | Talentia's codes. `lineId` is `null` only on an item needing attention. Two approved items never name the same line. |
+| `closesOn` | Optional, `yyyy-MM-dd`, not before the month. Receipts entered from the plan are dated within the month, never after it. |
+| `ref`, `revision` | The item's stable id (letters, digits, `_ . : -`, 64 at most) and its revision; since 1.76, a person's share of a line: `<lineRef>/p/<opaque>` (1.76.1: the opaque part 12 lowercase hex digits, as the tracker makes it). Two items never share a `ref`; an acknowledgment names the item's `ref` as its `planRef`. |
+| `status` | `approved`: in the review, ready once every check passes. `confirmed`: shown as *waiting for approval*, never received. `needs_attention` with `reason` (`line_unlinked`, `work_without_line`, `line_overrun`, `split_unknown`, `amendment_pending`, `transfer_to_confirm`; another code is shown as is): shown, never received. |
+| `company`, `poNumber`, `lineId` | Talentia's codes. `lineId` is `null` only on an item needing attention. Two approved items never name the same line, except people's shares of it (1.76.1), with the line's own item beside them (what is carried over): the review adds their quantities up into one per Talentia line, never more than the line has left (*With the other shares of this line ticked, more than it has left*), and acknowledges each item as its own `planRef`. |
 | `unit`, `quantity` | `day`: 0 to 500 in quarter days, only on a day line (unit `J`, or no unit and a unit price from 150 to 2,500). `month`: 0 to 500 in whole or half months, only on a month line (`M`). `deliverable` with `1`: only on a lump-sum line (no unit, a quantity of 1). `deliverable` with `null`: the line's remainder, worked out by PO Boost, on a line received by amount (no quantity) or a lump-sum line. |
-| `lineReceivedAtPlan` | What the line had received when the plan was made, in the item's unit, computed from received amounts (`receivedFromAmount` below), up to 4 decimals. Required on `day` and `month` items to fill them in. |
-| `poLabel`, `lineLabel`, `components`, `people`, `approvedAt`, `waitingFor` | Shown only. A person's `name` is shown only when `features.peopleNames` is on. |
+| `lineReceivedAtPlan` | What the line had received when the plan was made, in the item's unit, computed from received amounts (`receivedFromAmount` below), up to 4 decimals. Required on `day` and `month` items to receive them. |
+| `validated`, `received` | Optional (1.76): what the service validated on the item (a line, or a person's share of it) and what was received of it, in the item's unit, up to 4 decimals; shown *Received 8 of 16*. |
+| `poLabel`, `lineLabel`, `components`, `people`, `approvedAt`, `waitingFor` | Shown only. A person's `name` is shown only when `features.peopleNames` is on (a service's `peopleNames` allowed). |
 
 PO Boost keeps the last plan imported in the browser's storage (days, months and deliverables: a plan holds no amount) and deletes it once its month's receipts are due. *Remove* deletes it at once.
 
-**Where it shows.** On Active, a banner says the plan's month, its counts, the last day its receipts may be dated, and the items whose PO the user's Talentia lists do not show (*Not found in your Talentia lists*); each PO named gets chips (*6 days approved (Example tracker)*, *4 days waiting for approval*, *Needs attention: …*); a PO's page lists its items. **Receive approved** opens the month-end screen with the POs that have approved items.
+**Where it shows.** On Active, a banner says the plan's month, its counts, the last day its receipts may be dated, and the items whose PO the user's Talentia lists do not show (*Not found in your Talentia lists*); each PO named gets chips (*6 days approved (Example tracker)*, *4 days waiting for approval*, *Needs attention: …*); a PO's page lists its items. **Review & receive** opens the review (below); so do importing the plan and *Receive this month* while it is kept.
 
-**Filling in.** When a receipt screen opens (one PO, or the month-end screen), PO Boost reads the PO's lines in Talentia, then checks each approved item, in this order; any failure shows as *check failed* with its reason and fills nothing:
+**Checks.** When the review opens (1.74; until 1.73, a receipt screen's filling in), PO Boost reads each PO's lines in Talentia, then checks each approved item, in this order; any failure blocks the line, with its reason:
 
 1. the plan's month is open today (today in the month, not after its end);
 2. the line exists on the PO;
@@ -101,11 +138,11 @@ PO Boost keeps the last plan imported in the browser's storage (days, months and
 4. **stale-plan guard**: the line's `receivedFromAmount` read now equals `lineReceivedAtPlan` (within 0.001): any difference means something was received or cancelled since the plan was made, and the user is asked to refresh the plan;
 5. the quantity is not more than what is left on the line (its quantity less `receivedFromAmount`; on a line received by amount, its amount less what it received).
 
-The quantity is then typed into the line, **by quantity** on day, month and lump-sum lines (by amount only on a line received by amount), as the user would. Nothing else changes: the user can change it, PO Boost's own checks still apply, the receipt date must stay within the plan's month, and the user confirms; the receipt is entered, checked by Talentia and read back exactly as any other, once.
+A line that passes is received **by quantity** on day, month and lump-sum lines (by amount only on a line received by amount). The user may lower it, never raise it; PO Boost's own checks still apply, the receipt date stays within the plan's month, and the user confirms; each receipt is entered, checked by Talentia and read back exactly as any other, once (see *The review* below).
 
 ## Snapshot (PO Boost → companion)
 
-*Reports → Export for companion* (with `fileExchange` on) reads, one PO at a time, the lines (Talentia's view) and the history (*Révision*) of every PO of the scope in the Talentia lists PO Boost holds for the company it is connected to, then saves a JSON file named `PO Boost - Companion snapshot_yyyy-MM-dd_HH-mm-ss.json`. It waits while Talentia's lists are being read or something is being written, and can be stopped. The user gives the file to the companion: PO Boost sends nothing.
+*Reports → Export for companion* (with `fileExchange` on) first reads Talentia's lists of every company of the scope (none listed: every company Talentia offers the user), as PO Boost's pages read them (its entry list, and its receipts function's *Tous*: to receive, received in full, closed), applied nowhere: since 1.76.2 the export covers **every PO of the scope, whoever raised it**, whatever lists PO Boost holds and whatever view (*Mine* or *Everyone's*) the user has open, which stays as it is. Before anything else is read it says what it will take (*83 POs · 26 suppliers · about 6 min*, the pace of the last export, else 4 s a PO) and any company whose lists could not all be read (refused, an error: *Only part of {company}'s POs could be read: the export will miss the others.*, with the POs PO Boost holds for it), with **Export** (**Export anyway**) or **Cancel**: a partial export never starts without saying so. Then it reads, one PO at a time, the lines (Talentia's view) and the history (*Révision*) of each, then saves a JSON file named `PO Boost - Companion snapshot_yyyy-MM-dd_HH-mm-ss.json`. It waits while Talentia's lists are being read or something is being written, and can be stopped. The user gives the file to the companion: PO Boost sends nothing.
 
 Envelope: `{ "schema": "companion.snapshot", "version": 1, "exportSchema": "1.2", "extractedAt", "talentiaUser", "scope", "pos", "lines", "receipts", "receiptLines" [, "invoices"] }`, at most 2 MB and 5,000 items. Each document holds only these fields:
 
@@ -129,6 +166,130 @@ No amount in euros and no person's name: `supplierName` is a company's, people a
 - **Invoices**: an invoice listed under several receipts counts once, its amounts added.
 - **Linked POs** (export 1.2, PO Boost 1.70; 1.2 is 1.1 with these three fields): `links` is a list of `{ "po", "company", "relation", "verified", "pending" }`, those five fields only: the linked PO's number and company (any company, even outside the scope: number and company only), `relation` `previous` or `next` from this PO's point of view, `verified` `true` when PO Boost's signature on this PO's links text matched, `false` when that text failed verification, `null` when the link is only known in this browser, and `pending` `true` while it waits in this browser to be written in Talentia. `linksSetBy` is the login who last set this PO's links text (never a name) and `linksSetOn` its day (`yyyy-MM-dd`), `null` without one. The text's format: [linked-pos.md](linked-pos.md).
 
+## The review (PO Boost 1.74)
+
+An imported plan opens its review: each approved item is checked against Talentia when the review opens (the PO of the item's company, its lines, its receipts of the month). An item is **ready** (ticked), **to check** (unticked, tickable: a receipt already entered this month on the PO, or days not a multiple of 0.25), or **blocked** (more than what is left or nothing left, `lineReceivedAtPlan` not what the line received from its amounts within 0.001, unit not the line's, month closed past `closesOn` or this month's due day, PO being received in another tab, PO closed, blocked or not receivable in Talentia). The user may lower a quantity (quarter days, whole or half months), never raise it. Lowering is routine (1.76): no warning, and the rest stays to receive; a reason (`partial`, `correction`, `advance`) is asked only when the organization's settings say `receipts.askReason: true`, otherwise a lowered line's acknowledgment says `partial`. A review read for one person or one PO says so in its title (*Receive for Alex DURAND · December 2026*, *Receive on PO 97702 · December 2026*). The receipts are entered one PO at a time, by quantity, each checked in Talentia afterwards; the first not confirmed stops the rest. Since 1.75, when the plan's service allows `sendReceipts`, the review's footer has **Send results to {service}** (ticked unless the user unticks it) and **Report blocked lines** (unticked): the receipts Talentia confirmed go back as [acknowledgments](#receipt-acknowledgments-sendreceipts) through the service's tab, or wait in the browser's outbox.
+
+## Connected services (`companion/1`, PO Boost 1.75)
+
+A service of `services` with `channel` `companion/1` and `auth` `session` works with PO Boost **through its own site, in the user's browser, with the user's own session there**. The service never calls Talentia, nor PO Boost: its page offers, PO Boost asks, the user confirms.
+
+### Permissions and the page script
+
+- **Permissions.** `scripting` (no install warning on its own), and the service's `origin` as an **optional host permission**, asked when the user clicks **Allow PO Boost on {host}** (Settings & help → Services, the toolbar popup, or right after settings adding the service are saved). It can be declined. **Disconnect** lets it go (and forgets the service's confirmed manifest); removing the service from the settings lets it go too. No `activeTab`, no `identity`, no static content script; `externally_connectable` allows nothing, and PO Boost has no `onMessageExternal`.
+- **The page script** (`service/page.js`) is registered for that origin only, once allowed: `{ id: "svc-<id>", matches: ["<origin>/*"], runAt: "document_start", allFrames: false, world: "ISOLATED" }`, kept across sessions, unregistered when the service, its permission or the feature is gone, and reconciled with the settings each time the browser starts. Tabs already open get it at once when the site is allowed.
+- **What it does, and nothing else:** (a) the page channel below; (b) same-origin requests PO Boost asks for: `fetch(sameOriginUrl(path), { credentials: "same-origin", redirect: "manual" })`, the path resolved against the origin taken when the script started, never the page's base address (a `<base>` the page adds changes nothing, 1.75.1), refused unless it stays on that origin, every answer saying that origin with `X-Companion: po-boost/1` on every request; on a POST also the antiforgery token (`GET antiforgery.path` → JSON `field`, read just before, never kept), the manifest's `postHeaders` (`X-` names, fixed values), and `Idempotency-Key` when there is one. It never reads the page (its DOM, forms or cookies), never stores anything, and never calls another origin.
+- **Paths**: relative to the service's origin (one leading `/`, never `//`), plain segments (no `.` or `..`, nor `%2e`, `%2f`, `%5c`, `%00`), no scheme, backslash, space or fragment; the only query parameter is `month` (`yyyy-MM`), plus an `openPage` action's fixed plain values. **Sizes**: a channel message 64 KB, the manifest 64 KB, a plan 2 MB, other answers and bodies 2 MB.
+- **Messages inside PO Boost** (`chrome.runtime`): every handler checks `sender.id` is PO Boost's own; the background takes `svc-hello` and `svc-offer` only from the page script in the top frame of a tab whose origin is an allowed service's, and `svc-request`, `svc-result`, `svc-open`, `svc-follow` only from PO Boost's own pages; the page script takes `svc-fetch`, `svc-result` and `svc-ping` only from PO Boost's pages or background. Each message is checked against its shape; anything else is ignored. A request through a given tab (an offer's, the popup's) is made only when that tab shows the service's site, and an answer is taken only when it says the service's origin (1.75.1).
+
+### The page channel
+
+`window.postMessage` on the page's own window: `{ "channel": "companion", "v": 1, "type", "id", "nonce", "payload" }`. PO Boost's page script accepts a message only when `event.source === window`, `event.origin` is the service's origin, `channel` and `v` match and it is 64 KB at most; a frame's message, another origin's, or one with another nonce is ignored.
+
+| `type` | From | `payload` |
+|---|---|---|
+| `hello` | the page, on each arrival on one of its pages (a load, or an in-app navigation; the load's own random `nonce`) | `{ "provider", "version", "manifest", "context" }`: `provider`, `version` and `manifest` informative; `context` (1.76) what the page shows, below |
+| `hello-ack` | PO Boost, the page's `nonce` echoed, when the service is allowed and `pageHandoff` is allowed | `{ "product": "PO Boost", "version": "1.75.0", "protocols": [1], "configured": true }` |
+| `offer` | the page, with the acknowledged `nonce` | `{ "action": "reviewPlan" \| "sendSnapshot" \| "refreshSettings", "month"?: "yyyy-MM", "scope"?: { "personId" } \| { "po", "company"? } \| { "po", "line" } }` |
+| `result` | PO Boost, to that tab if still open | `{ "action", "status": "done" \| "cancelled" \| "failed", "summary" }`: counts only, e.g. `3 receipts · 54.75 days`; `failed` with `busy`, `rate`, `not allowed`, `not offered` or `invalid` when the offer is refused at once |
+
+**The page's context** (1.76): `{ "kind": "person", "personId", "personName" }` (the service's id of a person, `^[A-Za-z0-9-]{1,64}$`, and their name, plain text, 80 characters at most, shown only), `{ "kind": "po", "po", "company"?, "line"? }` (a PO's number and line, `^\d{1,12}$`, the company's code), `{ "kind": "list" }`, or `{ "kind": "none" }` (nothing the user may receive there: their own work, no right, acting as someone). Anything else is taken as `none`. PO Boost keeps the latest context of each tab and page, in the browser session only, for its popup, with the address of the page it was said on (origin, path and query; 1.76.1): the popup uses it only while the tab still shows that page (and that document, when the browser tells), otherwise the list's; it never reads the page's content to tell it. A page whose context is not known yet says `none`, then its context once known (the tracker: within 3 s, else `none`); a new hello replaces the previous one. An offer's `scope` is checked the same way. The manifest's optional hints (`?context=&page=`) are not used: PO Boost filters the actions itself.
+
+Each reply carries a fresh `id`. An offer needs its feature allowed (`reviewPlan` ↔ `receivePlan`, `sendSnapshot` ↔ `sendSnapshot`, `refreshSettings` ↔ `settingsRefresh`), the action in the confirmed manifest (once there is one), at most **5 offers a minute per tab**, and **one at a time** (a review under way: `failed` `busy`). It opens PO Boost on the matching review (an open PO Boost tab is focused, else one is opened). **Nothing is applied or sent before the user confirms there.**
+
+### The manifest
+
+`GET {manifest}` through the service's signed-in tab (`ETag` / `304` honoured):
+
+```json
+{
+  "schema": "companion.manifest", "version": 1, "revision": 28000000,
+  "provider": { "name": "Example tracker", "version": "0.28.3" },
+  "user": { "name": "Jane DOE" }, "openMonth": "2026-12", "closesOn": "2026-12-16",
+  "antiforgery": { "path": "/api/antiforgery", "header": "X-XSRF-TOKEN", "field": "token" },
+  "postHeaders": { "X-Act-As-Session": "none" },
+  "actions": [
+    { "id": "reviewPlan", "kind": "reviewPlan", "label": { "en": "Review & receive this month's plan", "fr": "…" },
+      "endpoint": { "method": "GET", "path": "/api/po-boost/receipt-plan", "query": ["month", "personId", "po", "company", "line"] } },
+    { "id": "sendReceipts", "kind": "sendReceipts", "label": "Send receipt results", "endpoint": { "method": "POST", "path": "/api/po-boost/receipts" } },
+    { "id": "sendSnapshot", "kind": "sendSnapshot", "label": "Send Talentia data",
+      "endpoint": { "method": "POST", "path": "/api/talentia/snapshots", "apply": "/api/talentia/snapshots/{id}/apply", "discard": "/api/talentia/snapshots/{id}/discard" } },
+    { "id": "refreshSettings", "kind": "refreshSettings", "label": "Check for new settings", "endpoint": { "method": "GET", "path": "/po-boost/organization.json" } },
+    { "id": "toReceive", "kind": "openPage", "label": "Open To receive", "endpoint": { "path": "/projects", "query": { "tab": "receive" } } }
+  ]
+}
+```
+
+- `revision` is required (an integer); a revision lower than the one confirmed is refused. Kinds: `reviewPlan` (GET), `sendReceipts` (POST), `sendSnapshot` (POST), `refreshSettings` (GET), `openPage` (navigation). PO Boost uses each kind's fixed method: an action declaring another is left out, as are an unknown kind, a path that is not a plain same-origin one, or a query other than `month` (`openPage`: fixed plain values). At most 12 actions; labels 60 characters, `en`/`fr` or one text.
+- The actions offered are capped by the settings' `features`.
+- **Reviewed before use.** The first manifest, and every new revision changing anything visible (an action added or removed, a label, an endpoint, the antiforgery check, `postHeaders`, the provider), is shown before and after: **Apply** / **Keep current**. New actions, endpoints, the antiforgery check and `postHeaders` are marked sensitive, in red. Until applied, the last confirmed one stays in use. The confirmed manifest is kept in `chrome.storage.local`, per service.
+- `query`: the parameters PO Boost fills, as a list (`["month", "personId", "po", "company", "line"]`, 1.76.1; `company` since 1.76.1, sent with `po` when the page or the offer says it, as one PO number may exist in two companies: `^[A-Za-z0-9_-]{1,20}$`; an endpoint not listing it reads the PO without it) or `{ "month": "yyyy-MM" }`; PO Boost sends only those listed (a person's or a PO's plan is never read as the whole list), each by its pattern; any other name leaves the action out.
+- Shown: `user.firstName` (1.76), else `user.name` (never a login), `openMonth` and `closesOn`; the service's own texts are plain text only.
+
+### reviewPlan
+
+`GET` the action's path (with `month`, the offer's own, else the manifest's `openMonth` (1.76.1), and since 1.76 the scope: `personId`, or `po` (with its `company`, 1.76.1), or `po` and `line`, never `company` and `line` together) through the tab, `ETag` honoured (1.75.2: per service, sent only for that service's plan still kept; 1.76: per service, month and scope; a `304` otherwise, or without an ETag sent, means the plan is read again in full once, then refused); `404 not-found` (out of the user's scope, or their own work): *Nothing you can receive here*; `400 plan.filter-invalid` (1.76.1): *This page's link isn't valid for receiving: reload the page.* → the [receipt plan](#receipt-plan-companion--po-boost) as a file is → the [review](#the-review-po-boost-174), its source *From {service} · read live at HH:mm · plan of …*.
+
+### Receipt acknowledgments (sendReceipts)
+
+After the review, one acknowledgment per receipt Talentia confirmed, its lines those the user ticked (by quantity), its Talentia receipt number read back from the PO's history (never guessed: unread, the acknowledgment is left out). `POST` the action's path, JSON, `Idempotency-Key: <company>:<poNumber>:r<receiptNo>:<date>:<first 12 hex digits of SHA-256 of the lines>` where the lines are `lineId=unit:quantity` (quantity up to 4 decimals, no trailing zeros) sorted and joined by `;`:
+
+```json
+{ "schema": "companion.receipt", "version": 1, "company": "100001", "poNumber": "97601", "talentiaReceiptNo": "3", "date": "2026-12-14",
+  "lines": [{ "lineId": "9760101", "unit": "day", "quantity": 6, "planRef": "rp_a", "planRevision": 2 }],
+  "outcome": "received", "reason": "partial", "talentiaUser": "jdoe", "verified": true }
+```
+
+`verified` (1.76) is `true` only for a receipt PO Boost read back in Talentia (on its list, then its number in the PO's history): the service counts it as confirmed, and the review says *Confirmed in {service}* once the service took it (`201`/`200`). `reason` is `partial` for a lowered line unless the organization asks for reasons. With **Report blocked lines**, a line PO Boost could not receive is reported alone (`outcome` `not_found` or `check_failed`, no receipt number, `quantity` `null`, `verified` `false`), keyed `<planRef>:<planRevision>:<outcome>`. Days only: no amounts, no names.
+
+**The outbox.** Acknowledgments wait in `chrome.storage.local` (500 entries, 90 days) until sent: at once when **Send results to {service}** is ticked and its tab is open, else from Active's banner, the popup's *N results waiting to send*, or Settings & help → Services, each time after the user confirms. `201` or `200` (a replay): sent. `409 poboost.idempotency-conflict`, `403 poboost.own-work`, `404 poboost.po-unknown`, `400 poboost.schema-invalid`: kept with the reason, dropped only when the user asks. Anything else (sign in, acting as someone, too many requests, no tab) stops the sending and leaves the rest waiting.
+
+### sendSnapshot
+
+The [snapshot](#snapshot-po-boost--companion) built as for the file (days only, the service's `scope`), shown first (its counts, *days only*) → **Send for checking**: `POST` the action's path, `multipart/form-data`, the JSON in part `files` → the dry run's summary (`report.plan` counts, receipts flagged, proposals, closed months filled, suppliers created, the companies outside the service's scope from `report.parse`, `beforeGoLive` and `incomplete`) → **Apply** (`POST apply` with the dry run's `id`) or **Discard** (`POST discard`); closing the dialog discards. Then the applied result (`report.result`). The snapshot's `source` stays `file` on the service's side.
+
+### refreshSettings
+
+`GET` the action's path through the tab → the [same before/after review](organization-settings.md#settings-in-layers) as settings added on top, its source *{service}'s page*. **Check for updates** reads it again **through the service's tab** (never anonymously).
+
+### openPage
+
+The service's tab goes to the action's path (its fixed parameters). Nothing is read or sent.
+
+### Several services (1.75.1)
+
+A request is handled with the service that made it, from start to end: its manifest, its tab, its scope and invoices (a snapshot), its name and `peopleNames` (a plan's review), where its results go and under which service they wait. The plan kept remembers the service it came from; a plan without one (kept before 1.75.1) or whose service is gone is never given one by default: its review asks whose it is, or *None* (results sent nowhere), 1.75.2. Each `svc-fetch` and `svc-result` names the service's origin, and the page script refuses one meant for another; they go to the document that said hello when the browser tells which (`documentId`). For files, where no service asked, PO Boost uses the only service allowing it, or asks which one when several do (**Import receipt plan**: whose plan it is; **Export for companion**: the service it is for).
+
+### The popup
+
+On a tab whose origin is an allowed service's, PO Boost's toolbar icon opens its popup (`chrome.action.setPopup` per tab; everywhere else the icon opens PO Boost). Since 1.76, one thing at a time:
+
+- **One status line**, which never wraps: *Connected as {firstName} · receive by {closesOn}*; *Sign in on this page, then click again*; or, PO Boost not allowed there, one button: **Allow PO Boost on this site**.
+- **One main button**, from the page's context and the plan read for it now (silently: its `ETag` per service, month and scope): a person, **Receive 16 validated days for Alex DURAND** (*PO 97701 · December · you check before anything is entered*); a PO, **Receive 5 days on PO 97702**, a PO line, **Receive 5 days on one line of PO 97702** (*Received 8 of 16 so far · you check first*); a list, **Receive 12 validated days (3 POs)**. Context `none`: no button. Nothing approved: a calm note, *Nothing to receive yet* with *{n} lines waiting for validation* or *All received for {month}*; out of scope (`404 not-found`): *Nothing you can receive here*. The tracker's options changed (a new revision changing what PO Boost shows or where it sends): the one button is **Review the tracker's new options**; unchanged ones are kept silently.
+- *{n} receipts not sent to the tracker yet · **Send***, only while the outbox has some.
+- **More**: *Update the tracker from Talentia* (the snapshot's dry run, then apply or discard), never suggested after receiving.
+- Footer: icons for Talentia and PO Boost. **Disconnect** is in Settings & help → Services only.
+
+It writes nothing: each action opens PO Boost on its review, where the user checks and confirms. When a service's request opens PO Boost, the organization settings' links and services' pages are read again silently too (every 30 minutes at most); only a change is said, once no dialog is open (**Review**: the same before/after review as *Check for updates*).
+
+### Errors
+
+| Answer | Said |
+|---|---|
+| `401`, or a redirect (to a sign-in page) | Sign in on {service}, then try again. |
+| `403 companion.same-origin-only`, `403 forbidden` (no `X-Companion`), any other `403` or `400` without a known code | {service} refused the request from PO Boost (version or setup): update PO Boost or ask the service's administrators. |
+| `400 companion.unsupported-version` | {service} does not accept this version of PO Boost's requests: update PO Boost or ask the service's administrators. |
+| `409 actas.changed`, `403 actas.blocked-companion` | You are acting as someone in {service}: stop acting as them, then try again. |
+| `400 request.antiforgery` | {service} refused the request's security check: reload its page, then try again. |
+| `400 plan.future-month`, `plan.closed`, `month.invalid` | {service} has no plan to take for this month (not open yet, or closed). |
+| `409 poboost.idempotency-conflict` / `403 poboost.own-work` / `404 poboost.po-unknown` / `400 poboost.schema-invalid` | Each said plainly; the result kept to drop. |
+| `404 not-found` | Nothing you can receive here. |
+| `400 plan.filter-invalid` | This page's link isn't valid for receiving: reload the page. |
+| `429` | Too many requests to {service}: wait a minute. |
+| No tab, or no answer | Open {service} and sign in, then try again. |
+
+The service's own `title` is shown after the message, as plain text only.
+
 ## Later phases
 
-Signing in (Microsoft Entra ID with PKCE), sending snapshots and receipt acknowledgments over HTTPS to `url` + `apiBase`, and reading the plan live are not part of PO Boost 1.69. They will reuse these documents unchanged, ask for access to the companion's site only then, and need the user's approval for any change to `url`, `auth` or `scope`.
+A `companion` block's `apiBase` and `auth` (an HTTPS API with a Microsoft Entra sign-in) stay kept and shown only: no version plans to use them, services replace them. Any change to a service's `origin`, `auth` or `scope` needs the user's approval.

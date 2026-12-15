@@ -34,26 +34,29 @@ export async function saveViewAs(ctx, state, { name = '' } = {}) {
 
 // The list's Views menu: save this view, each view saved (the one shown ticked), manage them.
 //   state(): the view as shown now; current(): the id of the view shown, if any; onOpen(view): shows it.
-export function viewsMenu(ctx, { state, current, onOpen }) {
+export function viewsMenu(ctx, opts) {
   const btn = h('button', { type: 'button', class: 'btn', 'data-testid': 'orders-views', title: t('sv.tip') }, icon('layers', { size: 16 }), h('span', null, t('sv.button')));
-  const menu = attachMenu(btn, (close) => {
-    const views = viewsOf(ctx);
-    const items = views.map((v) => {
-      const item = menuItem({
-        iconName: v.id === current() ? 'check' : 'layers', title: v.name, testId: 'views-item', subtitle: v.pinned ? t('sv.pinnedShort') : null,
-        onClick: () => { close(); onOpen(v); },
-      });
-      item.dataset.view = v.id;
-      return item;
-    });
-    return [
-      menuItem({ iconName: 'save', title: t('sv.save'), testId: 'views-save', onClick: async () => { close(); const v = await saveViewAs(ctx, state()); if (v) onOpen(v); } }),
-      ...(items.length ? [h('div', { class: 'menu-sep', role: 'separator' }), ...items] : [h('div', { class: 'menu-note', 'data-testid': 'views-none' }, t('sv.none'))]),
-      h('div', { class: 'menu-sep', role: 'separator' }),
-      menuItem({ iconName: 'edit', title: t('sv.manage'), testId: 'views-manage', onClick: () => { close(); manageViews(ctx); } }),
-    ];
-  });
+  const menu = attachMenu(btn, (close) => viewItems(ctx, opts, close));
   return menu.wrap;
+}
+
+// The views' menu items (1.74.1: also in Purchase orders' View menu on a narrower screen): save this one, open one, manage.
+export function viewItems(ctx, { state, current, onOpen }, close) {
+  const views = viewsOf(ctx);
+  const items = views.map((v) => {
+    const item = menuItem({
+      iconName: v.id === current() ? 'check' : 'layers', title: v.name, testId: 'views-item', subtitle: v.pinned ? t('sv.pinnedShort') : null,
+      onClick: () => { close(); onOpen(v); },
+    });
+    item.dataset.view = v.id;
+    return item;
+  });
+  return [
+    menuItem({ iconName: 'save', title: t('sv.save'), testId: 'views-save', onClick: async () => { close(); const v = await saveViewAs(ctx, state()); if (v) onOpen(v); } }),
+    ...(items.length ? [h('div', { class: 'menu-sep', role: 'separator' }), ...items] : [h('div', { class: 'menu-note', 'data-testid': 'views-none' }, t('sv.none'))]),
+    h('div', { class: 'menu-sep', role: 'separator' }),
+    menuItem({ iconName: 'edit', title: t('sv.manage'), testId: 'views-manage', onClick: () => { close(); manageViews(ctx); } }),
+  ];
 }
 
 // Renames, pins, moves and deletes the views saved; each change kept at once.

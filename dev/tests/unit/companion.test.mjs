@@ -5,11 +5,11 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-  parseOrgSettings, exportOrgSettings, formatOrgSettings, storedOrgSettings, orgOrigins, inCompanionScope, apiBaseOf, demoOrgSettings, DEMO_ORIGIN,
+  parseOrgSettings, exportOrgSettings, formatOrgSettings, storedOrgSettings, orgOrigins, inCompanionScope, apiBaseOf, demoOrgSettings, DEMO_ORIGIN, DEMO_COMPANION, DEMO_SERVICES,
 } from '../../../extension/lib/org-config.js';
 import { parsePlan, activePlan, compactPlan, planEndOf, checkPlanItem, planNotFound, planItemsOf, inPlanMonth, PLAN_LIMITS } from '../../../extension/lib/companion-plan.js';
 import { lineBasis, receivedFromAmount, poDays, receiptLineSplits, lineRemainder } from '../../../extension/lib/companion-days.js';
-import { snapshotOfPo, snapshotDocument, snapshotProblems, scopedOrders, ownerTag, monthLocked, SNAPSHOT_FIELDS, LINK_FIELDS } from '../../../extension/lib/companion-snapshot.js';
+import { snapshotOfPo, snapshotDocument, snapshotProblems, scopedOrders, ownerTag, monthLocked, exportCompanies, exportOrders, exportEstimate, PACE_MS, SNAPSHOT_FIELDS, LINK_FIELDS } from '../../../extension/lib/companion-snapshot.js';
 import { linksForSnapshot, linkCacheOf, pendingOf } from '../../../extension/lib/po-links.js';
 import { compact, KEYS } from '../../../extension/lib/store.js';
 import { setOrgDefaults, effectiveOf, ownValueOf, withOwnValue, orgDefaultOf } from '../../../extension/lib/org-defaults.js';
@@ -49,10 +49,11 @@ describe('organization settings, format 2 (companion)', () => {
     // Format 1 stays valid, without a companion; exported as format 1.
     const v1 = parseOrgSettings({ version: 1, ...minimal }).settings;
     assert.deepEqual([v1.version, v1.companion, exportOrgSettings(v1).version], [1, undefined, 1]);
-    // The documented sample has one.
+    // The documented sample names a service (1.74) rather than a companion.
     const sample = parseOrgSettings(SAMPLE).settings;
-    assert.equal(sample.companion.features.fileExchange, true);
-    assert.equal(orgOrigins(sample).length, 2);
+    assert.equal(sample.companion, undefined);
+    assert.equal(sample.services[0].features.receivePlan, 'allow');
+    assert.equal(orgOrigins(sample).length, 2, 'no access asked for a service');
   });
 
   it('refuses a companion it does not understand, saying where', () => {
@@ -78,21 +79,29 @@ describe('organization settings, format 2 (companion)', () => {
     assert.equal(parseOrgSettings({ version: 2, ...minimal, companion: companion({ auth: undefined }) }).settings.companion.auth, null);
   });
 
-  it('shares a PO only when its company and its supplier are listed: an empty list shares none', () => {
+  it('shares a PO when its supplier is listed (none listed: nothing shared) and its company is (none listed: all of the user\'s, 1.74.1)', () => {
     const c = parseOrgSettings({ version: 2, ...minimal, companion: companion() }).settings.companion;
     assert.equal(inCompanionScope(c, '100001', 'F000001'), true);
     assert.equal(inCompanionScope(c, '100002', 'F000001'), false);
     assert.equal(inCompanionScope(c, '100001', 'F000009'), false);
     const none = parseOrgSettings({ version: 2, ...minimal, companion: companion({ scope: { companies: ['100001'], suppliers: [] } }) }).settings.companion;
     assert.equal(inCompanionScope(none, '100001', 'F000001'), false);
+    const all = parseOrgSettings({ version: 2, ...minimal, companion: companion({ scope: { companies: [], suppliers: ['F000001'] } }) }).settings.companion;
+    assert.deepEqual([inCompanionScope(all, '100001', 'F000001'), inCompanionScope(all, '100002', 'F000001'), inCompanionScope(all, '100002', 'F000009')], [true, true, false]);
     assert.equal(inCompanionScope(null, '100001', 'F000001'), false);
+    // The snapshot's POs: every company's, those of its suppliers only.
+    const orders = [{ number: '1', company: '100001', supplierCode: 'F000001' }, { number: '2', company: '100002', supplierCode: 'F000001' }, { number: '3', company: '100002', supplierCode: 'F000009' }];
+    assert.deepEqual(scopedOrders(orders, all).map((o) => o.number), ['1', '2']);
   });
 
-  it('gives the demo a companion at an address that cannot exist', () => {
+  it('gives the demo a service at an address that cannot exist (1.74; a companion kept from 1.69 too)', () => {
     const demo = demoOrgSettings({ talentia: { url: DEMO_ORIGIN, signInName: 'acme' } });
-    assert.equal(new URL(demo.companion.url).hostname.endsWith('.invalid'), true);
-    assert.equal(demo.companion.features.fileExchange, true);
+    assert.equal(demo.companion, undefined);
+    assert.deepEqual(demo.services.map((s) => [s.id, new URL(s.origin).hostname.endsWith('.invalid'), s.features.receivePlan]), [['demo-tracker', true, 'allow']]);
+    const kept = demoOrgSettings({ talentia: { url: DEMO_ORIGIN, signInName: 'acme' }, companion: DEMO_COMPANION });
+    assert.equal(kept.companion.features.fileExchange, true);
     assert.equal(demoOrgSettings({ talentia: { url: DEMO_ORIGIN, signInName: 'acme' }, companion: companion() }), null, 'never a real one');
+    assert.equal(demoOrgSettings({ talentia: { url: DEMO_ORIGIN, signInName: 'acme' }, services: [{ ...DEMO_SERVICES[0], origin: 'https://tracker.example.com' }] }), null, 'never a real one');
   });
 });
 
@@ -119,7 +128,8 @@ describe('receipt plan', () => {
     assert.deepEqual(keys(parsePlan({ ...planOf('2026-12', []), schema: 'other' }, { today })), ['cpl.err.notPlan']);
     assert.deepEqual(keys(parsePlan({ ...planOf('2026-12', []), version: 2 }, { today })), ['cpl.err.version']);
     assert.deepEqual(keys(parsePlan(planOf('2026-13', []), { today })), ['cpl.err.month']);
-    assert.deepEqual(bad([approved({ quantity: 1.1 })]), ['cpl.err.quarter']);
+    assert.deepEqual(bad([approved({ quantity: 1.12345 })]), ['cpl.err.quarter']);
+    assert.deepEqual(bad([approved({ quantity: 1.1 })]), [], 'not in quarter days: shown to check (1.74)');
     assert.deepEqual(bad([approved({ quantity: 501 })]), ['cpl.err.quantity']);
     assert.deepEqual(bad([approved({ quantity: -1 })]), ['cpl.err.quantity']);
     assert.deepEqual(bad([approved({ unit: 'month', quantity: 0.25 })]), ['cpl.err.half']);
@@ -322,6 +332,26 @@ describe('snapshot for the companion', () => {
     assert.equal(monthLocked('2026-11', '2026-12-02'), true);
     assert.equal(monthLocked('2026-12', '2026-12-15'), false, 'the fiscal year\'s last month: until its due day');
     assert.equal(monthLocked('2026-12', '2026-12-16'), true);
+  });
+
+  it('exports every PO of its scope, whoever raised it, whatever the lists show; a company not read in full said, with what PO Boost holds of it (1.76.2)', () => {
+    const c = { scope: { companies: [], suppliers: ['F000001', 'F000002'] } };
+    assert.deepEqual(exportCompanies(c, { choices: [{ code: '100001' }, { code: '100002' }], listed: ['100001'] }), ['100001', '100002'], 'no company listed: every one Talentia offers');
+    assert.deepEqual(exportCompanies(c, { choices: [], listed: ['100001'] }), ['100001']);
+    assert.deepEqual(exportCompanies({ scope: { companies: ['100003'], suppliers: [] } }, { choices: ['100001'] }), ['100003']);
+    const mine = { ...order, mine: true };
+    const theirs = { ...order, number: '97002', mine: false, requester: 'someone', supplierCode: 'F000002' };
+    const other = { ...order, number: '97003', company: '100002', mine: false };
+    const read = [mine, theirs, other, { ...order, number: '97004', supplierCode: 'F000009' }];
+    // The same POs whatever the user's view holds (Mine: their own only; Everyone's: all): what was read decides.
+    for (const held of [[mine], [mine, theirs, other]]) {
+      assert.deepEqual(exportOrders({ read, failed: [], held, companion: c }).map((o) => o.number), ['97001', '97002', '97003']);
+    }
+    const lost = { ...order, number: '97005', company: '100002' };
+    assert.deepEqual(exportOrders({ read: [mine], failed: [{ company: '100002' }], held: [lost, theirs], companion: c }).map((o) => o.number), ['97001', '97005']);
+    assert.deepEqual(exportEstimate([mine, theirs, other], 30000), { pos: 3, suppliers: 2, minutes: 2 });
+    assert.deepEqual(exportEstimate([], PACE_MS), { pos: 0, suppliers: 0, minutes: 0 });
+    assert.equal(exportEstimate([mine], NaN).minutes, 1);
   });
 });
 

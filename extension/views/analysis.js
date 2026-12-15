@@ -169,8 +169,8 @@ export function renderAnalysis(ctx, root) {
       h('div', { class: 'seg', role: 'group', 'aria-label': t('ov.scope') }, ...SCOPES.map((id) => h('button', {
         type: 'button', class: 'seg-btn', 'aria-pressed': String(view.scope === id), 'data-testid': `ana-scope-${id}`, onclick: () => choose('scope', id),
       }, t(`ov.scope.${id}`)))),
-      financeCompanyFilter(ctx, { testId: 'ana-company', onChange: render }),
       coveredChip(ctx, { scope: view.scope, onChange: () => render(), testId: 'ana-covered' }),
+      financeCompanyFilter(ctx, { testId: 'ana-company', onChange: render }),
       h('label', { class: 'ana-field' }, h('span', null, t('ov.period')),
         periodPicker({ value: view.period, fyStart: fyStart(), today: todayIso(), testId: 'ana-period', onChange: (next) => choose('period', next) })),
       select('state', 'ana-state', STATE_FILTERS.map((s) => [s, stateLabel(s)]), 'ov.state'),

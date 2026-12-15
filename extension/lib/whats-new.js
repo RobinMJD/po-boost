@@ -1,5 +1,13 @@
 // What changed in each version, newest first, as Home shows it (texts in lib/i18n.js, "wn." keys).
 export const WHATS_NEW = Object.freeze([
+  { version: '1.76.2', items: ['wn.1762.export'] },
+  { version: '1.76.1', items: ['wn.1761.context', 'wn.1761.tracker'] },
+  { version: '1.76.0', items: ['wn.1760.popup', 'wn.1760.partial'] },
+  { version: '1.75.2', items: ['wn.1752.safer'] },
+  { version: '1.75.1', items: ['wn.1751.safer'] },
+  { version: '1.75.0', items: ['wn.1750.connect', 'wn.1750.popup', 'wn.1750.results'] },
+  { version: '1.74.1', items: ['wn.1741.fixes'] },
+  { version: '1.74.0', items: ['wn.1740.setup', 'wn.1740.settings', 'wn.1740.review', 'wn.1740.services', 'wn.1740.refresh'] },
   { version: '1.73.0', items: ['wn.1730.reload'] },
   { version: '1.72.0', items: ['wn.1720.close', 'wn.1720.marked'] },
   { version: '1.71.0', items: ['wn.1710.companies', 'wn.1710.json'] },

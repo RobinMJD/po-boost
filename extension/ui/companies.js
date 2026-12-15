@@ -38,8 +38,9 @@ export function financeCompanyFilter(ctx, { testId = 'fin-company', onChange } =
   ...scopeCompanies(ctx.scope()).map((code) => h('option', { value: code }, companyText(ctx, code))));
   select.value = now.includes(',') ? '' : now;
   // All of them: each PO's amount is in its company's currency, added as it is.
+  // Said by an ⓘ beside it, its words on hover and for screen readers (1.74.1: no loose text among the filters).
   return h('span', { class: 'co-filter-wrap' }, h('label', { class: 'ov-period co-filter', title: t('co.filterTip') }, icon('building', { size: 16 }), select),
-    select.value ? null : h('span', { class: 'ov-span', 'data-testid': `${testId}-note` }, t('co.sumNote')));
+    select.value ? null : h('span', { class: 'co-note', 'data-testid': `${testId}-note`, title: t('co.sumNote'), tabindex: '0' }, icon('info', { size: 14 }), h('span', { class: 'sr-only' }, t('co.sumNote'))));
 }
 
 // Settings & help, General: the companies to list, each "CODE - NAME", all of them by default; at least one.

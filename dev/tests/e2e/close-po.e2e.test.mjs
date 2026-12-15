@@ -118,7 +118,7 @@ test('the confirmation: irreversible, the invoices rule and the year-end warning
   assert.match(await dialog.getByTestId('close-po-what').innerText(), /€2,000\.00/);
   assert.match(await dialog.getByTestId('close-po-fig-invoices').innerText(), /1$/);
   assert.doesNotMatch(await dialog.innerText(), /null|undefined/);
-  assert.equal(await app.evaluate(() => document.activeElement?.dataset.testid), 'close-po-cancel', 'Cancel has the focus');
+  await until(async () => (await app.evaluate(() => document.activeElement?.dataset.testid)) === 'close-po-cancel', { what: 'Cancel has the focus' });
   const confirm = dialog.getByTestId('close-po-confirm');
   assert.equal(await confirm.isDisabled(), true);
   await dialog.getByTestId('close-po-check').check();

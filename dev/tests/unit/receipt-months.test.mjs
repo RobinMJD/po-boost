@@ -57,7 +57,7 @@ describe('receipt months: this month, last month', () => {
     const seen = (l) => [l.level, l.tone, l.title.key, l.title.count ?? null, l.hint.key, l.advice?.key ?? null];
     assert.deepEqual(seen(at('2026-12-01')), ['calm', 'ok', 'lc.month.due', null, 'lc.hint.dueYearEnd', null], '15 days left');
     assert.deepEqual(seen(at('2026-12-02')), ['prepare', 'caution', 'lc.month.dueSoon', 14, 'lc.hint.dueYearEnd', 'lc.advice.prepare']);
-    assert.deepEqual(seen(at('2026-12-12')), ['urgent', 'bad', 'lc.month.dueSoon', 4, 'lc.hint.dueYearEnd', 'lc.advice.urgent']);
+    assert.deepEqual(seen(at('2026-12-12')), ['urgent', 'bad', 'lc.month.dueSoon', 4, 'lc.hint.dueYearEnd', 'lc.advice.urgentYearEnd']);
     assert.deepEqual([at('2026-12-15').title.key, at('2026-12-15').hint.params.dueBy, at('2026-12-15').hint.params.yearEnd], ['lc.month.dueSoonHours', '2026-12-15', true], 'its last hours');
     const late = at('2026-12-16');
     assert.deepEqual(seen(late), ['overdue', 'bad', 'lc.month.overdue', null, 'lc.hint.overdue', 'lc.advice.overdue']);

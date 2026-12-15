@@ -156,8 +156,10 @@ test('a renewal sent is linked to its PO (the box ticked by default)', async () 
   const created = (await review.getByTestId('po-number').innerText()).trim().match(/\d+/)[0];
   // The renewed PO (approved) says it at once; the new one (in approval) waits in this browser.
   await until(() => new RegExp(`Next : ${created}\\r\\n`).test(linkText('97601') || ''), { timeout: 30000 });
-  const waiting = await app.evaluate(() => Object.keys(window.__poBoost.links.pending));
-  assert.deepEqual(waiting, [`100001|${created}`]);
+  // The renewed PO's side leaves this browser's waiting links once written there: waited for.
+  const waiting = () => app.evaluate(() => Object.keys(window.__poBoost.links.pending));
+  await until(async () => (await waiting()).length === 1, { timeout: 30000, what: 'only the new PO waiting' });
+  assert.deepEqual(await waiting(), [`100001|${created}`]);
   await closeAll();
 });
 

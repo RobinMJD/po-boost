@@ -22,8 +22,9 @@ import { todayIso, dateFormat, localeOf } from '../lib/format.js';
 import { notesMapOf } from '../lib/po-notes.js';
 import { followupsOf } from '../lib/followups.js';
 import { RENEW_BEFORE_DAYS, RENEW_AFTER_DAYS, RENEW_USED } from '../lib/renew.js';
-import { exportOrgSettings, formatOrgSettings, orgOrigins, isTalentiaCloud, isVdocCloud } from '../lib/org-config.js';
-import { openSetup, readOrgLink, orgRows, companionRows, problemText } from './setup.js';
+import { exportOrgSettings, formatOrgSettings, isTalentiaCloud, isVdocCloud } from '../lib/org-config.js';
+import { openSetup, orgRows, companionRows, problemText, checkForUpdates, sourceLabel } from './setup.js';
+import { readableSources, sameSettings } from '../lib/org-merge.js';
 import { downloadBlob } from '../ui/exports.js';
 import { reconcileOrigins } from '../lib/host-access.js';
 import { MARKS_KEY } from '../lib/talentia/session-mark.js';
@@ -32,13 +33,23 @@ import { ROLES, DEFAULT_ROLE, roleOf } from '../lib/roles.js';
 import { forget } from '../lib/prefs-memory.js';
 import { withOwnValue, ownValueOf, orgDefaultOf, defaultOf } from '../lib/org-defaults.js';
 import { companiesCard } from '../ui/companies.js';
+import { servicesCard } from '../ui/services.js';
+import { serviceConnection } from '../ui/service-actions.js';
+import { servicesWith } from '../ui/companion.js';
+import { serviceName } from '../lib/services.js';
 
-// Settings & help, in tabs (the address keeps the one shown: #settings?tab=data), each setting in one of them (1.60):
-// General, Features, Lists, Receipts, Finance (while a Finance page shows), Data & backups, Help. Each choice says its
-// default, and each tab with settings goes back to its defaults in one click.
+// Settings & help, in tabs (the address keeps the one shown: #settings?tab=data), each setting in one of them (1.60;
+// 1.74: by what it is about): You (language, role, start page, how a new PO starts, the demo), Organization (the Talentia
+// connection, the organization's settings and their sources, companies, services), Pages & features, Purchase orders
+// (lists, renewals, tags), Receipts (deadlines, the icon and reminder, receipt plans), Finance (while a Finance page
+// shows), Data & backups, Help. Each choice says its default, and each card with settings goes back to its defaults in one
+// click. A search box finds a setting in any tab.
 const TABS = Object.freeze([
-  ['general', 'sliders'], ['features', 'grid'], ['lists', 'list'], ['receipts', 'truck'], ['finance', 'pieChart'], ['data', 'save'], ['help', 'info'],
+  ['you', 'user'], ['org', 'building'], ['features', 'grid'], ['orders', 'list'], ['receipts', 'truck'], ['finance', 'pieChart'], ['data', 'save'], ['help', 'info'],
 ]);
+// The tabs of before 1.74, still in links and bookmarks.
+const OLD_TABS = Object.freeze({ general: 'you', lists: 'orders' });
+const DEFAULT_TAB = 'you';
 // Finance: while a Finance page shows (1.66: supplier pages and department scorecards too, which use its preferences).
 const tabsOn = (settings) => TABS.filter(([id]) => id !== 'finance' || ['overview', 'analysis', 'suppliers', 'departments', 'budgets', 'reports'].some((f) => isOn(settings, f)));
 
@@ -52,8 +63,11 @@ function browserOf() {
 export function renderSettings(ctx, root) {
   const service = ctx.service;
   const params = ctx.routeParams || new URLSearchParams();
-  let tab = tabsOn(ctx.settings).some(([id]) => id === params.get('tab')) ? params.get('tab') : 'general';
-  const connCard = h('div', { class: 'card' });
+  const asked = OLD_TABS[params.get('tab')] || params.get('tab');
+  let tab = tabsOn(ctx.settings).some(([id]) => id === asked) ? asked : DEFAULT_TAB;
+  // An old tab's address (1.74): the new one's, in place.
+  if (asked !== params.get('tab') && tab === asked) history.replaceState(null, '', hrefOf('settings', tab === DEFAULT_TAB ? null : { tab }));
+  const connCard = h('div', { class: 'card st-card', 'data-testid': 'conn-card' });
   const diagList = h('ul', { class: 'diag-list', 'data-testid': 'diag-list' });
   let report = null;
   // A choice that is the default says so.
@@ -162,6 +176,7 @@ export function renderSettings(ctx, root) {
     for (const [name, el] of Object.entries(orgHints)) {
       const org = orgDefaultOf(name);
       el.hidden = org == null;
+      if (orgBadges[name]) orgBadges[name].hidden = org == null || ownValueOf(ctx.settings, name) != null;
       if (org == null) {
         el.replaceChildren();
         continue;
@@ -347,7 +362,7 @@ export function renderSettings(ctx, root) {
 
   // The view and the features shown (lib/features.js): Simplified, or Advanced minus what is unticked. Turning something
   // off only hides it; what is mandatory for creating and receiving purchase orders is listed, never optional.
-  const interfaceCard = h('div', { class: 'card', 'data-testid': 'interface-card' });
+  const interfaceCard = h('div', { class: 'card st-card', 'data-testid': 'interface-card' });
   function drawInterface() {
     const view = viewOf(ctx.settings);
     const off = new Set(featuresOff(ctx.settings));
@@ -364,7 +379,7 @@ export function renderSettings(ctx, root) {
       h('span', { class: 'opt-text' }, h('b', null, t(`ft.${f.id}`)), h('span', null, t(`ft.${f.id}.text`))));
     const sections = GROUPS.map((g) => [g, FEATURES.filter((f) => f.group === g.id)]).filter(([, list]) => list.length);
     interfaceCard.replaceChildren(
-      h('h3', null, icon('grid'), t('vw.title')), h('p', null, t('vw.text')),
+      h('div', { class: 'st-card-head' }, h('h3', null, icon('grid'), t('vw.title')), h('p', { class: 'st-card-text' }, t('vw.text'))),
       h('div', { class: 'view-opts', role: 'radiogroup', 'aria-label': t('vw.title') }, viewOpt('simple', 'zap'), viewOpt('advanced', 'grid')),
       h('div', { class: `features${view === 'simple' ? ' off' : ''}`, role: 'group', 'aria-labelledby': 'vw-features', 'data-testid': 'features' },
         h('div', { class: 'features-head', id: 'vw-features' }, t('vw.features')),
@@ -387,7 +402,7 @@ export function renderSettings(ctx, root) {
 
   // Finance (lib/insights.js financeOf): the month the fiscal year starts in, whose POs the Finance pages show first,
   // amounts in thousands. Saved at once.
-  const financeCard = h('div', { class: 'card', 'data-testid': 'finance-card' });
+  const financeCard = h('div', { class: 'card st-card', 'data-testid': 'finance-card' });
   // The Finance preferences as kept: the fiscal year's start only when the user chose it (1.69: else the organization's
   // default applies, lib/org-defaults.js).
   const financeKept = (s) => {
@@ -421,20 +436,16 @@ export function renderSettings(ctx, root) {
     // The fiscal year: set in Receipts (it also sets the year-end deadline), said here with a way there.
     const fyNote = h('p', { class: 'help st-fy-note', 'data-testid': 'fin-fy-note' }, t('st.fin.fyNote', { month: monthName(f.fyStart) }), ' ',
       h('button', { type: 'button', class: 'link-btn', 'data-testid': 'fin-fy-link', onclick: () => setTab('receipts', { focus: true }) }, t('st.fin.fyLink')));
-    financeCard.replaceChildren(h('h3', null, icon('pieChart'), t('st.fin.title')), h('p', null, t('st.fin.text')), fyNote,
-      h('div', { class: 'field' }, h('label', { for: 'pref-fin-scope' }, t('st.fin.scope')), scopeSelect,
-        h('div', { class: 'help', id: 'pref-fin-scope-help' }, t('st.fin.scopeHelp'))),
-      h('div', { class: 'field', style: { marginTop: '14px' } }, h('div', { class: 'label' }, t('st.fin.amounts')),
-        h('label', { class: 'pref-check' },
-          h('input', {
-            type: 'checkbox', checked: f.thousands, 'data-testid': 'pref-thousands', 'aria-describedby': 'pref-thousands-help',
-            onchange: busyChange((e) => saveFinance({ thousands: e.target.checked })),
-          }),
-          h('span', null, h('b', null, t('st.fin.thousands')), h('span', { class: 'help', id: 'pref-thousands-help' }, t('st.fin.thousandsHelp'))))),
-      h('div', { class: 'field', style: { marginTop: '14px' } }, h('label', { for: 'pref-alert' }, t('st.fin.alert')), alertSelect,
-        h('div', { class: 'help', id: 'pref-alert-help' }, t('st.fin.alertHelp'))),
-      h('div', { class: 'field', style: { marginTop: '14px' } }, h('label', { for: 'pref-dormant' }, t('st.fin.dormant')), dormantSelect,
-        h('div', { class: 'help', id: 'pref-dormant-help' }, t('st.fin.dormantHelp'))),
+    financeCard.replaceChildren(h('div', { class: 'st-card-head' }, h('h3', null, icon('pieChart'), t('st.fin.title')), h('p', { class: 'st-card-text' }, t('st.fin.text'))), fyNote,
+      row(h('label', { for: 'pref-fin-scope' }, t('st.fin.scope')), scopeSelect, h('span', { id: 'pref-fin-scope-help' }, t('st.fin.scopeHelp'))),
+      h('div', { class: 'field st-row st-row-check' }, h('label', { class: 'pref-check' },
+        h('input', {
+          type: 'checkbox', checked: f.thousands, 'data-testid': 'pref-thousands', 'aria-describedby': 'pref-thousands-help',
+          onchange: busyChange((e) => saveFinance({ thousands: e.target.checked })),
+        }),
+        h('span', null, h('b', null, t('st.fin.thousands')), h('span', { class: 'help', id: 'pref-thousands-help' }, t('st.fin.thousandsHelp'))))),
+      row(h('label', { for: 'pref-alert' }, t('st.fin.alert')), alertSelect, h('span', { id: 'pref-alert-help' }, t('st.fin.alertHelp'))),
+      row(h('label', { for: 'pref-dormant' }, t('st.fin.dormant')), dormantSelect, h('span', { id: 'pref-dormant-help' }, t('st.fin.dormantHelp'))),
       isOn(ctx.settings, 'reports') ? csvField() : null,
       resets.finance.el);
   }
@@ -450,8 +461,7 @@ export function renderSettings(ctx, root) {
       }),
     }, ...choices.map((id) => h('option', { value: id }, dflt(t(`st.csv.${id}`), id === 'auto'))));
     select.value = choices.includes(ctx.settings.csvSeparator) ? ctx.settings.csvSeparator : 'auto';
-    return h('div', { class: 'field', style: { marginTop: '14px' } }, h('label', { for: 'pref-csv' }, t('st.csv')), select,
-      h('div', { class: 'help', id: 'pref-csv-help' }, t('st.csvHelp')));
+    return row(h('label', { for: 'pref-csv' }, t('st.csv')), select, h('span', { id: 'pref-csv-help' }, t('st.csvHelp')));
   }
 
   const copyBtn = h('button', { type: 'button', class: 'btn', disabled: true, 'data-testid': 'diag-copy', onclick: busyClick(async () => {
@@ -588,45 +598,83 @@ export function renderSettings(ctx, root) {
     }))),
   };
 
-  const field = (...children) => h('div', { class: 'field' }, ...children);
+  // A card (1.74): its icon and title, one sentence, then its rows.
+  function card(testId, iconName, title, text, ...children) {
+    return h('div', { class: 'card st-card', 'data-testid': testId },
+      h('div', { class: 'st-card-head' }, h('h3', null, icon(iconName), title), text ? h('p', { class: 'st-card-text' }, text) : null), ...children.filter(Boolean));
+  }
+  // A setting's row: its label and help on the left, its control on the right (stacked on a narrow screen).
+  const row = (label, control, help) => h('div', { class: 'field st-row' },
+    h('div', { class: 'st-row-label' }, ...[label].flat().filter(Boolean), help ? h('div', { class: 'help' }, ...[help].flat().filter(Boolean)) : null),
+    h('div', { class: 'st-row-control' }, control));
+  // A box ticked or not, as a row of its own.
+  const checkRow = (box) => h('div', { class: 'field st-row st-row-check' }, box);
+  // A short help, and the rest behind an ⓘ (shown when asked, read by a screen reader then).
+  function tip(id, short, more) {
+    const body = h('div', { class: 'st-tip-body help', id: `${id}-more`, hidden: true, 'data-testid': `${id}-more` }, more);
+    const btn = h('button', {
+      type: 'button', class: 'st-tip', 'aria-expanded': 'false', 'aria-controls': `${id}-more`, 'aria-label': t('st.tipMore'), title: t('st.tipMore'), 'data-testid': `${id}-tip`,
+      onclick: () => { body.hidden = !body.hidden; btn.setAttribute('aria-expanded', String(!body.hidden)); },
+    }, icon('info', { size: 13 }));
+    return [h('span', { id }, short, ' ', btn), body];
+  }
+  // "Set by your organization" (1.74): beside a receipt setting while the organization's default applies.
+  const orgBadges = Object.fromEntries(['fyStart', 'validationDay', 'yearEndDay'].map((name) => [name,
+    h('span', { class: 'chip info st-badge', 'data-testid': `org-badge-${name}`, hidden: true }, icon('building', { size: 11 }), t('st.badge.org'))]));
+  // Receipt plans (1.69, 1.74): the service that gives them (From {service}), where they are imported, the results kept.
+  function planRows() {
+    const svcs = servicesWith(ctx, 'receivePlan');
+    const svc = svcs.length ? { name: svcs.map((s) => serviceName(s, getLanguage())).join(', ') } : null;
+    const outbox = h('span', { 'data-testid': 'plan-outbox' }, '…');
+    store.get(store.KEYS.serviceOutbox, []).then((list) => { outbox.textContent = tn('st.plan.outbox', Array.isArray(list) ? list.length : 0); }, () => { outbox.textContent = '—'; });
+    return [
+      row(h('div', { class: 'label' }, t('st.plan.from')),
+        svc ? h('span', { class: 'chip ok st-badge', 'data-testid': 'plan-service' }, icon('globe', { size: 11 }), t('st.badge.from', { service: svc.name }))
+          : h('span', { class: 'muted', 'data-testid': 'plan-service' }, t('st.plan.none')),
+        svc ? t('st.plan.where') : t('st.plan.noneHelp')),
+      row(h('div', { class: 'label' }, t('st.plan.results')), outbox, t('st.plan.resultsHelp')),
+    ];
+  }
   const orgCard = organizationCard(ctx);
   // The companies listed (1.71).
   const companies = companiesCard(ctx);
-  const generalCard = h('div', { class: 'card', 'data-testid': 'general-card' }, h('h3', null, icon('sliders'), t('st.tab.general')), h('p', null, t('st.generalText')),
-    field(h('label', { for: 'pref-language' }, t('st.language')), langSelect, h('div', { class: 'help' }, t('st.languageHelp'))),
-    field(h('label', { for: 'pref-role' }, t('role.label')), roleSelect, h('div', { class: 'help', id: 'pref-role-help' }, t('role.help'))),
-    field(h('label', { for: 'pref-start' }, t('st.startPage')), startSelect, h('div', { class: 'help', id: 'pref-start-help' }, t('st.startPageHelp'))),
-    field(h('label', { for: 'pref-create-mode' }, t('st.createMode')), createSelect, h('div', { class: 'help', id: 'pref-create-mode-help' }, t('st.createModeHelp'))),
-    field(h('div', { class: 'label' }, t('st.demoTitle')), demoBox),
+  // You (1.74): what is personal, then the demo's amounts.
+  const generalCard = card('general-card', 'user', t('st.you.title'), t('st.you.text'),
+    row(h('label', { for: 'pref-language' }, t('st.language')), langSelect, t('st.languageHelp')),
+    row(h('label', { for: 'pref-role' }, t('role.label')), roleSelect, tip('pref-role-help', t('role.helpShort'), t('role.help'))),
+    row(h('label', { for: 'pref-start' }, t('st.startPage')), startSelect, h('span', { id: 'pref-start-help' }, t('st.startPageHelp'))),
+    row(h('label', { for: 'pref-create-mode' }, t('st.createMode')), createSelect, h('span', { id: 'pref-create-mode-help' }, t('st.createModeHelp'))),
     resets.general.el);
-  const listsCard = h('div', { class: 'card', 'data-testid': 'lists-card' }, h('h3', null, icon('list'), t('st.tab.lists')), h('p', null, t('st.listsText')),
-    field(colleaguesBox, denseBox),
-    h('p', { class: 'help' }, t('st.listsColumns')),
+  const demoCard = card('demo-card', 'eyeOff', t('st.demoTitle'), t('st.demoCardText'), checkRow(demoBox));
+  const listsCard = card('lists-card', 'list', t('st.lists.title'), t('st.listsText'),
+    checkRow(colleaguesBox), checkRow(denseBox),
+    h('p', { class: 'help st-note' }, icon('columns', { size: 14 }), h('span', null, t('st.listsColumns'))),
     resets.lists.el);
-  const renewCard = h('div', { class: 'card', 'data-testid': 'renew-card' }, h('h3', null, icon('calendar'), t('st.rn.title')),
-    h('p', null, t('st.rn.text', { before: RENEW_BEFORE_DAYS, after: Math.round(RENEW_AFTER_DAYS / 31), used: Math.round(RENEW_USED * 100) })),
-    field(renewBox), renewHiddenRow);
-  const receiptsCard = h('div', { class: 'card', 'data-testid': 'receipts-card' }, h('h3', null, icon('truck'), t('st.tab.receipts')), h('p', null, t('st.rc.text')),
+  const renewCard = card('renew-card', 'calendar', t('st.rn.title'), t('st.rn.text', { before: RENEW_BEFORE_DAYS, after: Math.round(RENEW_AFTER_DAYS / 31), used: Math.round(RENEW_USED * 100) }),
+    checkRow(renewBox), renewHiddenRow);
+  const receiptsCard = card('receipts-card', 'truck', t('st.rc.title'), t('st.rc.text'),
     summary,
-    field(h('label', { for: 'pref-fy' }, t('st.fin.fyStart')), fySelect, orgHints.fyStart, h('div', { class: 'help', id: 'pref-fy-help' }, t('st.rc.fyHelp'))),
-    field(h('label', { for: 'pref-validation-day' }, t('st.validationDay')), validationSelect, orgHints.validationDay,
-      h('div', { class: 'help', id: 'pref-validation-day-help' }, t('st.validationDayHelp'))),
-    field(yearEndLabel, yearEndSelect, orgHints.yearEndDay, h('div', { class: 'help', id: 'pref-year-end-help' }, t('st.yearEndHelp'))),
-    h('div', { class: 'field', role: 'group', 'aria-labelledby': 'pref-reminders-label', 'data-testid': 'pref-reminders' },
-      h('div', { class: 'label', id: 'pref-reminders-label' }, t('st.alerts')),
-      h('div', { class: 'alert-rows' }, ...alertRows), alertError,
-      h('div', { class: 'help', id: 'pref-remind-help' }, t('st.alertHelp'))),
+    row([h('label', { for: 'pref-fy' }, t('st.fin.fyStart')), orgBadges.fyStart], fySelect, [orgHints.fyStart, h('span', { id: 'pref-fy-help' }, t('st.rc.fyHelp'))]),
+    row([h('label', { for: 'pref-validation-day' }, t('st.validationDay')), orgBadges.validationDay], validationSelect,
+      [orgHints.validationDay, h('span', { id: 'pref-validation-day-help' }, t('st.validationDayHelp'))]),
+    row([yearEndLabel, orgBadges.yearEndDay], yearEndSelect, [orgHints.yearEndDay, h('span', { id: 'pref-year-end-help' }, t('st.yearEndHelp'))]),
+    h('div', { class: 'field st-row st-row-wide', role: 'group', 'aria-labelledby': 'pref-reminders-label', 'data-testid': 'pref-reminders' },
+      h('div', { class: 'st-row-label' }, h('div', { class: 'label', id: 'pref-reminders-label' }, t('st.alerts')), h('div', { class: 'help', id: 'pref-remind-help' }, t('st.alertHelp'))),
+      h('div', { class: 'st-row-control' }, h('div', { class: 'alert-rows' }, ...alertRows), alertError)),
     resets.receipts.el);
-  const iconCard = h('div', { class: 'card ib-card', 'data-testid': 'icon-card' }, h('h3', null, icon('clock'), t('st.ib.title')), h('p', null, t('st.ib.text')),
+  const iconCard = card('icon-card', 'clock', t('st.ib.title'), t('st.ib.text'),
     ctx.demo ? h('div', { class: 'banner info', 'data-testid': 'icon-card-demo' }, icon('info'), h('div', { class: 'grow' }, t('st.ib.demo'))) : null,
-    field(iconBox),
+    checkRow(iconBox),
     h('div', { class: 'field', role: 'group', 'aria-labelledby': 'pref-reminder-label', 'data-testid': 'pref-reminder-group' },
       h('div', { class: 'label', id: 'pref-reminder-label' }, t('st.ib.reminders')), reminderBox, reminderNote,
       h('div', { class: 'ib-when' },
         h('div', { class: 'field' }, h('label', { for: 'pref-reminder-days' }, t('st.ib.days')), reminderDays),
         h('div', { class: 'field' }, h('label', { for: 'pref-reminder-time' }, t('st.ib.time')), reminderTime)),
       reminderBlocked));
-  const backupCard = h('div', { class: 'card', 'data-testid': 'backup-card' }, h('h3', null, icon('save'), t('st.data')), h('p', null, t('st.dataText')),
+  iconCard.classList.add('ib-card');
+  // Receipt plans (1.69, 1.74): which service gives them, where they are imported, and the results kept for it.
+  const planCard = card('plan-card', 'clipboard', t('st.plan.title'), t('st.plan.text'), planRows());
+  const backupCard = card('backup-card', 'save', t('st.data'), t('st.dataText'),
     h('ul', { class: 'bk-list' },
       h('li', null, icon('check', { size: 14, cls: 'ok' }), h('span', null, t('st.backupHas'))),
       h('li', null, icon('lock', { size: 14 }), h('span', null, t('st.backupLock'))),
@@ -634,46 +682,126 @@ export function renderSettings(ctx, root) {
     h('div', { class: 'bk-actions' },
       exportBtn,
       h('button', { type: 'button', class: 'btn', 'data-testid': 'data-import', onclick: chooser.open }, icon('upload', { size: 16 }), t('st.import'))),
-    h('div', { class: 'bk-danger' },
-      h('button', { type: 'button', class: 'btn ghost danger', 'data-testid': 'data-reset', onclick: busyClick(resetData) }, icon('trash', { size: 16 }), t('st.reset'))),
     chooser.input);
-  const diagCard = h('div', { class: 'card', 'data-testid': 'diag-card' }, h('h3', null, icon('activity'), t('st.diag')), h('p', null, t('st.diagText')),
-    h('div', { class: 'head-actions' }, runBtn, copyBtn), diagList);
-  const aboutCard = h('div', { class: 'card' }, h('h3', null, icon('info'), t('st.about')), h('p', null, t('st.aboutText')),
-    h('p', { class: 'mono' }, `PO Boost ${ctx.version} · ${ctx.config.baseUrl}`));
+  // Deleting PO Boost's data: its own card, apart (1.74).
+  const resetCard = card('reset-card', 'trash', t('st.resetTitle'), t('st.resetText'),
+    h('div', { class: 'bk-danger' },
+      h('button', { type: 'button', class: 'btn ghost danger', 'data-testid': 'data-reset', onclick: busyClick(resetData) }, icon('trash', { size: 16 }), t('st.reset'))));
+  const diagCard = card('diag-card', 'activity', t('st.diag'), t('st.diagText'), h('div', { class: 'head-actions' }, runBtn, copyBtn), diagList);
+  const aboutCard = card('about-card', 'info', t('st.about'), t('st.aboutText'), h('p', { class: 'mono' }, `PO Boost ${ctx.version} · ${ctx.config.baseUrl}`));
   // Keyboard shortcuts, wherever they work.
-  const shortcutsCard = h('div', { class: 'card', 'data-testid': 'shortcuts-card' }, h('h3', null, icon('zap'), t('st.shortcuts')),
+  const shortcutsCard = card('shortcuts-card', 'zap', t('st.shortcuts'), t('st.shortcutsText'),
     h('dl', { class: 'shortcuts' }, ...['search', 'close', 'note', 'range', 'tabs'].flatMap((id) => [h('dt', null, h('kbd', null, t(`st.sc.${id}Key`))), h('dd', null, t(`st.sc.${id}`))])));
   const newsCard = whatsNewSection(ctx.version, { testId: 'settings-whats-new', heading: 'h3' });
 
   // Each tab's cards; all are drawn, the others hidden (a diagnostics run, or a dialog opened from one, keeps going).
   const tabsEl = h('div', { class: 'tabs', role: 'tablist', 'aria-label': t('st.tabs'), 'data-testid': 'settings-tabs' });
+  // Each tab: its title and what it is for, then its cards.
   const panel = (id, ...cards) => h('div', {
-    class: 'settings-grid', role: 'tabpanel', id: `settings-panel-${id}`, 'aria-labelledby': `settings-tab-${id}`, 'data-testid': `settings-${id}`,
-  }, ...cards);
+    class: 'settings-grid settings-panel', role: 'tabpanel', id: `settings-panel-${id}`, 'aria-labelledby': `settings-tab-${id}`, 'data-testid': `settings-${id}`,
+  }, h('div', { class: 'settings-panel-head' }, h('h2', { 'data-testid': 'settings-panel-title' }, t(`st.tab.${id}`)), h('p', null, t(`st.tabText.${id}`))), ...cards.filter(Boolean));
   const panels = {
-    general: panel('general', generalCard, companies.el, orgCard), features: panel('features', interfaceCard), lists: panel('lists', listsCard, renewCard, tags.el),
-    receipts: panel('receipts', receiptsCard, iconCard), finance: panel('finance', financeCard), data: panel('data', backupCard),
-    help: panel('help', connCard, diagCard, shortcutsCard, newsCard, aboutCard),
+    you: panel('you', generalCard, demoCard),
+    org: panel('org', connCard, orgCard, companies.el, servicesCard(ctx, { connection: serviceConnection })),
+    features: panel('features', interfaceCard),
+    orders: panel('orders', listsCard, renewCard, tags.el),
+    receipts: panel('receipts', receiptsCard, iconCard, planCard),
+    finance: panel('finance', financeCard),
+    data: panel('data', backupCard, resetCard),
+    help: panel('help', newsCard, shortcutsCard, diagCard, aboutCard),
   };
-  root.append(h('div', { class: 'page-head' }, h('div', null, h('h1', null, t('st.title')), h('p', null, t('st.subtitle')))), tabsEl, ...Object.values(panels));
+  // Search settings (1.74): every tab's cards and rows, those matching shown (their tab named above them), the rows
+  // highlighted; the tabs say which have some. Cleared (Escape, or a tab chosen): the tab shown before.
+  const searchInput = h('input', {
+    type: 'search', class: 'input', id: 'settings-search', placeholder: t('st.search.placeholder'), autocomplete: 'off', spellcheck: 'false',
+    'aria-describedby': 'settings-search-status', 'data-testid': 'settings-search',
+    oninput: () => applySearch(),
+    onkeydown: (e) => {
+      if (e.key === 'Escape' && searchInput.value) { e.preventDefault(); e.stopPropagation(); clearSearch(); }
+      if (e.key === 'Enter') { e.preventDefault(); page.querySelector('.search-hit')?.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); }
+    },
+  });
+  const searchStatus = h('div', { class: 'st-search-status muted', id: 'settings-search-status', role: 'status', 'aria-live': 'polite', 'data-testid': 'settings-search-status' });
+  const searchBox = h('div', { class: 'st-search', role: 'search' },
+    h('label', { class: 'sr-only', for: 'settings-search' }, t('st.search.label')), icon('search', { size: 16 }), searchInput, searchStatus);
+  const page = h('div', { class: 'settings-page' },
+    h('div', { class: 'page-head' }, h('div', null, h('h1', null, t('st.title')), h('p', null, t('st.subtitle'))), searchBox), tabsEl, ...Object.values(panels));
+  root.append(page);
+
+  const foldText = (x) => String(x).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ');
+  // An element's words as read (a list's options and hidden parts aside, a tip's text included).
+  const wordsOf = (el) => {
+    let out = '';
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, {
+      acceptNode: (n) => (n.parentElement?.closest('select, script, style, .search-skip') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
+    });
+    while (walker.nextNode()) out += ` ${walker.currentNode.nodeValue}`;
+    return foldText(out);
+  };
+  const ROWS = '.st-row, .pref-check, .feature-opt, .view-opt, .kv > .k, .svc, .alert-row, .rn-hidden-row, .shortcuts dd, .bk-list li';
+  function clearSearch() {
+    searchInput.value = '';
+    applySearch();
+    searchInput.focus();
+  }
+  function applySearch() {
+    const q = foldText(searchInput.value.trim());
+    for (const el of page.querySelectorAll('.search-hit, .search-out, .search-show')) el.classList.remove('search-hit', 'search-out', 'search-show');
+    page.classList.toggle('searching', !!q);
+    const counts = {};
+    if (q) {
+      for (const [id, el] of Object.entries(panels)) {
+        if (!tabsOn(ctx.settings).some(([x]) => x === id)) continue;
+        let hits = 0;
+        for (const c of el.querySelectorAll(':scope > .card')) {
+          if (c.hidden) continue;
+          const rows = [...c.querySelectorAll(ROWS)].filter((r) => wordsOf(r).includes(q));
+          // The innermost rows only.
+          const hitRows = rows.filter((r) => !rows.some((o) => o !== r && r.contains(o)));
+          const head = c.querySelector('.st-card-head, :scope > h3, :scope > h2');
+          const inHead = head ? wordsOf(head).includes(q) : false;
+          const any = hitRows.length || inHead || wordsOf(c).includes(q);
+          if (!any) { c.classList.add('search-out'); continue; }
+          for (const r of hitRows) r.classList.add('search-hit');
+          hits += Math.max(1, hitRows.length);
+        }
+        counts[id] = hits;
+        if (hits) el.classList.add('search-show');
+      }
+    }
+    // While searching: each tab with some, one under the other; then the tab shown before.
+    for (const [id, el] of Object.entries(panels)) el.hidden = q ? !counts[id] : id !== tab;
+    const total = Object.values(counts).reduce((a, b) => a + b, 0);
+    const names = Object.entries(counts).filter(([, n]) => n).map(([id]) => t(`st.tab.${id}`));
+    searchStatus.textContent = !q ? '' : total ? tn('st.search.found', total, { tabs: names.join(', ') }) : t('st.search.none');
+    for (const btn of tabsEl.querySelectorAll('[role="tab"]')) {
+      const n = counts[btn.dataset.tab] || 0;
+      btn.classList.toggle('st-tab-hit', !!q && n > 0);
+      btn.classList.toggle('st-tab-miss', !!q && !n);
+    }
+  }
 
   function drawTabs() {
     if (!tabsOn(ctx.settings).some(([id]) => id === tab)) {
-      tab = 'general';
+      tab = DEFAULT_TAB;
       history.replaceState(null, '', hrefOf('settings'));
     }
     tabsEl.replaceChildren(...tabsOn(ctx.settings).map(([id, iconName]) => h('button', {
       type: 'button', role: 'tab', id: `settings-tab-${id}`, 'aria-selected': String(tab === id), 'aria-controls': `settings-panel-${id}`,
-      tabindex: tab === id ? '0' : '-1', 'data-testid': `settings-tab-${id}`, onclick: () => setTab(id), onkeydown: onTabKey,
+      tabindex: tab === id ? '0' : '-1', 'data-testid': `settings-tab-${id}`, 'data-tab': id, onclick: () => setTab(id), onkeydown: onTabKey,
     }, icon(iconName, { size: 14 }), t(`st.tab.${id}`))));
     for (const [id, el] of Object.entries(panels)) el.hidden = id !== tab;
   }
   // The address keeps the tab (a reload shows it again); never a new page in the history.
   function setTab(id, { focus = false } = {}) {
+    // A tab chosen while searching: the search ends there.
+    if (searchInput.value) {
+      searchInput.value = '';
+      applySearch();
+    }
     if (tab !== id) {
       tab = id;
-      history.replaceState(null, '', hrefOf('settings', id === 'general' ? null : { tab: id }));
+      history.replaceState(null, '', hrefOf('settings', id === DEFAULT_TAB ? null : { tab: id }));
       drawTabs();
     }
     if (focus) tabsEl.querySelector(`[data-testid="settings-tab-${id}"]`)?.focus();
@@ -710,6 +838,7 @@ export function renderSettings(ctx, root) {
     roleSelect.value = roleOf(ctx.settings);
     roleSelect.removeAttribute('aria-busy');
     keepFocus(tabsEl, drawTabs);
+    if (searchInput.value) applySearch();
     drawStartPages();
     for (const [box, key] of [[colleaguesBox, 'colleagues'], [denseBox, 'dense']]) {
       const input = box.querySelector('input');
@@ -732,7 +861,7 @@ export function renderSettings(ctx, root) {
   function renderConnection() {
     const st = service.state;
     clear(connCard).append(
-      h('h3', null, icon('shield'), t('st.connection')),
+      h('div', { class: 'st-card-head' }, h('h3', null, icon('shield'), t('st.connection')), h('p', { class: 'st-card-text' }, t('st.connectionText'))),
       // Connecting: the top bar's pill shows the wait; this one's dot stays still (one animation at a time, 1.44.3).
       h('p', null, h('span', { class: `pill ${{ connecting: 'wait', connected: 'ok', signed_out: 'warn', expired: 'warn', error: 'bad', no_access: 'bad' }[st.status] || ''}` }, h('span', { class: 'dot' }), t(`s.${st.status}`))),
       h('div', { class: 'kv' },
@@ -970,24 +1099,28 @@ function organizationCard(ctx) {
       toast(t('org.exported'), 'ok', 7000);
     },
   }, icon('download', { size: 16 }), t('org.export'));
-  // No await before readOrgLink: the browser asks for the site as this click allows.
-  const reloadBtn = h('button', {
-    type: 'button', class: 'btn', 'data-testid': 'org-reload',
+  // Check for updates (1.74): every link the settings were made of read again (the browser asked as this click allows: no
+  // await before), one review of what changes.
+  const links = org && !org.demo ? readableSources(org) : [];
+  const updateBtn = h('button', {
+    type: 'button', class: 'btn', 'data-testid': 'org-check-updates',
     onclick: busyClick(async () => {
-      const read = await readOrgLink(org.source.url, { keep: orgOrigins(org) });
-      if (read.problems) return toast(read.problems.map(problemText).join(' '), 'bad', 9000);
-      if (JSON.stringify(exportOrgSettings(read.settings)) === JSON.stringify(exportOrgSettings(org))) return toast(t('org.unchanged'), 'info', 5000);
-      openSetup({ current: org, candidate: read.settings });
+      const read = await checkForUpdates(org);
+      const failed = (read.failures || []).map((f) => `${t('org.updateFailed', { source: sourceLabel(f.source) })} ${f.problems.map(problemText).join(' ')}`);
+      if (read.problems) return toast([...failed, ...read.problems.map(problemText)].join(' '), 'bad', 9000);
+      if (sameSettings(read.settings, org)) return toast([t('org.upToDate'), ...failed].join(' '), failed.length ? 'bad' : 'info', failed.length ? 9000 : 5000);
+      openSetup({ current: org, candidate: read.settings, candidateLayers: read.layers, failures: read.failures });
       return undefined;
     }),
-  }, icon('refresh', { size: 16 }), t('org.reload'));
+  }, icon('refresh', { size: 16 }), t('org.checkUpdates'));
   const changeBtn = h('button', { type: 'button', class: `btn${org?.demo ? ' primary' : ''}`, 'data-testid': 'org-change', onclick: () => openSetup({ current: org }) },
-    icon(org?.demo ? 'building' : 'edit', { size: 16 }), t(org?.demo ? 'org.setUp' : 'org.change'));
-  card.append(
+    icon(org?.demo ? 'building' : 'edit', { size: 16 }), t(org?.demo ? 'org.setUp' : 'org.addReplace'));
+  card.append(...[
     h('h3', null, icon('building'), t('st.org')),
     h('p', null, t(org?.demo ? 'st.orgDemo' : 'st.orgText')),
     rows.length ? h('div', { class: 'kv', 'data-testid': 'org-kv' }, ...rows) : null,
-    h('div', { class: 'bk-actions' }, org && !org.demo ? exportBtn : null, org?.source?.kind === 'url' ? reloadBtn : null, changeBtn),
-  );
+    links.length ? h('p', { class: 'help', 'data-testid': 'org-links-note' }, tn('org.linksNote', links.length)) : null,
+    h('div', { class: 'bk-actions' }, links.length ? updateBtn : null, changeBtn, org && !org.demo ? exportBtn : null),
+  ].filter(Boolean));
   return card;
 }

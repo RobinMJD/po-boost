@@ -34,6 +34,8 @@ export async function startMockTalentia(options = {}) {
   // Requests held until the test lets them go (hold), then answered as usual: a state that would otherwise last only as
   // long as a delay is checked at leisure.
   const holds = new Set();
+  // Files the tests serve at a path of their own (a settings link on an intranet, 1.74): { status, body, type }.
+  const files = new Map();
   // The Talentia function (ENGDE, ENRDE) of the window a request names (its sessionId), when one was opened.
   const functionOf = (sid) => {
     for (const s of state.sessions.values()) {
@@ -57,6 +59,12 @@ export async function startMockTalentia(options = {}) {
         chunks.push(chunk);
       }
       const body = new Uint8Array(Buffer.concat(chunks));
+      const served = files.get(new URL(req.url, 'http://mock.invalid').pathname);
+      if (served) {
+        res.writeHead(served.status, { 'Content-Type': served.type, 'Cache-Control': 'no-store' });
+        res.end(served.body);
+        return;
+      }
       if (holds.size) {
         const url = new URL(req.url, 'http://mock.invalid');
         const request = { method: req.method, path: url.pathname, fn: functionOf(url.searchParams.get('sessionId')) };
@@ -84,6 +92,9 @@ export async function startMockTalentia(options = {}) {
     state,
     setScenario: (patch) => setScenario(state, patch),
     reset: () => resetState(state),
+    // Serves `body` at `path` (answer `status`) until unserve(path): a settings file at a link, for example.
+    serve: (path, body, { status = 200, type = 'application/json;charset=UTF-8' } = {}) => { files.set(path, { status, body: String(body), type }); },
+    unserve: (path) => { files.delete(path); },
     expire: (scope) => expireAll(state, scope),
     // Holds every request `match({ method, path, fn })` chooses until release() is called.
     hold: (match) => {

@@ -355,7 +355,8 @@ function applyMonth(life, order, period, today, months, validationDay, now = Dat
   const closed = life.month === 'complete' && received < amount - 0.005;
   const hint = closed ? 'closed' : life.level === 'overdue' ? 'overdue' : life.month === 'due' && params.yearEnd ? 'dueYearEnd' : life.month;
   life.hint = { key: `lc.hint.${hint}`, params };
-  life.advice = counted ? { key: `lc.advice.${life.level}`, params } : null;
+  // The fiscal year's last month (1.74.0 fix): due earlier because finance closes the year, not because of the accruals.
+  life.advice = counted ? { key: `lc.advice.${life.level}${life.level === 'urgent' && params.yearEnd ? 'YearEnd' : ''}`, params } : null;
 }
 
 // The groups a PO's lifecycle puts it in (Home's counts, quick search): waiting for the user ('you': their approval or the

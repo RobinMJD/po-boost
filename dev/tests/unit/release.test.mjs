@@ -51,8 +51,10 @@ describe('release', () => {
     assert.deepEqual([manifest.host_permissions, manifest.optional_host_permissions], [undefined, ['https://*/*']]);
     // unlimitedStorage (1.64.1): what PO Boost keeps is not cut at the browser's 10 MB.
     // alarms (1.66): the icon's counts and the month-end reminder; notifications, optional: asked as the reminder is turned
-    // on, so that the update never turns PO Boost off until accepted.
-    assert.deepEqual(manifest.permissions, ['storage', 'unlimitedStorage', 'declarativeNetRequestWithHostAccess', 'cookies', 'tabGroups', 'alarms']);
+    // on, so that the update never turns PO Boost off until accepted. scripting (1.75): the page script registered on the
+    // sites of the services the user allowed (no warning: it needs their host permission too); no static content script.
+    assert.deepEqual(manifest.permissions, ['storage', 'unlimitedStorage', 'declarativeNetRequestWithHostAccess', 'cookies', 'tabGroups', 'alarms', 'scripting']);
+    assert.deepEqual([manifest.content_scripts, manifest.externally_connectable], [undefined, { ids: [] }]);
     assert.deepEqual(manifest.optional_permissions, ['notifications']);
     assert.equal(files.get('config.js').toString('utf8'), RELEASED_CONFIG);
     assert.match(manifest.content_security_policy.extension_pages, /(^|; )connect-src 'self' https:(;|$)/);
@@ -238,13 +240,34 @@ describe('release', () => {
       for (const expected of ['manifest.json: options_page is not expected', 'manifest.json: commands is not expected', 'manifest.json: host_permissions is not expected',
         '_locales/fr/messages.json: missing', '_locales/en_US/messages.json: no actionTitle', '_locales/en_US/messages.json: description over 132 characters',
         'manifest.json: optional host permissions are not https://*/*', 'org.js: missing',
-        'manifest.json: permissions are not storage, unlimitedStorage, declarativeNetRequestWithHostAccess, cookies, tabGroups, alarms',
+        'manifest.json: permissions are not storage, unlimitedStorage, declarativeNetRequestWithHostAccess, cookies, tabGroups, alarms, scripting',
         'manifest.json: optional permissions are not notifications']) {
         assert.ok(problems.includes(expected), `${expected} in ${JSON.stringify(problems)}`);
       }
     } finally {
       await rm(tmp, { recursive: true, force: true });
     }
+  });
+
+  it('keeps the page script on services\' sites to its channel and requests, every message checked; no other extension or site heard (1.75)', async () => {
+    await releaseCopy(async (dir, files) => {
+      const page = files.get('service/page.js').toString('utf8');
+      await writeFile(path.join(dir, 'service/page.js'), `${page}\nconst seen = document.title;\n`);
+      assert.deepEqual((await checkRelease(dir)).problems, ['service/page.js: reads the page or makes another kind of request']);
+      await writeFile(path.join(dir, 'service/page.js'), page.replace('sender.id !== chrome.runtime.id', 'false'));
+      assert.deepEqual((await checkRelease(dir)).problems, ['service/page.js: a message is not checked']);
+      // 1.75.1: a request with a path the page's <base> could send elsewhere, or a helper not bound to the origin.
+      await writeFile(path.join(dir, 'service/page.js'), page.replace('fetch(sameOriginUrl(req.path)', 'fetch(req.path'));
+      assert.deepEqual((await checkRelease(dir)).problems, ['service/page.js: a request not bound to the service\'s origin']);
+      await writeFile(path.join(dir, 'service/page.js'), page.replace("if (url.origin !== ORIGIN) throw new Error('refused');", ''));
+      assert.deepEqual((await checkRelease(dir)).problems, ['service/page.js: a request not bound to the service\'s origin']);
+      await writeFile(path.join(dir, 'service/page.js'), page.replace('const fromOrigin', 'let ORIGIN2 = 1; const fromOrigin').replace("url.origin !== ORIGIN)", "url.origin !== (ORIGIN = location.origin))"));
+      assert.ok((await checkRelease(dir)).problems.includes('service/page.js: a request not bound to the service\'s origin'));
+      await writeFile(path.join(dir, 'service/page.js'), page);
+      const background = files.get('background.js').toString('utf8');
+      await writeFile(path.join(dir, 'background.js'), `${background}\nchrome.runtime.onMessageExternal.addListener(() => {});\n`);
+      assert.ok((await checkRelease(dir)).problems.includes('background.js: listens to other extensions or sites'));
+    });
   });
 
   it('refuses a config.js that is not the released one to the byte, even when its configuration is', async () => {

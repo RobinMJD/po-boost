@@ -4,7 +4,9 @@
 // exported from Settings to give colleagues. Pure functions: parsed, checked and normalized here, stored by the caller.
 // Format 2 (1.69) adds the settings' `revision` and an optional companion service (`companion`, docs/companion.md): the
 // organization's own service PO Boost exchanges receipt plans and snapshots with, as files for now. Format 1 stays valid
-// and means no companion.
+// and means no companion. 1.74 adds `services[]` (lib/services.js): the services PO Boost may work with, each with what it
+// is allowed to do; the 1.69 `companion` block is read as one of them.
+import { servicesFrom, exportService } from './services.js';
 
 export const ORG_KEY = 'orgSettings';
 export const ORG_FORMAT = 'po-boost-organization';
@@ -188,6 +190,7 @@ export function parseOrgSettings(input, { source = null, insecure = false } = {}
   // A companion, and the receipts' defaults, need format 2: a file of format 1 never has them.
   if (raw.companion != null && raw.version !== 2) return { problems: [{ key: 'org.err.companionVersion', path: 'version' }] };
   if (raw.receipts != null && raw.version !== 2) return { problems: [{ key: 'org.err.receiptsVersion', path: 'version' }] };
+  if (raw.services != null && raw.version !== 2) return { problems: [{ key: 'org.err.servicesVersion', path: 'version' }] };
   const problems = [];
   const name = text(raw.name ?? '', 80);
   if (name == null) problems.push({ key: 'org.err.name', path: 'name' });
@@ -204,12 +207,16 @@ export function parseOrgSettings(input, { source = null, insecure = false } = {}
   if (revision != null && (!Number.isInteger(revision) || revision < 0 || revision > MAX_REVISION)) problems.push({ key: 'org.err.revision', path: 'revision' });
   const companion = companionOf(raw.companion, problems, insecure);
   const receipts = receiptsOf(raw.receipts, problems);
+  const services = servicesFrom(raw.services, problems, {
+    addressOf: (v) => addressOf(v, { insecure }), pathOf: apiBaseOf, scopeOf: scopeFrom, companion: raw.companion != null,
+    forbidden: [address?.origin, vdoc?.url].filter(Boolean),
+  });
   if (problems.length) return { problems };
-  const v2 = revision != null || !!companion || !!receipts;
+  const v2 = revision != null || !!companion || !!receipts || !!services;
   return {
     settings: {
       format: ORG_FORMAT, version: v2 ? 2 : 1, name: name || '', talentia: { url: address.origin, signInName }, vdoc, lineLists,
-      ...(revision != null ? { revision } : {}), ...(companion ? { companion } : {}), ...(receipts ? { receipts } : {}),
+      ...(revision != null ? { revision } : {}), ...(companion ? { companion } : {}), ...(receipts ? { receipts } : {}), ...(services ? { services } : {}),
       source: sourceOf(source),
     },
   };
@@ -219,7 +226,8 @@ export function parseOrgSettings(input, { source = null, insecure = false } = {}
 
 // The organization's defaults of three receipt settings (lib/org-defaults.js): the month its fiscal year starts in (1 to
 // 12), the fiscal year's last month's due day (1 to 28, or 0 for its last day) and finance's validation day (1 to 28).
-// Each optional; other names ignored. Null when none is given.
+// Each optional; other names ignored. Null when none is given. (1.76) `askReason`: a lowered quantity's reason asked in a
+// receipt plan's review (a boolean, false unless said).
 export const ORG_RECEIPT_RANGES = Object.freeze({ fiscalYearStart: [1, 12], yearEndDay: [0, 28], validationDay: [1, 28] });
 function receiptsOf(raw, problems) {
   if (raw == null) return null;
@@ -233,6 +241,11 @@ function receiptsOf(raw, problems) {
     if (v == null) continue;
     if (!Number.isInteger(v) || v < min || v > max) problems.push({ key: 'org.err.receiptsField', path: `receipts.${field}`, params: { min, max } });
     else out[field] = v;
+  }
+  // 1.76: whether a quantity lowered in a receipt plan's review asks why (false unless the organization says so).
+  if (raw.askReason != null) {
+    if (typeof raw.askReason !== 'boolean') problems.push({ key: 'org.err.receiptsAskReason', path: 'receipts.askReason' });
+    else out.askReason = raw.askReason;
   }
   return Object.keys(out).length ? out : null;
 }
@@ -292,51 +305,99 @@ function companionOf(raw, problems, insecure) {
       }
     }
   }
-  const scope = { companies: [], suppliers: [] };
-  if (raw.scope != null && (typeof raw.scope !== 'object' || Array.isArray(raw.scope))) fail('org.err.companionScope', 'scope');
-  else {
-    for (const part of ['companies', 'suppliers']) {
-      const list = raw.scope?.[part] ?? [];
-      if (!Array.isArray(list) || list.length > SCOPE_LIMITS[part] || list.some((c) => typeof c !== 'string' || !SCOPE_CODE_RE.test(c.trim()))) {
-        fail('org.err.companionScope', `scope.${part}`, { max: SCOPE_LIMITS[part] });
-      } else scope[part] = [...new Set(list.map((c) => c.trim()))];
-    }
-  }
+  const scope = scopeFrom(raw.scope, (field, params) => fail('org.err.companionScope', field ? `scope.${field}` : 'scope', params));
   if (problems.length > before) return null;
   return { protocol: raw.protocol, name, url: address.origin, apiBase, auth, features, scope };
+}
+
+// A scope of Talentia's company and supplier codes (a companion's, a service's): each list optional, each code once. An
+// empty `companies`: all the user's companies; an empty `suppliers`: none, nothing shared (inCompanionScope). `fail(field, params)` says a problem.
+function scopeFrom(raw, fail) {
+  const scope = { companies: [], suppliers: [] };
+  if (raw == null) return scope;
+  if (typeof raw !== 'object' || Array.isArray(raw)) {
+    fail('');
+    return scope;
+  }
+  for (const part of ['companies', 'suppliers']) {
+    const list = raw[part] ?? [];
+    if (!Array.isArray(list) || list.length > SCOPE_LIMITS[part] || list.some((c) => typeof c !== 'string' || !SCOPE_CODE_RE.test(c.trim()))) {
+      fail(part, { max: SCOPE_LIMITS[part] });
+    } else scope[part] = [...new Set(list.map((c) => c.trim()))];
+  }
+  return scope;
 }
 
 // The companion of `settings` (null without one), and whether it exchanges files (Reports → Export for companion,
 // Purchase orders → Import receipt plan).
 export const companionOfSettings = (settings) => settings?.companion || null;
 export const companionFiles = (settings) => settings?.companion?.features?.fileExchange === true;
-// Whether a PO is in the companion's scope: its company and its supplier listed (an empty list holds none, never all).
+// Whether a PO is in a service's scope (docs/organization-settings.md, 1.74): its supplier listed (no supplier listed:
+// nothing shared, data minimisation), and its company listed, or any company the user uses in PO Boost when none is
+// (no restriction).
 export function inCompanionScope(companion, company, supplier) {
   const scope = companion?.scope;
-  return !!scope && scope.companies.includes(String(company ?? '').trim()) && scope.suppliers.includes(String(supplier ?? '').trim());
+  if (!scope) return false;
+  const inCompanies = !scope.companies.length || scope.companies.includes(String(company ?? '').trim());
+  return inCompanies && scope.suppliers.includes(String(supplier ?? '').trim());
 }
 
 const sourceOf = (source) => {
-  const kind = ['file', 'url', 'manual', 'demo', 'build'].includes(source?.kind) ? source.kind : 'manual';
+  const kind = ['file', 'url', 'manual', 'demo', 'build', 'paste'].includes(source?.kind) ? source.kind : 'manual';
   return { kind, label: text(source?.label ?? '', 200) || '', url: kind === 'url' ? String(source.url || '') : '', at: source?.at || new Date().toISOString() };
 };
 
-// Settings as stored, checked again (a stored value from an older version, or changed by hand): the same rules.
+// The sources settings are made of (1.74, lib/org-merge.js): each one's record, kept strictly. `kind` file, link, paste,
+// manual, demo (or build: settings built in), service (1.75: read through a service's tab, `service` its id, `url` the
+// path on its site); `role` base (the first) or added; `url` a link's (or a service's path) only.
+export const SOURCE_KINDS = Object.freeze(['file', 'link', 'paste', 'manual', 'demo', 'build', 'service']);
+const SOURCE_SERVICE_RE = /^[a-z0-9-]{3,40}$/;
+const SOURCE_PATH_RE = /^\/(?![/\\])[A-Za-z0-9._~\/-]{0,300}$/;
+const SOURCE_ID_RE = /^(base|add-\d{1,3})$/;
+export function sourceRecordOf(raw) {
+  const kind = SOURCE_KINDS.includes(raw?.kind) ? raw.kind : 'manual';
+  let url = '';
+  if (kind === 'link' && typeof raw?.url === 'string' && raw.url.length <= 2000) { try { url = new URL(raw.url).toString(); } catch { url = ''; } }
+  if (kind === 'service' && typeof raw?.url === 'string' && SOURCE_PATH_RE.test(raw.url) && !raw.url.includes('..')) url = raw.url;
+  const service = kind === 'service' && SOURCE_SERVICE_RE.test(raw?.service) ? raw.service : '';
+  const at = typeof raw?.at === 'string' && !Number.isNaN(Date.parse(raw.at)) ? raw.at : new Date().toISOString();
+  return {
+    id: SOURCE_ID_RE.test(raw?.id) ? raw.id : 'base', kind, label: text(raw?.label ?? '', 200) || '', ...(url ? { url } : {}), ...(service ? { service } : {}),
+    role: raw?.role === 'added' ? 'added' : 'base', at,
+  };
+}
+// Which source set each value (lib/org-merge.js): { 'talentia.url': 'base', 'services.x': 'add-1', … }, kept strictly.
+function valueSourcesOf(raw, ids) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const out = {};
+  for (const [k, v] of Object.entries(raw).slice(0, 2000)) if (typeof k === 'string' && k.length <= 200 && ids.has(v)) out[k] = v;
+  return out;
+}
+
+// Settings as stored, checked again (a stored value from an older version, or changed by hand): the same rules. Their
+// sources (1.74) kept as recorded.
 export function storedOrgSettings(value, { insecure = false } = {}) {
   if (!value || typeof value !== 'object') return null;
   if (value.demo === true) return demoOrgSettings(value);
   const { settings } = parseOrgSettings(value, { source: value.source, insecure });
-  return settings || null;
+  if (!settings) return null;
+  const sources = Array.isArray(value.sources) ? value.sources.filter((x) => SOURCE_ID_RE.test(x?.id) && SOURCE_KINDS.includes(x?.kind)).slice(0, 10).map(sourceRecordOf) : [];
+  if (!sources.length || sources[0].role !== 'base') return settings;
+  return { ...settings, sources, valueSources: valueSourcesOf(value.valueSources, new Set(sources.map((x) => x.id))) || {} };
 }
 
 // The demo's settings (1.64): those of its copy of Talentia (lib/demo/organization.js), always at the demo's own
 // address, which cannot exist: made-up data in this page, nothing sent anywhere. Null when not the demo's.
-// The demo's companion (1.69): made up, at an address that cannot exist, exchanging files only (the demo's sample receipt
-// plan, lib/demo/scenario.js). Demo settings saved by an earlier version get it too.
+// The demo's companion (1.69): made up, at an address that cannot exist, exchanging files only; kept for demo settings saved
+// by 1.69 to 1.73. From 1.74 the demo's sample receipt plan (lib/demo/scenario.js) is its service's (DEMO_SERVICES).
 export function demoOrgSettings(base) {
-  const { settings } = parseOrgSettings({ ...base, version: 2, name: 'Demo', companion: base?.companion || DEMO_COMPANION }, { source: { kind: 'demo', at: base?.source?.at } });
+  const { settings } = parseOrgSettings({
+    ...base, version: 2, name: 'Demo', companion: base?.companion || null, services: base?.services || DEMO_SERVICES, revision: base?.revision ?? 1,
+  }, { source: { kind: 'demo', at: base?.source?.at } });
   if (!settings || settings.talentia.url !== DEMO_ORIGIN || (settings.vdoc && settings.vdoc.url !== DEMO_ORIGIN)) return null;
   if (settings.companion && settings.companion.url !== DEMO_COMPANION.url) return null;
+  // The demo's services are made up, at addresses that cannot exist (1.74).
+  if ((settings.services || []).some((sv) => !new URL(sv.origin).hostname.endsWith('.demo.invalid'))) return null;
   return { ...settings, demo: true };
 }
 // Never a real address: `.invalid` cannot be registered (RFC 2606).
@@ -348,9 +409,18 @@ export const DEMO_COMPANION = Object.freeze({
   scope: Object.freeze({ companies: Object.freeze(['100001']), suppliers: Object.freeze(['F900101', 'F900105', 'F900106', 'F900607']) }),
 });
 
+// The demo's service (1.74): a tracker of the work its POs pay for, made up, receiving the demo's receipt plan and taking
+// its results (from 1.75); nothing is ever sent to it.
+export const DEMO_SERVICES = Object.freeze([Object.freeze({
+  id: 'demo-tracker', name: Object.freeze({ en: 'Demo consumption tracker', fr: 'Suivi des consommations (démo)' }), origin: 'https://tracker.demo.invalid',
+  manifest: '/po-boost/manifest.json', channel: 'companion/1', auth: 'session',
+  features: Object.freeze({ receivePlan: 'allow', sendSnapshot: 'allow', sendReceipts: 'allow', settingsRefresh: 'allow', pageHandoff: 'allow', peopleNames: 'allow' }),
+  scope: Object.freeze({ companies: Object.freeze(['100001']), suppliers: Object.freeze(['F900101', 'F900105', 'F900106', 'F900607']) }),
+})]);
+
 // The settings file to give colleagues: what any browser needs, without where this one got it from.
 export function exportOrgSettings(settings) {
-  const v2 = settings.revision != null || !!settings.companion || !!settings.receipts;
+  const v2 = settings.revision != null || !!settings.companion || !!settings.receipts || !!settings.services?.length;
   const out = { format: ORG_FORMAT, version: v2 ? 2 : 1 };
   if (settings.revision != null) out.revision = settings.revision;
   if (settings.name) out.name = settings.name;
@@ -370,6 +440,7 @@ export function exportOrgSettings(settings) {
       features: { ...c.features }, scope: { companies: [...c.scope.companies], suppliers: [...c.scope.suppliers] },
     };
   }
+  if (settings.services?.length) out.services = settings.services.map(exportService);
   return out;
 }
 
@@ -393,3 +464,6 @@ export function lineSeedsOf(settings) {
 // VDoc's purchase order application, as its pages are addressed (lib/vdoc/settings.js).
 export const vdocOrdersPath = (vdoc) => (vdoc ? `/vdoc/easysite/workplace/applications/${vdoc.ordersApp}` : '');
 export const vdocOrdersUrl = (vdoc) => (vdoc ? `${vdoc.url}${vdocOrdersPath(vdoc)}/index?block=${encodeURIComponent(vdoc.listBlock)}` : '');
+
+// Whether a receipt plan's review asks why a quantity is lowered (1.76, `receipts.askReason`; not unless said).
+export const askReasonOf = (settings) => settings?.receipts?.askReason === true;

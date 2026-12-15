@@ -28,20 +28,20 @@ export function demoOrders(now = new Date()) {
     { numeroEngagement: '90100', libelle: 'PRJ-01001 - Data Engineer - A. MARTIN', statusEngagement: '2', montantEngage: 19440, montantReception: 7200,
       dateEngagement: daysAgo(80), dateValidation: daysAgo(78), dateReception: lastMonth(28), receptionBy: 'jdoe', montantFacture: '7200',
       texts: [{ name: 'Mission scope', text: 'Data platform migration, phase 2.\nWeekly status on Mondays.', from: daysAgo(78), at: now.getTime() - 78 * 86400000 }],
-      lines: [{ libelle: 'Data Engineer - days', quantite: 27, prixUnitaire: 720, montantHT: 19440 }] },
+      lines: [{ libelle: 'Data Engineer - days', quantite: 27, prixUnitaire: 720, montantHT: 19440, montantReceptionne: 7200, quantiteReceptionne: 10 }] },
     { numeroEngagement: '95975', libelle: 'Licences 2027 - collaboration suite', statusEngagement: '2', montantEngage: 12600, montantReception: 3150,
-      raisonSocialeTiers: 'FABRIKAM', libelleTiersCourt: 'FABRIKAM', fkFournisseur: 'F900106', dateEngagement: daysAgo(70), dateValidation: daysAgo(69), dateReception: thisMonth(3), receptionBy: 'jdoe',
-      lines: [{ libelle: 'Collaboration suite - users', quantite: 12, prixUnitaire: 1050, montantHT: 12600 }] },
+      raisonSocialeTiers: 'FABRIKAM', libelleTiersCourt: 'FABRIKAM', fkFournisseur: 'F900106', dateEngagement: daysAgo(70), dateValidation: daysAgo(69), dateReception: thisMonth(3), receptionBy: 'jdoe', receipts: [{ amount: 3150, date: thisMonth(3), by: 'jdoe' }],
+      lines: [{ libelle: 'Collaboration suite - users', quantite: 12, prixUnitaire: 1050, montantHT: 12600, montantReceptionne: 3150, quantiteReceptionne: 3 }] },
     { numeroEngagement: '95970', libelle: 'Run 2026 - Backup service', statusEngagement: '2', montantEngage: 40000, montantReception: 30000,
       raisonSocialeTiers: 'FABRIKAM', libelleTiersCourt: 'FABRIKAM', fkFournisseur: 'F900106', dateEngagement: daysAgo(300), dateValidation: daysAgo(298), dateReception: lastMonth(30), receptionBy: 'jdoe',
-      lines: [{ libelle: 'Backup operations - days', quantite: 50, prixUnitaire: 800, montantHT: 40000 }] },
+      lines: [{ libelle: 'Backup operations - days', quantite: 50, prixUnitaire: 800, montantHT: 40000, montantReceptionne: 30000, quantiteReceptionne: 37.5 }] },
     { numeroEngagement: '95983', libelle: 'Penetration test - customer portal', statusEngagement: '2', montantEngage: 9800, montantReception: 0,
       raisonSocialeTiers: 'CONTOSO SECURITY', libelleTiersCourt: 'CONTOSO SECURITY', fkFournisseur: 'F900105', dateEngagement: daysAgo(40), dateValidation: daysAgo(38),
       lines: [{ libelle: 'Penetration test - days', quantite: 7, prixUnitaire: 1400, montantHT: 9800 }] },
     // Dormant (1.66): approved, money left, nothing received for over four months.
     { numeroEngagement: '95929', libelle: 'PRJ-00995 - Network redesign - phase 2', statusEngagement: '2', montantEngage: 16800, montantReception: 4200,
       raisonSocialeTiers: 'ADATUM CONSULTING', libelleTiersCourt: 'ADATUM CONSULTI', fkFournisseur: 'F900101', dateEngagement: daysAgo(160), dateValidation: daysAgo(158),
-      dateReception: daysAgo(130), receptionBy: 'jdoe', lines: [{ libelle: 'Network redesign - days', quantite: 24, prixUnitaire: 700, montantHT: 16800 }] },
+      dateReception: daysAgo(130), receptionBy: 'jdoe', lines: [{ libelle: 'Network redesign - days', quantite: 24, prixUnitaire: 700, montantHT: 16800, montantReceptionne: 4200, quantiteReceptionne: 6 }] },
     // Received in full (status 3) and closed (isSolde) POs, this year and last (1.65): Talentia's "Tous" list shows them.
     received({ numeroEngagement: '95946', libelle: 'PRJ-01003 - Firewall audit', montantEngage: 14500, montantFacture: 14500, ...CONTOSO,
       dateEngagement: daysAgo(100), dateValidation: daysAgo(98), dateReception: daysAgo(30), lines: [{ libelle: 'Firewall audit - days', quantite: 10, prixUnitaire: 1450, montantHT: 14500 }] }),
@@ -70,12 +70,12 @@ export function demoOrders(now = new Date()) {
     // as it is); one PO in another currency than its company's.
     { numeroEngagement: '96410', fkSociete: '100002', libelle: 'Office move - project management', statusEngagement: '2', montantEngage: 18000, montantReception: 6300,
       raisonSocialeTiers: 'ADATUM CONSULTING', libelleTiersCourt: 'ADATUM CONSULTI', fkFournisseur: 'F900101', dateEngagement: daysAgo(60), dateValidation: daysAgo(58),
-      dateReception: lastMonth(27), receptionBy: 'jdoe', lines: [{ libelle: 'Project management - days', quantite: 20, prixUnitaire: 900, montantHT: 18000 }] },
+      dateReception: lastMonth(27), receptionBy: 'jdoe', lines: [{ libelle: 'Project management - days', quantite: 20, prixUnitaire: 900, montantHT: 18000, montantReceptionne: 6300, quantiteReceptionne: 7 }] },
     { numeroEngagement: '96415', fkSociete: '100002', libelle: '•\tWorkshop catering - quarterly', statusEngagement: '8', montantEngage: 2400, ...FABRIKAM,
       lines: [{ libelle: 'Catering - quarters', quantite: 4, prixUnitaire: 600, montantHT: 2400 }] },
     { numeroEngagement: '96720', fkSociete: '100003', libelle: 'Cloud subscription - US region', statusEngagement: '2', montantEngage: 11000, montantReception: 2750,
       fkCodeDevise: 'USD', montantHTDevise: 12000, ...FABRIKAM, dateEngagement: daysAgo(45), dateValidation: daysAgo(44), dateReception: lastMonth(25), receptionBy: 'jdoe',
-      lines: [{ libelle: 'Cloud subscription - months', quantite: 12, prixUnitaire: 916.67, montantHT: 11000 }] },
+      lines: [{ libelle: 'Cloud subscription - months', quantite: 12, fkUniteOeuvre: 'M', prixUnitaire: 916.67, montantHT: 11000, montantReceptionne: 2750, quantiteReceptionne: 3 }] },
   ];
 }
 
@@ -95,10 +95,11 @@ export async function withDemoOwners(orders, { company, now = new Date() } = {})
   return orders;
 }
 
-// The demo companion's receipt plan (1.69, lib/companion-plan.js, docs/companion.md) for this month, as a companion would
-// send it, for the demo's own POs (`orders`: lib/demo/talentia.js state.orders, their lines' ids): one approved, one
-// approved but received since the plan was made (refused: refresh the plan), one waiting for approval, one needing
-// attention, and one for a PO the demo's lists do not show. Made up; closes on the month's last day.
+// The demo service's receipt plan (1.69, 1.74: lib/companion-plan.js, docs/companion.md) for this month, as a service
+// would send it, for the demo's own POs (`orders`: lib/demo/talentia.js state.orders, their lines' ids), one item for each
+// state its review shows: ready (two, in two companies), to check (a receipt already this month), blocked (more than is
+// left, received since the plan was made, another unit), waiting for approval, needing attention, and a PO the demo's
+// lists do not show. Made up; closes on the month's last day.
 export function demoPlan(orders, now = new Date()) {
   const today = todayIso(now);
   const month = today.slice(0, 7);
@@ -114,15 +115,19 @@ export function demoPlan(orders, now = new Date()) {
     };
   };
   const items = [
-    item('rp_demo_1', '90100', { status: 'approved', quantity: 8, components: { approvedThisMonth: 8, carriedOver: 0, advanceUsed: 0 }, people: [{ ref: 'p_demo_1' }], approvedAt: `${today}T08:00:00Z` }),
-    item('rp_demo_2', '95983', { status: 'approved', quantity: 3, people: [{ ref: 'p_demo_2' }] }),
+    item('rp_demo_1', '90100', { status: 'approved', quantity: 8, components: { approvedThisMonth: 8, carriedOver: 0, advanceUsed: 0 }, people: [{ ref: 'p_demo_1', name: 'Alex MARTIN' }], approvedAt: `${today}T08:00:00Z` }),
+    item('rp_demo_6', '96410', { status: 'approved', quantity: 4.5, people: [{ ref: 'p_demo_6', name: 'Sam LEE' }] }),
+    item('rp_demo_7', '95975', { status: 'approved', quantity: 2, people: [{ ref: 'p_demo_7', name: 'Kim PETIT' }] }),
+    item('rp_demo_2', '95983', { status: 'approved', quantity: 9, people: [{ ref: 'p_demo_2', name: 'Lou DURAND' }] }),
+    item('rp_demo_8', '95929', { status: 'approved', quantity: 3, people: [{ ref: 'p_demo_8', name: 'Ali BERNARD' }] }),
+    item('rp_demo_9', '96720', { status: 'approved', quantity: 1 }),
     item('rp_demo_3', '95970', { status: 'confirmed', quantity: 6, waitingFor: 'approval', people: [{ ref: 'p_demo_3' }] }),
-    item('rp_demo_4', '95929', { status: 'needs_attention', reason: 'amendment_pending', quantity: null }),
+    item('rp_demo_4', '95929', { status: 'needs_attention', reason: 'amendment_pending', quantity: null, lineId: null }),
     { ref: 'rp_demo_5', revision: 1, status: 'approved', company: '100001', poNumber: '95990', lineId: '90009990', unit: 'day', quantity: 4, lineReceivedAtPlan: 0 },
   ].filter(Boolean);
   // Received since the plan was made: 2 days more than the plan knew.
-  const stale = items.find((it) => it.ref === 'rp_demo_2');
-  if (stale) stale.lineReceivedAtPlan += 2;
+  const stale = items.find((it) => it.ref === 'rp_demo_8');
+  if (stale) stale.lineReceivedAtPlan -= 2;
   return { schema: 'companion.receipt-plan', version: 1, month, generatedAt: `${today}T07:30:00Z`, closesOn: last, items };
 }
 

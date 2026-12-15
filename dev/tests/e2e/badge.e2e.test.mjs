@@ -243,6 +243,8 @@ test('the reminder at its time: the receipts due, as of when, once a day; never 
     await chrome.storage.local.set({ [key]: value });
   }, [BADGE_KEY, state(3, 30), REMINDED_KEY]);
   await until(async () => (await stored([REMINDED_KEY]))[REMINDED_KEY] === today, { what: 'looked at today' });
+  // Marked looked at before the reminder shows: waited for.
+  await until(async () => Object.keys(await notes()).length > 0, { what: 'the reminder shown' });
   assert.deepEqual(Object.keys(await notes()), [NOTIFICATION_ID]);
   const icon = await iconNow();
   assert.deepEqual([icon.text, icon.title, icon.color.slice(0, 3)], ['3', 'PO Boost (local) — 3 receipts due by today (as of yesterday)', [194, 65, 12]]);

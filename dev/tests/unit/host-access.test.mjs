@@ -133,8 +133,9 @@ describe('host access: a settings link', () => {
   it('reads the file, then lets its site go unless settings name it, the ones saved since by another tab too', async () => {
     fakeBrowser({ answer: () => ok(file()) });
     const read = await readOrgLink(LINK);
-    assert.equal(read.settings.talentia.url, 'https://acme.finance.talentiacloud.com');
-    assert.equal(read.settings.source.url, LINK);
+    // As a settings file holds them (1.74: the layers settings are made of), with the link they came from.
+    assert.equal(read.raw.talentia.url, 'https://acme.finance.talentiacloud.com');
+    assert.equal(read.url.toString(), LINK);
     assert.deepEqual(calls.removed, [`${SITE}/*`]);
 
     fakeBrowser({ answer: () => ok(file()) });

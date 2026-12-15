@@ -1,0 +1,164 @@
+// Each service's requests kept to that service (1.75.1): PO Boost's page script resolves every request against the origin
+// it started on (a <base> the page adds cannot send it elsewhere) and says that origin in every answer; a request through
+// a tab is refused unless the tab, and its answer, are the service's; with two services allowing the same, the plan's,
+// the snapshot's and the review's service is the one asked, with its own scope. Made-up values.
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import vm from 'node:vm';
+import { sameOriginUrl, answerFrom } from '../../../extension/lib/service-protocol.js';
+import { viaTab } from '../../../extension/lib/service-client.js';
+import { parseOrgSettings } from '../../../extension/lib/org-config.js';
+import { companionOf, planServiceOf, servicesWith, planNames, planNeedsService } from '../../../extension/ui/companion.js';
+import { planKey, planEtagOf } from '../../../extension/ui/service-actions.js';
+import { scopedOrders } from '../../../extension/lib/companion-snapshot.js';
+
+const A = 'https://tracker-a.example.com';
+const B = 'https://tracker-b.example.com';
+const PAGE = new URL('../../../extension/service/page.js', import.meta.url);
+
+// The page script run on `origin`, its fetch watched; resolves to { send(msg) → answer, fetched: [url] }.
+async function pageScript(origin, answers = () => ({ status: 200, body: '{}' })) {
+  const listeners = [];
+  const fetched = [];
+  const response = ({ status, body = '', url, headers = {} }) => ({
+    status, ok: status >= 200 && status < 300, type: 'basic', redirected: false, url,
+    headers: { get: (k) => ({ 'content-type': 'application/json', ...headers })[k.toLowerCase()] ?? null }, text: async () => body,
+  });
+  const sandbox = {
+    URL, URLSearchParams, TextEncoder, Blob, FormData, crypto: globalThis.crypto, Error, JSON, Number, String, Object, Array, Promise, Infinity,
+    location: { origin },
+    fetch: async (url, init) => {
+      assert.equal(typeof url, 'string', 'an absolute address, never a relative one');
+      fetched.push({ url, method: init?.method || 'GET' });
+      return response({ url, ...answers(url, init) });
+    },
+    chrome: { runtime: { id: 'abcdefghijklmnop', sendMessage: async () => null, onMessage: { addListener: (fn) => listeners.push(fn) } } },
+  };
+  sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+  sandbox.window.top = sandbox;
+  sandbox.addEventListener = () => {};
+  sandbox.postMessage = () => {};
+  vm.runInNewContext(await readFile(PAGE, 'utf8'), sandbox);
+  // Its answers, as plain objects (made in the page script's own realm).
+  const send = (msg, url = 'chrome-extension://abcdefghijklmnop/app.html') => new Promise((resolve) => {
+    const done = (v) => resolve(v === undefined ? v : JSON.parse(JSON.stringify(v)));
+    if (!listeners[0](msg, { id: 'abcdefghijklmnop', url }, done)) done(undefined);
+  });
+  return { send, fetched };
+}
+
+describe('the page script\'s requests stay on its origin', () => {
+  it('resolves a path against the origin only, refusing any other', () => {
+    assert.equal(sameOriginUrl('/api/po-boost/receipts', A), `${A}/api/po-boost/receipts`);
+    assert.equal(sameOriginUrl('/a?month=2026-12', A), `${A}/a?month=2026-12`);
+    assert.equal(sameOriginUrl('https://attacker.example/x', A), null);
+    assert.equal(sameOriginUrl('//attacker.example/x', A), null);
+    assert.equal(answerFrom({ origin: A }, A), true);
+    assert.equal(answerFrom({ origin: B }, A), false);
+    assert.equal(answerFrom({}, A), false);
+  });
+
+  it('fetches absolute addresses on the origin it started on, the token too, and says its origin', async () => {
+    const page = await pageScript(A, (url) => (url.endsWith('/api/antiforgery') ? { status: 200, body: '{"token":"t0k"}' } : { status: 201, body: '{}' }));
+    const answer = await page.send({ kind: 'svc-fetch', origin: A, req: { method: 'POST', path: '/api/po-boost/receipts', body: { json: { a: 1 } }, post: { antiforgery: { path: '/api/antiforgery', header: 'X-XSRF-TOKEN', field: 'token' }, headers: {} } } });
+    assert.deepEqual(page.fetched, [{ url: `${A}/api/antiforgery`, method: 'GET' }, { url: `${A}/api/po-boost/receipts`, method: 'POST' }]);
+    assert.equal(answer.status, 201);
+    assert.equal(answer.origin, A);
+    // A path leaving the site: refused before any request.
+    const refused = await page.send({ kind: 'svc-fetch', origin: A, req: { method: 'GET', path: '//attacker.example/x' } });
+    assert.deepEqual([refused.refused, refused.origin, page.fetched.length], [true, A, 2]);
+    assert.deepEqual(await page.send({ kind: 'svc-ping' }), { ok: true, origin: A });
+  });
+
+  it('refuses a request or a result meant for another origin (the tab went elsewhere since PO Boost checked it)', async () => {
+    const page = await pageScript(A);
+    for (const msg of [{ kind: 'svc-fetch', origin: B, req: { method: 'GET', path: '/api/po-boost/manifest' } }, { kind: 'svc-fetch', req: { method: 'GET', path: '/x' } }]) {
+      assert.deepEqual(await page.send(msg), { status: 0, refused: true, otherOrigin: true, origin: A });
+    }
+    assert.deepEqual(await page.send({ kind: 'svc-result', origin: B, nonce: 'n0nce-abcdefghij', action: 'reviewPlan', status: 'done' }), { status: 0, refused: true, otherOrigin: true, origin: A });
+    assert.equal(page.fetched.length, 0);
+  });
+
+  it('takes an answer that came from another site as none, the token\'s too', async () => {
+    const page = await pageScript(A, () => ({ status: 200, body: '{"token":"t0k"}', url: 'https://attacker.example/x' }));
+    const answer = await page.send({ kind: 'svc-fetch', origin: A, req: { method: 'GET', path: '/api/po-boost/manifest' } });
+    assert.deepEqual([answer.status, answer.redirected, answer.text, answer.origin], [0, true, undefined, A]);
+    const post = await page.send({ kind: 'svc-fetch', origin: A, req: { method: 'POST', path: '/api/po-boost/receipts', body: { json: {} }, post: { antiforgery: { path: '/api/antiforgery', header: 'X-XSRF-TOKEN', field: 'token' }, headers: {} } } });
+    assert.deepEqual([post.redirected, page.fetched.map((f) => f.method)], [true, ['GET', 'GET']], 'nothing posted after a token from elsewhere');
+  });
+});
+
+describe('a request through a tab: only the service\'s own', () => {
+  const service = { id: 'tracker-a', origin: A };
+  const stub = (tabs, answer) => {
+    globalThis.chrome = {
+      tabs: {
+        get: async (id) => tabs.find((tab) => tab.id === id) || null,
+        query: async () => tabs,
+        sendMessage: async () => answer,
+      },
+    };
+  };
+  it('refuses a tab of another site, and an answer from another origin', async () => {
+    stub([{ id: 7, url: `${B}/po-boost` }, { id: 8, url: `${A}/po-boost` }], { status: 200, origin: A, contentType: 'application/json', text: '{}' });
+    assert.equal((await viaTab(service, { method: 'GET', path: '/api/po-boost/manifest' }, { tabId: 7 })).problem.key, 'svc.err.otherSite');
+    const ok = await viaTab(service, { method: 'GET', path: '/api/po-boost/manifest' }, { tabId: 8 });
+    assert.deepEqual([ok.status, ok.problem, ok.tabId], [200, null, 8]);
+    // The tab given closed since: another of the service's tabs.
+    const other = await viaTab(service, { method: 'GET', path: '/api/po-boost/manifest' }, { tabId: 99 });
+    assert.deepEqual([other.status, other.tabId], [200, 8]);
+    stub([{ id: 8, url: `${A}/po-boost` }], { status: 200, origin: B, text: '{}' });
+    assert.equal((await viaTab(service, { method: 'GET', path: '/api/po-boost/manifest' }, { tabId: 8 })).problem.key, 'svc.err.otherSite');
+    stub([{ id: 8, url: `${A}/po-boost` }], { status: 200, text: '{}' });
+    assert.equal((await viaTab(service, { method: 'GET', path: '/api/po-boost/manifest' })).problem.key, 'svc.err.otherSite', 'an answer that says no origin');
+    delete globalThis.chrome;
+  });
+});
+
+describe('two services allowing the same: each request with its own service', () => {
+  const svc = (id, origin, suppliers, extra = {}) => ({
+    id, name: id, origin, manifest: '/api/po-boost/manifest', channel: 'companion/1', auth: 'session',
+    features: { receivePlan: 'allow', sendReceipts: 'allow', sendSnapshot: 'allow', pageHandoff: 'allow' }, scope: { companies: [], suppliers }, ...extra,
+  });
+  const { settings: org } = parseOrgSettings({
+    format: 'po-boost-organization', version: 2, talentia: { url: 'https://acme.finance.talentiacloud.com', signInName: 'acme' },
+    services: [svc('tracker-a', A, ['F000001']), svc('tracker-b', B, ['F000002'], { features: { receivePlan: 'allow', sendReceipts: 'allow', sendSnapshot: 'allow', peopleNames: 'allow' } })],
+  });
+  const ctx = { config: { org }, companionPlan: null };
+  const [a, b] = servicesWith(ctx, 'sendSnapshot');
+  const orders = [{ number: '97001', company: '100001', supplierCode: 'F000001' }, { number: '97002', company: '100001', supplierCode: 'F000002' }];
+
+  it('the snapshot asked by B: B\'s scope, never A\'s', () => {
+    assert.deepEqual([a.id, b.id], ['tracker-a', 'tracker-b']);
+    assert.deepEqual(scopedOrders(orders, companionOf(ctx, b)).map((o) => o.number), ['97002']);
+    assert.deepEqual(scopedOrders(orders, companionOf(ctx, a)).map((o) => o.number), ['97001']);
+    assert.equal(companionOf(ctx, b).name, 'tracker-b');
+  });
+
+  it('the plan taken from B is B\'s: its name, its people\'s names, where its results go', () => {
+    assert.equal(planServiceOf(ctx), null, 'no plan: no service (1.75.2: never the first in its place)');
+    const plan = { month: '2026-12', service: 'tracker-b', items: [] };
+    assert.equal(planServiceOf(ctx, plan).id, 'tracker-b');
+    assert.equal(planNames(ctx, planServiceOf(ctx, plan)), true);
+    assert.equal(planNames(ctx, planServiceOf(ctx, { ...plan, service: 'tracker-a' })), false);
+    assert.equal(planServiceOf(ctx, { ...plan, service: 'gone' }), null, 'a service no longer there: none');
+    // A plan kept before 1.75.1 (no service), or whose service is gone: asked; one the user said is of none: not.
+    assert.equal(planNeedsService(ctx, { month: '2026-12', items: [] }), true);
+    assert.equal(planNeedsService(ctx, { ...plan, service: 'gone' }), true);
+    assert.equal(planNeedsService(ctx, { ...plan, service: '' }), false);
+    assert.equal(planNeedsService(ctx, plan), false);
+  });
+
+  it('a plan\'s ETag is its service\'s, for that very plan only (1.75.2)', () => {
+    const planB = { month: '2026-12', service: 'tracker-b', importedAt: 1, generatedAt: '2026-12-14T07:30:00Z', items: [] };
+    const c = { config: { org }, companionPlan: planB, planEtags: { 'tracker-b': { month: '2026-12', scope: '', etag: '"e1"', plan: planKey(planB) } } };
+    assert.equal(planEtagOf(c, b, '2026-12'), '"e1"');
+    assert.equal(planEtagOf(c, a, '2026-12'), null, 'B\'s plan kept: never an ETag for A (A\'s 304 would open B\'s plan)');
+    assert.equal(planEtagOf({ ...c, planEtags: { 'tracker-a': { month: '2026-12', scope: '', etag: '"e1"', plan: planKey(planB) } } }, a, '2026-12'), null);
+    assert.equal(planEtagOf(c, b, '2027-01'), null);
+    assert.equal(planEtagOf({ ...c, companionPlan: { ...planB, importedAt: 2 } }, b, '2026-12'), null, 'another plan of B since (a file, another tab)');
+    assert.equal(planEtagOf({ ...c, planEtags: {} }, b, '2026-12'), null);
+  });
+});

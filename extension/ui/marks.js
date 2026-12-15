@@ -416,7 +416,7 @@ export function coveredFilter(onChange) {
   function items() {
     const all = item('filter-covered-all', t('cv.filterEveryone'), null, () => toggle(codes.length === people.length ? [] : people.map((p) => p.code)));
     const each = people.map((p) => {
-      return item('filter-covered-item', p.label, tn('cv.count', p.count), () => toggle(codes.includes(p.code) ? codes.filter((c) => c !== p.code) : [...codes, p.code]), p.code);
+      return item('filter-covered-item', p.label, [p.login && p.login !== p.label ? p.login : '', tn('cv.count', p.count)].filter(Boolean).join(' · '), () => toggle(codes.includes(p.code) ? codes.filter((c) => c !== p.code) : [...codes, p.code]), p.code);
     });
     return [h('div', { class: 'menu-note' }, t('cv.filterNote')), all, h('div', { class: 'menu-sep', role: 'separator' }), ...each];
   }
@@ -430,11 +430,13 @@ export function coveredFilter(onChange) {
     codes = people.map((p) => p.code).filter((c) => (nextCodes || []).includes(c));
     const on = codes.length > 0;
     const chosen = people.filter((p) => codes.includes(p.code));
+    // Their logins on hover (1.74.1: the chip names them).
+    const logins = people.filter((p) => p.login && p.login !== p.label).map((p) => `${p.label}: ${p.login}`);
     const fill = (btn, label, n, tip) => {
       btn.classList.toggle('on', on);
       btn.querySelector('.cvf-label').textContent = label;
       btn.querySelector('.n').textContent = String(n);
-      btn.title = tip;
+      btn.title = logins.length ? `${tip} (${logins.join(', ')})` : tip;
     };
     const sum = (list) => list.reduce((s, p) => s + p.count, 0);
     if (people.length === 1) {

@@ -20,11 +20,13 @@ export const DEFAULT_LISTS = deepFreeze([
   { ...LIST, field: 'unit', items: D.UNITS.map((u) => [u.ukCode, u.libelleUniteOeuvre]) },
 ]);
 
-// `companion`: a companion service (format 2, 1.69), or none; `receipts`: the receipts' defaults (format 2, 1.69), or none.
-export function mockOrganization(origin, { lineLists = DEFAULT_LISTS, companion = null, receipts = null } = {}) {
+// `companion`: a companion service (format 2, 1.69), or none; `receipts`: the receipts' defaults (format 2, 1.69), or none;
+// `services`: the services (format 2, 1.74), or none; `revision`: the settings' revision, or none.
+export function mockOrganization(origin, { lineLists = DEFAULT_LISTS, companion = null, receipts = null, services = null, revision = null } = {}) {
   return {
     format: 'po-boost-organization',
-    version: companion || receipts ? 2 : 1,
+    version: companion || receipts || services || revision != null ? 2 : 1,
+    ...(revision != null ? { revision } : {}),
     name: 'ACME (mock)',
     talentia: { url: origin, signInName: MOCK_SIGN_IN },
     vdoc: {
@@ -34,5 +36,6 @@ export function mockOrganization(origin, { lineLists = DEFAULT_LISTS, companion 
     lineLists,
     ...(companion ? { companion } : {}),
     ...(receipts ? { receipts } : {}),
+    ...(services ? { services } : {}),
   };
 }
