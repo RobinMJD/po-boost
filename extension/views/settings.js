@@ -39,18 +39,17 @@ import { servicesCard } from '../ui/services.js';
 import { serviceConnection } from '../ui/service-actions.js';
 import { servicesWith } from '../ui/companion.js';
 import { serviceName } from '../lib/services.js';
+import { SETTINGS_TAB_ORDER, OLD_SETTINGS_TABS as OLD_TABS } from '../lib/tab-order.js';
 
 // Settings & help, in tabs (the address keeps the one shown: #settings?tab=data), each setting in one of them (1.60;
-// 1.74: by what it is about): You (language, role, start page, how a new PO starts, the demo), Organization (the Talentia
-// connection, the organization's settings and their sources, companies, services), Pages & features, Purchase orders
-// (lists, renewals, tags), Receipts (deadlines, the icon and reminder, receipt plans), Finance (while a Finance page
-// shows), Data & backups, Help. Each choice says its default, and each card with settings goes back to its defaults in one
-// click. A search box finds a setting in any tab.
-const TABS = Object.freeze([
-  ['you', 'user'], ['org', 'building'], ['features', 'grid'], ['orders', 'list'], ['receipts', 'truck'], ['finance', 'pieChart'], ['data', 'save'], ['help', 'info'],
-]);
-// The tabs of before 1.74, still in links and bookmarks.
-const OLD_TABS = Object.freeze({ general: 'you', lists: 'orders' });
+// 1.74: by what it is about), in the order they are used (1.83: those set once, at setup, after those changed now and
+// then): You (language, role, start page, how a new PO starts, the demo), Purchase orders (lists, renewals, tags),
+// Receipts (deadlines, the icon and reminder, receipt plans), Finance (while a Finance page shows), Pages & features,
+// Organization (the Talentia connection, the organization's settings and their sources, companies, services), Data &
+// backups, Help. Each choice says its default, and each card with settings goes back to its defaults in one click. A
+// search box finds a setting in any tab.
+const TAB_ICONS = Object.freeze({ you: 'user', orders: 'list', receipts: 'truck', finance: 'pieChart', features: 'grid', org: 'building', data: 'save', help: 'info' });
+const TABS = Object.freeze(SETTINGS_TAB_ORDER.map((id) => [id, TAB_ICONS[id]]));
 const DEFAULT_TAB = 'you';
 // Finance: while a Finance page shows (1.66: supplier pages and department scorecards too, which use its preferences).
 const tabsOn = (settings) => TABS.filter(([id]) => id !== 'finance' || ['overview', 'analysis', 'suppliers', 'departments', 'budgets', 'reports'].some((f) => isOn(settings, f)));
@@ -704,11 +703,11 @@ export function renderSettings(ctx, root) {
   }, h('div', { class: 'settings-panel-head' }, h('h2', { 'data-testid': 'settings-panel-title' }, t(`st.tab.${id}`)), h('p', null, t(`st.tabText.${id}`))), ...cards.filter(Boolean));
   const panels = {
     you: panel('you', generalCard, demoCard),
-    org: panel('org', connCard, orgCard, companies.el, servicesCard(ctx, { connection: serviceConnection })),
-    features: panel('features', interfaceCard),
     orders: panel('orders', listsCard, renewCard, tags.el),
     receipts: panel('receipts', receiptsCard, iconCard, planCard),
     finance: panel('finance', financeCard),
+    features: panel('features', interfaceCard),
+    org: panel('org', connCard, orgCard, companies.el, servicesCard(ctx, { connection: serviceConnection })),
     // Talentia's lists as read (1.79): each list and company, in full or not, and diagnostics to copy.
     data: panel('data', listReadsCard(ctx, { version: ctx.version }), backupCard, resetCard),
     help: panel('help', guideCard(), newsCard, shortcutsCard, diagCard, aboutCard),

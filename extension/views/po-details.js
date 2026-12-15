@@ -38,6 +38,7 @@ import { renewalReason, periodText, remindLaterDialog, hideRenewalDialog } from 
 import { orderKey } from '../lib/po-key.js';
 import { ownerPanel } from '../ui/owner.js';
 import { entityLink } from '../ui/entity-link.js';
+import { poTabsOf } from '../lib/tab-order.js';
 
 // Dialogs open per PO: opening the same one again (a second click, a double click) shows the one already open.
 const openDialogs = new Map();
@@ -738,16 +739,11 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
     files: attachBox ? h('div', { class: 'review-block', id: `pd-attachments-${key.replace(/[^A-Za-z0-9_-]/g, '-')}`, 'data-testid': 'po-attachments-block' }, attachBox.el) : null,
     details: h('div', { class: 'pd-details' }, headerBlock(), stage === 'approval' ? null : budgetBox, stage === 'record' ? null : sentBlock()),
   };
-  const TABS = {
-    approval: ['overview', 'followup', 'lines', 'notes', 'links', 'files', 'details'],
-    active: ['overview', 'receipts', 'followup', 'lines', 'notes', 'links', 'files', 'details'],
-    closed: ['overview', 'receipts', 'lines', 'notes', 'links', 'files', 'details'],
-    record: ['overview', 'lines', 'notes', 'links', 'details'],
-  };
   const TAB_ICONS = { overview: 'activity', receipts: 'truck', followup: 'send', lines: 'list', notes: 'fileText', links: 'layers', files: 'paperclip', details: 'info' };
-  const tabIds = TABS[stage].filter((id) => sections[id]);
+  // One order whatever the stage (1.83, lib/tab-order.js): a stage leaves out the tabs it does not use, never moves one.
+  const tabIds = poTabsOf(stage, (id) => !!sections[id]);
   const uid = key.replace(/[^A-Za-z0-9_-]/g, '-');
-  let current = focus === 'attachments' && sections.files ? 'files' : ['receipts', 'links'].includes(focus) && sections[focus] && TABS[stage].includes(focus) ? focus : 'overview';
+  let current = focus === 'attachments' && tabIds.includes('files') ? 'files' : ['receipts', 'links'].includes(focus) && tabIds.includes(focus) ? focus : 'overview';
   function select(id, { focusTab = false } = {}) {
     if (!panels[id]) return;
     current = id;

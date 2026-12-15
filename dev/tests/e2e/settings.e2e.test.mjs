@@ -31,13 +31,13 @@ after(async () => {
   await closeBrowser?.();
 });
 
-const TABS = ['you', 'org', 'features', 'orders', 'receipts', 'finance', 'data', 'help'];
+const TABS = ['you', 'orders', 'receipts', 'finance', 'features', 'org', 'data', 'help'];
 
 test('each setting in the tab of what it is about, each tab saying what it is for; the tabs of before still open', async () => {
   await app.goto(`chrome-extension://${extId}/app.html#settings`);
   const tabs = app.getByTestId('settings-tabs');
   await tabs.waitFor();
-  assert.deepEqual(await tabs.getByRole('tab').allInnerTexts(), ['You', 'Organization', 'Pages & features', 'Purchase orders', 'Receipts', 'Finance', 'Data & backups', 'Help']);
+  assert.deepEqual(await tabs.getByRole('tab').allInnerTexts(), ['You', 'Purchase orders', 'Receipts', 'Finance', 'Pages & features', 'Organization', 'Data & backups', 'Help']);
   const where = {
     you: ['general-card', 'demo-card'], org: ['conn-card', 'org-card', 'companies-card', 'services-card'], features: ['interface-card'],
     orders: ['lists-card', 'renew-card', 'tags-card'], receipts: ['receipts-card', 'icon-card', 'plan-card'], finance: ['finance-card'],
