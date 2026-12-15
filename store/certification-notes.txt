@@ -1,16 +1,16 @@
 PURPOSE: PO Boost creates, follows and receives purchase orders in an organization's Talentia Finance, through the user's own Talentia session.
 
-ACCESS: Real use needs a Talentia Finance account; none can be shared. Please test with the BUILT-IN DEMO: a copy of Talentia and VDoc inside the extension, with made-up data. In the demo nothing is sent to any server, no permission is asked, and what you do stays in its tab.
+ACCESS: Real use needs a Talentia Finance account; none can be shared. Please use the BUILT-IN DEMO (Talentia and VDoc copies with made-up data, inside the extension): nothing is sent anywhere, no permission is asked.
 
 TEST (Edge, submitted package):
 1. Click the toolbar icon: PO Boost opens in a tab on "Set up PO Boost".
 2. "Try with made-up data", then "Start the demo" on "Check these settings". Choose "Use the advanced view". Top bar: "Demo", "Connected to Talentia".
 3. Purchase orders > All: POs in approval (VDoc levels), to receive, received in full or closed.
 4. Active > "Receive this month": type a quantity (e.g. 1) on each card, book, confirm: each receipt is booked once, then read back.
-5. Open PO 90100: tabs Overview, Receipts, Follow-up, Lines, Notes, Files, Linked POs, Details. Notes > "Add a shared note" warns it is shared.
+5. Open PO 90100: tabs Overview, Receipts, Follow-up, Lines, Notes, Files, Linked POs, Details.
 6. In approval > PO 95980 > Files: add any PDF, confirm ("Add to Talentia").
-7. Monitoring > Team: month-end board; a person's send icon ("Ask to receive") builds a message to copy; nothing is sent.
+7. Monitoring > Team: a person's "Ask to receive" builds a message to copy.
 8. "New purchase order": guided steps, then "Create purchase order" returns a demo PO number.
 9. Settings & help > Organization > "Set up your organization": the real setup.
 
-PERMISSIONS: Host access (https://*/*) is optional, never asked in the demo; a real setup asks for exactly the Talentia and VDoc origins shown. "cookies" only hashes Talentia's session cookies (SHA-256). "unlimitedStorage" lifts the 10 MB local limit. "alarms" refreshes the toolbar icon's counts and times the optional reminder; "notifications" is optional, asked when the reminder is turned on. Both use only counts kept in the browser, never in the demo: Settings & help > Receipts > "PO Boost's icon and reminder" shows both options. "scripting" registers PO Boost's own page script only on the site of a service named in an organization's settings, after the user allows PO Boost there (Settings & help > Organization > Services); this needs an organization's own service, which cannot be provided: in the demo no service is connected, nothing is registered and the toolbar icon always opens PO Boost. No remote code or tracking.
+PERMISSIONS: Host access (https://*/*) is optional, never asked in the demo; a real setup asks only for the Talentia and VDoc origins shown. "cookies" only hashes Talentia's session cookies (SHA-256). "unlimitedStorage": over 10 MB of local data. "alarms": icon counts and the optional reminder ("notifications", optional, asked when turned on), from data kept in the browser (Settings & help > Receipts). "scripting": PO Boost's own page script, only on the site of a service named in an organization's settings, once the user allows that site (Settings & help > Organization > Services); not used in the demo. No remote code or tracking.
