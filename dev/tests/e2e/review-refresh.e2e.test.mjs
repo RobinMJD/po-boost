@@ -1,0 +1,180 @@
+// End-to-end test of the receipt review's ways out (1.79.1): a line blocked because Talentia changed since the plan was
+// made offers "Refresh the plan", which reads the plan again from the service's tab and reviews it again in place (and,
+// with no tab, offers Open {service} then reads it by itself); with no line ticked and "Report blocked lines" ticked, the
+// main button reports them only (feedback, nothing entered in Talentia); with nothing to receive nor report, it is Close.
+// Against the local Talentia mock and the mock tracker, in Chrome for Testing; made-up POs dated from today.
+// Run: node --test --test-concurrency=1 tests/e2e/review-refresh.e2e.test.mjs   (from po-boost/dev).
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { startMockTalentia } from '../../mock-talentia/server.mjs';
+import { mockOrganization } from '../../mock-talentia/organization.mjs';
+import { startMockTracker } from '../../mock-tracker/server.mjs';
+import { openPoBoost, localDay, localMonth, until } from '../helpers/e2e.mjs';
+
+let mock;
+let tracker;
+let context;
+let app;
+let closeBrowser;
+let page = null;
+const scriptErrors = [];
+
+const now = new Date();
+const today = localDay(now);
+const month = localMonth(now);
+const lastDay = localDay(new Date(now.getFullYear(), now.getMonth() + 1, 0));
+const lastMonthDay = localDay(new Date(now.getFullYear(), now.getMonth(), 0));
+const approved = (n, fields) => ({ numeroEngagement: n, libelle: `Tracked ${n}`, statusEngagement: '2', fkFournisseur: 'F900607', raisonSocialeTiers: 'NORTHWIND IT', dateEngagement: lastMonthDay, ...fields });
+const ORDERS = [
+  // 20 days at 800, 5 received (by hand, after the plan knew 2).
+  approved('97721', { montantEngage: 16000, montantReception: 4000, dateReception: lastMonthDay, receptionBy: 'jdoe',
+    lines: [{ libelle: 'Engineer - days', quantite: 20, prixUnitaire: 800, fkUniteOeuvre: 'J', montantReceptionne: 4000, quantiteReceptionne: 5 }] }),
+  // 10 days at 900, 4 received (the plan knew none).
+  approved('97722', { montantEngage: 9000, montantReception: 3600, dateReception: lastMonthDay, receptionBy: 'jdoe',
+    lines: [{ libelle: 'Analyst - days', quantite: 10, prixUnitaire: 900, fkUniteOeuvre: 'J', montantReceptionne: 3600, quantiteReceptionne: 4 }] }),
+];
+const lineOf = (po) => String(mock.state.orders.find((o) => o.raw.numeroEngagement === po).lines[0].id);
+const plan = (items, at = '07:30') => ({ schema: 'companion.receipt-plan', version: 1, month, generatedAt: `${today}T${at}:00Z`, closesOn: lastDay, items });
+const item = (ref, po, quantity, knew, revision = 1) => ({ ref, revision, status: 'approved', company: '100001', poNumber: po, lineId: lineOf(po), unit: 'day', quantity, lineReceivedAtPlan: knew });
+
+async function openTracker() {
+  if (page && !page.isClosed()) await page.close();
+  page = await context.newPage();
+  page.on('pageerror', (err) => scriptErrors.push(`tracker pageerror: ${err.message}`));
+  await page.goto(`${tracker.origin}/sign-in?to=${encodeURIComponent('/po-boost')}`);
+  await page.waitForFunction(() => !!document.body.dataset.poBoost, null, { timeout: 15000 });
+  return page;
+}
+const receiptPosts = () => tracker.callsTo('/api/po-boost/receipts').filter((c) => c.method === 'POST');
+const planReads = () => tracker.callsTo('/api/po-boost/receipt-plan').filter((c) => c.method === 'GET').length;
+const talentiaWrites = () => mock.state.requests.filter((r) => /tableENRDE\.action|FROM_MENU_RECEPTION/.test(r.path)).length;
+const linesOf = (review) => review.getByTestId('rv-line').evaluateAll((els) => els.map((e) => [e.dataset.ref, e.dataset.state]));
+
+async function openReview() {
+  await openTracker();
+  await page.getByTestId('trk-send-plan').click();
+  const review = app.getByTestId('review-dialog');
+  await review.getByTestId('rv-review').waitFor({ timeout: 40000 });
+  return review;
+}
+
+before(async () => {
+  mock = await startMockTalentia({ port: 0, autoSignedIn: true });
+  await mock.setScenario({ orders: ORDERS });
+  tracker = await startMockTracker({ port: 0 });
+  const SERVICE = {
+    id: 'example-tracker', name: 'Example tracker', origin: tracker.origin, manifest: '/api/po-boost/manifest', channel: 'companion/1', auth: 'session',
+    features: { receivePlan: 'allow', sendReceipts: 'allow', sendSnapshot: 'allow', settingsRefresh: 'allow', pageHandoff: 'allow' }, scope: { companies: [], suppliers: ['F900607'] },
+  };
+  ({ app, context, close: closeBrowser } = await openPoBoost({
+    name: 'review-refresh', build: { base: mock.url, org: mockOrganization(mock.url, { services: [SERVICE], revision: 7 }) }, errors: scriptErrors,
+  }));
+  if (process.env.E2E_MOTION) await app.emulateMedia({ reducedMotion: 'no-preference' });
+  await app.getByTestId('welcome').waitFor({ timeout: 20000 });
+  await app.getByTestId('welcome-advanced').click();
+  await app.waitForFunction(() => document.querySelector('[data-testid="session-pill"]')?.dataset.status === 'connected', null, { timeout: 30000 });
+  tracker.setScenario({ rateLimit: 1000 });
+  // The options confirmed once (as a first use does).
+  await openTracker();
+  await app.bringToFront();
+  await app.getByTestId('nav-settings').click();
+  await app.getByTestId('settings-tab-org').click();
+  await app.locator('[data-testid="service"][data-id="example-tracker"]').getByTestId('svc-review-options').click({ timeout: 20000 });
+  await app.getByTestId('svc-m-apply').click();
+  await until(async () => (await app.evaluate(async () => Object.keys((await chrome.storage.local.get('serviceManifests')).serviceManifests || {}))).length === 1, { what: 'the options confirmed' });
+});
+
+after(async () => {
+  await closeBrowser?.();
+  await tracker?.close();
+  await mock?.close();
+});
+
+test('a line changed since the plan: Refresh the plan reads it again and reviews it again in place; with no tab, Open the service, then by itself', async () => {
+  tracker.setPlan(plan([item('rf_1', '97721', 3, 2)]));
+  const review = await openReview();
+  assert.deepEqual(await linesOf(review), [['rf_1', 'blocked']]);
+  const reason = review.locator('[data-testid="rv-line"][data-state="blocked"] [data-testid="rv-reason-text"]');
+  assert.equal(await reason.getAttribute('data-reason'), 'rpr.b.stale');
+  assert.equal(await reason.getByTestId('rv-refresh-line').innerText(), 'Refresh the plan');
+  assert.equal(await review.getByTestId('rv-refresh-banner').getByTestId('rv-refresh').innerText(), 'Refresh the plan', 'at the top: 0 lines ready');
+  assert.equal(await app.getByTestId('rv-cancel').innerText(), 'Close', 'nothing actionable (reporting unticked): Close');
+  assert.equal(await app.getByTestId('rv-receive').isVisible(), false);
+  // The tracker's plan made again since (it knew the 5 received): 3 more days, then 1 more after.
+  tracker.setPlan(plan([item('rf_1', '97721', 3, 5, 2)], '09:00'));
+  const reads = planReads();
+  await reason.getByTestId('rv-refresh-line').click();
+  await until(async () => JSON.stringify(await linesOf(review)) === JSON.stringify([['rf_1', 'ready']]), { what: 'the refreshed plan reviewed' });
+  assert.equal(planReads(), reads + 1, 'read once from the tracker');
+  assert.equal(await review.getByTestId('rv-refresh-banner').count(), 0);
+  assert.match(await review.getByTestId('rv-source').innerText(), /09:00|read live/);
+  const go = app.getByTestId('rv-receive');
+  assert.equal(await go.innerText(), 'Receive 1 line…');
+  assert.equal(await go.isEnabled(), true);
+  assert.equal(await app.getByTestId('rv-cancel').innerText(), 'Cancel');
+  // Talentia changes again, with the tracker's tab closed: Open Example tracker, then read by itself once it is there.
+  tracker.setPlan(plan([item('rf_1', '97721', 1, 2, 3)], '10:00'));
+  await app.getByTestId('rv-cancel').click();
+  await review.waitFor({ state: 'detached' });
+  const again = await openReview();
+  assert.deepEqual(await linesOf(again), [['rf_1', 'blocked']]);
+  await page.close();
+  tracker.setPlan(plan([item('rf_1', '97721', 1, 5, 4)], '11:00'));
+  await again.getByTestId('rv-refresh').click();
+  const box = again.getByTestId('rv-refresh-reach-box');
+  await box.getByTestId('svc-open-service').waitFor({ timeout: 20000 });
+  assert.equal(await box.getByTestId('svc-open-service').innerText(), 'Open Example tracker');
+  await openTracker();
+  await app.bringToFront();
+  await until(async () => JSON.stringify(await linesOf(again)) === JSON.stringify([['rf_1', 'ready']]), { what: 'read again once the tab is back', timeout: 30000 });
+  await app.getByTestId('rv-cancel').click();
+  await again.waitFor({ state: 'detached' });
+  assert.deepEqual(scriptErrors, []);
+});
+
+test('0 lines selected and Report blocked lines ticked: Report 1 blocked line sends the feedback only, nothing entered in Talentia', async () => {
+  tracker.setPlan(plan([item('rf_2', '97722', 2, 0)]));
+  const review = await openReview();
+  assert.deepEqual(await linesOf(review), [['rf_2', 'blocked']]);
+  assert.equal(await app.getByTestId('rv-cancel').getAttribute('data-mode'), 'close');
+  await review.getByTestId('rv-report-blocked').check();
+  const go = app.getByTestId('rv-report');
+  assert.equal(await go.innerText(), 'Report 1 blocked line');
+  assert.equal(await go.isEnabled(), true);
+  assert.equal(await app.getByTestId('rv-receive').count(), 0);
+  assert.equal(await app.getByTestId('rv-cancel').innerText(), 'Cancel');
+  const writes = talentiaWrites();
+  const before = receiptPosts().length;
+  await go.click();
+  await review.getByTestId('rv-reported').waitFor({ timeout: 20000 });
+  assert.equal(await review.getByTestId('rv-reported').innerText(), 'Example tracker was told about 1 line PO Boost couldn’t receive.');
+  const posts = receiptPosts().slice(before);
+  assert.deepEqual(posts.map((c) => [JSON.parse(c.body).outcome, JSON.parse(c.body).lines[0].planRef, JSON.parse(c.body).verified]), [['check_failed', 'rf_2', false]]);
+  assert.equal(talentiaWrites(), writes, 'nothing entered in Talentia');
+  // Unticked again on a new review: Close.
+  await review.getByTestId('rv-done-close').click();
+  await review.waitFor({ state: 'detached' });
+  assert.deepEqual(scriptErrors, []);
+});
+
+test('nothing to receive nor report: the main button is Close, never a disabled Receive', async () => {
+  tracker.setPlan(plan([item('rf_3', '97722', 1, 1)]));
+  const review = await openReview();
+  assert.deepEqual(await linesOf(review), [['rf_3', 'blocked']]);
+  // One button: Close (no Receive shown, disabled or not).
+  const close = app.getByTestId('rv-cancel');
+  assert.deepEqual([await close.innerText(), await close.getAttribute('data-mode'), await close.isEnabled()], ['Close', 'close', true]);
+  assert.equal(await app.getByTestId('rv-receive').isVisible(), false);
+  assert.equal(await app.locator('[data-testid="review-dialog"] .modal-foot button:visible').count(), 1);
+  await review.getByTestId('rv-report-blocked').check();
+  assert.equal(await app.getByTestId('rv-report').isEnabled(), true);
+  await review.getByTestId('rv-report-blocked').uncheck();
+  assert.equal(await close.innerText(), 'Close');
+  const writes = talentiaWrites();
+  const before = receiptPosts().length;
+  await close.click();
+  await review.waitFor({ state: 'detached' });
+  assert.equal(receiptPosts().length, before, 'nothing sent');
+  assert.equal(talentiaWrites(), writes);
+  assert.deepEqual(scriptErrors, []);
+});

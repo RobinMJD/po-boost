@@ -165,7 +165,9 @@ test('only POs received automatically: one button, Tell Example tracker, sends a
   let review = await open();
   assert.deepEqual(await review.getByTestId('rv-line').evaluateAll((els) => els.map((e) => [e.dataset.ref, e.dataset.state])), [['rp_c', 'blocked']]);
   assert.equal(await app.getByTestId('rv-tell').count(), 0);
-  assert.equal(await app.getByTestId('rv-receive').isDisabled(), true);
+  // Nothing to receive nor tell (1.79.1): Close, never a disabled Receive.
+  assert.equal(await app.getByTestId('rv-receive').isVisible(), false);
+  assert.deepEqual([await app.getByTestId('rv-cancel').innerText(), await app.getByTestId('rv-cancel').getAttribute('data-mode')], ['Close', 'close']);
   await app.getByTestId('rv-cancel').click();
   await review.waitFor({ state: 'detached' });
   // With it: the reason said, the one button, the feedback sent, nothing written in Talentia.

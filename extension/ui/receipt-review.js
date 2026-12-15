@@ -20,12 +20,12 @@ import {
 } from '../lib/receipt-review.js';
 import { allows } from '../lib/services.js';
 import { serviceById } from '../lib/service-state.js';
-import { afterReview, resultSummary, reportResult, problemText, planKey, reachBox, sendEntries } from './service-actions.js';
+import { afterReview, resultSummary, reportResult, problemText, planKey, reachBox, sendEntries, readPlanLive } from './service-actions.js';
 import { reachProblem, confirmedManifest } from '../lib/service-client.js';
 import { sameScope, takesAutoReceipt } from '../lib/service-protocol.js';
 import { askReasonOf } from '../lib/org-config.js';
 import { receiptJournal, unconfirmedReceipt } from '../lib/receipts.js';
-import { planNow, planServiceOf, planServiceName, planNames, planNeedsService, pickService, reasonText, monthName } from './companion.js';
+import { planNow, planServiceOf, planServiceName, planNames, planNeedsService, pickService, reasonText, monthName, importPlanFile } from './companion.js';
 import * as store from '../lib/store.js';
 import { nameOfLogin } from './people.js';
 import { saveTables } from './exports.js';
@@ -41,7 +41,8 @@ let current = null;
 // the page's offer, told the result).
 export function openPlanReview(ctx, { orders, onDone = null, onWithout = null, live = null } = {}) {
   if (current?.open) return current;
-  const plan = planNow(ctx);
+  // The plan reviewed: read again in place when the user asks (1.79.1, Refresh the plan).
+  let plan = planNow(ctx);
   if (!plan) {
     toast(t('rpr.noPlan'), 'info', 6000);
     return null;
@@ -103,22 +104,22 @@ export function openPlanReview(ctx, { orders, onDone = null, onWithout = null, l
   // Whether the plan's service takes POs received automatically (1.79: its confirmed manifest lists "autoReceipt").
   let autoTaken = false;
   const tell = (status, summary = '') => { if (!told && live?.request) { told = true; reportResult(live.request, status, summary); } };
-  const m = openModal({ title: titleOf(), size: 'xl', testId: 'review-dialog', help: guideLink('review', { dialog: true }), onClose: () => { closed = true; current = null; tell('cancelled'); } });
+  const m = openModal({ title: titleOf(), size: 'xl', testId: 'review-dialog', help: guideLink('review', { dialog: true }), onClose: () => { closed = true; current = null; reachNow?.dispose(); tell('cancelled'); } });
   current = m;
-  const generated = String(plan.generatedAt).replace('T', ' ').slice(0, 16);
-  const head = h('div', { class: 'rv-head' },
+  const makeHead = () => h('div', { class: 'rv-head' },
     h('div', { class: 'grow' }, h('p', { class: 'rv-lead', 'data-testid': 'rv-lead' }, t('rpr.lead'))),
     h('div', { class: 'rv-source', 'data-testid': 'rv-source' },
-      h('div', null, t('rpr.from', { service, file: plan.name || '—', at: generated })),
+      h('div', null, t('rpr.from', { service, file: plan.name || '—', at: String(plan.generatedAt).replace('T', ' ').slice(0, 16) })),
       h('div', null, t('rpr.by', { month, day: plan.closesOn && plan.closesOn < plan.endsOn ? plan.closesOn : plan.endsOn }))));
+  let head = makeHead();
 
   // ----- reading: each PO of an approved item, one at a time (its lines from Talentia's view: nothing locked)
   const reads = new Map();
-  const listed = orders?.() || [];
+  let listed = orders?.() || [];
   const reading = h('div', { class: 'rd-opening', 'data-testid': 'rv-reading', role: 'status' }, h('span', { class: 'spinner sm' }), h('span'));
   m.setContent(h('div', { class: 'rv' }, head, reading));
   m.setFooter([h('button', { type: 'button', class: 'btn', 'data-testid': 'rv-cancel', onclick: () => m.close() }, t('g.cancel'))]);
-  (async () => {
+  async function readAll() {
     if (ctx.service.state.status !== 'connected') {
       reading.replaceChildren(icon('info', { size: 14 }), h('span', null, t('rpr.signedOut')));
       return;
@@ -152,7 +153,75 @@ export function openPlanReview(ctx, { orders, onDone = null, onWithout = null, l
     }
     if (sendsTo()) autoTaken = takesAutoReceipt((await confirmedManifest(sendsTo()).catch(() => null))?.manifest);
     if (!closed) review();
-  })();
+  }
+
+  // ----- the plan read again (1.79.1): from its service, through its tab, or a newer file; then reviewed again in place.
+
+  // The plan's service when the plan can be read from it (its tab), else null (a file's plan, or the demo's).
+  const planLive = () => { const s = planService; return s && !s.files && plan.service === s.id && allows(s, 'receivePlan') && serviceById(ctx.config?.org, s.id) ? s : null; };
+  const reachSlot = h('div', { class: 'rv-refresh-reach', 'data-testid': 'rv-refresh-reach' });
+  let reachNow = null;
+  function applyPlan(next) {
+    if (!next || closed) return;
+    reachNow?.dispose();
+    reachNow = null;
+    if (next.service !== plan.service || next.month !== plan.month) {
+      // Another service's or month's plan (a file): its own review, opened anew.
+      m.close();
+      openPlanReview(ctx, { orders, onDone, onWithout });
+      return;
+    }
+    plan = next;
+    listed = orders?.() || [];
+    reads.clear();
+    reachSlot.replaceChildren();
+    head = makeHead();
+    m.setTitle(titleOf());
+    m.setContent(h('div', { class: 'rv' }, head, reading));
+    m.setFooter([h('button', { type: 'button', class: 'btn', 'data-testid': 'rv-cancel', onclick: () => m.close() }, t('g.cancel'))]);
+    toast(t('rpr.refreshed'), 'ok', 4000);
+    readAll();
+  }
+  async function refreshLive(svc) {
+    const out = await readPlanLive(ctx, svc, plan, { tabId: live?.tabId ?? null }).catch((err) => ({ problem: { key: 'svc.err.other', params: { status: err?.message || '' } } }));
+    if (out.plan) {
+      applyPlan(out.plan);
+      return null;
+    }
+    return out;
+  }
+  // "Refresh the plan" (its service's), or "Import a newer plan file…" (a file's plan).
+  function refreshButton(testId) {
+    const svc = planLive();
+    if (!svc) {
+      const input = h('input', {
+        type: 'file', accept: '.json,application/json', hidden: true, 'data-testid': `${testId}-file`,
+        onchange: async () => {
+          const f = input.files?.[0];
+          input.value = '';
+          const next = f ? await importPlanFile(ctx, f) : null;
+          if (next) applyPlan(next);
+        },
+      });
+      return h('span', { class: 'rv-refresh' }, input, h('button', { type: 'button', class: 'btn sm', 'data-testid': testId, 'data-kind': 'file', onclick: () => input.click() },
+        icon('upload', { size: 14 }), t('rpr.refreshFile')));
+    }
+    return h('button', {
+      type: 'button', class: 'btn sm', 'data-testid': testId, 'data-kind': 'live',
+      onclick: busyClick(async () => {
+        const out = await refreshLive(svc);
+        if (!out) return;
+        if (reachProblem(out.problem)) {
+          // Its tab not reached: Open {service}, and read again by itself once it is.
+          reachNow?.dispose();
+          reachNow = reachBox(svc, out.problem, { testId: 'rv-refresh-reach-box', retry: async () => (await refreshLive(svc))?.problem || null });
+          reachSlot.replaceChildren(reachNow.el);
+          return;
+        }
+        toast(problemText(svc, out.problem, out.answer), 'bad', 10000);
+      }),
+    }, icon('refresh', { size: 14 }), t('rpr.refresh'));
+  }
 
   // A receipt already entered in the plan's month (Talentia's list says its day and who), with its days when its history
   // tells (a read, in a window of its own).
@@ -169,6 +238,8 @@ export function openPlanReview(ctx, { orders, onDone = null, onWithout = null, l
     return { day, by: by ? nameOfLogin(by) || by : '—', days };
   }
 
+  readAll();
+
   // ----- step 1: the review
 
   function review() {
@@ -179,17 +250,27 @@ export function openPlanReview(ctx, { orders, onDone = null, onWithout = null, l
     }
     const showPeople = r.groups.some((g) => g.rows.some((row) => row.people.length));
     const totals = h('span', { class: 'rv-totals', 'data-testid': 'rv-totals', 'aria-live': 'polite' });
-    const go = h('button', { type: 'button', class: 'btn primary', 'data-testid': 'rv-receive', onclick: () => confirmAndEnter() }, icon('truck', { size: 16 }), h('span'));
+    // The main button (1.79.1): Receive the lines ticked; with none ticked and the blocked lines to report, Report them;
+    // nothing to receive, on POs Talentia receives by itself, Tell the service (1.79); nothing to do at all: Close.
+    let mode = 'receive';
+    const go = h('button', {
+      type: 'button', class: 'btn primary', 'data-testid': 'rv-receive',
+      onclick: () => (mode === 'receive' ? confirmAndEnter() : mode === 'report' ? reportBlocked(r) : mode === 'tell' ? tellAuto(autoRows) : null),
+    }, icon('truck', { size: 16 }), h('span'));
     const cancel = h('button', { type: 'button', class: 'btn', 'data-testid': 'rv-cancel', autofocus: true, onclick: () => m.close() }, t('g.cancel'));
     const without = onWithout ? h('button', { type: 'button', class: 'btn ghost', 'data-testid': 'rv-without', onclick: () => { m.close(); onWithout(); } }, t('rpr.without')) : null;
     // "Send results to {service}" (1.75): ticked unless the user unticks it; "Report blocked lines" only when asked.
     const sendTo = sendsTo();
     const sendBox = h('input', { type: 'checkbox', checked: true, 'data-testid': 'rv-send' });
-    const blockedBox = h('input', { type: 'checkbox', 'data-testid': 'rv-report-blocked' });
+    const blockedBox = h('input', { type: 'checkbox', 'data-testid': 'rv-report-blocked', onchange: () => paint() });
     const outboxNote = sendTo ? h('div', { class: 'rv-next', 'data-testid': 'rv-send-next' },
       h('label', { class: 'check' }, sendBox, h('span', null, t('svc.r.send', { service })), ),
       r.counts.blocked ? h('label', { class: 'check muted' }, blockedBox, h('span', null, t('svc.r.blocked'))) : null) : null;
     sendOpts = () => ({ send: !!sendTo && sendBox.checked, blocked: !!sendTo && blockedBox.checked });
+    // Nothing to receive but items on POs Talentia receives by itself (1.79): the main button tells the service so,
+    // entering nothing in Talentia (else the service would keep offering those days).
+    const autoRows = r.groups.flatMap((g) => g.rows).filter((row) => row.state === 'blocked' && row.reasons.some((x) => x.key === 'rpr.b.auto'));
+    const tellOnly = !!sendTo && autoTaken && autoRows.length > 0 && !r.groups.some((g) => g.rows.some((row) => row.state !== 'blocked'));
     const groupBoxes = new Map();
     // The POs locked after this receipt (1.77.1: Talentia's "Réception avec blocage"), each group's note and its rows'
     // painters.
@@ -216,9 +297,25 @@ export function openPlanReview(ctx, { orders, onDone = null, onWithout = null, l
         tot.months ? tn('rpr.unit.month', tot.months, { qty: qty(tot.months) }) : null, tot.deliverables ? tn('rpr.t.deliverables', tot.deliverables) : null,
         t('rpr.t.dated', { date: todayIso() })].filter(Boolean);
       totals.replaceChildren(h('span', null, t('rpr.t.selected')), ' ', h('b', null, parts.slice(0, -1).join(' · ')), ` · ${parts.at(-1)}`);
-      go.lastChild.textContent = tot.lines ? tn('rpr.receive', tot.lines) : t('rpr.receiveNone');
+      const tickable = r.groups.some((g) => g.rows.some((row) => row.state !== 'blocked'));
+      const reporting = !!sendTo && blockedBox.checked && r.counts.blocked > 0;
+      mode = sel.length ? 'receive' : reporting ? 'report' : tickable ? 'receive' : tellOnly ? 'tell' : 'close';
+      const look = {
+        receive: ['rv-receive', 'truck', tot.lines ? tn('rpr.receive', tot.lines) : t('rpr.receiveNone')],
+        report: ['rv-report', 'send', tn('rpr.report', r.counts.blocked)],
+        tell: ['rv-tell', 'send', t('svc.r.tell', { service })],
+        close: ['rv-receive', 'truck', t('rpr.receiveNone')],
+      }[mode];
+      go.dataset.testid = look[0];
+      go.replaceChildren(icon(look[1], { size: 16 }), h('span', null, look[2]));
+      totals.hidden = !tickable;
+      // Nothing to do: one button, Close (Cancel's place, as the way out it is), never a disabled Receive.
+      go.hidden = mode === 'close';
+      cancel.className = mode === 'close' ? 'btn primary' : 'btn';
+      cancel.dataset.mode = mode === 'close' ? 'close' : 'cancel';
+      cancel.textContent = mode === 'close' ? t('g.close') : t('g.cancel');
       paintFinals(sel);
-      go.disabled = entering || !tot.lines || problems();
+      go.disabled = entering || (mode === 'receive' && (!tot.lines || problems()));
       for (const [g, box] of groupBoxes) {
         const tickable = g.rows.filter((row) => row.state !== 'blocked');
         const on = tickable.filter((row) => state.get(row).ticked).length;
@@ -238,18 +335,15 @@ export function openPlanReview(ctx, { orders, onDone = null, onWithout = null, l
 
     const groups = r.groups.map((g) => groupBox(g));
     const notNow = notNowBox(r);
-    m.setContent(h('div', { class: 'rv', 'data-testid': 'rv-review' }, head,
+    // No line ready (1.79.1): the plan read again in place, one click away.
+    const refreshBanner = r.counts.ready === 0 && r.groups.length ? h('div', { class: 'banner warn', 'data-testid': 'rv-refresh-banner' }, icon('alert'),
+      h('div', { class: 'grow' }, t('rpr.refreshBanner')), refreshButton('rv-refresh')) : null;
+    m.setContent(h('div', { class: 'rv', 'data-testid': 'rv-review' }, head, refreshBanner, reachSlot,
       h('div', { class: 'banner info', 'data-testid': 'rv-intro' }, icon('info'), h('div', { class: 'grow' }, t('rpr.intro', { service }))),
       chips, ...groups,
       r.groups.length ? null : h('p', { class: 'muted', 'data-testid': 'rv-nothing' }, t('rpr.nothing')),
       notNow));
-    // Nothing to receive but items on POs Talentia receives by itself (1.79): one button tells the service so, entering
-    // nothing in Talentia (else the service would keep offering those days).
-    const autoRows = r.groups.flatMap((g) => g.rows).filter((row) => row.state === 'blocked' && row.reasons.some((x) => x.key === 'rpr.b.auto'));
-    const tellOnly = !!sendTo && autoTaken && autoRows.length > 0 && !r.groups.some((g) => g.rows.some((row) => row.state !== 'blocked'));
-    const tellBtn = tellOnly ? h('button', { type: 'button', class: 'btn primary', 'data-testid': 'rv-tell', onclick: busyClick(() => tellAuto(autoRows)) },
-      icon('send', { size: 16 }), t('svc.r.tell', { service })) : null;
-    m.setFooter(tellOnly ? [without, cancel, tellBtn].filter(Boolean) : [outboxNote, totals, without, cancel, go].filter(Boolean));
+    m.setFooter([outboxNote, totals, without, cancel, go].filter(Boolean));
     paint();
     // Cancel first: nothing is entered by a key pressed by mistake.
     cancel.focus();
@@ -397,7 +491,9 @@ export function openPlanReview(ctx, { orders, onDone = null, onWithout = null, l
         left.replaceChildren(after == null ? '—' : row.byAmount ? displayMoney(after, lang) : qty(after),
           never ? h('div', { class: 'sub warn-text', 'data-testid': 'rv-left-released' }, t('blk.released')) : '');
         checks.replaceChildren(...[stateChip(row), ...row.reasons.map((x) => h('div', { class: `rv-why ${row.state === 'blocked' ? 'bad-text' : row.state === 'check' ? 'warn-text' : 'muted'}`, 'data-testid': 'rv-reason-text', 'data-reason': x.key },
-          t(x.key, reasonParams(x.params)))),
+          t(x.key, reasonParams(x.params)),
+          // Changed since the plan was made (1.79.1): the plan read again from here.
+          x.key === 'rpr.b.stale' ? [' ', refreshButton('rv-refresh-line')] : null)),
         row.state === 'ready' && !row.reasons.length ? h('div', { class: 'muted rv-why' }, t('rpr.matches', { received })) : null].filter(Boolean));
       }
       paintRow();
@@ -530,11 +626,33 @@ export function openPlanReview(ctx, { orders, onDone = null, onWithout = null, l
   }
 
   // ----- POs received automatically only (1.79): the service told, through the same outbox and sending; nothing entered.
+  // Only the blocked lines reported (1.79.1: none received): their feedback through the outbox, nothing entered.
+  async function reportBlocked(r) {
+    const svc = sendsTo();
+    if (!svc || entering || closed) return;
+    entering = true;
+    m.setDismissible(false);
+    m.el.querySelectorAll('.modal-foot button').forEach((b) => { b.disabled = true; });
+    const results = r.groups.flatMap((g) => g.rows.filter((row) => row.state === 'blocked').map((row) => ({ row, group: g, outcome: 'blocked' })));
+    const sent = await afterReview(ctx, { service: svc, tabId: live?.tabId ?? null, results, date: todayIso(), send: true, blocked: true }).catch(() => null);
+    entering = false;
+    m.setDismissible(true);
+    const n = sent?.sent || 0;
+    const all = !!sent && !sent.stop && !sent.problems && sent.sent > 0;
+    m.setContent(h('div', { class: 'rv', 'data-testid': 'rv-reported-box' }, all
+      ? h('div', { class: 'banner ok', 'data-testid': 'rv-reported' }, icon('checkCircle'), h('span', { class: 'grow' }, tn('rpr.reported', n, { service })))
+      : sentBanner(svc, sent || { entries: [] })));
+    tell(all ? 'done' : 'failed', '');
+    m.setFooter([h('button', { type: 'button', class: 'btn primary', 'data-testid': 'rv-done-close', onclick: () => m.close() }, t('rpr.done'))]);
+    m.el.querySelector('[data-testid="rv-done-close"]')?.focus();
+  }
+
   async function tellAuto(rows) {
     const svc = sendsTo();
     if (!svc || entering || closed) return;
     entering = true;
     m.setDismissible(false);
+    m.el.querySelectorAll('.modal-foot button').forEach((b) => { b.disabled = true; });
     const results = rows.map((row) => ({ row, outcome: 'blocked' }));
     const sent = await afterReview(ctx, { service: svc, tabId: live?.tabId ?? null, results, date: todayIso(), send: true, blocked: false }).catch(() => null);
     entering = false;

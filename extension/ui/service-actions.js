@@ -305,6 +305,30 @@ async function livePlan(ctx, service, req) {
   return undefined;
 }
 
+// The plan kept read again from its service when the user asks (1.79.1: a review's "Refresh the plan"), through its tab
+// as PO Boost reaches it (1.77.1): { plan } once kept (its service, scope and person's name kept), else { problem, answer }
+// (a tab not reached: the review offers Open {service} and tries again by itself).
+export async function readPlanLive(ctx, service, plan, { tabId = null } = {}) {
+  const got = await ensureManifest(ctx, service, { tabId });
+  if (!got.manifest) return { problem: got.problem || { key: 'svc.err.noTab' }, answer: got.answer };
+  const action = actionOf(got.manifest, 'reviewPlan', allowedOf(service));
+  const path = action ? actionPath(action, { month: plan.month, scope: plan.scope || {} }) : null;
+  if (!path) return { problem: { key: 'svc.notOffered' } };
+  const answer = await viaTab(service, { method: 'GET', path, max: LIMITS.plan }, { tabId: got.tabId ?? tabId });
+  if (answer.problem) return { problem: answer.problem, answer };
+  const read = parsePlan(answer.text || '', { today: todayIso(), settings: ctx.settings, name: t('svc.planSource', { time: new Date().toTimeString().slice(0, 5) }) });
+  if (read.problems) return { problem: { key: read.problems[0].key, params: read.problems[0].params || {} } };
+  read.plan.service = service.id;
+  read.plan.scope = plan.scope || {};
+  if (plan.scopeLabel) read.plan.scopeLabel = plan.scopeLabel;
+  ctx.planEtags = {};
+  if (answer.etag) ctx.planEtags[service.id] = { month: plan.month, scope: scopeKey(plan.scope || {}), etag: answer.etag, plan: planKey(read.plan) };
+  ctx.companionPlan = read.plan;
+  await store.set(store.KEYS.companionPlan, read.plan);
+  ctx.planEvents?.dispatchEvent(new Event('change'));
+  return { plan: read.plan };
+}
+
 // A plan kept, as one key: its service, its scope (1.76), when it was taken and made (one plan from another).
 export const planKey = (plan) => (plan ? `${plan.service ?? '?'}|${scopeKey(plan.scope)}|${plan.importedAt ?? ''}|${plan.generatedAt ?? ''}|${plan.month ?? ''}` : '');
 // The ETag `service` gave for the plan kept now, for `month` and `scope` (1.76), or null: only while that very plan is

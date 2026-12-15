@@ -67,8 +67,9 @@ function planFile() {
 before(async () => {
   mock = await startMockTalentia({ port: 0, autoSignedIn: true });
   await mock.setScenario({ orders: ORDERS });
+  // No year-end deadline (yearEndDay 0): this month's plan stays open whatever today's date (December after the 15th too).
   ({ app, close: closeBrowser } = await openPoBoost({
-    name: 'review', build: { base: mock.url, org: mockOrganization(mock.url, { services: [SERVICE], revision: 4, receipts: { askReason: true } }) }, launch: { acceptDownloads: true }, errors: scriptErrors,
+    name: 'review', build: { base: mock.url, org: mockOrganization(mock.url, { services: [SERVICE], revision: 4, receipts: { askReason: true, yearEndDay: 0 } }) }, launch: { acceptDownloads: true }, errors: scriptErrors,
   }));
   if (process.env.E2E_MOTION) await app.emulateMedia({ reducedMotion: 'no-preference' });
   await app.getByTestId('welcome').waitFor({ timeout: 20000 });

@@ -4151,12 +4151,12 @@ test('lists: a header sorts by its column one way then the other; approved POs s
   const receiveOf = (po) => table.locator(`tr[data-po="${po}"]`).getByTestId('receipt-open');
   assert.deepEqual([await receiveOf('96101').evaluate((b) => b.classList.contains('primary')), await receiveOf('96102').evaluate((b) => b.classList.contains('primary'))], [true, false]);
   assert.equal((await receiveOf('96101').innerText()).trim(), '', 'no label: its name on hover');
-  assert.match(await cell('96101').getAttribute('data-tip'), /nothing received yet for \w+[\s\S]*€2,000\.00 of €12,000\.00/);
+  assert.match(await cell('96101').getAttribute('data-tip'), /[Nn]othing received yet for \w+[\s\S]*€2,000\.00 of €12,000\.00/);
   assert.match(await cell('96101').getAttribute('data-tip-meta'), /^Last receipt on/);
   assert.match(await cell('96102').getAttribute('data-tip'), /^Received for \w+\. Finance books it around \d+ \w+\. €[\d,.]+ of €[\d,.]+ received so far\.$/);
   assert.match(await cell('96102').getAttribute('data-tip-meta'), /^Last receipt on .*, by (jdoe|John DOE)\.$/);
   assert.match(await cell('96103').getAttribute('data-tip'), /blocked/);
-  assert.match(await cell('96101').locator('.sr-only').textContent(), /nothing received yet/, 'screen readers get it with the cell');
+  assert.match(await cell('96101').locator('.sr-only').textContent(), /[Nn]othing received yet/, 'screen readers get it with the cell');
   assert.equal(await app.getByTestId('quick-due').locator('.n').innerText(), '1', 'one receipt due this month');
   assert.match(await cell('96102').getByTestId('lc-last').innerText(), /^Last: \d+ \w+ · (jdoe|John DOE)$/, 'short: no year this year');
   assert.match(await cell('96102').getByTestId('lc-last').getAttribute('title'), /^Last receipt .* · (jdoe|John DOE)$/);
@@ -4166,7 +4166,8 @@ test('lists: a header sorts by its column one way then the other; approved POs s
   await tip.waitFor({ state: 'visible', timeout: 5000 });
   // Laid out (1.61): the state as its title, then what it means.
   assert.match(await tip.locator('.tooltip-title').innerText(), /^To receive · \w+/);
-  assert.match(await tip.locator('.tooltip-body').innerText(), /^Approved and running: nothing received yet/);
+  // (Past the fiscal year's last month's deadline, from the 16th of December: Nothing received yet …, its receipts were due.)
+  assert.match(await tip.locator('.tooltip-body').innerText(), level === 'overdue' ? /^Nothing received yet .*were due/ : /^Approved and running: nothing received yet/);
   assert.doesNotMatch(await tip.innerText(), /In Talentia: done|Approval/);
   await shot(app, '80-orders-this-month');
   await app.mouse.move(5, 5);

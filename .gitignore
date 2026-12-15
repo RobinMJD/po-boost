@@ -5,3 +5,6 @@ dist/
 *.saz
 /.local/
 test-results/
+*.log
+dev/.scratch/
+*.zip

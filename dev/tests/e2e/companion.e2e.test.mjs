@@ -160,6 +160,9 @@ test('a receipt plan imported: its review opens (ready, blocked, waiting, not fo
   assert.equal(await lineOfRef('rp_b').getAttribute('data-state'), 'blocked');
   assert.equal(await lineOfRef('rp_b').getByTestId('rv-line-check').isDisabled(), true);
   assert.match(await lineOfRef('rp_b').getByTestId('rv-checks').innerText(), /2 received now, the plan knew 0\): refresh the plan/);
+  // A plan from a file (1.79.1): refreshed by a newer file, never read from a site.
+  const refresh = lineOfRef('rp_b').getByTestId('rv-refresh-line');
+  assert.deepEqual([await refresh.getAttribute('data-kind'), await refresh.innerText()], ['file', 'Import a newer plan file…']);
   assert.match(await review.getByTestId('rv-not-found').innerText(), /PO 97105 \(company 100001\)/);
   assert.equal(await review.getByTestId('rv-send-next').count(), 0, 'the companion takes no results');
   await shot('c3-plan-review');
@@ -191,6 +194,8 @@ test('a receipt plan imported: its review opens (ready, blocked, waiting, not fo
   await banner.getByTestId('plan-review').click();
   await review.getByTestId('rv-review').waitFor({ timeout: 30000 });
   assert.match(await lineOfRef('rp_a').getByTestId('rv-checks').innerText(), /refresh the plan/, 'received since: the plan is stale now');
+  // Nothing to receive nor report (1.79.1): Close.
+  assert.equal(await review.getByTestId('rv-cancel').innerText(), 'Close');
   await review.getByTestId('rv-cancel').click();
   await review.waitFor({ state: 'detached' });
 

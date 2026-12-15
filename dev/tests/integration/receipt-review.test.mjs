@@ -10,6 +10,8 @@ import { buildReview, receiptsOf, enterReceipts } from '../../../extension/lib/r
 import { poKey } from '../../../extension/lib/po-key.js';
 import { todayIso } from '../../../extension/lib/format.js';
 
+const monthEnd = (ym) => { const [y, m] = ym.split('-').map(Number); return `${ym}-${String(new Date(y, m, 0).getDate()).padStart(2, '0')}`; };
+
 const approved = (n, fields = {}) => ({
   numeroEngagement: n, statusEngagement: '2', fkFournisseur: 'F900607', montantEngage: 8000, montantReception: 0,
   lines: [{ quantite: 10, prixUnitaire: 800, fkUniteOeuvre: 'J' }], ...fields,
@@ -32,7 +34,8 @@ describe('a receipt plan\'s review, entered (1.74)', () => {
     const today = todayIso();
     const lineOf = (po) => String(mock.state.orders.find((o) => o.raw.numeroEngagement === po).lines[0].id);
     const raw = {
-      schema: 'companion.receipt-plan', version: 1, month: today.slice(0, 7), generatedAt: `${today}T07:30:00Z`,
+      // Open to the month's last day: whatever today's date (December after its year-end deadline too).
+      schema: 'companion.receipt-plan', version: 1, month: today.slice(0, 7), generatedAt: `${today}T07:30:00Z`, closesOn: monthEnd(today.slice(0, 7)),
       items: ['97201', '97202', '97203'].map((po, i) => ({ ref: `rp_${i}`, revision: 1, status: 'approved', company: '100001', poNumber: po, lineId: lineOf(po), unit: 'day', quantity: 2 + i, lineReceivedAtPlan: 0 })),
     };
     const { plan } = parsePlan(raw, { today });
