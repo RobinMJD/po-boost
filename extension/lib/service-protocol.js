@@ -124,12 +124,18 @@ export function pageMessageOf(data, { sameWindow, origin, expected }) {
 // may receive there: no main action). Ids by their patterns; the name plain text, 80 characters at most, display only.
 // Anything else: none.
 export const CONTEXT_KINDS = Object.freeze(['person', 'po', 'list', 'none']);
+// A person's POs on their page (1.77, tracker 0.33.0: `pos: [{ po, company }]`, those the viewer may receive, 10 at most,
+// omitted otherwise): each by its pattern, the others left out.
 export function contextOf(raw) {
   const none = { kind: 'none' };
   if (!isMap(raw) || !CONTEXT_KINDS.includes(raw.kind)) return none;
   if (raw.kind === 'person') {
     const name = plain(raw.personName, 80);
-    return QUERY_PARAMS.personId.test(String(raw.personId ?? '')) && typeof raw.personId === 'string' && name ? { kind: 'person', personId: raw.personId, personName: name } : none;
+    if (!QUERY_PARAMS.personId.test(String(raw.personId ?? '')) || typeof raw.personId !== 'string' || !name) return none;
+    const pos = Array.isArray(raw.pos) ? raw.pos.filter((p) => isMap(p) && ['string', 'number'].includes(typeof p.po) && QUERY_PARAMS.po.test(String(p.po))
+      && (p.company == null || (typeof p.company === 'string' && COMPANY_RE.test(p.company))))
+      .slice(0, 10).map((p) => ({ po: String(p.po), ...(p.company ? { company: p.company } : {}) })) : [];
+    return { kind: 'person', personId: raw.personId, personName: name, ...(pos.length ? { pos } : {}) };
   }
   if (raw.kind === 'po') {
     const po = String(raw.po ?? '');
@@ -236,6 +242,12 @@ const textOf = (v, max) => {
 // The service's manifest (`GET {manifest}`): { manifest } with only what PO Boost uses, each checked, or { problems }
 // (i18n keys). An action of a kind PO Boost does not know, or whose declared method is not its kind's, or whose path is
 // not a plain same-origin one, is left out and said (`manifest.ignored`); the rest of the manifest stays usable.
+// The manifest's `features` (tracker 0.33.0, 1.77): short tokens, at most 32 taken, unknown ones kept but never acted on.
+export const FEATURE_RE = /^[a-zA-Z][a-zA-Z0-9]{0,39}$/;
+export const featuresOf = (raw) => (Array.isArray(raw) ? [...new Set(raw.filter((f) => typeof f === 'string' && FEATURE_RE.test(f)))].slice(0, 32) : []);
+// Whether the service takes `final` on an acknowledgment (1.77: `"finalReceipt"` among its features).
+export const takesFinal = (manifest) => Array.isArray(manifest?.features) && manifest.features.includes('finalReceipt');
+
 export function manifestOf(raw) {
   if (typeof raw === 'string') {
     if (raw.length > LIMITS.manifest) return { problems: [{ key: 'svc.m.tooLarge' }] };
@@ -321,7 +333,7 @@ export function manifestOf(raw) {
     actions.push({ id, kind: a.kind, label, description: textOf(a.description, 140), method: KINDS[a.kind], path, query: params, fixed, ...(follow ? follow : {}) });
   }
   if (problems.length) return { problems };
-  return { manifest: { revision: raw.revision, provider, providerVersion, user: user ? { name: user, ...(firstName ? { firstName } : {}) } : null, openMonth, closesOn, antiforgery, postHeaders, actions, ignored } };
+  return { manifest: { revision: raw.revision, provider, providerVersion, user: user ? { name: user, ...(firstName ? { firstName } : {}) } : null, openMonth, closesOn, antiforgery, postHeaders, actions, ignored, features: featuresOf(raw.features) } };
 }
 
 // What of a manifest the user sees, and what decides where PO Boost sends: a new revision that changes any of it is
@@ -451,6 +463,14 @@ export function answerProblem(answer) {
   if (code === 'poboost.own-work') return { key: 'svc.err.ownWork', code };
   if (code === 'poboost.po-unknown') return { key: 'svc.err.poUnknown', code };
   if (code === 'poboost.schema-invalid') return { key: 'svc.err.schema', code };
+  // Final receipts (tracker 0.33.0, 1.77): the PO already closed there, a final receipt never cancelled, its details
+  // refused, a receipt recorded final acknowledged without it. Their arguments said only when they look as they should.
+  const args = isMap(answer.json?.args) ? answer.json.args : isMap(answer.json) ? answer.json : {};
+  const arg = (k, re) => (re.test(String(args[k] ?? '')) ? String(args[k]) : '—');
+  if (code === 'poboost.po-closed-in-talentia') return { key: 'svc.err.poClosed', code, params: { po: arg('po', /^\d{1,12}$/), on: arg('on', /^\d{4}-\d{2}-\d{2}$/) } };
+  if (code === 'poboost.final-not-cancellable') return { key: 'svc.err.finalNotCancellable', code };
+  if (code === 'poboost.final-invalid') return { key: 'svc.err.finalInvalid', code };
+  if (code === 'poboost.final-mismatch') return { key: 'svc.err.finalMismatch', code, params: { po: arg('po', /^\d{1,12}$/), receiptNo: arg('receiptNo', /^\d{1,9}$/) } };
   if (code === 'plan.future-month' || code === 'plan.closed' || code === 'month.invalid') return { key: 'svc.err.planWindow', code };
   // 1.76.1: a scope the service does not take (the page's address not as it should be).
   if (code === 'plan.filter-invalid') return { key: 'svc.err.filterInvalid', code };
@@ -496,6 +516,14 @@ export function receiptAck({ company, poNumber, receiptNo = null, date = null, l
     lines: lines.map((l) => ({ lineId: String(l.lineId ?? ''), unit: l.unit, quantity: l.quantity == null ? null : Number(canonicalQuantity(l.quantity)), planRef: l.planRef, planRevision: l.planRevision ?? 0 })),
     outcome, reason: reason || null, talentiaUser: String(talentiaUser || ''), verified: verified === true,
   };
+}
+
+// An acknowledgment as sent (1.77): `final: true` only on one of a receipt PO Boost entered as a final receipt and read back
+// (`entry.final`), received and verified, to a service whose manifest takes it (takesFinal); never `final: false`, never to
+// one that does not (an unknown field to it).
+export function ackForSend(entry, manifest) {
+  const { final, ...body } = entry?.body || {};
+  return entry?.final === true && body.outcome === 'received' && body.verified === true && takesFinal(manifest) ? { ...body, final: true } : body;
 }
 
 // ---------------------------------------------------------------- snapshots (dry run, apply)

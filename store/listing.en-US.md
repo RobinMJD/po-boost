@@ -34,10 +34,12 @@ PO Boost creates, follows and receives your Talentia Finance purchase orders fro
 - Owners: say whose a purchase order really is, once for everyone, as a signed text of the purchase order in Talentia; colleagues shown by name.
 - Linked purchase orders: chain a purchase order to the ones that renew or replace it (one to several, several to one), written on both in Talentia, and offered when you renew one.
 - Every company your Talentia account may use, in every list, figure and export; purchase orders in another currency show their own amount.
-- Close a purchase order (Talentia's "Solder"), with every check first: refused while an invoice is missing, and a clear confirmation of what cannot be undone.
+- Close a purchase order (Talentia's "Solder"), with every check first: held back while an invoice is missing (closed anyway only after a stronger confirmation), and a clear confirmation of what cannot be undone.
+- Receive everything left at once, like any receipt; or lock a purchase order after a receipt to release the rest of its budget, confirmed plainly as it can't be undone.
 - Exports with each purchase order's lines (quantities, rates, received, left, budget codes), and an optional exchange with your organization's own service (receipt plans in, days received out, no amounts): as files, or through the service's own site once you allow PO Boost there, with your session: one click on a person's or a purchase order's page offers their validated days, each receipt checked and confirmed by you.
 - Fast: the last lists show the moment PO Boost opens, active purchase orders are read first, and long lists stay quick.
 - Quick search, saved views, renewals, covering for a colleague, favorites and tags, attachments, notes (your own, and shared ones kept in Talentia), counts on the toolbar icon and an optional month-end reminder, encrypted backups and shared templates.
+- A Guide inside: everything about purchase orders, step by step, with diagrams, search and a print view; purchase orders received automatically on their invoice are said so and never counted among the receipts to do.
 - English and French.
 
 At first start, PO Boost is set up for your organization: from a settings file or a link your organization provides, by typing in its Talentia (and VDoc) addresses, or as a demo with made-up data. Your browser then asks to let PO Boost reach those addresses, and no others.

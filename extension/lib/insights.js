@@ -96,6 +96,8 @@ export function factsOf(e) {
     approvedOn: e.approvedOn || '', realizationDate: e.realizationDate || '',
     firstSeen: num(e.firstSeen), lastSeen: num(e.lastSeen), goneAt: num(e.goneAt) || null,
     listedAs: e.listedAs || '', closed: e.closed === true, closedOn: e.closedOn || '',
+    // Received automatically by Talentia when invoiced (1.78): never late nor dormant for want of a receipt.
+    auto: e.autoReceipt === true,
   };
 }
 
@@ -268,11 +270,11 @@ export function watchList(facts, { today, periods = {} } = {}) {
       continue;
     }
     if (f.state !== 'open') continue;
-    const month = receiptMonth(f, periods, today);
+    const month = f.auto ? 'auto' : receiptMonth(f, periods, today);
     const approvedDays = since(f.approvedOn || f.date);
     if (f.blocked) lists.blocked.push({ fact: f, amount: f.toReceive, days: null });
     else if (month === 'late') lists.late.push({ fact: f, amount: f.toReceive, days: null });
-    else if (month !== 'notStarted' && f.received === 0 && approvedDays != null && approvedDays >= WATCH.staleDays) {
+    else if (month !== 'notStarted' && month !== 'auto' && f.received === 0 && approvedDays != null && approvedDays >= WATCH.staleDays) {
       lists.stale.push({ fact: f, amount: f.toReceive, days: approvedDays });
     }
     else if (month === 'due') lists.due.push({ fact: f, amount: f.toReceive, days: null });
@@ -425,7 +427,7 @@ export function monthsBetween(from, to) {
 export function dormantList(facts, { today, months = FINANCE_DEFAULTS.dormantMonths } = {}) {
   const items = [];
   for (const f of facts) {
-    if (f.state !== 'open' || f.closed || !(f.toReceive > 0)) continue;
+    if (f.state !== 'open' || f.closed || f.auto || !(f.toReceive > 0)) continue;
     const from = isDay(f.lastReceipt) ? 'receipt' : isDay(f.approvedOn) ? 'approval' : isDay(f.date) ? 'date' : '';
     if (!from) continue;
     const since = from === 'receipt' ? f.lastReceipt : from === 'approval' ? f.approvedOn : f.date;

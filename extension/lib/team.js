@@ -186,7 +186,8 @@ const who = (e) => String(e.owner?.name || e.owner?.login || '');
 export function calendarOf(entries, { today, validationDay = 1, cap = CALENDAR_MONTHS } = {}) {
   const month = String(today).slice(0, 7);
   const floor = addMonths(month, -(cap - 1));
-  const list = (entries || []).filter((e) => e?.order && stageOf(e.life) === 'active');
+  // Never a PO received automatically by Talentia when invoiced (1.78): nothing to receive by hand.
+  const list = (entries || []).filter((e) => e?.order && stageOf(e.life) === 'active' && !e.life?.auto);
   const starts = list.map((e) => {
     const s = calendarStart({ order: e.order, life: e.life, today });
     return s < floor ? floor : s;

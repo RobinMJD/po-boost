@@ -7,8 +7,9 @@ import {
 import { variantOf, titleFor, LOCAL_ICONS, RELOAD_REOPEN, RELOAD_REOPEN_MS } from './lib/install.js';
 import { allows } from './lib/services.js';
 import { offerOf, contextOf, pageUrlOf, rateCheck, FEATURE_OF, messageId } from './lib/service-protocol.js';
+import { anywayHash } from './lib/service-popup.js';
 import {
-  connectedServices, serviceAt, serviceById, wantsPage, originPattern, pageScriptOf, requestOf, REQUEST_KEY, BUSY_KEY, TABS_KEY, RATES_KEY, MANIFESTS_KEY, BUSY_MS, OFF_KEY, offOf,
+  connectedServices, serviceAt, serviceById, wantsPage, originPattern, pageScriptOf, requestOf, REQUEST_KEY, BUSY_KEY, TABS_KEY, READY_KEY, READY_EVENT, RATES_KEY, MANIFESTS_KEY, BUSY_MS, OFF_KEY, offOf,
 } from './lib/service-state.js';
 
 const APP_URL = chrome.runtime.getURL('app.html');
@@ -32,11 +33,12 @@ async function installHeaderRules() {
 
 // PO Boost's tab brought forward, else opened (on `hash`, a page of it: the reminder opens the receipts due, 1.66). Its
 // tab's id (1.75: a service's request is for that tab).
-async function openApp(hash = '') {
+// `go` (1.77): an open PO Boost page is taken to `hash` too (its page shown, as the address asks).
+async function openApp(hash = '', { go = false } = {}) {
   const contexts = await chrome.runtime.getContexts({ contextTypes: ['TAB'] });
   const existing = contexts.find((c) => c.documentUrl && c.documentUrl.startsWith(APP_URL));
   if (existing && existing.tabId > 0) {
-    await chrome.tabs.update(existing.tabId, { active: true });
+    await chrome.tabs.update(existing.tabId, { active: true, ...(go && hash ? { url: `${APP_URL}${hash}` } : {}) });
     if (existing.windowId > 0) await chrome.windows.update(existing.windowId, { focused: true });
     return existing.tabId;
   }
@@ -226,10 +228,14 @@ chrome.tabs.onActivated.addListener(({ tabId }) => {
   chrome.tabs.get(tabId).then((tab) => popupFor(tab), () => {});
 });
 chrome.tabs.onRemoved.addListener(async (tabId) => {
-  const { [TABS_KEY]: tabs = {}, [BUSY_KEY]: busy = null } = await session.get([TABS_KEY, BUSY_KEY]).catch(() => ({}));
+  const { [TABS_KEY]: tabs = {}, [READY_KEY]: ready = {}, [BUSY_KEY]: busy = null } = await session.get([TABS_KEY, READY_KEY, BUSY_KEY]).catch(() => ({}));
   if (tabs[tabId]) {
     delete tabs[tabId];
     await session.set({ [TABS_KEY]: tabs }).catch(() => {});
+  }
+  if (ready[tabId]) {
+    delete ready[tabId];
+    await session.set({ [READY_KEY]: ready }).catch(() => {});
   }
   // PO Boost's tab closed during an offer's review: the offer is over (said cancelled to its page).
   if (busy && busy.appTabId === tabId) await endOffer(busy.id, { status: 'cancelled', summary: '' });
@@ -270,6 +276,15 @@ async function fromPage(msg, sender) {
   const service = services.find((s) => s.origin === origin);
   if (!service) return null;
   const tabId = sender.tab.id;
+  // PO Boost's page script started on the service's tab (1.77.1): PO Boost's own requests may go there (its document,
+  // the latest first); a dialog waiting for the service tries again. Nothing a page can trigger changes with it.
+  if (msg.kind === 'svc-ready') {
+    const { [READY_KEY]: ready = {} } = await session.get(READY_KEY).catch(() => ({}));
+    ready[tabId] = { service: service.id, origin, at: Date.now(), ...(typeof sender.documentId === 'string' ? { documentId: sender.documentId } : {}) };
+    await session.set({ [READY_KEY]: ready });
+    tellReady(service, tabId);
+    return { ok: true };
+  }
   if (msg.kind === 'svc-hello') {
     if (typeof msg.nonce !== 'string' || !/^[A-Za-z0-9_-]{8,128}$/.test(msg.nonce)) return null;
     const { [TABS_KEY]: tabs = {} } = await session.get(TABS_KEY).catch(() => ({}));
@@ -283,6 +298,7 @@ async function fromPage(msg, sender) {
       ...(typeof sender.documentId === 'string' ? { documentId: sender.documentId } : {}),
     };
     await session.set({ [TABS_KEY]: tabs });
+    tellReady(service, tabId);
     // The channel answered only when the service may hand pages over.
     return allows(service, 'pageHandoff') ? { ok: true, version: chrome.runtime.getManifest().version } : null;
   }
@@ -310,6 +326,10 @@ async function fromPage(msg, sender) {
   const appTabId = await handOver({ id, action: offer.action, month: offer.month || null, scope: offer.scope || null, label, service: service.id, tabId, offer: true });
   await session.set({ [BUSY_KEY]: { id, tabId, nonce: msg.nonce, action: offer.action, appTabId, service: service.id, origin: service.origin, documentId: known.documentId || null, at: Date.now() } });
   return { status: 'opened' };
+}
+// PO Boost's pages told a service's tab is ready (a waiting dialog tries again): the service's id only.
+function tellReady(service, tabId) {
+  chrome.runtime.sendMessage({ kind: READY_EVENT, service: service.id, tabId }).catch(() => {});
 }
 // The address a hello was said on: the page script's (checked: a string on the sender's own origin), else the sender's.
 function helloUrl(said, senderUrl) {
@@ -348,7 +368,9 @@ async function fromExtension(msg) {
     return { ok: true };
   }
   if (msg.kind === 'svc-open') {
-    await openApp();
+    // A route (1.77, the popup's "Receive in Talentia anyway…"): its address built here from its checked parts only.
+    const hash = msg.route ? anywayHash(msg.route) : '';
+    await openApp(hash, { go: !!hash });
     return { ok: true };
   }
   if (msg.kind === 'svc-follow') {
@@ -365,10 +387,12 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
   const fromOwnPage = typeof sender.url === 'string' && sender.url.startsWith(EXT_URL);
   let work = null;
   if (fromOwnPage && ['svc-request', 'svc-result', 'svc-open', 'svc-follow'].includes(msg.kind)) work = fromExtension(msg);
-  else if (!fromOwnPage && ['svc-hello', 'svc-offer'].includes(msg.kind) && sender.tab?.id > 0 && sender.frameId === 0 && typeof sender.url === 'string') work = fromPage(msg, sender);
+  else if (!fromOwnPage && ['svc-ready', 'svc-hello', 'svc-offer'].includes(msg.kind) && sender.tab?.id > 0 && sender.frameId === 0 && typeof sender.url === 'string') work = fromPage(msg, sender);
   if (!work) return false;
   work.then((answer) => respond(answer ?? null), () => respond(null));
   return true;
 });
 
+// Each time this worker starts: the page scripts registered again if missing (a service's tabs opened before are reached
+// by PO Boost's requests themselves, lib/service-client.js viaTab, 1.77.1).
 followServices();

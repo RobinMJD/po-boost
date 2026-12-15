@@ -6,6 +6,7 @@ import { pivot, leadTimes, endOf, changeOf, LEAD_KINDS, LEAD_GROUPS } from './in
 import { budgetUse, budgetForecast, departmentForecast } from './budgets.js';
 import { dateFormat, localeOf } from './format.js';
 import { knownName } from './people.js';
+import { manualReceiptOf } from './auto-receipt.js';
 
 // 1.66: year over year by supplier, dormant commitments, lead times and the year-end forecast.
 export const REPORTS = Object.freeze(['pos', 'open', 'notInvoiced', 'approval', 'supplierMonths', 'yoy', 'dormant', 'leadTimes', 'forecast', 'budgets']);
@@ -208,13 +209,17 @@ export function summaryTable({ totals, periodText, scopeText, madeAt, coverageTe
   return { id: 'summary', name: t('rp.summary.sheet'), columns, rows, filter: false };
 }
 
+const manualText = (order) => { const m = manualReceiptOf(order); return m == null ? '' : t(m ? 'rp.yes' : 'rp.no'); };
+
 // One PO: its header, field by field, and its lines when Talentia gave them (`lines`: lib/talentia/service.js lineOfRow).
 export function poTables(order, lines, { status = '' } = {}) {
   const header = {
     id: 'po', name: t('rp.po.sheet', { po: order.number }), columns: [col('field'), col('value')], filter: false,
     rows: [
       [t('rp.col.po'), order.number], [t('rp.col.description'), order.description], [t('rp.col.supplierCode'), order.supplierCode], [t('rp.col.supplier'), order.supplierName],
-      [t('rp.col.department'), order.department], [t('rp.col.nature'), order.nature], [t('rp.col.requester'), order.requester || order.createdBy], [t('rp.col.requesterName'), knownName(order.requester || order.createdBy)],
+      [t('rp.col.department'), order.department], [t('rp.col.nature'), order.nature],
+      // Whether Talentia has it received by hand (1.78); left out when no list said.
+      [t('or.col.manualReceipt'), manualText(order)], [t('rp.col.requester'), order.requester || order.createdBy], [t('rp.col.requesterName'), knownName(order.requester || order.createdBy)],
       [t('rp.col.date'), day(order.date)], [t('rp.col.amount'), Number(order.amount) || 0], [t('rp.col.received'), Number(order.received) || 0],
       [t('rp.col.invoiced'), Number(order.invoiced) || 0], [t('rp.col.status'), status || order.statusLabel || ''], [t('rp.col.company'), order.company],
     ].filter(([, v]) => v !== '' && v != null),

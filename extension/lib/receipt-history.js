@@ -14,8 +14,10 @@
 // refused to the maintainer, 2026-12-01): so the latest receipt stays offered unless Talentia is known to refuse it (1.61.1):
 // invoiced (invoicedBeyond), or refused before in its own words (kept, `refused`; cancellableOf). Cancellations are journaled with the receipts (kind 'cancel'): a cancelled receipt stays in
 // the list, said cancelled. Pure functions.
+import { autoReceived } from './auto-receipt.js';
 import { validationDate, ymOf } from './receipt-months.js';
 import { isoDay } from './days.js';
+import { receivingClosed } from './stages.js';
 
 // The PO's journal entries (receipts entered with PO Boost), newest first: those Talentia booked, or whose outcome is
 // not known.
@@ -158,9 +160,16 @@ function historyRows({ order, entries, months, me, history }) {
 // `left`), and not refused by Talentia already (its words kept, 1.61.1). Its month past finance's day is no reason: finance
 // closes it by an action of its own (`mayBeBooked` then, said on the button). Returns { ok, reason, mayBeBooked }: reason
 // 'cancelled', 'cancelling', 'validated' (an earlier receipt, its month past finance's day), 'unconfirmed', 'locked',
-// 'notListed', 'notLatest' (cancel the later ones first), 'invoiced' or 'refused' (`message`, `at`).
-export function cancellableOf(row, { order, locked = false } = {}) {
+// 'notListed', 'notLatest' (cancel the later ones first), 'invoiced', 'refused' (`message`, `at`), 'final' (1.77: a final
+// receipt, Talentia's "Réception avec blocage": entered with PO Boost, or the PO locked after it, isBloque; Talentia
+// offers no cancellation then, observed 2026-12-15) or 'notOffered' (1.77.1: `offered` false, Talentia's own menu for the
+// PO, as last read, offers no "Réception Annulation"). A receipt of everything left ("Réception totale") is cancelled as
+// any latest receipt (observed 2026-12-15).
+export function cancellableOf(row, { order, locked = false, offered = null } = {}) {
   if (row.state === 'cancelled' || row.state === 'cancelling') return { ok: false, reason: row.state };
+  if (row.entry?.kind === 'final' || receivingClosed(order)) return { ok: false, reason: 'final' };
+  // Received automatically by Talentia when invoiced (1.78): never cancelled by hand.
+  if (autoReceived(order)) return { ok: false, reason: 'auto' };
   if (row.validated && !row.latest) return { ok: false, reason: 'validated' };
   if (row.state === 'unconfirmed') return { ok: false, reason: 'unconfirmed' };
   if (locked) return { ok: false, reason: 'locked' };
@@ -170,6 +179,7 @@ export function cancellableOf(row, { order, locked = false } = {}) {
   if ((Number(row.invoiced) || 0) > 0 || row.invoices?.length) return { ok: false, reason: 'invoiced' };
   const beyond = row.latest ? invoicedBeyond({ received: order?.received, invoiced: order?.invoiced, amount: row.amount }) : null;
   if (beyond) return { ok: false, reason: 'invoiced', ...beyond };
+  if (offered === false) return { ok: false, reason: 'notOffered' };
   if (row.refused) return { ok: false, reason: 'refused', message: row.refused.message, at: row.refused.at };
   return { ok: true, reason: null, mayBeBooked: !!row.validated };
 }

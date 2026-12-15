@@ -3,8 +3,10 @@
 // (its working copy only: nothing is saved); then the only write, "Réceptionner", is sent once and checked on Talentia's
 // list. Opening the page locks the PO until it is left (observed 2026-11-28): PO Boost opens it only once the user
 // confirmed the receipt, and does it all at once (receive()). "Réception Annulation" (a GET that writes) only through
-// TalentiaService.cancelReceipt, once the user confirmed it (1.49); never "Réception totale" or "avec blocage"
-// (not captured).
+// TalentiaService.cancelReceipt, once the user confirmed it (1.49). A final receipt (1.77, "Réception avec blocage",
+// `final`) opens the same page from its own menu entry and is entered the same way, field for field (observed
+// 2026-12-15); only what follows differs: Talentia lists the PO to receive no more. "Réception totale" has a form of its
+// own (lib/talentia/engde.js openTotalReceipt).
 import { uuid, sameOrder } from './engde.js';
 import { TalentiaError, ErrorKind, readOnceMore } from './http.js';
 import * as P from './parse.js';
@@ -44,8 +46,10 @@ function lineOf(row, index, editable) {
 }
 
 export class Receipt {
-  constructor(service, session, { order, company, page, rows, editable }) {
+  constructor(service, session, { order, company, page, rows, editable, final = false }) {
     this.service = service;
+    // A final receipt (1.77): the PO is received no more afterwards.
+    this.final = final;
     this.session = session;
     this.order = order;
     this.company = company;
@@ -63,7 +67,7 @@ export class Receipt {
   // read in it: it is how the receipt is recognised afterwards), the PO's "Réception partielle", its lines. A read refused
   // as an old page's is done once more from another new window. Throws, saying why, when the PO is no longer to receive
   // or Talentia offers no partial receipt for it.
-  static async open(service, order) {
+  static async open(service, order, { final = false } = {}) {
     const company = order.company || service.company;
     const po = String(order.number);
     return readOnceMore(async (session) => {
@@ -72,10 +76,10 @@ export class Receipt {
       const row = orders.find((o) => sameOrder(o, order));
       if (!row) throw new TalentiaError(ErrorKind.VALIDATION, `PO ${po} is no longer in Talentia's list of POs to receive.`, { i18n: { key: 'err.receiptNotListed', params: { po } } });
       const mark = await service.sessionMark().catch(() => null);
-      const page = await service.openReceiptPage(session, row, company, mark);
+      const page = await service.openReceiptPage(session, row, company, mark, { final });
       if (!page) {
-        throw new TalentiaError(ErrorKind.VALIDATION, `Talentia offers no partial receipt for PO ${po}.`, {
-          i18n: { key: 'err.receiptNotOffered', params: { po, actions: (session.offeredActions || []).join(', ') || '—' } },
+        throw new TalentiaError(ErrorKind.VALIDATION, `Talentia offers no ${final ? 'final' : 'partial'} receipt for PO ${po}.`, {
+          code: 'notOffered', i18n: { key: final ? 'err.finalNotOffered' : 'err.receiptNotOffered', params: { po, actions: (session.offeredActions || []).join(', ') || '—' } },
         });
       }
       // The page is open, the PO locked: recorded at once, and from here on every way out leaves it (Abandonner).
@@ -88,7 +92,7 @@ export class Receipt {
         service.forgetReceipt(session.sid, { left: await session.abandonReceipt().then(() => true, () => false) });
         throw err;
       }
-      const receipt = new Receipt(service, session, { order: row, company, page, rows, editable: session.lastEditable || [] });
+      const receipt = new Receipt(service, session, { order: row, company, page, rows, editable: session.lastEditable || [], final });
       service.trackReceipt(receipt);
       return receipt;
     }, () => service.openSession('ENRDE'));
@@ -102,8 +106,9 @@ export class Receipt {
   // { outcome: 'refused', lines } (Talentia refused a line: its words) or { outcome: 'changed', reason } (Talentia's
   // lines, date or amount are not the ones confirmed; 'received': a receipt booked or cancelled since the list the user
   // saw, with what Talentia's list says now). Throws when nothing was written for another reason.
-  static async receive(service, order, { plan, values, amount, date = null, journal = null }) {
-    const receipt = await Receipt.open(service, order);
+  // `final` (1.77): a final receipt ("Réception avec blocage"): its ordered amount must be the one shown too.
+  static async receive(service, order, { plan, values, amount, date = null, journal = null, final = false }) {
+    const receipt = await Receipt.open(service, order, { final });
     try {
       // What was received when the user planned this receipt (`order`, the list the dialog opened on, maybe hours old)
       // against Talentia's list read now: received since (in Talentia, by a colleague, in another tab) or cancelled, the
@@ -112,7 +117,8 @@ export class Receipt {
       const now = Number(receipt.before) || 0;
       const lastShown = String(order.raw?.dateReception || '').slice(0, 10);
       const lastNow = String(receipt.order.raw?.dateReception || '').slice(0, 10);
-      if (Math.abs(now - shown) > 0.005 || (lastShown && lastNow && lastShown !== lastNow)) {
+      const reordered = final && Math.abs((Number(receipt.order.amount) || 0) - (Number(order.amount) || 0)) > 0.005;
+      if (reordered || Math.abs(now - shown) > 0.005 || (lastShown && lastNow && lastShown !== lastNow)) {
         return { outcome: 'changed', reason: 'received', before: now, last: lastNow || null, by: String(receipt.order.raw?.receptionBy || '') || null };
       }
       // Each line received now, on the receipt page: the line of the same id (the page leaves out lines with nothing left
@@ -271,7 +277,8 @@ export class Receipt {
     if (!next) throw new TalentiaError(ErrorKind.PROTOCOL, 'Talentia did not answer "Réceptionner".', { i18n: { key: 'err.receiptNoSubmit' } });
     const request = this.session.receiptRequest(next.redirect, next.redirectParam);
     const entry = {
-      id: `r_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`, company: this.company, poId: String(this.order.id), po, amount, date, before: current.received, at: Date.now(), outcome: 'sending',
+      id: `r_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`, ...(this.final ? { kind: 'final' } : {}),
+      company: this.company, poId: String(this.order.id), po, amount, date, before: current.received, at: Date.now(), outcome: 'sending',
       lines: lines.map((l) => (l.byAmount ? { n: l.planIndex ?? l.index, a: l.entered } : { n: l.planIndex ?? l.index, q: l.entered })),
     };
     if (journal) await journal.start(entry);
@@ -283,7 +290,11 @@ export class Receipt {
     } catch (err) {
       failure = err;
     }
-    const result = { amount, date, before: current.received, response, failure, ...(await this.verify(amount, current.received, date, now.session)) };
+    const clean = !failure && !!response && !response.redirected && !response.error && response.status < 400;
+    const result = {
+      amount, date, before: current.received, response, failure,
+      ...(await (this.final ? this.verifyFinal(amount, current.received, date, now.session, clean) : this.verify(amount, current.received, date, now.session))),
+    };
     if (journal) await journal.finish({ ...entry, outcome: result.outcome, after: result.after ?? null, checkedAt: Date.now() });
     // Booked: Talentia left the page (and released the PO). Otherwise the page may still hold the PO: left with Abandonner,
     // which drops only what was not saved (a saved receipt is cancelled only by Réception Annulation, never sent here).
@@ -297,6 +308,38 @@ export class Receipt {
   // receive and Talentia lists it with its POs received in full, this receipt its latest just as for 'booked' (1.64.4: a
   // PO no longer listed is never taken for received without it); otherwise unknown (the user is told to look in Talentia
   // before receiving it again).
+  // A final receipt (1.77), read back: Talentia's receipts list in `session` (or a new window), then, the PO no longer
+  // there, its row in the PO management list's "Tous" (TalentiaService.rowAfterTotal). 'booked' when its received amount
+  // grew by `amount` (±0.01), its latest receipt on `date`, by this user (`listed`: whether Talentia still lists it to
+  // receive); 'notBooked' when Talentia answered cleanly (`clean`) and nothing was received; otherwise 'unknown'.
+  async verifyFinal(amount, before, date, session = null, clean = false) {
+    const unknown = (err = null, listed = null) => ({ outcome: 'unknown', after: null, listed, ...(err ? { verifyError: err } : {}) });
+    let list;
+    try {
+      list = await this.service.readReceptionList(null, this.company, session);
+    } catch (err) {
+      return unknown(err);
+    }
+    if (!list.ok) return unknown(list.error || null);
+    const listed = list.orders.find((o) => sameOrder(o, this.order)) || null;
+    let row = listed;
+    if (!row) {
+      try {
+        row = await this.service.rowAfterTotal(this.order, this.company);
+      } catch (err) {
+        return unknown(err, false);
+      }
+    }
+    if (!row) return unknown(null, false);
+    const me = String(this.service.state?.requester || '').toLowerCase();
+    const by = String(row.raw?.receptionBy || '');
+    const after = Number(row.received) || 0;
+    if (Math.abs(after - (before + amount)) <= 0.01 && String(row.raw?.dateReception || '').slice(0, 10) === date && by.toLowerCase() === me) {
+      return { outcome: 'booked', after, by, listed: !!listed, row };
+    }
+    return { outcome: clean && Math.abs(after - before) <= 0.005 ? 'notBooked' : 'unknown', after, by, listed: !!listed, row };
+  }
+
   async verify(amount, before, date, session = null) {
     let list;
     try {
@@ -319,8 +362,8 @@ export class Receipt {
       }
       const there = full.ok ? full.orders.find((o) => sameOrder(o, this.order)) : null;
       if (!there) return { outcome: 'unknown', after: null, ...(full.ok ? {} : { verifyError: full.error || null }) };
-      return { outcome: ours(there) ? 'left' : 'unknown', after: there.received, by: byOf(there) };
+      return { outcome: ours(there) ? 'left' : 'unknown', after: there.received, by: byOf(there), row: there };
     }
-    return { outcome: ours(row) ? 'booked' : 'unknown', after: row.received, by: byOf(row) };
+    return { outcome: ours(row) ? 'booked' : 'unknown', after: row.received, by: byOf(row), row };
   }
 }

@@ -6,6 +6,7 @@
 // list; the first one not confirmed stops the others. Nothing is ever sent again by itself. The results (days only) go to
 // the plan's service (1.75) when the user keeps "Send results to {service}" ticked, through its tab (ui/service-actions.js);
 // else they wait in this browser's outbox until sent. Copy summary, Export.
+import { guideLink } from './guide-link.js';
 import { h, icon } from './dom.js';
 import { openModal, confirmDialog, toast, busyClick, copyText } from './components.js';
 import { t, tn, getLanguage, errorText } from '../lib/i18n.js';
@@ -19,7 +20,8 @@ import {
 } from '../lib/receipt-review.js';
 import { allows } from '../lib/services.js';
 import { serviceById } from '../lib/service-state.js';
-import { afterReview, resultSummary, reportResult, problemText, planKey } from './service-actions.js';
+import { afterReview, resultSummary, reportResult, problemText, planKey, reachBox, sendEntries } from './service-actions.js';
+import { reachProblem } from '../lib/service-client.js';
 import { sameScope } from '../lib/service-protocol.js';
 import { askReasonOf } from '../lib/org-config.js';
 import { receiptJournal, unconfirmedReceipt } from '../lib/receipts.js';
@@ -27,6 +29,9 @@ import { planNow, planServiceOf, planServiceName, planNames, planNeedsService, p
 import * as store from '../lib/store.js';
 import { nameOfLogin } from './people.js';
 import { saveTables } from './exports.js';
+import { lockConfirm } from './total-receipt.js';
+import { neverReceived } from '../lib/total-receipt.js';
+import { receiptPlan, unitsOfLines } from '../lib/receipt-plan.js';
 
 let current = null;
 
@@ -96,7 +101,7 @@ export function openPlanReview(ctx, { orders, onDone = null, onWithout = null, l
   const sendsTo = () => { const s = planService; return s && allows(s, 'sendReceipts') && serviceById(ctx.config?.org, s.id) ? s : null; };
   let told = false;
   const tell = (status, summary = '') => { if (!told && live?.request) { told = true; reportResult(live.request, status, summary); } };
-  const m = openModal({ title: titleOf(), size: 'xl', testId: 'review-dialog', onClose: () => { closed = true; current = null; tell('cancelled'); } });
+  const m = openModal({ title: titleOf(), size: 'xl', testId: 'review-dialog', help: guideLink('review', { dialog: true }), onClose: () => { closed = true; current = null; tell('cancelled'); } });
   current = m;
   const generated = String(plan.generatedAt).replace('T', ' ').slice(0, 16);
   const head = h('div', { class: 'rv-head' },
@@ -132,6 +137,8 @@ export function openPlanReview(ctx, { orders, onDone = null, onWithout = null, l
       try {
         const [lines, pending] = await Promise.all([ctx.service.orderLines(order, { receiptPage: true }), unconfirmedReceipt(order.company || ctx.service.company, order.id).catch(() => null)]);
         read.lines = lines.lines || [];
+        // Its row menu offers "Réception avec blocage" (1.77): it may be locked after this receipt (1.77.1).
+        read.finalOffered = !!lines.finalOffered;
         if (!read.lines.length) throw new Error(t('err.receiptNoLines', { po: order.number }));
         read.pending = pending;
         read.locked = !!ctx.lockOf?.(order);
@@ -181,6 +188,12 @@ export function openPlanReview(ctx, { orders, onDone = null, onWithout = null, l
       r.counts.blocked ? h('label', { class: 'check muted' }, blockedBox, h('span', null, t('svc.r.blocked'))) : null) : null;
     sendOpts = () => ({ send: !!sendTo && sendBox.checked, blocked: !!sendTo && blockedBox.checked });
     const groupBoxes = new Map();
+    // The POs locked after this receipt (1.77.1: Talentia's "Réception avec blocage"), each group's note and its rows'
+    // painters.
+    const finals = new Set();
+    const finalNotes = new Map();
+    const rowPainters = new Map();
+    const rowGroup = new Map(r.groups.flatMap((g) => g.rows.map((row) => [row, g])));
 
     const selected = () => [...state].filter(([row, s]) => s.ticked && row.state !== 'blocked').map(([row, s]) => ({ row, value: s.value, reason: lowered(row, s.value) ? (askReason ? s.reason : DEFAULT_LOWER_REASON) : null }));
     // People's shares of one Talentia line (1.76.1): together never more than the line has left.
@@ -201,6 +214,7 @@ export function openPlanReview(ctx, { orders, onDone = null, onWithout = null, l
         t('rpr.t.dated', { date: todayIso() })].filter(Boolean);
       totals.replaceChildren(h('span', null, t('rpr.t.selected')), ' ', h('b', null, parts.slice(0, -1).join(' · ')), ` · ${parts.at(-1)}`);
       go.lastChild.textContent = tot.lines ? tn('rpr.receive', tot.lines) : t('rpr.receiveNone');
+      paintFinals(sel);
       go.disabled = entering || !tot.lines || problems();
       for (const [g, box] of groupBoxes) {
         const tickable = g.rows.filter((row) => row.state !== 'blocked');
@@ -231,6 +245,27 @@ export function openPlanReview(ctx, { orders, onDone = null, onWithout = null, l
     // Cancel first: nothing is entered by a key pressed by mistake.
     cancel.focus();
 
+    // What locking each PO after this receipt releases, over all its lines (1.77.1).
+    const releasedOf = (g, rec) => {
+      const read = reads.get(g.key) || {};
+      const plan = rec?.plan || receiptPlan(g.order, read.lines || []);
+      const never = neverReceived({ order: g.order, plan, taken: rec?.taken || [], units: unitsOfLines(read.lines || []) });
+      return { text: never.qty != null ? `${qty(never.qty)} ${never.unit} / ${displayMoney(never.amount, lang)}` : displayMoney(never.amount, lang), pct: never.pct };
+    };
+    function paintFinals(sel) {
+      const receipts = receiptsOf(r, sel, reads, finals);
+      for (const [g, note] of finalNotes) {
+        if (!finals.has(g)) {
+          note.replaceChildren();
+          note.hidden = true;
+          continue;
+        }
+        const never = releasedOf(g, receipts.find((x) => x.group === g));
+        note.hidden = false;
+        note.replaceChildren(icon('alert', { size: 14 }), h('div', { class: 'grow', 'data-testid': 'rv-block-never' }, t('blk.note', { never: never.text, pct: never.pct })));
+      }
+    }
+
     function groupBox(g) {
       const o = g.order;
       const all = h('input', {
@@ -243,11 +278,30 @@ export function openPlanReview(ctx, { orders, onDone = null, onWithout = null, l
       });
       groupBoxes.set(g, all);
       const amounts = g.ordered != null ? t('rpr.poDays', { ordered: qty(g.ordered), received: g.received != null ? qty(g.received) : '—' }) : tn('rpr.lines', g.rows.length);
-      const box = h('section', { class: 'rv-po card', 'data-testid': 'rv-po', 'data-po': g.number, 'data-company': g.company },
+      // Lock after this receipt (1.77.1): only when Talentia's own menu for the PO offers it, something to tick; unticked.
+      const canLock = !!reads.get(g.key)?.finalOffered && g.rows.some((row) => row.state !== 'blocked');
+      const helpId = `rv-block-help-${g.key}`.replace(/[^A-Za-z0-9_-]/g, '_');
+      const lockBox = canLock ? h('input', {
+        type: 'checkbox', 'data-testid': 'rv-block', 'aria-describedby': helpId,
+        onchange: (e) => {
+          if (e.target.checked) finals.add(g);
+          else finals.delete(g);
+          box.dataset.locked = String(e.target.checked);
+          for (const row of g.rows) rowPainters.get(row)?.();
+          paint();
+        },
+      }) : null;
+      const lockNote = h('div', { class: 'banner warn rv-block-note', 'data-testid': 'rv-block-note', role: 'status', hidden: true });
+      finalNotes.set(g, lockNote);
+      const box = h('section', { class: 'rv-po card', 'data-testid': 'rv-po', 'data-po': g.number, 'data-company': g.company, 'data-locked': 'false' },
         h('div', { class: 'rv-po-head' }, h('label', { class: 'rv-check' }, all),
           h('b', { class: 'mono' }, g.number), h('b', null, o?.description || ''),
           h('span', { class: 'muted' }, [o?.supplierName || o?.supplierCode, g.company].filter(Boolean).join(' · ')),
           h('span', { class: 'grow' }), h('span', { class: 'muted' }, amounts)),
+        canLock ? h('div', { class: 'rv-block', 'data-testid': 'rv-block-option' },
+          h('label', { class: 'pref-check' }, lockBox, h('span', null, h('b', null, t('blk.label')))),
+          h('div', { class: 'help', id: helpId }, t('blk.help'))) : null,
+        lockNote,
         h('div', { class: 'table-wrap' }, h('table', { class: 'table rv-table' },
           h('thead', null, h('tr', null,
             h('th', null, h('span', { class: 'sr-only' }, t('rpr.col.tick'))), h('th', null, t('rpr.col.line')),
@@ -329,12 +383,16 @@ export function openPlanReview(ctx, { orders, onDone = null, onWithout = null, l
         else if (askReason && !blocked && !row.fixed && lowered(row, s.value)) note.replaceChildren(h('div', { class: 'muted' }, t('rpr.lowered', { from: qty(row.max) })), reason);
         else note.replaceChildren();
         const after = blocked || !Number.isFinite(s.value) ? null : leftAfter(row, s.value);
-        left.textContent = after == null ? '—' : row.byAmount ? displayMoney(after, lang) : qty(after);
+        // Locked after it (1.77.1): what is left after it is released.
+        const never = finals.has(rowGroup.get(row)) && after != null;
+        left.replaceChildren(after == null ? '—' : row.byAmount ? displayMoney(after, lang) : qty(after),
+          never ? h('div', { class: 'sub warn-text', 'data-testid': 'rv-left-released' }, t('blk.released')) : '');
         checks.replaceChildren(...[stateChip(row), ...row.reasons.map((x) => h('div', { class: `rv-why ${row.state === 'blocked' ? 'bad-text' : row.state === 'check' ? 'warn-text' : 'muted'}`, 'data-testid': 'rv-reason-text', 'data-reason': x.key },
           t(x.key, reasonParams(x.params)))),
         row.state === 'ready' && !row.reasons.length ? h('div', { class: 'muted rv-why' }, t('rpr.matches', { received })) : null].filter(Boolean));
       }
       paintRow();
+      rowPainters.set(row, paintRow);
       return tr;
     }
 
@@ -347,20 +405,25 @@ export function openPlanReview(ctx, { orders, onDone = null, onWithout = null, l
         toast(t('rpr.b.month'), 'bad', 8000);
         return;
       }
-      const receipts = receiptsOf(r, sel, reads);
+      const receipts = receiptsOf(r, sel, reads, finals);
       const wrong = receipts.find((x) => !x.ready);
       if (wrong) {
         toast(t('rpr.notReady', { po: wrong.order.number }), 'bad', 8000);
         return;
       }
-      const ok = await confirmDialog({
-        title: tn('rpr.confirmTitle', sel.length),
-        text: h('span', null, t('rpr.confirmText', { date }),
-          h('ul', { class: 'rb-confirm', 'data-testid': 'rv-confirm-list' }, ...sel.map((x) => h('li', null,
-            h('b', null, t('tl.poNumber', { po: x.row.item.poNumber })), ` · ${x.row.line?.description || x.row.item.lineLabel || ''} · `,
-            h('b', null, x.row.byAmount ? displayMoney(x.value, lang) : quantityText(x.row.unit, x.value, lang)), ` · ${date}`)))),
-        confirmLabel: tn('rpr.enter', sel.length), cancelLabel: t('rpr.back'),
+      const list = h('span', null, t('rpr.confirmText', { date }),
+        h('ul', { class: 'rb-confirm', 'data-testid': 'rv-confirm-list' }, ...sel.map((x) => h('li', null,
+          h('b', null, t('tl.poNumber', { po: x.row.item.poNumber })), ` · ${x.row.line?.description || x.row.item.lineLabel || ''} · `,
+          h('b', null, x.row.byAmount ? displayMoney(x.value, lang) : quantityText(x.row.unit, x.value, lang)), ` · ${date}`))));
+      // POs locked after it (1.77.1): a red section and a box to tick for each, before anything is entered.
+      const lockedOnes = receipts.filter((x) => x.final).map((x) => {
+        const never = releasedOf(x.group, x);
+        x.released = never.text;
+        return { po: String(x.order.number), never: never.text };
       });
+      const ok = lockedOnes.length
+        ? await lockConfirm({ title: tn('rpr.confirmTitle', sel.length), text: list, locks: lockedOnes, confirmLabel: tn('rpr.enter', sel.length) })
+        : await confirmDialog({ title: tn('rpr.confirmTitle', sel.length), text: list, confirmLabel: tn('rpr.enter', sel.length), cancelLabel: t('rpr.back') });
       if (!ok || closed) return;
       await enter(r, receipts, sel, date);
     }
@@ -400,7 +463,11 @@ export function openPlanReview(ctx, { orders, onDone = null, onWithout = null, l
           for (const x of mine) x.outcome = 'entering';
           status.lastChild.textContent = t('rpr.entering', { po: rec.order.number });
         } else if (state === 'booked') {
-          for (const x of mine) Object.assign(x, { outcome: 'received', detail: t('rpr.checked') });
+          // Locked after it (1.77.1): booked, and the PO locked (or, Talentia still listing it, said).
+          const detail = !rec.final ? t('rpr.checked') : result?.listed ? t('blk.reviewListed') : t('blk.reviewDone', { never: rec.released || '' });
+          // Final for the service only once read back and out of the receipts list.
+          const final = !!rec.final && result?.outcome === 'booked' && !result?.listed;
+          for (const x of mine) Object.assign(x, { outcome: 'received', detail, ...(final ? { final: true } : {}) });
         } else if (state === 'notSent') {
           for (const x of mine) Object.assign(x, { outcome: 'notEntered', detail: t('rpr.stoppedBefore', { po: stoppedAt }) });
         } else {
@@ -458,8 +525,22 @@ export function openPlanReview(ctx, { orders, onDone = null, onWithout = null, l
     const name = service;
     if (!out.entries?.length) return h('div', { class: 'banner info', 'data-testid': 'rv-sent', 'data-state': 'none' }, icon('info'), h('span', { class: 'grow' }, t('svc.r.none', { service: name })));
     if (out.stop) {
-      return h('div', { class: 'banner warn', 'data-testid': 'rv-sent', 'data-state': 'stopped', 'data-key': out.stop.key }, icon('alert'),
+      const said = h('div', { class: 'banner warn', 'data-testid': 'rv-sent', 'data-state': 'stopped', 'data-key': out.stop.key }, icon('alert'),
         h('span', { class: 'grow' }, `${problemText(svc, out.stop, out.answer)} ${tn('svc.r.waiting', out.entries.length - out.sent, { service: name })}`));
+      if (!reachProblem(out.stop)) return said;
+      // The service not reached (1.77.1): waited for while this stays open, then the results sent by themselves.
+      const keys = out.entries.map((e) => e.key);
+      const box = reachBox(svc, out.stop, {
+        testId: 'rv-reach',
+        retry: async () => {
+          const again = await sendEntries(ctx, svc, keys);
+          if (again.stop) return again.stop;
+          wrap.replaceChildren(sentBanner(svc, { ...again, entries: again.done?.length ? again.done : out.entries }));
+          return null;
+        },
+      });
+      const wrap = h('div', { class: 'rv-sent-wrap' }, said, box.el);
+      return wrap;
     }
     if (out.kept) return h('div', { class: 'banner info', 'data-testid': 'rv-sent', 'data-state': 'kept' }, icon('clock'), h('span', { class: 'grow' }, tn('svc.r.waiting', out.kept, { service: name })));
     return h('div', { class: `banner ${out.problems ? 'warn' : 'ok'}`, 'data-testid': 'rv-sent', 'data-state': out.problems ? 'problems' : 'sent' }, icon(out.problems ? 'alert' : 'send'),

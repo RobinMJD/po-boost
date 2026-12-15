@@ -74,7 +74,7 @@ export const COMPANIES = Object.freeze([
 ]);
 
 export const NATURES = Object.freeze(JSON.parse(fixture('dropdown-nature.json')).data.map((n) => ({
-  code: n.ukCode, label: n.libelle, manualReceipt: n.ukCode === 'AUTRE', row: n,
+  code: n.ukCode, label: n.libelle, manualReceipt: n.ukCode !== 'LOYER', row: n,
 })));
 
 // Departments (services) and the analytics axes their callback returns. IT_DIGITAL is the fixtures'.

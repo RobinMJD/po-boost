@@ -5,7 +5,7 @@
 import {
   requestOf, manifestOf, manifestChanges, answerProblem, answerFrom, LIMITS, pathOf,
 } from './service-protocol.js';
-import { MANIFESTS_KEY, OFF_KEY, TABS_KEY, offOf, originPattern, pageScriptOf } from './service-state.js';
+import { MANIFESTS_KEY, OFF_KEY, TABS_KEY, READY_KEY, READY_EVENT, offOf, originPattern, pageScriptOf } from './service-state.js';
 
 const local = () => globalThis.chrome?.storage?.local;
 
@@ -60,13 +60,21 @@ export async function disconnectSite(service) {
   return true;
 }
 
-// The document of `tabId` that said hello for `service` (lib/service-state.js TABS_KEY), or null.
-async function documentOf(tabId, service) {
+// What PO Boost knows of the service's tabs (session): the document each said ready in (1.77.1) and the one each said
+// hello in, the latest of the two; { [tabId]: { documentId, at } }.
+async function documentsOf(service) {
   try {
-    const rec = (await globalThis.chrome.storage.session.get(TABS_KEY))?.[TABS_KEY]?.[tabId];
-    return rec && rec.service === service.id && rec.origin === service.origin && typeof rec.documentId === 'string' ? rec.documentId : null;
+    const got = await globalThis.chrome.storage.session.get([TABS_KEY, READY_KEY]);
+    const out = {};
+    for (const rec of [got?.[TABS_KEY], got?.[READY_KEY]]) {
+      for (const [id, r] of Object.entries(rec || {})) {
+        if (!r || r.service !== service.id || r.origin !== service.origin) continue;
+        if (!out[id] || (Number(r.at) || 0) > out[id].at) out[id] = { documentId: typeof r.documentId === 'string' ? r.documentId : null, at: Number(r.at) || 0 };
+      }
+    }
+    return out;
   } catch {
-    return null;
+    return {};
   }
 }
 // Whether `tab` shows the service's own site.
@@ -77,57 +85,123 @@ export function tabOn(tab, service) {
     return false;
   }
 }
-// The service's tabs open (top frames on its origin), the active one first.
+// The service's tabs open (top frames on its origin): the one its page script said ready in last first (1.77.1), then the
+// active one, then the latest used.
 export async function serviceTabs(service) {
   try {
     const tabs = await globalThis.chrome.tabs.query({ url: originPattern(service.origin) });
-    return tabs.filter((tab) => tabOn(tab, service)).sort((a, b) => Number(b.active) - Number(a.active) || (b.lastAccessed || 0) - (a.lastAccessed || 0));
+    const docs = await documentsOf(service);
+    const at = (tab) => docs[tab.id]?.at || 0;
+    return tabs.filter((tab) => tabOn(tab, service))
+      .sort((a, b) => at(b) - at(a) || Number(b.active) - Number(a.active) || (b.lastAccessed || 0) - (a.lastAccessed || 0));
   } catch {
     return [];
   }
 }
 
-// One request through a tab of the service (`tabId`, else its tabs in turn until one has PO Boost's page script):
-// { status, etag, json, text, redirected, noTab, network, problem } (problem: lib/service-protocol.js answerProblem).
+// Whether PO Boost's page script answers in `tab` for the service's origin.
+const answers = (tab, service) => globalThis.chrome.tabs.sendMessage(tab.id, { kind: 'svc-ping' }, { frameId: 0 }).then((a) => a?.origin === service.origin, () => false);
+// PO Boost's page script started again in a tab of the service where it does not answer (1.77.1: a tab opened before
+// PO Boost was installed, updated or reloaded): the same file, top frame, isolated world, on the service's own origin only,
+// then waited for (3 s at most). Resolves to whether it answers.
+export async function restartIn(tab, service, { ms = 3000 } = {}) {
+  if (!tabOn(tab, service) || !(await siteAllowed(service))) return false;
+  try {
+    await globalThis.chrome.scripting.executeScript({ target: { tabId: tab.id, frameIds: [0] }, files: pageScriptOf(service).js, world: 'ISOLATED' });
+  } catch {
+    return false;
+  }
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    if (await answers(tab, service)) return true;
+    await new Promise((resolve) => setTimeout(resolve, 150));
+  }
+  return false;
+}
+
+// One request through a tab of the service (`tabId`, else its tabs in turn, the one ready last first):
+// { status, etag, json, text, redirected, noTab, unreachable, network, problem } (problem: lib/service-protocol.js
+// answerProblem). No tab of the service: `noTab`. Tabs, but PO Boost's page script answers in none, even started again
+// there once (1.77.1): `unreachable` (reloading the tab helps).
 export async function viaTab(service, req, { tabId = null } = {}) {
   const checked = requestOf(req);
   if (!checked) return { status: 0, refused: true, problem: { key: 'svc.err.refusedLocal' } };
   // A tab given (an offer's, the popup's) is used only when it shows the service's own site (1.75.1): never a request of
-  // one service made on another's. Closed since: the service's other tabs, if any.
-  let tabs;
+  // one service made on another's. Closed since, or not reached: the service's other tabs, if any (1.77.1).
   const given = tabId != null ? await globalThis.chrome.tabs.get(tabId).catch(() => null) : null;
   if (given && !tabOn(given, service)) return { status: 0, refused: true, problem: { key: 'svc.err.otherSite' } };
-  if (given) tabs = [given];
-  else tabs = await serviceTabs(service);
-  for (const tab of tabs) {
-    // Sent for the service's origin, which the page script checks (1.75.2: the tab may navigate meanwhile), and to the
-    // document that said hello when known (it is gone if the tab navigated: then the origin check alone).
+  const all = await serviceTabs(service);
+  const tabs = given ? [given, ...all.filter((tab) => tab.id !== given.id)] : all;
+  if (!tabs.length) return { status: 0, noTab: true, problem: { key: 'svc.err.noTab' } };
+  const docs = await documentsOf(service);
+  // Sent for the service's origin, which the page script checks (1.75.2: the tab may navigate meanwhile), and to the
+  // document known there when the browser said it (gone if the tab navigated: then the origin check alone).
+  const send = async (tab) => {
     const msg = { kind: 'svc-fetch', origin: service.origin, req: checked };
-    const doc = await documentOf(tab.id, service);
-    let answer;
+    const doc = docs[tab.id]?.documentId || null;
     try {
-      answer = await globalThis.chrome.tabs.sendMessage(tab.id, msg, { frameId: 0, ...(doc ? { documentId: doc } : {}) });
+      return await globalThis.chrome.tabs.sendMessage(tab.id, msg, { frameId: 0, ...(doc ? { documentId: doc } : {}) });
     } catch {
-      if (!doc) continue;
+      if (!doc) return null;
       try {
-        answer = await globalThis.chrome.tabs.sendMessage(tab.id, msg, { frameId: 0 });
+        return await globalThis.chrome.tabs.sendMessage(tab.id, msg, { frameId: 0 });
       } catch {
-        continue;
+        return null;
       }
     }
-    if (!answer || typeof answer !== 'object') continue;
-    // The page script says its origin: an answer from any other is not the service's.
-    if (!answerFrom(answer, service.origin)) return { status: 0, refused: true, tabId: tab.id, problem: { key: 'svc.err.otherSite' } };
-    const out = { ...answer, tabId: tab.id };
-    if (typeof answer.text === 'string' && answer.text && /json/i.test(answer.contentType || '')) {
-      try {
-        out.json = JSON.parse(answer.text);
-      } catch { out.json = null; }
+  };
+  for (const pass of ['as is', 'restarted']) {
+    for (const tab of tabs) {
+      // Its page script started again where it does not answer (once per tab, after every tab was tried as it is).
+      if (pass === 'restarted' && ((await answers(tab, service)) || !(await restartIn(tab, service)))) continue;
+      const answer = await send(tab);
+      if (!answer || typeof answer !== 'object') continue;
+      // The page script says its origin: an answer from any other is not the service's.
+      if (!answerFrom(answer, service.origin)) return { status: 0, refused: true, tabId: tab.id, problem: { key: 'svc.err.otherSite' } };
+      const out = { ...answer, tabId: tab.id };
+      if (typeof answer.text === 'string' && answer.text && /json/i.test(answer.contentType || '')) {
+        try {
+          out.json = JSON.parse(answer.text);
+        } catch { out.json = null; }
+      }
+      out.problem = answer.refused ? { key: 'svc.err.refusedLocal' } : answer.large ? { key: 'svc.err.large' } : answer.antiforgery ? { key: 'svc.err.antiforgery' } : answerProblem(out);
+      return out;
     }
-    out.problem = answer.refused ? { key: 'svc.err.refusedLocal' } : answer.large ? { key: 'svc.err.large' } : answer.antiforgery ? { key: 'svc.err.antiforgery' } : answerProblem(out);
-    return out;
   }
-  return { status: 0, noTab: true, problem: { key: 'svc.err.noTab' } };
+  return { status: 0, unreachable: true, tabId: tabs[0].id, problem: { key: 'svc.err.unreachable' } };
+}
+
+// ---------------------------------------------------------------- reaching the service (1.77.1)
+
+// The problems that only need the service's tab, or signing in there: a dialog offers Open {service} (or Reload tab) and
+// tries again by itself once the service's tab is ready.
+export const REACH_PROBLEMS = Object.freeze(['svc.err.noTab', 'svc.err.unreachable', 'svc.err.signIn']);
+export const reachProblem = (problem) => REACH_PROBLEMS.includes(problem?.key);
+// The service's tab brought forward, else opened on its home page (its own origin). Resolves to the tab's id.
+export async function openService(service) {
+  const [tab] = await serviceTabs(service);
+  if (tab) {
+    await globalThis.chrome.tabs.update(tab.id, { active: true }).catch(() => {});
+    if (tab.windowId > 0) await globalThis.chrome.windows.update(tab.windowId, { focused: true }).catch(() => {});
+    return tab.id;
+  }
+  const made = await globalThis.chrome.tabs.create({ url: `${service.origin}/` });
+  return made.id;
+}
+// The service's tab PO Boost could not reach, reloaded (its page script starts with the page).
+export async function reloadService(service) {
+  const [tab] = await serviceTabs(service);
+  if (tab) await globalThis.chrome.tabs.reload(tab.id).catch(() => {});
+  return tab?.id ?? null;
+}
+// `fn()` called each time a tab of the service is ready (its page script started, or its page said hello); returns a
+// function that stops it.
+export function onServiceReady(service, fn) {
+  const listener = (msg) => {
+    if (msg && msg.kind === READY_EVENT && msg.service === service.id) fn();
+  };
+  globalThis.chrome?.runtime?.onMessage?.addListener(listener);
+  return () => globalThis.chrome?.runtime?.onMessage?.removeListener(listener);
 }
 
 // ---------------------------------------------------------------- the manifest

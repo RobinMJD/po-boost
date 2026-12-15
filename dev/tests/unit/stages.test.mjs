@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { stageOf, filtersOf, routeOf, closedStateOf, closedEntries, orderFromLedger, closedLife, closedEntryOf, closedFiltersOf, columnsOf, columnsSetting, withColumns, DEFAULT_COLUMNS, exportColumnsOf, exportColumnsSetting, withExportColumns } from '../../../extension/lib/stages.js';
+import { markedReceived, receivingClosed, closedParams, stageOf, filtersOf, routeOf, closedStateOf, closedEntries, orderFromLedger, closedLife, closedEntryOf, closedFiltersOf, columnsOf, columnsSetting, withColumns, DEFAULT_COLUMNS, exportColumnsOf, exportColumnsSetting, withExportColumns } from '../../../extension/lib/stages.js';
 import { poLifecycle } from '../../../extension/lib/lifecycle.js';
 import { recordOrders } from '../../../extension/lib/ledger.js';
 
@@ -77,6 +77,25 @@ describe('purchase orders by stage', () => {
     assert.deepEqual([...closedFiltersOf(markedLife)], ['marked']);
     const closed = closedEntryOf(row('closed', { isSolde: 'true', dateSolde: '2026-12-02' }));
     assert.deepEqual([closed.listedAs, closedStateOf(closed), closed.closedOn, closedLife(closed).note.key, closedLife(closed).hint.params.closedOn], ['closed', 'closed', '2026-12-02', 'lc.closed.closedOn', '2026-12-02']);
+  });
+
+  it('says receiving closed, with what will never be received, after a final receipt (1.77.1: status 3 and isBloque); a receipt of everything left stays received in full', () => {
+    const row = (raw, received) => ({ company: '100001', number: '97831', amount: 80750, received, status: '3', source: 'received', raw: { dateReception: '2026-12-15', receptionBy: 'jdoe', isSolde: 'false', ...raw } });
+    const final = closedEntryOf(row({ isBloque: 'true' }, 61625));
+    assert.equal(closedStateOf(final), 'final');
+    const life = closedLife(final);
+    assert.deepEqual([life.title.key, life.title.params.missing, life.tone, life.hint.key, life.hint.params.missing, life.byId.receipt.status, life.byId.receipt.final],
+      ['lc.closed.final', 19125, 'muted', 'lc.closed.finalListed', 19125, 'done', true]);
+    assert.deepEqual([...closedFiltersOf(life)], ['final']);
+    assert.equal(closedParams(final, (n) => `€${n}`).missing, '€19125');
+    // Everything received by it: receiving closed all the same, nothing said never received.
+    assert.equal(closedLife(closedEntryOf(row({ isBloque: 'true' }, 80750))).title.key, 'lc.closed.finalNone');
+    // A list row (its raw flag): never marked received.
+    assert.equal(markedReceived(row({ isBloque: 'true' }, 61625)), null);
+    assert.equal(receivingClosed(row({ isBloque: 'true' }, 61625)), true);
+    // A receipt of everything left (Réception totale): received in full, as before; closed (Soldé) wins.
+    assert.equal(closedStateOf(closedEntryOf(row({ isBloque: 'false' }, 80750))), 'received');
+    assert.equal(closedStateOf(closedEntryOf({ ...row({ isBloque: 'true', isSolde: 'true' }, 61625), source: 'closed' })), 'closed');
   });
 
   it('keeps what Talentia\'s lists of POs received in full and closed POs say (1.65): Closed shows them with the POs gone, by their filters', () => {

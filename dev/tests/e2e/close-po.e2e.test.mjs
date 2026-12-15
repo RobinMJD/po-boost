@@ -145,8 +145,14 @@ test('closing it: one request, said closed, and the PO shows as closed', async (
   await dialog.getByTestId('close-po-check').check();
   await dialog.getByTestId('close-po-typed').fill('97702');
   await dialog.getByTestId('close-po-confirm').click();
-  await app.getByText(/PO 97702 is closed in Talentia \(on \d{4}-\d{2}-\d{2}\)/).waitFor({ timeout: 30000 });
+  // Read again (1.77): its page shown again as Talentia lists it now, closed, saying so at its top.
+  const done = app.getByTestId('po-write-done');
+  await done.waitFor({ timeout: 30000 });
+  assert.match(await done.innerText(), /^PO 97702 is closed in Talentia \(on \d{4}-\d{2}-\d{2}\)\.$/);
   assert.equal(solderCalls(), 1);
+  await app.locator('.pd[data-stage="closed"]').waitFor();
+  assert.equal(await page.getByTestId('po-solder').count(), 0, 'no Close PO on a closed PO');
+  await page.getByTestId('po-details-close').click();
   await page.waitFor({ state: 'detached' });
   await until(async () => /Closed/.test(await closedRow('97702').innerText()) && !/Marked received/.test(await closedRow('97702').innerText()), { timeout: 30000 });
   await app.getByTestId('quick-closedOut').click();
@@ -167,5 +173,57 @@ test('a PO with nothing received nor invoiced: closing it releases all of it, sa
   await dialog.getByTestId('close-po-cancel').click();
   await page.getByTestId('po-details-close').click();
   assert.equal(solderCalls(), 1);
+  assert.deepEqual(scriptErrors, []);
+});
+
+test('blocked, closed anyway (1.77): Keep the PO open is the default; a stronger confirmation names what is not invoiced; recorded so', async () => {
+  await app.getByTestId('stage-closed').click();
+  await closedRow('97701').waitFor({ timeout: 30000 });
+  const page = await openPo('97701');
+  assert.equal(await page.getByTestId('po-details-close').innerText(), 'Done', 'never "Close" beside Close PO…');
+  await page.getByTestId('po-solder').click();
+  const dialog = app.getByTestId('close-po-dialog');
+  await dialog.getByTestId('close-po-blocked').waitFor({ timeout: 20000 });
+  assert.equal(await dialog.getByTestId('close-po-cancel').innerText(), 'Keep the PO open');
+  await until(async () => (await app.evaluate(() => document.activeElement?.dataset.testid)) === 'close-po-cancel', { what: 'Keep the PO open has the focus' });
+  const anyway = dialog.getByTestId('close-po-anyway');
+  assert.equal(await anyway.innerText(), 'Close anyway…');
+  assert.match(await anyway.getAttribute('class'), /danger/);
+  await shot('v177-close-blocked');
+  await anyway.click();
+  const confirm = dialog.getByTestId('close-po-confirm');
+  await confirm.waitFor();
+  assert.equal(await dialog.locator('h2').innerText(), 'Close PO 97701 with €2,200.00 not invoiced?');
+  assert.match(await dialog.getByTestId('close-po-missing').innerText(),
+    /€2,200\.00 received is not invoiced\. Once the PO is closed, that invoice can no longer be paid against this PO[\s\S]*Only if no invoice will ever come for it/);
+  assert.match(await dialog.getByTestId('close-po-year-end').innerText(), /next year's budget/);
+  assert.equal(await dialog.getByTestId('close-po-rule').count(), 0);
+  await until(async () => (await app.evaluate(() => document.activeElement?.dataset.testid)) === 'close-po-cancel', { what: 'Cancel has the focus' });
+  assert.equal(await dialog.getByTestId('close-po-cancel').innerText(), 'Cancel');
+  assert.equal(await confirm.isDisabled(), true);
+  await dialog.getByTestId('close-po-check').check();
+  assert.equal(await confirm.isDisabled(), true, 'the number typed too');
+  await dialog.getByTestId('close-po-typed').fill('97701');
+  assert.equal(await confirm.isDisabled(), false);
+  assert.equal(await confirm.innerText(), 'Close PO 97701 anyway');
+  await shot('v177-close-anyway');
+  await dialog.getByTestId('close-po-cancel').click();
+  await dialog.waitFor({ state: 'detached' });
+  assert.equal(solderCalls(), 1, 'Cancel sends nothing (the one close is 97702\'s)');
+  // Again, confirmed: closed, said with what is not invoiced, and its page says it.
+  await page.getByTestId('po-solder').click();
+  await dialog.getByTestId('close-po-anyway').click();
+  await dialog.getByTestId('close-po-check').check();
+  await dialog.getByTestId('close-po-typed').fill('97701');
+  await dialog.getByTestId('close-po-confirm').click();
+  const done = app.getByTestId('po-write-done');
+  await done.waitFor({ timeout: 30000 });
+  assert.match(await done.innerText(), /^PO 97701 is closed in Talentia \(on \d{4}-\d{2}-\d{2}\), with €2,200\.00 not invoiced\.$/);
+  assert.equal(solderCalls(), 2);
+  await until(async () => /Closed/.test(await closedRow('97701').innerText()), { timeout: 30000 });
+  const closed = app.getByTestId('po-details');
+  await closed.getByTestId('po-closed-missing').waitFor();
+  assert.match(await closed.getByTestId('po-closed-missing').innerText(), /Closed with PO Boost on .+ with €2,200\.00 received and not invoiced/);
+  await closed.getByTestId('po-details-close').click();
   assert.deepEqual(scriptErrors, []);
 });

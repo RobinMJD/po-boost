@@ -4,6 +4,7 @@
 // its "Tous" list, lib/talentia/service.js loadClosedOrders; `listedAs` says which). The Finance pages count POs from here.
 // Talentia's data: it stays in this browser and is never in backups. A PO is forgotten 3 years after Talentia last listed
 // it; 12,000 POs at most (those listed last: 1.71, several companies).
+import { noManualReceipt } from './auto-receipt.js';
 import { poKey } from './po-key.js';
 import { isoDay } from './days.js';
 import { inScope, scopeCompanies } from './companies.js';
@@ -34,7 +35,7 @@ export function ledgerValues(o) {
     requester: text(o?.requester, 60), createdBy: text(o?.createdBy, 60), mine: o?.mine === true,
     date: isoDay(o?.date), realizationDate: isoDay(o?.realizationDate), approvedOn: isoDay(raw.dateValidation),
     amount: money(o?.amount), received: money(o?.received), invoiced: money(o?.invoiced),
-    status: text(o?.status, 4), closed: flag(raw.isSolde), blocked: flag(raw.isBloque),
+    status: text(o?.status, 4), closed: flag(raw.isSolde), blocked: flag(raw.isBloque), autoReceipt: noManualReceipt(raw.isReceptionManuelle),
     lastReceipt: isoDay(raw.dateReception), lastReceiptBy: text(raw.receptionBy, 60),
     listedAs: o?.source === 'received' || o?.source === 'closed' ? o.source : '', closedOn: isoDay(raw.dateSolde),
   };

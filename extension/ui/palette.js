@@ -78,7 +78,7 @@ async function itemsOf(ctx) {
     listed.add(key);
     items.push({
       kind: 'po', key: `c:${key}`, icon: 'checkCircle', number: String(o.number), label: `${t('tl.poNumber', { po: o.number })} · ${o.description || ''}`,
-      sub: [o.supplierName || o.supplierCode, displayMoney(o.amount, lang), t(`lc.closed.${closedStateOf(closedEntryOf(o))}`, closedParams(o))].filter(Boolean).join(' · '),
+      sub: [o.supplierName || o.supplierCode, displayMoney(o.amount, lang), t(`lc.closed.${closedStateOf(closedEntryOf(o))}`, closedParams(o, (n) => displayMoney(n, lang)))].filter(Boolean).join(' · '),
       text: [o.supplierName, o.supplierCode, o.createdBy, o.requester, knownName(o.requester), knownName(o.createdBy)].filter(Boolean).join(' '),
       run: () => ctx.navigate('orders', { stage: 'closed', po: o.number, company: o.company }),
     });

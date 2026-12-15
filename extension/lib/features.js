@@ -18,6 +18,8 @@ export const GROUPS = Object.freeze([
   { id: 'purchasing', label: 'nav.group.purchasing' },
   { id: 'monitoring', label: 'nav.group.monitoring' },
   { id: 'finance', label: 'nav.group.finance' },
+  // The Guide (1.78): everything explained, step by step.
+  { id: 'help', label: 'nav.group.help' },
 ]);
 
 // The pages, in menu order. `feature`: the optional feature the page belongs to; `soon`: announced, not finished;
@@ -41,6 +43,7 @@ export const PAGES = Object.freeze([
   { id: 'supplier', icon: 'truck', label: 'nav.supplier', group: 'finance', feature: 'suppliers', menu: false, entity: true },
   { id: 'budgets', icon: 'target', label: 'nav.budgets', group: 'finance', feature: 'budgets' },
   { id: 'reports', icon: 'download', label: 'nav.reports', group: 'finance', feature: 'reports' },
+  { id: 'guide', icon: 'book', label: 'nav.guide', group: 'help' },
   { id: 'settings', icon: 'sliders', label: 'nav.settings', last: true },
 ]);
 

@@ -1,4 +1,5 @@
 import { h, icon, keepFocus } from '../ui/dom.js';
+import { autoReceived } from '../lib/auto-receipt.js';
 import { busyClick, dataWait } from '../ui/components.js';
 import { t, tn, getLanguage } from '../lib/i18n.js';
 import * as store from '../lib/store.js';
@@ -160,7 +161,7 @@ export function renderHome(ctx, root) {
       renew = renewals.length;
       renewEnd = renewals.map((r) => r.period.end).sort()[0] || '';
       const receiptsKnown = shown.keptAt != null || (!service.receptionLoading && (service.receptionListOk != null || service.state.receptions === false));
-      receive = receiptsKnown ? orders.filter((o) => mine(o) && o.source === 'reception' && o.received < o.amount).length : null;
+      receive = receiptsKnown ? orders.filter((o) => mine(o) && o.source === 'reception' && o.received < o.amount && !autoReceived(o)).length : null;
       // Everyone's, each PO under its owner (lib/owner.js), once the approved POs are there (1.66).
       if (monitors(role) && receiptsKnown) {
         const owners = ownersOf(ctx);

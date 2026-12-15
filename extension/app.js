@@ -43,6 +43,7 @@ import { renderAnalysis } from './views/analysis.js';
 import { renderBudgets } from './views/budgets.js';
 import { renderReports } from './views/reports.js';
 import { renderTeam } from './views/team.js';
+import { renderGuide } from './views/guide.js';
 import { renderPerson } from './views/person.js';
 import { withGone } from './lib/followups.js';
 import { renderSupplier } from './views/supplier.js';
@@ -134,6 +135,8 @@ const RENDER = {
   home: renderHome, new: renderNewPo, orders: renderOrders, templates: renderTemplates, overview: renderOverview, analysis: renderAnalysis, budgets: renderBudgets, reports: renderReports, settings: renderSettings,
   // Monitoring: the Team page and a person's summary (1.66).
   team: renderTeam, person: renderPerson,
+  // The Guide (1.78).
+  guide: renderGuide,
   // A supplier's page, department scorecards and one department's (1.66).
   supplier: renderSupplier, departments: renderDepartments, department: renderDepartment,
 };

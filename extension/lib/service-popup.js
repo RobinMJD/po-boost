@@ -35,3 +35,62 @@ export function mainAction(context, counts, { notFound = false } = {}) {
   if (context.kind === 'po') return { kind: 'po', ...base, po: context.po, ...(context.line ? { line: context.line } : {}), received: counts.received, validated: counts.validated };
   return { kind: 'list', ...base };
 }
+
+// ---------------------------------------------------------------- never stuck (1.77)
+
+const PO_RE = /^\d{1,12}$/;
+const COMPANY_RE = /^[A-Za-z0-9_-]{1,20}$/;
+const plainName = (v) => String(v ?? '').replace(/[\u0000-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80);
+
+// Where "Receive in Talentia anyway…" goes when the service says there is nothing to receive on a person's or a PO's page
+// (its own error, perhaps: nobody stays stuck): a PO, its Receive open ({ po, company? }); a person, To receive found by
+// their name ({ who }), or, the page naming their POs (`context.pos`, tracker 0.33.0), that PO's Receive (one) or those
+// POs only ({ who, pos }). Null for any other context. Nothing is sent to the service.
+export function anywayRoute(context) {
+  if (context?.kind === 'po' && PO_RE.test(String(context.po ?? ''))) {
+    return { po: String(context.po), ...(COMPANY_RE.test(String(context.company ?? '')) ? { company: String(context.company) } : {}) };
+  }
+  if (context?.kind !== 'person') return null;
+  const who = plainName(context.personName);
+  const pos = Array.isArray(context.pos) ? context.pos : [];
+  if (pos.length === 1) return { po: pos[0].po, ...(pos[0].company ? { company: pos[0].company } : {}) };
+  if (pos.length > 1) return { who, pos };
+  return who ? { who } : null;
+}
+
+// PO Boost's page for that route (its address' fragment), every part checked; '' when not one.
+export function anywayHash(route) {
+  if (!route || typeof route !== 'object') return '';
+  const q = new URLSearchParams({ stage: 'active' });
+  if (route.po != null) {
+    if (!PO_RE.test(String(route.po)) || (route.company != null && !COMPANY_RE.test(String(route.company)))) return '';
+    q.set('po', String(route.po));
+    if (route.company != null) q.set('company', String(route.company));
+    q.set('receive', '1');
+    return `#orders?${q}`;
+  }
+  const who = plainName(route.who);
+  if (!who) return '';
+  q.set('who', who);
+  const pos = (Array.isArray(route.pos) ? route.pos : []).filter((p) => PO_RE.test(String(p?.po ?? '')) && (p.company == null || COMPANY_RE.test(String(p.company)))).slice(0, 10);
+  if (pos.length) q.set('pos', pos.map((p) => `${p.company || ''}:${p.po}`).join(','));
+  return `#orders?${q}`;
+}
+
+// The POs a route's `pos` names (`company:po`, comma-separated): [{ company, po }], those well formed, 10 at most.
+export const posOfParam = (text) => String(text || '').split(',').map((x) => x.split(':')).filter((x) => x.length === 2 && (x[0] === '' || COMPANY_RE.test(x[0])) && PO_RE.test(x[1]))
+  .slice(0, 10).map(([company, po]) => ({ company, po }));
+
+// Whether a PO's words (lowercased) name a person (`name`: the service's, "Alex DURAND"): every family name (a word in
+// capitals), else every word; accents and case aside. Null for a name without words.
+export function personMatch(name) {
+  const fold = (s) => String(s || '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+  const words = plainName(name).split(' ').filter((w) => /\p{L}{2,}/u.test(w));
+  if (!words.length) return null;
+  const family = words.filter((w) => w === w.toUpperCase() && /\p{Lu}/u.test(w));
+  const wanted = (family.length ? family : words).map(fold);
+  return (text) => {
+    const t = fold(text);
+    return wanted.every((w) => t.includes(w));
+  };
+}

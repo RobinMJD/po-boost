@@ -1,6 +1,9 @@
 import { h, icon, clear } from '../ui/dom.js';
+import { autoReceived } from '../lib/auto-receipt.js';
+import { guideLink } from '../ui/guide-link.js';
 import { openModal, busyClick, linkButton, promptDialog, toast, dataWait } from '../ui/components.js';
 import { closePoDialog, closeOffered } from '../ui/close-po.js';
+import { closedWithMissing } from '../lib/close-po.js';
 import { receiptHistory } from '../ui/receipt-history.js';
 import { t, tn, getLanguage, errorText } from '../lib/i18n.js';
 import { displayMoney, displayDate, displayNumber, lineTotal, todayIso } from '../lib/format.js';
@@ -14,8 +17,11 @@ import { markEditor, managedSwitch } from '../ui/marks.js';
 import { attachmentsBlock } from '../ui/attachments.js';
 import { createSorter } from '../ui/sort.js';
 import { isOn } from '../lib/features.js';
-import { closedLife, closedStateOf, closedParams, stageOf, closedEntryOf } from '../lib/stages.js';
-import { openReceiptDialog, receivable } from '../ui/receipt.js';
+import { closedLife, closedStateOf, closedParams, stageOf, closedEntryOf, neverReceivedOf } from '../lib/stages.js';
+import { openReceiptDialog, receivable, listsAfterWrite } from '../ui/receipt.js';
+import { totalReceiptDialog } from '../ui/total-receipt.js';
+import { totalOffered } from '../lib/total-receipt.js';
+import { rowMenu } from '../ui/row-menu.js';
 import { lastQuantities } from '../lib/receipts.js';
 import { lockBanner } from '../ui/receipt-lock.js';
 import { planBox } from '../ui/companion.js';
@@ -56,10 +62,15 @@ export const kv = (rows) => h('div', { class: 'kv' }, ...rows.filter(([, v]) => 
 // time: Overview (its progress, with the budget while in approval, what is received against time once approved),
 // Receipts, Lines, Notes (the user's own and the shared ones), Files and Details (its header, the budget once approved,
 // what PO Boost sent). Each figure shows once: the tabs say what is not in the key figures.
-export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUseAgain = null, onCheck = null, onRenew = null, renewal = null, focus = null, archived = false } = {}) {
+// `notice` (1.77): what was just done, said at its top (the page opened again after a write); `receive`: its Receive opened
+// at once (a service's page asked to receive it in Talentia anyway, when it can be received).
+export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUseAgain = null, onCheck = null, onRenew = null, renewal = null, focus = null, archived = false, notice = '', receive = false } = {}) {
   const key = order ? `po:${orderKey(order)}` : `rec:${sent?.id || sent?.draftId || ''}`;
   if (openDialogs.get(key)?.open) return openDialogs.get(key);
   const lang = getLanguage();
+  // How a PO no longer listed to receive ended, in words (1.77.1: locked, with what was released).
+  const endedText = (e) => (closedStateOf(e) === 'final' && neverReceivedOf(e) <= 0.005 ? t('lc.closed.finalNone')
+    : t(`lc.closed.${closedStateOf(e)}`, closedParams(e, (n) => displayMoney(n, lang))));
   const raw = order?.raw || {};
   const po = order?.number || sent?.poNumber || '';
   let record = sent;
@@ -232,8 +243,139 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
   // Receive, right here, for an approved PO with something left to receive; the page follows what it booked.
   const receiveBtn = order && !archived ? h('button', {
     type: 'button', class: 'btn sm primary', 'data-testid': 'po-receive', title: t('rc.receiveTip', { po: order.number }),
-    onclick: () => openReceiptDialog(ctx, order, { onDone: afterReceipt }),
+    onclick: () => openReceive(),
   }, icon('truck', { size: 14 }), t('rc.receive')) : null;
+  // A dialog over this page that writes to the PO (1.77): open meanwhile, the page opened again (its layout changed) only
+  // once it is closed.
+  let childOpen = false;
+  const child = () => {
+    childOpen = true;
+    return () => { childOpen = false; afterChild(); };
+  };
+  const openReceive = () => openReceiptDialog(ctx, order, { onDone: (r) => refreshAfterWrite(receiptText(r), { row: r?.row }), onClose: child() });
+  // Receive's menu (1.77): everything left at once, offered only when Talentia's own row menu offers it (read with the
+  // PO's lines) and something is left to receive. (Locking the PO after a receipt is an option of Receive, 1.77.1.)
+  const knownDetail = listed ? ctx.service.cachedDetail?.('lines', order) : null;
+  let totalOn = !!knownDetail?.totalOffered;
+  // Whether that menu offers "Réception Annulation" (1.77.1, null: not known): its receipts follow it.
+  let cancelOn = knownDetail?.cancelOffered ?? null;
+  const signedIn = () => {
+    if (ctx.service.state.status === 'connected') return true;
+    toast(t('tr.signedOut'), 'info');
+    return false;
+  };
+  const moreReceive = order && !archived ? rowMenu({
+    label: t('tr.menu'), testId: 'po-receive-more',
+    items: () => [
+      totalOffered(order, totalOn) ? {
+        id: 'total', iconName: 'truck', label: t('tr.button'), title: t('tr.buttonTip'),
+        onSelect: () => signedIn() && totalReceiptDialog(ctx, order, { onDone: (r) => refreshAfterWrite(totalText(r), { row: r?.row }), onClose: child() }),
+      } : null,
+    ],
+  }) : null;
+  const moreShown = () => !!moreReceive && totalOffered(order, totalOn);
+  // ----- after a write from this page or a dialog over it (1.77): the PO read again from Talentia, the page drawn again
+  // in place (its figures, counts, state, progress, pace, lines and receipts), a line at its top saying what was done. While
+  // it is read, "Updating from Talentia…" and the figures greyed (never shown as current). Its layout changed (received in
+  // full, closed, to receive again): opened again as Talentia lists it, once the dialog over it is closed. Not read: the
+  // page closed, the user told to open it again. The lists behind it follow (ui/receipt.js listsAfterWrite).
+  const updatingLine = h('div', { class: 'pd-updating', 'data-testid': 'po-updating', role: 'status', hidden: true }, h('span', { class: 'spinner sm' }), h('span', null, t('pd.updating')));
+  const doneLine = h('div', { class: 'banner ok pd-done', 'data-testid': 'po-write-done', role: 'status', hidden: true });
+  let reopenWith = null;
+  const showDone = (text) => {
+    doneLine.replaceChildren(icon('checkCircle'), h('div', { class: 'grow' }, text || ''));
+    doneLine.hidden = !text;
+  };
+  // What was done, from the PO read again (`now`; null when it could not be read): amounts in the PO's units when known.
+  const unitText = (amount) => {
+    const u = unitsOf(unitLines());
+    return u ? u.text(u.of(amount)) : displayMoney(amount, lang);
+  };
+  const leftOf = (now) => Math.max(0, Math.round(((Number(now.amount) || 0) - (Number(now.received) || 0)) * 100) / 100);
+  const dayOf = (r) => displayDate(String(r?.receivedOn || r?.date || todayIso()).slice(0, 10), lang);
+  const receiptText = (r) => (now) => {
+    if (!['booked', 'left'].includes(r?.outcome)) return '';
+    const params = { amount: unitText(r.amount), date: dayOf(r) };
+    // Locked after it (1.77.1): what was released.
+    if (r.locked && r.outcome === 'booked' && !r.listed) return t('pd.done.locked', { ...params, never: r.never || '' });
+    if (!now) return t('pd.done.receiptShort', params);
+    const left = leftOf(now);
+    return left > 0.005 ? t('pd.done.receipt', { ...params, left: unitText(left) }) : t('pd.done.receiptFull', params);
+  };
+  const totalText = (r) => () => (r?.outcome === 'received' ? t('pd.done.total', { amount: unitText(r.amount), date: dayOf(r) }) : '');
+  const cancelText = (r) => (now) => (r?.outcome === 'cancelled' ? t(now ? 'pd.done.cancel' : 'pd.done.cancelShort', { amount: unitText(r.amount), left: now ? unitText(leftOf(now)) : '' }) : '');
+  async function refreshAfterWrite(textOf = () => '', { row = null, focus = null } = {}) {
+    const pd = modal.el.querySelector('.pd');
+    pd?.classList.add('pd-stale');
+    pd?.setAttribute('aria-busy', 'true');
+    updatingLine.hidden = false;
+    doneLine.hidden = true;
+    let now = null;
+    try {
+      now = await ctx.service.rereadOrder(order, { row });
+    } catch {
+      now = null;
+    }
+    listsAfterWrite(ctx);
+    if (!modal.open) return;
+    if (!now) {
+      // Never shown as current: closed (once the dialog over it is), the user told to open it again.
+      gone = [textOf(null), t('pd.reopen')].filter(Boolean).join(' ');
+      if (!childOpen) afterChild();
+      return;
+    }
+    const text = textOf(now);
+    // Its stage, Talentia status or closed state changed: drawn anew (another set of actions and banners).
+    const layout = (o) => [o.source === 'reception' ? 'active' : 'closed', String(o.status ?? ''), String(o.raw?.isSolde ?? '') === 'true'].join('|');
+    if (layout(now) !== layout(order)) {
+      reopenWith = { now, text, focus };
+      if (!childOpen) reopen();
+      return;
+    }
+    Object.assign(order, now);
+    // Its lines, read again too before it is shown current (what each received, what Talentia's menu offers now).
+    const read = await ctx.service.orderLines(order).catch(() => null);
+    if (!modal.open) return;
+    pd?.classList.remove('pd-stale');
+    pd?.removeAttribute('aria-busy');
+    updatingLine.hidden = true;
+    if (read?.lines) {
+      lines = read.lines;
+      totalOn = !!read.totalOffered;
+      cancelOn = read.cancelOffered ?? null;
+      setCount('lines', lines.length);
+      renderLines();
+    }
+    if (paceBox) {
+      const old = paceBox;
+      paceBox = makePace();
+      paceBox.el.dataset.section = 'amounts';
+      old.el.replaceWith(paceBox.el);
+      old.dispose();
+    }
+    renderProgress();
+    readLastBooked();
+    receiptsBox?.reload();
+    showDone(text);
+  }
+  let gone = null;
+  function afterChild() {
+    if (gone != null && modal.open) {
+      const text = gone;
+      gone = null;
+      modal.close();
+      toast(text, 'info', 10000);
+      return;
+    }
+    reopen();
+  }
+  function reopen() {
+    if (!reopenWith || !modal.open) return;
+    const { now, text, focus } = reopenWith;
+    reopenWith = null;
+    modal.close();
+    openPoDetails(ctx, now, { sent: record, onUseAgain, onCheck, notice: text, focus: typeof focus === 'function' ? focus() : focus });
+  }
   const vdocBox = h('div');
   const progressBody = h('div');
   const progress = h('section', { class: 'pd-progress', 'data-testid': 'po-approval', 'data-status': vdoc ? 'loading' : 'none' },
@@ -266,6 +408,7 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
       h('div', { class: 'pd-links' },
         managedBox?.el || null,
         receiveBtn && receivable(order) ? receiveBtn : null,
+        receiveBtn && receivable(order) && moreShown() ? moreReceive : null,
         found?.url ? linkButton({ href: found.url, label: t('vd.openDoc'), testId: 'po-approval-open' }) : null,
         found?.pdfUrl ? linkButton({ href: found.pdfUrl, label: t('vd.pdf'), iconName: 'file', testId: 'po-approval-pdf' }) : null));
     renderFacts(life);
@@ -396,7 +539,7 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
         ordered(),
         fact('received', t('rc.received'), money(received), receivedSub),
         fact('invoiced', t('rc.invoiced'), money(order.invoiced)),
-        fact('ended', t('pd.fact.ended'), t(`lc.closed.${closedStateOf(ledger)}`, closedParams(ledger)), endedOn),
+        fact('ended', t('pd.fact.ended'), endedText(ledger), endedOn),
       ];
     } else {
       list = [
@@ -415,31 +558,6 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
     facts.replaceChildren(...list.filter(Boolean));
   }
 
-  // After a receipt: Talentia's list read again, and the page shows the PO as it is now.
-  async function afterReceipt() {
-    await Promise.all([ctx.service.refreshOrders().catch(() => {}), closedListed ? ctx.service.loadClosedOrders?.().catch(() => {}) : null]);
-    const same = (o) => o.number === order.number && (o.company || '') === (order.company || '');
-    const fresh = (ctx.service.orders || []).find(same) || (closedListed ? (ctx.service.closedOrders?.orders || []).find(same) : null);
-    if (!fresh || !modal.open) return;
-    // Received in full, its latest receipt cancelled: Talentia lists it with the POs to receive again, where its page is
-    // laid out otherwise (1.52).
-    if (closedListed && fresh.source === 'reception') {
-      modal.close();
-      openPoDetails(ctx, fresh, { sent: record, onUseAgain, onCheck });
-      return;
-    }
-    Object.assign(order, fresh);
-    if (paceBox) {
-      const old = paceBox;
-      paceBox = makePace();
-      paceBox.el.dataset.section = 'amounts';
-      old.el.replaceWith(paceBox.el);
-      old.dispose();
-    }
-    renderProgress();
-    readLastBooked();
-    receiptsBox?.reload();
-  }
 
   // How a PO Talentia's lists no longer show ended, as far as they said.
   function closedHint(life) {
@@ -509,7 +627,7 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
         [t('f.nature'), order.nature],
         [t('f.poDate'), date(order.date)], [t('f.realizationDate'), date(raw.dateRealisation)],
         [t('f.requester'), (raw.fkDemandeur || order.requester || order.createdBy) ? personEl(raw.fkDemandeur || order.requester || order.createdBy) : ''],
-        [t('pd.talentiaStatus'), archived ? t(`lc.closed.${closedStateOf(order.ledger)}`, closedParams(order.ledger)) : order.statusLabel || order.status],
+        [t('pd.talentiaStatus'), archived ? endedText(order.ledger) : order.statusLabel || order.status],
         [t('f.headerNote'), raw.texteEntete],
       ]));
     }
@@ -591,7 +709,7 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
   }) : null;
   // Its receipts (1.49): an approved PO's, Talentia's list or what PO Boost kept of it.
   receiptsBox = listed && (stage === 'active' || stage === 'closed')
-    ? receiptHistory(ctx, order, { units: () => unitsOf(unitLines()), onChanged: () => afterReceipt(), invoiced: stage !== 'closed', onCount: (n) => setCount('receipts', n) }) : null;
+    ? receiptHistory(ctx, order, { units: () => unitsOf(unitLines()), onChanged: (r) => refreshAfterWrite(cancelText(r), { row: r?.row }), invoiced: stage !== 'closed', onCount: (n) => setCount('receipts', n), offered: () => cancelOn }) : null;
   // The tabs (1.62): what each shows, by the PO's stage. Overview: its progress beside what matters most at that stage.
   const overviewSide = stage === 'approval' ? budgetBox : stage === 'record' ? sentBlock() : paceBox?.el || null;
   const overview = h('div', { class: 'pd-grid' }, progress, overviewSide);
@@ -685,7 +803,19 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
   ctx.clock?.addEventListener('tick', onClock);
   // A companion's receipt plan's items for it (1.69, ui/companion.js).
   const planEl = stage === 'active' && listed ? planBox(ctx, order) : null;
-  modal.setContent(h('div', { class: 'pd', 'data-stage': stage }, head, lockBox, planEl, facts, renewNote, markBox?.el || null, ownerBox?.el || null, main));
+  // Closed with PO Boost with an invoice missing (1.77): said at the top of its page.
+  const missingBox = h('div');
+  if (closedListed) {
+    closedWithMissing(order.company || ctx.service.company, order.id).then((e) => {
+      if (!e || !modal.open) return;
+      missingBox.replaceChildren(h('div', { class: 'banner warn', 'data-testid': 'po-closed-missing' }, icon('alert'),
+        h('div', { class: 'grow' }, t('cl.closedMissing', { date: e.closedOn ? displayDate(e.closedOn, lang) : displayDate(todayIso(new Date(e.at)), lang), missing: displayMoney(e.notInvoiced, lang) }))));
+    }).catch(() => {});
+  }
+  // Received automatically by Talentia when invoiced (1.78): said once, with what it means.
+  const autoNote = order && autoReceived(order) ? h('div', { class: 'banner info pd-auto', 'data-testid': 'po-auto-note' }, icon('zap'),
+    h('div', { class: 'grow' }, h('b', null, t('auto.short')), ' ', t('auto.help'), ' ', guideLink('auto', { dialog: true }))) : null;
+  modal.setContent(h('div', { class: 'pd', 'data-stage': stage }, updatingLine, doneLine, head, autoNote, lockBox, missingBox, planEl, facts, renewNote, markBox?.el || null, ownerBox?.el || null, main));
   footer = [
     onUseAgain ? h('button', { type: 'button', class: 'btn', 'data-testid': 'po-details-use', onclick: () => { modal.close(); onUseAgain(); } }, icon('copy', { size: 16 }), t('or.useAgain')) : null,
     onRenew && stage === 'active' ? h('button', { type: 'button', class: 'btn', 'data-testid': 'po-details-renew', title: t('rn.renewTipShort'), onclick: () => { modal.close(); onRenew(); } }, icon('calendar', { size: 16 }), t('rn.renew')) : null,
@@ -699,25 +829,21 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
         }
         closePoDialog(ctx, order, {
           onHistory: () => select('receipts', { focusTab: true }),
-          onClosed: () => {
-            modal.close();
-            const company = order.company || '';
-            Promise.all([ctx.service.refreshOrders().catch(() => {}), ctx.service.loadClosedOrders?.().catch(() => {})]).then(() => {
-              ctx.onOrdersChange?.();
-              if (!linkAfter) return;
-              const same = (o) => o.number === order.number && (o.company || '') === company;
-              const now = (ctx.service.closedOrders?.orders || []).find(same) || (ctx.service.orders || []).find(same);
-              if (now) openPoDetails(ctx, now, { focus: 'links' });
-            });
-          },
+          // Read again and drawn again (1.77): closed, its page opens as Talentia lists it (on Linked POs when asked).
+          saysClosed: true,
+          onClosed: (r, text) => refreshAfterWrite(() => text || '', { row: r?.row, focus: () => (linkAfter ? 'links' : null) }),
           onLink: () => { linkAfter = true; },
         });
       },
     }, icon('lock', { size: 16 }), t('cl.button')) : null,
-    h('button', { type: 'button', class: 'btn primary', 'data-testid': 'po-details-close', onclick: () => modal.close() }, t('g.close')),
+    // Done, never "Close" (1.77): the page offers Close PO… too.
+    h('button', { type: 'button', class: 'btn primary', 'data-testid': 'po-details-close', onclick: () => modal.close() }, t('g.done')),
   ].filter(Boolean);
   modal.setFooter(footer);
   renderProgress();
+  if (notice) showDone(notice);
+  // Asked to receive it (1.77): its Receive, as its button opens it; otherwise its page says why it is not to receive.
+  if (receive && receiveBtn && receivable(order)) setTimeout(() => { if (modal.open) openReceive(); }, 0);
 
   // The last receipt's quantities, when PO Boost booked it.
   const readLastBooked = () => {
@@ -746,8 +872,17 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
       // Units or not, the waiting icons go.
       if (factsLife) renderFacts(factsLife);
     }).catch(() => {});
-    linesRead.then(({ lines: read }) => {
+    linesRead.then(({ lines: read, totalOffered: total, cancelOffered }) => {
       if (!modal.open) return;
+      if ((cancelOffered ?? null) !== cancelOn) {
+        cancelOn = cancelOffered ?? null;
+        receiptsBox?.render();
+      }
+      // What Talentia's row menu offers now (1.77): Receive's menu follows it.
+      if (!!total !== totalOn) {
+        totalOn = !!total;
+        renderProgress();
+      }
       if (!read) {
         clear(linesBox).append(h('div', { class: 'muted', 'data-testid': 'po-lines-none' }, t('pd.noLines')));
         return;

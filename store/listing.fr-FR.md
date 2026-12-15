@@ -22,10 +22,12 @@ PO Boost crée, suit et réceptionne vos commandes (engagements) Talentia Financ
 - Responsables : indiquez à qui est vraiment une commande, une fois pour tous, par un texte signé de la commande dans Talentia ; les collègues affichés par leur nom.
 - Commandes liées : reliez une commande à celles qui la renouvellent ou la remplacent (une vers plusieurs, plusieurs vers une), écrit sur chacune dans Talentia, et proposé lors d’un renouvellement.
 - Toutes les sociétés que votre compte Talentia peut utiliser, dans chaque liste, chiffre et export ; les commandes dans une autre devise montrent leur propre montant.
-- Solder une commande, avec chaque contrôle d’abord : refusé tant qu’une facture manque, et une confirmation claire de ce qui ne peut pas être annulé.
+- Solder une commande, avec chaque contrôle d’abord : retenu tant qu’une facture manque (soldé quand même seulement après une confirmation plus forte), et une confirmation claire de ce qui ne peut pas être annulé.
+- Réceptionner tout le reste d’un coup, comme toute réception ; ou verrouiller une commande après une réception pour libérer le reste de son budget, confirmé clairement car c’est sans retour.
 - Exports avec les lignes de chaque commande (quantités, prix, reçu, reste, codes budgétaires), et un échange facultatif avec le service de votre organisation (plans de réception en entrée, jours reçus en sortie, sans montants) : en fichiers, ou par le site du service une fois PO Boost autorisé sur ce site, avec votre session : un clic sur la page d’une personne ou d’une commande propose ses jours validés, chaque réception vérifiée et confirmée par vous.
 - Rapide : les dernières listes s’affichent dès l’ouverture, les commandes actives sont lues en premier, et les longues listes restent fluides.
 - Recherche rapide, vues enregistrées, renouvellements, remplacement d’un collègue, favoris et étiquettes, pièces jointes, notes (les vôtres, et celles partagées dans Talentia), compteurs sur l’icône de la barre d’outils et rappel facultatif de fin de mois, sauvegardes chiffrées et modèles partagés.
+- Un guide intégré : tout sur les commandes, pas à pas, avec des schémas, une recherche et une version à imprimer ; les commandes réceptionnées automatiquement à leur facture sont signalées et jamais comptées parmi les réceptions à faire.
 - En anglais et en français.
 
 Au premier démarrage, PO Boost se configure pour votre organisation : depuis un fichier ou un lien de paramètres fourni par votre organisation, en saisissant les adresses de son Talentia (et de VDoc), ou en démonstration avec des données fictives. Votre navigateur demande ensuite d’autoriser PO Boost à accéder à ces adresses, et à aucune autre.

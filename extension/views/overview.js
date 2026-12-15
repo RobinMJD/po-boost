@@ -5,6 +5,7 @@
 // closed POs counted); a status filter narrows the figures to POs in one state. 1.66: "Compare with last year" (each key
 // figure's change, last year's months, each supplier's change), lead times, the dormant commitments, each department's
 // year-end forecast; any period (ui/period-picker.js); every figure opens the POs it counts (ui/po-drill.js).
+import { guideLink } from '../ui/guide-link.js';
 import { financeCompanyFilter } from '../ui/companies.js';
 import { h, icon, keepFocus } from '../ui/dom.js';
 import { busyClick, toast } from '../ui/components.js';
@@ -123,7 +124,7 @@ export function renderOverview(ctx, root) {
       }),
     }, icon('refresh', { size: 16 }), t('or.refresh'));
     const print = h('button', { type: 'button', class: 'btn', 'data-testid': 'ov-print', title: t('ov.printTip'), onclick: () => window.print() }, icon('printer', { size: 16 }), t('ov.print'));
-    return h('div', { class: 'page-head' }, h('div', null, h('h1', null, t('ov.title')), h('p', null, t('ov.subtitle'))),
+    return h('div', { class: 'page-head' }, h('div', null, h('h1', null, t('ov.title'), ' ', guideLink('overview')), h('p', null, t('ov.subtitle'))),
       h('div', { class: 'head-actions no-print' }, refresh,
         isOn(ctx.settings, 'reports') ? exportButton(ctx, { testId: 'ov-export', csv: false, build: () => financePack(ctx, { ledger: stored, budgets, scope, period, state }) }) : null,
         print));

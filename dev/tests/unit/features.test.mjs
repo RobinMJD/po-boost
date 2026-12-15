@@ -16,14 +16,14 @@ describe('features', () => {
     assert.equal(viewOf({}), 'advanced');
     assert.deepEqual(ids(visiblePages({})), ids(PAGES));
     const simple = { view: 'simple' };
-    assert.deepEqual(ids(visiblePages(simple)), ['home', 'new', 'orders', 'settings'], 'receipts are in Purchase orders');
+    assert.deepEqual(ids(visiblePages(simple)), ['home', 'new', 'orders', 'guide', 'settings'], 'receipts are in Purchase orders; the Guide always shows');
     for (const f of FEATURES) assert.equal(isOn(simple, f.id), false, f.id);
     assert.equal(isOn(simple, 'new'), true, 'what is not optional always shows');
   });
 
   it('puts New purchase order above the menu, and Templates inside it', () => {
-    assert.deepEqual(ids(menuPages({})), ['home', 'orders', 'team', 'overview', 'analysis', 'departments', 'budgets', 'reports', 'settings']);
-    assert.deepEqual(ids(menuPages({ view: 'simple' })), ['home', 'orders', 'settings']);
+    assert.deepEqual(ids(menuPages({})), ['home', 'orders', 'team', 'overview', 'analysis', 'departments', 'budgets', 'reports', 'guide', 'settings']);
+    assert.deepEqual(ids(menuPages({ view: 'simple' })), ['home', 'orders', 'guide', 'settings']);
     assert.equal(pageOn({}, 'templates'), true, 'still a page, reached from the new PO');
     assert.deepEqual([menuIdOf('templates'), menuIdOf('new'), menuIdOf('orders')], ['new', 'new', 'orders']);
   });

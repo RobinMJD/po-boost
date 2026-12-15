@@ -99,7 +99,7 @@ const PACED = new Set(['onPace', 'ahead', 'behind', 'late']);
 export function paceOf(f, periods, today) {
   const order = { company: f.company, number: f.number, date: f.date, realizationDate: f.realizationDate, description: f.description };
   const saved = isMap(periods) && isMap(periods[periodKey(order)]) ? periods[periodKey(order)] : null;
-  return receivedPace({ amount: f.amount, received: f.received, invoiced: f.invoiced, closed: f.closed, approved: true }, poPeriod(order, saved), today);
+  return receivedPace({ amount: f.amount, received: f.received, invoiced: f.invoiced, closed: f.closed, approved: true, auto: f.auto === true }, poPeriod(order, saved), today);
 }
 function paceSum(items) {
   const ordered = round(items.reduce((s, i) => s + i.pace.ordered, 0));

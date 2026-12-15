@@ -2,6 +2,7 @@
 // with each of its values and where it comes from (PO Boost's own default, or the organization's settings); and their rows
 // in the settings' review, with what new settings would change in them (the sensitive changes in red). From 1.75, each
 // one's connection (ui/service-actions.js serviceConnection): allowed on its site or not, signed in there, its options.
+import { guideLink } from './guide-link.js';
 import { h, icon } from './dom.js';
 import { t, tn, getLanguage } from '../lib/i18n.js';
 import { servicesOf, serviceValues, serviceName, serviceHost, serviceUsable, unusableWhy, serviceChanges, allows, SERVICE_FEATURES } from '../lib/services.js';
@@ -52,7 +53,7 @@ export function servicesCard(ctx, { connection = null } = {}) {
   const org = ctx.config?.org || null;
   const lang = getLanguage();
   const list = servicesOf(org);
-  const card = h('div', { class: 'card', 'data-testid': 'services-card' }, h('h3', null, icon('globe'), t('svc.title')), h('p', null, t('svc.text')));
+  const card = h('div', { class: 'card', 'data-testid': 'services-card' }, h('h3', null, icon('globe'), t('svc.title'), ' ', guideLink('organization')), h('p', null, t('svc.text')));
   if (!list.length) {
     card.append(h('p', { class: 'muted', 'data-testid': 'services-none' }, t('svc.none')));
     return card;

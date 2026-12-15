@@ -1,4 +1,5 @@
 import { h, icon, clear, debounce } from '../ui/dom.js';
+import { guideLink } from '../ui/guide-link.js';
 import { createCombobox } from '../ui/combobox.js';
 import { toast, confirmDialog, promptDialog, attachMenu, menuItem, busyClick } from '../ui/components.js';
 import { t, tn, relativeTime, getLanguage, errorText } from '../lib/i18n.js';
@@ -149,7 +150,7 @@ export function renderNewPo(ctx, root) {
   const subtitle = h('p', null, t('np.subtitle'));
   const head = h('div', { class: 'page-head' },
     // When the draft was saved sits by the title: the actions keep to the title's line (1.38).
-    h('div', null, h('div', { class: 'np-title' }, h('h1', null, t('np.title')), savedLabel), subtitle),
+    h('div', null, h('div', { class: 'np-title' }, h('h1', null, t('np.title'), ' ', guideLink('newPo')), savedLabel), subtitle),
     h('div', { class: 'head-actions' }, guided ? null : startFromBtn, templateBtn, clearBtn, modeSwitch));
   const banners = h('div', { 'data-testid': 'banners' });
 
@@ -725,7 +726,12 @@ export function renderNewPo(ctx, root) {
     }
     clear(axesBox).append(...(draft.department?.axes || []).map((a) => h('span', { class: 'chip', title: t('f.analytics') }, h('b', null, a.code), a.label)));
     clear(natureInfo);
-    if (draft.nature?.manualReceipt != null) natureInfo.append(h('span', { class: `chip ${draft.nature.manualReceipt ? 'ok' : ''}` }, icon('truck', { size: 13 }), t(draft.nature.manualReceipt ? 'f.manualReceiptYes' : 'f.manualReceiptNo')));
+    if (draft.nature?.manualReceipt != null) {
+      natureInfo.append(h('span', { class: `chip ${draft.nature.manualReceipt ? 'ok' : ''}` }, icon(draft.nature.manualReceipt ? 'truck' : 'zap', { size: 13 }), t(draft.nature.manualReceipt ? 'f.manualReceiptYes' : 'f.manualReceiptNo')),
+        // What the nature means for receipts (1.78): received by hand each month, or automatically on the invoice.
+        h('p', { class: 'help np-receipt-mode', 'data-testid': 'np-receipt-mode', 'data-mode': draft.nature.manualReceipt ? 'manual' : 'auto' },
+          t(draft.nature.manualReceipt ? 'np.receiptManual' : 'np.receiptAuto')));
+    }
     natureCb.setDisabled(locked() || !draft.department);
     natureCb.el.querySelector('input')?.setAttribute('placeholder', draft.department ? t('f.nature.ph') : t('f.nature.needsDepartment'));
     renderSplit();

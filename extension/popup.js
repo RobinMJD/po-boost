@@ -14,7 +14,7 @@ import { actionOf, actionPath, scopeOfContext, scopeKey, contextForPage, LIMITS 
 import { serviceAt, serviceById, outboxOf, waitingOf, TABS_KEY } from './lib/service-state.js';
 import { siteAllowed, allowSite, readManifest, confirmManifest, confirmedManifest, viaTab, startInOpenTabs } from './lib/service-client.js';
 import { parsePlan } from './lib/companion-plan.js';
-import { firstNameOf, planCounts, mainAction } from './lib/service-popup.js';
+import { firstNameOf, planCounts, mainAction, anywayRoute } from './lib/service-popup.js';
 
 const root = document.getElementById('popup');
 const params = new URLSearchParams(location.search);
@@ -160,6 +160,15 @@ async function render() {
     if (got.problem) main = calm(t(got.problem.key, { service: name, status: got.answer?.status ?? '' }));
     else if (act.kind === 'nothing') {
       main = act.here ? calm(t('pop.nothingHere')) : calm(t('pop.nothingYet'), act.waiting ? tn('pop.waitingValidation', act.waiting) : t('pop.allReceived', { month: monthOnly(month) }));
+      // Nobody stuck (1.77): on a person's or a PO's page, receiving in Talentia stays one click away; nothing is sent to
+      // the service.
+      const route = anywayRoute(context);
+      if (route) {
+        main = h('div', null, main, button({
+          class: 'sp-anyway', 'data-testid': 'pp-anyway', title: t('pop.anywayTip'),
+          onclick: async () => { await send({ kind: 'svc-open', route }); window.close(); },
+        }, t('pop.anyway')));
+      }
     } else if (act.kind !== 'none') {
       const days = act.days ? tn('pop.days', act.days, { qty: qty(act.days) }) : tn('pop.lines', act.lines);
       const [title, sub] = act.kind === 'person'

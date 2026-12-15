@@ -8,6 +8,7 @@
 //   Calendar   each active PO's months (ui/receipt-calendar.js), exported as month-end evidence.
 // Mine (the user's own, covered for, managed, owned) or everyone's Talentia's lists show, and one department. Reads only
 // what PO Boost already holds (Talentia's lists, VDoc for the POs in approval).
+import { guideLink } from '../ui/guide-link.js';
 import { h, icon, keepFocus } from '../ui/dom.js';
 import { busyClick, toast, dataWait } from '../ui/components.js';
 import { t, tn, getLanguage, errorText } from '../lib/i18n.js';
@@ -161,7 +162,7 @@ export function renderTeam(ctx, root) {
     }) : null;
     const print = h('button', { type: 'button', class: 'btn no-print', 'data-testid': 'team-print', title: t('tm.printTip'), onclick: () => window.print() },
       icon('printer', { size: 16 }), t('ov.print'));
-    return h('div', { class: 'page-head' }, h('div', null, h('h1', null, t('tm.title')), h('p', null, t('tm.subtitle'))),
+    return h('div', { class: 'page-head' }, h('div', null, h('h1', null, t('tm.title'), ' ', guideLink('team')), h('p', null, t('tm.subtitle'))),
       h('div', { class: 'head-actions no-print' }, refresh, exportBtn, print));
   }
 

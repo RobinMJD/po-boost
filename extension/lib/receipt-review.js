@@ -5,6 +5,7 @@
 // lowered (by quarter days, half months), never raised above the plan; a lowered line says why. What is ticked becomes one
 // receipt per PO, entered as any other (lib/talentia/receipt.js receive()). The results the user and Talentia confirmed
 // wait in this browser (days only) until the service's tab can take them (1.75).
+import { autoReceived } from './auto-receipt.js';
 import { t, tn } from './i18n.js';
 import { poKey } from './po-key.js';
 import { parseUserNumber, displayNumber } from './format.js';
@@ -88,6 +89,8 @@ function rowOf(item, { plan, order, read, today, names }) {
   };
   const block = (key, params = {}) => Object.assign(row, { state: 'blocked', reasons: [{ key: `rpr.b.${key}`, params }], value: null });
   if (!order) return block('closed');
+  // Received automatically by Talentia when invoiced (1.78): nothing to receive by hand.
+  if (autoReceived(order)) return block('auto');
   if (!receivable(order)) return block(yes(order.raw?.isSolde) || order.source === 'closed' ? 'closed' : 'notToReceive');
   if (yes(order.raw?.isBloque)) return block('blockedPo');
   if (read.error) return block('readFailed', { error: read.errorText || '' });
@@ -164,8 +167,9 @@ export function lineOverflows(selected) {
 }
 
 // The receipts to enter: one per PO, its lines ticked with their quantities (or amounts on lines by amount), checked as any
-// receipt is (lib/receipt-plan.js checkReceipt). [{ group, order, lines, plan, values, amount, ready, selected }].
-export function receiptsOf(review, selected, reads) {
+// receipt is (lib/receipt-plan.js checkReceipt). [{ group, order, lines, plan, values, amount, ready, selected, taken, final }].
+// `finals` (1.77): the groups received with a final receipt (Talentia's "Réception avec blocage").
+export function receiptsOf(review, selected, reads, finals = new Set()) {
   const out = [];
   for (const group of review.groups) {
     const mine = selected.filter((s) => group.rows.includes(s.row));
@@ -177,7 +181,7 @@ export function receiptsOf(review, selected, reads) {
     for (const s of mine) sums.set(s.row.index, round4((sums.get(s.row.index) || 0) + num(s.value)));
     const entries = new Map([...sums].map(([index, v]) => [index, String(v)]));
     const res = checkReceipt(plan, entries, 'en');
-    out.push({ group, order: group.order, lines, plan, values: res.values, amount: res.amount, ready: res.ready, selected: mine });
+    out.push({ group, order: group.order, lines, plan, values: res.values, amount: res.amount, ready: res.ready, selected: mine, taken: res.lines, final: finals.has(group) });
   }
   return out;
 }
@@ -187,6 +191,8 @@ export function receiptsOf(review, selected, reads) {
 // across PO Boost's tabs (a Web Lock per PO: another tab receiving it, `busy`). The first not confirmed stops the others
 // (`notSent`); nothing is sent again. `onStep({ rec, state })` as each one goes: 'entering', then 'booked', 'notBooked'
 // (Talentia answered otherwise: `result`), 'failed' (`error`), 'busy' or 'notSent' (`stoppedAt`: the PO it stopped at).
+// A final receipt (1.77, `rec.final`) goes through TalentiaService.receiveFinal: Talentia's "Réception avec blocage",
+// never the partial receipt in its place (its menu no longer offering it: 'failed', nothing entered).
 export async function enterReceipts(service, receipts, { date, journal = null, onStep = () => {}, locks = globalThis.navigator?.locks } = {}) {
   const out = [];
   let stoppedAt = null;
@@ -201,7 +207,8 @@ export async function enterReceipts(service, receipts, { date, journal = null, o
     const run = async (lock) => {
       if (!lock) return { state: 'busy' };
       try {
-        const result = await service.receive(rec.order, { plan: rec.plan, values: rec.values, amount: rec.amount, date, journal });
+        const options = { plan: rec.plan, values: rec.values, amount: rec.amount, date, journal };
+        const result = rec.final ? await service.receiveFinal(rec.order, options) : await service.receive(rec.order, options);
         return { state: result.outcome === 'booked' || result.outcome === 'left' ? 'booked' : 'notBooked', result };
       } catch (err) {
         return { state: 'failed', error: err };

@@ -1863,7 +1863,7 @@ test('Home: where the POs stand, each count opening its stage and filter in Purc
   const count = async (id) => Number(await tiles.getByTestId(`home-tile-${id}`).getAttribute('data-count'));
   assert.ok(await count('approval') >= 2, 'yours in approval (95982, 95984)');
   assert.ok(await count('receive') >= 1, 'approved, still to receive');
-  assert.deepEqual(await app.locator('#nav .nav-group').evaluateAll((els) => els.map((e) => e.dataset.group)), ['purchasing', 'monitoring', 'finance']);
+  assert.deepEqual(await app.locator('#nav .nav-group').evaluateAll((els) => els.map((e) => e.dataset.group)), ['purchasing', 'monitoring', 'finance', 'help']);
   assert.deepEqual(await auditUi(app), [], 'Home');
   await shot(app, '20-home');
   // "Your turn" opens Purchase orders In approval, on that filter alone, and the address keeps it.
@@ -2111,7 +2111,8 @@ test('received against time: each PO\'s bar with today on its period, the number
   assert.equal(await card.getAttribute('data-tone'), 'warn');
   assert.match(await details.getByTestId('po-fact-received').innerText(), /30% received/);
   assert.equal(await card.getByTestId('pace-kpi-received').count(), 0, 'not said twice');
-  assert.match(await card.getByTestId('pace-received').innerText(), /30\s?%$/);
+  // Its amount beside its share, as invoiced is (1.77).
+  assert.match(await card.getByTestId('pace-received').innerText(), /€14,820\.00\s+30\s?%$/);
   assert.match(await card.getByTestId('pace-invoiced').innerText(), /€14,820\.00/);
   assert.match(await card.getByTestId('pace-kpi-time').locator('.v').innerText(), /^66\s?%$/);
   assert.equal(await card.getByTestId('pace-now').evaluate((el) => el.style.left), `${((60 / 91) * 100).toFixed(2)}%`);
@@ -2381,7 +2382,7 @@ test('views: the simplified view keeps what creating and receiving POs needs; th
     // Simplified: the menu and Home keep what creating and receiving POs needs; the choice keeps the focus.
     await card.getByTestId('view-simple').click();
     await app.waitForFunction(() => !document.querySelector('[data-testid="nav-overview"]'));
-    assert.deepEqual(await nav(), ['new', 'home', 'orders', 'settings']);
+    assert.deepEqual(await nav(), ['new', 'home', 'orders', 'guide', 'settings']);
     assert.equal((await settingsNow()).view, 'simple');
     assert.ok(await card.getByTestId('feature-templates').isDisabled(), 'features are the advanced view\'s');
     assert.equal(await app.evaluate(() => document.activeElement?.dataset.testid), 'view-simple');
@@ -4245,7 +4246,7 @@ test('columns: each stage shows the columns chosen, in the order chosen, each so
     await app.getByTestId('xc-csv').click();
   });
   await app.getByTestId('orders-export-dialog').waitFor({ state: 'detached' });
-  assert.match(await readFile(await csv.path(), 'utf8'), /^\uFEFFPO,Description,Supplier,Last receipt by,Last receipt by \(name\),Amount,This month,Still to receive\r\n96152,Bravo,NORTHWIND IT,adam,(Paul ADAM)?,/,
+  assert.match(await readFile(await csv.path(), 'utf8'), /^\uFEFFPO,Description,Supplier,Last receipt by,Last receipt by \(name\),Amount,This month,Still to receive,Manual receipt\r\n96152,Bravo,NORTHWIND IT,adam,(Paul ADAM)?,/,
     'a login\'s column, its name beside it (1.66)');
   // In approval, its own columns: what it offers (days waiting, who it waits for), not what Active shows.
   await app.getByTestId('stage-approval').click();
@@ -4285,7 +4286,7 @@ test('export: the columns shown, or columns of the user\'s choice in the order t
   await dialog.waitFor();
   assert.match(await dialog.getByTestId('xc-lead').innerText(), /^2 POs, as the list shows them/);
   assert.equal(await dialog.getByTestId('xc-use-shown').isChecked(), true);
-  assert.equal(await dialog.getByTestId('xc-text-shown').innerText(), 'As the list shows them: PO, Description, Supplier, Amount, Received, This month.');
+  assert.equal(await dialog.getByTestId('xc-text-shown').innerText(), 'As the list shows them: PO, Description, Supplier, Amount, Received, This month, Manual receipt.');
   assert.equal(await dialog.getByTestId('xc-picker').isVisible(), false);
   // Columns of my choice: starting from the columns shown, then ticked one by one in the order wanted, one moved.
   await dialog.getByTestId('xc-use-chosen').check();

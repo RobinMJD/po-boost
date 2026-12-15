@@ -11,6 +11,7 @@
 //
 // Pure: Talentia's row, PO Boost's send record and what VDoc says in; steps and a summary out. Texts are i18n keys.
 // Talentia is the truth: PO Boost's own record only speaks for POs Talentia does not show.
+import { autoReceived } from './auto-receipt.js';
 import { isFinalVdocState, isMailVdocStage, samePerson } from './vdoc/service.js';
 import { normalizeText } from './model.js';
 import { poPeriod } from './pace.js';
@@ -262,6 +263,7 @@ const flag = (v) => v === true || v === 'true';
 // Where an approved PO stands for this month's receipt (`today`: ISO day; `period`: { start, end } or null), from
 // Talentia's list row and the PO's receipt months (`months`, lib/receipt-months.js), in this order:
 //   'blocked'     Talentia blocks it
+//   'auto'        Talentia receives it itself when its invoice comes in (1.78, lib/auto-receipt.js): never by hand
 //   'complete'    all received, or closed
 //   'received'    its last receipt is dated this month
 //   'missing'     from the 1st to `validationDay` only: nothing received last month (its last receipt is older), not
@@ -275,6 +277,7 @@ export function monthState({ phase, order, period = null, today, months = null, 
   if (!APPROVED_PHASES.has(phase) || !order) return null;
   if (flag(order.raw?.isBloque)) return 'blocked';
   if (phase === 'done') return 'complete';
+  if (autoReceived(order)) return 'auto';
   if (phase === 'email') return null;
   const month = String(today).slice(0, 7);
   const last = isoDay(order.raw?.dateReception);
@@ -302,7 +305,7 @@ function missedLastMonth({ order, period, today, months, validationDay, last }) 
 }
 
 const MONTH_TONES = Object.freeze({
-  blocked: 'bad', complete: 'ok', received: 'ok', missing: 'bad', notRequired: 'muted', notStarted: 'muted', late: 'bad', due: 'warn',
+  blocked: 'bad', complete: 'ok', received: 'ok', missing: 'bad', notRequired: 'muted', notStarted: 'muted', late: 'bad', due: 'warn', auto: 'muted',
 });
 // A receipt still due this month, by how pressing it is (1.57, lib/receipt-months.js alertLevel): green, yellow, orange,
 // red; each with its advice (`life.advice`), none at first. Past the fiscal year's earlier deadline (1.58): 'overdue', red.
@@ -320,6 +323,7 @@ function applyMonth(life, order, period, today, months, validationDay, now = Dat
   // `period` false: no period at all (the pace against time turned off); null: the one the PO's description or dates give.
   const p = period === false ? null : period?.start && period?.end ? period : poPeriod(order, null);
   life.month = monthState({ phase: life.phase, order, period: p, today, months, validationDay });
+  life.auto = autoReceived(order);
   if (!life.month) return;
   const received = Number(order.received) || 0;
   const amount = Number(order.amount) || 0;

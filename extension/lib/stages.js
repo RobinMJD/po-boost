@@ -16,8 +16,8 @@ export const STAGES = Object.freeze(['drafts', 'approval', 'active', 'closed', '
 export const STAGE_FILTERS = Object.freeze({
   approval: Object.freeze(['you', 'waiting', 'email', 'entry', 'attention']),
   active: Object.freeze(['due', 'received', 'notRequired', 'blocked', 'later', 'renew']),
-  closed: Object.freeze(['inFull', 'marked', 'closedOut', 'notApproved']),
-  all: Object.freeze(['inApproval', 'toReceive', 'inFull', 'marked', 'closedOut']),
+  closed: Object.freeze(['inFull', 'marked', 'final', 'auto', 'closedOut', 'notApproved']),
+  all: Object.freeze(['inApproval', 'toReceive', 'inFull', 'marked', 'final', 'auto', 'closedOut']),
 });
 
 const APPROVAL_PHASES = new Set(['entry', 'attention', 'refused', 'approval', 'email', 'other']);
@@ -38,7 +38,8 @@ export function filtersOf(life) {
   if (!life) return out;
   const stage = stageOf(life);
   if (stage === 'approval') out.add('inApproval');
-  if (stage === 'active') out.add('toReceive');
+  // Not one received automatically by Talentia (1.78): nothing to receive by hand.
+  if (stage === 'active' && !life.auto) out.add('toReceive');
   if (life.tone === 'you') out.add('you');
   if (life.phase === 'approval') out.add('waiting');
   if (life.phase === 'email') out.add('email');
@@ -49,6 +50,8 @@ export function filtersOf(life) {
   if (life.month === 'notRequired') out.add('notRequired');
   if (life.month === 'blocked') out.add('blocked');
   if (life.month === 'notStarted') out.add('later');
+  // Received automatically by Talentia (1.78).
+  if (life.auto) out.add('auto');
   return out;
 }
 
@@ -78,12 +81,15 @@ const num = (v) => Number(v) || 0;
 
 // How a PO Talentia's lists no longer show ended, as far as they said: 'beforeApproval' (it left them before approval:
 // refused, withdrawn or deleted), 'closed' (marked closed with something left to receive), 'received' (received in full),
-// 'marked' (1.72: Talentia marks it received, Réceptionné, status 3, with less received than ordered), or 'left' (it left
-// the receipts list partly received: received in full or closed, which the lists do not say).
+// 'marked' (1.72: Talentia marks it received, Réceptionné, status 3, with less received than ordered), 'final' (1.77.1:
+// locked after its last receipt, Talentia's "Réception avec blocage": status 3 with isBloque, observed 2026-12-15; what was
+// not received released from its budget, nothing more received nor cancelled), or 'left' (it left the receipts list partly
+// received: received in full or closed, which the lists do not say).
 // A PO Talentia lists among its POs received in full or closed (1.52, `listedAs`) is what that list says; one Talentia
 // marks received (its list of POs received in full, or status 3) is received in full only when its amounts say so.
 export function closedStateOf(e) {
   if (e?.listedAs === 'closed') return 'closed';
+  if (receivingClosed(e)) return 'final';
   const full = num(e?.received) >= num(e?.amount) - RECEIVED_TOLERANCE;
   if (e?.listedAs === 'received') return full ? 'received' : 'marked';
   const status = String(e?.status ?? '');
@@ -94,8 +100,21 @@ export function closedStateOf(e) {
   return 'left';
 }
 
-// A closed PO's state in words' values (1.72: 'marked' says its share received).
-export const closedParams = (e) => ({ pct: markedReceived({ status: '3', amount: e?.amount, received: e?.received })?.pct ?? 0 });
+// Locked after its last receipt (1.77.1): Talentia marks it received (status 3, or listed among the POs received) and
+// blocked (isBloque), not closed. `e`: a ledger entry (`blocked`) or a list row (its raw isBloque).
+export function receivingClosed(e) {
+  const blocked = e?.blocked === true || e?.raw?.isBloque === true || e?.raw?.isBloque === 'true';
+  const closed = e?.closed === true || e?.raw?.isSolde === true || e?.raw?.isSolde === 'true';
+  return blocked && !closed && (String(e?.status ?? '') === '3' || e?.listedAs === 'received' || e?.source === 'received');
+}
+// What locking it released (1.77.1): what was ordered and not received, never below 0.
+export const neverReceivedOf = (e) => Math.max(0, Math.round((num(e?.amount) - num(e?.received)) * 100) / 100);
+
+// A closed PO's state in words' values (1.72: 'marked' says its share received; 1.77.1: `missing`, what locking it
+// released, as `money(n)` writes it).
+export const closedParams = (e, money = (n) => String(n)) => ({
+  pct: markedReceived({ status: '3', amount: e?.amount, received: e?.received })?.pct ?? 0, missing: money(neverReceivedOf(e)),
+});
 
 // Received in full (1.72): what is received reaches what is ordered, within a cent; Talentia's status 3 alone does not
 // say so.
@@ -104,7 +123,7 @@ export const receivedInFull = (o) => num(o?.received) >= num(o?.amount) - RECEIV
 // Talentia marks it received (status 3) with less received than ordered (1.72): its share received, in % (rounded, never
 // 100), and what was not received.
 export function markedReceived(o) {
-  if (String(o?.status ?? '') !== '3' || o?.closed === true || o?.raw?.isSolde === true || o?.raw?.isSolde === 'true' || receivedInFull(o)) return null;
+  if (String(o?.status ?? '') !== '3' || o?.closed === true || o?.raw?.isSolde === true || o?.raw?.isSolde === 'true' || receivingClosed(o) || receivedInFull(o)) return null;
   const amount = num(o.amount);
   const received = num(o.received);
   return { pct: amount > 0 ? Math.min(99, Math.round((received / amount) * 100)) : 0, received, amount, missing: Math.round((amount - received) * 100) / 100 };
@@ -112,8 +131,8 @@ export function markedReceived(o) {
 
 // The quick filters a closed PO is in (1.65; `life`: closedLife's).
 export function closedFiltersOf(life) {
-  const filter = { received: 'inFull', marked: 'marked', closed: 'closedOut', beforeApproval: 'notApproved' }[life?.state];
-  return new Set(filter ? [filter] : []);
+  const filter = { received: 'inFull', marked: 'marked', final: 'final', closed: 'closedOut', beforeApproval: 'notApproved' }[life?.state];
+  return new Set([filter, life?.auto ? 'auto' : null].filter(Boolean));
 }
 
 const dayStart = (iso) => (iso ? new Date(`${iso}T00:00:00`).getTime() || 0 : 0);
@@ -150,6 +169,7 @@ export function orderFromLedger(e) {
     raw: {
       fkAxe0: e.costCenter || '', fkAxe1: e.project || '', dateValidation: e.approvedOn || '', dateReception: e.lastReceipt || '',
       receptionBy: e.lastReceiptBy || '', isSolde: e.closed === true, isBloque: e.blocked === true, dateRealisation: e.realizationDate || '',
+      ...(e.autoReceipt === true ? { isReceptionManuelle: 'false' } : {}),
     },
     ledger: e, goneAt: closedAt(e) || null,
   };
@@ -169,15 +189,21 @@ export function closedLife(e) {
     { id: 'approval', status: before ? 'unknown' : 'done', at: day(e.approvedOn), levels: [] },
     { id: 'email', status: before ? 'unknown' : 'done' },
     // Left partly received: received in full or closed, which the lists do not say.
-    { id: 'receipt', status: before || state === 'left' ? 'unknown' : state === 'marked' ? 'attention' : 'done', received, amount, closed: state === 'closed', marked: state === 'marked' },
+    { id: 'receipt', status: before || state === 'left' ? 'unknown' : state === 'marked' ? 'attention' : 'done', received, amount, closed: state === 'closed', marked: state === 'marked', final: state === 'final' },
   ];
   // Said by Talentia's list of POs received in full or closed (1.52): its last receipt, or when it was closed.
   const listed = e.listedAs === 'received' || e.listedAs === 'closed';
   const marked = state === 'marked' ? markedReceived({ status: '3', amount, received }) : null;
-  const params = { when: num(e.goneAt), received, amount, last: e.lastReceipt || '', by: e.lastReceiptBy || '', closedOn: e.closedOn || '', pct: marked?.pct ?? 0, missing: marked?.missing ?? 0 };
+  const never = state === 'final' ? neverReceivedOf(e) : 0;
+  const params = { when: num(e.goneAt), received, amount, last: e.lastReceipt || '', by: e.lastReceiptBy || '', closedOn: e.closedOn || '', pct: marked?.pct ?? 0, missing: marked?.missing ?? never };
+  // Locked (1.77.1): said with what was released, when anything.
+  const title = state === 'final' ? (never > 0.005 ? { key: 'lc.closed.final', params: { missing: never } } : { key: 'lc.closed.finalNone' })
+    : { key: `lc.closed.${state}`, params: marked ? { pct: marked.pct } : undefined };
   return {
-    phase: 'closed', state, tone: before || state === 'closed' ? 'muted' : state === 'marked' ? 'warn' : 'ok', who: [], me: false, next: null, docId: null,
-    title: { key: `lc.closed.${state}`, params: marked ? { pct: marked.pct } : undefined },
+    phase: 'closed', state, tone: before || state === 'closed' || state === 'final' ? 'muted' : state === 'marked' ? 'warn' : 'ok', who: [], me: false, next: null, docId: null,
+    // Received automatically by Talentia (1.78): said beside how it ended.
+    auto: e.autoReceipt === true,
+    title,
     note: !listed ? { key: 'lc.closed.since', params: { when: num(e.goneAt) } }
       : e.listedAs === 'closed' && e.closedOn ? { key: 'lc.closed.closedOn', params: { date: e.closedOn } }
         : e.lastReceipt ? { key: 'lc.closed.lastOn', params: { date: e.lastReceipt } } : null,
@@ -191,7 +217,7 @@ export function closedLife(e) {
 // The columns each stage can show (in the order offered), those it shows until the user chooses (settings.columns), and
 // those always shown: the PO, its description, and where it stands at that stage (its actions hang there).
 // 'owner' (1.66): the PO's owner (lib/owner.js ownerOf), its requester when none is set.
-const COMMON = ['company', 'currency', 'amountInCurrency', 'owner', 'supplierCode', 'createdBy', 'requester', 'department', 'costCenter', 'project', 'nature'];
+const COMMON = ['company', 'currency', 'amountInCurrency', 'owner', 'supplierCode', 'createdBy', 'requester', 'department', 'costCenter', 'project', 'nature', 'manualReceipt'];
 export const STAGE_COLUMNS = Object.freeze({
   approval: Object.freeze(['number', 'description', 'supplier', 'amount', 'date', 'approval', 'waiting', 'approver', 'realizationDate', ...COMMON]),
   active: Object.freeze(['number', 'description', 'supplier', 'amount', 'received', 'month', 'remaining', 'invoiced', 'lastReceipt', 'lastReceiptBy', 'date',

@@ -8,9 +8,29 @@
 //      token (read just before, never kept) and the manifest's fixed headers. Paths are relative to this site only;
 //      answers are size-limited and say this origin.
 // It never reads the page's content, its forms or what the site keeps in the browser, and never calls another origin.
+// It says it is ready as it starts (1.77.1, `svc-ready`): PO Boost's own requests go to the service's tabs where it is,
+// whatever the page said. Started again in a page where it already runs (PO Boost reloaded or updated meanwhile, its
+// earlier copy cut off from it), the copy still connected only says ready again.
 (() => {
-  if (window.top !== window || globalThis.poBoostCompanionPage) return;
-  globalThis.poBoostCompanionPage = true;
+  if (window.top !== window) return;
+  const before = globalThis.poBoostCompanionPage;
+  if (before && typeof before.alive === 'function' && before.alive()) {
+    before.ready();
+    return;
+  }
+  const alive = () => {
+    try {
+      return !!chrome.runtime?.id;
+    } catch {
+      return false;
+    }
+  };
+  const ready = () => {
+    try {
+      chrome.runtime.sendMessage({ kind: 'svc-ready', url: location.href }).catch(() => {});
+    } catch { /* cut off from PO Boost: a newer copy answers */ }
+  };
+  globalThis.poBoostCompanionPage = { alive, ready };
   // The service's origin, taken at document_start: every request goes there, whatever the page does later (a <base>
   // element it adds changes how relative addresses resolve, even here).
   const ORIGIN = location.origin;
@@ -163,4 +183,7 @@
     }
     return false;
   });
+  ready();
+  // Back from the browser's page cache: said again.
+  window.addEventListener('pageshow', (event) => { if (event.persisted) ready(); });
 })();

@@ -4,7 +4,7 @@
 
 PO Boost is a Microsoft Edge extension for people who buy through Talentia Finance. It works through your own Talentia session and Talentia's own pages, with checks and shortcuts around them: the same work, just faster and nicer.
 
-Current version: **v1.76.2**
+Current version: **v1.78.0**
 
 ![PO Boost's purchase orders, by stage](store/assets/en/1-purchase-orders.png)
 
@@ -13,13 +13,14 @@ Current version: **v1.76.2**
 - **New purchase orders, guided or on one page.** Talentia's own lists while you type (suppliers, departments, natures, categories, items, units), every code checked with Talentia before anything is sent, and drafts saved as you go. Start from a template, a purchase order you sent, or any of yours in Talentia.
 - **Duplicate protection.** A possible duplicate is shown before sending, and a send interrupted halfway is never repeated blindly.
 - **Each purchase order followed to the end.** Its status in one line, every approval level and who it waits for (from VDoc), your next action, and what is received against the time gone.
-- **Receipts.** Enter what was received line by line, or this month's receipts of all your purchase orders in one screen. PO Boost checks the quantities first, books each receipt once, then checks it on Talentia's list. The latest receipt can be cancelled while finance has not validated its month. A purchase order can be closed (Talentia's *Solder*) once every invoice is booked: PO Boost refuses while one is missing, and asks for a clear confirmation.
+- **Receipts.** Enter what was received line by line, or this month's receipts of all your purchase orders in one screen. PO Boost checks the quantities first, books each receipt once, then checks it on Talentia's list. The latest receipt can be cancelled while finance has not validated its month. A purchase order can be closed (Talentia's *Solder*) once every invoice is booked: PO Boost holds it back while one is missing (unless you close it anyway, after a stronger confirmation naming what is not invoiced), and asks for a clear confirmation. Everything left can be received at once (Talentia's *Réception totale*, cancelled like any receipt), and a PO can be locked after a receipt to release the rest of its budget (Talentia's *Réception avec blocage*: optional, confirmed in red, as it can't be undone).
 - **Every purchase order, closed ones too.** Talentia's full list (*Tous*): purchase orders received in full or closed, however old, with quick filters and a period. The last lists show the moment PO Boost opens, and active purchase orders are read first.
 - **Finance pages.** Where the money stands against last year, spend analysis, lead times, dormant commitments, year-end forecasts, supplier pages and department scorecards, your budget lines, and the reports finance asks for (a month-end closing pack too), as Excel or CSV, counting every purchase order Talentia lists you, for any period. Every figure opens the purchase orders behind it.
 - **Team monitoring.** The month's receipts person by person, approvals by approver, a receipt calendar, ready messages asking to receive or approve (for Teams or an e-mail), follow-ups, and a one-page summary per person.
 - **Owners.** Whose a purchase order really is, set once for everyone as a signed text of the purchase order in Talentia; colleagues shown by name.
 - **Notes.** Your own follow-up on a purchase order, kept in this browser, and shared notes kept in Talentia for everyone who opens it, each clearly said for whom.
 - **Everyday shortcuts.** Quick search (Ctrl+K), saved views, renewing a purchase order for its next period, covering for a colleague, favorites and tags, attachments, counts on the toolbar icon and an optional month-end reminder, encrypted backups and shared templates.
+- **A Guide inside.** Everything about purchase orders, step by step, with diagrams: from choosing what to buy to creating a PO, its approval, the monthly receipts, a lock, invoices, how it ends, timings and who does what; searchable, printable, a **?** beside screens, and your organization's days from its settings.
 - **English and French.**
 
 ## See It In Action

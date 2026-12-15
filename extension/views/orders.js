@@ -45,6 +45,7 @@ import { companionFilesOn, importPlanButton, planBanner, planChips, planNow } fr
 import { openPlanReview } from '../ui/receipt-review.js';
 import { outboxDialog, waitingResults } from '../ui/service-actions.js';
 import { serviceName } from '../lib/services.js';
+import { personMatch, posOfParam } from '../lib/service-popup.js';
 import { linksCount, linkedText } from '../ui/links.js';
 
 // Purchase orders (1.24): every PO in one place, by stage (lib/stages.js), each stage showing what matters there.
@@ -74,13 +75,23 @@ export function renderOrders(ctx, root) {
   let openPo = /^\d{1,12}$/.test(ctx.routeParams?.get('po') || '') ? ctx.routeParams.get('po') : null;
   // Its company, when the address says it (1.71: several companies listed).
   const openCompany = /^[A-Za-z0-9_.-]{1,20}$/.test(ctx.routeParams?.get('company') || '') ? ctx.routeParams.get('company') : null;
+  // Its Receive opened with it (1.77: a service's page said there was nothing to receive, the user receives in Talentia anyway).
+  const openReceive = ctx.routeParams?.get('receive') === '1';
+  // A person's POs to receive (1.77, the same): found by their name (`who`, the quick search filled with it), or, their page
+  // naming them, those POs only (`pos`); none found: the whole list, said so (never an empty list).
+  const person = (() => {
+    const who = String(ctx.routeParams?.get('who') || '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 80);
+    if (!who) return null;
+    const pos = posOfParam(ctx.routeParams?.get('pos'));
+    return { who, pos, match: pos.length ? null : personMatch(who), none: false, checked: false };
+  })();
   // Mine (and the ones followed) or everyone's: as last chosen; else as Settings & help says.
   const keptScope = recall('orders.scope') || sessionStorage.getItem('orders.scope') || (sessionStorage.getItem('orders.colleagues') === '1' ? 'all' : null);
   let scope = keptScope === 'all' || keptScope === 'mine' ? keptScope : ctx.settings.colleagues === true ? 'all' : 'mine';
   let period = [recall('orders.period'), sessionStorage.getItem('orders.period')].find((p) => PERIODS.includes(p)) || 'all';
   // One company's POs only (1.71, several companies listed): '' for all of them.
   let companyPick = typeof recall('orders.company') === 'string' ? recall('orders.company') : '';
-  let search = '';
+  let search = person && !person.pos.length ? person.who : '';
   // The saved view shown (1.66), while the list shows it as saved.
   let activeView = null;
   // The columns of a view being opened while they are saved (applyView): the view's own, until ctx.settings has them.
@@ -119,7 +130,7 @@ export function renderOrders(ctx, root) {
   const bulkEl = h('div', { class: 'bulk-host', 'data-testid': 'bulk-host' });
   const body = h('div', { class: 'orders-body' });
   const searchInput = h('input', {
-    class: 'input search', type: 'search', placeholder: t('or.search'), 'aria-label': t('or.search'), 'data-testid': 'orders-filter',
+    class: 'input search', type: 'search', placeholder: t('or.search'), 'aria-label': t('or.search'), 'data-testid': 'orders-filter', value: search,
     oninput: (e) => { search = e.target.value; paint(); },
   });
   // Refresh (1.74): in the head, beside the stages and Active's main action, named, with how old the list is (as the top
@@ -357,9 +368,13 @@ export function renderOrders(ctx, root) {
   const textOf = (r) => (r.text ??= [r.o.number, r.o.description, r.o.supplierName, r.o.supplierCode, r.o.createdBy, r.o.requester, knownName(r.o.requester), knownName(r.o.createdBy), r.sent ? 'PO Boost' : '',
     ...tagsOfOrder(marks(), r.o).map((tg) => tg.name)].filter(Boolean).join(' ').toLowerCase());
   const rowMatches = (r) => {
+    if (personOn() && person.pos.length) return person.pos.some((p) => p.po === r.o.number && (!p.company || String(r.o.company || '') === p.company));
+    if (personOn() && person.match) return person.match(textOf(r));
     const w = words();
     return !w || textOf(r).includes(w);
   };
+  // The person filter (1.77) while it holds: its name still the search (or their POs), and it found some.
+  const personOn = () => !!person && !person.none && (person.pos.length ? !search.trim() : search === person.who);
   // Mine (with those followed, covered for or managed), or everyone's; `extra`: shown anyway (a send of the user's).
   const scoped = (o, extra = false) => scope === 'all' || o.mine || extra || isFollowed(marks(), o) || !!coveredFor(o, covering()) || managedOf(o);
 
@@ -700,11 +715,11 @@ export function renderOrders(ctx, root) {
   }
   const onCheckOf = (r) => (r.sent ? () => checkSent(r.sent) : null);
 
-  function openRow(r, focus = null) {
+  function openRow(r, focus = null, { receive = false } = {}) {
     const again = useAgainOf(r);
     if (r.kind === 'order') {
       return openPoDetails(ctx, r.o, {
-        sent: r.sent, onUseAgain: again?.run || null, onCheck: onCheckOf(r), focus, renewal: r.renew || null,
+        sent: r.sent, onUseAgain: again?.run || null, onCheck: onCheckOf(r), focus, renewal: r.renew || null, receive,
         onRenew: r.stage === 'active' && periodOfOrder(r.o, local?.periods) ? () => renewOrder(ctx, r.o, { sent: r.sent, periods: local?.periods }) : null,
       });
     }
@@ -1101,6 +1116,13 @@ export function renderOrders(ctx, root) {
           h('button', { type: 'button', class: 'btn sm', 'data-testid': 'svc-outbox-open', onclick: () => outboxDialog(ctx, w.service) }, icon('send', { size: 14 }), t('svc.ob.open'))));
       }
     }
+    // A person's POs asked from a service's page (1.77): said in one line, with its way out.
+    if (person && !person.cleared && stage === 'active' && (personOn() || person.none)) {
+      const text = person.none ? t('or.person.none', { name: person.who }) : person.pos.length ? t('or.person.pos', { name: person.who }) : t('or.person.matching', { name: person.who });
+      parts.unshift(h('div', { class: `banner ${person.none ? 'warn' : 'info'}`, 'data-testid': 'orders-person', 'data-state': person.none ? 'none' : 'on' }, icon(person.none ? 'alert' : 'search'),
+        h('div', { class: 'grow' }, text),
+        person.none ? null : h('button', { type: 'button', class: 'btn sm ghost', 'data-testid': 'orders-person-clear', onclick: () => { person.none = true; person.cleared = true; search = ''; searchInput.value = ''; paint(); } }, t('or.person.clear'))));
+    }
     notices.replaceChildren(...parts);
   }
 
@@ -1310,6 +1332,7 @@ export function renderOrders(ctx, root) {
       renderVdocState();
     });
     openAsked(rows);
+    checkPerson(rows);
   }
 
   function openAsked(rows) {
@@ -1328,7 +1351,21 @@ export function renderOrders(ctx, root) {
     }
     openPo = null;
     keepAddress();
-    setTimeout(() => { if (!destroyed) openRow(row); }, 0);
+    setTimeout(() => { if (!destroyed) openRow(row, null, { receive: openReceive }); }, 0);
+  }
+
+  // The person's POs (1.77) once the lists are read: none found, the whole list shown and said so.
+  function checkPerson(rows) {
+    if (!person || person.checked || stage !== 'active' || !stageReady('active') || keptAt() != null) return;
+    person.checked = true;
+    if (personOn() && !inStage(rows, 'active').some(rowMatches)) {
+      person.none = true;
+      if (search === person.who) {
+        search = '';
+        searchInput.value = '';
+      }
+      paint();
+    }
   }
 
   async function renderAll() {

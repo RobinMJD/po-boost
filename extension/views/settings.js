@@ -1,4 +1,5 @@
 import { h, icon, clear, keepFocus } from '../ui/dom.js';
+import { contentOf } from '../lib/guide.js';
 import { toast, confirmDialog, busyClick } from '../ui/components.js';
 import { exportBackupDialog, fileChooser, importFromFile } from '../ui/transfer.js';
 import { t, tn, getLanguage, errorText } from '../lib/i18n.js';
@@ -708,7 +709,7 @@ export function renderSettings(ctx, root) {
     receipts: panel('receipts', receiptsCard, iconCard, planCard),
     finance: panel('finance', financeCard),
     data: panel('data', backupCard, resetCard),
-    help: panel('help', newsCard, shortcutsCard, diagCard, aboutCard),
+    help: panel('help', guideCard(), newsCard, shortcutsCard, diagCard, aboutCard),
   };
   // Search settings (1.74): every tab's cards and rows, those matching shown (their tab named above them), the rows
   // highlighted; the tabs say which have some. Cleared (Escape, or a tab chosen): the tab shown before.
@@ -1123,4 +1124,10 @@ function organizationCard(ctx) {
     h('div', { class: 'bk-actions' }, links.length ? updateBtn : null, changeBtn, org && !org.demo ? exportBtn : null),
   ].filter(Boolean));
   return card;
+}
+
+// The Guide (1.78): everything explained, step by step, one click away.
+function guideCard() {
+  return h('div', { class: 'card', 'data-testid': 'settings-guide' }, h('h3', null, icon('book'), t('nav.guide')), h('p', null, t('hm.cap.guide')),
+    h('a', { class: 'btn primary', href: '#guide', 'data-testid': 'settings-guide-open' }, icon('arrowRight', { size: 14 }), contentOf(getLanguage()).UI.open));
 }

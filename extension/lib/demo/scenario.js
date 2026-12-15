@@ -42,6 +42,17 @@ export function demoOrders(now = new Date()) {
     { numeroEngagement: '95929', libelle: 'PRJ-00995 - Network redesign - phase 2', statusEngagement: '2', montantEngage: 16800, montantReception: 4200,
       raisonSocialeTiers: 'ADATUM CONSULTING', libelleTiersCourt: 'ADATUM CONSULTI', fkFournisseur: 'F900101', dateEngagement: daysAgo(160), dateValidation: daysAgo(158),
       dateReception: daysAgo(130), receptionBy: 'jdoe', lines: [{ libelle: 'Network redesign - days', quantite: 24, prixUnitaire: 700, montantHT: 16800, montantReceptionne: 4200, quantiteReceptionne: 6 }] },
+    // Received automatically by Talentia when invoiced (1.78): manual receipt off (isReceptionManuelle false, set by
+    // their nature), received by a technical account. One still open; one received in full, its invoice not in yet.
+    { numeroEngagement: '95977', libelle: 'Maintenance 2027 - accounting software', statusEngagement: '2', montantEngage: 18000, montantReception: 4500,
+      montantFacture: 4500, fkNature: 'LOYER', isReceptionManuelle: 'false', ...FABRIKAM, dateEngagement: daysAgo(95), dateValidation: daysAgo(94),
+      dateReception: daysAgo(35), receptionBy: 'SYSTEM',
+      lines: [{ libelle: 'Software maintenance - quarters', quantite: 4, prixUnitaire: 4500, montantHT: 18000, montantReceptionne: 4500, quantiteReceptionne: 1 }],
+      receipts: [{ amount: 4500, date: daysAgo(35), by: 'SYSTEM' }], invoices: [{ number: 'INV-2026-0051', date: daysAgo(35), amount: 4500, receipt: 1, link: null }] },
+    received({ numeroEngagement: '95968', libelle: 'Subscription 2026 - monitoring service', montantEngage: 9600, montantFacture: 0, ...FABRIKAM,
+      fkNature: 'LOYER', isReceptionManuelle: 'false', receptionBy: 'SYSTEM', dateEngagement: daysAgo(40), dateValidation: daysAgo(39), dateReception: daysAgo(10),
+      lines: [{ libelle: 'Monitoring service - yearly subscription', quantite: 1, prixUnitaire: 9600, montantHT: 9600, montantReceptionne: 9600, quantiteReceptionne: 1 }],
+      receipts: [{ amount: 9600, date: daysAgo(10), by: 'SYSTEM' }] }),
     // Received in full (status 3) and closed (isSolde) POs, this year and last (1.65): Talentia's "Tous" list shows them.
     received({ numeroEngagement: '95946', libelle: 'PRJ-01003 - Firewall audit', montantEngage: 14500, montantFacture: 14500, ...CONTOSO,
       dateEngagement: daysAgo(100), dateValidation: daysAgo(98), dateReception: daysAgo(30), lines: [{ libelle: 'Firewall audit - days', quantite: 10, prixUnitaire: 1450, montantHT: 14500 }] }),
@@ -60,7 +71,7 @@ export function demoOrders(now = new Date()) {
       dateEngagement: lastYear(3, 3), dateValidation: lastYear(3, 5), dateReception: lastYear(10, 30), receptionBy: 'jdoe', dateSolde: lastYear(11, 16),
       lines: [{ libelle: 'Cloud migration - days', quantite: 40, prixUnitaire: 720, montantHT: 28800 }] },
     // Marked received by Talentia (status 3) with less received than ordered, and less invoiced than received (1.72): shown
-    // "Marked received · 90%", and not closed by PO Boost while an invoice is missing.
+    // "Marked received · 90%", held back by PO Boost while an invoice is missing.
     { numeroEngagement: '95942', libelle: 'PRJ-01003 - Security operations support', statusEngagement: '3', valueSatut: 'Réceptionné', montantEngage: 26000,
       montantReception: 23400, montantFacture: 20800, nombreFacture: '1', isBloque: 'true', ...CONTOSO, dateEngagement: daysAgo(150), dateValidation: daysAgo(148),
       dateReception: daysAgo(20), receptionBy: 'jdoe', lines: [{ libelle: 'Security operations - days', quantite: 26, prixUnitaire: 1000, montantHT: 26000, quantiteReceptionne: 23.4, montantReceptionne: 23400 }],

@@ -75,7 +75,8 @@ export async function copyText(text, done = t('g.copied')) {
 // Modal dialog with focus management. `dismissible` can be turned off while writes run.
 // Dialogs stack: Escape, Tab and a click outside only concern the dialog on top. A part of a dialog marked
 // data-escape="own" (an edit in progress) handles Escape itself: Escape there cancels the edit, not the dialog.
-export function openModal({ title, content, footer = [], size = '', dismissible = true, onClose, testId } = {}) {
+// `help` (1.78): a "?" link to the Guide, beside the title.
+export function openModal({ title, content, footer = [], size = '', dismissible = true, onClose, testId, help = null } = {}) {
   const previous = document.activeElement;
   const titleId = `modal-title-${++modalSeq}`;
   const titleEl = h('h2', { id: titleId }, title || '');
@@ -83,7 +84,7 @@ export function openModal({ title, content, footer = [], size = '', dismissible 
   const body = h('div', { class: 'modal-body' });
   const foot = h('div', { class: 'modal-foot' });
   const dialog = h('div', { class: `modal ${size}`, role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': titleId, 'data-testid': testId || null },
-    h('div', { class: 'modal-head' }, titleEl, closeBtn), body, foot);
+    h('div', { class: 'modal-head' }, titleEl, help ? h('span', { class: 'modal-help' }, help) : null, closeBtn), body, foot);
   // The second click of the double click that opened the dialog may land outside it: it does not close it. Nor does it
   // act in it: a box ticked unseen, or a button of the dialog pressed without being read.
   const openedAt = Date.now();

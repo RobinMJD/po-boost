@@ -46,7 +46,7 @@ function rowsOf(xml) {
       const i = [...col].reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0) - 1;
       out[i] = text ?? value ?? '';
     }
-    return Array.from({ length: Math.max(out.length, 21) }, (_, i) => out[i] ?? '');
+    return Array.from({ length: Math.max(out.length, 22) }, (_, i) => out[i] ?? '');
   });
 }
 
@@ -89,9 +89,10 @@ test('PO only stays as before (the default); PO with lines adds a Lines sheet, e
   assert.deepEqual(sheetsOf(files), ['Active', 'Lines']);
   assert.equal(files['xl/worksheets/sheet1.xml'], plainFiles['xl/worksheets/sheet1.xml'], 'the POs\' sheet unchanged');
   const [head, ...rows] = rowsOf(files['xl/worksheets/sheet2.xml']);
-  assert.deepEqual(head, ['PO', 'Company', 'Description', 'Supplier', 'Status', 'Date', 'Line', 'Line id', 'Item', 'Line label', 'Quantity', 'Unit', 'Unit price',
+  assert.deepEqual(head, ['PO', 'Company', 'Description', 'Supplier', 'Status', 'Date', 'Manual receipt', 'Line', 'Line id', 'Item', 'Line label', 'Quantity', 'Unit', 'Unit price',
     'Line amount', 'Received quantity', 'Received amount', 'Quantity left', 'Amount left', 'Realisation date', 'Budget code', 'Lines']);
-  const pick = (r) => [r[0], r[1], r[6], r[9], r[10], r[11], r[12], r[13], r[15], r[16], r[17], r[19]];
+  assert.ok(rows.every((r) => r[6] === 'Yes'), 'Manual receipt (1.78)');
+  const pick = (r) => [r[0], r[1], r[7], r[10], r[11], r[12], r[13], r[14], r[16], r[17], r[18], r[20]];
   assert.deepEqual(rows.map(pick).sort((a, b) => `${a[0]}${a[2]}`.localeCompare(`${b[0]}${b[2]}`)), [
     ['97301', '100001', '1', 'Data engineer', '20', 'J', '800', '16000', '4000', '15', '12000', 'ABC-GR-00094'],
     ['97301', '100001', '2', 'DEF-GR-00002 - Architect', '10', 'J', '900', '9000', '0', '10', '9000', 'DEF-GR-00002'],
@@ -106,7 +107,7 @@ test('PO only stays as before (the default); PO with lines adds a Lines sheet, e
   const text = await readFile(await csv.path(), 'utf8');
   const lines = text.replace(/^\uFEFF/, '').trim().split('\r\n');
   assert.equal(lines.length, 1 + 4);
-  assert.match(lines[0], /^PO,Description,Supplier,Amount,Received,This month,Line,Line id,Item,Line label,/);
+  assert.match(lines[0], /^PO,Description,Supplier,Amount,Received,This month,Manual receipt,Line,Line id,Item,Line label,/);
   assert.ok(lines.some((l) => l.includes("'=Licences")) && !lines.some((l) => /,=Licences/.test(l)));
   assert.deepEqual(scriptErrors, []);
 });
@@ -129,8 +130,8 @@ test('Stop: what was read can be saved, the POs not read marked; or nothing', as
     assert.match(await dialog.getByTestId('xl-stopped').innerText(), /Stopped: 2 POs’ lines were not read/);
     const partial = await download(() => dialog.getByTestId('xl-save-partial').click());
     const [, ...rows] = rowsOf((await filesOf(partial))['xl/worksheets/sheet2.xml']);
-    assert.equal(rows.filter((r) => r[20] === 'Not read (stopped)').length, 2);
-    assert.ok(rows.filter((r) => r[20] === '').length >= 1, 'the first PO\'s lines, read before Stop');
+    assert.equal(rows.filter((r) => r[21] === 'Not read (stopped)').length, 2);
+    assert.ok(rows.filter((r) => r[21] === '').length >= 1, 'the first PO\'s lines, read before Stop');
     await dialog.waitFor({ state: 'detached' });
     // Stopped again, nothing saved this time.
     await app.evaluate(() => window.__poBoost.service.details.clear());

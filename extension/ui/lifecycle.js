@@ -142,7 +142,10 @@ const MONTH_RANKS = Object.freeze({ blocked: 5, late: 6, due: 7, received: 8, no
 export const progressRank = (life) => (life?.month ? MONTH_RANKS[life.month] : PHASE_RANKS[life?.phase] ?? 11);
 
 export function phaseChip(life) {
-  return h('span', { class: `lc-chip ${life.tone}`, 'data-testid': 'po-phase', 'data-phase': life.phase }, h('span', { class: 'lc-dot', 'aria-hidden': 'true' }), phaseText(life));
+  // Received automatically by Talentia (1.78): said beside how it stands, explained on hover.
+  const auto = life.auto ? { 'data-tip': t('auto.help'), 'data-auto': 'true' } : {};
+  return h('span', { class: `lc-chip ${life.tone}`, 'data-testid': 'po-phase', 'data-phase': life.phase, ...auto }, h('span', { class: 'lc-dot', 'aria-hidden': 'true' }), phaseText(life),
+    life.auto && life.month !== 'auto' ? ` · ${t('auto.short')}` : '');
 }
 
 // A send imported from a file was made elsewhere: its tag says so.
@@ -392,6 +395,7 @@ function stepTitle(s) {
   if (s.id === 'receipt' && s.status === 'current') return t(s.partial ? 'tl.receipt.partial' : 'tl.receipt.current');
   if (s.id === 'receipt' && s.status === 'done' && s.closed) return t('tl.receipt.closed');
   if (s.id === 'receipt' && s.marked) return t('tl.receipt.marked');
+  if (s.id === 'receipt' && s.final) return t('tl.receipt.final');
   const key = `tl.${s.id}.${s.status}`;
   const text = t(key);
   return text === key ? t(`tl.${s.id}`) : text;
@@ -423,7 +427,7 @@ function stepDetails(ctx, life, s, { amounts = true } = {}) {
     case 'email:unknown': return [life.phase === 'approved' ? detail(noteText(life.note), 'muted') : null];
     // Its amounts, unless the page's key figures say them (`amounts` false, 1.62).
     case 'receipt:current': return [s.partial ? (amounts ? detail(t('tl.receivedOf', { received: money(s.received), amount: money(s.amount) })) : null) : detail(t('tl.receipt.waitText'))];
-    case 'receipt:done': return [s.closed ? detail(t('tl.receipt.closedText')) : amounts ? detail(t('tl.receivedAll', { amount: money(s.amount) })) : null];
+    case 'receipt:done': return [s.final ? detail(t('tl.receipt.finalText')) : s.closed ? detail(t('tl.receipt.closedText')) : amounts ? detail(t('tl.receivedAll', { amount: money(s.amount) })) : null];
     case 'receipt:upcoming': return [detail(t('tl.receipt.upcomingText'), 'muted')];
     case 'receipt:attention': return s.marked && amounts ? [detail(t('tl.receivedOf', { received: money(s.received), amount: money(s.amount) }), 'warn-text')] : [];
     default: return [];

@@ -43,6 +43,9 @@ export const PATHS = Object.freeze({
   // of the PO management list's "Tous" (ENGDE allAction); it closes the PO for good (isSolde, dateSolde) and answers the
   // list page, without a message.
   solder: `${E}/engagement/enggestion/engEngagementEntete/solder.action`,
+  // "Réception totale" (1.77, observed 2026-12-10 and 2026-12-15): its form, opened from the receipts list's row menu,
+  // posts here; Talentia books one receipt of everything left and the PO leaves the receipts list.
+  totalReceipt: `${E}/engagement/enggestion/enrdeReceptionTotale/create.action`,
   // "Révision" (observed 2026-11-30): a PO's history page (its receipts and their invoices), its
   // list (read as Talentia's list widget does), the row menu of that list, and an invoice's attachments page.
   revision: `${E}/engagement/enggestion/engEngagementEntete/revision.action`,
@@ -229,6 +232,18 @@ export function receiptActionPath(action, { id, sid }) {
   return sameQuery(u, { id: String(id), sessionId: String(sid), FROM_MENU_RECEPTION_PARTIELLE: 'true' }) ? receiptPath(id, sid) : null;
 }
 
+// "Réception avec blocage" among the actions Talentia offers for a row of the receipts list (1.77, a final receipt):
+// exactly the captured page, for this PO (`id`) in this function session (`sid`), without operation or push. It opens the
+// partial receipt's own line-entry page (observed 2026-12-15); the PO then leaves the receipts list. Anything else is never
+// followed; the path is then built by PO Boost, not taken as given.
+export const finalReceiptPath = (id, sid) => `${PATHS.viewPo}?FROM_MENU_RECEPTION_BLOCAGE=true&id=${encodeURIComponent(id)}&sessionId=${encodeURIComponent(sid)}`;
+export function finalReceiptActionPath(action, { id, sid }) {
+  if (!action || typeof action.url !== 'string' || !id || !sid) return null;
+  const u = parseLocal(action.url);
+  if (!u || `${APP}${u.pathname}` !== PATHS.viewPo) return null;
+  return sameQuery(u, { FROM_MENU_RECEPTION_BLOCAGE: 'true', id: String(id), sessionId: String(sid) }) ? finalReceiptPath(id, sid) : null;
+}
+
 // "Réception Annulation" among the actions Talentia offers for a row of the receipts list: exactly the captured request,
 // for this PO (`id`) in this function session (`sid`), with push=true. Anything else is never followed; the path is then
 // built by PO Boost, not taken as given.
@@ -249,6 +264,18 @@ export function solderActionPath(action, { id, sid }) {
   const u = parseLocal(action.url);
   if (!u || `${APP}${u.pathname}` !== PATHS.solder) return null;
   return sameQuery(u, { id: String(id), sessionId: String(sid), push: 'true' }) ? solderPath(id, sid) : null;
+}
+
+// "Réception totale" among the actions Talentia offers for a row of the receipts list (1.77): exactly the captured page,
+// for this PO (`id`) in this function session (`sid`), with operation=create and push=true. Anything else (the partial
+// receipt, one with blocking, other pages, POs, sessions or hosts) is never followed; the path is then built by PO Boost,
+// not taken as given.
+export const totalReceiptPath = (id, sid) => `${PATHS.viewPo}?FROM_MENU_RECEPTION_TOTALE=true&id=${encodeURIComponent(id)}&sessionId=${encodeURIComponent(sid)}&operation=create&push=true`;
+export function totalReceiptActionPath(action, { id, sid }) {
+  if (!action || typeof action.url !== 'string' || !id || !sid) return null;
+  const u = parseLocal(action.url);
+  if (!u || `${APP}${u.pathname}` !== PATHS.viewPo) return null;
+  return sameQuery(u, { FROM_MENU_RECEPTION_TOTALE: 'true', id: String(id), sessionId: String(sid), operation: 'create', push: 'true' }) ? totalReceiptPath(id, sid) : null;
 }
 
 // "Révision" among the actions Talentia offers for a row of the receipts list: exactly the captured page, for this PO
@@ -792,11 +819,13 @@ export class EngdeSession {
   // the same, and is left at once in this window, PO Boost's own (1.64.1); `receiptLeft` on the error says whether it was.
   // So is a receipt form Talentia answered as an error, and a request whose answer never came (1.64.4): left before any
   // error is thrown.
-  async openReceipt(order) {
+  // `final` (1.77): its "Réception avec blocage" instead, which opens the same page (observed 2026-12-15).
+  async openReceipt(order, { final = false } = {}) {
     if (this.fn !== 'ENRDE') throw new Error('A receipt is entered from the receipts list (ENRDE).');
     const actions = await this.rowActions(order);
     this.offeredActions = actions.map((a) => a?.text).filter(Boolean);
-    const path = actions.map((a) => receiptActionPath(a, { id: order.id, sid: this.sid })).find(Boolean);
+    const pathOf = final ? finalReceiptActionPath : receiptActionPath;
+    const path = actions.map((a) => pathOf(a, { id: order.id, sid: this.sid })).find(Boolean);
     if (!path) return null;
     const leave = async (err) => {
       err.receiptLeft = await this.abandonReceipt().then(() => true, () => false);
@@ -943,6 +972,51 @@ export class EngdeSession {
     this.check(res, 'PO actions');
     const data = parseJsonOrThrow(res, 'PO actions');
     return Array.isArray(data.data) ? data.data : [];
+  }
+
+  // "Réception totale" as Talentia offers it for `order` (a row of the receipts list, 1.77): its path, or null when its row
+  // menu does not offer it. A read.
+  async totalReceiptOffer(order) {
+    if (this.fn !== 'ENRDE') throw new Error('A total receipt is entered from the receipts list (ENRDE).');
+    const actions = await this.rowActions(order);
+    this.offeredActions = actions.map((a) => a?.text).filter(Boolean);
+    return actions.map((a) => totalReceiptActionPath(a, { id: order.id, sid: this.sid })).find(Boolean) || null;
+  }
+
+  // The form of "Réception totale" (`path`: totalReceiptOffer()'s), opened in this window: { form (lib/talentia/parse.js
+  // totalReceiptFormOf: its fields as Talentia filled them) }. Throws, nothing posted, when Talentia shows anything else
+  // (its messages said). Whether opening it holds the PO, as a partial receipt's page does, is not known (not observed).
+  async openTotalReceipt(path, order) {
+    if (this.fn !== 'ENRDE') throw new Error('A total receipt is entered from the receipts list (ENRDE).');
+    const res = await this.http.request(path, { label: 'open total receipt' });
+    this.check(res, 'open total receipt');
+    this.absorb(res.text, 'totalReceipt');
+    const form = P.totalReceiptFormOf(res.text, { action: `${PATHS.totalReceipt}?sessionId=${this.sid}`, page: path });
+    if (!form) {
+      const said = P.extractAlerts(res.text);
+      const params = { po: order.number, said: said.join(' • ').slice(0, 300) };
+      throw new TalentiaError(ErrorKind.PROTOCOL, `Talentia did not open the total receipt of PO ${order.number}.`, {
+        code: 'totalForm', i18n: { key: said.length ? 'err.totalFormSaid' : 'err.totalForm', params },
+      });
+    }
+    return form;
+  }
+
+  // WRITE, irreversible (1.77): "Valider" on the total receipt's form, its fields in the order Talentia's page posts them
+  // (`body`: lib/total-receipt.js totalReceiptBody), sent once. Talentia answers the PO list page without a message
+  // (observed); only its lists tell whether the PO was received. A redirect is never followed (an outcome not known).
+  // Returns { status, redirected, error, alerts, list }.
+  async submitTotalReceipt(body) {
+    let res;
+    try {
+      res = await this.http.request(`${PATHS.totalReceipt}?sessionId=${encodeURIComponent(this.sid)}`, { method: 'POST', form: body, label: 'total receipt', timeoutMs: 180000, write: true });
+    } catch (err) {
+      if (err instanceof TalentiaError && err.redirected) return { status: err.status || 0, redirected: true, error: null, alerts: [], list: false };
+      throw err;
+    }
+    this.absorb(res.text, 'list');
+    this.listMode = null;
+    return { status: res.status, redirected: false, error: P.errorPageOf(res), alerts: P.extractAlerts(res.text), list: res.text.includes('engEngagementEnteteValue') };
   }
 
   // "Réception Annulation" as Talentia offers it for `order` (a row of the receipts list): its path, or null when it is
@@ -1116,6 +1190,13 @@ export class EngdeSession {
     this.viewedId = null;
     const actions = await this.rowActions(order);
     this.offeredActions = actions.map((a) => a?.text).filter(Boolean);
+    // Whether its menu offers "Réception totale" (1.77): a PO's page offers it only then.
+    this.totalOffered = this.fn === 'ENRDE' && actions.some((a) => totalReceiptActionPath(a, { id: order.id, sid: this.sid }));
+    // And "Réception avec blocage" (1.77): its page offers a final receipt only then.
+    this.finalOffered = this.fn === 'ENRDE' && actions.some((a) => finalReceiptActionPath(a, { id: order.id, sid: this.sid }));
+    // And "Réception Annulation" (1.77.1): its receipts offer to cancel the latest one only then (none after a final
+    // receipt, observed 2026-12-15).
+    this.cancelOffered = this.fn === 'ENRDE' ? actions.some((a) => cancelActionPath(a, { id: order.id, sid: this.sid })) : null;
     const view = actions.map((a) => viewActionPath(a, { id: order.id, sid: this.sid })).find(Boolean);
     if (!view && this.fn !== 'ENGDE') return null;
     const path = view || viewPath(order.id, this.sid);

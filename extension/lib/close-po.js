@@ -1,7 +1,8 @@
 // Closing a PO ("Solder", 1.72), without UI: when PO Boost offers it, what blocks it, the fiscal year's last months, and
 // the record of each close sent (store.KEYS.closeJournal). Closing is Talentia's, irreversible: the PO can no longer be
 // received or invoiced, and what was not received is released. An invoice not booked yet could then not be paid against
-// the PO: PO Boost never offers it while more is received than invoiced.
+// the PO: while more is received than invoiced, PO Boost holds it back, and closes it only when the user closes it anyway
+// after a stronger confirmation naming what is not invoiced (1.77: Talentia itself allows it).
 import * as store from './store.js';
 import { fiscalYear } from './insights.js';
 
@@ -68,7 +69,8 @@ const list = (v) => (Array.isArray(v) ? v.filter((e) => e && typeof e === 'objec
 const kept = (entries, now = Date.now()) => entries.filter((e) => now - (Number(e.at) || 0) < YEAR).slice(0, KEEP);
 
 // Each close sent: written before Talentia is asked, completed once its list tells ({ id, company, poId, po, at, outcome:
-// 'sending' | 'closed' | 'notClosed' | 'unknown', facts, closedOn, checkedAt }).
+// 'sending' | 'closed' | 'notClosed' | 'unknown', facts, closedOn, checkedAt; 1.77: forced, notInvoiced when closed with an
+// invoice missing }).
 export const closeJournal = Object.freeze({
   start: (entry) => store.update(store.KEYS.closeJournal, (all) => kept([entry, ...list(all).filter((e) => e.id !== entry.id)]), []),
   finish: (entry) => store.update(store.KEYS.closeJournal, (all) => kept(list(all).map((e) => (e.id === entry.id ? entry : e))), []),
@@ -79,4 +81,11 @@ export async function unconfirmedClose(company, poId, now = Date.now()) {
   const all = list(await store.get(store.KEYS.closeJournal, []));
   return all.find((e) => e.company === company && e.poId === String(poId) && (e.outcome === 'sending' || e.outcome === 'unknown')
     && now - (Number(e.at) || 0) < UNCONFIRMED_FOR) || null;
+}
+
+// The close of this PO sent from PO Boost with an invoice missing (1.77: `forced`, `notInvoiced`) that Talentia confirmed,
+// or null: its page says it.
+export async function closedWithMissing(company, poId) {
+  const all = list(await store.get(store.KEYS.closeJournal, []));
+  return all.find((e) => e.company === company && e.poId === String(poId) && e.forced === true && e.outcome === 'closed') || null;
 }

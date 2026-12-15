@@ -71,7 +71,8 @@ export function receiptsIn(facts, rm, ym) {
 export function missingIn(facts, rm, ym, periods = {}) {
   const out = [];
   for (const f of facts) {
-    if (f.state !== 'open' || f.blocked) continue;
+    // Never one received automatically by Talentia when invoiced (1.78).
+    if (f.state !== 'open' || f.blocked || f.auto) continue;
     const since = f.approvedOn || f.date;
     if (!since || since > monthEnd(ym)) continue;
     const entry = rm?.pos?.[f.key] || null;

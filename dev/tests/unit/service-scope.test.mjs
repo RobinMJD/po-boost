@@ -8,7 +8,7 @@ import { contextOf, contextForPage, pageUrlOf, scopeOf, scopeOfContext, scopeKey
 import { parsePlan, ITEM_REF_RE, isShare } from '../../../extension/lib/companion-plan.js';
 import { parseOrgSettings, exportOrgSettings, askReasonOf } from '../../../extension/lib/org-config.js';
 import { parseOrgAddition, composeOrg, newSource } from '../../../extension/lib/org-merge.js';
-import { firstNameOf, planCounts, mainAction } from '../../../extension/lib/service-popup.js';
+import { firstNameOf, planCounts, mainAction, anywayRoute, anywayHash, posOfParam, personMatch } from '../../../extension/lib/service-popup.js';
 import { planKey, planEtagOf } from '../../../extension/ui/service-actions.js';
 
 const GUID = '3f2a1b4c-0d9e-4f6a-8b7c-1d2e3f4a5b6c';
@@ -160,5 +160,46 @@ describe('the popup: whom it greets, and its one main action', () => {
     assert.deepEqual(mainAction({ kind: 'list' }, planCounts({ items: [{ status: 'confirmed', unit: 'day', quantity: 1, poNumber: '1' }] })), { kind: 'nothing', waiting: 1, allReceived: false });
     assert.deepEqual(mainAction({ kind: 'list' }, planCounts({ items: [] })), { kind: 'nothing', waiting: 0, allReceived: true });
     assert.deepEqual(mainAction({ kind: 'person', personId: GUID, personName: 'A' }, null, { notFound: true }), { kind: 'nothing', here: true });
+  });
+});
+
+describe('nobody stuck (1.77): "Receive in Talentia anyway…"', () => {
+  it('takes a person\'s POs (tracker 0.33.0 `pos`) only well formed, 10 at most, on person contexts', () => {
+    const pos = [{ po: '97701', company: '100001' }, { po: 97702, company: 'ACME_2' }, { po: '12a' }, { po: '97703', company: 'bad code!' }, 'x'];
+    assert.deepEqual(contextOf({ kind: 'person', personId: GUID, personName: 'Alex DURAND', pos }).pos, [{ po: '97701', company: '100001' }, { po: '97702', company: 'ACME_2' }]);
+    assert.equal(contextOf({ kind: 'person', personId: GUID, personName: 'Alex DURAND', pos: Array.from({ length: 12 }, (_, i) => ({ po: String(97700 + i), company: '100001' })) }).pos.length, 10);
+    assert.equal('pos' in contextOf({ kind: 'person', personId: GUID, personName: 'Alex DURAND', pos: [] }), false);
+    assert.equal('pos' in contextOf({ kind: 'person', personId: GUID, personName: 'Alex DURAND', pos: 'x' }), false);
+    assert.equal('pos' in contextOf({ kind: 'po', po: '97701', pos: [{ po: '97702' }] }), false);
+  });
+
+  it('routes a PO to its Receive, a person to their PO (one), their POs (several) or their name; never a list or none', () => {
+    assert.deepEqual(anywayRoute({ kind: 'po', po: '97701', company: '100001' }), { po: '97701', company: '100001' });
+    assert.deepEqual(anywayRoute({ kind: 'po', po: '97701', line: '3' }), { po: '97701' });
+    assert.deepEqual(anywayRoute({ kind: 'person', personName: 'Alex DURAND', pos: [{ po: '97701', company: '100001' }] }), { po: '97701', company: '100001' });
+    assert.deepEqual(anywayRoute({ kind: 'person', personName: 'Alex DURAND', pos: [{ po: '97701', company: '100001' }, { po: '97702', company: '100001' }] }),
+      { who: 'Alex DURAND', pos: [{ po: '97701', company: '100001' }, { po: '97702', company: '100001' }] });
+    assert.deepEqual(anywayRoute({ kind: 'person', personName: 'Alex DURAND' }), { who: 'Alex DURAND' });
+    assert.equal(anywayRoute({ kind: 'list' }), null);
+    assert.equal(anywayRoute({ kind: 'none' }), null);
+    assert.equal(anywayRoute(null), null);
+  });
+
+  it('builds PO Boost\'s address from checked parts only, and reads its POs back', () => {
+    assert.equal(anywayHash({ po: '97701', company: '100001' }), '#orders?stage=active&po=97701&company=100001&receive=1');
+    assert.equal(anywayHash({ who: 'Alex DURAND' }), '#orders?stage=active&who=Alex+DURAND');
+    assert.equal(anywayHash({ who: 'Alex DURAND', pos: [{ po: '97701', company: '100001' }, { po: '97702' }, { po: 'x' }] }), '#orders?stage=active&who=Alex+DURAND&pos=100001%3A97701%2C%3A97702');
+    for (const bad of [null, 'x', {}, { po: '97701&x=1' }, { po: '97701', company: '../x' }, { who: '  ' }]) assert.equal(anywayHash(bad), '', JSON.stringify(bad));
+    assert.deepEqual(posOfParam('100001:97701,:97702,bad,1:x,a b:97703'), [{ company: '100001', po: '97701' }, { company: '', po: '97702' }]);
+    assert.deepEqual(posOfParam(''), []);
+  });
+
+  it('finds a person by their family name (in capitals), else every word, accents and case aside', () => {
+    const alex = personMatch('Alex DURAND');
+    assert.equal(alex('consultant - a. durand'), true);
+    assert.equal(alex('consultant - alex martin'), false);
+    assert.equal(personMatch('Zoé Lefèvre')('mission zoe lefevre'), true);
+    assert.equal(personMatch('Zoé Lefèvre')('mission zoe'), false);
+    assert.equal(personMatch('  '), null);
   });
 });

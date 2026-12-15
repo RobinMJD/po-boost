@@ -11,11 +11,14 @@ import { todayIso, displayNumber } from '../lib/format.js';
 import { allows, serviceName, serviceHost } from '../lib/services.js';
 import {
   LIMITS, actionOf, actionPath, followPath, snapshotReportOf, answerTitle, actionsAllowed, scopeKey, sameScope,
+  ackForSend,
 } from '../lib/service-protocol.js';
 import {
   REQUEST_KEY, serviceById, connectedServices, requestOf, outboxOf, withEntries, waitingOf, outboxCounts, acksOf,
 } from '../lib/service-state.js';
-import { viaTab, readManifest, confirmManifest, confirmedManifest, serviceTabs, siteAllowed, allowSite, disconnectSite } from '../lib/service-client.js';
+import {
+  viaTab, readManifest, confirmManifest, confirmedManifest, serviceTabs, siteAllowed, allowSite, disconnectSite, reachProblem, openService, reloadService, onServiceReady,
+} from '../lib/service-client.js';
 import { wantsPage } from '../lib/service-state.js';
 import { parsePlan } from '../lib/companion-plan.js';
 import { parseOrgAddition, addLayer, sameSettings, newSource, layersOf } from '../lib/org-merge.js';
@@ -34,6 +37,78 @@ export function problemText(service, problem, answer = null) {
 function problemBox(service, problem, answer, testId = 'svc-problem') {
   return h('div', { class: 'banner bad', role: 'alert', 'data-testid': testId, 'data-key': problem?.key || '' }, icon('alert'), h('div', { class: 'grow' }, problemText(service, problem, answer)));
 }
+
+// The service PO Boost cannot reach now (1.77.1: no tab of it, signed out there, or its tab not answering): what to do in
+// one line and one button (Open {service}, or Reload tab), and `retry()` tried again by itself each time a tab of the
+// service is ready (its page script started, its page said hello), and every 5 s for 3 minutes. `retry()` resolves to
+// null once it worked (the box then turns green: Connected to {service} · ready to send, and `onReady()`), else to the
+// problem now. { el, dispose() }.
+export function reachBox(service, problem, { retry, onReady = null, testId = 'svc-reach' }) {
+  const el = h('div', { 'data-testid': testId, role: 'status', 'aria-live': 'polite' });
+  let now = problem;
+  let busy = false;
+  let over = false;
+  const name = nameOf(service);
+  const draw = () => {
+    const reload = now?.key === 'svc.err.unreachable';
+    const act = reload
+      ? h('button', { type: 'button', class: 'btn sm', 'data-testid': 'svc-reload-tab', onclick: () => { reloadService(service); } }, icon('refresh', { size: 14 }), t('svc.reach.reload'))
+      : h('button', { type: 'button', class: 'btn sm primary', 'data-testid': 'svc-open-service', onclick: () => { openService(service); } }, icon('external', { size: 14 }), t('svc.openSite', { service: name }));
+    el.className = 'banner warn svc-reach';
+    el.dataset.state = 'waiting';
+    el.dataset.key = now?.key || '';
+    el.replaceChildren(icon('alert'), h('div', { class: 'grow' },
+      h('div', { 'data-testid': 'svc-reach-text' }, problemText(service, now)),
+      h('div', { class: 'muted sub' }, t('svc.reach.auto', { service: name }))), act);
+  };
+  const stop = onServiceReady(service, () => attempt());
+  const timer = setInterval(() => attempt(), 5000);
+  const ends = setTimeout(() => clearInterval(timer), 3 * 60e3);
+  const dispose = () => {
+    over = true;
+    stop();
+    clearInterval(timer);
+    clearTimeout(ends);
+  };
+  async function attempt() {
+    if (busy || over || !el.isConnected) {
+      if (!el.isConnected && !busy) dispose();
+      return;
+    }
+    busy = true;
+    let next;
+    try {
+      next = await retry();
+    } catch {
+      next = now;
+    }
+    busy = false;
+    if (over) return;
+    if (!next) {
+      dispose();
+      el.className = 'banner ok svc-reach';
+      el.dataset.state = 'ready';
+      el.replaceChildren(icon('checkCircle'), h('div', { class: 'grow', 'data-testid': 'svc-reach-text' }, t('svc.reach.ready', { service: name })));
+      onReady?.();
+      return;
+    }
+    // Something else than reaching it: said, no more waiting.
+    if (!reachProblem(next)) {
+      dispose();
+      el.className = 'banner bad svc-reach';
+      el.dataset.state = 'problem';
+      el.dataset.key = next.key || '';
+      el.replaceChildren(icon('alert'), h('div', { class: 'grow', 'data-testid': 'svc-reach-text' }, problemText(service, next)));
+      return;
+    }
+    now = next;
+    draw();
+  }
+  draw();
+  return { el, dispose };
+}
+// Whether the service can be reached now: null, or the problem (its options read through its tab).
+const reachNow = async (service) => (await readManifest(service)).problem || null;
 
 // The result of an offer, back to its page (counts only); nothing for a popup's request.
 export function reportResult(req, status, summary = '') {
@@ -175,7 +250,7 @@ export function manifestReview(service, read) {
 async function livePlan(ctx, service, req) {
   const got = await ensureManifest(ctx, service, { tabId: req.tabId });
   if (!got.manifest) {
-    if (got.problem) failDialog(service, got.problem, got.answer);
+    if (got.problem && failDialog(service, got.problem, got.answer, { again: () => runRequest(ctx, req), req })) return undefined;
     return reportResult(req, got.problem ? 'failed' : 'cancelled', '');
   }
   const action = actionOf(got.manifest, 'reviewPlan', allowedOf(service));
@@ -201,7 +276,7 @@ async function livePlan(ctx, service, req) {
     if (!answer.problem && answer.status === 304) answer = { ...answer, problem: { key: 'svc.err.planMissing' } };
   }
   if (answer.problem) {
-    failDialog(service, answer.problem, answer);
+    if (failDialog(service, answer.problem, answer, { again: () => runRequest(ctx, req), req })) return undefined;
     return reportResult(req, 'failed', '');
   }
   if (answer.status !== 304) {
@@ -241,14 +316,30 @@ export function planEtagOf(ctx, service, month, scope = {}) {
   return e.etag || null;
 }
 
-function failDialog(service, problem, answer) {
+// A request that could not be made. Only reaching the service is missing (1.77.1, `again`): the dialog waits for its tab
+// (reachBox), then closes and does it again by itself; closed before, the request is over (failed).
+function failDialog(service, problem, answer, { again = null, req = null } = {}) {
   const m = openModal({ title: nameOf(service), size: 'sm', testId: 'svc-fail' });
+  if (again && reachProblem(problem)) {
+    let ready = false;
+    const box = reachBox(service, problem, { retry: () => reachNow(service), onReady: () => { ready = true; setTimeout(() => { m.close(); again(); }, 600); } });
+    m.setContent(box.el);
+    m.setFooter([h('button', { type: 'button', class: 'btn', 'data-testid': 'svc-fail-close', onclick: () => m.close() }, t('g.cancel'))]);
+    const close = m.close.bind(m);
+    m.close = () => {
+      box.dispose();
+      if (!ready) reportResult(req, 'failed', '');
+      close();
+    };
+    return true;
+  }
   m.setContent(problemBox(service, problem, answer));
   m.setFooter([
-    problem?.key === 'svc.err.noTab' || problem?.key === 'svc.err.signIn'
-      ? h('button', { type: 'button', class: 'btn', 'data-testid': 'svc-open-site', onclick: () => { globalThis.chrome.tabs.create({ url: `${service.origin}/` }); m.close(); } }, icon('external', { size: 16 }), t('svc.openSite', { service: nameOf(service) })) : null,
+    reachProblem(problem)
+      ? h('button', { type: 'button', class: 'btn', 'data-testid': 'svc-open-site', onclick: () => { openService(service); m.close(); } }, icon('external', { size: 16 }), t('svc.openSite', { service: nameOf(service) })) : null,
     h('button', { type: 'button', class: 'btn primary', 'data-testid': 'svc-fail-close', onclick: () => m.close() }, t('g.close')),
   ]);
+  return false;
 }
 
 // The review's service part (ui/receipt-review.js): the results Talentia confirmed, as acknowledgments, queued; sent at
@@ -260,8 +351,12 @@ export async function afterReview(ctx, { service, tabId = null, results, date, s
     if (receiptNos.has(key)) continue;
     // Talentia's history read again: the receipt's number (the latest of that day), never guessed.
     try {
-      const order = r.group?.order || r.row.order || null;
-      const history = order ? await ctx.service.orderHistory(order) : null;
+      const base = r.group?.order || r.row.order || null;
+      // A final receipt (1.77): the PO has left the receipts list; its history is read from the list of POs received
+      // (Talentia's "Réceptionnés", where it then shows), else as it was listed.
+      let history = null;
+      if (base && r.final) history = await ctx.service.orderHistory({ ...base, source: 'received', status: '3' }).catch(() => null);
+      if (!history) history = base ? await ctx.service.orderHistory(base) : null;
       const same = (history?.receipts || []).filter((x) => x.day === date).map((x) => Number(x.n)).filter(Number.isFinite);
       if (same.length) receiptNos.set(key, Math.max(...same));
     } catch { /* left out: its number is not known */ }
@@ -279,6 +374,9 @@ export async function afterReview(ctx, { service, tabId = null, results, date, s
 // The entries `keys` of the outbox sent to `service` through its tab, one at a time: sent (201, 200 a replay), a problem
 // kept with the entry (409, 403, 404, 400: dropped only when the user asks), or a stop (sign in, acting as someone, too
 // many requests, no tab: those left waiting). Resolves to { sent, problems, stop }.
+// The service's refusals of one result, kept with it until the user drops it (1.77: the final receipts' too).
+const KEPT_PROBLEMS = Object.freeze(['svc.err.conflict', 'svc.err.ownWork', 'svc.err.poUnknown', 'svc.err.schema',
+  'svc.err.poClosed', 'svc.err.finalNotCancellable', 'svc.err.finalInvalid', 'svc.err.finalMismatch']);
 export async function sendEntries(ctx, service, keys, { tabId = null } = {}) {
   const got = await ensureManifest(ctx, service, { tabId });
   const action = got.manifest ? actionOf(got.manifest, 'sendReceipts', allowedOf(service)) : null;
@@ -292,14 +390,16 @@ export async function sendEntries(ctx, service, keys, { tabId = null } = {}) {
     const entry = all.find((e) => e.key === key && e.status !== 'sent');
     if (!entry) continue;
     const answer = await viaTab(service, {
-      method: 'POST', path: action.path, body: { json: entry.body }, idempotencyKey: entry.key, max: LIMITS.manifest,
+      // A final receipt's `final` only where the service takes it (1.77).
+      method: 'POST', path: action.path, body: { json: ackForSend(entry, got.manifest) }, idempotencyKey: entry.key, max: LIMITS.manifest,
       post: { antiforgery: got.manifest.antiforgery, headers: got.manifest.postHeaders },
     }, { tabId: got.tabId ?? tabId });
     if (!answer.problem) {
       Object.assign(entry, { status: 'sent', sentAt: Date.now(), problem: null });
       sent += 1;
-    } else if (['svc.err.conflict', 'svc.err.ownWork', 'svc.err.poUnknown', 'svc.err.schema'].includes(answer.problem.key)) {
-      Object.assign(entry, { status: 'problem', problem: answer.problem.key });
+    } else if (KEPT_PROBLEMS.includes(answer.problem.key)) {
+      // Kept with its reason (and, 1.77, the arguments it says: a PO, a day, a receipt's number), never sent again by itself.
+      Object.assign(entry, { status: 'problem', problem: answer.problem.key, problemParams: answer.problem.params || null });
       problems += 1;
     } else {
       stop = answer.problem;
@@ -321,8 +421,49 @@ export function resultSummary(entries) {
 
 // ---------------------------------------------------------------- the results waiting to send
 
+// The results waiting for `service`, sent on request. Its tab not reached (1.77.1): said at once, with Open {service} (or
+// Reload tab), and tried again by itself as its tab gets ready: green then, Connected to {service} · ready to send; sent
+// by itself when Send was already clicked.
 export function outboxDialog(ctx, service, { tabId = null } = {}) {
   const m = openModal({ title: t('svc.ob.title', { service: nameOf(service) }), size: 'md', testId: 'svc-outbox' });
+  // Its connection: what reachBox says while the service is not reached, the line saying it is once it is.
+  const conn = h('div', { 'data-testid': 'svc-ob-conn' });
+  let reach = null;
+  let armed = false;
+  let sending = false;
+  const close = m.close.bind(m);
+  m.close = () => {
+    reach?.dispose();
+    close();
+  };
+  const waitingNow = async () => outboxOf(await store.get(store.KEYS.serviceOutbox, [])).filter((e) => e.service === service.id && e.status === 'waiting');
+  function waitFor(problem) {
+    reach?.dispose();
+    reach = reachBox(service, problem, {
+      testId: 'svc-ob-reach',
+      retry: async () => {
+        if (!armed) return reachNow(service);
+        // Send was clicked: sent now, by itself.
+        const out = await send();
+        if (out.stop && reachProblem(out.stop)) return out.stop;
+        draw(said(out));
+        return null;
+      },
+      onReady: () => { armed = false; },
+    });
+    conn.replaceChildren(reach.el);
+  }
+  const said = (out) => (out.stop ? problemBox(service, out.stop, out.answer, 'svc-ob-stop')
+    : h('div', { class: `banner ${out.problems ? 'warn' : 'ok'}`, 'data-testid': 'svc-ob-done' }, icon(out.problems ? 'alert' : 'checkCircle'),
+      h('span', { class: 'grow' }, t('svc.ob.sent', { service: nameOf(service), n: out.sent }), out.problems ? ` ${tn('svc.ob.problems', out.problems)}` : '')));
+  async function send() {
+    sending = true;
+    try {
+      return await sendEntries(ctx, service, (await waitingNow()).map((e) => e.key), { tabId });
+    } finally {
+      sending = false;
+    }
+  }
   const draw = async (note = null) => {
     const list = outboxOf(await store.get(store.KEYS.serviceOutbox, [])).filter((e) => e.service === service.id && e.status !== 'sent');
     const waiting = list.filter((e) => e.status === 'waiting');
@@ -330,30 +471,51 @@ export function outboxDialog(ctx, service, { tabId = null } = {}) {
     const c = outboxCounts(waiting);
     m.setContent(h('div', { class: 'svc-outbox' },
       h('p', null, t('svc.ob.text', { service: nameOf(service) })),
+      waiting.length ? conn : null,
       note,
       waiting.length ? h('p', { 'data-testid': 'svc-ob-counts' }, [tn('svc.sum.receipts', c.receipts), tn('rpr.t.lines', c.lines), tn('svc.sum.days', c.days, { qty: displayNumber(c.days, getLanguage()) }),
         c.feedback ? tn('svc.ob.feedback', c.feedback) : null].filter(Boolean).join(' · ')) : h('p', { class: 'muted', 'data-testid': 'svc-ob-none' }, t('svc.ob.none')),
       withProblems.length ? h('ul', { class: 'svc-ob-problems', 'data-testid': 'svc-ob-problems' }, ...withProblems.map((e) => h('li', { 'data-testid': 'svc-ob-problem', 'data-key': e.problem },
-        h('span', null, `PO ${e.body.poNumber}${e.body.talentiaReceiptNo ? ` · ${t('svc.ob.receiptNo', { n: e.body.talentiaReceiptNo })}` : ''}: `, t(e.problem, { service: nameOf(service) })), ' ',
+        h('span', null, `PO ${e.body.poNumber}${e.body.talentiaReceiptNo ? ` · ${t('svc.ob.receiptNo', { n: e.body.talentiaReceiptNo })}` : ''}: `, t(e.problem, { service: nameOf(service), po: '—', on: '—', receiptNo: '—', ...(e.problemParams || {}) })), ' ',
         h('button', {
           type: 'button', class: 'btn sm ghost', 'data-testid': 'svc-ob-drop',
           onclick: async () => { await store.update(store.KEYS.serviceOutbox, (v) => outboxOf(v).filter((x) => x.key !== e.key), []); ctx.planEvents?.dispatchEvent(new Event('outbox')); draw(); },
         }, t('svc.ob.drop'))))) : null));
+    if (!waiting.length) {
+      reach?.dispose();
+      conn.replaceChildren();
+    }
     m.setFooter([
       h('button', { type: 'button', class: 'btn', 'data-testid': 'svc-ob-close', onclick: () => m.close() }, t('g.close')),
       waiting.length ? h('button', {
         type: 'button', class: 'btn primary', 'data-testid': 'svc-ob-send',
         onclick: busyClick(async () => {
-          const out = await sendEntries(ctx, service, waiting.map((e) => e.key), { tabId });
-          const said = out.stop ? problemBox(service, out.stop, out.answer, 'svc-ob-stop')
-            : h('div', { class: `banner ${out.problems ? 'warn' : 'ok'}`, 'data-testid': 'svc-ob-done' }, icon(out.problems ? 'alert' : 'checkCircle'),
-              h('span', { class: 'grow' }, t('svc.ob.sent', { service: nameOf(service), n: out.sent }), out.problems ? ` ${tn('svc.ob.problems', out.problems)}` : ''));
-          draw(said);
+          if (sending) return;
+          const out = await send();
+          // Not reached: waited for, then sent by itself.
+          if (out.stop && reachProblem(out.stop)) {
+            armed = true;
+            waitFor(out.stop);
+            draw();
+            return;
+          }
+          reach?.dispose();
+          conn.replaceChildren();
+          draw(said(out));
         }),
       }, icon('send', { size: 16 }), tn('svc.ob.send', waiting.length)) : null,
     ]);
   };
   draw();
+  // Its tab checked at once (its options read): not reached, said before anything is clicked.
+  waitingNow().then(async (waiting) => {
+    if (!waiting.length) return;
+    const problem = await reachNow(service);
+    if (!m.open || armed) return;
+    if (problem && reachProblem(problem)) waitFor(problem);
+    else if (!problem) conn.replaceChildren(h('div', { class: 'banner ok svc-reach', 'data-testid': 'svc-ob-reach', 'data-state': 'ready' }, icon('checkCircle'),
+      h('div', { class: 'grow', 'data-testid': 'svc-reach-text' }, t('svc.reach.ready', { service: nameOf(service) }))));
+  }).catch(() => {});
   return m;
 }
 
@@ -368,7 +530,7 @@ export async function waitingResults(ctx) {
 async function sendSnapshot(ctx, service, req) {
   const got = await ensureManifest(ctx, service, { tabId: req.tabId });
   if (!got.manifest) {
-    if (got.problem) failDialog(service, got.problem, got.answer);
+    if (got.problem && failDialog(service, got.problem, got.answer, { again: () => runRequest(ctx, req), req })) return undefined;
     return reportResult(req, got.problem ? 'failed' : 'cancelled', '');
   }
   const action = actionOf(got.manifest, 'sendSnapshot', allowedOf(service));
@@ -403,6 +565,7 @@ async function sendSnapshot(ctx, service, req) {
       };
       const close = m.close.bind(m);
       m.close = () => {
+        reach?.dispose();
         if (dryRun) discard();
         end('cancelled');
         close();
@@ -412,13 +575,30 @@ async function sendSnapshot(ctx, service, req) {
         h('p', null, t('svc.snap.what', { service: nameOf(service) })),
         h('p', { 'data-testid': 'svc-snap-counts' }, h('b', null, counts)),
         h('p', { class: 'help' }, t('svc.snap.fields'))));
+      const post = () => viaTab(service, {
+        method: 'POST', path: action.path, max: LIMITS.body, body: { file: { name: 'companion-snapshot.json', text } },
+        post: { antiforgery: got.manifest.antiforgery, headers: got.manifest.postHeaders },
+      }, { tabId: got.tabId });
+      let reach = null;
       const sendBtn = h('button', {
         type: 'button', class: 'btn primary', 'data-testid': 'svc-snap-send',
         onclick: busyClick(async () => {
-          const answer = await viaTab(service, {
-            method: 'POST', path: action.path, max: LIMITS.body, body: { file: { name: 'companion-snapshot.json', text } },
-            post: { antiforgery: got.manifest.antiforgery, headers: got.manifest.postHeaders },
-          }, { tabId: got.tabId });
+          const answer = await post();
+          // Its tab not reached (1.77.1): waited for, then sent by itself.
+          if (reachProblem(answer.problem)) {
+            reach?.dispose();
+            reach = reachBox(service, answer.problem, {
+              retry: async () => {
+                const again = await post();
+                if (again.problem) return again.problem;
+                dryRun = snapshotReportOf(again.json);
+                setTimeout(() => showDryRun(), 600);
+                return null;
+              },
+            });
+            m.setContent(h('div', { class: 'svc-snap' }, reach.el));
+            return;
+          }
           if (answer.problem) {
             m.setContent(problemBox(service, answer.problem, answer));
             m.setFooter([h('button', { type: 'button', class: 'btn primary', 'data-testid': 'svc-snap-close', onclick: () => { end('failed'); close(); } }, t('g.close'))]);
@@ -505,7 +685,7 @@ function listsRead(ctx, ms = 90e3) {
 async function refreshSettings(ctx, service, req) {
   const got = await ensureManifest(ctx, service, { tabId: req.tabId });
   if (!got.manifest) {
-    if (got.problem) failDialog(service, got.problem, got.answer);
+    if (got.problem && failDialog(service, got.problem, got.answer, { again: () => runRequest(ctx, req), req })) return undefined;
     return reportResult(req, got.problem ? 'failed' : 'cancelled', '');
   }
   const action = actionOf(got.manifest, 'refreshSettings', allowedOf(service));
@@ -515,7 +695,7 @@ async function refreshSettings(ctx, service, req) {
   }
   const read = await readSettingsVia(service, action.path, { tabId: got.tabId });
   if (read.problem) {
-    failDialog(service, read.problem, read.answer);
+    if (failDialog(service, read.problem, read.answer, { again: () => runRequest(ctx, req), req })) return undefined;
     return reportResult(req, 'failed', '');
   }
   const org = ctx.config.org;
@@ -588,9 +768,13 @@ export function serviceConnection(ctx, service) {
     const actions = [];
     if (!tabs.length || problem?.problem?.key === 'svc.err.noTab') {
       box.replaceChildren(state('open', 'muted', t('svc.c.allowed'), ' · ', t('svc.c.openSignIn', { service: name })));
-      actions.push(h('button', { type: 'button', class: 'btn', 'data-testid': 'svc-open-site', onclick: () => globalThis.chrome.tabs.create({ url: `${service.origin}/` }) }, icon('external', { size: 16 }), t('svc.openSite', { service: name })));
+      actions.push(h('button', { type: 'button', class: 'btn', 'data-testid': 'svc-open-site', onclick: () => openService(service) }, icon('external', { size: 16 }), t('svc.openSite', { service: name })));
     } else if (problem) {
       box.replaceChildren(state('problem', 'bad', problemText(service, problem.problem, problem.answer)));
+      // Its tab not reached even with PO Boost's page script started again there (1.77.1): reloading it helps.
+      if (problem.problem?.key === 'svc.err.unreachable') {
+        actions.push(h('button', { type: 'button', class: 'btn', 'data-testid': 'svc-reload-tab', onclick: busyClick(async () => { await reloadService(service); }) }, icon('refresh', { size: 16 }), t('svc.reach.reload')));
+      }
     } else {
       const mf = signed.manifest;
       box.replaceChildren(state('connected', 'ok', mf.user?.name ? t('svc.c.signedInAs', { name: mf.user.name }) : t('svc.c.signedIn')),

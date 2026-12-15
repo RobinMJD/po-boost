@@ -137,6 +137,32 @@ export function receiptPageOf(html, sid) {
   };
 }
 
+// Talentia's form of a total receipt ("Réception totale", 1.77, docs/talentia-api §7.4, observed 2026-12-10 and 2026-12-15):
+// the form named engCriteresReceptionTotaleForm posting to `action` (the path and query PO Boost expects, its window's
+// sessionId; an action written relative to the page is read as the browser reads it, from `page`, the address the form was
+// asked at). Gives its fields as Talentia filled them: { name (its __formJveName), csrf, number, poDate (DD/MM/YYYY), left
+// (what is left to receive, its text: "17 835,00"), date (the receipt date, DD/MM/YYYY), note, blocking, blockingInput },
+// else null (another page, another form, or a form posting elsewhere).
+export function totalReceiptFormOf(html, { action, page }) {
+  const text = String(html || '');
+  const tag = /<form\b[^<>]*\bname="engCriteresReceptionTotaleForm"[^<>]*>/i.exec(text)?.[0];
+  if (!tag) return null;
+  const base = 'https://talentia.invalid';
+  let posts = null;
+  try {
+    const u = new URL(decodeEntities(/\baction="([^"]*)"/i.exec(tag)?.[1] || ''), new URL(String(page || '/'), base));
+    posts = u.origin === base ? `${u.pathname}${u.search}` : null;
+  } catch {
+    posts = null;
+  }
+  if (!posts || posts !== action) return null;
+  const value = (name) => extractInputValue(text, name) ?? '';
+  return {
+    name: value('__formJveName'), csrf: extractCsrf(text) || '', number: value('numeroEngagement'), poDate: value('dateEngagement'), left: value('montantReceptionne'),
+    date: value('dateReception'), note: value('bonLivraison'), blocking: value('fkCodeBlocage'), blockingInput: value('fkCodeBlocage_input'),
+  };
+}
+
 // The page's breadcrumb ("ENRDE - Gestion de réception des engagements › Recherche"), else its title; '' for none.
 export function pageTrail(html) {
   const text = String(html || '');

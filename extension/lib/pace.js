@@ -264,7 +264,8 @@ const TONES = Object.freeze({
 //   time     { total, elapsed, left, share, startsIn, endedAgo } in days, when the period is known
 //   expected what time alone would have received by today (pro rata); gap: received − expected
 //   atEnd    behind: what this pace receives by the end; runsOutOn: ahead, the day this pace uses the PO up
-export function receivedPace({ amount = 0, received = 0, invoiced = 0, closed = false, approved = true } = {}, period = null, today = todayIso()) {
+// `auto` (1.78): received automatically by Talentia when invoiced: no pace against time, said so.
+export function receivedPace({ amount = 0, received = 0, invoiced = 0, closed = false, approved = true, auto = false } = {}, period = null, today = todayIso()) {
   const ordered = Math.max(0, Number(amount) || 0);
   const got = Math.max(0, Number(received) || 0);
   const billed = Math.max(0, Number(invoiced) || 0);
@@ -288,6 +289,7 @@ export function receivedPace({ amount = 0, received = 0, invoiced = 0, closed = 
   else if (got > ordered + CENT) status = 'over';
   else if (got >= ordered - CENT) status = 'done';
   else if (closed) status = 'closed';
+  else if (auto) status = 'auto';
   else if (!approved && got <= 0) status = 'pending';
   else if (!pace.time) status = 'noPeriod';
   else {

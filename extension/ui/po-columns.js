@@ -3,6 +3,7 @@
 // 'record', o (a Talentia list row, or one made from the ledger or from a send record), sent (PO Boost's send record, or
 // null), src (what the status cells read), life, stage }.
 // `env`: { ctx, lang, on(feature), marks(), periods, stage, open(row, focus), onCheck(row) }.
+import { manualReceiptOf } from '../lib/auto-receipt.js';
 import { h, icon, keepFocus } from './dom.js';
 import { openModal } from './components.js';
 import { t, tn } from '../lib/i18n.js';
@@ -195,6 +196,8 @@ export const COLUMNS = Object.freeze({
   costCenter: text((r) => r.o.raw?.fkAxe0, 'or.col.costCenter'),
   project: text((r) => r.o.raw?.fkAxe1, 'or.col.project'),
   nature: text((r) => r.o.nature, 'or.col.nature'),
+  // Whether Talentia has it received by hand (1.78): Yes, No (received automatically on the invoice), blank when unknown.
+  manualReceipt: text((r) => { const m = manualReceiptOf(r.o); return m == null ? '' : t(m ? 'rp.yes' : 'rp.no'); }, 'or.col.manualReceipt'),
   // Its owner (1.66): as set (Talentia's text, or this browser's), else its requester, quieter. Sorted by the owner its
   // list row was told (lib/owner.js tagOwners), else its requester.
   owner: {

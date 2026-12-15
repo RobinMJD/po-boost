@@ -9,6 +9,9 @@
 // context is not learnt (`contextDelay`), the plan for the offer's month filtered by person (each item that person's
 // share: `<ref>/p/<12 hex>`), PO (and its company) or line, an ETag per month and filter, `validated`/`received`, 404
 // `not-found` out of scope, 400 `plan.filter-invalid` for another shape, the manifest's `user.firstName`.
+// Tracker 0.33.0 (1.77): the manifest's `features` (`finalReceipt`, scenario `finalReceipt`), `final` on acknowledgments
+// (the closing receipt, its other acknowledgments, `po-closed-in-talentia`, `final-mismatch`, `final-not-cancellable`,
+// `final-invalid`), a closed PO never offered again, and a person page's `pos` (setPeople: `{ id, name, pos }`).
 // Usage: const t = await startMockTracker({ port: 0 }); … t.setPlan(plan); t.setScenario({ actAs: true }); await t.close();
 import http from 'node:http';
 import crypto from 'node:crypto';
@@ -19,6 +22,7 @@ const json = (res, status, body, headers = {}) => {
   res.end(body === undefined ? '' : JSON.stringify(body));
 };
 const problem = (res, status, code, title = code) => json(res, status, { status, title, code, args: {}, traceId: crypto.randomUUID() });
+const problemArgs = (res, status, code, args) => json(res, status, { status, title: code, code, args, traceId: crypto.randomUUID() });
 
 export async function startMockTracker({ port = 0, host = '127.0.0.1', name = 'Example tracker', userName = 'Jane DOE', settings = null } = {}) {
   if (!LOOPBACK.has(host)) throw new Error(`mock-tracker: ${host} is not this computer`);
@@ -28,10 +32,12 @@ export async function startMockTracker({ port = 0, host = '127.0.0.1', name = 'E
     plan: null,
     planEtag: null,
     receipts: new Map(), // idempotency key → { content, answer, msg }
+    // Tracker 0.33.0 (1.77): the POs a final receipt closed (company|poNumber → { on, receiptNo, talentiaUser }).
+    closedPos: new Map(),
     snapshots: new Map(), // id → dto
     people: [], // { id, name } the user may receive for
     calls: [], // { method, path, headers, body }
-    scenario: { contextDelay: 0, filterInvalid: false, actAs: false, rateLimit: 60, ownWork: [], unknownPos: [], schemaInvalid: false, failPlanWindow: null, dropActions: [], refuseSameOrigin: false, relabel: null, moveReceipts: false, version: false, forbidden: false, badToken: false, notModified: false },
+    scenario: { finalReceipt: true, contextDelay: 0, filterInvalid: false, actAs: false, rateLimit: 60, ownWork: [], unknownPos: [], schemaInvalid: false, failPlanWindow: null, dropActions: [], refuseSameOrigin: false, relabel: null, moveReceipts: false, version: false, forbidden: false, badToken: false, notModified: false },
     rate: [],
     settings,
   };
@@ -59,7 +65,8 @@ export async function startMockTracker({ port = 0, host = '127.0.0.1', name = 'E
     // The month PO Boost receives now: the plan's (its own month), as the tracker's open month.
     const month = state.plan?.month || new Date().toISOString().slice(0, 7);
     return {
-      schema: 'companion.manifest', version: 1, revision: state.revision, provider: { name, version: '0.30.0' }, user: { name: user, firstName: user.split(' ')[0] },
+      schema: 'companion.manifest', version: 1, revision: state.revision, provider: { name, version: state.scenario.finalReceipt ? '0.33.0' : '0.30.0' }, user: { name: user, firstName: user.split(' ')[0] },
+      ...(state.scenario.finalReceipt ? { features: ['finalReceipt', 'somethingLater'] } : {}),
       openMonth: month, closesOn: `${month}-28`,
       antiforgery: { path: '/api/antiforgery', header: 'X-XSRF-TOKEN', field: 'token' }, postHeaders: { 'X-Act-As-Session': 'none' },
       actions: all.filter((a) => !state.scenario.dropActions.includes(a.id)).map((a) => (state.scenario.relabel && a.id === 'reviewPlan' ? { ...a, label: state.scenario.relabel } : a)),
@@ -96,7 +103,11 @@ button.ghost{background:#fff;color:#2456d8}#setup{display:none}#log{font-size:13
     const q = new URLSearchParams(location.search);
     // (Path segments, not regular expressions: this script is written inside a template string.)
     const parts = p.split('/').filter(Boolean);
-    if (parts[0] === 'team' && parts.length === 2) return { kind: 'person', personId: parts[1], personName: (PEOPLE.find((x) => x.id === parts[1]) || { name: 'Unknown PERSON' }).name };
+    if (parts[0] === 'team' && parts.length === 2) {
+      // 0.33.0: the person's POs the viewer may receive (10 at most), omitted when none.
+      const who = PEOPLE.find((x) => x.id === parts[1]) || { name: 'Unknown PERSON' };
+      return { kind: 'person', personId: parts[1], personName: who.name, ...(who.pos && who.pos.length ? { pos: who.pos.slice(0, 10) } : {}) };
+    }
     if (p === '/pos' && q.get('po')) return { kind: 'po', po: q.get('po'), company: '100001', ...(q.get('line') ? { line: q.get('line') } : {}) };
     if (p === '/pos' && q.get('tab') && q.get('tab') !== 'receive') return { kind: 'none' };
     if (p === '/own') return { kind: 'none' };
@@ -251,7 +262,8 @@ button.ghost{background:#fff;color:#2456d8}#setup{display:none}#log{font-size:13
         // One filter: a person; or a PO, with its company or one of its lines. Anything else: 400 plan.filter-invalid.
         if (state.scenario.filterInvalid || (personId && (po || company || line)) || ((company || line) && !po) || (company && line)) return problem(res, 400, 'plan.filter-invalid');
         const strip = (it) => { const { shares, lineNo, ...rest } = it; return rest; };
-        let items = state.plan.items;
+        // A PO a final receipt closed is never offered again (0.33.0).
+        let items = state.plan.items.filter((it) => !state.closedPos.has(`${it.company}|${it.poNumber}`));
         if (personId) {
           if (!state.people.some((x) => x.id === personId)) return problem(res, 404, 'not-found');
           items = items.flatMap((it) => (it.shares || []).filter((sh) => sh.personId === personId)
@@ -281,8 +293,26 @@ button.ghost{background:#fff;color:#2456d8}#setup{display:none}#log{font-size:13
         const key = req.headers['idempotency-key'] || `${msg.company}:${msg.poNumber}`;
         const content = JSON.stringify(msg);
         const kept = state.receipts.get(key);
+        // A replay: the same answer, as a 200.
         if (kept) return kept.content === content ? json(res, 200, kept.answer) : problem(res, 409, 'poboost.idempotency-conflict');
-        const answer = { receiptId: msg.outcome === 'received' ? crypto.randomUUID() : null, lineBalances: msg.lines.map((l) => ({ lineId: l.lineId, receivedDays: l.quantity || 0, plannedLeftDays: 0 })) };
+        // Final receipts (0.33.0): `final: true` only, only on a received and verified receipt; before 0.33.0 an unknown
+        // field. One receipt is (company, poNumber, talentiaReceiptNo).
+        if ('final' in msg && !state.scenario.finalReceipt) return problem(res, 400, 'poboost.schema-invalid');
+        if ('final' in msg && (msg.final !== true || msg.outcome !== 'received' || msg.verified !== true)) return problem(res, 400, 'poboost.final-invalid');
+        const po = `${msg.company}|${msg.poNumber}`;
+        const closed = state.closedPos.get(po);
+        const receiptNo = String(msg.talentiaReceiptNo ?? '');
+        if (closed && msg.outcome === 'received') {
+          if (receiptNo !== closed.receiptNo) return problemArgs(res, 409, 'poboost.po-closed-in-talentia', { po: msg.poNumber, on: closed.on });
+          if (msg.final !== true) return problemArgs(res, 409, 'poboost.final-mismatch', { po: msg.poNumber, receiptNo });
+        }
+        if (closed && msg.outcome === 'cancelled' && receiptNo === closed.receiptNo) return problem(res, 409, 'poboost.final-not-cancellable');
+        if (msg.final === true && !closed) state.closedPos.set(po, { on: msg.date, receiptNo, talentiaUser: msg.talentiaUser });
+        const shut = msg.final === true ? state.closedPos.get(po) : null;
+        const answer = {
+          receiptId: msg.outcome === 'received' ? crypto.randomUUID() : null, lineBalances: msg.lines.map((l) => ({ lineId: l.lineId, receivedDays: l.quantity || 0, plannedLeftDays: 0 })),
+          ...(shut ? { final: true, poClosedInTalentia: { on: shut.on, receiptNo: shut.receiptNo, talentiaUser: shut.talentiaUser } } : {}),
+        };
         state.receipts.set(key, { content, answer, msg });
         return json(res, 201, answer);
       }

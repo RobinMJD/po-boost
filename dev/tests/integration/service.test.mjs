@@ -157,7 +157,8 @@ describe('lookups', () => {
     const { service } = await connectedService(t);
     assert.deepEqual((await service.listNatures('IT_DIGITAL')).map((n) => n.code), ['AUTRE', 'IMMO', 'LOYER']);
     assert.deepEqual(await service.natureDetails('AUTRE'), { label: 'AUTRE', manualReceipt: true });
-    assert.equal((await service.natureDetails('IMMO')).manualReceipt, false);
+    assert.equal((await service.natureDetails('IMMO')).manualReceipt, true);
+    assert.equal((await service.natureDetails('LOYER')).manualReceipt, false, 'received automatically when invoiced');
   });
 
   it('lists companies', async (t) => {
@@ -1455,7 +1456,7 @@ describe('what a PO\'s page reads, kept for the page (1.66)', () => {
     const lines = await service.orderLines(order);
     assert.deepEqual([views() - viewsBefore, service.viewedOnce(order)], [1, true]);
     const notes = await service.sharedNotes(order);
-    assert.deepEqual(service.cachedDetail('lines', order), { fn: 'ENRDE', lines: lines.lines, offered: lines.offered, fromReceipt: false }, 'without its window');
+    assert.deepEqual(service.cachedDetail('lines', order), { fn: 'ENRDE', lines: lines.lines, offered: lines.offered, totalOffered: true, finalOffered: true, cancelOffered: lines.cancelOffered, fromReceipt: false }, 'without its window');
     assert.deepEqual([service.cachedDetail('history', order), service.cachedDetail('notes', order)], [history, notes]);
     assert.equal(service.cachedDetail('lines', { ...order, number: '96302', id: '9' }), undefined, 'another PO: none');
     // Written to: forgotten, and a read begun before the write ends is not kept either.

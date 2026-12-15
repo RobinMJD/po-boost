@@ -132,6 +132,8 @@ const PATHS = Object.freeze({
   receiptCancel: `${E}/engagement/enggestion/engEngagementLigne/receptionAnnulation.action`,
   // "Solder" (observed 2026-12-11): a GET from the PO management list's "Tous" row menu.
   solder: `${E}/engagement/enggestion/engEngagementEntete/solder.action`,
+  // "Réception totale" (1.77, observed 2026-12-10 and 2026-12-15): its form posts here.
+  totalReceipt: `${E}/engagement/enggestion/enrdeReceptionTotale/create.action`,
   revision: `${E}/engagement/enggestion/engEngagementEntete/revision.action`,
   listViews: `${APP}/services/private/api/listviews`,
   revisionAction: `${APP}/services/private/api/engrevision/listaction`,
@@ -214,6 +216,12 @@ export const DEFAULT_SCENARIO = Object.freeze({
   // the row menu offers no "Solder".
   solder: null,
   solderHidden: false,
+  // "Réception totale" (1.77): null (books everything left), 'amount' (its form says another amount left: 100 more),
+  // 'fail' (HTTP 500, nothing), 'lost' (books, then HTTP 500), 'refused' (the list page with an alert, nothing) or 'ignore'
+  // (the list page, nothing); totalHidden / finalHidden: the row menu offers no "Réception totale" / "avec blocage".
+  totalReceipt: null,
+  totalHidden: false,
+  finalHidden: false,
 });
 
 // ---------------------------------------------------------------- state
@@ -1092,7 +1100,10 @@ function listAction(ctx) {
   const offered = JSON.parse(render(fixture('listaction.json'), { PO_ID: encodeURIComponent(String(id)), SID: sid }));
   if ((f.fn || 'ENGDE') === 'ENRDE') {
     const order = findOrder(ctx.state, id);
-    offered.data = enrdeActions(id, sid, { view: ctx.state.scenario.receptionActions === 'view', received: Number(order?.raw.montantReception) > 0, status: order?.raw.statusEngagement, closed: !!order && isSolde(order) });
+    offered.data = enrdeActions(id, sid, {
+      view: ctx.state.scenario.receptionActions === 'view', received: Number(order?.raw.montantReception) > 0, status: order?.raw.statusEngagement, closed: !!order && isSolde(order),
+      blocked: String(order?.raw.isBloque) === 'true', total: !ctx.state.scenario.totalHidden, final: !ctx.state.scenario.finalHidden,
+    });
   } else if (f.listMode === 'all') {
     const order = findOrder(ctx.state, id);
     offered.data = engdeAllActions(id, sid, { solder: !!order && ['2', '3'].includes(order.raw.statusEngagement) && !isSolde(order) && !ctx.state.scenario.solderHidden });
@@ -1628,7 +1639,9 @@ function tableAction(ctx) {
 
 function viewOrder(ctx) {
   if (ctx.query.get('FROM_MENU_RECEPTION_PARTIELLE') === 'true') return receiptPage(ctx);
-  // Never captured: a client must not open them.
+  // "Réception avec blocage" (1.77, observed 2026-12-15): the same receipt page, a final receipt.
+  if (ctx.query.get('FROM_MENU_RECEPTION_BLOCAGE') === 'true') return receiptPage(ctx, { final: true });
+  if (ctx.query.get('FROM_MENU_RECEPTION_TOTALE') === 'true') return totalReceiptPage(ctx);
   if (ctx.query.has('FROM_MENU_RECEPTION_TOTALE') || ctx.query.has('FROM_MENU_RECEPTION_BLOCAGE')) return talentia500(ctx);
   const f = fnSession(ctx.session, ctx.query.get('sessionId'));
   const order = findOrder(ctx.state, ctx.query.get('id'));
@@ -1644,9 +1657,11 @@ function viewOrder(ctx) {
 
 // The row actions of ENRDE as captured, in that order;
 // "Réception Annulation" only once something was received.
-// A PO received in full (status 3, observed 2026-11-30): its view, history, attachments, texts and "Réception Annulation"
-// only; a closed one (not captured): no receipt action.
-function enrdeActions(id, sid, { view, received, status = '2', closed = false }) {
+// A PO received in full (status 3, observed 2026-11-30; after a "Réception totale" too, observed 2026-12-15): its view,
+// history, attachments, texts and "Réception Annulation" only; after a final receipt ("Réception avec blocage", status 3
+// with isBloque, observed 2026-12-15): its view, history, attachments and texts only; a closed one (not captured): no
+// receipt action.
+function enrdeActions(id, sid, { view, received, status = '2', closed = false, blocked = false, total = true, final = true }) {
   const open = String(status) === '2' && !closed;
   const base = '/engagement/enggestion/engagement/enggestion';
   const q = encodeURIComponent(String(id));
@@ -1659,10 +1674,10 @@ function enrdeActions(id, sid, { view, received, status = '2', closed = false })
     action('Révision', `${base}/engEngagementEntete/revision.action?id=${q}&sessionId=${sid}&push=true`),
     action('Pièces jointes', `${base}/visualisationEngagement/piecesJointes.action?entityName=EngEngagementEntete&id=${q}&sessionId=${sid}&TEMP_ATTACHMENT=false&push=true`),
     action('Textes', `${base}/visualisationEngagement/textes.action?entityName=EngEngagementEntete&id=${q}&sessionId=${sid}&TEMP_ATTACHMENT=false&push=true`),
-    open ? action('Réception avec blocage', `${base}/engEngagementLigne/initSaisie.action?FROM_MENU_RECEPTION_BLOCAGE=true&id=${q}&sessionId=${sid}`) : null,
+    open && final ? action('Réception avec blocage', `${base}/engEngagementLigne/initSaisie.action?FROM_MENU_RECEPTION_BLOCAGE=true&id=${q}&sessionId=${sid}`) : null,
     open ? action('Réception partielle', `${base}/engEngagementLigne/initSaisie.action?id=${q}&sessionId=${sid}&FROM_MENU_RECEPTION_PARTIELLE=true`) : null,
-    open ? action('Réception totale', `${base}/engEngagementLigne/initSaisie.action?FROM_MENU_RECEPTION_TOTALE=true&id=${q}&sessionId=${sid}&operation=create&push=true`) : null,
-    received && !closed ? action('Réception Annulation', `${base}/engEngagementLigne/receptionAnnulation.action?id=${q}&sessionId=${sid}&push=true`) : null,
+    open && total ? action('Réception totale', `${base}/engEngagementLigne/initSaisie.action?FROM_MENU_RECEPTION_TOTALE=true&id=${q}&sessionId=${sid}&operation=create&push=true`) : null,
+    received && !closed && !blocked ? action('Réception Annulation', `${base}/engEngagementLigne/receptionAnnulation.action?id=${q}&sessionId=${sid}&push=true`) : null,
   ].filter(Boolean);
 }
 
@@ -1746,7 +1761,7 @@ function receivedBefore(order, line) {
 
 // "Réception partielle": the receipt page, and the working copy of the PO's lines for this receipt (what is still
 // expected; this receipt starts at 0, observed).
-function receiptPage(ctx) {
+function receiptPage(ctx, { final = false } = {}) {
   const f = fnSession(ctx.session, ctx.query.get('sessionId'));
   const order = findOrder(ctx.state, ctx.query.get('id'));
   if (!order || f.fn !== 'ENRDE' || !toReceive(order)) return talentia500(ctx);
@@ -1770,7 +1785,7 @@ function receiptPage(ctx) {
       quantiteRecu: 0, quantiteRefus: 0, motifRefus: '', montantRecu: 0, quantiteReceptionne: 0, montantReceptionne: 0, status: null, message: '',
     };
   });
-  f.receipt = { orderId: order.raw.id, date: dateParts().fr, rows };
+  f.receipt = { orderId: order.raw.id, date: dateParts().fr, rows, final };
   const formSid = ctx.state.scenario.receiptPage === 'otherWindow' ? `${Number(String(f.sid).split('.')[0]) + 40}.1` : f.sid;
   Object.assign(f, { page: 'receipt', entry: null, viewOrderId: null });
   const totals = receiptTotals(f.receipt);
@@ -1792,6 +1807,69 @@ ${input('bonLivraison', '', 'maxlength="15"')}
 <button type="submit" role="button" id="receptEng" name="receptEng" value="Réceptionner" title="Réceptionner">Réceptionner</button>
 </form></body></html>`;
   return html(ctx, 200, page);
+}
+
+// "Réception totale" (1.77, observed 2026-12-10 and 2026-12-15): one small form for the whole PO, its number, date and
+// what is left to receive read-only, today's date, an empty delivery note and blocking code; buttons Valider and Annuler.
+// Whether opening it holds the PO is not known: here it does not.
+function totalReceiptPage(ctx) {
+  const f = fnSession(ctx.session, ctx.query.get('sessionId'));
+  const order = findOrder(ctx.state, ctx.query.get('id'));
+  if (!order || f.fn !== 'ENRDE' || !toReceive(order) || ctx.query.get('operation') !== 'create' || ctx.query.get('push') !== 'true') return talentia500(ctx);
+  const left = round2(Number(order.raw.montantEngage || 0) - Number(order.raw.montantReception || 0)) + (ctx.state.scenario.totalReceipt === 'amount' ? 100 : 0);
+  f.total = { orderId: order.raw.id, left: frAmount(left) };
+  Object.assign(f, { page: 'totalReceipt', entry: null, viewOrderId: null });
+  const input = (name, value, extra = '') => `<input id="${name}" name="${name}" value="${value}" type="text" autocomplete="off" ${extra}/>`;
+  const page = `<!DOCTYPE html><html lang="fr"><head><meta charset="UTF-8"><title>Talentia Finance</title></head><body>
+<ol class="breadcrumb"><li>ENRDE - Gestion de réception des engagements</li><li>Recherche</li><li>Réception totale</li></ol>
+<form name="engCriteresReceptionTotaleForm" method="POST" action="${PATHS.totalReceipt}?sessionId=${f.sid}" class="form" id="tsweHtml5FormId">
+<input type="hidden" name="sessionId" id="__com.lswe.sessionId__" value="${f.sid}"/>
+<input id="CSRFTOKEN" type="hidden" name="CSRFTOKEN" value="${ctx.session.csrf}"/>
+<input type="hidden" name="__formJveName" id="__formJveName" value="engCriteresReceptionTotaleForm"/>
+${input('numeroEngagement', order.raw.numeroEngagement, 'readonly="true"')}
+${input('dateEngagement', isoToFr(order.raw.dateEngagement || ''), 'readonly="true"')}
+${input('montantReceptionne', f.total.left, 'readonly="true" data-tswe-type="numeric"')}
+<input data-tswe-widget="tsweKendoDate" id="dateReception" name="dateReception" value="${dateParts().fr}" type="text" required="" />
+${input('bonLivraison', '', 'maxlength="15"')}
+<input type="text" autocomplete="off" data-tswe-widget="tsweExtendedCombo" maxlength="5" value="" data-tswe-entity="CodeBlocage" id="fkCodeBlocage" name="fkCodeBlocage" />
+<button type="submit" name="validate" value="Valider">Valider</button><button type="button" name="cancel">Annuler</button>
+</form></body></html>`;
+  return html(ctx, 200, page);
+}
+
+// WRITE: "Valider" on the total receipt's form (1.77): one receipt of everything left, the PO received in full, out of the
+// receipts list; the PO list page, no message (observed). Each post is kept (`totalPosts`: its fields in order).
+function totalReceiptCreate(ctx) {
+  const { state } = ctx;
+  const form = ctx.form || new URLSearchParams();
+  state.totalPosts = [...(state.totalPosts || []), [...form.keys()]];
+  const f = fnSession(ctx.session, ctx.query.get('sessionId'));
+  const order = f?.total ? findOrder(state, f.total.orderId) : null;
+  const how = state.scenario.totalReceipt;
+  const date = form.get('dateReception') || '';
+  if (!order || form.get('validate') !== 'Valider' || form.get('sessionId') !== f.sid || form.get('CSRFTOKEN') !== ctx.session.csrf
+    || form.get('__formJveName') !== 'engCriteresReceptionTotaleForm' || form.get('numeroEngagement') !== order.raw.numeroEngagement
+    || form.get('montantReceptionne') !== f.total.left || !isValidFrDate(date) || how === 'fail') return talentia500(ctx);
+  Object.assign(f, { total: null, page: 'list', listMode: null });
+  if (how === 'refused') return html(ctx, 200, injectAlerts(listPage(ctx, f), ['Réception impossible.']));
+  if (how !== 'ignore' && toReceive(order)) {
+    const left = round2(Number(order.raw.montantEngage || 0) - Number(order.raw.montantReception || 0));
+    const iso = frToIso(date);
+    const lines = [];
+    for (const line of order.lines) {
+      const before = receivedBefore(order, line);
+      const amount = round2((Number(line.montantHT) || 0) - before.amount);
+      if (amount <= 0) continue;
+      const qty = round3((Number(line.quantite) || 0) - before.qty);
+      Object.assign(line, { quantiteReceptionne: round3(before.qty + qty), montantReceptionne: round2(before.amount + amount) });
+      lines.push({ lineId: line.id, qty, amount });
+    }
+    receiptsOf(order).push({ amount: left, date: iso, by: D.USER.login, lines });
+    Object.assign(order.raw, { montantReception: round2(Number(order.raw.montantEngage) || 0), dateReception: iso, receptionBy: D.USER.login, statusEngagement: '3', valueSatut: 'Réceptionné' });
+    state.receipts = [...(state.receipts || []), { po: order.raw.numeroEngagement, amount: left, date: iso, total: true }];
+  }
+  if (how === 'lost') return talentia500(ctx);
+  return html(ctx, 200, listPage(ctx, f));
 }
 
 // The header totals the grid writes into the page (externalUpdates), French-formatted: this receipt, what is left to
@@ -1912,8 +1990,12 @@ function receiptTable(ctx) {
   // Each receipt kept, latest last: Réception Annulation takes back the latest one (observed 2026-11-30).
   receiptsOf(order).push({ amount: round2(total), date: `${year}-${month}-${day}`, by: D.USER.login, lines: booked });
   Object.assign(order.raw, { montantReception: round2(Number(order.raw.montantReception || 0) + total), dateReception: `${year}-${month}-${day}`, receptionBy: D.USER.login });
-  // Received in full: Talentia lists it with its POs received in full (status 3, observed 2026-11-30).
-  if (Number(order.raw.montantReception) >= Number(order.raw.montantEngage) - 0.005) Object.assign(order.raw, { statusEngagement: '3', valueSatut: 'Réceptionné' });
+  // Received in full: Talentia lists it with its POs received in full (status 3, observed 2026-11-30). A final receipt
+  // ("Réception avec blocage", 1.77): the PO leaves the receipts list whatever is left, status 3 and blocked (isBloque),
+  // with no receipt nor cancellation offered any more (observed 2026-12-15).
+  if (f.receipt.final || Number(order.raw.montantReception) >= Number(order.raw.montantEngage) - 0.005) Object.assign(order.raw, { statusEngagement: '3', valueSatut: 'Réceptionné' });
+  if (f.receipt.final) order.raw.isBloque = 'true';
+  if (f.receipt.final) state.finalReceipts = [...(state.finalReceipts || []), { po: order.raw.numeroEngagement, amount: round2(total), date: order.raw.dateReception }];
   state.receipts = [...(state.receipts || []), { po: order.raw.numeroEngagement, amount: round2(total), date: order.raw.dateReception }];
   Object.assign(f, { receipt: null, page: 'list' });
   state.locks.delete(order.raw.id);
@@ -1952,7 +2034,8 @@ function receiptCancel(ctx) {
   const f = fnSession(ctx.session, ctx.query.get('sessionId'));
   const order = findOrder(ctx.state, ctx.query.get('id'));
   const mode = ctx.state.scenario.receiptCancel;
-  if (!f || !order || ctx.query.get('push') !== 'true' || !receiptsOf(order).length || mode === 'fail') return talentia500(ctx);
+  // Never offered after a final receipt (isBloque, observed 2026-12-15): not taken here either (Inferred).
+  if (!f || !order || ctx.query.get('push') !== 'true' || !receiptsOf(order).length || mode === 'fail' || String(order.raw.isBloque) === 'true') return talentia500(ctx);
   // Its latest receipt invoiced: refused, said on the list page (observed 2026-11-30); so when more of the PO is invoiced
   // than would stay received, though no invoice is matched to it (observed 2026-12-01).
   const left = (Number(order.raw.montantReception) || 0) - receiptsOf(order).at(-1).amount;
@@ -2442,6 +2525,7 @@ const ROUTES = new Map([
   [`GET ${PATHS.criteriaReception}`, listModeToggle],
   [`GET ${PATHS.criteria}`, listModeToggle],
   [`GET ${PATHS.solder}`, solderPo],
+  [`POST ${PATHS.totalReceipt}`, totalReceiptCreate],
   [`POST ${PATHS.listViews}`, listViews],
   [`POST ${PATHS.revisionAction}`, revisionAction],
   [`GET ${PATHS.pieceAttachments}`, openPieceAttachments],

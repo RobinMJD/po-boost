@@ -5,6 +5,8 @@
 // receipt, while its month is not validated, can be cancelled ("Réception Annulation", which takes back the latest receipt
 // only, observed): after a confirmation, once per PO across tabs, checked on Talentia's list before and after. Earlier
 // receipts are cancelled one after the other, the latest first, as in Talentia.
+import { autoReceived } from '../lib/auto-receipt.js';
+import { guideLink } from './guide-link.js';
 import { h, icon } from './dom.js';
 import { confirmDialog, toast, busyClick, dataWait, openModal } from './components.js';
 import { t, getLanguage, errorText } from '../lib/i18n.js';
@@ -52,7 +54,9 @@ export function settledCancel(entry, { history, order, readAt = Date.now() } = {
 // without); `onChanged()`: after a cancellation, the page reads Talentia's list again.
 // `invoiced`: say what is invoiced in all above the list (the page's key figures do not, 1.62). `onCount(n)`: how many
 // receipts Talentia keeps (those PO Boost cancelled left out), each time the list is drawn.
-export function receiptHistory(ctx, order, { units = () => null, onChanged = null, invoiced = true, onCount = null } = {}) {
+// `offered()` (1.77.1): whether Talentia's menu for the PO, as its page last read it, offers "Réception Annulation" (null:
+// not known).
+export function receiptHistory(ctx, order, { units = () => null, onChanged = null, invoiced = true, onCount = null, offered = () => null } = {}) {
   const lang = getLanguage();
   const money = (n) => displayMoney(n, lang);
   const company = () => order.company || ctx.service.company;
@@ -155,7 +159,7 @@ export function receiptHistory(ctx, order, { units = () => null, onChanged = nul
 
   // What can be done with a receipt: cancel it, or why not (a grayed button says it on hover).
   function action(row) {
-    const can = cancellableOf(row, { order, locked: !!ctx.lockOf?.(order) });
+    const can = cancellableOf(row, { order, locked: !!ctx.lockOf?.(order), offered: offered() });
     if (row.state === 'cancelled') return h('span', { class: 'rh-state off', 'data-testid': 'rh-cancelled' }, icon('x', { size: 12 }), t('rh.cancelled'));
     if (row.state === 'cancelling') return h('span', { class: 'rh-state warn', 'data-testid': 'rh-cancelling', 'data-tip': t('rh.cancellingTip') }, icon('alert', { size: 12 }), t('rh.cancelling'));
     // A cancellation of this PO not confirmed yet (1.64.4): no receipt of it offered until Talentia's history settles it
@@ -184,13 +188,18 @@ export function receiptHistory(ctx, order, { units = () => null, onChanged = nul
         onclick: busyClick(() => cancel(row), { quiet: true }),
       }, icon('lock', { size: 14 }), t('rh.refusedShort'));
     }
+    // Locked after its last receipt (1.77.1): no action at all, only said so.
+    if (can.reason === 'final') return h('span', { class: 'rh-state off', 'data-testid': 'rh-final', 'data-tip': t('rh.why.final') }, icon('lock', { size: 12 }), t('rh.final'));
+    // Received automatically by Talentia (1.78): no action, said so.
+    if (can.reason === 'auto') return h('span', { class: 'rh-state off', 'data-testid': 'rh-auto', 'data-tip': t('auto.help') }, icon('zap', { size: 12 }), t('auto.short'));
     // Known not to change: an earlier receipt finance booked, or one Talentia refuses as invoiced (its figures said).
     const shut = can.reason === 'validated' || can.reason === 'invoiced';
     const tip = can.reason === 'invoiced' && can.left != null
       ? t('rh.why.invoicedTotal', { invoiced: money(can.invoiced), amount: money(can.amount), left: money(can.left) })
       : t(`rh.why.${can.reason}`, { date: displayDate(row.validatedOn, lang) });
     return h('button', {
-      type: 'button', class: 'btn sm rh-off', 'aria-disabled': 'true', 'data-testid': can.reason === 'validated' ? 'rh-validated' : can.reason === 'invoiced' ? 'rh-invoiced' : 'rh-cancel-off',
+      type: 'button', class: 'btn sm rh-off', 'aria-disabled': 'true',
+      'data-testid': can.reason === 'validated' ? 'rh-validated' : can.reason === 'invoiced' ? 'rh-invoiced' : 'rh-cancel-off',
       'data-reason': can.reason, 'data-tip': tip, onclick: (e) => e.preventDefault(),
     }, icon(shut ? 'lock' : 'x', { size: 14 }), t(can.reason === 'validated' ? 'rh.validated' : can.reason === 'invoiced' ? 'rh.invoicedShort' : 'rh.cancel'));
   }
@@ -245,7 +254,8 @@ export function receiptHistory(ctx, order, { units = () => null, onChanged = nul
         h('td', { class: 'nowrap' }, displayDate(row.day, lang), sub ? h('div', { class: 'sub' }, sub) : null),
         h('td', { class: 'num' }, ...amount.filter(Boolean)),
         // Who entered it: their name when known (1.66, ui/people.js).
-        h('td', null, row.mine ? t('rh.byYou', { by: nameOfLogin(row.by) || '—' }) : row.by ? personEl(row.by) : '—'),
+        // Received automatically (1.78): by Talentia itself, whatever technical account it used.
+        h('td', null, autoReceived(order) && !row.mine ? h('span', { 'data-testid': 'rh-by-talentia' }, t('auto.byTalentia')) : row.mine ? t('rh.byYou', { by: nameOfLogin(row.by) || '—' }) : row.by ? personEl(row.by) : '—'),
         h('td', { class: 'rh-act' }, action(row))),
       ...(row.invoices || []).map(invoiceRow)];
     };
@@ -255,7 +265,7 @@ export function receiptHistory(ctx, order, { units = () => null, onChanged = nul
           h('th', null, h('span', { class: 'sr-only' }, t('rh.col.action'))))),
         h('tbody', null, ...rows.flatMap(tr)),
         unmatched.length ? h('tbody', { 'data-testid': 'rh-unmatched' }, h('tr', null, h('th', { colspan: '4', class: 'rh-sub-head' }, t('rh.unmatched'))), ...unmatched.map(invoiceRow)) : null),
-      h('p', { class: 'help rh-note' }, t(history ? 'rh.noteTalentia' : 'rh.note', { day: dayOfMonthText(validationDayOf(ctx.settings), lang) })));
+      h('p', { class: 'help rh-note' }, t(history ? 'rh.noteTalentia' : 'rh.note', { day: dayOfMonthText(validationDayOf(ctx.settings), lang) }), ' ', guideLink('receipts', { dialog: true })));
   }
 
   // Cancels the latest receipt: said first, then once per PO across tabs (a receipt being booked waits), checked on
@@ -282,8 +292,9 @@ export function receiptHistory(ctx, order, { units = () => null, onChanged = nul
       busy = true;
       ctx.sending = true;
       render();
+      let res = null;
       try {
-        const res = await ctx.service.cancelReceipt(order, { shown, target: { day: row.day, by: row.by, amount: row.amount, entryId: row.entry?.id || null }, journal: receiptJournal });
+        res = await ctx.service.cancelReceipt(order, { shown, target: { day: row.day, by: row.by, amount: row.amount, entryId: row.entry?.id || null }, journal: receiptJournal });
         if (res.outcome === 'cancelled') {
           toast(t(res.last ? 'rh.done' : 'rh.doneNone', { po: order.number, amount: money(res.amount), total: money(res.after), date: res.last ? displayDate(res.last.day, lang) : '', by: res.last?.by || '—' }), 'ok', 9000);
         } else if (res.outcome === 'refused') toast(t('rh.refused', { po: order.number, message: res.message }), 'bad', 12000);
@@ -295,7 +306,8 @@ export function receiptHistory(ctx, order, { units = () => null, onChanged = nul
         busy = false;
         ctx.sending = false;
       }
-      await onChanged?.();
+      // What was done, and the row Talentia's list gave just after (1.77): the page reads the PO again with it.
+      await onChanged?.(res);
       await load();
       // The page read Talentia again (onChanged): its history too, unless it could not.
       if (!reading) loadHistory();

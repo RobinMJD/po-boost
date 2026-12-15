@@ -162,3 +162,68 @@ describe('two services allowing the same: each request with its own service', ()
     assert.equal(planEtagOf({ ...c, planEtags: {} }, b, '2026-12'), null);
   });
 });
+
+describe('reaching the service\'s tab (1.77.1)', () => {
+  const service = { id: 'tracker-a', origin: A };
+  it('the page script says it is ready as it starts; started again in a page where a connected copy runs, that copy only says it again', async () => {
+    const said = [];
+    const listeners = [];
+    const sandbox = {
+      URL, URLSearchParams, TextEncoder, crypto: globalThis.crypto, Error, JSON, Number, String, Object, Array, Promise, Infinity, location: { origin: A, href: `${A}/po-boost` },
+      chrome: { runtime: { id: 'abcdefghijklmnop', sendMessage: async (m) => { said.push(m.kind); return null; }, onMessage: { addListener: (fn) => listeners.push(fn) } } },
+      addEventListener: () => {}, postMessage: () => {},
+    };
+    sandbox.window = sandbox;
+    sandbox.globalThis = sandbox;
+    sandbox.top = sandbox;
+    const code = await readFile(PAGE, 'utf8');
+    vm.runInNewContext(code, sandbox);
+    assert.deepEqual([said, listeners.length], [['svc-ready'], 1]);
+    vm.runInNewContext(code, sandbox);
+    assert.deepEqual([said, listeners.length], [['svc-ready', 'svc-ready'], 1], 'one copy answering, said ready again');
+    // PO Boost reloaded meanwhile: the earlier copy cut off from it; the new one starts.
+    sandbox.chrome.runtime.id = undefined;
+    sandbox.chrome = { runtime: { id: 'abcdefghijklmnop', sendMessage: async (m) => { said.push(m.kind); return null; }, onMessage: { addListener: (fn) => listeners.push(fn) } } };
+    const old = sandbox.poBoostCompanionPage;
+    old.alive = () => false;
+    vm.runInNewContext(code, sandbox);
+    assert.deepEqual([said.length, listeners.length], [3, 2]);
+  });
+
+  it('a tab of the service where no page script answers: started there again (its file, top frame, isolated world), then asked; none: no tab; never started on another site', async () => {
+    const injected = [];
+    let live = false;
+    const answer = { status: 200, origin: A, contentType: 'application/json', text: '{}' };
+    const stub = (tabs) => {
+      globalThis.chrome = {
+        tabs: {
+          get: async (id) => tabs.find((tab) => tab.id === id) || null,
+          query: async () => tabs,
+          sendMessage: async (id, msg) => {
+            if (!live) throw new Error('Could not establish connection. Receiving end does not exist.');
+            return msg.kind === 'svc-ping' ? { ok: true, origin: A } : answer;
+          },
+        },
+        scripting: { executeScript: async (opts) => { injected.push(opts); live = true; return [{}]; } },
+        permissions: { contains: async () => true },
+        storage: { local: { get: async () => ({}) }, session: { get: async () => ({}) } },
+      };
+    };
+    stub([{ id: 8, url: `${A}/po-boost` }]);
+    const ok = await viaTab(service, { method: 'GET', path: '/api/po-boost/manifest' });
+    assert.deepEqual([ok.status, ok.problem, ok.tabId], [200, null, 8]);
+    assert.deepEqual(injected, [{ target: { tabId: 8, frameIds: [0] }, files: ['service/page.js'], world: 'ISOLATED' }]);
+    // Still not answering: said so (reloading the tab helps), not "no tab".
+    live = false;
+    globalThis.chrome.scripting.executeScript = async (opts) => { injected.push(opts); return [{}]; };
+    const stuck = await viaTab(service, { method: 'GET', path: '/api/po-boost/manifest' });
+    assert.deepEqual([stuck.problem.key, stuck.tabId], ['svc.err.unreachable', 8]);
+    // No tab of the service, only another site's: nothing started there.
+    injected.length = 0;
+    stub([{ id: 9, url: `${B}/po-boost` }]);
+    assert.equal((await viaTab(service, { method: 'GET', path: '/api/po-boost/manifest' })).problem.key, 'svc.err.noTab');
+    assert.deepEqual(injected, []);
+    delete globalThis.chrome;
+  });
+});
+

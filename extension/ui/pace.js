@@ -5,6 +5,7 @@
 //   paceMeter  lists and PO lines: a small bar of what is received, with today's mark on the period
 // The user's own periods are kept on this computer (store.KEYS.periods: "company|PO number" → { start, end, at }) and
 // in backups; Talentia is never changed.
+import { autoReceived } from '../lib/auto-receipt.js';
 import { h, icon } from './dom.js';
 import { busyClick, toast } from './components.js';
 import { t, tn, getLanguage } from '../lib/i18n.js';
@@ -17,7 +18,7 @@ const at = (share) => `${(Math.max(0, Math.min(1, share || 0)) * 100).toFixed(2)
 // Where today's mark means something: not once everything is received, closed, or nothing was ordered.
 const TIMED = new Set(['onPace', 'ahead', 'behind', 'late', 'notStarted', 'pending']);
 const STATUS_ICONS = Object.freeze({
-  onPace: 'check', ahead: 'trendUp', behind: 'trendDown', late: 'clock', notStarted: 'calendar', done: 'check', over: 'alert', closed: 'lock',
+  onPace: 'check', ahead: 'trendUp', behind: 'trendDown', late: 'clock', notStarted: 'calendar', done: 'check', over: 'alert', closed: 'lock', auto: 'zap',
 });
 let editors = 0;
 
@@ -26,7 +27,7 @@ const closedOf = (order) => order?.raw?.isSolde === true || order?.raw?.isSolde 
 
 // A Talentia PO against its period (`saved`: the user's own period for it, if any; `withPeriod` false: no period).
 export function paceOf(order, saved = null, today = todayIso(), { withPeriod = true } = {}) {
-  return receivedPace({ amount: order?.amount, received: order?.received, invoiced: order?.invoiced, closed: closedOf(order), approved: approvedOf(order) },
+  return receivedPace({ amount: order?.amount, received: order?.received, invoiced: order?.invoiced, closed: closedOf(order), approved: approvedOf(order), auto: autoReceived(order) },
     withPeriod ? poPeriod(order, saved) : null, today);
 }
 
@@ -62,7 +63,7 @@ export const orderMeter = (order, periods, { timed = true } = {}) => paceMeter(t
 // A PO line against its PO's period (`pace`: the PO's).
 export function lineMeter(line, pace) {
   const lang = getLanguage();
-  const lp = receivedPace({ amount: line.amount, received: line.receivedAmount, closed: pace?.status === 'closed', approved: pace?.status !== 'pending' },
+  const lp = receivedPace({ amount: line.amount, received: line.receivedAmount, closed: pace?.status === 'closed', approved: pace?.status !== 'pending', auto: pace?.status === 'auto' },
     pace?.period || null, pace?.today || todayIso());
   const note = Number(line.quantity) > 0
     ? t('pace.tip.quantity', { received: displayNumber(Number(line.receivedQuantity) || 0, lang), quantity: displayNumber(line.quantity, lang), unit: line.unit || '' }).replace(/\s+/g, ' ').trim()
@@ -115,14 +116,13 @@ function chart(p, lang, { timed = true } = {}) {
     h('div', { class: 'pace-axis' }, h('span', null, ends[0]), h('span', null, ends[1])));
 }
 
-// The bar's legend: what is received as a share only (its amount is a key figure of the page), what is invoiced, and what
-// time alone would have received by now.
+// The bar's legend: what is received, what is invoiced, and what time alone would have received by now.
 function amounts(p, lang) {
   const row = (cls, label, amount, share, testId) => h('div', { class: `pace-row ${cls}`, 'data-testid': testId },
     h('span', { class: 'sw', 'aria-hidden': 'true' }), h('span', { class: 'k' }, label),
     h('span', { class: 'v' }, amount == null ? '' : displayMoney(amount, lang)), h('span', { class: 'p' }, pctText(share, lang)));
   return h('div', { class: 'pace-legend' },
-    row('rec', t('pace.legend.received'), null, p.receivedShare, 'pace-received'),
+    row('rec', t('pace.legend.received'), p.received, p.receivedShare, 'pace-received'),
     row('inv', t('pace.legend.invoiced'), p.invoiced, p.invoicedShare, 'pace-invoiced'),
     p.expected != null && TIMED.has(p.status) && p.time.share > 0 ? row('exp', t('pace.legend.expected'), p.expected, p.time.share, 'pace-expected') : null);
 }
@@ -150,6 +150,7 @@ function meaning(p, lang) {
     case 'over': parts = [t('pace.why.over', { amount: money(p.received - p.ordered) })]; break;
     case 'closed': parts = [t('pace.why.closed', { amount: money(p.toReceive) })]; break;
     case 'pending': parts = [t('pace.why.pending')]; break;
+    case 'auto': parts = [t('pace.why.auto')]; break;
     default: return null;
   }
   return h('div', { class: 'pace-why', 'data-testid': 'pace-why' }, icon(STATUS_ICONS[p.status] || 'info', { size: 16 }), h('div', null, parts.filter(Boolean).join(' ')));

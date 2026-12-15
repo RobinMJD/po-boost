@@ -59,6 +59,24 @@ describe('closing a PO (Solder, 1.72)', () => {
     assert.equal(service.closedOrders.orders.find((o) => o.number === '97603').source, 'closed');
   });
 
+  it('closes anyway what is received and not invoiced only for the amount the user confirmed (1.77), recorded so', async (t) => {
+    const { mock, service } = await connected(t, { orders: [
+      approved({ numeroEngagement: '97611', montantEngage: 42900, montantReception: 38500, montantFacture: 33000, nombreFacture: '2' }),
+    ] });
+    const order = listed(service, '97611');
+    const check = await service.closeCheck(order);
+    assert.deepEqual([check.offered, check.verdict.kind, check.verdict.notInvoiced], [true, 'blocked', 5500]);
+    // Another amount than the one confirmed, or no figures confirmed: nothing sent.
+    await assert.rejects(service.closeOrder(order, { expected: check.facts, force: { notInvoiced: 5000 } }), (err) => err.code === 'notInvoiced');
+    await assert.rejects(service.closeOrder(order, { force: { notInvoiced: 5500 } }), (err) => err.code === 'notInvoiced');
+    assert.equal(solderRequests(mock).length, 0);
+    const journal = memoryJournal();
+    const result = await service.closeOrder(order, { expected: check.facts, force: { notInvoiced: 5500 }, journal });
+    assert.deepEqual([result.outcome, result.forced, result.notInvoiced], ['closed', true, 5500]);
+    assert.equal(solderRequests(mock).length, 1, 'one GET');
+    assert.deepEqual(journal.entries.map((e) => [e.outcome, e.forced, e.notInvoiced]), [['sending', true, 5500], ['closed', true, 5500]]);
+  });
+
   it('changed since shown, or not offered by Talentia: nothing sent', async (t) => {
     const { mock, service } = await connected(t, { orders: [approved({ numeroEngagement: '97604', montantReception: 5000, montantFacture: 5000 })] });
     const order = listed(service, '97604');

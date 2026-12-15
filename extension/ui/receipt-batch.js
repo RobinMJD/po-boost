@@ -3,6 +3,7 @@
 // receipt page locks its PO (observed 2026-11-28; 1.36). Once the user confirmed the list of what will be booked, each
 // receipt is entered, checked by Talentia and booked in turn, exactly as one PO's receipt is (lib/talentia/receipt.js
 // receive()); the first one not booked stops the others. Nothing is ever sent again by itself.
+import { guideLink } from './guide-link.js';
 import { h, icon } from './dom.js';
 import { openModal, confirmDialog, toast, busyClick } from './components.js';
 import { t, tn, getLanguage, errorText } from '../lib/i18n.js';
@@ -34,7 +35,7 @@ export function openBatchReceipt(ctx, orders, { onDone = null } = {}) {
   const openedAt = Date.now();
 
   const m = openModal({
-    title: tn('rb.title', list.length), size: 'xl', testId: 'batch-dialog',
+    title: tn('rb.title', list.length), size: 'xl', testId: 'batch-dialog', help: guideLink('receiveMonth', { dialog: true }),
     onClose: () => {
       closed = true;
       current = null;

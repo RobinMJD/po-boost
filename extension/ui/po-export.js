@@ -17,7 +17,7 @@ import { orderKey } from '../lib/po-key.js';
 // The POs only, or with their lines: the choice kept for the next export (lib/prefs-memory.js).
 export const LINES_PREF = 'export.ordersLines';
 // The PO's columns the sheet of lines repeats.
-const KEY_COLUMNS = ['number', 'description', 'supplier', 'status', 'date'];
+const KEY_COLUMNS = ['number', 'description', 'supplier', 'status', 'date', 'manualReceipt'];
 const CURRENCY_COLUMNS = ['currency', 'amountInCurrency'];
 // Whether a row's PO can be read in Talentia now (its lists hold it), else its lines are said not listed.
 const readable = (ctx, r) => ctx.service.state.status === 'connected' && !!r.o?.id && (r.kind === 'order' || (r.kind === 'ledger' && r.listed === true));
@@ -29,11 +29,13 @@ export function exportOrdersDialog(ctx, { stage, rows, name, env, selection = fa
     toast(t('ex.nothing'), 'info');
     return null;
   }
-  const shown = columnsOf(ctx.settings, stage);
+  // As the list shows them, and whether Talentia has each PO received by hand (1.78), unless the list shows it already.
+  const listed = columnsOf(ctx.settings, stage);
+  const shown = listed.includes('manualReceipt') ? listed : [...listed, 'manualReceipt'];
   const saved = exportColumnsOf(ctx.settings, stage);
   let use = saved.use;
   // Nothing chosen yet: the picker starts from the columns shown.
-  let ids = saved.ids || [...shown];
+  let ids = saved.ids || [...listed];
   let picked = !!saved.ids;
   const label = (id) => t(COLUMNS[id].label);
   const names = (list) => list.map(label).join(', ');
@@ -78,7 +80,7 @@ export function exportOrdersDialog(ctx, { stage, rows, name, env, selection = fa
   const picker = h('div', { class: 'xc-picker', 'data-testid': 'xc-picker' },
     h('p', { class: 'help' }, t('xc.help', { stage: t(`or.stage.${stage}`) })),
     h('div', { class: 'xc-tools' }, count,
-      h('button', { type: 'button', class: 'btn ghost sm', 'data-testid': 'xc-from-shown', onclick: () => change([...shown]) }, icon('eye', { size: 14 }), t('xc.fromShown')),
+      h('button', { type: 'button', class: 'btn ghost sm', 'data-testid': 'xc-from-shown', onclick: () => change([...listed]) }, icon('eye', { size: 14 }), t('xc.fromShown')),
       h('button', { type: 'button', class: 'btn ghost sm', 'data-testid': 'xc-clear', onclick: () => change([]) }, icon('x', { size: 14 }), t('xc.clear'))),
     list);
   const hint = h('span', { class: 'foot-note', 'data-testid': 'xc-hint' });
@@ -187,7 +189,7 @@ export function exportOrdersDialog(ctx, { stage, rows, name, env, selection = fa
     } catch (err) {
       m.setDismissible(true);
       m.setContent(h('div', { class: 'banner bad', 'data-testid': 'xl-failed' }, icon('alert'), h('div', { class: 'grow' }, t('ex.failed', { error: err?.message || String(err) }))));
-      m.setFooter([h('button', { type: 'button', class: 'btn primary', 'data-testid': 'xl-close', onclick: () => m.close() }, t('g.close'))]);
+      m.setFooter([h('button', { type: 'button', class: 'btn primary', 'data-testid': 'xl-close', onclick: () => m.close() }, t('g.done'))]);
       return;
     }
     m.setDismissible(true);

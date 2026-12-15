@@ -16,6 +16,12 @@ export const offOf = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === 'st
 export const REQUEST_KEY = 'svcRequest';
 export const BUSY_KEY = 'svcBusy';
 export const TABS_KEY = 'svcTabs';
+// The service tabs where PO Boost's page script said it is ready (1.77.1, session): { [tabId]: { service, origin,
+// documentId, at } }. PO Boost's own requests go there, the latest first, whatever the page said (its hello).
+export const READY_KEY = 'svcReady';
+// Told to PO Boost's pages when a service's tab is ready (its page script started, or its page said hello): a dialog
+// waiting for the service tries again by itself.
+export const READY_EVENT = 'svc-tab-ready';
 export const RATES_KEY = 'svcRates';
 // An offer under way longer than this is forgotten (the review left open, PO Boost's tab gone).
 export const BUSY_MS = 30 * 60e3;
@@ -70,7 +76,9 @@ export const waitingOf = (outbox, service = null) => outboxOf(outbox).filter((e)
 // The acknowledgments of a review's results (lib/receipt-review.js enterReceipts, ui/receipt-review.js): one per receipt
 // Talentia confirmed (its lines the user ticked, by quantity), with its number read back (`receiptNos`: PO key → number;
 // a receipt whose number could not be read is left out: never guessed); with `blocked`, one feedback per line PO Boost
-// could not receive (a check failed, not found). Days only; the login Talentia knows.
+// could not receive (a check failed, not found). Days only; the login Talentia knows. A final receipt (1.77: `final` on
+// its results, booked through Talentia's final receipt and read back) marks its entry `final`: sent so where the service
+// takes it (service-protocol.js ackForSend), on every acknowledgment of that receipt.
 export async function acksOf({ results, service, date, receiptNos, talentiaUser = '', blocked = false, now = Date.now() }) {
   const out = [];
   const byPo = new Map();
@@ -79,6 +87,7 @@ export async function acksOf({ results, service, date, receiptNos, talentiaUser 
     const k = `${it.company}|${it.poNumber}`;
     if (!byPo.has(k)) byPo.set(k, { company: it.company, poNumber: it.poNumber, lines: [], reasons: [] });
     byPo.get(k).lines.push({ lineId: it.lineId, unit: it.unit, quantity: r.row.byAmount ? null : r.value, planRef: it.ref, planRevision: it.revision ?? 0 });
+    if (r.final === true) byPo.get(k).final = true;
     if (r.reason) byPo.get(k).reasons.push(r.reason);
   }
   for (const [k, po] of byPo) {
@@ -88,7 +97,7 @@ export async function acksOf({ results, service, date, receiptNos, talentiaUser 
     if (!lines.length) continue;
     // Read back in Talentia (its list, then its number from the PO's history): confirmed (1.76: verified).
     const body = receiptAck({ company: po.company, poNumber: po.poNumber, receiptNo, date, lines, reason: po.reasons[0] || null, talentiaUser, verified: true });
-    out.push({ key: await receiptKey({ company: po.company, poNumber: po.poNumber, receiptNo, date, lines }), service, kind: 'receipt', body, status: 'waiting', at: now });
+    out.push({ key: await receiptKey({ company: po.company, poNumber: po.poNumber, receiptNo, date, lines }), service, kind: 'receipt', body, status: 'waiting', at: now, ...(po.final ? { final: true } : {}) });
   }
   if (blocked) {
     for (const r of results.filter((x) => x.outcome === 'blocked')) {
