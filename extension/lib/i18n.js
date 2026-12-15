@@ -1,5 +1,6 @@
 // English / French UI strings. Keys are grouped by screen.
 import { dateFormat, localeOf } from './format.js';
+import { BUDGETS_EN, BUDGETS_FR } from './i18n-budgets.js';
 
 const en = {
   'app.name': 'PO Boost',
@@ -8772,6 +8773,10 @@ const fr = {
   'cx.n.invoices.other': '{n} factures',
   'cx.give': 'Déposez-le sur le site de {name}\u00a0: PO Boost n’envoie rien lui-même.',
 };
+
+// Budgets from VDoc's ledger (1.80): its texts kept in their own file.
+Object.assign(en, BUDGETS_EN);
+Object.assign(fr, BUDGETS_FR);
 
 const dictionaries = { en, fr };
 let current = 'en';

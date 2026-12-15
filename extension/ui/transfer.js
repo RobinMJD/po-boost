@@ -10,12 +10,15 @@ import { planImport, applyImport, ImportError, ExportError, MAX_FILE_BYTES, toJs
 import { matchFingerprints, mapTags, marksOf } from '../lib/marks.js';
 import { isProtected, readProtected, protectBackup, unprotectBackup, passwordProblem, PASSWORD_MAX } from '../lib/protect.js';
 import { interfaceOf } from '../lib/features.js';
+import { BUDGET_KEYS } from '../lib/budget-ledger.js';
 
 // Read and written in one go by an import, language included (journals only read: drafts with a send record never come
 // back).
 const IMPORT_KEYS = [
   store.KEYS.templates, store.KEYS.drafts, store.KEYS.history, store.KEYS.periods, store.KEYS.marks, store.KEYS.receiptMonths, store.KEYS.budgets, store.KEYS.recent,
   store.KEYS.poNotes, store.KEYS.settings, store.KEYS.journals, store.KEYS.owners,
+  // The budget file (1.80, lib/budget-ledger.js).
+  BUDGET_KEYS.file,
 ];
 
 export const downloadJson = (fileName, file) => downloadBlob(fileName, new Blob([toJsonText(file)], { type: 'application/json' }));
@@ -365,7 +368,7 @@ function importDialog(ctx, plan, { fileName }) {
       drafts: plan.drafts.add.length > 0,
       sent: plan.sent.kept > 0,
       marks: !!plan.marks,
-      budgets: plan.budgets?.add.length > 0,
+      budgets: plan.budgets?.add.length > 0 || !!plan.budgetFile?.add,
       notes: plan.notes?.add.length > 0,
       followups: plan.followups?.add.length > 0,
       owners: plan.owners?.add.length > 0,
@@ -474,8 +477,9 @@ function importDialog(ctx, plan, { fileName }) {
           notes: [t('im.marksNote'), marks.tagsFull ? tn('im.tagsFull', marks.tagsFull) : null],
         }) : null,
         plan.inFile.budgets ? part({
-          id: 'budgets', title: t('im.part.budgets'), can: budgets.add.length > 0, checked: choice.budgets, onToggle: (v) => { choice.budgets = v; },
-          numbers: [budgets.add.length ? t('im.toAdd', { n: budgets.add.length }) : null, budgets.present ? tn('im.present', budgets.present) : null],
+          id: 'budgets', title: t('im.part.budgets'), can: budgets.add.length > 0 || !!plan.budgetFile?.add, checked: choice.budgets, onToggle: (v) => { choice.budgets = v; },
+          numbers: [budgets.add.length ? t('im.toAdd', { n: budgets.add.length }) : null, budgets.present ? tn('im.present', budgets.present) : null,
+            plan.budgetFile?.add ? tn('bl.imp.inBackup', plan.budgetFile.add.lines.length) : plan.budgetFile?.present ? t('bl.imp.inBackupPresent') : null],
           notes: [budgets.full ? tn('im.budgetsFull', budgets.full) : null],
         }) : null,
         plan.inFile.notes ? part({

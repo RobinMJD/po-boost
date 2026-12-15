@@ -4809,30 +4809,32 @@ test('budgets: a budget line followed against the POs, with an alert on Home, in
   assert.deepEqual(writes.map((r) => r.path), [], 'budgets only read');
 });
 
-test('budgets: Update from VDoc signs in to VDoc in the "PO Boost" tab group (Microsoft asking: the tab comes forward), then reads one PO page per company, year, cost centre, project and nature', async () => {
+test('budgets: Update from VDoc signs in to VDoc in the "PO Boost" tab group (Microsoft asking: the tab comes forward), then reads the user\'s budget consultation and the POs\' lines', async () => {
   await closeDialogs(app);
   await app.bringToFront();
   await waitStatus(app, 'connected', 30000);
   const today = localDay();
-  const po = (n, axe, budget, extra = {}) => ({
-    numeroEngagement: n, libelle: `VDoc budget ${n}`, statusEngagement: '8', dateEngagement: today, fkFournisseur: 'F900607', raisonSocialeTiers: 'NORTHWIND IT',
-    fkCodeService: 'IT_DIGITAL', fkAxe0: axe, fkAxe1: 'P90000', fkNature: 'N1', montantEngage: 1000, montantReception: 0, montantFacture: '0',
-    vdoc: { budget: { global: [{ name: `${axe} / P90000`, budget, committed: budget / 4 }], categories: [] } }, ...extra,
+  const po = (n, extra = {}) => ({
+    numeroEngagement: n, libelle: `VDoc budget ${n}`, statusEngagement: '2', dateEngagement: today, fkFournisseur: 'F900607', raisonSocialeTiers: 'NORTHWIND IT',
+    fkCodeService: 'IT_DIGITAL', fkAxe0: 'C90010', fkAxe1: 'P90000', fkNature: 'N1', montantEngage: 1000, montantReception: 0, montantFacture: '0', ...extra,
   });
-  // Only these POs' pages known to PO Boost (VDoc's list shows them).
-  await app.evaluate(() => chrome.storage.local.remove(['vdocBudgets', 'vdocDocs']));
-  await mock.setScenario({ vdoc: 'ok', vdocSso: 'refused', orders: [po('96811', 'C90010', 80000), po('96812', 'C90010', 80000), po('96813', 'C99999', 20000)] });
-  // Talentia's lists say which POs share a cost centre, project and nature.
+  // The consultation's link as Budgets keeps it once asked (1.80; its prompt: tests/e2e/budgets.e2e.test.mjs).
+  await app.evaluate(async () => {
+    await chrome.storage.local.remove(['budgetLedger', 'budgetPoLines']);
+    await chrome.storage.local.set({ budgetConsultation: { path: '/vdoc/easysite/workplace/plugin:sys.process/edit-document/880001', title: '', at: 0 } });
+  });
+  await mock.setScenario({ vdoc: 'ok', vdocSso: 'refused', orders: [po('96811', { lines: [{ referenceExterne: 'BL-00006', montantHT: 1000 }] }), po('96812'), po('96813')] });
   await app.getByTestId('nav-orders').click();
   await app.getByTestId('stage-all').click();
   await app.getByTestId('orders-refresh').click();
   await app.getByTestId('talentia-table').locator('tr[data-po="96813"]').waitFor({ timeout: 20000 });
   mock.expire('vdoc');
+  const from = mock.state.requests.length;
   await app.getByTestId('nav-budgets').click();
   const page = app.getByTestId('budgets');
-  const update = page.getByTestId('bd-vdoc-update');
+  const update = page.getByTestId('bl-start');
   await update.waitFor({ timeout: 20000 });
-  assert.match(await update.getAttribute('title'), /one PO page per company, year, cost centre, project and nature/);
+  assert.match(await page.getByTestId('bl-update').getAttribute('data-tip'), /Opens your budget consultation in VDoc and reads its three tables/);
   const opened = context.waitForEvent('page');
   await update.click();
   // VDoc signed out: its sign-in in the group, in the background; Microsoft asks something, so the tab comes forward.
@@ -4840,19 +4842,21 @@ test('budgets: Update from VDoc signs in to VDoc in the "PO Boost" tab group (Mi
   await app.locator('[data-testid="vdoc-signin"][data-state="shown"]').waitFor({ timeout: 20000 });
   assert.match(await app.getByTestId('vdoc-signin').innerText(), /Finish signing in to VDoc in its tab/);
   assert.deepEqual(await authGroup(app), { tabs: 1, title: 'PO Boost', collapsed: false, poBoostActive: false });
-  await page.getByTestId('bd-vdoc-progress').getByText(/Connecting to VDoc/).waitFor();
+  await page.getByTestId('bl-progress').getByText(/Connecting to VDoc/).waitFor();
   const closed = tab.waitForEvent('close', { timeout: 30000 });
   await tab.locator('#idp-continue').click();
   await closed;
   await waitUntil(app, async () => (await chrome.tabs.getCurrent()).active);
-  await app.locator('.toast').getByText('Budgets updated from 2 VDoc pages: 2 budgets known.').waitFor({ timeout: 30000 });
+  const said = app.locator('.toast', { hasText: /Read from VDoc|VDoc is not connected|did not answer|Sign in to Talentia/ }).first();
+  await said.waitFor({ timeout: 90000 });
+  assert.match(await said.innerText(), new RegExp(`^Read from VDoc: \\d+ POs? in ${today.slice(0, 4)}\\.`));
   assert.equal(await app.getByTestId('vdoc-signin').count(), 0);
-  assert.deepEqual((await page.getByTestId('bd-vdoc-row').evaluateAll((rows) => rows.map((r) => r.querySelector('b').textContent))).sort(),
-    ['C90010 / P90000', 'C99999 / P90000']);
-  assert.deepEqual(await page.getByTestId('bd-vdoc-row').evaluateAll((rows) => [...new Set(rows.map((r) => r.dataset.year))]), [today.slice(0, 4)],
-    'the year of the POs\' date');
-  assert.equal(await update.innerText(), 'Update from VDoc', 'VDoc readable now');
-  assert.deepEqual(await auditUi(app), [], 'Budgets in VDoc');
+  assert.ok((await page.getByTestId('bl-line').evaluateAll((rows) => rows.map((r) => r.dataset.id))).includes('BL-00006'), 'PO 96811\'s line names it');
+  // VDoc read with GET only: the consultation, then its three tables.
+  const reads = mock.state.requests.slice(from).filter((r) => r.path.startsWith('/vdoc/navigation/sql') || r.path.includes('edit-document/880001'));
+  assert.ok(reads.length >= 4 && reads.every((r) => r.method === 'GET'), reads.map((r) => `${r.method} ${r.path}`).join());
+  assert.deepEqual(await auditUi(app), [], 'Budgets from VDoc');
+  await app.evaluate(() => chrome.storage.local.remove(['budgetLedger', 'budgetPoLines', 'budgetConsultation']));
   await mock.setScenario({ vdocSso: 'silent' });
 });
 

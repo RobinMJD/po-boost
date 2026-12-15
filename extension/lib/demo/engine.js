@@ -23,7 +23,8 @@ function loadFixtures() {
 export async function demoOrganization() {
   await loadFixtures();
   const { mockOrganization } = await import('./organization.js');
-  return mockOrganization(DEMO_ORIGIN);
+  // How the demo's budget line IDs are written on its PO lines (1.80, budgets.lineRef).
+  return { ...mockOrganization(DEMO_ORIGIN), version: 2, budgets: { lineRef: { pattern: '^BL-\\d{5}$', searchLabels: true } } };
 }
 
 const LATENCY_MS = 60;
@@ -37,6 +38,8 @@ export async function startDemo({ origin = DEMO_ORIGIN } = {}) {
   const { COMPANIES } = await import('./data.js');
   // Two of them with an owner text (1.66), signed for the demo's company.
   const orders = await withDemoLinks(await withDemoOwners(demoOrders(), { company: COMPANIES[0].ukCode }), { company: COMPANIES[0].ukCode });
+  // Budget line IDs on their lines, and a PO ordered twice (1.80, lib/demo/vdoc-budget.js).
+  (await import('./vdoc-budget.js')).withDemoBudgetLines(orders);
   // No log of the requests: the demo never reads it (1.64.1).
   // Three companies the user may use (1.71): PO Boost lists them all.
   const state = createState({ autoSignedIn: true, latencyMs: LATENCY_MS, vdoc: 'ok', orders, companyChoices: COMPANIES.slice(0, 3).map((c) => c.ukCode) }, { log: false });

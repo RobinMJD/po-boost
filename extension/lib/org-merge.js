@@ -5,6 +5,7 @@
 // The rules, in order of the layers (the base first, then each addition):
 //   - `name`, `revision`: replaced when the addition sets them;
 //   - `talentia`, `vdoc`, `receipts`: field by field, only the fields the addition sets;
+//   - `budgets` (1.80): field by field at its first level (`lineRef`, `vdoc`, each replaced as a whole);
 //   - `companion`: field by field at its first level (`protocol`, `name`, `url`, `apiBase`, `auth`, `features`, `scope`,
 //     each replaced as a whole);
 //   - `lineLists`: by their key (company, nature, field, category, subcategory), the addition's replacing the same key;
@@ -18,8 +19,8 @@ import { companionAlias } from './services.js';
 
 // How many sources settings may be made of (the base and its additions).
 export const MAX_SOURCES = 10;
-const SECTIONS = ['name', 'revision', 'talentia', 'vdoc', 'receipts', 'companion', 'lineLists', 'services'];
-const FIELD_SECTIONS = ['talentia', 'vdoc', 'receipts', 'companion'];
+const SECTIONS = ['name', 'revision', 'talentia', 'vdoc', 'receipts', 'companion', 'lineLists', 'services', 'budgets'];
+const FIELD_SECTIONS = ['talentia', 'vdoc', 'receipts', 'companion', 'budgets'];
 const isMap = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
 const given = (v) => v !== undefined && v !== null;
 
@@ -48,8 +49,9 @@ export function parseOrgAddition(input) {
   if (raw.companion != null && raw.version !== 2) return { problems: [{ key: 'org.err.companionVersion', path: 'version' }] };
   if (raw.receipts != null && raw.version !== 2) return { problems: [{ key: 'org.err.receiptsVersion', path: 'version' }] };
   if (raw.services != null && raw.version !== 2) return { problems: [{ key: 'org.err.servicesVersion', path: 'version' }] };
+  if (raw.budgets != null && raw.version !== 2) return { problems: [{ key: 'org.err.budgetsVersion', path: 'version' }] };
   const problems = [];
-  const kinds = { talentia: 'org.err.talentiaUrl', vdoc: 'org.err.vdoc', receipts: 'org.err.receipts', companion: 'org.err.companion' };
+  const kinds = { talentia: 'org.err.talentiaUrl', vdoc: 'org.err.vdoc', receipts: 'org.err.receipts', companion: 'org.err.companion', budgets: 'org.err.budgets' };
   for (const [section, key] of Object.entries(kinds)) if (raw[section] != null && !isMap(raw[section])) problems.push({ key, path: section });
   if (raw.lineLists != null && !Array.isArray(raw.lineLists)) problems.push({ key: 'org.err.lists', path: 'lineLists' });
   if (raw.services != null && !Array.isArray(raw.services)) problems.push({ key: 'org.err.services', path: 'services', params: { max: 10 } });

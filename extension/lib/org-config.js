@@ -191,6 +191,7 @@ export function parseOrgSettings(input, { source = null, insecure = false } = {}
   if (raw.companion != null && raw.version !== 2) return { problems: [{ key: 'org.err.companionVersion', path: 'version' }] };
   if (raw.receipts != null && raw.version !== 2) return { problems: [{ key: 'org.err.receiptsVersion', path: 'version' }] };
   if (raw.services != null && raw.version !== 2) return { problems: [{ key: 'org.err.servicesVersion', path: 'version' }] };
+  if (raw.budgets != null && raw.version !== 2) return { problems: [{ key: 'org.err.budgetsVersion', path: 'version' }] };
   const problems = [];
   const name = text(raw.name ?? '', 80);
   if (name == null) problems.push({ key: 'org.err.name', path: 'name' });
@@ -207,17 +208,18 @@ export function parseOrgSettings(input, { source = null, insecure = false } = {}
   if (revision != null && (!Number.isInteger(revision) || revision < 0 || revision > MAX_REVISION)) problems.push({ key: 'org.err.revision', path: 'revision' });
   const companion = companionOf(raw.companion, problems, insecure);
   const receipts = receiptsOf(raw.receipts, problems);
+  const budgets = budgetsOf(raw.budgets, problems);
   const services = servicesFrom(raw.services, problems, {
     addressOf: (v) => addressOf(v, { insecure }), pathOf: apiBaseOf, scopeOf: scopeFrom, companion: raw.companion != null,
     forbidden: [address?.origin, vdoc?.url].filter(Boolean),
   });
   if (problems.length) return { problems };
-  const v2 = revision != null || !!companion || !!receipts || !!services;
+  const v2 = revision != null || !!companion || !!receipts || !!services || !!budgets;
   return {
     settings: {
       format: ORG_FORMAT, version: v2 ? 2 : 1, name: name || '', talentia: { url: address.origin, signInName }, vdoc, lineLists,
       ...(revision != null ? { revision } : {}), ...(companion ? { companion } : {}), ...(receipts ? { receipts } : {}), ...(services ? { services } : {}),
-      source: sourceOf(source),
+      ...(budgets ? { budgets } : {}), source: sourceOf(source),
     },
   };
 }
@@ -249,6 +251,56 @@ function receiptsOf(raw, problems) {
   }
   return Object.keys(out).length ? out : null;
 }
+
+// ---------------------------------------------------------------- budgets (format 2, 1.80)
+
+// How the organization's budget line IDs are written (`lineRef`, lib/budget-ledger.js): `pattern`, a regular expression a
+// whole *Référence externe* matches (200 characters at most), and `searchLabels`, an ID looked for in the lines' and the
+// PO's labels when the reference has none. Where VDoc's budget consultation reads its tables (`vdoc`, to be set only when
+// its page does not say it): `scope` (uril://vdoc/workflowContainer/…) and the tables' names (`ledger`, `categories`,
+// `chart`). Each optional; other names ignored. Null when none is given.
+const BUDGET_SCOPE_RE = /^uril:\/\/vdoc\/workflowContainer\/[A-Za-z0-9._~:/-]{1,300}$/;
+export const BUDGET_TABLES = Object.freeze(['ledger', 'categories', 'chart']);
+function budgetsOf(raw, problems) {
+  if (raw == null) return null;
+  const fail = (key, path) => { problems.push({ key, path: `budgets${path ? `.${path}` : ''}` }); return null; };
+  if (typeof raw !== 'object' || Array.isArray(raw)) return fail('org.err.budgets', '');
+  const out = {};
+  const ref = raw.lineRef;
+  if (ref != null) {
+    if (typeof ref !== 'object' || Array.isArray(ref)) return fail('org.err.budgets', 'lineRef');
+    const lineRef = {};
+    if (ref.pattern != null && ref.pattern !== '') {
+      let ok = typeof ref.pattern === 'string' && ref.pattern.length <= 200 && !new RegExp(INVISIBLE.source).test(ref.pattern);
+      if (ok) { try { new RegExp(ref.pattern); } catch { ok = false; } }
+      if (!ok) return fail('org.err.budgetsPattern', 'lineRef.pattern');
+      lineRef.pattern = ref.pattern;
+    }
+    if (ref.searchLabels != null) {
+      if (typeof ref.searchLabels !== 'boolean') return fail('org.err.budgets', 'lineRef.searchLabels');
+      lineRef.searchLabels = ref.searchLabels;
+    }
+    if (Object.keys(lineRef).length) out.lineRef = lineRef;
+  }
+  const v = raw.vdoc;
+  if (v != null) {
+    if (typeof v !== 'object' || Array.isArray(v)) return fail('org.err.budgets', 'vdoc');
+    const vdoc = {};
+    if (v.scope != null && v.scope !== '') {
+      if (typeof v.scope !== 'string' || !BUDGET_SCOPE_RE.test(v.scope)) return fail('org.err.budgetsScope', 'vdoc.scope');
+      vdoc.scope = v.scope;
+    }
+    for (const k of BUDGET_TABLES) {
+      if (v[k] == null || v[k] === '') continue;
+      const name = text(v[k], 80);
+      if (!name) return fail('org.err.budgets', `vdoc.${k}`);
+      vdoc[k] = name;
+    }
+    if (Object.keys(vdoc).length) out.vdoc = vdoc;
+  }
+  return Object.keys(out).length ? out : null;
+}
+export const budgetsOfSettings = (settings) => settings?.budgets || null;
 
 // ---------------------------------------------------------------- the companion service (format 2, 1.69)
 
@@ -420,7 +472,7 @@ export const DEMO_SERVICES = Object.freeze([Object.freeze({
 
 // The settings file to give colleagues: what any browser needs, without where this one got it from.
 export function exportOrgSettings(settings) {
-  const v2 = settings.revision != null || !!settings.companion || !!settings.receipts || !!settings.services?.length;
+  const v2 = settings.revision != null || !!settings.companion || !!settings.receipts || !!settings.services?.length || !!settings.budgets;
   const out = { format: ORG_FORMAT, version: v2 ? 2 : 1 };
   if (settings.revision != null) out.revision = settings.revision;
   if (settings.name) out.name = settings.name;
@@ -433,6 +485,7 @@ export function exportOrgSettings(settings) {
     }));
   }
   if (settings.receipts) out.receipts = { ...settings.receipts };
+  if (settings.budgets) out.budgets = structuredClone(settings.budgets);
   const c = settings.companion;
   if (c) {
     out.companion = {

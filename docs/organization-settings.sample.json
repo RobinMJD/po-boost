@@ -67,6 +67,12 @@
     "validationDay": 1,
     "askReason": false
   },
+  "budgets": {
+    "lineRef": {
+      "pattern": "^BL-\\d{5}$",
+      "searchLabels": true
+    }
+  },
   "services": [
     {
       "id": "example-tracker",

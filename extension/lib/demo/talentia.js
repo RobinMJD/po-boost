@@ -100,6 +100,7 @@ import { crc32 } from '../zip.js';
 import { zonedMidnight, zonedDay } from '../days.js';
 import { VDOC, vdocRecord, renderVdocList, renderVdocTasks, renderVdocOtherPage, renderVdocDocument, renderVdocSignedOut, renderIdpSignIn, pdfKey, MOCK_PDF, documentPath } from './vdoc.js';
 import { MOCK_SIGN_IN } from './organization.js';
+import { answerBudget } from './vdoc-budget.js';
 import { talentiaNameOf, DEMO_PEOPLE, demoUserRows } from './people.js';
 
 const APP = '/talentiafinance';
@@ -738,6 +739,9 @@ function vdoc(ctx) {
   // Signed out of VDoc: its sign-in page, on any page (observed: HTTP 200, no redirect).
   if (!ctx.session?.vdoc) return html(ctx, 200, renderVdocSignedOut());
   if (ctx.req.method !== 'GET') return notFound(ctx);
+  // The user's budget consultation in *Suivi budgétaire* and the tables it reads (1.80, lib/demo/vdoc-budget.js).
+  const budget = answerBudget({ path: ctx.path, query: ctx.query, orders: state.orders });
+  if (budget) return budget.redirect ? redirect(ctx, 302, budget.redirect) : send(ctx, budget.status, budget.body, budget.type);
   if (ctx.path === '/vdoc/ping') return json(ctx, []);
   if (ctx.path === '/vdoc/navigation' && ctx.query.get('Controller') === 'DownloadDBFile') {
     const order = state.orders.find((o) => pdfKey(o) === ctx.query.get('key'));

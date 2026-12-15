@@ -4,7 +4,7 @@
 
 PO Boost is a Microsoft Edge extension for people who buy through Talentia Finance. It works through your own Talentia session and Talentia's own pages, with checks and shortcuts around them: the same work, just faster and nicer.
 
-Current version: **v1.79.1**
+Current version: **v1.80.0**
 
 ![PO Boost's purchase orders, by stage](store/assets/en/1-purchase-orders.png)
 
@@ -66,6 +66,7 @@ Everything that ties PO Boost to one organization lives in its settings, never i
 | `lineLists` | Optional starter lists of categories, subcategories, items and units, offered before Talentia's own lists are read. |
 | `version`, `revision` | The format: `1`, or `2` (1.69) for settings with a companion service; `revision`, optional, an integer the organization raises with each change. |
 | `receipts` | Optional (format 2): the organization's defaults for three receipt settings, each optional: `fiscalYearStart` (1–12), `yearEndDay` (the fiscal year's last month's due day, 1–28, or 0 for its last day) and `validationDay` (finance's validation day, 1–28). They apply until a user chooses their own in *Settings & help → Receipts*. `askReason` (1.76, `true` or `false`, `false` unless said): whether lowering a quantity in a receipt plan's review asks for a reason. |
+| `budgets` | Optional (format 2, 1.80): how budget line IDs are written on PO lines, for *Budgets* (`lineRef`: `pattern`, a regular expression a whole *Référence externe* matches, and `searchLabels`, `true` to look in the lines' and the PO's labels too), and, only when the budget consultation's page does not say it, where VDoc's *Suivi budgétaire* tables are (`vdoc`: `scope`, `ledger`, `categories`, `chart`). See [docs/organization-settings.md](docs/organization-settings.md#budgets-budget-line-ids-on-po-lines-180). |
 | `companion` | Optional (format 2): the organization's companion service, which PO Boost exchanges files with (a receipt plan imported, a snapshot in days exported): its name, address, API path, sign-in (kept for a later version), features and the companies and suppliers it may see. See [docs/companion.md](docs/companion.md). |
 | `services` | Optional (format 2, 1.74): the services the organization works with, 10 at most: each one's `id`, `name` (one text, or `{ "en", "fr" }`), `origin` (`https`, one site), `manifest` path, `channel` (`companion/1`), `auth` (`session`), `features` (each `allow` or `deny`, denied unless said) and `scope` (companies, suppliers). Shown in *Settings & help → Organization → Services*; since 1.75 a service with `channel` `companion/1` and `auth` `session` works through its own site once the user allows PO Boost there (the `companion/1` protocol). See [docs/companion.md](docs/companion.md). |
 

@@ -20,6 +20,7 @@ Nothing is used before step 3 is confirmed, and the browser is asked for the Tal
 |---|---|
 | `name`, `revision` | Replaced when the added settings give them. |
 | `talentia`, `vdoc`, `receipts` | Field by field: only the fields the added settings give replace those in use (`talentia.signInName` alone, say). |
+| `budgets` (1.80) | Field by field at its first level: `lineRef`, `vdoc`, each replaced as a whole when given. |
 | `companion` | Field by field at its first level: `protocol`, `name`, `url`, `apiBase`, `auth`, `features`, `scope`, each replaced as a whole when given. |
 | `lineLists` | By their key (company, nature, field, category, subcategory): an added list replaces the list of the same key; others are added. |
 | `services` | By `id`, or by address (`origin`, 1.74.1): an added service replaces the service of the same `id` or the same address as a whole, in its place (none of its earlier values stays; the review says which one it replaces); others are added after. Never two entries for one service. |
@@ -52,3 +53,25 @@ The settings in use remember their sources, in this browser only: `{ id, kind: f
 ## Receipts: a reason for a lowered quantity (1.76)
 
 `receipts.askReason` (`true` or `false`, optional, `false` unless said) decides whether a quantity lowered in a receipt plan's review asks why (*partial*, *correction*, *advance*). Without it, receiving less than was validated is routine: no warning, no question, the rest stays to receive, and the acknowledgment sent to the service says `partial`. It is read, merged field by field and shown with its source as the other receipt defaults (*Reason for a lowered quantity: Asked / Not asked*).
+
+## Budgets: budget line IDs on PO lines (1.80)
+
+*Budgets* (views/budgets.js) groups the POs VDoc's ledger counts by the **budget line ID** written on their lines in Talentia (*Référence externe*, `referenceExterne`). The optional `budgets` section (format 2) tells PO Boost how the organization writes those IDs:
+
+```json
+{
+  "version": 2,
+  "budgets": {
+    "lineRef": { "pattern": "^BL-\\d{5}$", "searchLabels": true }
+  }
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `lineRef.pattern` | A regular expression (200 characters at most) that a whole *Référence externe* matches: `BL-00006`. A reference holding one (`see BL-00007`) gives it too. Without a pattern, any non-empty *Référence externe* is a budget line ID as it is (an item's name there would be one: set a pattern). |
+| `lineRef.searchLabels` | `true`: when a line's *Référence externe* has none, its label is searched, then its PO's description (without a pattern: codes shaped like `ABC-GR-00094`). `false` unless said. |
+| `vdoc.scope` | Only if your budget consultation's page does not say where VDoc keeps its tables: their scope, `uril://vdoc/workflowContainer/…`. |
+| `vdoc.ledger`, `vdoc.categories`, `vdoc.chart` | Only if your *Suivi budgétaire* names its tables otherwise: the year's ledger (*Tableau Budget*), the budget by category (*Cumul par rubrique*) and the cost centre's chart (*Select BAR CHART*). |
+
+Each field is optional and checked (a pattern that is not a regular expression, a scope that is not VDoc's, a section without `"version": 2`: refused, saying why). Added on top, `lineRef` and `vdoc` each replace the ones in use as a whole. *Settings & help → Organization* shows them (*Budgets*: the pattern, whether labels are searched, the scope and tables when set), with the source they came from. Nothing in them is ever sent: they only say how to read what Talentia and VDoc show the user.

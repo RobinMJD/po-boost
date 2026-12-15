@@ -1,9 +1,16 @@
-// Budgets (an optional feature, 1.22): the user's budget lines against the POs Talentia listed (lib/budgets.js, over the
-// ledger), and the budgets VDoc showed on POs' pages, as last seen. Lines are kept in this browser and in backups;
-// VDoc's figures are VDoc's: never in backups. Nothing here writes to Talentia or VDoc. Update from VDoc (1.44) connects
-// to VDoc when needed (lib/vdoc/connect.js) and reads the PO pages that show every budget (VdocService.readBudgets).
-// 1.66: each line's year-end forecast at the current pace (lib/budgets.js budgetForecast), at risk from the alert level;
-// what a line counts (committed, awaiting approval) opens its POs (ui/po-drill.js).
+// Budgets (an optional feature, 1.22; redesigned in 1.80 for a budget owner): what each budget line really costs this
+// fiscal year, from VDoc's ledger of the user's own budget consultation (*Suivi budgétaire*, lib/vdoc/ledger.js) and the
+// budget line IDs written on the POs' lines in Talentia (lib/budget-ledger.js).
+//   - One main action: Export for my budget workbook (one row per PO and budget line, CSV or Excel).
+//   - Update from VDoc: the consultation (its link asked for once), its three tables, then the lines of the POs found that
+//     PO Boost does not know yet, read from Talentia one at a time (bounded, stopped when asked).
+//   - Import my budget file…: the user's own budget per budget line (CSV or Excel), for what is left and the checks.
+//   - Header figures, the checks as chips that filter, and four views: by budget line (expandable to its POs), by
+//     category (VDoc's own figures), by supplier, all POs. Every heading explains itself on hover.
+//   - The user's own budget lines of 1.22 (alerts on Home, in the overview and at review) stay, in their own tab; the
+//     budgets VDoc showed on POs' pages are shown under By category.
+// What VDoc and Talentia say stays in this browser, never in backups; the budget file and the user's own lines are in
+// backups. Expense reports' and payroll's names are never kept. Nothing here writes to Talentia or VDoc.
 import { h, icon, keepFocus } from '../ui/dom.js';
 import { openModal, confirmDialog, toast } from '../ui/components.js';
 import { t, tn, getLanguage, errorText } from '../lib/i18n.js';
@@ -12,13 +19,24 @@ import { insights, groupBy, financeOf, fiscalYear } from '../lib/insights.js';
 import {
   budgetLinesOf, budgetForecast, vdocBudgetsOf, withBudgetLine, BUDGET_DIMS, BUDGET_LIMITS,
 } from '../lib/budgets.js';
+import {
+  BUDGET_KEYS, storedLedger, ledgerForStore, defaultYear, lineRefOf, budgetView, poLinesOf, poLinesToRead, withPoLines, exportTable, readBudgetFile,
+  guessMapping, budgetFromTable, budgetFileOf, storedBudgetFile, checkPos,
+} from '../lib/budget-ledger.js';
+import { readConsultation, consultationLinkOf, storedConsultation } from '../lib/vdoc/ledger.js';
+import { collectOrderLines } from '../lib/po-lines-export.js';
+import { vdocSettings } from '../lib/vdoc/settings.js';
 import { openPoDrill } from '../ui/po-drill.js';
-import { displayMoney, displayDate, parseUserNumber, todayIso, numberFormat, localeOf } from '../lib/format.js';
-import { isOn } from '../lib/features.js';
+import { displayMoney, displayDate, displayDateTime, parseUserNumber, todayIso, numberFormat, localeOf } from '../lib/format.js';
 import { exportButton } from '../ui/exports.js';
 import { reportTable } from '../lib/reports.js';
+import { isOn } from '../lib/features.js';
 import { ledgerOf } from '../lib/ledger.js';
+import { orderKey } from '../lib/po-key.js';
 import { readFullList } from '../ui/full-list.js';
+
+const TABS = ['line', 'category', 'supplier', 'pos', 'mine'];
+const CHECKS = ['noLine', 'duplicates', 'over', 'noPo'];
 
 export function renderBudgets(ctx, root) {
   const lang = getLanguage();
@@ -26,74 +44,589 @@ export function renderBudgets(ctx, root) {
   const compact = numberFormat(locale, { style: 'currency', currency: 'EUR', notation: 'compact', maximumFractionDigits: 1 });
   const whole = numberFormat(locale, { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 });
   const big = (n) => (financeOf(ctx.settings).thousands ? compact.format(n) : whole.format(n));
+  const money = (n) => whole.format(Math.round(Number(n) || 0) || 0);
   const pct = (share) => numberFormat(locale, { style: 'percent', maximumFractionDigits: 0 }).format(share);
+  const org = ctx.config?.org || null;
+  const vdocOrigin = ctx.config?.vdocBaseUrl || org?.vdoc?.url || '';
+  const ref = lineRefOf(org);
   let ledger = null;
   let stored = null;
   let vdoc = null;
+  let bl = null;
+  let consultation = null;
+  let poLines = {};
+  let file = null;
   let loaded = false;
-  // Update from VDoc under way: { step: 'connecting' } then { step: 'reading', done, total }.
-  let vdocRun = null;
+  let year = null;
+  let tab = 'line';
+  let check = null;
+  const open = new Set();
+  // Update from VDoc under way: { step: 'connecting' | 'page' | 'chart' | 'categories' | 'ledger' | 'lines', done, total, po }.
+  let run = null;
+  let stopper = null;
   let seq = 0;
   let destroyed = false;
-  const page = h('div', { class: 'budgets', 'data-testid': 'budgets' });
+  const page = h('div', { class: 'budgets bl-page', 'data-testid': 'budgets' });
   root.append(page);
 
   const prefs = () => financeOf(ctx.settings);
   const fyName = (first) => (prefs().fyStart === 1 ? String(first) : `${first}/${String(first + 1).slice(2)}`);
-  // Everyone's POs PO Boost saw, whatever their date: each line keeps to its own fiscal year.
   const facts = () => insights(ledger, { today: todayIso(), scope: 'all', period: 'all', fyStart: prefs().fyStart, company: ctx.financeCompany() }).facts;
+  const render = () => keepFocus(page, draw);
+  const thisYear = () => fiscalYear(todayIso(), prefs().fyStart).first;
 
-  function render() {
-    keepFocus(page, draw);
-  }
-
-  // A used bar: green, orange from the alert level, red past 100 %.
-  const usedBar = (share, level, testId) => {
-    const fill = h('span', { class: 'bd-fill' });
-    fill.style.width = `${Math.min(100, Math.max(0, share * 100))}%`;
-    return h('div', { class: `bd-used ${level}`, 'data-testid': testId }, h('span', { class: 'bd-pct' }, pct(share)), h('span', { class: 'bd-track', 'aria-hidden': 'true' }, fill));
+  // What PO Boost's ledger says of a PO (lib/ledger.js), for its description, supplier, ordered, received and period.
+  const poInfo = (key) => {
+    const e = ledgerOf(ledger)[key];
+    return e ? { description: e.description, supplierName: e.supplierName, amount: e.amount, received: e.received, date: e.date, realizationDate: e.realizationDate } : null;
   };
+  const view = () => (bl ? budgetView({ ledger: bl, year, poLines, poInfo, ref, budget: file }) : null);
+  // The POs Talentia's lists hold now (to open one or read its lines), by key.
+  const listed = () => new Map([...(ctx.service.orders || []), ...(ctx.service.closedOrders?.orders || [])].map((o) => [orderKey(o), o]));
+
+  // A heading with its explanation on hover.
+  const th = (key, cls = '') => h('th', { class: cls || null, 'data-tip': t(`bl.tip.${key}`), scope: 'col' }, t(`bl.col.${key}`));
+  const dash = (n) => (Math.abs(n) < 0.005 ? h('span', { class: 'muted' }, '—') : money(n));
+  const period = (from, to) => (from || to ? `${from ? displayDate(from, lang) : '…'} – ${to ? displayDate(to, lang) : '…'}` : '');
 
   function draw() {
     if (destroyed) return;
-    // Talentia's full list read when it is old (1.65): POs received in full or closed count against the lines once the
-    // ledger keeps them (drawn again then).
     readFullList(ctx);
-    const lines = budgetLinesOf(stored);
-    page.replaceChildren(
-      h('div', { class: 'page-head' }, h('div', null, h('h1', null, t('bd.title')), h('p', null, t('bd.subtitle'))),
-        h('div', { class: 'head-actions no-print' },
-          isOn(ctx.settings, 'reports') && lines.length ? exportButton(ctx, {
-            testId: 'bd-export',
-            build: () => ({
-              name: t('rp.budgets.file'),
-              tables: [reportTable('budgets', { budgetFacts: facts(), lines, fyStart: prefs().fyStart, alertPct: prefs().alertPct, today: todayIso() })],
-            }),
-          }) : null,
-          h('button', { type: 'button', class: 'btn primary', 'data-testid': 'bd-new', disabled: lines.length >= BUDGET_LIMITS.lines, onclick: () => editLine(null) },
-            icon('plus', { size: 16 }), t('bd.new')))),
-      ...(loaded ? [linesCard(lines), vdocCard()] : [h('div', { class: 'card empty' }, h('span', { class: 'spinner' }))]));
+    const v = view();
+    page.replaceChildren(...[head(v), progress(), ...(loaded ? body(v) : [h('div', { class: 'card empty' }, h('span', { class: 'spinner' }))])].filter(Boolean));
   }
+
+  // ---------------------------------------------------------------- the head
+
+  function head(v) {
+    const years = Object.keys(bl?.years || {}).sort().reverse();
+    const yearPick = years.length > 1 ? h('select', {
+      class: 'input bl-year', 'data-testid': 'bl-year', 'aria-label': t('bl.year'), onchange: (e) => { year = e.target.value; open.clear(); render(); },
+    }, ...years.map((y) => h('option', { value: y, selected: y === year }, y))) : null;
+    const scope = v?.costCenters?.[0] || bl?.chart?.[0]?.label || '';
+    const updateBtn = h('button', {
+      type: 'button', class: 'btn', 'data-testid': 'bl-update', disabled: !!run || !ctx.vdoc?.enabled, 'aria-busy': run ? 'true' : null,
+      'data-tip': ctx.vdoc?.enabled ? t('bl.updateTip') : t('bl.vdocOff'), onclick: () => update(),
+    }, icon('refresh', { size: 15 }), t('bl.update'));
+    const importBtn = h('button', { type: 'button', class: 'btn', 'data-testid': 'bl-import', 'data-tip': t('bl.importTip'), onclick: () => importDialog() },
+      icon('upload', { size: 15 }), t(file ? 'bl.importAgain' : 'bl.import'));
+    const exportBtn = exportButton(ctx, {
+      testId: 'bl-export', label: t('bl.export'),
+      build: () => {
+        const cur = view();
+        return cur ? { name: t('bl.x.file', { year: cur.year }), tables: [exportTable(cur, { t, pct, name: t('bl.x.sheet') })] } : null;
+      },
+    });
+    exportBtn.classList.add('primary');
+    exportBtn.disabled = !v?.entries.length;
+    exportBtn.dataset.tip = t('bl.exportTip');
+    const read = bl ? h('span', { 'data-testid': 'bl-read-at' }, t('bl.readAt', { at: displayDateTime(bl.at, lang) })) : null;
+    const link = consultation ? h('span', { class: 'bl-consultation', 'data-testid': 'bl-consultation' }, ' ', t('bl.consultation', { title: consultation.title || bl?.title || t('bl.consultationNoTitle') }), ' ',
+      h('button', { type: 'button', class: 'link-btn', 'data-testid': 'bl-change-link', onclick: () => askLink() }, t('bl.changeLink'))) : null;
+    return h('div', { class: 'page-head bl-head' },
+      h('div', { class: 'grow' },
+        h('div', { class: 'bl-titleline' }, h('h1', { 'data-testid': 'bl-title' }, year && bl ? t('bl.titleYear', { year }) : t('bd.title')), yearPick,
+          scope ? h('span', { class: 'chip bl-scope', 'data-testid': 'bl-scope', title: scope }, scope) : null),
+        h('p', null, t('bl.subtitle'), ' ', read, link)),
+      h('div', { class: 'head-actions no-print' }, importBtn, updateBtn, exportBtn));
+  }
+
+  function progress() {
+    if (!run) return null;
+    const text = run.step === 'connecting' ? t('bd.vdocConnecting')
+      : run.step === 'lines' ? (run.total ? t('bl.readingLines', { done: Math.min(run.done + 1, run.total), total: run.total, po: run.po || '' }) : t('bl.readingLinesStart'))
+        : t(`bl.step.${run.step}`);
+    return h('div', { class: 'banner info bl-progress no-print', 'data-testid': 'bl-progress', role: 'status' }, h('span', { class: 'spinner' }), h('div', { class: 'grow' }, text),
+      run.step === 'lines' && stopper ? h('button', { type: 'button', class: 'btn sm', 'data-testid': 'bl-stop', onclick: () => stopper.abort() }, t('cx.stop')) : null);
+  }
+
+  // ---------------------------------------------------------------- the body
+
+  function body(v) {
+    if (!bl) return [startCard(), panel(null)];
+    return [kpis(v), chips(v), tabsOf(v), panel(v)];
+  }
+
+  function startCard() {
+    const off = !ctx.vdoc?.enabled;
+    return h('section', { class: 'card bl-start', 'data-testid': 'bl-empty' },
+      h('div', { class: 'bl-start-icon' }, icon('target', { size: 26 })),
+      h('div', { class: 'grow' }, h('h3', null, t('bl.startTitle')), h('p', null, t('bl.startText')),
+        off ? h('p', { class: 'help', 'data-testid': 'bl-vdoc-off' }, t('bl.vdocOff')) : null),
+      off ? null : h('button', { type: 'button', class: 'btn primary', 'data-testid': 'bl-start', disabled: !!run, onclick: () => update() }, icon('refresh', { size: 15 }), t('bl.update')));
+  }
+
+  function kpis(v) {
+    const T = v.totals;
+    const tile = ({ id, value, label, sub, tone = '', testValue }) => h('div', {
+      class: `tile kpi bl-kpi ${tone}`.trim(), 'data-testid': `bl-kpi-${id}`, 'data-value': testValue == null ? '' : String(testValue), 'data-tip': t(`bl.k.${id}Tip`),
+    }, h('span', { class: 'tile-label' }, label), h('span', { class: 'tile-num' }, value), h('span', { class: 'tile-sub' }, sub));
+    const types = Object.entries(v.nonPo).filter(([, n]) => Math.abs(n) >= 0.005).sort((a, b) => Math.abs(b[1]) - Math.abs(a[1]));
+    return h('div', { class: 'tiles kpis bl-kpis', 'data-testid': 'bl-kpis' },
+      tile({ id: 'budget', label: t('bl.k.budget'), value: T.budget == null ? '—' : big(T.budget), testValue: T.budget,
+        sub: T.budget == null ? h('button', { type: 'button', class: 'link-btn', 'data-testid': 'bl-kpi-import', onclick: () => importDialog() }, t('bl.k.budgetNone')) : tn('bl.k.budgetLines', T.budgetLines) }),
+      tile({ id: 'amount', label: t('bl.k.amount'), value: big(T.amount), testValue: T.amount,
+        sub: [tn('bl.k.pos', T.pos), T.share != null ? t('bl.k.ofBudget', { pct: pct(T.share) }) : null].filter(Boolean).join(' · ') }),
+      tile({ id: 'left', label: t('bl.k.left'), value: T.left == null ? '—' : big(T.left), testValue: T.left, tone: T.left != null && T.left < 0 ? 'bad' : '',
+        sub: T.left == null ? t('bl.k.leftNone') : tn('bl.k.over', T.over) }),
+      tile({ id: 'nonpo', label: t('bl.k.nonPo'), value: big(T.nonPo), testValue: T.nonPo,
+        sub: types.length ? types.slice(0, 3).map(([k]) => t(`bl.type.${k}`)).join(', ') : t('bl.k.nonPoNone') }));
+  }
+
+  function chips(v) {
+    const count = { noLine: v.checks.noLine.length, duplicates: v.checks.duplicates.length, over: v.checks.over.length, noPo: v.checks.noPo.length };
+    const shown = CHECKS.filter((c) => (c === 'over' || c === 'noPo' ? v.totals.budget != null : true));
+    if (check && !count[check]) check = null;
+    return h('div', { class: 'bl-chips no-print', role: 'group', 'aria-label': t('bl.checks'), 'data-testid': 'bl-chips' },
+      ...shown.map((c) => h('button', {
+        type: 'button', class: `bl-chip ${count[c] ? (c === 'over' ? 'bad' : c === 'noPo' ? 'quiet' : 'warn') : 'ok'}`, 'data-testid': 'bl-chip', 'data-check': c, 'data-count': String(count[c]),
+        'aria-pressed': String(check === c), disabled: !count[c], 'data-tip': t(`bl.chip.${c}Tip`),
+        onclick: () => { check = check === c ? null : c; if (check && tab !== 'line' && tab !== 'pos') tab = 'line'; render(); },
+      }, icon(count[c] ? (c === 'noPo' ? 'info' : 'alert') : 'check', { size: 13 }), tn(`bl.chip.${c}`, count[c]))),
+      check ? h('button', { type: 'button', class: 'link-btn', 'data-testid': 'bl-chip-clear', onclick: () => { check = null; render(); } }, t('bl.chip.clear')) : null);
+  }
+
+  function tabsOf(v) {
+    return h('div', { class: 'tabs bl-tabs', role: 'tablist', 'aria-label': t('bl.tabs') },
+      ...TABS.map((id) => h('button', {
+        type: 'button', role: 'tab', id: `bl-tab-${id}`, 'aria-selected': String(tab === id), 'aria-controls': 'bl-panel', 'data-testid': `bl-tab-${id}`, 'data-tip': t(`bl.tab.${id}Tip`),
+        onclick: () => { tab = id; render(); },
+      }, t(`bl.tab.${id}`), id === 'line' ? h('span', { class: 'count' }, String(v.lines.filter((l) => l.id).length)) : null)));
+  }
+
+  function panel(v) {
+    const content = !v ? [linesCard(budgetLinesOf(stored)), vdocCard()] : tab === 'mine' ? [linesCard(budgetLinesOf(stored))] : tab === 'line' ? [byLine(v)] : tab === 'category' ? [byCategory(v), vdocCard()]
+      : tab === 'supplier' ? [bySupplier(v)] : [allPos(v)];
+    return h('div', { id: 'bl-panel', role: v ? 'tabpanel' : null, 'aria-labelledby': v ? `bl-tab-${tab}` : null, class: 'bl-panel' }, ...content);
+  }
+
+  // ---------------------------------------------------------------- by budget line
+
+  // Which lines and POs a chip shows.
+  function filtered(v) {
+    const pos = check ? checkPos(v, check) : null;
+    let lines = v.lines;
+    if (check === 'noLine') lines = lines.filter((l) => !l.id);
+    else if (check === 'duplicates') lines = lines.filter((l) => l.entries.some((e) => pos.has(e.poKey)));
+    else if (check === 'over') lines = lines.filter((l) => l.over);
+    else if (check === 'noPo') lines = lines.filter((l) => l.id && l.budget != null && !l.entries.length);
+    return { lines, pos };
+  }
+
+  const duplicatesOf = (v) => {
+    const m = new Map();
+    for (const d of v.checks.duplicates) {
+      m.set(d.a, [...(m.get(d.a) || []), { other: d.b, kind: d.kind }]);
+      m.set(d.b, [...(m.get(d.b) || []), { other: d.a, kind: d.kind }]);
+    }
+    return m;
+  };
+  const split = (key) => [key.slice(0, key.lastIndexOf('|')), key.slice(key.lastIndexOf('|') + 1)];
+
+  // What a PO row says at its end: what it ordered and received, or why it is on no budget line.
+  function poState(e) {
+    const parts = [];
+    if (!e.line) parts.push(t(`bl.note.${e.note || 'noRef'}`));
+    if (e.known && e.ordered > 0) {
+      parts.push(e.received >= e.ordered - 0.005 ? t('bl.po.receivedAll') : t('bl.po.orderedReceived', { ordered: money(e.ordered), received: money(e.received) }));
+    }
+    if (e.accrued > 0.005 && Math.abs(e.paid + e.invoiced) < 0.005 && Math.abs(e.committed) < 0.005) parts.push(t('bl.po.accruedOnly'));
+    return parts.join(' · ');
+  }
+
+  function poCell(e, dupes) {
+    const d = dupes.get(e.poKey) || [];
+    const older = e.years.some((y) => y < e.year);
+    const order = listed().get(e.poKey);
+    const number = order ? h('button', {
+      type: 'button', class: 'link-btn', 'data-testid': 'bl-po-open', 'aria-label': t('bl.po.open', { po: e.po }),
+      onclick: async () => (await import('./po-details.js')).openPoDetails(ctx, order),
+    }, t('bl.po.number', { po: e.po })) : h('span', null, t('bl.po.number', { po: e.po }));
+    return [number, ' ',
+      e.supplier ? h('span', { class: 'chip bl-tag' }, e.supplier) : null,
+      older ? h('span', { class: 'chip bl-tag', 'data-testid': 'bl-older', 'data-tip': t('bl.po.olderTip', { years: e.years.join(', '), year: e.year }) }, t('bl.po.older', { year: e.years[0] })) : null,
+      e.split ? h('span', { class: 'chip bl-tag split', 'data-testid': 'bl-split', 'data-tip': t('bl.po.splitTip') }, t('bl.po.split', { pct: pct(e.share) })) : null,
+      d.length ? h('span', {
+        class: 'chip bl-tag warn', 'data-testid': 'bl-duplicate', 'data-tip': d.map((x) => t(`bl.dup.${x.kind}`, { po: split(x.other)[1], company: split(x.other)[0] })).join(' '),
+      }, t('bl.po.duplicate')) : null,
+    ].filter(Boolean);
+  }
+
+  function poRow(e, dupes) {
+    return h('tr', {
+      class: `bl-po-row${dupes.has(e.poKey) ? ' dup' : ''}`, 'data-testid': 'bl-po', 'data-po': e.po, 'data-key': e.poKey, 'data-line': e.line, 'data-split': e.split ? 'true' : null,
+      'data-note': e.line ? null : e.note || 'noRef', 'data-duplicate': dupes.has(e.poKey) ? 'true' : null, 'data-amount': String(e.amount),
+    },
+    h('td', { class: 'bl-po-cell' }, ...poCell(e, dupes)),
+    h('td', null, e.label || h('span', { class: 'muted' }, '—'), e.from || e.to ? h('span', { class: 'sub' }, period(e.from, e.to)) : null),
+    h('td'), h('td'),
+    h('td', { class: 'num', 'data-tip': Math.abs(e.other) >= 0.005 ? t('bl.po.otherTip', { amount: money(e.other) }) : null }, money(e.amount)),
+    h('td', { class: 'num' }, dash(e.paid + e.invoiced)), h('td', { class: 'num' }, dash(e.accrued)), h('td', { class: 'num' }, dash(e.committed)),
+    h('td', { class: 'bl-po-state', 'data-testid': 'bl-po-state' }, poState(e)));
+  }
+
+  function bar(share, { label = false } = {}) {
+    const fill = h('span', { class: 'bd-fill' });
+    fill.style.width = `${Math.min(100, Math.max(0, share * 100))}%`;
+    const level = share > 1 + 1e-9 ? 'over' : share * 100 >= prefs().alertPct ? 'alert' : 'ok';
+    return h('span', { class: `bd-used bl-bar ${level}` }, label ? h('span', { class: 'bd-pct' }, pct(share)) : null, h('span', { class: 'bd-track', 'aria-hidden': 'true' }, fill));
+  }
+
+  function byLine(v) {
+    const { lines, pos } = filtered(v);
+    const dupes = duplicatesOf(v);
+    if (!v.lines.length) return h('div', { class: 'card empty', 'data-testid': 'bl-none' }, icon('target', { size: 28 }), h('div', null, t('bl.noneYear', { year: v.year })));
+    const rows = [];
+    for (const l of lines) {
+      const id = l.id || '';
+      const expanded = open.has(id) || check === 'noLine' || check === 'duplicates';
+      const none = !l.id;
+      const toggle = l.entries.length ? h('button', {
+        type: 'button', class: 'bl-toggle', 'data-testid': 'bl-toggle', 'aria-expanded': String(expanded), 'aria-label': t(expanded ? 'bl.collapse' : 'bl.expand', { line: l.id || t('bl.noLine') }),
+        onclick: () => { if (open.has(id)) open.delete(id); else open.add(id); render(); },
+      }, icon(expanded ? 'chevronDown' : 'chevronRight', { size: 14 })) : h('span', { class: 'bl-toggle-gap' });
+      rows.push(h('tr', {
+        class: `bl-line-row${none ? ' none' : ''}${l.over ? ' over' : ''}`, 'data-testid': 'bl-line', 'data-id': id, 'data-over': l.over ? 'true' : null,
+        'data-amount': String(l.amount), 'data-budget': l.budget == null ? '' : String(l.budget), 'data-left': l.left == null ? '' : String(l.left),
+      },
+      h('td', { class: 'bl-line-cell' }, toggle, h('b', null, l.id || t('bl.noLine'))),
+      h('td', null, none ? t('bl.noLineText') : l.label || h('span', { class: 'muted' }, '—')),
+      h('td', { class: 'num' }, String(l.pos)),
+      h('td', { class: 'num' }, l.budget == null ? h('span', { class: 'muted' }, '—') : money(l.budget)),
+      h('td', { class: `num ${l.over || none ? 'bad' : ''}`.trim() }, money(l.amount)),
+      h('td', { class: 'num' }, dash(l.paid + l.invoiced)), h('td', { class: 'num' }, dash(l.accrued)), h('td', { class: 'num' }, dash(l.committed)),
+      h('td', { class: `num bl-left ${l.left != null && l.left < 0 ? 'bad' : ''}`.trim(), 'data-testid': 'bl-left' },
+        none ? (l.entries.length && check !== 'noLine' ? h('button', { type: 'button', class: 'link-btn', 'data-testid': 'bl-pick', 'data-tip': t('bl.pickTip'), onclick: () => { check = 'noLine'; render(); } },
+          t('bl.pick'), ' ', icon('arrowRight', { size: 13 })) : null)
+          : l.left == null ? h('span', { class: 'muted' }, '—') : h('span', { class: 'bl-left-wrap' }, money(l.left), l.budget ? bar(l.amount / l.budget) : null))));
+      if (expanded) for (const e of l.entries.slice().sort((a, b) => b.amount - a.amount)) if (!pos || pos.has(e.poKey)) rows.push(poRow(e, dupes));
+    }
+    const T = v.totals;
+    const sum = (f) => v.lines.reduce((n, l) => n + f(l), 0);
+    return h('section', { class: 'card bl-card' },
+      h('div', { class: 'table-scroll' }, h('table', { class: 'table compact bl-table', 'data-testid': 'bl-lines-table' },
+        h('thead', null, h('tr', null, th('line'), th('description'), th('pos', 'num'), th('budget', 'num'), th('amount', 'num'), th('paidInvoiced', 'num'), th('accrued', 'num'),
+          th('committed', 'num'), th('left', 'num'))),
+        h('tbody', null, ...rows),
+        check ? null : h('tfoot', null, h('tr', { 'data-testid': 'bl-total' }, h('td', null, t('bl.total')), h('td'), h('td', { class: 'num' }, String(T.pos)),
+          h('td', { class: 'num' }, T.budget == null ? '—' : money(T.budget)), h('td', { class: 'num' }, money(T.amount)), h('td', { class: 'num' }, money(sum((l) => l.paid + l.invoiced))),
+          h('td', { class: 'num' }, money(sum((l) => l.accrued))), h('td', { class: 'num' }, money(sum((l) => l.committed))), h('td', { class: 'num' }, T.left == null ? '—' : money(T.left)))))),
+      h('p', { class: 'help bl-foot' }, t('bl.foot', { year: v.year })));
+  }
+
+  // ---------------------------------------------------------------- by category, by supplier, all POs
+
+  function byCategory(v) {
+    const rows = (bl.categories || []).filter((c) => !c.year || c.year === v.year);
+    const onPos = new Map();
+    for (const p of v.pos) onPos.set(p.category, (onPos.get(p.category) || 0) + p.amount);
+    if (!rows.length) return h('div', { class: 'card empty', 'data-testid': 'bl-category-none' }, t('bl.categoryNone'));
+    const sum = (f) => rows.reduce((n, r) => n + (Number(r[f]) || 0), 0);
+    return h('section', { class: 'card bl-card' },
+      h('div', { class: 'table-scroll' }, h('table', { class: 'table compact bl-table', 'data-testid': 'bl-category-table' },
+        h('thead', null, h('tr', null, th('category'), th('budget', 'num'), th('vdocCommitted', 'num'), th('onPos', 'num'), th('toCommit', 'num'), th('used'))),
+        h('tbody', null, ...rows.map((r) => h('tr', { 'data-testid': 'bl-category', 'data-category': r.category },
+          h('td', null, h('b', null, r.category)), h('td', { class: 'num' }, money(r.budget)), h('td', { class: 'num' }, money(r.committed)),
+          h('td', { class: 'num' }, money(onPos.get(r.category) || 0)), h('td', { class: `num ${r.toCommit < 0 ? 'bad' : ''}`.trim() }, money(r.toCommit)),
+          h('td', null, r.budget ? bar(r.committed / r.budget, { label: true }) : null)))),
+        h('tfoot', null, h('tr', null, h('td', null, t('bl.total')), h('td', { class: 'num' }, money(sum('budget'))), h('td', { class: 'num' }, money(sum('committed'))),
+          h('td', { class: 'num' }, money(v.totals.amount)), h('td', { class: 'num' }, money(sum('toCommit'))), h('td'))))),
+      h('p', { class: 'help bl-foot' }, t('bl.categoryFoot')));
+  }
+
+  function bySupplier(v) {
+    const by = new Map();
+    for (const p of v.pos) {
+      const k = p.supplier || '';
+      const s = by.get(k) || { supplier: k, pos: 0, amount: 0, paid: 0, accrued: 0, committed: 0 };
+      s.pos += 1;
+      s.amount += p.amount;
+      s.paid += p.paid + p.invoiced;
+      s.accrued += p.accrued;
+      s.committed += p.committed;
+      by.set(k, s);
+    }
+    const rows = [...by.values()].sort((a, b) => b.amount - a.amount);
+    return h('section', { class: 'card bl-card' }, h('div', { class: 'table-scroll' }, h('table', { class: 'table compact bl-table', 'data-testid': 'bl-supplier-table' },
+      h('thead', null, h('tr', null, th('supplier'), th('pos', 'num'), th('amount', 'num'), th('paidInvoiced', 'num'), th('accrued', 'num'), th('committed', 'num'))),
+      h('tbody', null, ...rows.map((s) => h('tr', { 'data-testid': 'bl-supplier', 'data-supplier': s.supplier },
+        h('td', null, h('b', null, s.supplier || t('bl.noSupplier'))), h('td', { class: 'num' }, String(s.pos)), h('td', { class: 'num' }, money(s.amount)),
+        h('td', { class: 'num' }, dash(s.paid)), h('td', { class: 'num' }, dash(s.accrued)), h('td', { class: 'num' }, dash(s.committed))))))));
+  }
+
+  function allPos(v) {
+    const pos = check ? checkPos(v, check) : null;
+    const dupes = duplicatesOf(v);
+    const list = v.pos.filter((p) => !pos || pos.has(p.poKey))
+      .filter((p) => (check === 'over' ? p.lines.some((id) => v.checks.over.includes(id)) : check === 'noPo' ? false : true));
+    const ids = (p) => p.lines.filter(Boolean);
+    return h('section', { class: 'card bl-card' }, h('div', { class: 'table-scroll' }, h('table', { class: 'table compact bl-table', 'data-testid': 'bl-pos-table' },
+      h('thead', null, h('tr', null, th('po'), th('company'), th('supplier'), th('label'), th('line'), th('amount', 'num'), th('paidInvoiced', 'num'), th('accrued', 'num'),
+        th('committed', 'num'), th('ordered', 'num'), th('received', 'num'), th('period'))),
+      h('tbody', null, ...list.map((p) => h('tr', { 'data-testid': 'bl-allpo', 'data-key': p.poKey, 'data-duplicate': dupes.has(p.poKey) ? 'true' : null },
+        h('td', null, p.po), h('td', null, p.entity), h('td', null, p.supplier), h('td', null, p.label || h('span', { class: 'muted' }, '—')),
+        h('td', null, ids(p).length ? ids(p).join(', ') : h('span', { class: 'bl-noline', 'data-tip': t(`bl.note.${p.note || 'noRef'}`) }, t('bl.noLine')),
+          p.split ? h('span', { class: 'sub' }, t('bl.po.splitShort')) : null),
+        h('td', { class: 'num' }, money(p.amount)), h('td', { class: 'num' }, dash(p.paid + p.invoiced)), h('td', { class: 'num' }, dash(p.accrued)), h('td', { class: 'num' }, dash(p.committed)),
+        h('td', { class: 'num' }, p.known ? money(p.ordered) : '—'), h('td', { class: 'num' }, p.known ? money(p.received) : '—'),
+        h('td', null, period(p.from, p.to))))))));
+  }
+
+  // ---------------------------------------------------------------- Update from VDoc
+
+  const orgBudgets = () => org?.budgets || null;
+  const linkOptions = () => ({ ordersApp: vdocSettings()?.ordersApp || '' });
+
+  // The consultation's link, asked for once (or to change it): resolves to the link kept, or null.
+  function askLink() {
+    return new Promise((resolve) => {
+      let done = false;
+      const finish = (value) => { if (!done) { done = true; resolve(value); } };
+      const input = h('input', {
+        class: 'input', id: 'bl-link-input', type: 'url', 'data-testid': 'bl-link-input', autocomplete: 'off', spellcheck: 'false', autofocus: true,
+        placeholder: `${vdocOrigin || 'https://…'}/vdoc/easysite/workplace/…/edit-document/…`, value: consultation ? `${vdocOrigin}${consultation.path}` : '',
+      });
+      input.setAttribute('aria-describedby', 'bl-link-help');
+      const problem = h('p', { class: 'field-error', 'data-testid': 'bl-link-problem', hidden: true, role: 'alert' });
+      const demoNote = h('p', { class: 'help', 'data-testid': 'bl-link-demo', hidden: true });
+      if (ctx.demo) {
+        import('../lib/demo/vdoc-budget.js').then((demo) => {
+          const url = `${vdocOrigin}${demo.BUDGET_PLUGIN}`;
+          demoNote.hidden = false;
+          demoNote.replaceChildren(t('bl.link.demo'), ' ', h('button', { type: 'button', class: 'link-btn', 'data-testid': 'bl-link-use-demo', onclick: () => { input.value = url; input.focus(); } }, t('bl.link.useDemo')));
+        }).catch(() => {});
+      }
+      const save = h('button', {
+        type: 'button', class: 'btn primary', 'data-testid': 'bl-link-save',
+        onclick: async () => {
+          const got = consultationLinkOf(input.value, vdocOrigin, linkOptions());
+          problem.hidden = !got.problem;
+          if (got.problem) {
+            problem.textContent = t(`bl.link.problem.${got.problem}`);
+            input.setAttribute('aria-invalid', 'true');
+            return;
+          }
+          const kept = { path: got.link.path, title: consultation?.path === got.link.path ? consultation.title : '', at: Date.now() };
+          await store.set(BUDGET_KEYS.consultation, kept);
+          consultation = storedConsultation(kept, vdocOrigin, linkOptions());
+          finish(consultation);
+          m.close();
+        },
+      }, icon('save', { size: 15 }), t('bl.link.save'));
+      const m = openModal({
+        title: t('bl.link.title'), testId: 'bl-link-dialog', onClose: () => finish(null),
+        content: h('div', { class: 'stack' },
+          h('p', { id: 'bl-link-help' }, t('bl.link.text')),
+          h('ol', { class: 'bl-steps' }, h('li', null, t('bl.link.step1')), h('li', null, t('bl.link.step2')), h('li', null, t('bl.link.step3'))),
+          h('div', { class: 'field' }, h('label', { for: 'bl-link-input' }, t('bl.link.label')), input), demoNote, problem,
+          h('p', { class: 'help' }, t('bl.link.privacy'))),
+        footer: [h('button', { type: 'button', class: 'btn', 'data-testid': 'bl-link-cancel', onclick: () => m.close() }, t('g.cancel')), save],
+      });
+      input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); save.click(); } });
+    });
+  }
+
+  // Reads the consultation (signing in to VDoc first when needed, in the background), keeps it, then reads the lines of
+  // the POs it names that PO Boost does not know yet.
+  async function update() {
+    if (run) return;
+    if (!ctx.vdoc?.enabled) {
+      toast(t('bl.vdocOff'), 'info', 8000);
+      return;
+    }
+    let link = consultation;
+    if (!link) {
+      link = await askLink();
+      if (!link || destroyed) return;
+    }
+    run = { step: 'page' };
+    render();
+    try {
+      const options = { scope: orgBudgets()?.vdoc?.scope || '', commands: orgBudgets()?.vdoc || {}, onStep: (step) => { run = { step }; if (!destroyed) render(); } };
+      let res = await readConsultation(ctx.vdoc, link, options);
+      if (res.status === 'signed_out' && ctx.connectVdoc) {
+        run = { step: 'connecting' };
+        if (!destroyed) render();
+        if (!(await ctx.connectVdoc({ wait: true }))) {
+          toast(t('bd.vdocNotConnected'), 'info', 8000);
+          return;
+        }
+        res = await readConsultation(ctx.vdoc, link, options);
+      }
+      if (res.status !== 'ok') {
+        const why = res.reason === 'scope' ? t('bl.err.scope') : res.status === 'signed_out' ? t('bd.vdocNotConnected') : res.i18n || res.message ? errorText(res) : t('bl.err.read');
+        toast(why, 'bad', 10000);
+        return;
+      }
+      const kept = ledgerForStore(res);
+      await store.set(BUDGET_KEYS.ledger, kept);
+      // Kept where VDoc's own link led (the document in its application): read directly next time.
+      const title = res.page?.title || '';
+      const linkKept = { path: consultationLinkOf(`${vdocOrigin}${res.path}`, vdocOrigin, linkOptions()).link?.path || link.path, title, at: Date.now() };
+      await store.set(BUDGET_KEYS.consultation, linkKept);
+      consultation = storedConsultation(linkKept, vdocOrigin, linkOptions());
+      bl = storedLedger(kept);
+      if (!year || !bl.years[year]) year = defaultYear(bl, thisYear());
+      render();
+      const lines = await readLines(bl);
+      await load();
+      const v = view();
+      const said = [tn('bl.done', v?.totals.pos || 0, { year: v?.year || year })];
+      if (lines?.signedOut) said.push(t('bl.linesSignedOut'));
+      else if (lines?.stopped) said.push(t('bl.linesStopped'));
+      else if (lines?.left) said.push(tn('bl.linesLeft', lines.left));
+      toast(said.join(' '), lines?.signedOut || lines?.stopped ? 'info' : 'ok', 8000);
+    } catch (err) {
+      toast(errorText(err), 'bad', 8000);
+    } finally {
+      run = null;
+      stopper = null;
+      if (!destroyed) render();
+    }
+  }
+
+  // The lines of the ledger's POs not read yet (or long ago), from Talentia, one at a time (lib/po-lines-export.js: those
+  // a PO page or an export kept are reused); those its lists do not hold are said so. Signed out of Talentia: none read.
+  async function readLines(current) {
+    const signedIn = ctx.service.state.status === 'connected';
+    if (signedIn) await readFullList(ctx);
+    const have = await store.get(BUDGET_KEYS.poLines, null);
+    const { keys, left } = poLinesToRead(current, have);
+    if (!keys.length) return { left };
+    if (!signedIn) return { signedOut: true, left };
+    const orders = listed();
+    const items = keys.map((key) => {
+      const [company, number] = split(key);
+      const o = orders.get(key);
+      return { key, order: o || { company, number }, readable: !!o?.id };
+    });
+    stopper = new AbortController();
+    run = { step: 'lines', done: 0, total: items.filter((it) => it.readable).length };
+    render();
+    const got = await collectOrderLines({
+      service: ctx.service, items, busy: () => !!ctx.sending || ctx.attaching > 0, signal: stopper.signal,
+      onProgress: ({ done, toRead, order }) => {
+        run = { step: 'lines', done, total: toRead, po: order?.number || '' };
+        if (!destroyed) render();
+      },
+    });
+    const labels = new Map(items.filter((it) => it.order?.description).map((it) => [it.key, it.order.description]));
+    await store.update(BUDGET_KEYS.poLines, (v) => withPoLines(v, got.lines, { labels }), null);
+    const signedOut = [...got.lines.values()].some((x) => x.missing === 'signedOut');
+    return { stopped: got.stopped && !signedOut, signedOut, left };
+  }
+
+  // ---------------------------------------------------------------- Import my budget file…
+
+  function importDialog() {
+    const fileInput = h('input', {
+      type: 'file', id: 'bl-file-input', class: 'input', 'data-testid': 'bl-file-input',
+      accept: '.csv,.txt,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    });
+    const area = h('div', { class: 'stack bl-import-area' });
+    const problem = h('p', { class: 'field-error', 'data-testid': 'bl-import-problem', hidden: true, role: 'alert' });
+    let table = null;
+    let name = '';
+    let maps = null;
+    const years = [...new Set([...Object.keys(bl?.years || {}), String(thisYear())])].sort().reverse();
+    const yearSelect = h('select', { class: 'input', id: 'bl-map-year', 'data-testid': 'bl-map-year' }, ...years.map((y) => h('option', { value: y }, y)));
+    yearSelect.value = file?.year || year || String(thisYear());
+    const select = (id, label, optional) => {
+      const el = h('select', { class: 'input', id: `bl-map-${id}`, 'data-testid': `bl-map-${id}`, onchange: () => preview() },
+        ...(optional ? [h('option', { value: '' }, t('bl.imp.noColumn'))] : []), ...(table?.headers || []).map((x, i) => h('option', { value: String(i) }, x)));
+      return { el, field: h('div', { class: 'field' }, h('label', { for: `bl-map-${id}` }, label), el) };
+    };
+    const summary = h('div', { 'data-testid': 'bl-import-preview', class: 'bl-import-preview', 'aria-live': 'polite' });
+    const save = h('button', { type: 'button', class: 'btn primary', 'data-testid': 'bl-import-save', disabled: true, onclick: () => keep() }, icon('save', { size: 15 }), t('bl.imp.save'));
+    const column = (el) => (el.value === '' ? null : Number(el.value));
+    const mapping = () => ({ line: column(maps.line.el), amount: column(maps.amount.el), label: column(maps.label.el) });
+    function preview() {
+      const got = budgetFromTable(table, mapping());
+      save.disabled = !got.lines.length;
+      const total = got.lines.reduce((n, l) => n + l.amount, 0);
+      summary.replaceChildren(
+        h('p', { 'data-testid': 'bl-import-count' }, tn('bl.imp.found', got.lines.length, { total: money(total) }), got.skipped ? ` ${tn('bl.imp.skipped', got.skipped)}` : '',
+          got.merged ? ` ${tn('bl.imp.merged', got.merged)}` : ''),
+        got.lines.length ? h('table', { class: 'table compact' }, h('thead', null, h('tr', null, h('th', null, t('bl.col.line')), h('th', null, t('bl.col.description')), h('th', { class: 'num' }, t('bl.col.budget')))),
+          h('tbody', null, ...got.lines.slice(0, 5).map((l) => h('tr', null, h('td', null, l.id), h('td', null, l.label), h('td', { class: 'num' }, money(l.amount)))))) : null);
+    }
+    fileInput.addEventListener('change', async () => {
+      const f = fileInput.files?.[0];
+      if (!f) return;
+      problem.hidden = true;
+      try {
+        if (f.size > 5 * 1024 * 1024) throw Object.assign(new Error('too large'), { code: 'tooLarge' });
+        table = await readBudgetFile(new Uint8Array(await f.arrayBuffer()));
+        name = f.name;
+      } catch (err) {
+        table = null;
+        problem.hidden = false;
+        problem.textContent = t(err?.code === 'tooLarge' ? 'bl.imp.tooLarge' : 'bl.imp.unreadable');
+        area.replaceChildren();
+        save.disabled = true;
+        return;
+      }
+      maps = { line: select('line', t('bl.imp.lineColumn')), amount: select('amount', t('bl.imp.amountColumn')), label: select('label', t('bl.imp.labelColumn'), true) };
+      const guess = guessMapping(table, ref);
+      maps.line.el.value = String(guess.line ?? 0);
+      maps.amount.el.value = String(guess.amount ?? Math.min(1, table.headers.length - 1));
+      maps.label.el.value = guess.label == null ? '' : String(guess.label);
+      area.replaceChildren(h('p', { class: 'help' }, t('bl.imp.mapHelp')), h('div', { class: 'bl-map' }, maps.line.field, maps.amount.field, maps.label.field,
+        h('div', { class: 'field' }, h('label', { for: 'bl-map-year' }, t('bl.imp.year')), yearSelect)), summary);
+      preview();
+    });
+    async function keep() {
+      const value = budgetFileOf({ name, year: yearSelect.value, lines: budgetFromTable(table, mapping()).lines });
+      if (!value) return;
+      await store.set(BUDGET_KEYS.file, value);
+      m.close();
+      toast(tn('bl.imp.saved', value.lines.length, { name }));
+      await load();
+    }
+    const remove = file ? h('button', {
+      type: 'button', class: 'btn ghost', 'data-testid': 'bl-import-remove',
+      onclick: async () => {
+        if (!(await confirmDialog({ title: t('bl.imp.removeTitle'), text: t('bl.imp.removeText', { name: file.name || '—' }), confirmLabel: t('bd.delete'), danger: true }))) return;
+        await store.set(BUDGET_KEYS.file, null);
+        m.close();
+        await load();
+      },
+    }, icon('trash', { size: 15 }), t('bl.imp.remove')) : null;
+    const m = openModal({
+      title: t('bl.imp.title'), testId: 'bl-import-dialog', size: 'lg',
+      content: h('div', { class: 'stack' },
+        h('p', null, t('bl.imp.text')),
+        file ? h('p', { class: 'help', 'data-testid': 'bl-import-current' }, tn('bl.imp.current', file.lines.length, { name: file.name || '—', year: file.year || '—' })) : null,
+        h('div', { class: 'field' }, h('label', { for: 'bl-file-input' }, t('bl.imp.file')), fileInput), problem, area,
+        h('p', { class: 'help' }, t('bl.imp.privacy'))),
+      footer: [remove, h('button', { type: 'button', class: 'btn', 'data-testid': 'bl-import-cancel', onclick: () => m.close() }, t('g.cancel')), save],
+    });
+  }
+
+  // ---------------------------------------------------------------- the user's own budget lines (1.22)
 
   function scopeText(line) {
     if (line.dim === 'all') return t('bd.scope.all');
     const names = line.values.map((v) => (line.dim === 'supplier' ? supplierName(v) : v));
     return t('bd.scopeOf', { dim: t(`ana.g.${line.dim}`), list: `${names.slice(0, 3).join(', ')}${names.length > 3 ? ` +${names.length - 3}` : ''}` });
   }
-  const supplierName = (code) => {
-    const f = facts().find((x) => x.supplierCode === code);
-    return f?.supplier || code;
+  const supplierName = (code) => facts().find((x) => x.supplierCode === code)?.supplier || code;
+
+  const usedBar = (share, level, testId) => {
+    const fill = h('span', { class: 'bd-fill' });
+    fill.style.width = `${Math.min(100, Math.max(0, share * 100))}%`;
+    return h('div', { class: `bd-used ${level}`, 'data-testid': testId }, h('span', { class: 'bd-pct' }, pct(share)), h('span', { class: 'bd-track', 'aria-hidden': 'true' }, fill));
   };
 
   function linesCard(lines) {
     const options = { fyStart: prefs().fyStart, today: todayIso(), alertPct: prefs().alertPct };
     const all = facts();
     const uses = lines.map((l) => budgetForecast(l, all, options)).sort((a, b) => b.line.fy - a.line.fy || b.share - a.share);
-    const drill = (u, what, facts, measure) => openPoDrill(ctx, {
-      title: `${u.line.name} · ${what}`, facts, measure, ledger, note: `${scopeText(u.line)} · ${fyName(u.line.fy)}`, exportName: `${t('bd.title')} - ${u.line.name}`,
+    const drill = (u, what, list, measure) => openPoDrill(ctx, {
+      title: `${u.line.name} · ${what}`, facts: list, measure, ledger, note: `${scopeText(u.line)} · ${fyName(u.line.fy)}`, exportName: `${t('bd.title')} - ${u.line.name}`,
     });
-    const figure = (u, testId, what, facts, measure, value) => h('button', {
-      type: 'button', class: 'cell-link', 'data-testid': testId, 'aria-label': t('drill.open', { what: `${u.line.name}, ${what}` }), onclick: () => drill(u, what, facts, measure),
+    const figure = (u, testId, what, list, measure, value) => h('button', {
+      type: 'button', class: 'cell-link', 'data-testid': testId, 'aria-label': t('drill.open', { what: `${u.line.name}, ${what}` }), onclick: () => drill(u, what, list, measure),
     }, value);
     const method = (u) => t('bd.fc.method', {
       received: displayMoney(u.received, lang), gone: pct(u.year.timeShare), share: pct(u.paceShare), pace: displayMoney(u.pace, lang), beyond: displayMoney(u.beyond, lang),
@@ -130,68 +663,30 @@ export function renderBudgets(ctx, root) {
             }, icon('trash', { size: 15 }))))))))
       : h('div', { class: 'empty', 'data-testid': 'bd-none' }, icon('target', { size: 32 }), h('div', null, t('bd.none')));
     return h('section', { class: 'card ov-card', 'data-testid': 'bd-lines' },
-      h('div', { class: 'ov-card-head' }, h('h3', null, icon('target'), t('bd.linesTitle'))),
-      h('p', { class: 'help' }, t('bd.linesHelp', { pct: pct(prefs().alertPct / 100) })), body);
+      h('div', { class: 'ov-card-head' }, h('h3', null, icon('target'), t('bl.mine.title')),
+        h('div', { class: 'bl-card-actions' },
+          isOn(ctx.settings, 'reports') && lines.length ? exportButton(ctx, {
+            testId: 'bd-export',
+            build: () => ({
+              name: t('rp.budgets.file'),
+              tables: [reportTable('budgets', { budgetFacts: facts(), lines, fyStart: prefs().fyStart, alertPct: prefs().alertPct, today: todayIso() })],
+            }),
+          }) : null,
+          h('button', { type: 'button', class: 'btn sm', 'data-testid': 'bd-new', disabled: lines.length >= BUDGET_LIMITS.lines, onclick: () => editLine(null) },
+            icon('plus', { size: 15 }), t('bd.new')))),
+      h('p', { class: 'help' }, t('bl.mine.help', { pct: pct(prefs().alertPct / 100) })), body);
   }
 
-  // Reads one PO page per company, year, cost centre, project and nature, as Talentia's lists gave them (a PO they never
-  // showed: its own page), a PO's page showing the budgets of its company and year; VDoc signed out, connects first (in
-  // the background, the user asked only when needed), then reads.
-  async function updateFromVdoc() {
-    if (vdocRun || !ctx.vdoc?.enabled) return;
-    vdocRun = { step: 'reading', done: 0, total: null };
-    render();
-    try {
-      const byNumber = new Map(Object.values(ledgerOf(ledger)).map((e) => [String(e.number), e]));
-      const read = () => ctx.vdoc.readBudgets({
-        groupOf: (po) => {
-          const e = byNumber.get(po);
-          return e ? [e.company, String(e.date || '').slice(0, 4), e.costCenter, e.project, e.nature].join('|') : null;
-        },
-        onProgress: (p) => {
-          vdocRun = { step: 'reading', ...p };
-          if (!destroyed) render();
-        },
-      });
-      let res = await read();
-      if (res.status === 'signed_out' && ctx.connectVdoc) {
-        vdocRun = { step: 'connecting' };
-        if (!destroyed) render();
-        if (!(await ctx.connectVdoc({ wait: true }))) {
-          toast(t('bd.vdocNotConnected'), 'info', 8000);
-          return;
-        }
-        vdocRun = { step: 'reading', done: 0, total: null };
-        if (!destroyed) render();
-        res = await read();
-      }
-      await load();
-      if (res.status === 'ok') {
-        const text = res.read ? tn('bd.vdocRead', res.read, { rows: vdocBudgetsOf(vdoc).length }) : t('bd.vdocReadNone');
-        toast(res.failed ? `${text} ${tn('bd.vdocFailed', res.failed)}` : text, res.read ? 'ok' : 'info', 8000);
-      } else toast(errorText(ctx.vdoc.state), 'bad', 8000);
-    } finally {
-      vdocRun = null;
-      if (!destroyed) render();
-    }
-  }
-
+  // The budgets VDoc showed on POs' pages (1.22), as last seen: VDoc's own figures, under By category.
   function vdocCard() {
     const rows = vdocBudgetsOf(vdoc);
+    if (!rows.length) return null;
     const companies = new Set(rows.map((r) => r.company)).size > 1;
     const level = (r) => (r.usedPct == null ? 'ok' : r.usedPct > 100 ? 'over' : r.usedPct >= prefs().alertPct ? 'alert' : 'ok');
-    const readable = ctx.vdoc?.state.status === 'ok';
-    const update = ctx.vdoc?.enabled ? h('button', {
-      type: 'button', class: 'btn sm', 'data-testid': 'bd-vdoc-update', disabled: !!vdocRun, 'aria-busy': vdocRun ? 'true' : null,
-      title: t('bd.vdocUpdateTip'), onclick: () => updateFromVdoc(),
-    }, vdocRun ? h('span', { class: 'spinner' }) : icon(readable ? 'refresh' : 'login', { size: 14 }), t(readable ? 'bd.vdocUpdate' : 'bd.vdocConnectUpdate')) : null;
-    const progress = vdocRun ? h('p', { class: 'help bd-vdoc-progress', 'data-testid': 'bd-vdoc-progress', role: 'status' },
-      vdocRun.step === 'connecting' ? t('bd.vdocConnecting')
-        : vdocRun.total ? t('bd.vdocReading', { done: vdocRun.done, total: vdocRun.total }) : t('bd.vdocStarting')) : null;
     return h('section', { class: 'card ov-card', 'data-testid': 'bd-vdoc' },
-      h('div', { class: 'ov-card-head' }, h('h3', null, icon('building'), t('bd.vdocTitle')), update),
-      h('p', { class: 'help' }, t('bd.vdocHelp')), progress,
-      rows.length ? h('div', { class: 'table-scroll' }, h('table', { class: 'table compact bd-table', 'data-testid': 'bd-vdoc-table' },
+      h('div', { class: 'ov-card-head' }, h('h3', null, icon('building'), t('bl.seen.title'))),
+      h('p', { class: 'help' }, t('bl.seen.help')),
+      h('div', { class: 'table-scroll' }, h('table', { class: 'table compact bd-table', 'data-testid': 'bd-vdoc-table' },
         h('thead', null, h('tr', null, h('th', null, t('bd.col.vdocName')), h('th', null, t('bd.col.vdocYear')), h('th', { class: 'num' }, t('bd.col.budget')), h('th', { class: 'num' }, t('bd.col.vdocCommitted')),
           h('th', null, t('bd.col.used')), h('th', { class: 'num' }, t('bd.col.available')), h('th', null, t('bd.col.seen')))),
         h('tbody', null, ...rows.map((r) => h('tr', { 'data-testid': 'bd-vdoc-row', 'data-level': level(r), 'data-year': String(r.year) },
@@ -200,21 +695,20 @@ export function renderBudgets(ctx, root) {
           h('td', { class: 'num' }, big(r.budget)), h('td', { class: 'num' }, big(r.committed)),
           h('td', null, r.usedPct == null ? '—' : usedBar(r.usedPct / 100, level(r), 'bd-vdoc-used')),
           h('td', { class: `num ${r.available != null && r.available < 0 ? 'bad' : ''}` }, r.available == null ? '—' : big(r.available)),
-          h('td', null, displayDate(todayIso(new Date(r.at)), lang), r.po ? h('span', { class: 'sub' }, t('bd.seenOn', { po: r.po })) : null))))))
-        : h('div', { class: 'empty', 'data-testid': 'bd-vdoc-none' }, icon('building', { size: 28 }), h('div', null, t('bd.vdocNone'))));
+          h('td', null, displayDate(todayIso(new Date(r.at)), lang), r.po ? h('span', { class: 'sub' }, t('bd.seenOn', { po: r.po })) : null)))))));
   }
 
   // A line, new or changed: its name, fiscal year, amount, the POs it covers (all, or the chosen ones of a kind Talentia's
   // lists showed), and whether POs awaiting approval count.
   function editLine(line) {
-    const fy = fiscalYear(todayIso(), prefs().fyStart).first;
+    const fy = thisYear();
     const all = facts();
     let dim = line?.dim || 'all';
     const chosen = new Set(line?.values || []);
     const name = h('input', { class: 'input', id: 'bd-name', 'data-testid': 'bd-name', maxlength: String(BUDGET_LIMITS.name), value: line?.name || '', autofocus: true });
-    const year = h('select', { class: 'input', id: 'bd-fy', 'data-testid': 'bd-fy' },
+    const yearSel = h('select', { class: 'input', id: 'bd-fy', 'data-testid': 'bd-fy' },
       ...[fy - 1, fy, fy + 1].map((y) => h('option', { value: String(y) }, fyName(y))));
-    year.value = String(line?.fy || fy);
+    yearSel.value = String(line?.fy || fy);
     const amount = h('input', { class: 'input money-input', id: 'bd-amount', 'data-testid': 'bd-amount', inputmode: 'decimal', value: line ? String(line.amount) : '' });
     const pending = h('input', { type: 'checkbox', 'data-testid': 'bd-pending', checked: line ? line.pending : true });
     const dimSelect = h('select', { class: 'input', id: 'bd-dim', 'data-testid': 'bd-dim', onchange: (e) => { dim = e.target.value; chosen.clear(); drawValues(); } },
@@ -232,7 +726,7 @@ export function renderBudgets(ctx, root) {
         h('span', null, dim === 'supplier' ? g.label || g.key : g.key), g.total ? h('span', { class: 'sub' }, big(g.total)) : null)));
     }
     drawValues();
-    const save = h('button', {
+    const saveBtn = h('button', {
       type: 'button', class: 'btn primary', 'data-testid': 'bd-save',
       onclick: async () => {
         const value = parseUserNumber(amount.value, lang);
@@ -242,7 +736,7 @@ export function renderBudgets(ctx, root) {
           problem.textContent = t(`bd.problem.${why}`);
           return;
         }
-        const next = { ...(line || {}), name: name.value, fy: Number(year.value), amount: value, dim, values: [...chosen], pending: pending.checked };
+        const next = { ...(line || {}), name: name.value, fy: Number(yearSel.value), amount: value, dim, values: [...chosen], pending: pending.checked };
         await store.update(store.KEYS.budgets, (v) => withBudgetLine(v, next, { id: line?.id }), null);
         m.close();
         toast(t(line ? 'bd.saved' : 'bd.added', { name: name.value.trim() }));
@@ -253,19 +747,27 @@ export function renderBudgets(ctx, root) {
       title: t(line ? 'bd.editTitle' : 'bd.newTitle'), testId: 'bd-editor',
       content: h('div', { class: 'stack bd-form' },
         field('bd-name', t('bd.name'), name),
-        h('div', { class: 'bd-row' }, field('bd-fy', t('bd.fy'), year), field('bd-amount', t('bd.amount'), amount)),
+        h('div', { class: 'bd-row' }, field('bd-fy', t('bd.fy'), yearSel), field('bd-amount', t('bd.amount'), amount)),
         field('bd-dim', t('bd.dim'), dimSelect), valuesBox,
         h('label', { class: 'pref-check' }, pending, h('span', null, h('b', null, t('bd.pending')), h('span', { class: 'help' }, t('bd.pendingHelp')))),
         problem),
-      footer: [h('button', { type: 'button', class: 'btn', 'data-testid': 'bd-cancel', onclick: () => m.close() }, t('g.cancel')), save],
+      footer: [h('button', { type: 'button', class: 'btn', 'data-testid': 'bd-cancel', onclick: () => m.close() }, t('g.cancel')), saveBtn],
     });
   }
 
+  // ---------------------------------------------------------------- loading
+
   async function load() {
     const my = ++seq;
-    const [l, b, v] = await Promise.all([store.get(store.KEYS.ledger, null), store.get(store.KEYS.budgets, null), store.get(store.KEYS.vdocBudgets, null)]);
+    const [l, b, v, led, con, lines, f] = await Promise.all([store.get(store.KEYS.ledger, null), store.get(store.KEYS.budgets, null), store.get(store.KEYS.vdocBudgets, null),
+      store.get(BUDGET_KEYS.ledger, null), store.get(BUDGET_KEYS.consultation, null), store.get(BUDGET_KEYS.poLines, null), store.get(BUDGET_KEYS.file, null)]);
     if (my !== seq || destroyed) return;
     [ledger, stored, vdoc] = [l, b, v];
+    bl = storedLedger(led);
+    consultation = vdocOrigin ? storedConsultation(con, vdocOrigin, linkOptions()) : null;
+    poLines = poLinesOf(lines);
+    file = storedBudgetFile(f);
+    if (bl && (!year || !bl.years[year])) year = defaultYear(bl, thisYear());
     loaded = true;
     render();
   }
@@ -273,12 +775,16 @@ export function renderBudgets(ctx, root) {
   ctx.onLedgerChange = load;
   ctx.onOrdersChange = render;
   ctx.onSessionChange = render;
-  // VDoc connected or signed out elsewhere: the button says what it will do.
+  // Another tab updated from VDoc or imported a budget file: read again.
+  const stopWatching = store.onChange((changes) => {
+    if (Object.values(BUDGET_KEYS).some((k) => changes[k]) && !run) load();
+  });
+  // VDoc connected or signed out elsewhere: the button says what it can do.
   let vdocStatus = ctx.vdoc?.state.status;
   const onVdocChange = () => {
     if (ctx.vdoc.state.status === vdocStatus) return;
     vdocStatus = ctx.vdoc.state.status;
-    if (!vdocRun) render();
+    if (!run) render();
   };
   ctx.vdoc?.addEventListener('change', onVdocChange);
   render();
@@ -286,6 +792,8 @@ export function renderBudgets(ctx, root) {
   return {
     destroy() {
       destroyed = true;
+      stopper?.abort();
+      stopWatching?.();
       ctx.vdoc?.removeEventListener('change', onVdocChange);
       ctx.onLedgerChange = null;
       ctx.onOrdersChange = null;
