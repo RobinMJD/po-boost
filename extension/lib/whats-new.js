@@ -1,5 +1,6 @@
 // What changed in each version, newest first, as Home shows it (texts in lib/i18n.js, "wn." keys).
 export const WHATS_NEW = Object.freeze([
+  { version: '1.83.0', items: ['wn.1830.topbar', 'wn.1830.refresh', 'wn.1830.tabs'] },
   { version: '1.82.0', items: ['wn.1820.poinfo', 'wn.1820.receipts', 'wn.1820.export', 'wn.1820.sync'] },
   { version: '1.81.0', items: ['wn.1810.lists', 'wn.1810.org', 'wn.1810.export'] },
   { version: '1.80.1', items: ['wn.1801.lineref', 'wn.1801.partial'] },
