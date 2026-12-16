@@ -11,8 +11,8 @@ before(() => setVdocSettings(mockOrganization('https://vdoc.example.test').vdoc)
 after(() => setVdocSettings(null));
 
 // Made-up POs: approved on `approved`, `received` so far, the last receipt on `last`.
-const po = (number, { status = '2', amount = 1000, received = 0, last = '', approved = '2026-09-15', requester = 'asmith', department = 'IT_DIGITAL', desc = 'Made-up services' } = {}) => ({
-  number, company: '100001', status, amount, received, description: desc, department, requester, mine: requester === 'jdoe',
+const po = (number, { status = '2', amount = 1000, received = 0, last = '', approved = '2026-09-15', requester = 'asmith', department = 'TEST-ENTITY', desc = 'Made-up services' } = {}) => ({
+  number, company: '999001', status, amount, received, description: desc, department, requester, mine: requester === 'jdoe',
   raw: { dateValidation: status === '2' ? approved : '', dateReception: last, receptionBy: last ? requester : '' }, date: approved,
 });
 const lifeOf = (order, today, { period = null, months = null } = {}) => poLifecycle({ order, today, period: period || false, months, vdoc: 'disabled' });
@@ -42,9 +42,9 @@ describe('Team: the month-end board', () => {
     ]);
     assert.equal(board.people[0].progress, 1 / 3);
     assert.equal(board.people[2].progress, null, 'nothing asked this month');
-    assert.deepEqual(board.people[1].departments, ['FINANCE', 'IT_DIGITAL']);
+    assert.deepEqual(board.people[1].departments, ['FINANCE', 'TEST-ENTITY']);
     assert.equal(boardKind(entries[4].life), null, 'a PO in approval is not on the board');
-    assert.deepEqual(board.departments.map((d) => [d.code, d.people, d.todo, d.done, d.notRequired]), [['IT_DIGITAL', 3, 2, 1, 1], ['FINANCE', 1, 1, 0, 0]]);
+    assert.deepEqual(board.departments.map((d) => [d.code, d.people, d.todo, d.done, d.notRequired]), [['TEST-ENTITY', 3, 2, 1, 1], ['FINANCE', 1, 1, 0, 0]]);
     assert.deepEqual({ ...board.totals, progress: Math.round(board.totals.progress * 100) },
       { pos: 6, due: 2, late: 1, missing: 0, done: 1, notRequired: 1, notStarted: 1, blocked: 0, todo: 3, toReceive: 2000, progress: 40 });
     assert.equal(progressOf({ done: 0, notRequired: 0, todo: 0 }), null);
@@ -73,7 +73,7 @@ describe('Team: the month-end board', () => {
 describe('Team: approvals by approver', () => {
   const now = Date.parse('2026-12-09T12:00:00');
   const inApproval = (number, who, created, extra = {}) => ({
-    order: { number, company: '100001', status: '8', amount: 1000, createdAt: `${created} 10:00:00`, raw: {}, mine: false },
+    order: { number, company: '999001', status: '8', amount: 1000, createdAt: `${created} 10:00:00`, raw: {}, mine: false },
     life: { phase: 'approval', who, byId: { approval: { level: 1, of: 2, since: null, ...extra } } },
     owner: { login: 'asmith', name: 'asmith' },
   });

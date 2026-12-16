@@ -284,7 +284,7 @@ test('guided creation: a start, then one step at a time saying what is left; the
   await app.getByTestId('wizard-next').click();
   await app.getByTestId('wizard-left').getByText(/1 thing left|Encore 1 élément/).waitFor();
   assert.equal(await app.evaluate(() => location.hash), '#new?step=supplier');
-  await pick(app, 'supplier', 'north', 'F900607');
+  await pick(app, 'supplier', 'north', 'SUP-TEST-1');
   await app.getByTestId('wizard-left').getByText(/1 thing left|Encore 1 élément/).waitFor({ state: 'detached' });
   await app.getByTestId('wizard-next').click();
   await app.waitForFunction(() => location.hash === '#new?step=order');
@@ -337,16 +337,16 @@ test('guided creation: a start, then one step at a time saying what is left; the
 test('fills a purchase order with live Talentia lookups', async () => {
   await app.bringToFront();
   await app.getByTestId('nav-new').click();
-  await pick(app, 'supplier', 'north', 'F900607');
+  await pick(app, 'supplier', 'north', 'SUP-TEST-1');
   await app.getByTestId('supplier-address').getByText('1, rue de la Gare').waitFor();
   await app.getByTestId('description').fill('TEST-002 - Data Engineer - A. MARTIN');
-  await pick(app, 'department', 'digital', 'IT_DIGITAL');
-  await app.getByTestId('department-axes').getByText('C90010').waitFor();
+  await pick(app, 'department', 'entity', 'TEST-ENTITY');
+  await app.getByTestId('department-axes').getByText('CC-TEST').waitFor();
   await pick(app, 'nature', '', 'AUTRE');
   await app.getByTestId('nature-info').getByText(/Manual receipt|Réception manuelle/).waitFor();
   await pick(app, 'category', '', 'HONORAIRE');
   await pick(app, 'subcategory', '', 'HONO_IT');
-  await pick(app, 'item', '', 'HONORAIREINFORMATIQUE');
+  await pick(app, 'item', '', 'TEST-CATEGORY');
   await app.getByTestId('copy-description').click();
   await app.getByTestId('quantity').fill('27');
   await pick(app, 'unit', '', 'J');
@@ -617,7 +617,7 @@ test('without a PO to view, line pickers offer the lists last seen in Talentia',
   try {
     await page.goto(`chrome-extension://${extId}/app.html#new`);
     await waitStatus(page, 'connected', 30000);
-    await pick(page, 'department', 'digital', 'IT_DIGITAL');
+    await pick(page, 'department', 'entity', 'TEST-ENTITY');
     await pick(page, 'nature', '', 'AUTRE');
     const category = page.getByTestId('category');
     if (await category.getByTestId('category-selected').count()) await category.getByTestId('category-selected').click();
@@ -627,7 +627,7 @@ test('without a PO to view, line pickers offer the lists last seen in Talentia',
     await page.getByText(/lists last seen in Talentia|dernières listes vues dans Talentia/).waitFor();
     await pick(page, 'category', 'honor', 'HONORAIRE');
     await pick(page, 'subcategory', '', 'HONO_IT');
-    await pick(page, 'item', '', 'HONORAIREINFORMATIQUE');
+    await pick(page, 'item', '', 'TEST-CATEGORY');
     await pick(page, 'unit', '', 'J');
     await shot(page, '10-cached-line-lists');
   } finally {
@@ -661,7 +661,7 @@ test('diagnostics pass every read-only check and write nothing', async () => {
   assert.ok(report.steps.length >= 15 && report.steps.every((s) => s.step && s.ok === true && Number.isFinite(s.ms)), copied);
   assert.ok(report.requests.length > 0);
   assert.ok(report.sessionMarks?.length > 0 && report.sessionMarks.every((e) => ['first', 'same', 'changed', 'none'].includes(e.change)), 'whether the session digest changed, never the digest');
-  for (const leak of ['sessionId', 'jdoe', 'JDOE', 'DOE John', 'F900', 'NORTHWIND', 'IT_DIGITAL', '/talentia', 'Mozilla/']) {
+  for (const leak of ['sessionId', 'jdoe', 'JDOE', 'DOE John', 'F900', 'NORTHWIND', 'TEST-ENTITY', '/talentia', 'Mozilla/']) {
     assert.ok(!copied.includes(leak), `no ${leak} in the copied report`);
   }
   const writes = mock.state.requests.slice(before).filter((r) => /createEntete\.action|engEngagementLigne\/table\.action/.test(r.path));
@@ -747,13 +747,13 @@ test('a purchase order with two lines: add a line, review both and send', async 
   await app.bringToFront();
   await app.getByTestId('nav-new').click();
   await startOver(app);
-  await pick(app, 'supplier', 'north', 'F900607');
+  await pick(app, 'supplier', 'north', 'SUP-TEST-1');
   await app.getByTestId('description').fill('TEST-006 - two lines');
-  await pick(app, 'department', 'digital', 'IT_DIGITAL');
+  await pick(app, 'department', 'entity', 'TEST-ENTITY');
   await pick(app, 'nature', '', 'AUTRE');
   await pick(app, 'category', 'honor', 'HONORAIRE');
   await pick(app, 'subcategory', '', 'HONO_IT');
-  await pick(app, 'item', '', 'HONORAIREINFORMATIQUE');
+  await pick(app, 'item', '', 'TEST-CATEGORY');
   await app.getByTestId('copy-description').click();
   await app.getByTestId('quantity').fill('10');
   await pick(app, 'unit', '', 'J');
@@ -1251,7 +1251,7 @@ test('the review shows Talentia\'s names and refuses codes Talentia does not acc
   await refused.waitFor({ timeout: 30000 });
   assert.match(await refused.innerText(), /RETIREDITEM/);
   assert.match(await modal.getByTestId('supplier-name-differs').innerText(), /ACME Office Supplies \(fake\)/);
-  assert.match(await modal.locator('.kv').first().innerText(), /NORTHWIND IT \(F900607\)/);
+  assert.match(await modal.locator('.kv').first().innerText(), /NORTHWIND IT \(SUP-TEST-1\)/);
   await acknowledgeReview(modal);
   assert.equal(await modal.getByTestId('send-button').isDisabled(), true, 'no send with a refused code');
   await shot(app, '14-review-codes-refused');
@@ -1368,7 +1368,7 @@ test('a sent draft is marked, deleting it keeps its send record, and Check alway
   await app.evaluate(async () => {
     const line = { category: null, subcategory: null, item: null, description: 'x', quantity: 1, unit: null, unitPrice: 10 };
     const { drafts = {}, journals = {}, history = [] } = await chrome.storage.local.get(['drafts', 'journals', 'history']);
-    drafts.d_e2e_sent = { id: 'd_e2e_sent', company: '100001', description: 'E2E sent draft', lines: [line], updatedAt: Date.now() };
+    drafts.d_e2e_sent = { id: 'd_e2e_sent', company: '999001', description: 'E2E sent draft', lines: [line], updatedAt: Date.now() };
     journals.d_e2e_sent = { draftId: 'd_e2e_sent', phase: 'needs_attention', reason: 'after_header', poNumber: '95999' };
     history.unshift({ id: 'h_e2e_norecord', draftId: 'd_e2e_gone', poNumber: null, phase: 'needs_attention', reason: 'after_header', sentAt: Date.now(), amount: 0, draft: { description: 'E2E no record', lines: [line] } });
     await chrome.storage.local.set({ drafts, journals, history });
@@ -1473,12 +1473,12 @@ test('templates: Export says what the file holds, then saves one clean file name
     const { templates = [] } = await chrome.storage.local.get('templates');
     const line = {
       category: { code: 'HONORAIRE', label: 'Honoraires' }, subcategory: { code: 'HONO_IT', label: 'Honoraires IT' },
-      item: { code: 'HONORAIREINFORMATIQUE', label: 'Prestations informatiques' }, description: 'Licences', quantity: 2, unit: { code: 'J', label: 'Jour' }, unitPrice: 150,
+      item: { code: 'TEST-CATEGORY', label: 'Prestations informatiques' }, description: 'Licences', quantity: 2, unit: { code: 'J', label: 'Jour' }, unitPrice: 150,
     };
     templates.unshift({
       id: 't_e2e_share', name: 'E2E share: Licences 2026/2027', createdAt: Date.now(), draft: {
-        id: 'd_tpl_share', company: '100001', supplier: { code: 'F900607', label: 'NORTHWIND IT', details: { address: ['1, rue de la Gare'] } }, description: 'E2E licences',
-        department: { code: 'IT_DIGITAL', label: 'IT DIGITAL SERVICES', axes: [{ code: 'C90010' }] }, nature: { code: 'AUTRE', label: 'Autre', manualReceipt: true },
+        id: 'd_tpl_share', company: '999001', supplier: { code: 'SUP-TEST-1', label: 'NORTHWIND IT', details: { address: ['1, rue de la Gare'] } }, description: 'E2E licences',
+        department: { code: 'TEST-ENTITY', label: 'TEST ENTITY SERVICES', axes: [{ code: 'CC-TEST' }] }, nature: { code: 'AUTRE', label: 'Autre', manualReceipt: true },
         realizationDate: '2026-11-27', headerNote: 'Contract 2026-17', lines: [{ ...line, reference: 'Licences SAP' }],
       },
     });
@@ -1507,7 +1507,7 @@ test('templates: Export says what the file holds, then saves one clean file name
   sharedFile = await contentOf(download);
   assert.deepEqual([sharedFile.format, sharedFile.formatVersion, sharedFile.templates.map((x) => x.name)], ['po-boost-templates', 1, ['E2E share: Licences 2026/2027']]);
   const text = JSON.stringify(sharedFile);
-  for (const local of ['100001', 'company', 't_e2e_share', 'd_tpl_share', 'rue de la Gare', 'C90010', 'manualReceipt']) assert.ok(!text.includes(local), local);
+  for (const local of ['999001', 'company', 't_e2e_share', 'd_tpl_share', 'rue de la Gare', 'CC-TEST', 'manualReceipt']) assert.ok(!text.includes(local), local);
   const sharedPo = sharedFile.templates[0].purchaseOrder;
   assert.deepEqual([sharedPo.headerNote, sharedPo.lines[0].externalReference, sharedPo.lines[0].unitPrice], ['Contract 2026-17', 'Licences SAP', 150], 'all of it, unless unticked');
   await card.getByTestId('template-export').waitFor({ state: 'visible' });
@@ -1568,14 +1568,14 @@ test('templates: a shared file adds each template once, numbered when its name i
   const { templates } = await storage(app, ['templates']);
   const imported = templates.filter((x) => x.importedAt);
   assert.deepEqual(imported.map((x) => x.name), ['E2E share: Licences 2026/2027 (2)', 'E2E second'], 'added once, in the file\'s order');
-  assert.deepEqual(imported.map((x) => [x.draft.company, x.draft.supplier]), [['', { code: 'F900607', label: 'F900607' }], ['', { code: 'F900607', label: 'F900607' }]]);
+  assert.deepEqual(imported.map((x) => [x.draft.company, x.draft.supplier]), [['', { code: 'SUP-TEST-1', label: 'SUP-TEST-1' }], ['', { code: 'SUP-TEST-1', label: 'SUP-TEST-1' }]]);
   const secondCard = app.getByTestId('template-card').filter({ hasText: 'E2E second' });
   assert.equal(await secondCard.getByTestId('template-imported').count(), 1);
   await shot(app, '29-templates-imported');
   // Used, a shared template takes the company the user works in.
   await secondCard.getByTestId('template-use').click();
   await app.waitForFunction(() => location.hash === '#new');
-  assert.equal(await app.evaluate(() => window.__poBoost.draft.company), '100001');
+  assert.equal(await app.evaluate(() => window.__poBoost.draft.company), '999001');
 });
 
 test('a backup holds only what PO Boost keeps in this browser, and importing it again adds nothing', async () => {
@@ -1640,7 +1640,7 @@ test('a backup is always protected by a password: nothing in it can be read, and
   // by chance: checked as bytes, which hold no text of the backup.
   for (const part of ['salt', 'iv', 'data']) assert.match(locked.protected[part], /^[A-Za-z0-9_-]+$/, part);
   const readable = JSON.stringify({ ...locked, protected: { ...locked.protected, salt: '', iv: '', data: '' } });
-  for (const leak of ['95962', 'E2E second', 'NORTHWIND', 'F900607', '100001', 'Data Engineer']) assert.ok(!readable.includes(leak), leak);
+  for (const leak of ['95962', 'E2E second', 'NORTHWIND', 'SUP-TEST-1', '999001', 'Data Engineer']) assert.ok(!readable.includes(leak), leak);
   const bytes = Buffer.from(locked.protected.data, 'base64url');
   for (const leak of ['po-boost-backup', 'sentPurchaseOrders', 'E2E second', 'NORTHWIND IT']) assert.ok(!bytes.includes(leak), `${leak} (bytes)`);
   assert.ok(!JSON.stringify(await storage(app, null)).includes('blue truck'), 'the password is never kept');
@@ -1764,7 +1764,7 @@ test('VDoc: signed out at first, connects through VDoc\'s own sign-in, then show
   await mock.setScenario({ latencyMs: 0, vdoc: 'ok', orders: [
     { numeroEngagement: '95980', libelle: 'Waiting for my manager', statusEngagement: '8', montantEngage: 21850 },
     { numeroEngagement: '95982', libelle: 'Over its category budget', statusEngagement: '8', montantEngage: 1000,
-      vdoc: { budget: { global: [{ name: 'C90001 / P90000', budget: 500000, committed: 470000 }], categories: [{ name: '7) Honoraires', budget: 100000, committed: 104000 }] } } },
+      vdoc: { budget: { global: [{ name: 'CC-TEST-1 / PRJ-TEST', budget: 500000, committed: 470000 }], categories: [{ name: '7) Honoraires', budget: 100000, committed: 104000 }] } } },
     { numeroEngagement: '95983', libelle: 'Sent long ago', statusEngagement: '2', montantEngage: 300 },
     { numeroEngagement: '95984', libelle: 'Two approval levels', statusEngagement: '8', montantEngage: 64000,
       vdoc: {
@@ -1960,12 +1960,12 @@ test('rows: a click opens a PO; its ⋮ menu copies its number, a summary or an 
   const [number, summary, table2] = await (await app.waitForFunction(() => window.__copied.length === 3 && window.__copied)).jsonValue();
   assert.equal(number, '95984');
   assert.match(summary, /^(PO|Commande) 95984 · Two approval levels$/m);
-  assert.match(summary, /NORTHWIND IT \(F900607\)/);
+  assert.match(summary, /NORTHWIND IT \(SUP-TEST-1\)/);
   assert.match(summary, /64[\s\u202f\u00a0,.]?000/);
   const [header, values] = table2.split('\n').map((l) => l.split('\t'));
   assert.equal(header.length, 12);
   assert.equal(values.length, 12);
-  assert.deepEqual([values[0], values[2]], ['95984', 'F900607']);
+  assert.deepEqual([values[0], values[2]], ['95984', 'SUP-TEST-1']);
   assert.match(values[7], /^64000[.,]00$/);
   // A star from the menu, as from the star itself.
   await rowAction(row, 'favorite');
@@ -2173,7 +2173,7 @@ test('received against time: each PO\'s bar with today on its period, the number
   const onPace = details.locator('[data-testid="po-received"][data-status="onPace"]');
   await onPace.waitFor({ timeout: 10000 });
   assert.equal(await onPace.getByTestId('pace-period').getAttribute('data-source'), 'saved');
-  const savedPeriod = (await storage(app, ['poPeriods'])).poPeriods['100001|95992'];
+  const savedPeriod = (await storage(app, ['poPeriods'])).poPeriods['999001|95992'];
   assert.deepEqual(savedPeriod, { start: dayIn(-30), end: dayIn(60), at: savedPeriod.at, desc: 'Data Engineer - no period' }, 'with the description, for backups');
   await meter('95992', 'onPace').waitFor({ timeout: 5000 });
   await shotQuiet('16-period-saved');
@@ -2182,7 +2182,7 @@ test('received against time: each PO\'s bar with today on its period, the number
   await onPace.getByTestId('pace-change').click();
   await editor.getByTestId('pace-remove').click();
   await none.waitFor({ timeout: 10000 });
-  assert.equal((await storage(app, ['poPeriods'])).poPeriods['100001|95992'], undefined);
+  assert.equal((await storage(app, ['poPeriods'])).poPeriods['999001|95992'], undefined);
   await app.keyboard.press('Escape');
   await meter('95992', 'noPeriod').waitFor({ timeout: 5000 });
 
@@ -2231,7 +2231,7 @@ test('favorites and tags: a colleague\'s PO followed, tagged and filtered; in ba
     return el.getAttribute('aria-busy');
   }), null, 'the second click is not taken');
   assert.equal(await row('90100').getByTestId('po-favorite').getAttribute('aria-pressed'), 'true');
-  assert.equal((await storage(app, ['poMarks'])).poMarks.pos['100001|90100']?.fav, true);
+  assert.equal((await storage(app, ['poMarks'])).poMarks.pos['999001|90100']?.fav, true);
   await row('90100').getByTestId('po-favorite').click();
   await app.waitForFunction(() => document.querySelector('tr[data-po="90100"] [data-testid="po-favorite"]')?.getAttribute('aria-pressed') === 'false');
   await app.getByTestId('scope-mine').click();
@@ -2244,7 +2244,7 @@ test('favorites and tags: a colleague\'s PO followed, tagged and filtered; in ba
   await search.click();
   await search.pressSequentially('901');
   const listed = await table.elementHandle();
-  await app.evaluate((p) => chrome.storage.local.set({ poPeriods: { ...p, '100001|99999': { start: '2026-10-01', end: '2026-12-31', at: Date.now() } } }), periodsBefore || {});
+  await app.evaluate((p) => chrome.storage.local.set({ poPeriods: { ...p, '999001|99999': { start: '2026-10-01', end: '2026-12-31', at: Date.now() } } }), periodsBefore || {});
   await app.waitForFunction((el) => !el.isConnected, listed, { timeout: 5000 });
   await app.keyboard.type('00');
   assert.equal(await search.inputValue(), '90100', 'not one key lost');
@@ -2320,7 +2320,7 @@ test('favorites and tags: a colleague\'s PO followed, tagged and filtered; in ba
   await openSettings(app, 'lists');
   await card.getByTestId('tag-row').filter({ hasText: 'Morgan' }).waitFor();
   const restored = (await storage(app, ['poMarks'])).poMarks;
-  assert.deepEqual(Object.entries(restored.pos).map(([key, m]) => [key, m.fav, m.tags.length]), [['100001|95890', true, 1]]);
+  assert.deepEqual(Object.entries(restored.pos).map(([key, m]) => [key, m.fav, m.tags.length]), [['999001|95890', true, 1]]);
 
   // Deleting the tag takes it off the PO; the star stays.
   await card.getByTestId('tag-row').filter({ hasText: 'Morgan' }).getByTestId('tag-delete').click();
@@ -2370,7 +2370,7 @@ test('views: the simplified view keeps what creating and receiving POs needs; th
   ] });
   const kept = ['templates', 'poMarks', 'periods'];
   const before = await storage(app, kept);
-  assert.ok(before.templates?.length && before.poMarks?.pos?.['100001|95890']?.fav, 'templates and a favorite to keep');
+  assert.ok(before.templates?.length && before.poMarks?.pos?.['999001|95890']?.fav, 'templates and a favorite to keep');
   await openSettings(app, 'features');
   const card = app.getByTestId('interface-card');
   assert.equal(await card.getByTestId('view-advanced').isChecked(), true);
@@ -2846,7 +2846,7 @@ test('a PO said locked is checked again: by itself as its page opens (still lock
   const idOf = (number) => mock.state.orders.find((o) => o.raw.numeroEngagement === number).raw.id;
   // Said locked a while ago (a receipt tried then); someone's receipt page still holds it.
   const saidLocked = (numbers) => app.evaluate(async ({ numbers, since }) => chrome.storage.local.set({
-    receiptLocks: Object.fromEntries(numbers.map((n) => [`100001|${n}`, { since, seen: since }])),
+    receiptLocks: Object.fromEntries(numbers.map((n) => [`999001|${n}`, { since, seen: since }])),
   }), { numbers, since: Date.now() - 10 * 60e3 });
   const toasts = (text) => app.locator('.toasts .toast', { hasText: text });
   try {
@@ -2900,8 +2900,8 @@ test('a PO said locked is checked again: by itself as its page opens (still lock
     await row('97211').getByTestId('lc-locked').waitFor({ state: 'detached', timeout: 10000 });
     assert.equal(await row('97212').getByTestId('lc-locked').count(), 1);
     const kept = await app.evaluate(() => chrome.storage.local.get('receiptLocks').then((r) => r.receiptLocks));
-    assert.deepEqual(Object.keys(kept), ['100001|97212']);
-    assert.ok(kept['100001|97212'].seen - kept['100001|97212'].since > 5 * 60e3, 'said locked again just now');
+    assert.deepEqual(Object.keys(kept), ['999001|97212']);
+    assert.ok(kept['999001|97212'].seen - kept['999001|97212'].since > 5 * 60e3, 'said locked again just now');
     assert.equal(count('tableENRDE.action') - written, 0, 'nothing entered');
     assert.deepEqual([...mock.state.locks.values()], ['someone else'], 'every receipt page opened to check was left');
 
@@ -3281,7 +3281,7 @@ test('a PO without days in Talentia (a line entered as an amount) is counted in 
   await page.waitFor({ state: 'detached' });
 });
 
-test('a PO\'s receipts as Talentia keeps them (its Révision), each with the invoices matched to it; an invoice opens in Yooz, in a new tab', async () => {
+test('a PO\'s receipts as Talentia keeps them (its Révision), each with the invoices matched to it; an invoice opens in the capture service the settings name, in a new tab', async () => {
   await closeDialogs(app);
   await app.bringToFront();
   await waitStatus(app, 'connected', 30000);
@@ -3295,7 +3295,7 @@ test('a PO\'s receipts as Talentia keeps them (its Révision), each with the inv
       receipts: [{ amount: 23200.2, date: day(2, 24), by: 'kmiller' }, { amount: 14177.9, date: day(0, 1), by: 'tnguyen' }],
       invoices: [{ number: '0000001792', date: day(1, 7), amount: 1159.35, receipt: 1 }, { number: '0000001791', date: day(1, 7), amount: 22040.82, receipt: 1, link: null }] },
   ] });
-  // The tab PO Boost opens (chrome.tabs.create) is recorded, not opened: nothing is asked of Yooz itself.
+  // The tab PO Boost opens (chrome.tabs.create) is recorded, not opened: nothing is asked of the invoice service itself.
   await app.evaluate(() => {
     window.__opened = [];
     chrome.tabs.create = (options) => { window.__opened.push(options); return Promise.resolve({ id: 0 }); };
@@ -3328,12 +3328,13 @@ test('a PO\'s receipts as Talentia keeps them (its Révision), each with the inv
   assert.deepEqual(await auditUi(app), [], 'receipts and invoices');
   await receipts.evaluate((el) => el.scrollIntoView({ block: 'center' }));
   await shot(app, '78-po-receipts-invoices');
-  // Opened in Yooz: Talentia's list of the invoice's files read now, its one link opened in a new tab.
+  assert.match(await invoices.nth(0).getByTestId('rh-invoice-open').innerText(), /^Open in Demo invoices$/);
+  // Opened in the invoice service: Talentia's list of the invoice's files read now, its one link opened in a new tab.
   const piecesBefore = mock.state.requests.filter((r) => r.path.includes('entityName=PieceComptable')).length;
   await invoices.nth(0).getByTestId('rh-invoice-open').click();
   await app.waitForFunction(() => window.__opened.length === 1, null, { timeout: 20000 });
   const [tab] = await opened();
-  assert.match(tab.url, /^https:\/\/eu1\.getyooz\.com\/yooz\/v1\/core\/document\/viewFile\/[A-Za-z0-9+=_-]+$/);
+  assert.match(tab.url, /^https:\/\/invoices\.demo\.invalid\/document\/view\/[A-Za-z0-9+=_-]+$/);
   assert.equal(tab.active, true);
   assert.equal(mock.state.requests.filter((r) => r.path.includes('entityName=PieceComptable')).length - piecesBefore, 1, 'its files read when asked');
   // A second time: the link known, Talentia not read again.
@@ -3583,7 +3584,7 @@ test('notes on a PO: written on its page (Ctrl+Enter saves) and kept as written;
   assert.equal(await notes.getByTestId('po-note-text').textContent(), text, 'as written, without the trailing blank lines');
   assert.match(await notes.getByTestId('po-note-when').innerText(), /^Saved on /);
   await app.locator('.toasts .toast', { hasText: 'Note saved for PO 97320.' }).waitFor();
-  assert.deepEqual(Object.keys(await app.evaluate(async () => (await chrome.storage.local.get('poNotes')).poNotes)), ['100001|97320']);
+  assert.deepEqual(Object.keys(await app.evaluate(async () => (await chrome.storage.local.get('poNotes')).poNotes)), ['999001|97320']);
   assert.equal(await page.getByTestId('pd-tab-notes-count').getAttribute('data-mine'), '1', 'the tab says there is one');
   assert.deepEqual(await auditUi(app), [], 'a PO with a note');
   await shot(app, '78-po-note');
@@ -3629,7 +3630,7 @@ test('notes on a PO: written on its page (Ctrl+Enter saves) and kept as written;
   assert.ok(!('poNotes' in (await backupOf(without)).backup), 'left out when unticked');
   const [download] = await exportBackup(app);
   const { locked, backup } = await backupOf(download);
-  assert.deepEqual(backup.poNotes.map((n) => [n.company, n.number, n.text]), [['100001', '97320', text]]);
+  assert.deepEqual(backup.poNotes.map((n) => [n.company, n.number, n.text]), [['999001', '97320', text]]);
 
   // Cleared after asking: its mark goes; the backup brings it back.
   await app.getByTestId('nav-orders').click();
@@ -3792,8 +3793,10 @@ test('instant start (1.66): PO Boost opening shows the lists as last read at onc
   await table.locator('tr[data-po="97520"]').waitFor({ timeout: 20000 });
   // Kept in the browser a moment after each read, by company: the usual lists and the full list.
   await waitUntil(app, async () => {
-    const c = (await chrome.storage.local.get('listSnapshot')).listSnapshot?.companies?.['100001'];
-    return c?.orders?.some((o) => o.number === '97520') && c?.closed?.orders?.some((o) => o.number === '97521');
+    const got = await chrome.storage.local.get(['listSnapshot', 'listSnapshotFull']);
+    const c = got.listSnapshot?.companies?.['999001'];
+    const full = got.listSnapshotFull?.companies?.['999001'];
+    return c?.orders?.some((o) => o.number === '97520') && !c.closed && full?.orders?.some((o) => o.number === '97521');
   });
   const before = pressed();
   // PO Boost opened again, Talentia slow to answer: its lists at once, as last read.
@@ -4354,12 +4357,12 @@ test('Finance overview: ordered, received and still to receive by month, supplie
   await waitStatus(app, 'connected', 30000);
   const today = localDay();
   const po = (n, extra) => ({
-    numeroEngagement: n, libelle: `Finance ${n}`, statusEngagement: '2', dateEngagement: today, fkFournisseur: 'F900607', raisonSocialeTiers: 'NORTHWIND IT',
-    fkCodeService: 'IT_DIGITAL', montantReception: 0, montantFacture: '0', ...extra,
+    numeroEngagement: n, libelle: `Finance ${n}`, statusEngagement: '2', dateEngagement: today, fkFournisseur: 'SUP-TEST-1', raisonSocialeTiers: 'NORTHWIND IT',
+    fkCodeService: 'TEST-ENTITY', montantReception: 0, montantFacture: '0', ...extra,
   });
   const orders = (done) => [
     po('96401', { montantEngage: 10000, montantReception: 4000, montantFacture: '1000', dateReception: today, receptionBy: 'jdoe' }),
-    po('96402', { montantEngage: 6000, fkFournisseur: 'F900611', raisonSocialeTiers: 'CONTOSO', fkCodeService: 'IT_INFRA', isBloque: 'true' }),
+    po('96402', { montantEngage: 6000, fkFournisseur: 'SUP-TEST-5', raisonSocialeTiers: 'CONTOSO', fkCodeService: 'IT_INFRA', isBloque: 'true' }),
     po('96403', { montantEngage: 3000, statusEngagement: '8' }),
     ...(done ? [] : [po('96404', { montantEngage: 2000, montantReception: 500, dateReception: today, receptionBy: 'jdoe' })]),
   ];
@@ -4387,7 +4390,7 @@ test('Finance overview: ordered, received and still to receive by month, supplie
   assert.deepEqual(await app.getByTestId('ov-supplier').evaluateAll((rows) => rows.map((r) => [r.querySelector('.hb-label').textContent, r.querySelector('.hb-value').textContent])),
     [['NORTHWIND IT', '€15,000'], ['CONTOSO', '€6,000']]);
   await app.getByTestId('ov-dim').selectOption('department');
-  assert.deepEqual(await app.getByTestId('ov-group').evaluateAll((rows) => rows.map((r) => r.dataset.key)), ['IT_DIGITAL', 'IT_INFRA']);
+  assert.deepEqual(await app.getByTestId('ov-group').evaluateAll((rows) => rows.map((r) => r.dataset.key)), ['TEST-ENTITY', 'IT_INFRA']);
   assert.equal(await app.getByTestId('ov-watch-blocked').getAttribute('data-count'), '1');
   assert.equal(await app.getByTestId('ov-watch-blocked').getByTestId('ov-watch-row').getAttribute('data-po'), '96402');
   // Columns are drawn once the chart's width is known, a frame after the page.
@@ -4445,8 +4448,8 @@ test('Finance pages count Talentia\'s full list: a PO received in full PO Boost 
   await waitStatus(app, 'connected', 30000);
   const today = localDay();
   const po = (n, extra) => ({
-    numeroEngagement: n, libelle: `Tous ${n}`, statusEngagement: '2', dateEngagement: today, fkFournisseur: 'F900607', raisonSocialeTiers: 'NORTHWIND IT',
-    fkCodeService: 'IT_DIGITAL', montantReception: 0, montantFacture: '0', ...extra,
+    numeroEngagement: n, libelle: `Tous ${n}`, statusEngagement: '2', dateEngagement: today, fkFournisseur: 'SUP-TEST-1', raisonSocialeTiers: 'NORTHWIND IT',
+    fkCodeService: 'TEST-ENTITY', montantReception: 0, montantFacture: '0', ...extra,
   });
   await mock.setScenario({ orders: [
     po('96901', { montantEngage: 10000, montantReception: 4000, dateReception: today, receptionBy: 'jdoe' }),
@@ -4537,13 +4540,13 @@ test('Spend analysis: the POs grouped and split as chosen, a group opening its P
   await waitStatus(app, 'connected', 30000);
   const today = localDay();
   const po = (n, extra) => ({
-    numeroEngagement: n, libelle: `Spend ${n}`, statusEngagement: '2', dateEngagement: today, fkFournisseur: 'F900607', raisonSocialeTiers: 'NORTHWIND IT',
-    fkCodeService: 'IT_DIGITAL', montantReception: 0, montantFacture: '0', ...extra,
+    numeroEngagement: n, libelle: `Spend ${n}`, statusEngagement: '2', dateEngagement: today, fkFournisseur: 'SUP-TEST-1', raisonSocialeTiers: 'NORTHWIND IT',
+    fkCodeService: 'TEST-ENTITY', montantReception: 0, montantFacture: '0', ...extra,
   });
   await forgetLedger(app);
   await mock.setScenario({ orders: [
     po('96501', { montantEngage: 10000, montantReception: 4000 }),
-    po('96502', { montantEngage: 6000, fkFournisseur: 'F900611', raisonSocialeTiers: 'CONTOSO', fkCodeService: 'IT_INFRA' }),
+    po('96502', { montantEngage: 6000, fkFournisseur: 'SUP-TEST-5', raisonSocialeTiers: 'CONTOSO', fkCodeService: 'IT_INFRA' }),
     po('96503', { montantEngage: 3000, statusEngagement: '8' }),
   ] });
   await app.getByTestId('nav-analysis').click();
@@ -4557,7 +4560,7 @@ test('Spend analysis: the POs grouped and split as chosen, a group opening its P
   await app.getByTestId('ana-by').selectOption('supplier');
   await app.getByTestId('ana-split').selectOption('parts');
   await waitUntil(app, () => document.querySelectorAll('[data-testid="ana-row"]').length === 2);
-  assert.deepEqual(await rows(), [['F900607', '€13,000'], ['F900611', '€6,000']]);
+  assert.deepEqual(await rows(), [['SUP-TEST-1', '€13,000'], ['SUP-TEST-5', '€6,000']]);
   // Received, still to receive, awaiting approval: parts holding nothing (closed, being entered) have no column.
   assert.match(await table.getByTestId('ana-totals').innerText(), /^All\s+3\s+€4,000\s+€12,000\s+€3,000\s+€19,000\s*$/);
   assert.equal(await app.getByTestId('ana-measure').count(), 0, 'the columns already say what the amount is made of');
@@ -4565,13 +4568,13 @@ test('Spend analysis: the POs grouped and split as chosen, a group opening its P
   await app.getByTestId('ana-by').selectOption('department');
   await app.getByTestId('ana-split').selectOption('quarter');
   await app.getByTestId('ana-measure').selectOption('received');
-  assert.deepEqual(await rows(), [['IT_DIGITAL', '€4,000']], 'a department with nothing received is left out');
+  assert.deepEqual(await rows(), [['TEST-ENTITY', '€4,000']], 'a department with nothing received is left out');
   assert.equal(await app.evaluate(() => location.hash), '#analysis?by=department&split=quarter&measure=received&scope=all&period=fy');
   await shot(app, '83-analysis');
   // A group opens its POs, largest first; a PO's number opens its details.
   await app.getByTestId('ana-by').selectOption('supplier');
   await app.getByTestId('ana-split').selectOption('parts');
-  await table.locator('tr[data-key="F900607"]').getByTestId('ana-open').click();
+  await table.locator('tr[data-key="SUP-TEST-1"]').getByTestId('ana-open').click();
   const drill = app.getByTestId('ana-drill');
   await drill.waitFor();
   assert.deepEqual(await drill.getByTestId('ana-po').evaluateAll((trs) => trs.map((tr) => tr.dataset.po)), ['96501', '96503']);
@@ -4587,7 +4590,7 @@ test('Spend analysis: the POs grouped and split as chosen, a group opening its P
   await row.waitFor({ timeout: 20000 });
   await rowAction(row, 'spend');
   await app.getByTestId('ana-drill').waitFor({ timeout: 20000 });
-  assert.match(await app.evaluate(() => location.hash), /^#analysis\?by=supplier&split=quarter&measure=total&scope=all&period=fy&open=F900611$/);
+  assert.match(await app.evaluate(() => location.hash), /^#analysis\?by=supplier&split=quarter&measure=total&scope=all&period=fy&open=SUP-TEST-5$/);
   assert.deepEqual(await app.getByTestId('ana-drill').getByTestId('ana-po').evaluateAll((trs) => trs.map((tr) => tr.dataset.po)), ['96502']);
   await closeDialogs(app);
   // The overview's supplier card leads there too (its Analyse); a supplier's amount opens its POs, its name its page (1.66).
@@ -4711,15 +4714,15 @@ test('budgets: a budget line followed against the POs, with an alert on Home, in
   await waitStatus(app, 'connected', 30000);
   const today = localDay();
   const po = (n, extra) => ({
-    numeroEngagement: n, libelle: `Budget ${n}`, statusEngagement: '2', dateEngagement: today, fkFournisseur: 'F900607', raisonSocialeTiers: 'NORTHWIND IT',
-    fkCodeService: 'IT_DIGITAL', fkAxe0: 'C90010', fkAxe1: 'P90000', montantReception: 0, montantFacture: '0', ...extra,
+    numeroEngagement: n, libelle: `Budget ${n}`, statusEngagement: '2', dateEngagement: today, fkFournisseur: 'SUP-TEST-1', raisonSocialeTiers: 'NORTHWIND IT',
+    fkCodeService: 'TEST-ENTITY', fkAxe0: 'CC-TEST', fkAxe1: 'PRJ-TEST', montantReception: 0, montantFacture: '0', ...extra,
   });
   await forgetLedger(app);
   await app.evaluate(() => chrome.storage.local.remove(['budgetLines', 'vdocBudgets']));
   await mock.setScenario({ orders: [
     po('96701', { montantEngage: 7000 }),
     po('96702', { montantEngage: 1500, statusEngagement: '8' }),
-    po('96703', { montantEngage: 5000, fkAxe0: 'C99999' }),
+    po('96703', { montantEngage: 5000, fkAxe0: 'CC-TEST-99' }),
     // The first PO sent with PO Boost, still being entered here (no budget counts it): the review below starts from it.
     po('95962', { montantEngage: 19440, statusEngagement: '0' }),
   ] });
@@ -4738,7 +4741,7 @@ test('budgets: a budget line followed against the POs, with an alert on Home, in
   await page.getByTestId('bd-none').waitFor({ timeout: 20000 });
   await page.getByTestId('bd-vdoc-row').first().waitFor();
   assert.deepEqual(await page.getByTestId('bd-vdoc-row').evaluateAll((rows) => rows.map((r) => [r.querySelector('b').textContent, r.querySelector('.bd-pct')?.textContent])),
-    [['7) Honoraires', '46%'], ['C90001 / P90000', '24%']]);
+    [['7) Honoraires', '46%'], ['CC-TEST-1 / PRJ-TEST', '24%']]);
   assert.match(await page.getByTestId('bd-vdoc-row').first().innerText(), /on PO 96702/);
 
   // A line: checked before it is saved; the cost centres Talentia's lists showed, to choose from.
@@ -4751,17 +4754,17 @@ test('budgets: a budget line followed against the POs, with an alert on Home, in
   await editor.getByTestId('bd-dim').selectOption('costCenter');
   await editor.getByTestId('bd-save').click();
   assert.equal(await editor.getByTestId('bd-problem').innerText(), 'Tick at least one.');
-  assert.deepEqual((await editor.getByTestId('bd-value').evaluateAll((els) => els.map((e) => e.value))).sort(), ['C90010', 'C99999']);
+  assert.deepEqual((await editor.getByTestId('bd-value').evaluateAll((els) => els.map((e) => e.value))).sort(), ['CC-TEST', 'CC-TEST-99']);
   assert.equal(await editor.getByTestId('bd-pending').isChecked(), true, 'POs awaiting approval count unless unticked');
   assert.deepEqual(await auditUi(app), [], 'budget line editor');
-  await editor.locator('[data-testid="bd-value"][value="C90010"]').check();
+  await editor.locator('[data-testid="bd-value"][value="CC-TEST"]').check();
   await editor.getByTestId('bd-save').click();
   await editor.waitFor({ state: 'detached' });
   // 7,000 approved and 1,500 awaiting approval of 9,000: 94 %, past the 90 % alert.
   const row = page.getByTestId('bd-line');
   await row.waitFor();
   assert.equal(await row.getAttribute('data-level'), 'alert');
-  assert.match(await row.innerText(), /Digital services\s+Cost centre: C90010\s+POs awaiting approval count[\s\S]*€9,000\s+€7,000\s+€1,500\s+€500\s+94%/);
+  assert.match(await row.innerText(), /Digital services\s+Cost centre: CC-TEST\s+POs awaiting approval count[\s\S]*€9,000\s+€7,000\s+€1,500\s+€500\s+94%/);
   assert.deepEqual(await auditUi(app), [], 'Budgets');
   await shot(app, '86-budgets');
   // The alert level is the user's (Settings & help → Finance).
@@ -4815,8 +4818,8 @@ test('budgets: Update from VDoc signs in to VDoc in the "PO Boost" tab group (Mi
   await waitStatus(app, 'connected', 30000);
   const today = localDay();
   const po = (n, extra = {}) => ({
-    numeroEngagement: n, libelle: `VDoc budget ${n}`, statusEngagement: '2', dateEngagement: today, fkFournisseur: 'F900607', raisonSocialeTiers: 'NORTHWIND IT',
-    fkCodeService: 'IT_DIGITAL', fkAxe0: 'C90010', fkAxe1: 'P90000', fkNature: 'N1', montantEngage: 1000, montantReception: 0, montantFacture: '0', ...extra,
+    numeroEngagement: n, libelle: `VDoc budget ${n}`, statusEngagement: '2', dateEngagement: today, fkFournisseur: 'SUP-TEST-1', raisonSocialeTiers: 'NORTHWIND IT',
+    fkCodeService: 'TEST-ENTITY', fkAxe0: 'CC-TEST', fkAxe1: 'PRJ-TEST', fkNature: 'N1', montantEngage: 1000, montantReception: 0, montantFacture: '0', ...extra,
   });
   // The consultation's link as Budgets keeps it once asked (1.80; its prompt: tests/e2e/budgets.e2e.test.mjs).
   await app.evaluate(async () => {
@@ -4866,15 +4869,15 @@ test('reports: each report as Excel or CSV from the POs Talentia listed, the fin
   await waitStatus(app, 'connected', 30000);
   const today = localDay();
   const po = (n, extra) => ({
-    numeroEngagement: n, libelle: `Report ${n}`, statusEngagement: '2', dateEngagement: today, fkFournisseur: 'F900607', raisonSocialeTiers: 'NORTHWIND IT',
-    fkCodeService: 'IT_DIGITAL', montantReception: 0, montantFacture: '0', ...extra,
+    numeroEngagement: n, libelle: `Report ${n}`, statusEngagement: '2', dateEngagement: today, fkFournisseur: 'SUP-TEST-1', raisonSocialeTiers: 'NORTHWIND IT',
+    fkCodeService: 'TEST-ENTITY', montantReception: 0, montantFacture: '0', ...extra,
   });
   await forgetLedger(app);
   // Talentia's receipts list offers no view of an approved PO here (its lines then cannot be read).
   await mock.setScenario({ receptionActions: 'receipt', orders: [
     po('96801', { montantEngage: 10000, montantReception: 4000, montantFacture: '1000', dateReception: today, receptionBy: 'jdoe' }),
     // A description a spreadsheet would run as a formula: CSV files guard it.
-    po('96802', { montantEngage: 6000, fkFournisseur: 'F900611', raisonSocialeTiers: 'CONTOSO', libelle: '=HYPERLINK("https://example.org")' }),
+    po('96802', { montantEngage: 6000, fkFournisseur: 'SUP-TEST-5', raisonSocialeTiers: 'CONTOSO', libelle: '=HYPERLINK("https://example.org")' }),
     po('96803', { montantEngage: 3000, statusEngagement: '8' }),
   ] });
   const from = mock.state.requests.length;
@@ -4911,7 +4914,7 @@ test('reports: each report as Excel or CSV from the POs Talentia listed, the fin
   assert.match(csv.suggestedFilename(), /^PO Boost - Open commitments_\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}\.csv$/);
   const text = await readFile(await csv.path(), 'utf8');
   assert.ok(text.startsWith('\uFEFFPO,Description,Supplier,Department,'), text.slice(0, 60));
-  assert.match(text, /\r\n96802,"'=HYPERLINK\(""https:\/\/example\.org""\)",CONTOSO,IT_DIGITAL,/);
+  assert.match(text, /\r\n96802,"'=HYPERLINK\(""https:\/\/example\.org""\)",CONTOSO,TEST-ENTITY,/);
   assert.match(text, /\r\nTotal,,,,,,,,,16000\.00,4000\.00,12000\.00,25\.0%,,,\r\n$/);
   // The finance pack: every report, its summary first.
   const [pack] = await downloadsOf(app, () => page.getByTestId('rp-pack').click());
@@ -5017,7 +5020,7 @@ test('selection: POs ticked at once (a range with Shift), starred, tagged and ma
   assert.deepEqual(await auditUi(app), [], 'the bar');
   await shot(app, '90-selection');
   const marksOf = async () => (await storage(app, ['poMarks'])).poMarks;
-  const keyOf = (po) => `100001|${po}`;
+  const keyOf = (po) => `999001|${po}`;
 
   // Starred in one go; Undo puts each back as it was.
   await bar.getByTestId('bulk-star').click();
@@ -5252,7 +5255,7 @@ test('renew and like last time: a PO whose period ends soon is offered for renew
   assert.match(await app.getByTestId('copied-banner').innerText(), /Renewal of PO 96901 for .+ Its description says the new period/s);
   await app.waitForFunction((want) => document.querySelector('[data-testid="description"]')?.value === want, `Run ${nextMonth} - Cloud`);
   const d = await app.evaluate(() => window.__poBoost.draft);
-  assert.deepEqual([d.copiedFrom.label, d.copiedFrom.text, d.supplier?.code, d.lines[0].quantity, d.lines[0].unitPrice], ['PO 96901', 'updated', 'F900607', 1, 3000]);
+  assert.deepEqual([d.copiedFrom.label, d.copiedFrom.text, d.supplier?.code, d.lines[0].quantity, d.lines[0].unitPrice], ['PO 96901', 'updated', 'SUP-TEST-1', 1, 3000]);
   await shot(app, '95-renewed-draft');
   // Renewed: no longer to renew; any active PO with a period can still be renewed from its menu.
   await app.getByTestId('nav-orders').click();
@@ -5270,7 +5273,7 @@ test('renew and like last time: a PO whose period ends soon is offered for renew
   await app.waitForFunction(() => !window.__poBoost.draft.description && !window.__poBoost.draft.copiedFrom);
   await app.getByTestId('create-mode-page').click();
   await app.waitForFunction(() => location.hash === '#new');
-  await pick(app, 'supplier', 'north', 'F900607');
+  await pick(app, 'supplier', 'north', 'SUP-TEST-1');
   const like = app.getByTestId('like-last');
   await like.waitFor({ timeout: 20000 });
   assert.equal(await like.getAttribute('data-key'), 'o:96902', 'the latest PO from that supplier');
@@ -5281,7 +5284,7 @@ test('renew and like last time: a PO whose period ends soon is offered for renew
   await app.getByTestId('copied-banner').waitFor();
   const l = await app.evaluate(() => window.__poBoost.draft);
   assert.deepEqual([l.description, l.supplier?.code, !!l.department, !!l.nature, l.lines.length, l.lines[0].quantity, l.lines[0].unitPrice, l.copiedFrom.label],
-    ['', 'F900607', true, true, 1, null, 500, 'PO 96902']);
+    ['', 'SUP-TEST-1', true, true, 1, null, 500, 'PO 96902']);
   assert.equal(await app.getByTestId('like-last').count(), 0, 'offered no more once filled in');
   assert.equal(writes(), writesBefore, 'nothing written to Talentia');
   assert.equal(receiptPages(), receiptPagesBefore, 'approved POs read through Visualiser, never their receipt page');
@@ -5297,7 +5300,7 @@ test('the quote with the PO: chosen while creating it, listed in the review, att
   await app.getByTestId('create-mode-page').click();
   await app.waitForFunction(() => location.hash === '#new' && !window.__poBoost.draft.copiedFrom);
   // A PO filled in like the supplier's last one (1.31), with its own description and quantity.
-  await pick(app, 'supplier', 'north', 'F900607');
+  await pick(app, 'supplier', 'north', 'SUP-TEST-1');
   await app.getByTestId('like-last').getByTestId('like-last-use').click();
   await app.waitForFunction(() => window.__poBoost.draft?.copiedFrom?.kind === 'like', null, { timeout: 30000 });
   await app.getByTestId('description').fill('E2E quote attached');

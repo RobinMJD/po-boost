@@ -6,6 +6,9 @@
 //       closed: { at, orders, complete, ok, via } | null } } }
 // `orders`: Talentia's usual lists (being entered, awaiting approval, to receive: TalentiaService.orders); `closed`: its
 // full list's POs received in full and closed ones (TalentiaService.closedOrders).
+// Written in two keys (1.81, splitSnapshot / joinSnapshot): the usual lists (KEYS.listSnapshot) and the full lists
+// (KEYS.listSnapshotFull: { v: 1, origin, companies: { [company]: closed } }), so that reading the usual lists again never
+// rewrites a full list of tens of thousands of POs. A snapshot of earlier versions (one key) is read as it is.
 import { orderKey } from './po-key.js';
 import { ledgerOf, fullListAt } from './ledger.js';
 import { inScope } from './companies.js';
@@ -76,26 +79,62 @@ export function packSnapshot(snap) {
   return { ...snap, companies };
 }
 
+// A snapshot as written in two keys (1.81): { lists (the usual lists, KEYS.listSnapshot), full (the full lists, packed,
+// KEYS.listSnapshotFull; `full: false`: not made, left undefined) }; null for a key with nothing to keep.
+export function splitSnapshot(snap, { full: withFull = true } = {}) {
+  if (!isMap(snap?.companies)) return { lists: null, full: null };
+  const lists = {};
+  const full = {};
+  for (const [c, e] of Object.entries(snap.companies)) {
+    if (!isMap(e)) continue;
+    const { closed, ...rest } = e;
+    lists[c] = rest;
+    if (closed && withFull) full[c] = { ...closed, orders: (closed.orders || []).map(packOrder) };
+  }
+  const origin = snap.origin || '';
+  return {
+    lists: Object.keys(lists).length ? { v: 1, origin, companies: lists } : null,
+    full: !withFull ? undefined : Object.keys(full).length ? { v: 1, origin, companies: full } : null,
+  };
+}
+
+// The two keys read back as one snapshot (snapshotOf reads it): the full lists of the same address joined to their
+// companies; a snapshot of earlier versions (its full lists inside) as it is.
+export function joinSnapshot(lists, full) {
+  if (!isMap(lists) || !isMap(lists.companies)) return lists ?? null;
+  if (!isMap(full) || full.v !== 1 || full.origin !== lists.origin || !isMap(full.companies)) return lists;
+  const companies = {};
+  for (const [c, e] of Object.entries(lists.companies)) companies[c] = isMap(e) && full.companies[c] && !e.closed ? { ...e, closed: full.companies[c] } : e;
+  return { ...lists, companies };
+}
+
 const compactBefore = (now) => {
   const d = new Date(now);
   return `${d.getUTCFullYear() - COMPACT_YEARS}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
 };
 
+// What snapshotOf made (1.81): taken as it is while still fresh, never read again, so that what did not change stays the
+// same object (the page's memory, and what is written: ui/last-lists.js).
+const made = new WeakSet();
+const keep = (v) => (v && made.add(v), v);
+
 function closedOf(c, now) {
+  if (made.has(c)) return fresh(c.at, now) ? c : null;
   if (!isMap(c) || !fresh(Number(c.at), now) || !Array.isArray(c.orders)) return null;
-  return { at: Number(c.at), orders: listOf(c.orders.map(unpackOrder)), complete: c.complete === true, ok: c.ok !== false, via: c.via === 'lists' ? 'lists' : 'all', diag: partsOf(c.diag) };
+  return keep({ at: Number(c.at), orders: listOf(c.orders.map(unpackOrder)), complete: c.complete === true, ok: c.ok !== false, via: c.via === 'lists' ? 'lists' : 'all', diag: partsOf(c.diag) });
 }
 
 function entryOf(e, now) {
+  if (made.has(e) && (e.at == null || fresh(e.at, now)) && closedOf(e.closed, now) === e.closed) return e;
   if (!isMap(e)) return null;
   const at = Number(e.at);
   const lists = fresh(at, now) && Array.isArray(e.orders);
   const closed = closedOf(e.closed, now);
   if (!lists && !closed) return null;
-  return {
+  return keep({
     at: lists ? at : null, orders: lists ? listOf(e.orders) : [], complete: lists && e.complete === true,
     receptionOk: lists && typeof e.receptionOk === 'boolean' ? e.receptionOk : null, closed, diag: lists ? partsOf(e.diag) : [],
-  };
+  });
 }
 
 // What is kept for Talentia at `origin`, each company's lists not older than SNAPSHOT_DAYS (another address's: none).
@@ -125,10 +164,10 @@ export function withLists(stored, { origin = '', company, orders, complete = fal
   if (!company) return stored;
   const snap = snapshotOf(stored, { origin, now });
   const prev = snap.companies[company];
-  return shaped(snap, company, {
+  return shaped(snap, company, keep({
     at: now, orders: listOf(orders), complete: complete === true, receptionOk: typeof receptionOk === 'boolean' ? receptionOk : null, closed: prev?.closed || null,
     diag: partsOf(diag),
-  });
+  }));
 }
 
 // Talentia's full list of `company` read live (TalentiaService.closedOrders: its POs received in full and closed ones), kept.
@@ -137,13 +176,13 @@ export function withClosed(stored, { origin = '', company, closed, now = Date.no
   const snap = snapshotOf(stored, { origin, now });
   const prev = snap.companies[company] || { at: null, orders: [], complete: false, receptionOk: null, diag: [] };
   const before = compactBefore(now);
-  return shaped(snap, company, {
+  return shaped(snap, company, keep({
     ...prev,
-    closed: {
+    closed: keep({
       at: Number(closed.at) || now, orders: listOf(closed.orders).map((o) => keptOrder(o, before)), complete: closed.complete === true, ok: true,
       via: closed.via === 'lists' ? 'lists' : 'all', diag: partsOf(closed.parts || closed.diag),
-    },
-  });
+    }),
+  }));
 }
 
 // The retention above (at start, lib/store.js compact): the snapshot itself when nothing goes, else what is left (null
@@ -157,6 +196,20 @@ export function compactSnapshot(stored, now = Date.now()) {
     && before.every((c) => snap.companies[c] && (snap.companies[c].closed != null) === (stored.companies[c]?.closed != null) && snap.companies[c].at === (Number(stored.companies[c]?.at) || null));
   if (same) return stored;
   return after.length ? packSnapshot(snap) : null;
+}
+
+// The same for the two keys as written (1.81: splitSnapshot), at start: { lists, full }, each the value stored when
+// nothing of it goes; a snapshot of earlier versions (one key) moved to the two.
+export function compactSnapshots(lists, full, now = Date.now()) {
+  if (!isMap(lists)) return { lists, full: isMap(full) ? null : full };
+  const joined = joinSnapshot(lists, full);
+  const kept = compactSnapshot(joined, now);
+  const legacy = isMap(lists.companies) && Object.values(lists.companies).some((e) => isMap(e) && e.closed);
+  const fullSame = kept === joined && isMap(full) && full.v === 1 && full.origin === lists.origin
+    && Object.keys(full.companies || {}).every((c) => isMap(lists.companies?.[c]));
+  if (kept === joined && !legacy && (fullSame || full == null)) return { lists, full };
+  const split = splitSnapshot(kept ? snapshotOf(kept, { now }) : null);
+  return { lists: split.lists, full: split.full };
 }
 
 // Whether Talentia's full list is to be read as PO Boost connects to `company` (1.66): never read in full ('never'), last

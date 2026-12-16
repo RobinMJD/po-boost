@@ -63,7 +63,7 @@
 //   companyRefused       company codes the criteria refuse ("L'unité comptable … n'existe pas."), as if the user had lost them
 //
 // A scenario order may also give `receipts` ([{ amount, date, by }], oldest first: each receipt Talentia keeps) and
-// `invoices` ([{ number, date, amount, receipt (the receipt's number, from 1), link (its Yooz link; null: no file) }]).
+// `invoices` ([{ number, date, amount, receipt (the receipt's number, from 1), link (its invoice capture service link; null: no file) }]).
 //   supplierAs           { field: value } → the supplier callback answers these values (e.g. another fkFournisseur)
 //   orders               replaces the PO list ([] = none). Items are list-row fields (e.g. { numeroEngagement, libelle,
 //                        fkNature, statusEngagement, montantEngage }) applied over the sample PO #90100, plus `lines`.
@@ -362,8 +362,8 @@ const parisMidnight = (iso) => zonedMidnight(...iso.split('-').map(Number));
 const TEXT_OWN = 'EngEngagementEntete';
 const TEXT_COPY = 'EngEngagementEnteteTravail';
 const textKey = (x) => String(x.headers).split(';').join('_');
-// The management unit the mock's texts belong to ("UG01": the user's context, portal-context.json appContextInfo).
-const MANAGEMENT_UNIT = 'UG01';
+// The management unit the mock's texts belong to ("TESTUNIT": the user's context, portal-context.json appContextInfo).
+const MANAGEMENT_UNIT = 'TESTUNIT';
 // How a PO's working copy keys its texts: "<company>__<level>_<number>".
 const copyKey = (order) => `${order?.raw.fkSociete || D.COMPANIES[0].ukCode}__2_${order?.raw.numeroEngagement}`;
 function makeText(state, order, { name = 'Note', text = '', from, until = null, at = Date.now(), entityType = TEXT_OWN } = {}) {
@@ -377,14 +377,15 @@ function makeText(state, order, { name = 'Note', text = '', from, until = null, 
   };
 }
 
-// An invoice of a PO's history: an accounting document whose one attachment is a link to Yooz (observed 2026-11-30).
+// An invoice of a PO's history: an accounting document whose one attachment is a link to the made-up invoice capture
+// service the mock's settings name (lib/org-config.js DEMO_INVOICE_LINKS), as Talentia holds one in place of the file.
 function makeInvoice(state, { number, date, amount, receipt = 1, link } = {}) {
   state.counters.nextInvoiceId ??= 34000;
   state.counters.nextPieceId ??= 670000;
   state.counters.nextAttachmentId ??= 71000;
   const piece = String(state.counters.nextPieceId++);
   const id = String(state.counters.nextInvoiceId++);
-  const href = link === undefined ? `https://eu1.getyooz.com/yooz/v1/core/document/viewFile/${base64(utf8(JSON.stringify({ applicationId: 'mock', fileId: Number(piece), checksum: id })))}` : link;
+  const href = link === undefined ? `https://invoices.demo.invalid/document/view/${base64(utf8(JSON.stringify({ applicationId: 'mock', fileId: Number(piece), checksum: id })))}` : link;
   const at = `${date || '2026-01-01'}T14:40:22.767+0000`;
   return {
     id, number: String(number ?? `000000${id}`.slice(-10)), date: date || '', amount: Number(amount) || 0, receipt, piece,

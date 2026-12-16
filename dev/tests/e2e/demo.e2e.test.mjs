@@ -142,13 +142,13 @@ test('the demo: made-up purchase orders from the built-in copy of Talentia and V
   await app.getByTestId('nav-new').click();
   await app.getByTestId('create-mode-page').click();
   await app.getByTestId('supplier').waitFor();
-  await pick('supplier', 'north', 'F900607');
+  await pick('supplier', 'north', 'SUP-TEST-1');
   await app.getByTestId('description').fill('PRJ-01004 - Data Engineer - Q1');
-  await pick('department', 'digital', 'IT_DIGITAL');
+  await pick('department', 'entity', 'TEST-ENTITY');
   await pick('nature', '', 'AUTRE');
   await pick('category', '', 'HONORAIRE');
   await pick('subcategory', '', 'HONO_IT');
-  await pick('item', '', 'HONORAIREINFORMATIQUE');
+  await pick('item', '', 'TEST-CATEGORY');
   await app.getByTestId('copy-description').click();
   await app.getByTestId('quantity').fill('60');
   await pick('unit', '', 'J');

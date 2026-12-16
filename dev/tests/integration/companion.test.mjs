@@ -9,7 +9,7 @@ import { collectSnapshot, snapshotProblems, exportOrders } from '../../../extens
 import { parsePlan, checkPlanItem } from '../../../extension/lib/companion-plan.js';
 import { todayIso } from '../../../extension/lib/format.js';
 
-const approved = (fields) => ({ statusEngagement: '2', fkFournisseur: 'F900607', ...fields });
+const approved = (fields) => ({ statusEngagement: '2', fkFournisseur: 'SUP-TEST-1', ...fields });
 const ORDERS = [
   // One day line: 20 days at 800, 5 received (Talentia's line says 9: received by amount).
   approved({
@@ -26,9 +26,9 @@ const ORDERS = [
     receipts: [{ amount: 2400, date: '2026-10-30' }, { amount: 2700, date: '2026-11-28' }],
   }),
   // Another supplier: outside the scope.
-  approved({ numeroEngagement: '97003', fkFournisseur: 'F900105', montantEngage: 5000, lines: [{ quantite: 5, prixUnitaire: 1000 }] }),
+  approved({ numeroEngagement: '97003', fkFournisseur: 'SUP-TEST-2', montantEngage: 5000, lines: [{ quantite: 5, prixUnitaire: 1000 }] }),
 ];
-const COMPANION = { name: 'Example tracker', scope: { companies: ['100001'], suppliers: ['F900607'] }, features: { fileExchange: true, invoicesInSnapshot: true } };
+const COMPANION = { name: 'Example tracker', scope: { companies: ['999001'], suppliers: ['SUP-TEST-1'] }, features: { fileExchange: true, invoicesInSnapshot: true } };
 
 async function connected(t) {
   const mock = await startMockTalentia({ autoSignedIn: true, orders: ORDERS });
@@ -90,7 +90,7 @@ describe('companion: snapshot and receipt plan against the mock', () => {
     const lineId = mock.state.orders.find((o) => o.raw.numeroEngagement === '97001').lines[0].id;
     const { plan } = parsePlan({
       schema: 'companion.receipt-plan', version: 1, month, generatedAt: `${new Date(Date.now() - 30 * 60e3).toISOString().slice(0, 19)}Z`, closesOn: `${month}-${new Date(Number(month.slice(0, 4)), Number(month.slice(5)), 0).getDate()}`,
-      items: [{ ref: 'rp_1', revision: 1, status: 'approved', company: '100001', poNumber: '97001', lineId, unit: 'day', quantity: 6, lineReceivedAtPlan: 5 }],
+      items: [{ ref: 'rp_1', revision: 1, status: 'approved', company: '999001', poNumber: '97001', lineId, unit: 'day', quantity: 6, lineReceivedAtPlan: 5 }],
     }, { today });
     const order = service.orders.find((o) => o.number === '97001');
     const first = await service.orderLines(order);
@@ -117,7 +117,7 @@ describe('companion: snapshot and receipt plan against the mock', () => {
     // As when the full list was read recently: PO Boost holds only the usual lists.
     service.closedOrders = null;
     const held = service.orders;
-    const got = await service.exportLists(['100001']);
+    const got = await service.exportLists(['999001']);
     assert.deepEqual(got.failed, []);
     const pos = exportOrders({ read: got.orders, failed: got.failed, held, companion: COMPANION });
     assert.deepEqual(pos.map((o) => o.number).sort(), ['97001', '97002', '97010', '97011', '97012']);
@@ -126,8 +126,8 @@ describe('companion: snapshot and receipt plan against the mock', () => {
     assert.equal(service.closedOrders, null);
     // A company whose lists cannot all be read: said, with what was read.
     mock.setScenario({ listFailures: { ENRDE: 20 } });
-    const part = await service.exportLists(['100001']);
-    assert.deepEqual(part.failed.map((f) => f.company), ['100001']);
+    const part = await service.exportLists(['999001']);
+    assert.deepEqual(part.failed.map((f) => f.company), ['999001']);
     const kept = exportOrders({ read: part.orders, failed: part.failed, held, companion: COMPANION });
     assert.ok(['97001', '97002'].every((n) => kept.some((o) => o.number === n)), 'the POs PO Boost holds for it still go');
   });

@@ -28,12 +28,12 @@ const plus = (iso, n) => localDay(new Date(Number(iso.slice(0, 4)), Number(iso.s
 const lastDayOf = (y, m) => new Date(y, m + 1, 0).getDate();
 const yearAgo = localDay(new Date(now.getFullYear() - 1, now.getMonth(), Math.min(now.getDate(), lastDayOf(now.getFullYear() - 1, now.getMonth()))));
 
-const NORTHWIND = { fkFournisseur: 'F900607', raisonSocialeTiers: 'NORTHWIND IT', libelleTiersCourt: 'NORTHWIND IT' };
-const CONTOSO = { fkFournisseur: 'F900105', raisonSocialeTiers: 'CONTOSO SECURITY', libelleTiersCourt: 'CONTOSO SECURITY' };
-const FABRIKAM = { fkFournisseur: 'F900106', raisonSocialeTiers: 'FABRIKAM', libelleTiersCourt: 'FABRIKAM' };
-const ADATUM = { fkFournisseur: 'F900101', raisonSocialeTiers: 'ADATUM CONSULTING', libelleTiersCourt: 'ADATUM CONSULTI' };
+const NORTHWIND = { fkFournisseur: 'SUP-TEST-1', raisonSocialeTiers: 'NORTHWIND IT', libelleTiersCourt: 'NORTHWIND IT' };
+const CONTOSO = { fkFournisseur: 'SUP-TEST-2', raisonSocialeTiers: 'CONTOSO SECURITY', libelleTiersCourt: 'CONTOSO SECURITY' };
+const FABRIKAM = { fkFournisseur: 'SUP-TEST-3', raisonSocialeTiers: 'FABRIKAM', libelleTiersCourt: 'FABRIKAM' };
+const ADATUM = { fkFournisseur: 'SUP-TEST-4', raisonSocialeTiers: 'ADATUM CONSULTING', libelleTiersCourt: 'ADATUM CONSULTI' };
 const po = (n, supplier, extra) => ({
-  numeroEngagement: n, libelle: `Finance ${n}`, statusEngagement: '2', fkCodeService: 'IT_DIGITAL', montantReception: 0, montantFacture: '0', ...supplier, ...extra,
+  numeroEngagement: n, libelle: `Finance ${n}`, statusEngagement: '2', fkCodeService: 'TEST-ENTITY', montantReception: 0, montantFacture: '0', ...supplier, ...extra,
 });
 const received = (n, supplier, extra) => po(n, supplier, { statusEngagement: '3', valueSatut: 'Réceptionné', montantReception: extra.montantEngage, receptionBy: 'jdoe', ...extra });
 // This fiscal year's POs (dated today), last year's to the same day (received in full: in Talentia's full list only), and
@@ -129,7 +129,7 @@ test('Finance overview compared with last year: each key figure\'s change, last 
   const supplierChange = (name) => app.getByTestId('ov-supplier').filter({ hasText: name }).getByTestId('ov-supplier-change');
   assert.equal(await supplierChange('CONTOSO SECURITY').getAttribute('data-dir'), 'new');
   assert.match(await supplierChange('CONTOSO SECURITY').innerText(), /^New\s+\(Fiscal year \d{4}, .+: €0\.00\)$/, 'and for screen readers, what it was');
-  const north = [ordered(fyFrom, today, 'F900607'), ordered(lastFrom, yearAgo, 'F900607')];
+  const north = [ordered(fyFrom, today, 'SUP-TEST-1'), ordered(lastFrom, yearAgo, 'SUP-TEST-1')];
   assert.equal(Number(await supplierChange('NORTHWIND IT').getAttribute('data-change')), Math.round(((north[0] - north[1]) / north[1]) * 10000) / 10000);
   // Month by month: last year's same month outlined beside this one's, in the legend and the screen readers' table.
   const months = app.getByTestId('ov-months');
@@ -183,7 +183,7 @@ test('Finance overview: lead times, their medians and how many POs each counts, 
   assert.deepEqual([await stat('approval'), await stat('receipt'), await stat('end')], [['2', '7'], ['36.5', '4'], ['22', '2']]);
   assert.match(await card.getByTestId('ov-lead-receipt').innerText(), /Approval to first receipt\s+36\.5 days\s+median of 4 POs/);
   assert.match(await card.getByTestId('ov-lead-receipt').getAttribute('data-tip'), /average 34\.5 days, over 4 POs/);
-  assert.deepEqual(await card.getByTestId('ov-lead-row').evaluateAll((rows) => rows.map((r) => [r.dataset.key, r.cells[1].textContent])), [['IT_DIGITAL', '5'], ['IT_INFRA', '2']]);
+  assert.deepEqual(await card.getByTestId('ov-lead-row').evaluateAll((rows) => rows.map((r) => [r.dataset.key, r.cells[1].textContent])), [['TEST-ENTITY', '5'], ['IT_INFRA', '2']]);
   await card.getByTestId('ov-lead-by').selectOption('supplier');
   assert.deepEqual(await card.getByTestId('ov-lead-row').evaluateAll((rows) => rows.map((r) => [r.querySelector('th').textContent, r.cells[1].textContent])),
     [['NORTHWIND IT', '3'], ['FABRIKAM', '2'], ['ADATUM CONSULTING', '1'], ['CONTOSO SECURITY', '1']], 'the most POs first');
@@ -254,7 +254,7 @@ test('Finance overview: dormant commitments, whatever their date, after the mont
   assert.match(csv.suggestedFilename(), /^PO Boost - Dormant commitments_\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}\.csv$/);
   const text = await readFile(await csv.path(), 'utf8');
   assert.ok(text.startsWith('\uFEFFPO,Description,Supplier,Requester,Department,Approved on,Last receipt,Months without receipt,Ordered,Received,Still to receive,Blocked\r\n'), text.slice(0, 140));
-  assert.match(text, new RegExp(`\\r\\n97121,Finance 97121,ADATUM CONSULTING,jdoe,IT_DIGITAL,${ago(195)},${ago(150)},[45],9000\\.00,2000\\.00,7000\\.00,\\r\\nTotal,,,,,,,,9000\\.00,2000\\.00,7000\\.00,\\r\\n$`));
+  assert.match(text, new RegExp(`\\r\\n97121,Finance 97121,ADATUM CONSULTING,jdoe,TEST-ENTITY,${ago(195)},${ago(150)},[45],9000\\.00,2000\\.00,7000\\.00,\\r\\nTotal,,,,,,,,9000\\.00,2000\\.00,7000\\.00,\\r\\n$`));
   // Year over year and lead times, each with their file; the finance pack holds them all. Suppliers this year or last
   // year to the same day: ADATUM CONSULTING's PO is this fiscal year's from late July.
   await page.getByTestId('rp-period').selectOption('fy');
@@ -262,8 +262,8 @@ test('Finance overview: dormant commitments, whatever their date, after the mont
   await waitUntil((n) => document.querySelector('[data-testid="rp-yoy"]')?.dataset.count === n, String(ago(200) >= fyFrom ? 4 : 3));
   const yoyCsv = await readFile(await (await download(() => yoy.getByTestId('rp-yoy-csv').click())).path(), 'utf8');
   assert.match(yoyCsv, /^\uFEFFSupplier,Supplier code,Ordered 1 Jan \d{4} to .+,Ordered 1 Jan \d{4} to .+,Change,Change \(%\)\r\n/);
-  assert.match(yoyCsv, /\r\nCONTOSO SECURITY,F900105,3000\.00,0\.00,3000\.00,\r\n/);
-  assert.match(yoyCsv, /\r\nFABRIKAM,F900106,\d+\.00,4000\.00,-?\d+\.00,-?\d+\.\d%\r\n/);
+  assert.match(yoyCsv, /\r\nCONTOSO SECURITY,SUP-TEST-2,3000\.00,0\.00,3000\.00,\r\n/);
+  assert.match(yoyCsv, /\r\nFABRIKAM,SUP-TEST-3,\d+\.00,4000\.00,-?\d+\.00,-?\d+\.\d%\r\n/);
   await page.getByTestId('rp-period').selectOption('all');
   await waitUntil(() => document.querySelector('[data-testid="rp-yoy-xlsx"]')?.disabled === true);
   assert.equal(await page.getByTestId('rp-leadTimes').getByTestId('rp-meta').innerText(), '7 POs');
@@ -426,7 +426,7 @@ test('drill-down: every figure opens the POs it counts, searched, sorted and exp
   await app.getByTestId('ana-period').selectOption('all');
   await app.getByTestId('ana-by').selectOption('supplier');
   await app.getByTestId('ana-split').selectOption('parts');
-  const row = app.getByTestId('ana-table').locator('tr[data-key="F900607"]');
+  const row = app.getByTestId('ana-table').locator('tr[data-key="SUP-TEST-1"]');
   await row.waitFor({ timeout: 20000 });
   await row.locator('[data-testid="ana-cell"][data-col="toReceive"]').click();
   await app.getByTestId('ana-drill').waitFor();
@@ -460,7 +460,7 @@ test('month-end closing pack: one Excel file for the month being closed, or anot
   assert.doesNotMatch(files['xl/worksheets/sheet3.xml'], /<t>97122<\/t>/);
   assert.match(files['xl/worksheets/sheet4.xml'], /<t>97101<\/t>[\s\S]*<t>97102<\/t>/);
   assert.match(files['xl/worksheets/sheet1.xml'], /<t>Receipts due in the month and missing<\/t>/);
-  assert.match(files['xl/worksheets/sheet8.xml'], /<t>IT_DIGITAL<\/t>|<t>C90010<\/t>/);
+  assert.match(files['xl/worksheets/sheet8.xml'], /<t>TEST-ENTITY<\/t>|<t>CC-TEST<\/t>/);
   await card.getByTestId('rp-closing-view').click();
   await drillOf().waitFor();
   assert.ok((await drillRows()).includes('97101'));
@@ -495,7 +495,7 @@ test('forecast: each department and budget line at year end at the current pace,
   await card.waitFor({ timeout: 20000 });
   const rows = await card.getByTestId('ov-forecast-row').evaluateAll((trs) => trs.map((tr) => [tr.dataset.key, tr.dataset.risk]));
   assert.deepEqual(rows.find(([key]) => key === 'IT_INFRA'), ['IT_INFRA', 'over']);
-  assert.deepEqual(rows.find(([key]) => key === 'IT_DIGITAL'), ['IT_DIGITAL', ''], 'no budget: no risk said');
+  assert.deepEqual(rows.find(([key]) => key === 'TEST-ENTITY'), ['TEST-ENTITY', ''], 'no budget: no risk said');
   await card.locator('[data-key="IT_INFRA"]').getByTestId('ov-forecast-open').click();
   await drillOf().waitFor();
   assert.ok((await drillRows()).includes('97102'));

@@ -3,7 +3,7 @@
 // Boost knows reused and the others read one at a time, stopped when asked. Made-up data.
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { budgetCodes, lineCells, linesTable, lineColumns, collectOrderLines, minutesLeft } from '../../../extension/lib/po-lines-export.js';
+import { budgetCodes, lineCells, linesTable, lineColumns, collectOrderLines, minutesLeft, linesToRead, MANY_LINE_READS } from '../../../extension/lib/po-lines-export.js';
 import { buildCsv } from '../../../extension/lib/csv.js';
 import { TalentiaError, ErrorKind } from '../../../extension/lib/talentia/http.js';
 import { lineRefOf } from '../../../extension/lib/budget-ledger.js';
@@ -59,7 +59,7 @@ describe('purchase orders exported with their lines', () => {
   });
 
   it('reuses the lines PO Boost knows, reads the others one at a time, and keeps what was read when stopped', async () => {
-    const order = (n, over = {}) => ({ number: n, id: `9${n}`, company: '100001', ...over });
+    const order = (n, over = {}) => ({ number: n, id: `9${n}`, company: '999001', ...over });
     const kept = new Map([['97001', { lines: [line()] }]]);
     const reads = [];
     let reading = 0;
@@ -98,5 +98,13 @@ describe('purchase orders exported with their lines', () => {
     });
     assert.deepEqual([out.stopped, [...out.lines.values()].map((v) => v.missing)], [true, ['signedOut', 'signedOut']]);
     assert.deepEqual([minutesLeft(30), minutesLeft(30, { done: 10, spent: 10000 }), minutesLeft(0)], [2, 1, 0]);
+  });
+
+  it('counts the POs Talentia must give the lines of, to say first how long a large export takes (1.81)', () => {
+    const kept = new Set(['2']);
+    const service = { cachedDetail: (kind, o) => (kind === 'lines' && kept.has(o.number) ? [] : undefined) };
+    const items = ['1', '2', '3'].map((number, i) => ({ order: { number }, readable: i !== 2 }));
+    assert.equal(linesToRead(service, items), 1, 'not those kept, nor those Talentia does not list');
+    assert.ok(minutesLeft(MANY_LINE_READS) >= 60, 'a thousand POs: an hour or more, said before it starts');
   });
 });

@@ -737,7 +737,7 @@ label.im-head:hover { background: var(--surface-2); }
 .rh-state { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 600; color: var(--muted); }
 .rh-state.warn { color: var(--warning); cursor: help; }
 .rh-note { margin: 8px 0 0; }
-/* An invoice under its receipt (1.51): indented, lighter, opened in Yooz. */
+/* An invoice under its receipt (1.51): indented, lighter, opened in its capture service. */
 .rh-table tr.rh-inv td { background: var(--surface-2); font-size: 12.5px; padding-top: 6px; padding-bottom: 6px; }
 .rh-table tr:has(+ tr.rh-inv) td { border-bottom-style: dashed; }
 .rh-table tr.rh-inv td:first-child { padding-left: 26px; }

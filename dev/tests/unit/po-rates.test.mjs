@@ -3,16 +3,16 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { withPoRate, rateOf, ratesMapOf, prunePoRates, compactPoRates, estimatedUnits, validRate, unitsOfPo, unitsText, MAX_RATES, MAX_RATE } from '../../../extension/lib/po-rates.js';
 
-const po = (number, company = '100001') => ({ number, company });
+const po = (number, company = '999001') => ({ number, company });
 
 describe('day rates', () => {
   it('keeps a valid rate per PO, in cents; removes it; ignores what cannot be one', () => {
     const map = withPoRate({}, po('95588'), 950.004, 1);
-    assert.deepEqual(map, { '100001|95588': { r: 950, at: 1 } });
+    assert.deepEqual(map, { '999001|95588': { r: 950, at: 1 } });
     assert.equal(rateOf(ratesMapOf(map), po('95588')), 950);
     assert.equal(rateOf(ratesMapOf(map), po('95588', '002')), null, 'per company');
     assert.equal(withPoRate(map, po('95588'), 950, 2), map, 'unchanged: nothing to write');
-    assert.equal(withPoRate(map, po('95588'), 1100, 3)['100001|95588'].r, 1100);
+    assert.equal(withPoRate(map, po('95588'), 1100, 3)['999001|95588'].r, 1100);
     assert.deepEqual(withPoRate(map, po('95588'), null, 4), {}, 'removed');
     const none = {};
     assert.equal(withPoRate(none, po('95588'), null, 4), none, 'nothing to remove');
@@ -34,19 +34,19 @@ describe('day rates', () => {
 
   it('forgets POs Talentia\'s lists no longer show, keeps the latest set, and reads strictly', () => {
     const map = { ...withPoRate({}, po('1'), 500, 1), ...withPoRate({}, po('2'), 600, 2) };
-    assert.deepEqual(Object.keys(prunePoRates(map, [po('2')])), ['100001|2']);
+    assert.deepEqual(Object.keys(prunePoRates(map, [po('2')])), ['999001|2']);
     assert.equal(prunePoRates(map, [po('1'), po('2')]), map);
     // Another company's lists read in full (1.64.1): this company's rates stay.
-    const two = { ...map, ...withPoRate({}, po('9', '100002'), 700, 3) };
-    assert.deepEqual(prunePoRates(two, [po('8', '100002')]), prunePoRates(two, [po('8', '100002')], '100002'), 'the company: the rows\' own');
-    assert.deepEqual(Object.keys(prunePoRates(two, [po('8', '100002')])), ['100001|1', '100001|2']);
-    assert.deepEqual(Object.keys(prunePoRates(two, [], '100002')), ['100001|1', '100001|2'], 'a company without POs left');
-    const many = Object.fromEntries(Array.from({ length: MAX_RATES + 3 }, (_, i) => [`100001|${i + 1}`, { r: 100, at: i }]));
+    const two = { ...map, ...withPoRate({}, po('9', '999002'), 700, 3) };
+    assert.deepEqual(prunePoRates(two, [po('8', '999002')]), prunePoRates(two, [po('8', '999002')], '999002'), 'the company: the rows\' own');
+    assert.deepEqual(Object.keys(prunePoRates(two, [po('8', '999002')])), ['999001|1', '999001|2']);
+    assert.deepEqual(Object.keys(prunePoRates(two, [], '999002')), ['999001|1', '999001|2'], 'a company without POs left');
+    const many = Object.fromEntries(Array.from({ length: MAX_RATES + 3 }, (_, i) => [`999001|${i + 1}`, { r: 100, at: i }]));
     const kept = compactPoRates(many);
     assert.equal(Object.keys(kept).length, MAX_RATES);
-    assert.ok(!('100001|1' in kept), 'the oldest set goes first');
-    assert.deepEqual(ratesMapOf({ x: { r: 1, at: 1 }, '100001|3': { r: -1 }, '100001|4': { r: '5' }, '100001|5': { r: 700, at: 9 }, '100001|6': null }),
-      { '100001|5': { r: 700, at: 9 } });
+    assert.ok(!('999001|1' in kept), 'the oldest set goes first');
+    assert.deepEqual(ratesMapOf({ x: { r: 1, at: 1 }, '999001|3': { r: -1 }, '999001|4': { r: '5' }, '999001|5': { r: 700, at: 9 }, '999001|6': null }),
+      { '999001|5': { r: 700, at: 9 } });
   });
 
   it('counts a PO in its lines\' units first, else in days at the rate entered, and says it', () => {

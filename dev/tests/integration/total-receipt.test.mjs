@@ -92,7 +92,7 @@ describe('receiving everything left on a PO ("Réception totale", 1.77)', () => 
 });
 
 describe('cancelling after a total or a final receipt (1.77.1, observed 2026-12-15)', () => {
-  const received = async (service, po) => (await service.readModeList('received', '100001')).orders.find((o) => o.number === po);
+  const received = async (service, po) => (await service.readModeList('received', '999001')).orders.find((o) => o.number === po);
   const shownOf = (o) => ({ day: o.raw.dateReception, by: o.raw.receptionBy, total: o.received });
   it('a receipt of everything left is cancelled as any latest receipt (Réception Annulation, from the POs received), then received again', async (t) => {
     const { mock, service, order } = await connected(t);

@@ -28,14 +28,14 @@ const lastDay = localDay(new Date(now.getFullYear(), now.getMonth() + 1, 0));
 const lastMonthDay = localDay(new Date(now.getFullYear(), now.getMonth(), 0));
 const approved = (n, supplier, name, fields) => ({ numeroEngagement: n, libelle: `Two ${n}`, statusEngagement: '2', fkFournisseur: supplier, raisonSocialeTiers: name, dateEngagement: lastMonthDay, ...fields });
 const ORDERS = [
-  approved('97901', 'F900607', 'NORTHWIND IT', { montantEngage: 16000, lines: [{ libelle: 'Engineer - days', quantite: 20, prixUnitaire: 800, fkUniteOeuvre: 'J' }] }),
-  approved('97902', 'F900106', 'FABRIKAM', { montantEngage: 9000, lines: [{ libelle: 'Analyst - days', quantite: 10, prixUnitaire: 900, fkUniteOeuvre: 'J' }] }),
-  approved('97903', 'F900607', 'NORTHWIND IT', { montantEngage: 10000, lines: [{ libelle: 'Architect - days', quantite: 10, prixUnitaire: 1000, fkUniteOeuvre: 'J' }] }),
+  approved('97901', 'SUP-TEST-1', 'NORTHWIND IT', { montantEngage: 16000, lines: [{ libelle: 'Engineer - days', quantite: 20, prixUnitaire: 800, fkUniteOeuvre: 'J' }] }),
+  approved('97902', 'SUP-TEST-3', 'FABRIKAM', { montantEngage: 9000, lines: [{ libelle: 'Analyst - days', quantite: 10, prixUnitaire: 900, fkUniteOeuvre: 'J' }] }),
+  approved('97903', 'SUP-TEST-1', 'NORTHWIND IT', { montantEngage: 10000, lines: [{ libelle: 'Architect - days', quantite: 10, prixUnitaire: 1000, fkUniteOeuvre: 'J' }] }),
 ];
 const lineOf = (po) => String(mock.state.orders.find((o) => o.raw.numeroEngagement === po).lines[0].id);
 const plan = (po, quantity) => ({
   schema: 'companion.receipt-plan', version: 1, month, generatedAt: planGeneratedAt(), closesOn: lastDay,
-  items: [{ ref: `rp_${po}`, revision: 1, status: 'approved', company: '100001', poNumber: po, lineId: lineOf(po), unit: 'day', quantity, lineReceivedAtPlan: 0 }],
+  items: [{ ref: `rp_${po}`, revision: 1, status: 'approved', company: '999001', poNumber: po, lineId: lineOf(po), unit: 'day', quantity, lineReceivedAtPlan: 0 }],
 });
 const service = (id, name, tracker, supplier) => ({
   id, name, origin: tracker.origin, manifest: '/api/po-boost/manifest', channel: 'companion/1', auth: 'session',
@@ -97,7 +97,7 @@ before(async () => {
   attacker = await startMockTracker({ port: 0, name: 'Elsewhere' });
   first.setPlan(plan('97901', 3));
   second.setPlan(plan('97902', 2));
-  const services = [service('first-tracker', 'First tracker', first, 'F900607'), service('second-tracker', 'Second tracker', second, 'F900106')];
+  const services = [service('first-tracker', 'First tracker', first, 'SUP-TEST-1'), service('second-tracker', 'Second tracker', second, 'SUP-TEST-3')];
   ({ app, context, close: closeBrowser } = await openPoBoost({
     name: 'services-two', build: { base: mock.url, org: mockOrganization(mock.url, { services, revision: 3 }) }, errors: scriptErrors,
   }));
@@ -143,7 +143,7 @@ test('two services: each one\'s plan, review, results and snapshot are its own, 
   const toSecond = posted(second, '/api/talentia/snapshots')[0].body;
   assert.match(toSecond, /"poNumber": "97902"/);
   assert.equal(toSecond.includes('"poNumber": "97901"'), false, 'the first one\'s scope never sent to the second');
-  assert.match(toSecond, /"suppliers": \[\s*"F900106"\s*\]/);
+  assert.match(toSecond, /"suppliers": \[\s*"SUP-TEST-3"\s*\]/);
   await offer('first', 'trk-send-snapshot');
   await snapshot();
   const toFirst = posted(first, '/api/talentia/snapshots')[0].body;

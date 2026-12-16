@@ -46,12 +46,12 @@ describe('a description renewed', () => {
 
 describe('a renewal draft', () => {
   const source = {
-    company: '100001', supplier: { code: 'F1', label: 'FABRIKAM CLOUD' }, description: 'Run Q4 2026 - Cloud licences',
+    company: '999001', supplier: { code: 'F1', label: 'FABRIKAM CLOUD' }, description: 'Run Q4 2026 - Cloud licences',
     department: { code: 'D1', label: 'IT' }, nature: { code: 'N1', label: 'Licences' }, headerNote: 'Licences Q4 2026', linesSplit: 'year',
     lines: [{ item: { code: 'I1', label: 'Licence' }, budgetYear: '2026', reference: 'Q4 2026 seats', description: '', quantity: 10, unit: { code: 'U' }, unitPrice: 300 },
       { item: { code: 'I1', label: 'Licence' }, budgetYear: '2027', reference: null, description: '', quantity: 2, unit: { code: 'U' }, unitPrice: 300 }],
   };
-  const order = { number: '96304', company: '100001', date: '2026-09-20', realizationDate: '2026-12-31' };
+  const order = { number: '96304', company: '999001', date: '2026-09-20', realizationDate: '2026-12-31' };
 
   test('keeps the purchase and moves its texts, budget years and expected delivery date to the next period', () => {
     const { draft, next, text } = renewDraft(source, { order, period: Q4, today: '2026-11-28' });
@@ -79,7 +79,7 @@ describe('a renewal draft', () => {
 });
 
 describe('when renewing is offered', () => {
-  const order = { number: '96304', company: '100001', supplierCode: 'F1', description: 'Run Q4 2026 - Cloud licences', date: '2026-09-20', amount: 100, received: 20 };
+  const order = { number: '96304', company: '999001', supplierCode: 'F1', description: 'Run Q4 2026 - Cloud licences', date: '2026-09-20', amount: 100, received: 20 };
 
   test('from 45 days before its period ends to 62 days after, or once 90% is received', () => {
     assert.equal(renewalOf({ order, period: Q4, today: '2026-11-15' }), null, 'ends in 46 days');
@@ -94,11 +94,11 @@ describe('when renewing is offered', () => {
 
   test('stops once a renewal draft or send exists, or a PO for the same purchase covers the next period', () => {
     const next = nextPeriod(Q4);
-    const renewal = { company: '100001', copiedFrom: { kind: 'renewal', label: 'PO 96304' } };
+    const renewal = { company: '999001', copiedFrom: { kind: 'renewal', label: 'PO 96304' } };
     assert.ok(renewedBy(order, next, { drafts: [renewal] }).draft);
     assert.ok(renewedBy(order, next, { history: [{ draft: renewal }] }).sent);
-    assert.equal(renewedBy(order, next, { drafts: [{ ...renewal, company: '009999' }] }), null, 'another company');
-    const later = { number: '96400', company: '100001', supplierCode: 'F1', description: 'Run Q1 2027 - Cloud licences', date: '2026-12-10' };
+    assert.equal(renewedBy(order, next, { drafts: [{ ...renewal, company: '999999' }] }), null, 'another company');
+    const later = { number: '96400', company: '999001', supplierCode: 'F1', description: 'Run Q1 2027 - Cloud licences', date: '2026-12-10' };
     assert.equal(renewedBy(order, next, { others: [{ order: later, period: { start: '2027-01-01', end: '2027-03-31' } }] }).order, later);
     const other = { ...later, description: 'Run Q1 2027 - Backup' };
     assert.equal(renewedBy(order, next, { others: [{ order: other, period: { start: '2027-01-01', end: '2027-03-31' } }] }), null, 'another purchase');
@@ -110,7 +110,7 @@ describe('when renewing is offered', () => {
 });
 
 describe('a renewal hidden or postponed (1.63)', () => {
-  const po = { company: '100001', number: '96101' };
+  const po = { company: '999001', number: '96101' };
   const Q4 = { start: '2026-10-01', end: '2026-12-31', source: 'description' };
   test('hidden for its period only: suggested again once its period changes', () => {
     const map = withRenewHidden({}, po, { end: Q4.end, until: null }, 1, '2026-12-03');
@@ -124,7 +124,7 @@ describe('a renewal hidden or postponed (1.63)', () => {
     assert.deepEqual(renewHiddenOf(map, po, Q4, '2026-12-09'), { until: '2026-12-10' });
     assert.equal(renewHiddenOf(map, po, Q4, '2026-12-10'), null);
     assert.deepEqual(renewHiddenMapOf(map, '2026-12-10'), {});
-    assert.deepEqual(renewHiddenMapOf({ 'x|y': { end: '2026-12-31' }, '100001|1': { end: 'soon' }, __proto__: null }, '2026-12-03'), {}, 'read strictly');
+    assert.deepEqual(renewHiddenMapOf({ 'x|y': { end: '2026-12-31' }, '999001|1': { end: 'soon' }, __proto__: null }, '2026-12-03'), {}, 'read strictly');
   });
   test('reminded tomorrow, next week, next month (its last day when shorter), or on a day within a year', () => {
     assert.equal(remindOn('tomorrow', '2026-12-31'), '2027-01-01');

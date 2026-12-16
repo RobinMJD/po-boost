@@ -16,7 +16,7 @@ const generatedAt = () => `${new Date(Date.now() - 30 * 60e3).toISOString().slic
 const monthEnd = (ym) => { const [y, m] = ym.split('-').map(Number); return `${ym}-${String(new Date(y, m, 0).getDate()).padStart(2, '0')}`; };
 
 const approved = (n, fields = {}) => ({
-  numeroEngagement: n, statusEngagement: '2', fkFournisseur: 'F900607', montantEngage: 8000, montantReception: 0,
+  numeroEngagement: n, statusEngagement: '2', fkFournisseur: 'SUP-TEST-1', montantEngage: 8000, montantReception: 0,
   lines: [{ quantite: 10, prixUnitaire: 800, fkUniteOeuvre: 'J' }], ...fields,
 });
 const ORDERS = [approved('97201'), approved('97202'), approved('97203')];
@@ -39,7 +39,7 @@ describe('a receipt plan\'s review, entered (1.74)', () => {
     const raw = {
       // Open to the month's last day: whatever today's date (December after its year-end deadline too).
       schema: 'companion.receipt-plan', version: 1, month: today.slice(0, 7), generatedAt: generatedAt(), closesOn: monthEnd(today.slice(0, 7)),
-      items: ['97201', '97202', '97203'].map((po, i) => ({ ref: `rp_${i}`, revision: 1, status: 'approved', company: '100001', poNumber: po, lineId: lineOf(po), unit: 'day', quantity: 2 + i, lineReceivedAtPlan: 0 })),
+      items: ['97201', '97202', '97203'].map((po, i) => ({ ref: `rp_${i}`, revision: 1, status: 'approved', company: '999001', poNumber: po, lineId: lineOf(po), unit: 'day', quantity: 2 + i, lineReceivedAtPlan: 0 })),
     };
     const { plan } = parsePlan(raw, { today });
     const orders = [...service.orders];

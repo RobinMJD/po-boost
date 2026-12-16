@@ -26,69 +26,69 @@ async function connected(t, scenario, { wanted = null } = {}) {
 describe('several companies (1.71)', () => {
   it('lists every company Talentia offers by default, in one read of the five fields: each PO with its company', async (t) => {
     const { mock, service } = await connected(t, {
-      companyChoices: ['100001', '100002'],
+      companyChoices: ['999001', '999002'],
       orders: [
-        { numeroEngagement: '96101', fkSociete: '100001', statusEngagement: '8' }, approved({ numeroEngagement: '96102', fkSociete: '100001' }),
-        { numeroEngagement: '96201', fkSociete: '100002', statusEngagement: '8', libelle: '\u2022\tWorkshop catering' }, approved({ numeroEngagement: '96202', fkSociete: '100002' }),
-        approved({ numeroEngagement: '96301', fkSociete: '100003' }),
+        { numeroEngagement: '96101', fkSociete: '999001', statusEngagement: '8' }, approved({ numeroEngagement: '96102', fkSociete: '999001' }),
+        { numeroEngagement: '96201', fkSociete: '999002', statusEngagement: '8', libelle: '\u2022\tWorkshop catering' }, approved({ numeroEngagement: '96202', fkSociete: '999002' }),
+        approved({ numeroEngagement: '96301', fkSociete: '999003' }),
       ],
     });
-    assert.deepEqual(service.state.companyChoices.map((c) => c.code), ['100001', '100002']);
-    assert.deepEqual(service.companies, ['100001', '100002']);
-    assert.equal(service.scope, '100001,100002');
-    assert.deepEqual(service.orders.map((o) => `${o.company}|${o.number}`).sort(), ['100001|96101', '100001|96102', '100002|96201', '100002|96202']);
+    assert.deepEqual(service.state.companyChoices.map((c) => c.code), ['999001', '999002']);
+    assert.deepEqual(service.companies, ['999001', '999002']);
+    assert.equal(service.scope, '999001,999002');
+    assert.deepEqual(service.orders.map((o) => `${o.company}|${o.number}`).sort(), ['999001|96101', '999001|96102', '999002|96201', '999002|96202']);
     assert.equal(service.orders.find((o) => o.number === '96201').description, '\u2022\tWorkshop catering', 'its raw tab read');
     assert.equal(service.ordersComplete, true);
     // The entry list and the receipts list each in one criteria post naming both companies; the full list (1.79) one
     // company at a time, each read until Talentia's total.
-    assert.ok(criteriaPosts(mock, 'ENGDE').some((f) => named(f).join() === '100001,100002'));
+    assert.ok(criteriaPosts(mock, 'ENGDE').some((f) => named(f).join() === '999001,999002'));
     const enrde = criteriaPosts(mock, 'ENRDE').map((f) => named(f).join());
-    assert.ok(enrde.includes('100001,100002') && enrde.includes('100001') && enrde.includes('100002'), enrde.join(' | '));
-    assert.ok(enrde.every((n) => ['100001,100002', '100001', '100002'].includes(n)), enrde.join(' | '));
-    assert.deepEqual(service.closedOrders.parts.map((p) => [p.list, p.companies.join(), p.complete]), [['all', '100001', true], ['all', '100002', true]]);
-    assert.equal(service.closedOrders.company, '100001,100002');
+    assert.ok(enrde.includes('999001,999002') && enrde.includes('999001') && enrde.includes('999002'), enrde.join(' | '));
+    assert.ok(enrde.every((n) => ['999001,999002', '999001', '999002'].includes(n)), enrde.join(' | '));
+    assert.deepEqual(service.closedOrders.parts.map((p) => [p.list, p.companies.join(), p.complete]), [['all', '999001', true], ['all', '999002', true]]);
+    assert.equal(service.closedOrders.company, '999001,999002');
     // The new-PO form opened for the company connected to: chosen alone last.
-    assert.deepEqual(named(criteriaPosts(mock, 'ENGDE').at(-1)), ['100001']);
+    assert.deepEqual(named(criteriaPosts(mock, 'ENGDE').at(-1)), ['999001']);
   });
 
   it('more than five companies: read five at a time, merged; one chosen in Settings & help only', async (t) => {
-    const seven = ['100001', '100002', '100003', '100004', '100005', '100006', '100007'];
+    const seven = ['999001', '999002', '999003', '999004', '999005', '999006', '999007'];
     const { mock, service } = await connected(t, {
       companyChoices: seven,
       orders: seven.map((c, i) => approved({ numeroEngagement: String(97000 + i), fkSociete: c })),
     });
     assert.deepEqual(service.orders.map((o) => o.company).sort(), seven);
-    const reception = criteriaPosts(mock, 'ENRDE').map(named).filter((n) => n.length > 1 || n[0] !== '100001');
+    const reception = criteriaPosts(mock, 'ENRDE').map(named).filter((n) => n.length > 1 || n[0] !== '999001');
     assert.deepEqual(reception.slice(0, 2), [seven.slice(0, 5), seven.slice(5)]);
     // One company chosen: the lists read again for it alone.
-    await service.setWantedCompanies(['100006']);
-    assert.equal(service.scope, '100006');
+    await service.setWantedCompanies(['999006']);
+    assert.equal(service.scope, '999006');
     assert.deepEqual(service.orders.map((o) => o.number), ['97005']);
   });
 
   it('a company Talentia refuses is left out, said, and the lists said read in part; the others listed', async (t) => {
     const { service } = await connected(t, {
-      companyChoices: ['100001', '100002'], companyRefused: ['100002'],
-      orders: [approved({ numeroEngagement: '96102', fkSociete: '100001' }), approved({ numeroEngagement: '96202', fkSociete: '100002' })],
+      companyChoices: ['999001', '999002'], companyRefused: ['999002'],
+      orders: [approved({ numeroEngagement: '96102', fkSociete: '999001' }), approved({ numeroEngagement: '96202', fkSociete: '999002' })],
     });
     assert.deepEqual(service.orders.map((o) => o.number), ['96102']);
-    assert.deepEqual(service.state.companiesRefused, ['100002']);
+    assert.deepEqual(service.state.companiesRefused, ['999002']);
     assert.equal(service.ordersComplete, false, 'no PO of it taken for one no longer listed');
   });
 
   it('Talentia not saying which companies: the company connected to, as before', async (t) => {
-    const { service } = await connected(t, { companyChoices: 'refused', orders: [approved({ numeroEngagement: '96102', fkSociete: '100001' }), approved({ numeroEngagement: '96202', fkSociete: '100002' })] });
-    assert.deepEqual(service.companies, ['100001']);
+    const { service } = await connected(t, { companyChoices: 'refused', orders: [approved({ numeroEngagement: '96102', fkSociete: '999001' }), approved({ numeroEngagement: '96202', fkSociete: '999002' })] });
+    assert.deepEqual(service.companies, ['999001']);
     assert.deepEqual(service.orders.map((o) => o.number), ['96102']);
   });
 
   it('a PO sent in one of the companies listed: that company read again, the others kept', async (t) => {
     const { mock, service } = await connected(t, {
-      companyChoices: ['100001', '100002'],
-      orders: [approved({ numeroEngagement: '96102', fkSociete: '100001' }), approved({ numeroEngagement: '96202', fkSociete: '100002' })],
+      companyChoices: ['999001', '999002'],
+      orders: [approved({ numeroEngagement: '96102', fkSociete: '999001' }), approved({ numeroEngagement: '96202', fkSociete: '999002' })],
     });
     mock.state.orders.find((o) => o.raw.numeroEngagement === '96202').raw.libelle = 'Changed meanwhile';
-    const { order } = await service.verify('96202', '100002');
+    const { order } = await service.verify('96202', '999002');
     assert.equal(order.description, 'Changed meanwhile');
     assert.deepEqual(service.orders.map((o) => o.number).sort(), ['96102', '96202']);
     assert.equal(service.orders.find((o) => o.number === '96202').description, 'Changed meanwhile');

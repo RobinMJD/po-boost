@@ -10,11 +10,11 @@ import {
 const TODAY = '2026-12-14';
 const plan = (items, extra = {}) => ({ month: '2026-12', generatedAt: '2026-12-14T07:30:00Z', closesOn: '2026-12-16', endsOn: '2026-12-16', importedAt: 0, name: 'plan.json', items, ...extra });
 const item = (ref, po, fields = {}) => ({
-  ref, revision: 1, status: 'approved', company: '100001', poNumber: po, lineId: `${po}1`, unit: 'day', quantity: 5, lineReceivedAtPlan: 0,
+  ref, revision: 1, status: 'approved', company: '999001', poNumber: po, lineId: `${po}1`, unit: 'day', quantity: 5, lineReceivedAtPlan: 0,
   reason: null, poLabel: '', lineLabel: '', waitingFor: '', components: null, people: [], approvedAt: null, ...fields,
 });
 const order = (po, fields = {}, raw = {}) => ({
-  id: `id${po}`, number: po, company: '100001', source: 'reception', status: '2', amount: 16000, received: 0, description: `PO ${po}`, supplierName: 'NORTHWIND IT',
+  id: `id${po}`, number: po, company: '999001', source: 'reception', status: '2', amount: 16000, received: 0, description: `PO ${po}`, supplierName: 'NORTHWIND IT',
   raw: { isSolde: 'false', isBloque: 'false', dateReception: '', receptionBy: '', ...raw }, ...fields,
 });
 const line = (po, fields = {}) => ({ id: `${po}1`, description: 'Engineer - days', quantity: 20, unit: 'J', unitPrice: 800, amount: 16000, receivedAmount: 0, receivedQuantity: 0, ...fields });
@@ -28,16 +28,16 @@ describe('a receipt plan\'s review (1.74)', () => {
       order('97011'), order('97012'),
     ];
     const reads = new Map([
-      ['100001|97001', { lines: [line('97001', { receivedAmount: 4000 })] }],
-      ['100001|97002', { lines: [line('97002')] }],
-      ['100001|97003', { lines: [line('97003', { receivedAmount: 4000 })], thisMonth: { day: '2026-12-03', by: 'John DOE', days: 2 } }],
-      ['100001|97004', { lines: [line('97004', { quantity: 3, amount: 2400 })] }],
-      ['100001|97005', { lines: [line('97005', { receivedAmount: 1600 })] }],
-      ['100001|97006', { lines: [line('97006', { unit: 'M', unitPrice: 5000 })] }],
-      ['100001|97009', { lines: [line('97009')], locked: true }],
-      ['100001|97010', { lines: [line('97010')], pending: { date: '2026-12-10' } }],
-      ['100001|97011', { error: true, errorText: 'HTTP 500' }],
-      ['100001|97012', { lines: [line('97012')] }],
+      ['999001|97001', { lines: [line('97001', { receivedAmount: 4000 })] }],
+      ['999001|97002', { lines: [line('97002')] }],
+      ['999001|97003', { lines: [line('97003', { receivedAmount: 4000 })], thisMonth: { day: '2026-12-03', by: 'John DOE', days: 2 } }],
+      ['999001|97004', { lines: [line('97004', { quantity: 3, amount: 2400 })] }],
+      ['999001|97005', { lines: [line('97005', { receivedAmount: 1600 })] }],
+      ['999001|97006', { lines: [line('97006', { unit: 'M', unitPrice: 5000 })] }],
+      ['999001|97009', { lines: [line('97009')], locked: true }],
+      ['999001|97010', { lines: [line('97010')], pending: { date: '2026-12-10' } }],
+      ['999001|97011', { error: true, errorText: 'HTTP 500' }],
+      ['999001|97012', { lines: [line('97012')] }],
     ]);
     const p = plan([
       item('a', '97001', { quantity: 6, lineReceivedAtPlan: 5, people: [{ ref: 'p1', name: 'Alex MARTIN' }] }),
@@ -50,7 +50,7 @@ describe('a receipt plan\'s review (1.74)', () => {
       item('l', '97012', { lineId: '999' }),
       item('w', '97001', { status: 'confirmed', lineId: '970012', quantity: 8 }),
       item('x', '97002', { status: 'needs_attention', reason: 'amendment_pending', lineId: null, quantity: null }),
-      item('y', '97099', { company: '100002' }),
+      item('y', '97099', { company: '999002' }),
     ]);
     const r = buildReview(p, { orders, reads, today: TODAY, names: true });
     assert.deepEqual(statesOf(r), {
@@ -68,7 +68,7 @@ describe('a receipt plan\'s review (1.74)', () => {
     const late = buildReview(p, { orders, reads, today: '2026-12-17' });
     assert.deepEqual(statesOf(late).a, ['blocked', 'rpr.b.month']);
     // The plan's company decides which PO is checked.
-    const other = buildReview(plan([item('a', '97001', { company: '100002', quantity: 6, lineReceivedAtPlan: 5 })]), { orders, reads, today: TODAY });
+    const other = buildReview(plan([item('a', '97001', { company: '999002', quantity: 6, lineReceivedAtPlan: 5 })]), { orders, reads, today: TODAY });
     assert.deepEqual(other.notFound.map((x) => x.ref), ['a']);
   });
 
@@ -97,8 +97,8 @@ describe('a receipt plan\'s review (1.74)', () => {
     const o1 = order('97001', { amount: 30000, received: 4000 });
     const o2 = order('97002', { amount: 20000 });
     const reads = new Map([
-      ['100001|97001', { lines: [line('97001', { receivedAmount: 4000 }), line('97001', { id: '970012', quantity: 17.5, unitPrice: 800, amount: 14000 })] }],
-      ['100001|97002', { lines: [line('97002', { quantity: 25, amount: 20000 })] }],
+      ['999001|97001', { lines: [line('97001', { receivedAmount: 4000 }), line('97001', { id: '970012', quantity: 17.5, unitPrice: 800, amount: 14000 })] }],
+      ['999001|97002', { lines: [line('97002', { quantity: 25, amount: 20000 })] }],
     ]);
     const p = plan([item('a', '97001', { quantity: 6, lineReceivedAtPlan: 5 }), item('b', '97001', { lineId: '970012', quantity: 4 }), item('c', '97002', { quantity: 3 })]);
     const r = buildReview(p, { orders: [o1, o2], reads, today: TODAY });
@@ -116,14 +116,14 @@ describe('a receipt plan\'s review (1.74)', () => {
     const text = summaryText(results, { month: '2026-12', date: '2026-12-14', service: 'Example tracker' });
     assert.equal(text.split('\n')[0], 'Receipts from the plan of Example tracker, 2026-12, dated 2026-12-14');
     assert.equal(text.split('\n')[1], '2 received · 9.5 days · 1 skipped · 1 blocked');
-    assert.match(text, /PO 97001 \(100001\) · Engineer - days · 6 days · Received/);
-    assert.match(text, /PO 97003 \(100001\) · Engineer - days · — · Blocked: Nothing left/);
+    assert.match(text, /PO 97001 \(999001\) · Engineer - days · 6 days · Received/);
+    assert.match(text, /PO 97003 \(999001\) · Engineer - days · — · Blocked: Nothing left/);
     assert.equal(/€|\d{2}\/\d{2}\/\d{4}/.test(text), false, 'no amounts, dates as yyyy-MM-dd');
   });
 
   it('adds up people\'s shares of one Talentia line into one quantity, never more than the line has left; each share still its own result (1.76.1)', () => {
     const o = order('97001');
-    const reads = new Map([['100001|97001', { lines: [line('97001', { quantity: 10, amount: 8000 })] }]]);
+    const reads = new Map([['999001|97001', { lines: [line('97001', { quantity: 10, amount: 8000 })] }]]);
     const p = plan([item('rp_1/p/0123abcd4567', '97001', { quantity: 4 }), item('rp_1/p/89abcdef0123', '97001', { quantity: 3 }), item('rp_2-overrun', '97001', { quantity: 2 })]);
     const r = buildReview(p, { orders: [o], reads, today: TODAY });
     const [a, b, c] = r.groups[0].rows;

@@ -13,11 +13,11 @@ import { loadFixture, loadJsonFixture } from '../helpers/fixtures.mjs';
 const TODAY = '2026-11-20';
 
 const draft = (patch = {}, line = {}) => ({
-  id: 'd_test', company: '100001', supplier: { code: 'F900607', label: 'NORTHWIND IT' }, description: 'TEST-001 - Data Engineer - A. MARTIN',
-  department: { code: 'IT_DIGITAL', label: 'IT DIGITAL SERVICES' }, nature: { code: 'AUTRE', label: 'AUTRE' }, realizationDate: TODAY,
+  id: 'd_test', company: '999001', supplier: { code: 'SUP-TEST-1', label: 'NORTHWIND IT' }, description: 'TEST-001 - Data Engineer - A. MARTIN',
+  department: { code: 'TEST-ENTITY', label: 'TEST ENTITY SERVICES' }, nature: { code: 'AUTRE', label: 'AUTRE' }, realizationDate: TODAY,
   headerNote: 'Mock test',
   lines: [{
-    category: { code: 'HONORAIRE' }, subcategory: { code: 'HONO_IT' }, item: { code: 'HONORAIREINFORMATIQUE' },
+    category: { code: 'HONORAIRE' }, subcategory: { code: 'HONO_IT' }, item: { code: 'TEST-CATEGORY' },
     description: 'TEST-001 - Data Engineer A. MARTIN', quantity: 27, unit: { code: 'J' }, unitPrice: 720, ...line,
   }],
   ...patch,
@@ -108,19 +108,19 @@ describe('multi-line drafts', () => {
   });
 
   it('is empty only when every line is empty', () => {
-    const d = newDraft({ company: '100001' });
+    const d = newDraft({ company: '999001' });
     d.lines.push(newLine());
     assert.equal(isEmptyDraft(d), true);
     d.lines[1].description = 'x';
     assert.equal(isEmptyDraft(d), false);
-    const unitOnly = newDraft({ company: '100001' });
+    const unitOnly = newDraft({ company: '999001' });
     unitOnly.lines[0].unit = { code: 'J', label: 'Jour' };
     assert.equal(isEmptyDraft(unitOnly), false, 'whatever the user picked counts');
   });
 });
 
 describe('external reference of a line', () => {
-  const item = { code: 'HONORAIREINFORMATIQUE', label: 'Prestations informatiques' };
+  const item = { code: 'TEST-CATEGORY', label: 'Prestations informatiques' };
   const two = () => {
     const d = draft();
     d.lines.push({ ...d.lines[0], description: 'Second' });
@@ -190,7 +190,7 @@ describe('external reference of a line', () => {
     const later = years();
     later.lines[1].budgetYear = '2028';
     assert.notEqual(draftSignature(later), draftSignature(years()));
-    const d = newDraft({ company: '100001' });
+    const d = newDraft({ company: '999001' });
     d.lines[0].reference = 'Licences';
     assert.equal(isEmptyDraft(d), false);
   });
@@ -255,7 +255,7 @@ describe('fingerprint', () => {
   it('differs when the amount, supplier or department differs', () => {
     const base = fingerprint(draft());
     assert.notEqual(fingerprint(draft({}, { unitPrice: 721 })), base);
-    assert.notEqual(fingerprint(draft({ supplier: { code: 'F900005', label: 'ACMS' } })), base);
+    assert.notEqual(fingerprint(draft({ supplier: { code: 'SUP-TEST-005', label: 'ACMS' } })), base);
     assert.notEqual(fingerprint(draft({ department: { code: 'IT_INFRA', label: 'IT INFRASTRUCTURE' } })), base);
   });
 });

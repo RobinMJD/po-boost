@@ -206,7 +206,8 @@ test('the data chip: how old the data is; each source with when it was read, ref
   assert.equal(await app.evaluate(() => document.activeElement?.dataset.testid), 'data-chip');
   await chip().click();
   await pop.waitFor();
-  await app.mouse.click(700, 900);
+  // A press on Home's date line, outside the pop: never a link or a tile, whatever the fonts and scroll make of the page.
+  await app.getByTestId('home-date').dispatchEvent('pointerdown');
   assert.equal(await pop.isVisible(), false);
   // In French.
   await app.getByTestId('lang-fr').click();
@@ -218,13 +219,16 @@ test('the data chip: how old the data is; each source with when it was read, ref
 test('for every role, at start: what to check again today first, the pinned views, and the counts as last read, "as of" their time', async () => {
   // A PO to look at again today, and a pinned view (as Team and Purchase orders keep them).
   await app.evaluate(async (today) => {
-    await chrome.storage.local.set({ poFollowups: { '100001|95990': { chases: [], next: today, note: 'Ask for the timesheet', at: Date.now() } } });
+    await chrome.storage.local.set({ poFollowups: { '999001|95990': { chases: [], next: today, note: 'Ask for the timesheet', at: Date.now() } } });
     await window.__poBoost.saveSettings({ savedViews: [{ id: 'v_month1', name: 'Month-end', pinned: true, state: { stage: 'active', filter: 'due' } }] });
   }, localDay());
   assert.equal((await stored(['settings'])).settings.role ?? null, null, 'I create and receive (the default)');
   // The lists as PO Boost kept them (ui/last-lists.js, a moment after each read).
   await until(async () => !!(await stored(['listSnapshot'])).listSnapshot, { what: 'the lists kept' });
   // Talentia not answering yet, as PO Boost opens: Home counts from the lists as last read.
+  // PO Boost opened on Home, as it starts.
+  await app.getByTestId('nav-home').click();
+  await app.getByTestId('home-own').waitFor();
   const release = mock.hold(() => true);
   try {
     await app.reload();

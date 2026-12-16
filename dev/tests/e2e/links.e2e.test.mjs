@@ -24,7 +24,7 @@ const shot = async (name) => {
 const now = new Date();
 const quarter = `Q${Math.floor(now.getMonth() / 3) + 1} ${now.getFullYear()}`;
 const approved = (n, libelle, fields = {}) => ({
-  numeroEngagement: n, libelle, statusEngagement: '2', fkFournisseur: 'F900607', raisonSocialeTiers: 'NORTHWIND IT', fkCodeService: 'IT_DIGITAL', fkNature: 'AUTRE',
+  numeroEngagement: n, libelle, statusEngagement: '2', fkFournisseur: 'SUP-TEST-1', raisonSocialeTiers: 'NORTHWIND IT', fkCodeService: 'TEST-ENTITY', fkNature: 'AUTRE',
   montantEngage: 7000, montantReception: 0, lines: [{ libelle, quantite: 10, prixUnitaire: 700, fkUniteOeuvre: 'J' }], ...fields,
 });
 const ORDERS = [
@@ -159,7 +159,7 @@ test('a renewal sent is linked to its PO (the box ticked by default)', async () 
   // The renewed PO's side leaves this browser's waiting links once written there: waited for.
   const waiting = () => app.evaluate(() => Object.keys(window.__poBoost.links.pending));
   await until(async () => (await waiting()).length === 1, { timeout: 30000, what: 'only the new PO waiting' });
-  assert.deepEqual(await waiting(), [`100001|${created}`]);
+  assert.deepEqual(await waiting(), [`999001|${created}`]);
   await closeAll();
 });
 
@@ -184,17 +184,17 @@ test('a new PO made from another one asks whether it continues it: Yes advised w
   await box.getByTestId('supplier-selected').click();
   await box.getByTestId('supplier-input').click();
   await box.getByTestId('supplier-input').fill('contoso');
-  await box.locator('.combo-opt[data-code="F900105"]').click({ timeout: 15000 });
+  await box.locator('.combo-opt[data-code="SUP-TEST-2"]').click({ timeout: 15000 });
   if (await app.getByTestId('confirm-ok').count()) await app.getByTestId('confirm-ok').click();
   await app.getByTestId('description').fill('Penetration test - portal');
-  await app.waitForFunction(() => window.__poBoost.draft?.supplier?.code === 'F900105', null, { timeout: 10000 });
+  await app.waitForFunction(() => window.__poBoost.draft?.supplier?.code === 'SUP-TEST-2', null, { timeout: 10000 });
   await app.waitForFunction(() => !document.querySelector('[data-testid="review-button"]')?.disabled, null, { timeout: 30000 });
   await app.getByTestId('review-button').click();
   review = app.getByTestId('review-modal');
   await review.getByTestId('review-link').waitFor();
   assert.equal(await review.getByTestId('review-link').getAttribute('data-verdict'), 'different');
   assert.deepEqual([await review.getByTestId('review-link-yes').isChecked(), await review.getByTestId('review-link-no').isChecked()], [false, false]);
-  assert.match(await review.getByTestId('review-link-changes').innerText(), /Supplier changed: F900607 → F900105/);
+  assert.match(await review.getByTestId('review-link-changes').innerText(), /Supplier changed: SUP-TEST-1 → SUP-TEST-2/);
   await review.getByTestId('confirm-checkbox').check();
   await until(async () => /link-answer/.test(await review.getByTestId('send-button').getAttribute('data-blockers')));
   await review.getByTestId('review-link-needed').waitFor();

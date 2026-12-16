@@ -11,81 +11,81 @@ const NOW = Date.parse('2026-11-27T12:00:00');
 const TODAY = '2026-11-27';
 // A PO as TalentiaService lists it (lib/talentia/engde.js normalizeOrderRow, `mine` from mergeOrderLists).
 const po = (number, extra = {}, raw = {}) => ({
-  id: `id${number}`, number: String(number), company: '100001', description: `PO ${number}`, date: '2026-06-15', realizationDate: '',
-  supplierCode: 'F1', supplierName: 'NORTHWIND IT', department: 'IT_DIGITAL', nature: 'AUTRE', requester: 'jdoe', createdBy: 'JDOE', mine: true,
+  id: `id${number}`, number: String(number), company: '999001', description: `PO ${number}`, date: '2026-06-15', realizationDate: '',
+  supplierCode: 'F1', supplierName: 'NORTHWIND IT', department: 'TEST-ENTITY', nature: 'AUTRE', requester: 'jdoe', createdBy: 'JDOE', mine: true,
   amount: 1000, received: 0, invoiced: 0, status: '2',
-  raw: { fkAxe0: 'C90010', fkAxe1: 'P90000', dateValidation: '', isSolde: 'false', isBloque: 'false', dateReception: '', receptionBy: '', ...raw },
+  raw: { fkAxe0: 'CC-TEST', fkAxe1: 'PRJ-TEST', dateValidation: '', isSolde: 'false', isBloque: 'false', dateReception: '', receptionBy: '', ...raw },
   ...extra,
 });
 const factsByNumber = (stored) => Object.fromEntries(Object.values(ledgerOf(stored)).map((e) => [e.number, factsOf(e)]));
 
 describe('PO ledger', () => {
   it('keeps what the lists say of each PO; the same list again writes nothing', () => {
-    const first = recordOrders(null, [po(1, { amount: 1200 }), po(2, { status: '8' })], { company: '100001', now: NOW });
-    const e = ledgerOf(first)['100001|1'];
-    assert.deepEqual([e.amount, e.costCenter, e.project, e.supplierName, e.mine, e.firstSeen, e.lastSeen, e.goneAt], [1200, 'C90010', 'P90000', 'NORTHWIND IT', true, NOW, NOW, null]);
-    assert.equal(recordOrders(first, [po(1, { amount: 1200 }), po(2, { status: '8' })], { company: '100001', now: NOW + 3600e3 }), null, 'unchanged: nothing to write');
-    const later = recordOrders(first, [po(1, { amount: 1200, received: 300 })], { company: '100001', now: NOW + 3600e3 });
-    const again = ledgerOf(later)['100001|1'];
+    const first = recordOrders(null, [po(1, { amount: 1200 }), po(2, { status: '8' })], { company: '999001', now: NOW });
+    const e = ledgerOf(first)['999001|1'];
+    assert.deepEqual([e.amount, e.costCenter, e.project, e.supplierName, e.mine, e.firstSeen, e.lastSeen, e.goneAt], [1200, 'CC-TEST', 'PRJ-TEST', 'NORTHWIND IT', true, NOW, NOW, null]);
+    assert.equal(recordOrders(first, [po(1, { amount: 1200 }), po(2, { status: '8' })], { company: '999001', now: NOW + 3600e3 }), null, 'unchanged: nothing to write');
+    const later = recordOrders(first, [po(1, { amount: 1200, received: 300 })], { company: '999001', now: NOW + 3600e3 });
+    const again = ledgerOf(later)['999001|1'];
     assert.deepEqual([again.received, again.firstSeen, again.lastSeen], [300, NOW, NOW + 3600e3]);
-    assert.equal(ledgerOf(later)['100001|2'].goneAt, null, 'a read not complete says nothing of the POs it did not list');
+    assert.equal(ledgerOf(later)['999001|2'].goneAt, null, 'a read not complete says nothing of the POs it did not list');
   });
 
   it('a PO that complete lists no longer show has left them; listed again, it is back', () => {
-    let stored = recordOrders(null, [po(1), po(2, { company: '100002' })], { company: '100001', now: NOW });
-    stored = recordOrders(stored, [], { company: '100001', complete: true, now: NOW + DAY });
-    assert.equal(ledgerOf(stored)['100001|1'].goneAt, NOW + DAY);
-    assert.equal(ledgerOf(stored)['100002|2'].goneAt, null, 'another company\'s PO stays');
-    assert.equal(recordOrders(stored, [], { company: '100001', complete: true, now: NOW + 2 * DAY }), null, 'it leaves once');
-    stored = recordOrders(stored, [po(1, { received: 500 })], { company: '100001', complete: true, now: NOW + 3 * DAY });
-    assert.deepEqual([ledgerOf(stored)['100001|1'].goneAt, ledgerOf(stored)['100001|1'].received], [null, 500]);
+    let stored = recordOrders(null, [po(1), po(2, { company: '999002' })], { company: '999001', now: NOW });
+    stored = recordOrders(stored, [], { company: '999001', complete: true, now: NOW + DAY });
+    assert.equal(ledgerOf(stored)['999001|1'].goneAt, NOW + DAY);
+    assert.equal(ledgerOf(stored)['999002|2'].goneAt, null, 'another company\'s PO stays');
+    assert.equal(recordOrders(stored, [], { company: '999001', complete: true, now: NOW + 2 * DAY }), null, 'it leaves once');
+    stored = recordOrders(stored, [po(1, { received: 500 })], { company: '999001', complete: true, now: NOW + 3 * DAY });
+    assert.deepEqual([ledgerOf(stored)['999001|1'].goneAt, ledgerOf(stored)['999001|1'].received], [null, 500]);
   });
 
   it('keeps what Talentia\'s lists of POs received in full and closed POs say (1.65): only those lists say one left them', () => {
     const inFull = (n, extra = {}) => po(n, { status: '3', received: 1000, source: 'received', ...extra });
     const shut = (n) => po(n, { received: 600, source: 'closed' }, { isSolde: 'true', dateSolde: '2026-11-20' });
-    const closed = (stored, orders, now, company = '100001') => recordOrders(stored, orders, { company, complete: true, now, lists: 'closed' });
-    let stored = recordOrders(null, [po(1, { received: 300 })], { company: '100001', now: NOW });
+    const closed = (stored, orders, now, company = '999001') => recordOrders(stored, orders, { company, complete: true, now, lists: 'closed' });
+    let stored = recordOrders(null, [po(1, { received: 300 })], { company: '999001', now: NOW });
     stored = closed(stored, [inFull(1), inFull(2), shut(3)], NOW);
     const e = ledgerOf(stored);
-    assert.deepEqual([e['100001|1'].listedAs, e['100001|1'].status, e['100001|3'].listedAs, e['100001|3'].closedOn, e['100001|3'].goneAt], ['received', '3', 'closed', '2026-11-20', null]);
-    assert.equal(fullListAt(stored, '100001'), NOW);
+    assert.deepEqual([e['999001|1'].listedAs, e['999001|1'].status, e['999001|3'].listedAs, e['999001|3'].closedOn, e['999001|3'].goneAt], ['received', '3', 'closed', '2026-11-20', null]);
+    assert.equal(fullListAt(stored, '999001'), NOW);
     // The usual lists, read in full, do not show them, by design: they stay as their lists say.
-    const open = recordOrders(stored, [po(4)], { company: '100001', complete: true, now: NOW + 1000 });
-    assert.deepEqual(['1', '2', '3'].map((n) => ledgerOf(open)[`100001|${n}`].goneAt), [null, null, null]);
-    assert.equal(fullListAt(open, '100001'), NOW, 'kept by every write');
+    const open = recordOrders(stored, [po(4)], { company: '999001', complete: true, now: NOW + 1000 });
+    assert.deepEqual(['1', '2', '3'].map((n) => ledgerOf(open)[`999001|${n}`].goneAt), [null, null, null]);
+    assert.equal(fullListAt(open, '999001'), NOW, 'kept by every write');
     // Read again within 12 hours, unchanged: nothing written; a day later, when they were last read in full too.
     assert.equal(closed(open, [inFull(1), inFull(2), shut(3)], NOW + 3600e3), null);
     const later = closed(open, [inFull(1), inFull(2), shut(3)], NOW + DAY);
-    assert.equal(fullListAt(later, '100001'), NOW + DAY);
+    assert.equal(fullListAt(later, '999001'), NOW + DAY);
     // No longer in those lists, read in full: it left them; the POs of the usual lists are not theirs to say.
     const left = closed(later, [inFull(1), shut(3)], NOW + 2 * DAY);
-    assert.deepEqual([ledgerOf(left)['100001|2'].goneAt, ledgerOf(left)['100001|4'].goneAt], [NOW + 2 * DAY, null]);
+    assert.deepEqual([ledgerOf(left)['999001|2'].goneAt, ledgerOf(left)['999001|4'].goneAt], [NOW + 2 * DAY, null]);
     // In the usual lists again (its latest receipt cancelled): to receive.
-    const back = recordOrders(left, [po(1, { received: 800 }), po(4)], { company: '100001', complete: true, now: NOW + 3 * DAY });
-    assert.deepEqual([ledgerOf(back)['100001|1'].listedAs, ledgerOf(back)['100001|1'].status, ledgerOf(back)['100001|3'].goneAt], ['', '2', null]);
-    const two = closed(back, [], NOW + 4 * DAY, '100002');
-    assert.deepEqual([fullListAt(two, '100001'), fullListAt(two, '100002'), fullListAt(two), fullListAt(null)], [NOW + 2 * DAY, NOW + 4 * DAY, NOW + 4 * DAY, null]);
+    const back = recordOrders(left, [po(1, { received: 800 }), po(4)], { company: '999001', complete: true, now: NOW + 3 * DAY });
+    assert.deepEqual([ledgerOf(back)['999001|1'].listedAs, ledgerOf(back)['999001|1'].status, ledgerOf(back)['999001|3'].goneAt], ['', '2', null]);
+    const two = closed(back, [], NOW + 4 * DAY, '999002');
+    assert.deepEqual([fullListAt(two, '999001'), fullListAt(two, '999002'), fullListAt(two), fullListAt(null)], [NOW + 2 * DAY, NOW + 4 * DAY, NOW + 4 * DAY, null]);
     const old = { number: 'old', lastSeen: NOW - (LEDGER_RETENTION.days + 1) * DAY };
     assert.deepEqual(compactLedger({ ...two, pos: { ...two.pos, 'c|old': old } }, NOW + 4 * DAY).full, two.full, 'the retention keeps it');
   });
 
   it('keeps the first receipt it saw of a PO (1.66): the earliest of its last receipts, none once nothing is received', () => {
-    const at = (stored, n = '1') => ledgerOf(stored)[`100001|${n}`];
-    let stored = recordOrders(null, [po(1, { received: 300 }, { dateReception: '2026-06-10' })], { company: '100001', now: NOW });
+    const at = (stored, n = '1') => ledgerOf(stored)[`999001|${n}`];
+    let stored = recordOrders(null, [po(1, { received: 300 }, { dateReception: '2026-06-10' })], { company: '999001', now: NOW });
     assert.equal(at(stored).firstReceipt, '2026-06-10');
-    stored = recordOrders(stored, [po(1, { received: 600 }, { dateReception: '2026-07-15' })], { company: '100001', now: NOW + 1000 });
+    stored = recordOrders(stored, [po(1, { received: 600 }, { dateReception: '2026-07-15' })], { company: '999001', now: NOW + 1000 });
     assert.deepEqual([at(stored).firstReceipt, at(stored).lastReceipt], ['2026-06-10', '2026-07-15']);
-    assert.equal(recordOrders(stored, [po(1, { received: 600 }, { dateReception: '2026-07-15' })], { company: '100001', now: NOW + 2000 }), null, 'unchanged: nothing written');
+    assert.equal(recordOrders(stored, [po(1, { received: 600 }, { dateReception: '2026-07-15' })], { company: '999001', now: NOW + 2000 }), null, 'unchanged: nothing written');
     // Kept before 1.66, without it: the last receipt stands for it, written once.
-    const older = { v: 1, pos: { '100001|1': { ...at(stored), firstReceipt: undefined, lastSeen: NOW + 2000 } } };
-    const filled = recordOrders(older, [po(1, { received: 600 }, { dateReception: '2026-07-15' })], { company: '100001', now: NOW + 3000 });
+    const older = { v: 1, pos: { '999001|1': { ...at(stored), firstReceipt: undefined, lastSeen: NOW + 2000 } } };
+    const filled = recordOrders(older, [po(1, { received: 600 }, { dateReception: '2026-07-15' })], { company: '999001', now: NOW + 3000 });
     assert.equal(at(filled).firstReceipt, '2026-07-15');
     assert.equal(factsOf({ ...at(older), firstReceipt: undefined }).firstReceipt, '2026-07-15', 'not known: the last one');
     // Its receipts cancelled: none.
-    assert.equal(at(recordOrders(stored, [po(1, { received: 0 })], { company: '100001', now: NOW + 4000 })).firstReceipt, '');
+    assert.equal(at(recordOrders(stored, [po(1, { received: 0 })], { company: '999001', now: NOW + 4000 })).firstReceipt, '');
     // First seen in Talentia's full list: only its last receipt is known.
-    const closed = recordOrders(null, [po(2, { status: '3', received: 1000, source: 'received' }, { dateReception: '2026-03-01' })], { company: '100001', now: NOW, lists: 'closed' });
+    const closed = recordOrders(null, [po(2, { status: '3', received: 1000, source: 'received' }, { dateReception: '2026-03-01' })], { company: '999001', now: NOW, lists: 'closed' });
     assert.equal(at(closed, '2').firstReceipt, '2026-03-01');
   });
 
@@ -106,9 +106,9 @@ describe('Finance insights', () => {
       po(1, { status: '0' }), po(2, { status: '8', amount: 2000 }), po(3, { received: 400 }), po(4, { received: 1000 }),
       po(5, { received: 600 }, { isSolde: 'true' }),
     ];
-    let stored = recordOrders(null, [...listed, po(6, { received: 250 }), po(7, { status: '8' })], { company: '100001', now: NOW });
+    let stored = recordOrders(null, [...listed, po(6, { received: 250 }), po(7, { status: '8' })], { company: '999001', now: NOW });
     // 6 (approved, partly received) and 7 (awaiting approval) leave the lists.
-    stored = recordOrders(stored, listed, { company: '100001', complete: true, now: NOW + DAY });
+    stored = recordOrders(stored, listed, { company: '999001', complete: true, now: NOW + DAY });
     const f = factsByNumber(stored);
     assert.deepEqual(Object.fromEntries(Object.entries(f).map(([n, x]) => [n, x.state])),
       { 1: 'entry', 2: 'approval', 3: 'open', 4: 'completed', 5: 'completed', 6: 'completed', 7: 'gone' });
@@ -122,19 +122,19 @@ describe('Finance insights', () => {
   });
 
   it('POs received in full and closed POs as Talentia\'s lists of them say (1.65), and the POs of one state', () => {
-    let stored = recordOrders(null, [po(1, { received: 300 }), po(2, { status: '8' }), po(6, { received: 250 })], { company: '100001', now: NOW });
+    let stored = recordOrders(null, [po(1, { received: 300 }), po(2, { status: '8' }), po(6, { received: 250 })], { company: '999001', now: NOW });
     // 6 leaves the usual lists partly received: received in full or closed, which they do not say.
-    stored = recordOrders(stored, [po(1, { received: 300 }), po(2, { status: '8' })], { company: '100001', complete: true, now: NOW + DAY });
+    stored = recordOrders(stored, [po(1, { received: 300 }), po(2, { status: '8' })], { company: '999001', complete: true, now: NOW + DAY });
     stored = recordOrders(stored, [
       po(3, { status: '3', received: 950, source: 'received' }),
       po(4, { received: 600, source: 'closed' }, { isSolde: 'true', dateSolde: '2026-11-20' }),
       po(5, { status: '3', received: 1000, source: 'closed' }, { isSolde: 'true' }),
-    ], { company: '100001', complete: true, now: NOW + DAY, lists: 'closed' });
+    ], { company: '999001', complete: true, now: NOW + DAY, lists: 'closed' });
     const f = factsByNumber(stored);
     assert.deepEqual(['3', '4', '5', '6'].map((n) => [f[n].state, f[n].received, f[n].released, f[n].assumed]),
       [['completed', 950, 50, false], ['completed', 600, 400, false], ['completed', 1000, 0, false], ['completed', 1000, 0, true]]);
     assert.deepEqual([f[4].listedAs, f[4].closed, f[4].closedOn], ['closed', true, '2026-11-20']);
-    const base = { company: '100001', number: '7', amount: 1000, received: 900 };
+    const base = { company: '999001', number: '7', amount: 1000, received: 900 };
     assert.deepEqual([factsOf({ ...base, status: '3' }).state, factsOf({ ...base, status: '3', goneAt: NOW }).state, factsOf({ ...base, status: '3', goneAt: NOW }).assumed],
       ['completed', 'completed', false], 'status 3 (Réceptionné): received in full, gone or not');
     assert.equal(factsOf({ ...base, status: '2', goneAt: NOW, listedAs: 'received' }).assumed, false, 'its list said how it ended');
@@ -151,7 +151,7 @@ describe('Finance insights', () => {
       assert.equal(insights(stored, { today: TODAY, scope: 'mine', also }).facts.length, mine + 1);
       assert.equal(insights(stored, { today: TODAY, scope: 'all', also }).facts.length, 6);
     }
-    assert.deepEqual([all.coverage.full, insights(stored, { today: TODAY, company: '100002' }).coverage.full], [NOW + DAY, null]);
+    assert.deepEqual([all.coverage.full, insights(stored, { today: TODAY, company: '999002' }).coverage.full], [NOW + DAY, null]);
   });
 
   it('fiscal years starting in any month, the previous one, and the last 12 months', () => {
@@ -168,7 +168,7 @@ describe('Finance insights', () => {
       po(1, { date: '2026-01-05', amount: 500 }), po(2, { date: '2026-03-20', mine: false, supplierCode: 'F2', supplierName: 'CONTOSO' }),
       po(3, { date: '2025-12-31' }), po(4, { date: '2026-03-02', status: '8', amount: 250 }),
       po(5, { date: '2026-02-01', mine: false, supplierCode: 'F3', supplierName: 'FABRIKAM', amount: 100 }),
-    ], { company: '100001', now: NOW });
+    ], { company: '999001', now: NOW });
     const mine = insights(stored, { today: TODAY });
     assert.deepEqual(mine.facts.map((f) => f.number).sort(), ['1', '4'], 'the user\'s, dated this fiscal year');
     assert.equal(mine.months.length, 12);
@@ -186,7 +186,7 @@ describe('Finance insights', () => {
     const stored = recordOrders(null, [
       po(1, { date: '2026-04-10', received: 400 }), po(2, { date: '2026-07-01', supplierCode: 'F2', supplierName: 'CONTOSO', department: 'IT_INFRA', received: 1000 }),
       po(3, { date: '2026-12-15', status: '8', amount: 500 }), po(4, { date: '2027-02-20', department: 'IT_INFRA', received: 250, amount: 300 }),
-    ], { company: '100001', now: NOW });
+    ], { company: '999001', now: NOW });
     assert.deepEqual(['2026-04-01', '2026-06-30', '2026-12-15', '2027-03-31'].map((d) => fiscalQuarter(d, 4)), ['2026-Q1', '2026-Q1', '2026-Q3', '2026-Q4']);
     const { facts, months } = insights(stored, { today: TODAY, fyStart: 4 });
     assert.equal(months.length, 12);
@@ -198,7 +198,7 @@ describe('Finance insights', () => {
     assert.deepEqual(received.columns, ['2026-Q1', '2026-Q2', '2026-Q3', '2026-Q4']);
     assert.deepEqual(received.rows.map((r) => [r.key, r.total, r.cells]), [
       ['IT_INFRA', 1250, { '2026-Q1': 0, '2026-Q2': 1000, '2026-Q3': 0, '2026-Q4': 250 }],
-      ['IT_DIGITAL', 400, { '2026-Q1': 400, '2026-Q2': 0, '2026-Q3': 0, '2026-Q4': 0 }],
+      ['TEST-ENTITY', 400, { '2026-Q1': 400, '2026-Q2': 0, '2026-Q3': 0, '2026-Q4': 0 }],
     ], 'a group with nothing received is left out');
     assert.equal(pivot(facts, { by: 'state', split: 'none', measure: 'approval' }).rows.map((r) => r.key).join(), 'approval');
   });
@@ -213,7 +213,7 @@ describe('Finance insights', () => {
       po(6, { status: '8', date: '2026-11-10' }),
       po(7, { status: '8', date: '2026-11-25' }),
       po(8, { description: 'Run Q1 2027 - Service desk', date: '2026-09-01' }, { dateValidation: '2026-09-15' }),
-    ], { company: '100001', now: NOW });
+    ], { company: '999001', now: NOW });
     const watch = insights(stored, { today: TODAY }).watch;
     assert.deepEqual(Object.fromEntries(watch.map((w) => [w.kind, w.items.map((i) => i.fact.number)])),
       { blocked: ['1'], late: ['2'], stale: ['3'], due: ['4'], approval: ['6'], invoice: ['2'] }, 'nothing is expected before a period starts (8)');
@@ -251,7 +251,7 @@ describe('Finance 1.66: year over year, lead times, dormant commitments', () => 
       po(5, { date: '2025-12-15', amount: 700 }),
       po(6, { date: '2025-03-31', amount: 900 }),
       po(7, { date: '2025-06-01', amount: 400, mine: false }),
-    ], { company: '100001', now: NOW });
+    ], { company: '999001', now: NOW });
     const data = insights(stored, { today: TODAY, fyStart: 4, compare: true });
     const c = data.compare;
     assert.deepEqual([c.now.ordered, c.now.approval, c.before.ordered, c.before.count.all], [3000, 1000, 2500, 2], 'mine, to 27 November of each year');
@@ -278,17 +278,17 @@ describe('Finance 1.66: year over year, lead times, dormant commitments', () => 
       // Approved before its date (typed wrong), a receipt 5 years after: left out.
       po(5, { date: '2026-04-10', received: 100 }, { dateValidation: '2021-04-01', dateReception: '2026-04-20' }),
       po(6, { date: '2026-04-11' }),
-    ], { company: '100001', now: NOW });
+    ], { company: '999001', now: NOW });
     // PO 2's next receipt: its first stays.
     stored = recordOrders(stored, [po(2, { date: '2026-02-01', received: 500, supplierCode: 'F2', supplierName: 'CONTOSO SECURITY', requester: 'asmith' },
-      { dateValidation: '2026-02-03', dateReception: '2026-05-20' })], { company: '100001', now: NOW + 1000 });
+      { dateValidation: '2026-02-03', dateReception: '2026-05-20' })], { company: '999001', now: NOW + 1000 });
     const { facts } = insights(stored, { today: TODAY, scope: 'all' });
     const lt = leadTimes(facts);
     assert.deepEqual(lt.all, {
       approval: { count: 3, median: 5, average: 5.7 }, receipt: { count: 3, median: 30, average: 27 }, end: { count: 2, median: 60, average: 60 },
     });
     assert.deepEqual(lt.pos.map((p) => [p.fact.number, p.approval, p.receipt, p.end]), [['1', 5, 30, 30], ['2', 2, 30, null], ['3', 10, 21, 90]]);
-    assert.deepEqual(lt.groups.map((g) => [g.key, g.count, g.approval.median, g.end.median]), [['IT_DIGITAL', 2, 3.5, 30], ['IT_INFRA', 1, 10, 90]], 'the most POs first');
+    assert.deepEqual(lt.groups.map((g) => [g.key, g.count, g.approval.median, g.end.median]), [['TEST-ENTITY', 2, 3.5, 30], ['IT_INFRA', 1, 10, 90]], 'the most POs first');
     assert.deepEqual(leadTimes(facts, { by: 'supplier' }).groups.map((g) => [g.label, g.count]), [['NORTHWIND IT', 2], ['CONTOSO SECURITY', 1]]);
     assert.deepEqual(leadTimes(facts, { by: 'requester' }).groups.map((g) => g.key), ['jdoe', 'asmith']);
     assert.equal(leadTimes([]).all.approval.median, null);
@@ -306,7 +306,7 @@ describe('Finance 1.66: year over year, lead times, dormant commitments', () => 
       po(6, { received: 1000 }, { dateValidation: '2026-01-02', dateReception: '2026-02-01' }),
       po(7, { status: '8', date: '2026-01-02' }),
       po(8, { mine: false }, { dateValidation: '2026-01-02' }),
-    ], { company: '100001', now: NOW });
+    ], { company: '999001', now: NOW });
     const data = insights(stored, { today: TODAY });
     assert.ok(!data.facts.some((f) => f.number === '4'), 'dated last fiscal year');
     const d = data.dormant;
@@ -341,7 +341,7 @@ describe('Finance 1.66: any period', () => {
     const stored = recordOrders(null, [
       po(1, { date: '2026-10-20', amount: 1000 }), po(2, { date: '2026-11-03', amount: 2000 }), po(3, { date: '2026-11-25', amount: 500 }),
       po(4, { date: '2025-11-10', amount: 4000 }), po(5, { date: '2025-11-28', amount: 300 }), po(6, { date: '2025-10-01', amount: 700 }),
-    ], { company: '100001', now: NOW });
+    ], { company: '999001', now: NOW });
     const month = insights(stored, { today: TODAY, period: 'm:2026-11', compare: true });
     assert.deepEqual([month.facts.map((f) => f.number).sort(), month.months.map((m) => m.month)], [['2', '3'], ['2026-11']]);
     assert.deepEqual([month.compare.toDate, month.compare.now.ordered, month.compare.before.ordered, month.compare.whole.period, month.compare.months[0].total],

@@ -154,7 +154,7 @@ describe('exports: CSV', () => {
 
 describe('reports', () => {
   const fact = (number, extra) => factsOf({
-    company: '100001', number, date: '2026-11-02', status: '2', amount: 1000, received: 0, invoiced: 0, supplierCode: 'F1', supplierName: 'NORTHWIND IT',
+    company: '999001', number, date: '2026-11-02', status: '2', amount: 1000, received: 0, invoiced: 0, supplierCode: 'F1', supplierName: 'NORTHWIND IT',
     department: 'IT', costCenter: 'C1', mine: true, ...extra,
   });
   const facts = [
@@ -217,7 +217,7 @@ describe('reports', () => {
   it('a PO\'s lines add up their amounts, never their unit prices (1.64.1)', () => {
     const lines = [{ description: 'A', quantity: 2, unit: 'J', unitPrice: 700, amount: 1400, receivedQuantity: 1, receivedAmount: 700 },
       { description: 'B', quantity: 0.5, unit: 'J', unitPrice: 300.03, amount: 150.02, receivedQuantity: 0, receivedAmount: 0 }];
-    const [, table] = poTables({ number: '96301', company: '100001' }, lines);
+    const [, table] = poTables({ number: '96301', company: '999001' }, lines);
     const at = (key) => table.columns.findIndex((c) => c.header === t(`rp.col.${key}`));
     assert.deepEqual([table.total[at('unitPrice')], table.total[at('amount')], table.total[at('receivedAmount')]], ['', 1550.02, 700]);
   });
@@ -234,7 +234,7 @@ describe('reports', () => {
 
 describe('month-end closing pack (1.66)', () => {
   const fact = (number, extra) => factsOf({
-    company: '100001', number, date: '2026-05-02', status: '2', amount: 1000, received: 0, invoiced: 0, supplierCode: 'F1', supplierName: 'NORTHWIND IT',
+    company: '999001', number, date: '2026-05-02', status: '2', amount: 1000, received: 0, invoiced: 0, supplierCode: 'F1', supplierName: 'NORTHWIND IT',
     department: 'IT', costCenter: 'C1', mine: true, ...extra,
   });
   const facts = [
@@ -249,11 +249,11 @@ describe('month-end closing pack (1.66)', () => {
     fact('9', { amount: 600, received: 300, invoiced: 0, approvedOn: '2026-04-01', lastReceipt: '2026-09-25' }),
   ];
   const rm = { v: 1, pos: {
-    '100001|1': { got: { '2026-08': { day: '2026-08-05', total: 2000 }, '2026-10': { day: '2026-10-20', total: 6000 } }, nr: {}, none: ['2026-09'] },
-    '100001|3': { got: { '2026-09': { day: '2026-09-01', total: 1000 } }, nr: {}, none: ['2026-10'] },
-    '100001|4': { got: {}, nr: { '2026-10': 1 }, none: [] },
+    '999001|1': { got: { '2026-08': { day: '2026-08-05', total: 2000 }, '2026-10': { day: '2026-10-20', total: 6000 } }, nr: {}, none: ['2026-09'] },
+    '999001|3': { got: { '2026-09': { day: '2026-09-01', total: 1000 } }, nr: {}, none: ['2026-10'] },
+    '999001|4': { got: {}, nr: { '2026-10': 1 }, none: [] },
   } };
-  const periods = { '100001|1': { start: '2026-07-01', end: '2026-12-31' }, '100001|3': { start: '2026-06-01', end: '2026-11-30' } };
+  const periods = { '999001|1': { start: '2026-07-01', end: '2026-12-31' }, '999001|3': { start: '2026-06-01', end: '2026-11-30' } };
 
   it('the month being closed: last month until finance\'s day, then this one', () => {
     assert.deepEqual([closingMonthOf('2026-12-01', 1), closingMonthOf('2026-12-02', 1), closingMonthOf('2026-12-05', 5)], ['2026-11', '2026-12', '2026-11']);
@@ -267,13 +267,13 @@ describe('month-end closing pack (1.66)', () => {
       'a later receipt, nothing seen between: what that month added is not known');
     assert.deepEqual(missingIn(facts, rm, '2026-10', periods).map((m) => m.fact.number), ['2', '3', '5', '9'],
       'approved by the month\'s end, no receipt in it for sure (3: its receipt months say so; 9: its latest is older); not marked not required (4), blocked (8), received (1)');
-    assert.deepEqual([receivedAt(facts[2], rm.pos['100001|3'], '2026-10'), receivedAt(facts[0], null, '2026-10'), receivedAt(facts[2], null, '2026-08')], [1000, 6000, 0]);
+    assert.deepEqual([receivedAt(facts[2], rm.pos['999001|3'], '2026-10'), receivedAt(facts[0], null, '2026-10'), receivedAt(facts[2], null, '2026-08')], [1000, 6000, 0]);
     const acc = accrualsIn(facts, rm, '2026-10', periods);
     assert.deepEqual(acc.pos.map((p) => [p.fact.number, p.expected, p.received, p.accrual]),
       [['3', 4153.01, 1000, 3153.01], ['1', 7956.52, 6000, 1956.52], ['2', null, 0, null], ['4', null, 0, null], ['5', null, 0, null], ['8', null, 100, null], ['9', null, 300, null]]);
     assert.deepEqual(acc.centres.map((c) => [c.key, c.count, c.accrual, c.noPeriod, c.noPeriodLeft]), [['C2', 2, 3153.01, 1, 3000], ['C1', 5, 1956.52, 4, 2900]]);
     assert.equal(acc.total, 5109.53);
-    const ahead = accrualsIn([fact('10', { amount: 1000, received: 900, approvedOn: '2026-06-01', lastReceipt: '2026-10-01' })], null, '2026-10', { '100001|10': { start: '2026-06-01', end: '2026-12-31' } });
+    const ahead = accrualsIn([fact('10', { amount: 1000, received: 900, approvedOn: '2026-06-01', lastReceipt: '2026-10-01' })], null, '2026-10', { '999001|10': { start: '2026-06-01', end: '2026-12-31' } });
     assert.equal(ahead.pos[0].accrual, 0, 'received ahead of time: nothing to accrue');
     const closing = (closedOn) => accrualsIn([fact('12', { amount: 1200, received: 0, approvedOn: '2026-01-01', closed: true, closedOn })], null, '2026-10', {}).pos.length;
     assert.deepEqual([closing('2026-11-02'), closing('2026-10-31'), closing('')], [1, 0, 0], 'closed after the month: still open at its end, accrued');

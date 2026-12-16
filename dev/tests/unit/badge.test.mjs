@@ -31,7 +31,7 @@ const say = { t, tn, day: dayText };
 // Counted on 3 Dec: 3 receipts due by 31 Dec, 1 PO waiting for the user.
 const counted = (extra = {}, when = at('2026-12-03', '10:00')) => {
   const counts = { receipts: 3, approvals: 1, ...extra };
-  return badgeState({ ...counts, company: '100001', month: '2026-12', deadline: '2026-12-31', soon: 10, at: when, texts: badgeTexts({ ...counts, deadline: '2026-12-31', at: when }, say) });
+  return badgeState({ ...counts, company: '999001', month: '2026-12', deadline: '2026-12-31', soon: 10, at: when, texts: badgeTexts({ ...counts, deadline: '2026-12-31', at: when }, say) });
 };
 
 before(() => {
@@ -49,10 +49,10 @@ describe('icon badge: the counts', () => {
   it('counts as Home and Purchase orders do: the user\'s POs with a receipt due (their own, covered for), and those waiting for them in VDoc', () => {
     const today = '2026-12-03';
     const approved = (number, extra = {}, raw = {}) => ({
-      number, company: '100001', status: '2', statusLabel: 'Validé', description: `PRJ-0${number} - Made-up service`, date: '2026-10-10', amount: 19440, received: 0,
+      number, company: '999001', status: '2', statusLabel: 'Validé', description: `PRJ-0${number} - Made-up service`, date: '2026-10-10', amount: 19440, received: 0,
       mine: true, requester: 'jdoe', ...extra, raw: { dateValidation: '2026-10-15', dateReception: '', receptionBy: '', ...raw },
     });
-    const waiting = (number, mine) => ({ number, company: '100001', status: '8', statusLabel: 'Workflow externe', amount: 1200, received: 0, mine, requester: mine ? 'jdoe' : 'asmith', raw: {} });
+    const waiting = (number, mine) => ({ number, company: '999001', status: '8', statusLabel: 'Workflow externe', amount: 1200, received: 0, mine, requester: mine ? 'jdoe' : 'asmith', raw: {} });
     const orders = [
       approved('96301'),
       approved('96302', { mine: false, requester: 'asmith' }),

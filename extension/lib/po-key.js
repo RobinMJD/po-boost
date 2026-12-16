@@ -9,7 +9,7 @@ export const orderKey = (order) => poKey(order?.company, order?.number);
 
 export const isPoKey = (key) => KEY.test(String(key));
 
-// "100001|90001" → ['100001', '90001'], or null for a key that is not a PO's.
+// "999001|90001" → ['999001', '90001'], or null for a key that is not a PO's.
 export function parsePoKey(key) {
   if (!isPoKey(key)) return null;
   const s = String(key);

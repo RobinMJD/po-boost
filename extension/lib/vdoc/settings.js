@@ -1,11 +1,14 @@
 // VDoc's purchase order application as the organization names it (lib/org-config.js, 1.64): where its pages are, their
 // titles and the states its workflow ends on. Set once as PO Boost starts (org.js); without it, VDoc is not used.
 import { vdocOrdersPath, fold, MIN_STATE_LENGTH } from '../org-config.js';
+import { setVdocLabels } from './labels.js';
 
 let current = null;
 
 export function setVdocSettings(vdoc) {
   current = vdoc ? Object.freeze({ ...vdoc }) : null;
+  // The labels its pages are read by (1.81): the organization's, else the defaults.
+  setVdocLabels(vdoc?.labels);
 }
 export const vdocSettings = () => current;
 

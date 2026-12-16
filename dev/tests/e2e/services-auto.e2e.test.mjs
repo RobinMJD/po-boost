@@ -24,7 +24,7 @@ const today = localDay(now);
 const month = localMonth(now);
 const lastDay = localDay(new Date(now.getFullYear(), now.getMonth() + 1, 0));
 const lastMonthDay = localDay(new Date(now.getFullYear(), now.getMonth(), 0));
-const approved = (n, fields) => ({ numeroEngagement: n, libelle: `Tracked ${n}`, statusEngagement: '2', fkFournisseur: 'F900607', raisonSocialeTiers: 'NORTHWIND IT', dateEngagement: lastMonthDay, ...fields });
+const approved = (n, fields) => ({ numeroEngagement: n, libelle: `Tracked ${n}`, statusEngagement: '2', fkFournisseur: 'SUP-TEST-1', raisonSocialeTiers: 'NORTHWIND IT', dateEngagement: lastMonthDay, ...fields });
 const ORDERS = [
   approved('97701', { montantEngage: 16000, lines: [{ libelle: 'Engineer - days', quantite: 20, prixUnitaire: 800, fkUniteOeuvre: 'J' }] }),
   approved('97702', { montantEngage: 9000, lines: [{ libelle: 'Analyst - days', quantite: 10, prixUnitaire: 900, fkUniteOeuvre: 'J' }] }),
@@ -33,7 +33,7 @@ const ORDERS = [
 ];
 const lineOf = (po) => String(mock.state.orders.find((o) => o.raw.numeroEngagement === po).lines[0].id);
 const plan = (items) => ({ schema: 'companion.receipt-plan', version: 1, month, generatedAt: planGeneratedAt(), closesOn: lastDay, items });
-const item = (ref, po, quantity) => ({ ref, revision: 1, status: 'approved', company: '100001', poNumber: po, lineId: lineOf(po), unit: 'day', quantity, lineReceivedAtPlan: 0 });
+const item = (ref, po, quantity) => ({ ref, revision: 1, status: 'approved', company: '999001', poNumber: po, lineId: lineOf(po), unit: 'day', quantity, lineReceivedAtPlan: 0 });
 
 const inApp = (fn, arg) => app.evaluate(fn, arg);
 async function openTracker() {
@@ -90,7 +90,7 @@ before(async () => {
   tracker = await startMockTracker({ port: 0 });
   const SERVICE = {
     id: 'example-tracker', name: 'Example tracker', origin: tracker.origin, manifest: '/api/po-boost/manifest', channel: 'companion/1', auth: 'session',
-    features: { receivePlan: 'allow', sendReceipts: 'allow', sendSnapshot: 'allow', settingsRefresh: 'allow', pageHandoff: 'allow' }, scope: { companies: [], suppliers: ['F900607'] },
+    features: { receivePlan: 'allow', sendReceipts: 'allow', sendSnapshot: 'allow', settingsRefresh: 'allow', pageHandoff: 'allow' }, scope: { companies: [], suppliers: ['SUP-TEST-1'] },
   };
   ({ app, context, close: closeBrowser } = await openPoBoost({
     name: 'services-auto', build: { base: mock.url, org: mockOrganization(mock.url, { services: [SERVICE], revision: 7 }) }, launch: { acceptDownloads: true }, errors: scriptErrors,
@@ -141,7 +141,7 @@ test('with the feature: auto_receipt sent with the results, without Report block
   const call = r.posts.find((c) => JSON.parse(c.body).outcome === 'auto_receipt');
   assert.equal(call.headers['idempotency-key'], 'rp_b:1:auto_receipt');
   assert.deepEqual(JSON.parse(call.body), {
-    schema: 'companion.receipt', version: 1, company: '100001', poNumber: '97704',
+    schema: 'companion.receipt', version: 1, company: '999001', poNumber: '97704',
     lines: [{ lineId: lineOf('97704'), unit: 'day', quantity: null, planRef: 'rp_b', planRevision: 1 }], outcome: 'auto_receipt', talentiaUser: 'jdoe', verified: false,
   });
   assert.equal(tracker.state.receipts.get('rp_b:1:auto_receipt')?.msg.outcome, 'auto_receipt', 'taken (201)');

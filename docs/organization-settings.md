@@ -18,8 +18,8 @@ Nothing is used before step 3 is confirmed, and the browser is asked for the Tal
 
 | Part | Rule |
 |---|---|
-| `name`, `revision` | Replaced when the added settings give them. |
-| `talentia`, `vdoc`, `receipts` | Field by field: only the fields the added settings give replace those in use (`talentia.signInName` alone, say). |
+| `name`, `revision`, `invoiceLinks` (1.81) | Replaced as a whole when the added settings give them. |
+| `talentia`, `vdoc`, `receipts` | Field by field: only the fields the added settings give replace those in use (`talentia.signInName` alone, say). `vdoc.labels` (1.81) is replaced as a whole. |
 | `budgets` (1.80) | Field by field at its first level: `lineRef`, `vdoc`, each replaced as a whole when given. |
 | `companion` | Field by field at its first level: `protocol`, `name`, `url`, `apiBase`, `auth`, `features`, `scope`, each replaced as a whole when given. |
 | `lineLists` | By their key (company, nature, field, category, subcategory): an added list replaces the list of the same key; others are added. |
@@ -40,7 +40,7 @@ A `companion` block whose `url` is the `origin` of an entry of `services` is tha
 
 ### Sensitive changes
 
-Shown in red in the review, counted above it, before anything is used: Talentia's and VDoc's addresses (`talentia.url`, `vdoc.url`), a service's `origin`, `auth` and `scope` (and a service added), the companion's `url`, `auth` and `scope`.
+Shown in red in the review, counted above it, before anything is used: Talentia's and VDoc's addresses (`talentia.url`, `vdoc.url`), a service's `origin`, `auth` and `scope` (and a service added), the companion's `url`, `auth` and `scope`, and (1.81) the sites and paths of `invoiceLinks`.
 
 ### Sources
 
@@ -53,6 +53,8 @@ The settings in use remember their sources, in this browser only: `{ id, kind: f
 ## Receipts: a reason for a lowered quantity (1.76)
 
 `receipts.askReason` (`true` or `false`, optional, `false` unless said) decides whether a quantity lowered in a receipt plan's review asks why (*partial*, *correction*, *advance*). Without it, receiving less than was validated is routine: no warning, no question, the rest stays to receive, and the acknowledgment sent to the service says `partial`. It is read, merged field by field and shown with its source as the other receipt defaults (*Reason for a lowered quantity: Asked / Not asked*).
+
+`receipts.dayRateRange` (optional, since 1.81) is `{ "min": 150, "max": 2500 }` by default: a line without a unit, with a quantity above 1 and a unit price in that range, is taken to be priced per day (its days count as days in receipt plans and snapshots). Two numbers above 0, `min` below `max`; shown as *Day rate of a line without a unit*.
 
 ## Budgets: budget line IDs on PO lines (1.80)
 
@@ -75,3 +77,91 @@ The settings in use remember their sources, in this browser only: `{ id, kind: f
 | `vdoc.ledger`, `vdoc.categories`, `vdoc.chart` | Only if your *Suivi budgétaire* names its tables otherwise: the year's ledger (*Tableau Budget*), the budget by category (*Cumul par rubrique*) and the cost centre's chart (*Select BAR CHART*). |
 
 Each field is optional and checked (a pattern that is not a regular expression, a scope that is not VDoc's, a section without `"version": 2`: refused, saying why). Added on top, `lineRef` and `vdoc` each replace the ones in use as a whole. *Settings & help → Organization* shows them (*Budgets*: the pattern, whether labels are searched, the scope and tables when set), with the source they came from. Nothing in them is ever sent: they only say how to read what Talentia and VDoc show the user.
+
+## VDoc labels: how its pages are read (1.81)
+
+PO Boost reads VDoc's purchase order pages by their labels (a list's column names, a document's section titles and field labels), never by position or style. Its defaults are the labels a VDoc purchase order application was observed to write. If your forms name them otherwise, the optional `vdoc.labels` object gives your words, only for those that differ:
+
+```json
+{
+  "vdoc": {
+    "url": "https://vdoc.example.com",
+    "labels": { "list.costCenter": "Centre de coût", "doc.lines": "Lignes de la commande" }
+  }
+}
+```
+
+Each value is a text of 120 characters at most, never empty; a key PO Boost does not know is ignored. Each is matched as VDoc writes it (a section title also with its accents written as HTML entities, `&eacute;`); a budget table's column (`budget.*`) once named is the column of exactly that name (accents and case aside), where by default *Budget* is the column of that name and the others the columns whose names hold the word (*used* in any case). Added on top, `vdoc.labels` replaces the labels in use as a whole. *Settings & help → Organization* shows them (*VDoc labels*), with their source.
+
+| Key | Default |
+|---|---|
+| `list.poNumber` | N° de commande |
+| `list.company` | Société |
+| `list.nature` | Type_Demande |
+| `list.service` | Service |
+| `list.creator` | Créateur de la commande |
+| `list.directReport` | Direct Report |
+| `list.costCenter` | Cost Center |
+| `list.project` | Projet |
+| `list.supplier` | Fournisseur |
+| `list.amountEur` | Montant HT Commandé en EUR |
+| `list.amount` | Montant HT Commandé |
+| `list.currency` | Devise |
+| `list.date` | Date Commande |
+| `list.state` | Etat |
+| `list.waitingFor` | Intervenants en attente |
+| `list.approver1` | Valideur N1 |
+| `list.approver2` | Valideur N2 |
+| `list.approver3` | Valideur N3 |
+| `list.pdf` | Image |
+| `tasks.poNumber` | N° de commande |
+| `tasks.order` | No de Commande |
+| `tasks.title` | Titre |
+| `tasks.step` | Etape à traiter |
+| `tasks.assignee` | A traiter par |
+| `tasks.since` | A traiter depuis |
+| `title.order` | Commande No |
+| `doc.details` | Détail de la commande |
+| `doc.poNumber` | N° de commande |
+| `doc.state` | Etat du document |
+| `doc.company` | Société |
+| `doc.amountEur` | Montant de la commande EUR |
+| `doc.nature` | Nature |
+| `doc.service` | Service |
+| `doc.supplier` | Fournisseur |
+| `doc.creator` | Créateur de la commande |
+| `doc.deliveryAddress` | Adresse de livraison |
+| `doc.date` | Date de la commande |
+| `doc.supplierEmail` | Email fournisseur |
+| `doc.approver` | Valideur Niveau |
+| `doc.approverComments` | Commentaires Valideur Niveau |
+| `doc.lines` | Détail des lignes de commande |
+| `doc.budgetGlobal` | Budget Global |
+| `doc.budgetCategories` | Avancement budgétaire par catégorie |
+| `budget.budget` | Budget |
+| `budget.committed` | Committed |
+| `budget.used` | used |
+| `budget.available` | Available |
+
+The budget consultation's tables have their own names (`budgets.vdoc.ledger`, `categories`, `chart`, above), by default *Tableau Budget*, *Cumul par rubrique* and *Select BAR CHART*.
+
+## Invoices: the service their files open in (1.81)
+
+Talentia holds an invoice's file as a link to the service the invoice was captured in, not as the file. PO Boost opens such a link (**Open in …** under a receipt) only when the optional `invoiceLinks` section (format 2) names that service; without it, no invoice link opens and each invoice says **In Talentia**. Nothing of any service is built in. For example, for invoices captured in Yooz:
+
+```json
+{
+  "version": 2,
+  "invoiceLinks": [
+    { "name": "Yooz", "hosts": ["*.getyooz.com"], "pathPrefix": "/yooz/v1/core/document/viewFile/" }
+  ]
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `name` | The service's name as the button says it (*Open in Yooz*), 40 characters at most. |
+| `hosts` | Its sites, 1 to 10: plain host names (`invoices.example.com`), or `*.example.com` for any name **under** example.com (never example.com itself). Never Talentia's or VDoc's. |
+| `pathPrefix` | The path of its documents: a link opens only if it is `https://` on one of `hosts`, with no port, sign-in, query or fragment, and its path is `pathPrefix` followed by one document name (letters, digits, `. _ ~ + = -`). Never a path of Talentia's applications. |
+
+At most 5 services. Added on top, `invoiceLinks` replaces the list in use as a whole; any change of it is a sensitive change. *Settings & help → Organization* shows them (*Invoice links*), with the source they came from. PO Boost asks for no access to these sites: the link opens in a new tab, as a link would, and the service asks you to sign in if it needs to.

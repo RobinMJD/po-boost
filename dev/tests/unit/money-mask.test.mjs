@@ -24,7 +24,7 @@ describe('amounts of money in a text', () => {
     assert.deepEqual(amounts(en), ['€12,022']);
     const fr = `${fmt('fr-FR', 7200)} sur ${fmt('fr-FR', 19440)} reçus, soit 37\u00a0%`;
     assert.deepEqual(amounts(fr), [fmt('fr-FR', 7200), fmt('fr-FR', 19440)]);
-    for (const text of ['37%', '94\u00a0%', 'PO 96301', 'C90010 / P90000', '27 J', '12.5', '2026', 'Q4 2026', 'IT_DIGITAL', 'FR-HOL', 'k€ budget']) {
+    for (const text of ['37%', '94\u00a0%', 'PO 96301', 'CC-TEST / PRJ-TEST', '27 J', '12.5', '2026', 'Q4 2026', 'TEST-ENTITY', 'XX-ORG', 'k€ budget']) {
       assert.equal(hasMoney(text), false, text);
     }
   });

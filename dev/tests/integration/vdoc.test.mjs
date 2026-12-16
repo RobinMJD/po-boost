@@ -156,7 +156,7 @@ describe('VdocService', () => {
     const vdoc = new VdocService({ baseUrl: mock.url, fetchImpl: createCookieFetch().fetch, known, onDocument: async (doc) => { seen.push(doc.poNumber); } });
     const progress = [];
     const from = mock.state.requests.length;
-    const groupOf = (po) => ({ 96001: 'C90001|P90000|N1', 96004: 'C90001|P90000|N1' })[po] || null;
+    const groupOf = (po) => ({ 96001: 'CC-TEST-1|PRJ-TEST|N1', 96004: 'CC-TEST-1|PRJ-TEST|N1' })[po] || null;
     const res = await vdoc.readBudgets({ groupOf, onProgress: (p) => progress.push(p), pauseMs: 0 });
     assert.deepEqual(res, { status: 'ok', read: 2, failed: 0, total: 2, left: 0 });
     assert.deepEqual(seen, ['96004', '96002'], '96001 shows the same budgets as 96004, the newer one');

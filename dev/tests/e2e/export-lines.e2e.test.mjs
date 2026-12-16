@@ -22,7 +22,7 @@ const shot = async (name) => {
   await app.screenshot({ path: path.join(shots, `${name}.png`) });
 };
 
-const approved = (n, fields) => ({ numeroEngagement: n, statusEngagement: '2', fkFournisseur: 'F900607', raisonSocialeTiers: 'NORTHWIND IT', montantReception: 0, ...fields });
+const approved = (n, fields) => ({ numeroEngagement: n, statusEngagement: '2', fkFournisseur: 'SUP-TEST-1', raisonSocialeTiers: 'NORTHWIND IT', montantReception: 0, ...fields });
 const ORDERS = [
   // Last year's PO renewed, split on two lines (two rates, two budget lines: each line's *Référence externe*; without
   // organization settings a label shaped like a code is not read as one, 1.80.1).
@@ -95,11 +95,11 @@ test('PO only stays as before (the default); PO with lines adds a Lines sheet, e
   assert.ok(rows.every((r) => r[6] === 'Yes'), 'Manual receipt (1.78)');
   const pick = (r) => [r[0], r[1], r[7], r[10], r[11], r[12], r[13], r[14], r[16], r[17], r[18], r[20]];
   assert.deepEqual(rows.map(pick).sort((a, b) => `${a[0]}${a[2]}`.localeCompare(`${b[0]}${b[2]}`)), [
-    ['97301', '100001', '1', 'Data engineer', '20', 'J', '800', '16000', '4000', '15', '12000', 'BL-00094'],
-    ['97301', '100001', '2', 'DEF-GR-00002 - Architect', '10', 'J', '900', '9000', '0', '10', '9000', 'BL-00002'],
+    ['97301', '999001', '1', 'Data engineer', '20', 'J', '800', '16000', '4000', '15', '12000', 'BL-00094'],
+    ['97301', '999001', '2', 'DEF-GR-00002 - Architect', '10', 'J', '900', '9000', '0', '10', '9000', 'BL-00002'],
     // No organization pattern: a line's *Référence externe* as it is (here the item's label, as Talentia fills it).
-    ['97302', '100001', '1', '=Licences', '0', '', '0', '3000', '0', '0', '3000', 'Prestations informatiques'],
-    ['97303', '100001', '1', 'Support - months', '12', 'M', '500', '6000', '0', '12', '6000', 'Prestations informatiques'],
+    ['97302', '999001', '1', '=Licences', '0', '', '0', '3000', '0', '0', '3000', 'Prestations informatiques'],
+    ['97303', '999001', '1', 'Support - months', '12', 'M', '500', '6000', '0', '12', '6000', 'Prestations informatiques'],
   ]);
   // Remembered for the next export.
   await app.getByTestId('orders-export').click();

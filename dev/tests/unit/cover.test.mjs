@@ -19,21 +19,21 @@ describe('covering for colleagues', () => {
     assert.equal(coveredFor({ mine: true, requester: 'jdoe' }, covering), null, 'the user\'s own is not covered');
     assert.ok(ownOrCovered({ mine: true }, []) && ownOrCovered({ mine: false, requester: 'asmith' }, covering));
     assert.ok(!ownOrCovered({ mine: false, requester: 'asmith' }, []));
-    const managed = { tags: [], pos: { '100001|7': { fav: false, tags: [], managed: true, desc: 'x', at: 1 } }, pending: [] };
-    assert.ok(ownOrCovered({ mine: false, requester: 'bdurand', company: '100001', number: '7' }, [], managed), 'a PO the user manages');
-    assert.ok(!ownOrCovered({ mine: false, requester: 'bdurand', company: '100001', number: '8' }, [], managed), 'not the colleague\'s others');
+    const managed = { tags: [], pos: { '999001|7': { fav: false, tags: [], managed: true, desc: 'x', at: 1 } }, pending: [] };
+    assert.ok(ownOrCovered({ mine: false, requester: 'bdurand', company: '999001', number: '7' }, [], managed), 'a PO the user manages');
+    assert.ok(!ownOrCovered({ mine: false, requester: 'bdurand', company: '999001', number: '8' }, [], managed), 'not the colleague\'s others');
   });
 
   test('a long login Talentia\'s lists cut to 10 characters, and an owner set, are the colleague covered for (1.67)', () => {
     assert.equal(coveredFor({ mine: false, requester: 'mvanderber', createdBy: 'MVANDERBERG' }, ['mvanderberg']), 'mvanderberg');
     assert.equal(coveredFor({ mine: false, requester: 'bdurand', owner: { login: 'mvanderberg' } }, ['mvanderber']), 'mvanderber');
     // A PO PO Boost keeps a record of (the Finance pages): its owner when set, else its requester or who entered it.
-    const owners = { '100001|7': { login: 'asmith' } };
-    assert.equal(coveredEntry({ company: '100001', number: '7', requester: 'bdurand', mine: false }, ['asmith'], owners), true, 'given to the colleague');
-    assert.equal(coveredEntry({ company: '100001', number: '7', requester: 'asmith', mine: false }, ['bdurand'], owners), false, 'given to someone else');
-    assert.equal(coveredEntry({ company: '100001', number: '8', requester: 'asmith', mine: false }, ['asmith'], owners), true);
-    assert.equal(coveredEntry({ company: '100001', number: '8', requester: 'asmith', mine: true }, ['asmith'], owners), false, 'the user\'s own');
-    assert.equal(coveredEntry({ company: '100001', number: '8', requester: 'asmith', mine: false }, [], owners), false);
+    const owners = { '999001|7': { login: 'asmith' } };
+    assert.equal(coveredEntry({ company: '999001', number: '7', requester: 'bdurand', mine: false }, ['asmith'], owners), true, 'given to the colleague');
+    assert.equal(coveredEntry({ company: '999001', number: '7', requester: 'asmith', mine: false }, ['bdurand'], owners), false, 'given to someone else');
+    assert.equal(coveredEntry({ company: '999001', number: '8', requester: 'asmith', mine: false }, ['asmith'], owners), true);
+    assert.equal(coveredEntry({ company: '999001', number: '8', requester: 'asmith', mine: true }, ['asmith'], owners), false, 'the user\'s own');
+    assert.equal(coveredEntry({ company: '999001', number: '8', requester: 'asmith', mine: false }, [], owners), false);
   });
 
   test('offers the colleagues Talentia\'s lists show, the user apart, most POs first', () => {

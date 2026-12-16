@@ -1,7 +1,7 @@
 // The page channel and requests of connected services (1.75, lib/service-protocol.js, docs/companion.md): paths on the
 // service's own site only, the page's messages and offers, the rate of offers, the manifest checked and compared, the
 // headers of a request, the service's answers as plain messages, receipt acknowledgments and their idempotency keys, a
-// snapshot's report. Made-up values (tracker.example.com, 100001, jdoe).
+// snapshot's report. Made-up values (tracker.example.com, 999001, jdoe).
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -145,7 +145,7 @@ describe('requests and their headers', () => {
     assert.equal(requestOf({ method: 'GET', path: 'https://evil.example.com/' }), null);
     assert.equal(requestOf({ method: 'POST', path: '/x', idempotencyKey: 'a b' }), null);
     assert.equal(requestOf({ method: 'POST', path: '/x', body: { other: 1 } }), null);
-    const r = requestOf({ method: 'POST', path: '/api/po-boost/receipts', body: { json: { a: 1 } }, idempotencyKey: '100001:97601:r3:2026-12-14:0123456789ab',
+    const r = requestOf({ method: 'POST', path: '/api/po-boost/receipts', body: { json: { a: 1 } }, idempotencyKey: '999001:97601:r3:2026-12-14:0123456789ab',
       post: { antiforgery: MANIFEST.antiforgery, headers: { 'X-Act-As-Session': 'none', Cookie: 'x', 'X-Companion': 'other', 'X-Long': 'é' } } });
     assert.deepEqual(r.post.headers, { 'X-Act-As-Session': 'none' });
     const file = requestOf({ method: 'POST', path: '/api/talentia/snapshots', body: { file: { name: 'companion-snapshot.json', text: '{}' } } });
@@ -192,17 +192,17 @@ describe('receipt acknowledgments', () => {
   it('keys a receipt by its PO, number, date and lines (sorted, 4 decimals)', async () => {
     assert.equal(canonicalLines(lines), '9760101=day:6.25;9760102=day:4');
     assert.equal(canonicalLines([{ lineId: '1', unit: 'day', quantity: 1 / 3 }]), '1=day:0.3333');
-    const key = await receiptKey({ company: '100001', poNumber: '97601', receiptNo: 3, date: '2026-12-14', lines });
-    assert.match(key, /^100001:97601:r3:2026-12-14:[0-9a-f]{12}$/);
-    assert.equal(key, await receiptKey({ company: '100001', poNumber: '97601', receiptNo: 3, date: '2026-12-14', lines: [...lines].reverse() }));
-    assert.notEqual(key, await receiptKey({ company: '100001', poNumber: '97601', receiptNo: 3, date: '2026-12-14', lines: [lines[0]] }));
+    const key = await receiptKey({ company: '999001', poNumber: '97601', receiptNo: 3, date: '2026-12-14', lines });
+    assert.match(key, /^999001:97601:r3:2026-12-14:[0-9a-f]{12}$/);
+    assert.equal(key, await receiptKey({ company: '999001', poNumber: '97601', receiptNo: 3, date: '2026-12-14', lines: [...lines].reverse() }));
+    assert.notEqual(key, await receiptKey({ company: '999001', poNumber: '97601', receiptNo: 3, date: '2026-12-14', lines: [lines[0]] }));
     assert.equal(feedbackKey({ planRef: 'rp_a', planRevision: 2, outcome: 'check_failed' }), 'rp_a:2:check_failed');
   });
   it('holds days only, verified, the login Talentia knows', () => {
-    assert.equal(receiptAck({ company: '100001', poNumber: '97601', lines }).verified, false, 'verified only when read back in Talentia (1.76)');
-    const body = receiptAck({ company: '100001', poNumber: '97601', receiptNo: 3, date: '2026-12-14', lines, reason: 'partial', talentiaUser: 'jdoe', verified: true });
+    assert.equal(receiptAck({ company: '999001', poNumber: '97601', lines }).verified, false, 'verified only when read back in Talentia (1.76)');
+    const body = receiptAck({ company: '999001', poNumber: '97601', receiptNo: 3, date: '2026-12-14', lines, reason: 'partial', talentiaUser: 'jdoe', verified: true });
     assert.deepEqual(body, {
-      schema: 'companion.receipt', version: 1, company: '100001', poNumber: '97601', talentiaReceiptNo: '3', date: '2026-12-14',
+      schema: 'companion.receipt', version: 1, company: '999001', poNumber: '97601', talentiaReceiptNo: '3', date: '2026-12-14',
       lines: [{ lineId: '9760102', unit: 'day', quantity: 4, planRef: 'rp_b', planRevision: 1 }, { lineId: '9760101', unit: 'day', quantity: 6.25, planRef: 'rp_a', planRevision: 2 }],
       outcome: 'received', reason: 'partial', talentiaUser: 'jdoe', verified: true,
     });
@@ -214,11 +214,11 @@ describe('a snapshot\'s report', () => {
   it('counts what the dry run would change, the companies left out', () => {
     const r = snapshotReportOf({
       id: 'db2570ea-8537-45e7-bee2-3f18c6221080', status: 'DryRun', source: 'file', beforeGoLive: false, incomplete: true,
-      report: { parse: { refused: [{ company: '100009', reason: 'scope' }] }, plan: { posCreated: 4, linesAdded: 8, receiptsAdded: 4, receiptsFlagged: [{ poNumber: '97610' }], proposals: [], closedMonthFills: [], suppliersCreated: [] }, result: null },
+      report: { parse: { refused: [{ company: '999009', reason: 'scope' }] }, plan: { posCreated: 4, linesAdded: 8, receiptsAdded: 4, receiptsFlagged: [{ poNumber: '97610' }], proposals: [], closedMonthFills: [], suppliersCreated: [] }, result: null },
     });
     assert.equal(r.id, 'db2570ea-8537-45e7-bee2-3f18c6221080');
     assert.deepEqual([r.counts.posCreated, r.counts.linesAdded, r.counts.receiptsAdded, r.counts.receiptsFlagged, r.counts.proposals], [4, 8, 4, 1, 0]);
-    assert.deepEqual(r.outside, ['100009']);
+    assert.deepEqual(r.outside, ['999009']);
     assert.equal(r.incomplete, true);
     assert.equal(r.applied, false);
     const applied = snapshotReportOf({ id: 'x1', status: 'Applied', report: { plan: { posCreated: 4 }, result: { posCreated: 3 } } });

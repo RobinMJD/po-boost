@@ -10,14 +10,14 @@ import {
 const minimal = { talentia: { url: 'https://acme.finance.talentiacloud.com', signInName: 'acme' }, vdoc: null };
 const service = (extra = {}) => ({
   id: 'example-tracker', name: { en: 'Example tracker', fr: 'Suivi exemple' }, origin: 'https://tracker.example.com', manifest: '/api/po-boost/v1/manifest',
-  channel: 'companion/1', auth: 'session', features: { receivePlan: 'allow', peopleNames: 'deny' }, scope: { companies: ['100001'], suppliers: ['F000001'] }, ...extra,
+  channel: 'companion/1', auth: 'session', features: { receivePlan: 'allow', peopleNames: 'deny' }, scope: { companies: ['999001'], suppliers: ['F000001'] }, ...extra,
 });
 const settingsWith = (services, extra = {}) => parseOrgSettings({ version: 2, revision: 3, ...minimal, services, ...extra });
 const keys = (r) => (r.problems || []).map((p) => p.key);
 const ZERO = '00000000-0000-0000-0000-000000000000';
 const companion = (extra = {}) => ({
   protocol: 1, name: 'Old tracker', url: 'https://old.example.com', apiBase: '/api/v1', auth: { type: 'entra', tenant: ZERO, clientId: ZERO, scope: 'api://x/y' },
-  features: { fileExchange: true, peopleNames: true, invoicesInSnapshot: true }, scope: { companies: ['100001'], suppliers: ['F000001'] }, ...extra,
+  features: { fileExchange: true, peopleNames: true, invoicesInSnapshot: true }, scope: { companies: ['999001'], suppliers: ['F000001'] }, ...extra,
 });
 
 describe('services in the organization settings (1.74)', () => {
@@ -94,7 +94,7 @@ describe('services in the organization settings (1.74)', () => {
   it('lists what new settings change in the services: added, removed, changed, the address, sign-in and scope sensitive', () => {
     const before = settingsWith([service(), service({ id: 'old-one', origin: 'https://old-one.example.com' })]).settings;
     const after = settingsWith([
-      service({ origin: 'https://tracker2.example.com', features: { receivePlan: 'allow', sendReceipts: 'allow' }, scope: { companies: ['100001', '100002'], suppliers: ['F000001'] } }),
+      service({ origin: 'https://tracker2.example.com', features: { receivePlan: 'allow', sendReceipts: 'allow' }, scope: { companies: ['999001', '999002'], suppliers: ['F000001'] } }),
       service({ id: 'new-one', origin: 'https://new-one.example.com' }),
     ]).settings;
     const changes = serviceChanges(before, after);
@@ -110,7 +110,7 @@ describe('services in the organization settings (1.74)', () => {
   it('reads a companion block at a service\'s address as that service\'s legacy alias: one service, the service\'s values winning (1.74.1)', () => {
     const at = 'https://tracker.example.com';
     const { settings } = settingsWith([service({ id: 'consumption-tracker', name: 'Consumption tracker', features: { receivePlan: 'deny', sendReceipts: 'allow' }, scope: { companies: [], suppliers: ['F000001'] } })],
-      { companion: companion({ url: at, scope: { companies: ['100001'], suppliers: ['F000002', 'F000003'] } }) });
+      { companion: companion({ url: at, scope: { companies: ['999001'], suppliers: ['F000002', 'F000003'] } }) });
     assert.equal(companionAlias(settings).id, 'consumption-tracker');
     const list = servicesOf(settings);
     assert.deepEqual(list.map((s) => s.id), ['consumption-tracker'], 'one service');

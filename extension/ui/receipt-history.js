@@ -1,6 +1,7 @@
 // A PO's receipts on its page (1.49, lib/receipt-history.js): newest first, each with what can be done with it. From
 // 1.51, the receipts Talentia keeps, as its "Révision" page lists them, each with the invoices matched to it: an invoice
-// opens in Yooz, in a new tab (Talentia holds a link to it, not the file; lib/order-history.js yoozLink). A month
+// opens in the invoice capture service it is held in, in a new tab, when the organization's settings name it (1.81;
+// Talentia holds a link to it, not the file; lib/order-history.js invoiceLink). A month
 // finance validated (assumed from Settings' validation day) shows a grayed "Validated by finance"; Talentia's latest
 // receipt, while its month is not validated, can be cancelled ("Réception Annulation", which takes back the latest receipt
 // only, observed): after a confirmation, once per PO across tabs, checked on Talentia's list before and after. Earlier
@@ -14,7 +15,7 @@ import { displayMoney, displayDate, displayNumber, todayIso, dateFormat, localeO
 import { receiptRows, cancellableOf } from '../lib/receipt-history.js';
 import { monthsOfOrder, validationDayOf, dayOfMonthText } from '../lib/receipt-months.js';
 import { receiptsOf, receiptJournal, unconfirmedCancel } from '../lib/receipts.js';
-import { yoozLink } from '../lib/order-history.js';
+import { invoiceLink, invoiceLinkServices } from '../lib/order-history.js';
 import { openExternal } from './open.js';
 import { personEl, nameOfLogin } from './people.js';
 
@@ -73,7 +74,7 @@ export function receiptHistory(ctx, order, { units = () => null, onChanged = nul
   let historyError = null;
   let reading = false;
   let reads = 0;
-  // Each invoice's Yooz links, once read (by its id).
+  // Each invoice's links PO Boost may open ({ url, name }), once read (by its id).
   const links = new Map();
 
   async function load() {
@@ -129,21 +130,30 @@ export function receiptHistory(ctx, order, { units = () => null, onChanged = nul
     if (history) settle(history, readAt);
   }
 
-  // An invoice's file in Yooz, in a new tab: Talentia's list of its attachments read now (once per invoice and page).
+  // The names of the services invoices may be opened in, as one text ("Invoices", "Invoices or Archive").
+  const serviceNames = (list) => [...new Set(list.map((l) => l.name))].join(lang === 'fr' ? ' ou ' : ' or ');
+
+  // An invoice's file in its capture service, in a new tab: Talentia's list of its attachments read now (once per
+  // invoice and page). Only links to a service the organization's settings name are opened.
   async function openInvoice(inv) {
     let found = links.get(inv.id);
     if (!found) {
       const files = await ctx.service.invoiceFiles(order, inv);
-      found = { links: [...new Set(files.map((f) => yoozLink(f.link)).filter(Boolean))], files: files.length };
+      const seen = new Map();
+      for (const f of files) {
+        const l = invoiceLink(f.link);
+        if (l && !seen.has(l.url)) seen.set(l.url, l);
+      }
+      found = { links: [...seen.values()], files: files.length };
       links.set(inv.id, found);
     }
     if (disposed) return;
-    if (found.links.length === 1) return openTab(found.links[0]);
-    if (!found.links.length) return toast(t(found.files ? 'rh.inv.notYooz' : 'rh.inv.none', { number: inv.number }), 'bad', 9000);
+    if (found.links.length === 1) return openTab(found.links[0].url);
+    if (!found.links.length) return toast(t(found.files ? 'rh.inv.notLink' : 'rh.inv.none', { number: inv.number, name: serviceNames(invoiceLinkServices()) }), 'bad', 9000);
     const m = openModal({
       title: t('rh.inv.pickTitle', { number: inv.number }), size: 'sm', testId: 'rh-invoice-files',
-      content: h('div', { class: 'stack' }, h('p', { style: { margin: 0 } }, t('rh.inv.pickText')),
-        ...found.links.map((url, i) => h('a', { class: 'btn sm', href: url, target: '_blank', rel: 'noopener noreferrer', 'data-testid': 'rh-invoice-file', onclick: () => m.close() },
+      content: h('div', { class: 'stack' }, h('p', { style: { margin: 0 } }, t('rh.inv.pickText', { name: serviceNames(found.links) })),
+        ...found.links.map((l, i) => h('a', { class: 'btn sm', href: l.url, target: '_blank', rel: 'noopener noreferrer', 'data-testid': 'rh-invoice-file', onclick: () => m.close() },
           icon('external', { size: 14 }), t('rh.inv.file', { n: i + 1 })))),
     });
   }
@@ -206,10 +216,13 @@ export function receiptHistory(ctx, order, { units = () => null, onChanged = nul
 
   // An invoice under its receipt: its number, day and amount, and how to see it.
   function invoiceRow(inv) {
-    const open = inv.files
-      ? h('button', { type: 'button', class: 'btn sm', 'data-testid': 'rh-invoice-open', 'data-tip': t('rh.openInvoiceTip'), onclick: busyClick(() => openInvoice(inv).catch((err) => toast(errorText(err), 'bad', 9000))) },
-        icon('external', { size: 14 }), t('rh.openInvoice'))
-      : h('span', { class: 'muted', 'data-testid': 'rh-invoice-nofile', 'data-tip': t('rh.noInvoiceFileTip') }, t('rh.noInvoiceFile'));
+    const name = serviceNames(invoiceLinkServices());
+    const open = !inv.files
+      ? h('span', { class: 'muted', 'data-testid': 'rh-invoice-nofile', 'data-tip': t('rh.noInvoiceFileTip') }, t('rh.noInvoiceFile'))
+      : !name
+        ? h('span', { class: 'muted', 'data-testid': 'rh-invoice-talentia', 'data-tip': t('rh.invoiceInTalentiaTip') }, t('rh.invoiceInTalentia'))
+        : h('button', { type: 'button', class: 'btn sm', 'data-testid': 'rh-invoice-open', 'data-tip': t('rh.openInvoiceTip', { name }), onclick: busyClick(() => openInvoice(inv).catch((err) => toast(errorText(err), 'bad', 9000))) },
+          icon('external', { size: 14 }), t('rh.openInvoice', { name }));
     return h('tr', { class: 'rh-inv', 'data-testid': 'rh-invoice', 'data-number': inv.number },
       h('td', { class: 'nowrap' }, h('span', { class: 'rh-inv-name' }, icon('fileText', { size: 13 }), t('rh.invoice', { number: inv.number })), h('div', { class: 'sub' }, displayDate(inv.day, lang))),
       h('td', { class: 'num' }, money(inv.amount)),

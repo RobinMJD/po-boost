@@ -25,7 +25,7 @@ const shot = async (name) => {
   await app.screenshot({ path: path.join(shots, `${name}.png`) });
 };
 
-const COMPANIES = ['100001', '100002', '100003'];
+const COMPANIES = ['999001', '999002', '999003'];
 const PER_COMPANY = Number(process.env.PER || 5000);
 const daysAgo = (n) => todayIso(new Date(Date.now() - n * 864e5));
 // Received in full, each company's: 5,000 (15,000 in all), and one to receive.
@@ -58,7 +58,7 @@ after(async () => {
 
 test('a full list of 15,000 POs over three companies: read one company at a time to its total; every PO of the last company there', async () => {
   try {
-    await until(async () => (await closedCount('100003')) === PER_COMPANY, { what: 'the last company read in full', timeout: 180000 });
+    await until(async () => (await closedCount('999003')) === PER_COMPANY, { what: 'the last company read in full', timeout: 180000 });
   } catch (err) {
     console.log(await service(() => { const s = window.__poBoost.service; return JSON.stringify({ st: s.state.status, scope: s.scope, loading: !!s.closedLoading, pending: s.closedPending, closed: s.closedOrders && { n: s.closedOrders.orders.length, ok: s.closedOrders.ok, complete: s.closedOrders.complete, err: String(s.closedOrders.error || ''), parts: s.closedOrders.parts }, orders: (s.orders || []).length }); }));
     throw err;
@@ -85,18 +85,18 @@ test('a full list of 15,000 POs over three companies: read one company at a time
 });
 
 test('one company\'s full list failing: said on Purchase orders, Home, the data chip and Settings → Data (counts only); Read again', async () => {
-  await mock.setScenario({ listFailCompanies: ['100002'] });
+  await mock.setScenario({ listFailCompanies: ['999002'] });
   await app.getByTestId('data-chip').click();
   await app.getByTestId('data-refresh-full').click();
   const banner = app.getByTestId('orders-lists-partial');
   await banner.waitFor({ timeout: 120000 });
-  assert.deepEqual(await banner.getByTestId('lists-partial-item').evaluateAll((els) => els.map((e) => [e.dataset.list, e.dataset.company, e.dataset.reason])), [['all', '100002', 'failed']]);
-  assert.equal(await banner.getByTestId('lists-partial-item').innerText(), "Talentia's full list could not be read for 100002: POs received in full or closed may be missing.");
+  assert.deepEqual(await banner.getByTestId('lists-partial-item').evaluateAll((els) => els.map((e) => [e.dataset.list, e.dataset.company, e.dataset.reason])), [['all', '999002', 'failed']]);
+  assert.equal(await banner.getByTestId('lists-partial-item').innerText(), "Talentia's full list could not be read for 999002: POs received in full or closed may be missing.");
   // The others read in full, kept.
-  assert.equal(await closedCount('100003'), PER_COMPANY);
+  assert.equal(await closedCount('999003'), PER_COMPANY);
   await app.keyboard.press('Escape');
   assert.equal(await app.getByTestId('data-chip').getAttribute('data-partial'), 'true');
-  assert.match(await app.getByTestId('data-chip').getAttribute('title'), /Read in part:\nTalentia's full list could not be read for 100002/);
+  assert.match(await app.getByTestId('data-chip').getAttribute('title'), /Read in part:\nTalentia's full list could not be read for 999002/);
   await shot('v179-lists-partial');
   await app.getByTestId('nav-home').click();
   await app.getByTestId('home-lists-partial').waitFor();
@@ -106,12 +106,12 @@ test('one company\'s full list failing: said on Purchase orders, Home, the data 
   const card = app.getByTestId('list-reads');
   await card.waitFor();
   const rows = await card.getByTestId('lr-row').evaluateAll((els) => els.map((e) => [e.dataset.list, e.dataset.company, e.dataset.state]));
-  assert.deepEqual(rows.filter((r) => r[0] === 'all'), [['all', '100001', 'complete'], ['all', '100002', 'partial'], ['all', '100003', 'complete']]);
+  assert.deepEqual(rows.filter((r) => r[0] === 'all'), [['all', '999001', 'complete'], ['all', '999002', 'partial'], ['all', '999003', 'complete']]);
   await app.evaluate(() => { window.__copied = []; navigator.clipboard.writeText = async (text) => { window.__copied.push(text); }; });
   await card.getByTestId('lr-copy').click();
   const [text] = await app.evaluate(() => window.__copied);
-  assert.match(text, /all · 100002 · Talentia total \? · read 0 · PARTIAL \(failed\)/);
-  assert.match(text, new RegExp(`all · 100003 · Talentia total ${PER_COMPANY + 1} · read ${PER_COMPANY + 1} · complete`));
+  assert.match(text, /all · 999002 · Talentia total \? · read 0 · PARTIAL \(failed\)/);
+  assert.match(text, new RegExp(`all · 999003 · Talentia total ${PER_COMPANY + 1} · read ${PER_COMPANY + 1} · complete`));
   assert.equal(/Service|Open |jdoe|1000\.00/.test(text), false, 'counts only');
   await shot('v179-lists-diagnostics');
   // Read again, Talentia answering: said no more.
@@ -119,6 +119,6 @@ test('one company\'s full list failing: said on Purchase orders, Home, the data 
   await app.getByTestId('nav-orders').click();
   await app.getByTestId('orders-lists-partial-again').click();
   await app.getByTestId('orders-lists-partial').waitFor({ state: 'detached', timeout: 120000 });
-  assert.equal(await closedCount('100002'), PER_COMPANY);
+  assert.equal(await closedCount('999002'), PER_COMPANY);
   assert.deepEqual(scriptErrors, []);
 });

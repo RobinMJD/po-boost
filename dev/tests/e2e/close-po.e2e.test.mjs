@@ -22,7 +22,7 @@ const shot = async (name) => {
 
 const daysAgo = (n) => todayIso(new Date(Date.now() - n * 864e5));
 const po = (n, fields) => ({
-  numeroEngagement: n, fkFournisseur: 'F900607', raisonSocialeTiers: 'NORTHWIND IT', dateEngagement: daysAgo(120), dateValidation: daysAgo(118), isSolde: 'false', ...fields,
+  numeroEngagement: n, fkFournisseur: 'SUP-TEST-1', raisonSocialeTiers: 'NORTHWIND IT', dateEngagement: daysAgo(120), dateValidation: daysAgo(118), isSolde: 'false', ...fields,
 });
 const ORDERS = [
   // Marked received at 91 %, and less invoiced than received: never closed by PO Boost.

@@ -27,16 +27,14 @@ const today = localDay(now);
 const month = localMonth(now);
 const lastDay = localDay(new Date(now.getFullYear(), now.getMonth() + 1, 0));
 const lastMonthDay = localDay(new Date(now.getFullYear(), now.getMonth(), 0));
-const ZERO = '00000000-0000-0000-0000-000000000000';
 const COMPANION = {
   protocol: 1, name: 'Example tracker', url: 'https://companion.example.com', apiBase: '/api/po-boost/v1',
-  auth: { type: 'entra', tenant: ZERO, clientId: ZERO, scope: `api://${ZERO}/example-tracker/PoBoost.Sync` },
   features: { fileExchange: true, snapshotPush: false, receiptAcks: false, receiptPlan: false, peopleNames: false, invoicesInSnapshot: false },
-  scope: { companies: ['100001'], suppliers: ['F900607', 'F900106'] },
+  scope: { companies: ['999001'], suppliers: ['SUP-TEST-1', 'SUP-TEST-3'] },
 };
 // The organization's receipt defaults (1.69): the year-end month due on the 16th.
 const RECEIPTS = { yearEndDay: 16 };
-const approved = (n, fields) => ({ numeroEngagement: n, libelle: `Companion ${n}`, statusEngagement: '2', fkFournisseur: 'F900607', raisonSocialeTiers: 'NORTHWIND IT', ...fields });
+const approved = (n, fields) => ({ numeroEngagement: n, libelle: `Companion ${n}`, statusEngagement: '2', fkFournisseur: 'SUP-TEST-1', raisonSocialeTiers: 'NORTHWIND IT', ...fields });
 const ORDERS = [
   // 20 days at 800, 5 received: the plan approves 6 more.
   approved('97101', { montantEngage: 16000, montantReception: 4000, dateEngagement: lastMonthDay, dateReception: lastMonthDay, receptionBy: 'jdoe',
@@ -44,28 +42,28 @@ const ORDERS = [
   // 10 days at 700, 2 received since the plan (which says none): refused.
   approved('97102', { montantEngage: 7000, montantReception: 1400, dateEngagement: lastMonthDay, dateReception: lastMonthDay, receptionBy: 'jdoe',
     lines: [{ quantite: 10, prixUnitaire: 700, fkUniteOeuvre: 'J', montantReceptionne: 1400, quantiteReceptionne: 2 }] }),
-  approved('97103', { fkFournisseur: 'F900106', raisonSocialeTiers: 'FABRIKAM', montantEngage: 9000, dateEngagement: lastMonthDay,
+  approved('97103', { fkFournisseur: 'SUP-TEST-3', raisonSocialeTiers: 'FABRIKAM', montantEngage: 9000, dateEngagement: lastMonthDay,
     lines: [{ quantite: 10, prixUnitaire: 900, fkUniteOeuvre: 'J' }] }),
   // A colleague's, received in full: in the scope, whatever the user's view (1.76.2). Received automatically by Talentia
   // (1.79: its isReceptionManuelle false).
   approved('97106', { isReceptionManuelle: 'false', statusEngagement: '3', fkDemandeur: 'someone', createdBy: 'someone', montantEngage: 3000, montantReception: 3000, dateEngagement: lastMonthDay, dateReception: lastMonthDay, receptionBy: 'someone',
     lines: [{ quantite: 3, prixUnitaire: 1000, fkUniteOeuvre: 'J', montantReceptionne: 3000, quantiteReceptionne: 3 }] }),
   // Another supplier: not in the companion's scope.
-  approved('97104', { fkFournisseur: 'F900105', raisonSocialeTiers: 'CONTOSO SECURITY', montantEngage: 5000, dateEngagement: lastMonthDay,
+  approved('97104', { fkFournisseur: 'SUP-TEST-2', raisonSocialeTiers: 'CONTOSO SECURITY', montantEngage: 5000, dateEngagement: lastMonthDay,
     lines: [{ quantite: 5, prixUnitaire: 1000, fkUniteOeuvre: 'J' }] }),
 ];
 const lineOf = (po) => String(mock.state.orders.find((o) => o.raw.numeroEngagement === po).lines[0].id);
 const orderOf = (po) => mock.state.orders.find((o) => o.raw.numeroEngagement === po);
 
 function planFile() {
-  const item = (ref, po, fields) => ({ ref, revision: 1, company: '100001', poNumber: po, lineId: po === '97105' ? '90009999' : lineOf(po), unit: 'day', ...fields });
+  const item = (ref, po, fields) => ({ ref, revision: 1, company: '999001', poNumber: po, lineId: po === '97105' ? '90009999' : lineOf(po), unit: 'day', ...fields });
   return {
     schema: 'companion.receipt-plan', version: 1, month, generatedAt: planGeneratedAt(), closesOn: lastDay, futureField: 'ignored',
     items: [
       item('rp_a', '97101', { status: 'approved', quantity: 6, lineReceivedAtPlan: 5, components: { approvedThisMonth: 6, carriedOver: 0, advanceUsed: 0 }, people: [{ ref: 'p_1', name: 'Jane ROE' }] }),
       item('rp_b', '97102', { status: 'approved', quantity: 3, lineReceivedAtPlan: 0 }),
       item('rp_c', '97103', { status: 'confirmed', quantity: 4, lineReceivedAtPlan: 0, waitingFor: 'approval' }),
-      { ref: 'rp_d', revision: 1, status: 'needs_attention', reason: 'amendment_pending', company: '100001', poNumber: '97103', lineId: null, unit: 'day', quantity: null },
+      { ref: 'rp_d', revision: 1, status: 'needs_attention', reason: 'amendment_pending', company: '999001', poNumber: '97103', lineId: null, unit: 'day', quantity: null },
       item('rp_e', '97105', { status: 'approved', quantity: 2, lineReceivedAtPlan: 0 }),
     ],
   };
@@ -163,7 +161,7 @@ test('a receipt plan imported: its review opens (ready, blocked, waiting, not fo
   // A plan from a file (1.79.1): refreshed by a newer file, never read from a site.
   const refresh = lineOfRef('rp_b').getByTestId('rv-refresh-line');
   assert.deepEqual([await refresh.getAttribute('data-kind'), await refresh.innerText()], ['file', 'Import a newer plan file…']);
-  assert.match(await review.getByTestId('rv-not-found').innerText(), /PO 97105 \(company 100001\)/);
+  assert.match(await review.getByTestId('rv-not-found').innerText(), /PO 97105 \(company 999001\)/);
   assert.equal(await review.getByTestId('rv-send-next').count(), 0, 'the companion takes no results');
   await shot('c3-plan-review');
   // The user confirms; the receipt is entered as any other, by quantity.
@@ -182,7 +180,7 @@ test('a receipt plan imported: its review opens (ready, blocked, waiting, not fo
   assert.equal(await banner.getAttribute('data-month'), month);
   assert.equal(await banner.getByTestId('plan-counts').innerText(), '3 approved · 1 waiting for approval · 1 needs attention');
   await banner.getByTestId('plan-not-found').waitFor({ timeout: 20000 });
-  assert.match(await banner.getByTestId('plan-not-found').innerText(), /Not found in your Talentia lists: PO 97105 \(100001, 1 item\)/);
+  assert.match(await banner.getByTestId('plan-not-found').innerText(), /Not found in your Talentia lists: PO 97105 \(999001, 1 item\)/);
   assert.deepEqual(await table.locator('tr[data-po="97103"]').getByTestId('plan-chip').allInnerTexts(),
     ['4 days waiting for approval', 'Needs attention: a change is waiting for approval']);
   assert.equal(await table.locator('tr[data-po="97104"]').getByTestId('plan-chip').count(), 0);
@@ -263,7 +261,7 @@ test('Reports → Export for companion: every PO of its scope (a colleague\'s to
   await app.getByTestId('nav-reports').click();
   await card.getByTestId('rp-companion-export').click();
   await dialog.getByTestId('cx-ready').waitFor({ timeout: 60000 });
-  assert.equal(await dialog.getByTestId('cx-partial-company').innerText().then((x) => x.split(' (')[0]), 'Only part of 100001\'s POs could be read: the export will miss the others.');
+  assert.equal(await dialog.getByTestId('cx-partial-company').innerText().then((x) => x.split(' (')[0]), 'Only part of 999001\'s POs could be read: the export will miss the others.');
   assert.equal(await dialog.getByTestId('cx-start').innerText(), 'Export anyway');
   await shot('c6-export-partial');
   await dialog.getByTestId('cx-cancel').click();

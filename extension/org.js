@@ -6,6 +6,8 @@ import { ORG_KEY, storedOrgSettings, lineSeedsOf, vdocOrdersUrl } from './lib/or
 import { setVdocSettings } from './lib/vdoc/settings.js';
 import { setLineSeeds } from './lib/talentia/line-seed.js';
 import { setOrgDefaults } from './lib/org-defaults.js';
+import { setDayRateRange } from './lib/companion-days.js';
+import { setInvoiceLinks } from './lib/order-history.js';
 import { useDemoArea, KEYS } from './lib/store.js';
 
 // Development builds talk to the local mock (http: CONFIG.insecure, dev/scripts/build-dev.mjs); a released PO Boost only
@@ -26,6 +28,9 @@ if (ORG) {
   setLineSeeds(lineSeedsOf(ORG));
   // The organization's defaults of the receipts settings (1.69): what applies until the user chooses.
   setOrgDefaults(ORG.receipts);
+  setDayRateRange(ORG.receipts?.dayRateRange);
+  // The invoice capture services an invoice's file may be opened in (1.81): none unless the settings name one.
+  setInvoiceLinks(ORG.invoiceLinks);
   // The demo's data never mixes with the user's own: it lives in this page, with the demo's templates (lib/store.js).
   if (ORG.demo) {
     const { DEMO_TEMPLATES } = await import('./lib/demo/scenario.js');

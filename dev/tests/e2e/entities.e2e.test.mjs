@@ -31,12 +31,12 @@ const plus = (iso, n) => localDay(new Date(Number(iso.slice(0, 4)), Number(iso.s
 const lastDayOf = (y, m) => new Date(y, m + 1, 0).getDate();
 const yearAgo = localDay(new Date(now.getFullYear() - 1, now.getMonth(), Math.min(now.getDate(), lastDayOf(now.getFullYear() - 1, now.getMonth()))));
 
-const NORTHWIND = { fkFournisseur: 'F900607', raisonSocialeTiers: 'NORTHWIND IT', libelleTiersCourt: 'NORTHWIND IT' };
-const CONTOSO = { fkFournisseur: 'F900105', raisonSocialeTiers: 'CONTOSO SECURITY', libelleTiersCourt: 'CONTOSO SECURITY' };
-const FABRIKAM = { fkFournisseur: 'F900106', raisonSocialeTiers: 'FABRIKAM', libelleTiersCourt: 'FABRIKAM' };
-const ADATUM = { fkFournisseur: 'F900101', raisonSocialeTiers: 'ADATUM CONSULTING', libelleTiersCourt: 'ADATUM CONSULTI' };
+const NORTHWIND = { fkFournisseur: 'SUP-TEST-1', raisonSocialeTiers: 'NORTHWIND IT', libelleTiersCourt: 'NORTHWIND IT' };
+const CONTOSO = { fkFournisseur: 'SUP-TEST-2', raisonSocialeTiers: 'CONTOSO SECURITY', libelleTiersCourt: 'CONTOSO SECURITY' };
+const FABRIKAM = { fkFournisseur: 'SUP-TEST-3', raisonSocialeTiers: 'FABRIKAM', libelleTiersCourt: 'FABRIKAM' };
+const ADATUM = { fkFournisseur: 'SUP-TEST-4', raisonSocialeTiers: 'ADATUM CONSULTING', libelleTiersCourt: 'ADATUM CONSULTI' };
 const po = (n, supplier, extra) => ({
-  numeroEngagement: n, libelle: `Entities ${n}`, statusEngagement: '2', fkCodeService: 'IT_DIGITAL', montantReception: 0, montantFacture: '0', ...supplier, ...extra,
+  numeroEngagement: n, libelle: `Entities ${n}`, statusEngagement: '2', fkCodeService: 'TEST-ENTITY', montantReception: 0, montantFacture: '0', ...supplier, ...extra,
 });
 const received = (n, supplier, extra) => po(n, supplier, { statusEngagement: '3', valueSatut: 'Réceptionné', montantReception: extra.montantEngage, receptionBy: 'jdoe', ...extra });
 // NORTHWIND IT: one PO behind its period, one approved today, one received in full last year (in Talentia's full list
@@ -52,7 +52,7 @@ const ORDERS = [
     receptionBy: 'jdoe', fkCodeService: 'IT_INFRA' }),
 ];
 // NORTHWIND IT's ordered amount by calendar (fiscal) year.
-const northwindYears = ORDERS.filter((o) => o.fkFournisseur === 'F900607').reduce((m, o) => {
+const northwindYears = ORDERS.filter((o) => o.fkFournisseur === 'SUP-TEST-1').reduce((m, o) => {
   const y = o.dateEngagement.slice(0, 4);
   m[y] = (m[y] || 0) + o.montantEngage;
   return m;
@@ -108,7 +108,7 @@ test('supplier page: opened from a PO list, every PO of the supplier across fisc
   await row.waitFor({ timeout: 30000 });
   const link = row.locator('td.col-supplier [data-testid="entity-link"]');
   assert.equal(await link.getAttribute('data-kind'), 'supplier');
-  assert.match(await link.getAttribute('href'), /^#supplier\?code=F900607&company=\d+$/);
+  assert.match(await link.getAttribute('href'), /^#supplier\?code=SUP-TEST-1&company=\d+$/);
   assert.equal(await link.getAttribute('title'), 'Open the page of supplier NORTHWIND IT');
   // Keyboard: the link is reached and followed like any link.
   await link.focus();
@@ -117,7 +117,7 @@ test('supplier page: opened from a PO list, every PO of the supplier across fisc
   await page.waitFor();
   assert.equal(await app.getByTestId('nav-departments').getAttribute('aria-current'), null, 'reached by links, not a menu entry');
   assert.equal(await page.getByTestId('sup-name').innerText(), 'NORTHWIND IT');
-  assert.match(await page.getByTestId('sup-sub').innerText(), /^Code F900607 · Company \d+$/);
+  assert.match(await page.getByTestId('sup-sub').innerText(), /^Code SUP-TEST-1 · Company \d+$/);
   // Talentia's full list read: last year's PO received in full counts.
   await page.getByTestId('sup-coverage').getByTestId('full-list-at').waitFor({ timeout: 30000 });
   await page.getByTestId('sup-scope-all').click();
@@ -134,7 +134,7 @@ test('supplier page: opened from a PO list, every PO of the supplier across fisc
   // Typical delays: approval 2 days for both approved before today (0 for today's), first receipt 30 days for last year's.
   assert.equal(await page.getByTestId('sup-delay-approval').getAttribute('data-median'), '2');
   assert.match(await page.getByTestId('sup-delay-approval').innerText(), /Creation to approval\s+2 days\s+median of 3 POs/);
-  assert.deepEqual(await page.getByTestId('sup-department').evaluateAll((rows) => rows.map((r) => r.dataset.key)), ['IT_DIGITAL']);
+  assert.deepEqual(await page.getByTestId('sup-department').evaluateAll((rows) => rows.map((r) => r.dataset.key)), ['TEST-ENTITY']);
   // A key figure opens its POs; a PO opens its details there.
   await page.getByTestId('sup-kpi-toReceive').click();
   const drill = app.getByTestId('ent-drill');
@@ -148,7 +148,7 @@ test('supplier page: opened from a PO list, every PO of the supplier across fisc
   const details = app.getByTestId('po-details').getByTestId('pd-panel-details');
   assert.equal(await details.locator('[data-testid="entity-link"][data-kind="supplier"]').innerText(), 'NORTHWIND IT');
   const pdDepartment = details.locator('[data-testid="entity-link"][data-kind="department"]');
-  assert.equal(await pdDepartment.innerText(), 'IT_DIGITAL');
+  assert.equal(await pdDepartment.innerText(), 'TEST-ENTITY');
   await pdDepartment.click();
   await app.getByTestId('department-page').waitFor();
   assert.equal(await app.getByTestId('po-details').count(), 0);
@@ -170,7 +170,7 @@ test('supplier page: opened from a PO list, every PO of the supplier across fisc
   // In French.
   await app.getByTestId('lang-fr').click();
   await page.getByRole('heading', { name: 'Totaux par exercice' }).waitFor();
-  assert.match(await page.getByTestId('sup-sub').innerText(), /^Code F900607 · Société \d+$/);
+  assert.match(await page.getByTestId('sup-sub').innerText(), /^Code SUP-TEST-1 · Société \d+$/);
   await shot('supplier-page-fr');
   await app.getByTestId('lang-en').click();
   await page.getByRole('heading', { name: 'Totals per fiscal year' }).waitFor();
@@ -185,16 +185,16 @@ test('department scorecards: ordered, received against time, this month, approva
   await page.getByTestId('dep-period').selectOption('all');
   const row = (key) => page.locator(`[data-testid="dep-row"][data-key="${key}"]`);
   await row('FINANCE').waitFor({ timeout: 30000 });
-  // IT_DIGITAL: 97201 has 8 % received with half its period gone: behind. IT_INFRA: 97223 on pace.
-  assert.equal(await row('IT_DIGITAL').getAttribute('data-pace'), 'behind');
+  // TEST-ENTITY: 97201 has 8 % received with half its period gone: behind. IT_INFRA: 97223 on pace.
+  assert.equal(await row('TEST-ENTITY').getAttribute('data-pace'), 'behind');
   assert.equal(await row('IT_INFRA').getAttribute('data-pace'), 'onTrack');
-  assert.match(await row('IT_DIGITAL').getByTestId('dep-pace').innerText(), /Behind[\s\S]*8% received · 5\d% of time gone/);
+  assert.match(await row('TEST-ENTITY').getByTestId('dep-pace').innerText(), /Behind[\s\S]*8% received · 5\d% of time gone/);
   assert.equal(await row('IT_INFRA').getByTestId('dep-approvals').getAttribute('data-count'), '1');
   assert.match(await row('IT_INFRA').getByTestId('dep-approvals').innerText(), /1\s+oldest: 15 days/);
   assert.equal(await row('FINANCE').getByTestId('dep-dormant').getAttribute('data-count'), '1');
   assert.equal(Number(await row('FINANCE').getByTestId('dep-ordered').getAttribute('data-value')), 13000, 'last year\'s received in full counts in All');
   // Signed in: this month's receipts, as Home counts them.
-  assert.notEqual(await row('IT_DIGITAL').getByTestId('dep-receipts').innerText(), '—');
+  assert.notEqual(await row('TEST-ENTITY').getByTestId('dep-receipts').innerText(), '—');
   // A figure opens its POs.
   await row('FINANCE').getByTestId('dep-open-dormant').click();
   const drill = app.getByTestId('ent-drill');
@@ -208,14 +208,14 @@ test('department scorecards: ordered, received against time, this month, approva
   await app.getByTestId('po-details').waitFor();
   await app.keyboard.press('Escape');
   await app.getByTestId('po-details').waitFor({ state: 'detached' });
-  await row('IT_DIGITAL').getByTestId('dep-open-pace').click();
+  await row('TEST-ENTITY').getByTestId('dep-open-pace').click();
   await drill.waitFor();
   assert.deepEqual(await drill.getByTestId('ent-drill-po').evaluateAll((rows) => rows.map((r) => r.dataset.po)), ['97201']);
   await drill.getByTestId('ent-drill-close').click();
   await drill.waitFor({ state: 'detached' });
   // Sortable: the furthest behind first (97222's period, from its dates, is almost over).
   await page.getByTestId('sort-pace').click();
-  assert.deepEqual(await page.getByTestId('dep-row').evaluateAll((rows) => rows.map((r) => r.dataset.key)), ['FINANCE', 'IT_DIGITAL', 'IT_INFRA']);
+  assert.deepEqual(await page.getByTestId('dep-row').evaluateAll((rows) => rows.map((r) => r.dataset.key)), ['FINANCE', 'TEST-ENTITY', 'IT_INFRA']);
   assert.deepEqual(await auditUi(), [], 'scorecards');
   await shot('departments');
   // Export: one sheet, a row per department.
@@ -224,7 +224,7 @@ test('department scorecards: ordered, received against time, this month, approva
     await app.getByTestId('dep-export-xlsx').click();
   }));
   assert.deepEqual(sheetsOf(xlsx), ['Departments']);
-  assert.match(xlsx['xl/worksheets/sheet1.xml'], /<t>Received against time<\/t>[\s\S]*<t>FINANCE<\/t>[\s\S]*<t>IT_DIGITAL<\/t>[\s\S]*<t>Behind<\/t>/);
+  assert.match(xlsx['xl/worksheets/sheet1.xml'], /<t>Received against time<\/t>[\s\S]*<t>FINANCE<\/t>[\s\S]*<t>TEST-ENTITY<\/t>[\s\S]*<t>Behind<\/t>/);
   const csv = await download(async () => {
     await page.getByTestId('dep-export').click();
     await app.getByTestId('dep-export-csv').click();
@@ -233,13 +233,13 @@ test('department scorecards: ordered, received against time, this month, approva
   assert.match(await readFile(await csv.path(), 'utf8'), /^\uFEFFDepartment,POs,Ordered,Received,Still to receive,% received,% of time gone,Received against time,/);
 
   // A department's page: its figures, top suppliers, people and POs.
-  await row('IT_DIGITAL').getByTestId('entity-link').click();
+  await row('TEST-ENTITY').getByTestId('entity-link').click();
   const dpt = app.getByTestId('department-page');
   await dpt.waitFor();
   assert.equal(await app.getByTestId('nav-departments').getAttribute('aria-current'), 'page');
-  assert.equal(await dpt.getByTestId('dpt-name').innerText(), 'IT_DIGITAL');
+  assert.equal(await dpt.getByTestId('dpt-name').innerText(), 'TEST-ENTITY');
   await waitUntil(() => document.querySelector('[data-testid="dpt-kpi-pace"]')?.dataset.status === 'behind');
-  assert.deepEqual(await dpt.getByTestId('dpt-suppliers-row').evaluateAll((rows) => rows.map((r) => r.dataset.key)), ['F900607']);
+  assert.deepEqual(await dpt.getByTestId('dpt-suppliers-row').evaluateAll((rows) => rows.map((r) => r.dataset.key)), ['SUP-TEST-1']);
   assert.equal(await dpt.getByTestId('dpt-people-row').count(), 1);
   assert.equal(await dpt.getByTestId('dpt-period').inputValue(), 'all', 'the period chosen stays for the tab');
   assert.deepEqual(await dpt.getByTestId('dpt-pos-table-row').evaluateAll((rows) => rows.map((r) => r.dataset.po).sort()), ['97201', '97202', '97211']);
@@ -268,11 +268,11 @@ test('quick search finds suppliers and departments and opens their pages; turned
   await palette.getByTestId('palette-input').fill('fabrikam');
   const option = palette.locator('[data-testid="palette-option"][data-kind="entity"]').first();
   await option.waitFor();
-  assert.match(await option.innerText(), /FABRIKAM\s+Supplier · F900106 · 2 POs/);
+  assert.match(await option.innerText(), /FABRIKAM\s+Supplier · SUP-TEST-3 · 2 POs/);
   await shot('quick-search', { fullPage: false });
   await palette.getByTestId('palette-input').press('Enter');
-  await app.getByTestId('supplier-page').waitFor();
-  assert.equal(await app.getByTestId('sup-name').innerText(), 'FABRIKAM');
+  // The supplier's page drawn (another supplier's may still be shown a moment).
+  await app.waitForFunction(() => document.querySelector('[data-testid="sup-name"]')?.textContent === 'FABRIKAM', null, { timeout: 10000 });
   await app.keyboard.press('Control+K');
   await palette.waitFor();
   await palette.getByTestId('palette-input').fill('finance');
@@ -294,7 +294,7 @@ test('quick search finds suppliers and departments and opens their pages; turned
   await row.waitFor({ timeout: 20000 });
   assert.equal(await row.locator('td.col-supplier').innerText(), 'NORTHWIND IT');
   assert.equal(await row.locator('[data-testid="entity-link"]').count(), 0);
-  await app.evaluate(() => { location.hash = '#supplier?code=F900607'; });
+  await app.evaluate(() => { location.hash = '#supplier?code=SUP-TEST-1'; });
   await waitUntil(() => !location.hash.startsWith('#supplier'));
   assert.equal(await app.getByTestId('supplier-page').count(), 0, 'a page turned off does not show');
   await app.getByTestId('nav-settings').click();

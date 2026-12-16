@@ -6,12 +6,13 @@
 // remembered.
 import { h, icon, keepFocus } from './dom.js';
 import { openModal, toast, busyClick } from './components.js';
-import { t, tn } from '../lib/i18n.js';
+import { t, tn, getLanguage } from '../lib/i18n.js';
+import { displayNumber } from '../lib/format.js';
 import { STAGE_COLUMNS, columnsOf, exportColumnsOf, withExportColumns } from '../lib/stages.js';
 import { COLUMNS, exportTable } from './po-columns.js';
 import { saveTables } from './exports.js';
 import { recall, remember } from '../lib/prefs-memory.js';
-import { collectOrderLines, linesTable, minutesLeft } from '../lib/po-lines-export.js';
+import { collectOrderLines, linesTable, minutesLeft, linesToRead, MANY_LINE_READS } from '../lib/po-lines-export.js';
 import { orderKey } from '../lib/po-key.js';
 import { lineRefOf } from '../lib/budget-ledger.js';
 
@@ -75,6 +76,14 @@ export function exportOrdersDialog(ctx, { stage, rows, name, env, selection = fa
     lines: what('lines', 'list', t('xl.lines'), t('xl.linesText')),
   };
   options.shown.text.textContent = t('xc.shownText', { names: names(shown) });
+  // Many POs whose lines Talentia must give (1.81): how long that may take, said before it starts.
+  const lineItems = () => rows.map((r) => ({ key: r.key || orderKey(r.o), order: r.o, readable: readable(ctx, r) }));
+  const toRead = linesToRead(ctx.service, lineItems());
+  const long = h('div', { class: 'banner warn', 'data-testid': 'xl-long', hidden: true }, icon('clock'),
+    h('div', { class: 'grow' }, (() => {
+      const min = minutesLeft(toRead);
+      return t('xl.long', { n: displayNumber(toRead, getLanguage()), time: min >= 120 ? t('xl.longHours', { n: Math.round(min / 60) }) : t('xl.longMinutes', { n: min }) });
+    })()));
 
   const list = h('ol', { class: 'cols-list xc-list', 'data-testid': 'xc-list', 'aria-label': t('xc.chosen') });
   const count = h('span', { class: 'xc-count', 'data-testid': 'xc-count' });
@@ -106,6 +115,7 @@ export function exportOrdersDialog(ctx, { stage, rows, name, env, selection = fa
       o.input.checked = (value === 'lines') === withLines;
       o.el.classList.toggle('on', o.input.checked);
     }
+    long.hidden = !withLines || toRead < MANY_LINE_READS;
     options.chosen.text.textContent = picked && ids.length ? names(ids) : t('xc.chosenNew');
     picker.hidden = use !== 'chosen';
     count.textContent = tn('xc.count', ids.length);
@@ -166,7 +176,7 @@ export function exportOrdersDialog(ctx, { stage, rows, name, env, selection = fa
   // ----- with lines (1.69): each PO's lines, kept ones reused, the others read one at a time; Stop keeps what was read.
   const ctrl = new AbortController();
   async function runWithLines(format, cols) {
-    const items = rows.map((r) => ({ key: r.key || orderKey(r.o), order: r.o, readable: readable(ctx, r) }));
+    const items = lineItems();
     const bar = h('progress', { max: '1', value: '0', 'data-testid': 'xl-progress', 'aria-label': t('xl.reading') });
     const step = h('div', { class: 'muted', 'data-testid': 'xl-step' }, t('cx.starting'));
     const eta = h('div', { class: 'muted', 'data-testid': 'xl-eta' });
@@ -237,6 +247,7 @@ export function exportOrdersDialog(ctx, { stage, rows, name, env, selection = fa
     content: h('div', null,
       h('p', { class: 'help', style: { marginTop: 0 }, 'data-testid': 'xc-lead' }, selection ? tn('xc.leadSelection', rows.length) : tn('xc.lead', rows.length)),
       h('fieldset', { class: 'xc-use xc-what' }, h('legend', { class: 'sr-only' }, t('xl.what')), h('div', { class: 'view-opts' }, whats.po.el, whats.lines.el)),
+      long,
       h('fieldset', { class: 'xc-use' }, h('legend', { class: 'sr-only' }, t('xc.columns')), h('div', { class: 'view-opts' }, options.shown.el, options.chosen.el)),
       picker),
     footer: [hint, h('button', { type: 'button', class: 'btn ghost', 'data-testid': 'xc-cancel', onclick: () => m.close() }, t('g.cancel')), csvBtn, xlsxBtn],

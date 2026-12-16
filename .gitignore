@@ -8,3 +8,9 @@ test-results/
 *.log
 dev/.scratch/
 *.zip
+# A node_modules link (not a folder), environment files, screenshots and captures kept out of the repository.
+node_modules
+.env
+.env.*
+.e2e-shots/
+*.pcap

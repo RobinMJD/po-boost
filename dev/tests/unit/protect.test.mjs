@@ -14,11 +14,11 @@ const roundTrip = (file) => JSON.parse(toJsonText(file));
 
 async function backup() {
   const draft = {
-    ...newDraft({ company: '100001' }), id: 'd_1', createdAt: NOW, updatedAt: NOW, description: 'Data Engineer - A. MARTIN',
-    supplier: { code: 'F900607', label: 'NORTHWIND IT' }, copiedFrom: { kind: 'talentia', label: 'PO 95890' },
+    ...newDraft({ company: '999001' }), id: 'd_1', createdAt: NOW, updatedAt: NOW, description: 'Data Engineer - A. MARTIN',
+    supplier: { code: 'SUP-TEST-1', label: 'NORTHWIND IT' }, copiedFrom: { kind: 'talentia', label: 'PO 95890' },
     lines: [{ category: null, subcategory: null, item: null, description: 'Licences', quantity: 2, unit: null, unitPrice: 150 }],
   };
-  const poMarks = { tags: [{ id: 'g_a', name: 'Morgan', color: 'violet' }], pos: { '100001|95890': { fav: true, tags: ['g_a'], desc: 'FIN-IT-00042 - Fabrikam', at: NOW } }, pending: [] };
+  const poMarks = { tags: [{ id: 'g_a', name: 'Morgan', color: 'violet' }], pos: { '999001|95890': { fav: true, tags: ['g_a'], desc: 'FIN-IT-00042 - Fabrikam', at: NOW } }, pending: [] };
   const stored = { templates: [{ id: 't_1', name: 'Licences 2026', createdAt: NOW, draft: { ...draft, id: 'd_t' } }], drafts: { d_1: draft }, poMarks };
   const { section } = await exportMarks({ marks: poMarks }, { salt: 'abcdefghijklmnop' });
   return buildBackup(stored, { appVersion: '1.11.0', now: NOW, marks: section }).file;
@@ -60,7 +60,7 @@ describe('backups protected by a password', () => {
     // show by chance: checked as bytes, which hold no text of the backup.
     for (const part of ['salt', 'iv', 'data']) assert.match(locked.protected[part], /^[A-Za-z0-9_-]+$/, part);
     const readable = toJsonText({ ...locked, protected: { ...locked.protected, salt: '', iv: '', data: '' } });
-    for (const leak of ['95890', 'MARTIN', 'Licences', 'Morgan', 'F900607', '100001', '2026-11-27', '1.11.0']) assert.ok(!readable.includes(leak), leak);
+    for (const leak of ['95890', 'MARTIN', 'Licences', 'Morgan', 'SUP-TEST-1', '999001', '2026-11-27', '1.11.0']) assert.ok(!readable.includes(leak), leak);
     const bytes = Buffer.from(locked.protected.data, 'base64url');
     for (const leak of ['po-boost-backup', 'Data Engineer', 'FIN-IT-00042', 'Licences 2026']) assert.ok(!bytes.includes(leak), `${leak} (bytes)`);
     assert.ok(isProtected(locked));
@@ -79,7 +79,7 @@ describe('backups protected by a password', () => {
     const data = locked.protected.data;
     const flipped = `${data.slice(0, 40)}${data[40] === 'A' ? 'B' : 'A'}${data.slice(41)}`;
     await assert.rejects(unprotectBackup({ ...locked, protected: { ...locked.protected, data: flipped } }, 'Réceptions 2026 !'), wrong);
-    await assert.rejects(unprotectBackup({ ...locked, protected: { ...locked.protected, iterations: 100001 } }, 'Réceptions 2026 !'), wrong, 'its settings are bound to it');
+    await assert.rejects(unprotectBackup({ ...locked, protected: { ...locked.protected, iterations: 999001 } }, 'Réceptions 2026 !'), wrong, 'its settings are bound to it');
     assert.deepEqual(await unprotectBackup(locked, 'Re\u0301ceptions 2026 !'), roundTrip(file), 'é typed as e and its accent');
   });
 

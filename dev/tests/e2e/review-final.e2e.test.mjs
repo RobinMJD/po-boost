@@ -28,14 +28,12 @@ const today = localDay(now);
 const month = localMonth(now);
 const lastDay = localDay(new Date(now.getFullYear(), now.getMonth() + 1, 0));
 const lastMonthDay = localDay(new Date(now.getFullYear(), now.getMonth(), 0));
-const ZERO = '00000000-0000-0000-0000-000000000000';
 const COMPANION = {
   protocol: 1, name: 'Example tracker', url: 'https://companion.example.com', apiBase: '/api/po-boost/v1',
-  auth: { type: 'entra', tenant: ZERO, clientId: ZERO, scope: `api://${ZERO}/example-tracker/PoBoost.Sync` },
   features: { fileExchange: true, snapshotPush: false, receiptAcks: false, receiptPlan: false, peopleNames: false, invoicesInSnapshot: false },
-  scope: { companies: ['100001'], suppliers: ['F900607'] },
+  scope: { companies: ['999001'], suppliers: ['SUP-TEST-1'] },
 };
-const approved = (n, fields) => ({ numeroEngagement: n, libelle: `Plan ${n}`, statusEngagement: '2', fkFournisseur: 'F900607', raisonSocialeTiers: 'NORTHWIND IT', dateEngagement: lastMonthDay, ...fields });
+const approved = (n, fields) => ({ numeroEngagement: n, libelle: `Plan ${n}`, statusEngagement: '2', fkFournisseur: 'SUP-TEST-1', raisonSocialeTiers: 'NORTHWIND IT', dateEngagement: lastMonthDay, ...fields });
 const ORDERS = [
   // Received in part, more to come: a partial receipt.
   approved('97902', { montantEngage: 16000, lines: [{ libelle: 'Analyst - days', quantite: 20, prixUnitaire: 800, fkUniteOeuvre: 'J' }] }),
@@ -49,7 +47,7 @@ const ORDERS = [
 ];
 const orderOf = (po) => mock.state.orders.find((o) => o.raw.numeroEngagement === po);
 const lineOf = (po) => String(orderOf(po).lines[0].id);
-const item = (ref, po, quantity, received) => ({ ref, revision: 1, status: 'approved', company: '100001', poNumber: po, lineId: lineOf(po), unit: 'day', quantity, lineReceivedAtPlan: received });
+const item = (ref, po, quantity, received) => ({ ref, revision: 1, status: 'approved', company: '999001', poNumber: po, lineId: lineOf(po), unit: 'day', quantity, lineReceivedAtPlan: received });
 const planFile = (items) => ({ schema: 'companion.receipt-plan', version: 1, month, generatedAt: planGeneratedAt(), closesOn: lastDay, items });
 const opened = (flag) => mock.state.requests.filter((r) => r.path.includes(flag)).length;
 const review = () => app.getByTestId('review-dialog');

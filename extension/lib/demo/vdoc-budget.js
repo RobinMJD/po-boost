@@ -15,9 +15,9 @@ export const BUDGET_DEMO = Object.freeze({
   docId: '880001',
   // The tables' scope, as the consultation's page names it (made up).
   scope: 'uril://vdoc/workflowContainer/DefaultOrganization/WFDemo/BudgetDemo:0/Budget',
-  costCenter: 'C90001 - MOCK COST CENTER',
-  project: 'P90000 - Projet par défaut',
-  title: 'Mon suivi budgétaire C90001',
+  costCenter: 'CC-TEST-1 - MOCK COST CENTER',
+  project: 'PRJ-TEST - Projet par défaut',
+  title: 'Mon suivi budgétaire CC-TEST-1',
 });
 export const BUDGET_PLUGIN = `/vdoc/easysite/workplace/plugin:sys.process/edit-document/${BUDGET_DEMO.docId}`;
 export const BUDGET_DOC = `/vdoc/easysite/workplace/applications/${BUDGET_DEMO.app}/${BUDGET_DEMO.process}/edit-document/${BUDGET_DEMO.docId}`;
@@ -45,7 +45,7 @@ const STORY = Object.freeze({
   95977: { refs: [['BL-00019'], ['BL-00011']], category: 'run' },
   95874: { refs: [['BL-00019']], category: 'run', thisYear: 3600 },
   95929: { refs: [[]], category: 'fees' },
-  96410: { refs: [[]], category: 'fees', twoCompanies: '100001' },
+  96410: { refs: [[]], category: 'fees', twoCompanies: '999001' },
 });
 
 // A PO the demo's VDoc lists only (its Talentia lists do not show it): last year's, accrued this year.
@@ -54,7 +54,7 @@ const VDOC_ONLY = Object.freeze({ po: '95700', supplier: 'ADATUM CONSULTING', ca
 // The duplicate (made up): the same penetration test ordered again from the same supplier, its amount within 5 %.
 export const DEMO_DUPLICATE = Object.freeze({
   numeroEngagement: '95987', libelle: 'Penetration test - customer portal (retest)', statusEngagement: '2', montantEngage: 9500, montantReception: 0,
-  raisonSocialeTiers: 'CONTOSO SECURITY', libelleTiersCourt: 'CONTOSO SECURITY', fkFournisseur: 'F900105',
+  raisonSocialeTiers: 'CONTOSO SECURITY', libelleTiersCourt: 'CONTOSO SECURITY', fkFournisseur: 'SUP-TEST-2',
   lines: [{ libelle: 'Penetration test - days', quantite: 5, prixUnitaire: 1900, montantHT: 9500 }],
 });
 
@@ -108,7 +108,7 @@ export function budgetLedgerRows(orders, now = new Date()) {
     if (status !== '2' && status !== '3') continue;
     const po = String(raw.numeroEngagement);
     const story = STORY[po] || {};
-    const entity = String(raw.fkSociete || '100001');
+    const entity = String(raw.fkSociete || '999001');
     const supplier = raw.raisonSocialeTiers || raw.libelleTiersCourt || '';
     const ordered = Number(raw.montantEngage) || 0;
     const received = Number(raw.montantReception) || 0;
@@ -153,18 +153,18 @@ export function budgetLedgerRows(orders, now = new Date()) {
     if (story.twoCompanies && story.twoCompanies !== entity) each(story.twoCompanies);
   }
   // Last year's PO that only VDoc lists: paid last year, accrued this year.
-  add({ entity: '100001', po: VDOC_ONLY.po, supplier: VDOC_ONLY.supplier, category: VDOC_ONLY.category, type: 'Facture réglée', amount: VDOC_ONLY.lastYear, date: `${year - 1}-11-30`, doc: 'F95700-1' });
-  add({ entity: '100001', po: VDOC_ONLY.po, supplier: VDOC_ONLY.supplier, category: VDOC_ONLY.category, type: 'PROVISION', amount: VDOC_ONLY.accrued, date: minDay(`${year}-01-31`, today), doc: 'P95700-1' });
+  add({ entity: '999001', po: VDOC_ONLY.po, supplier: VDOC_ONLY.supplier, category: VDOC_ONLY.category, type: 'Facture réglée', amount: VDOC_ONLY.lastYear, date: `${year - 1}-11-30`, doc: 'F95700-1' });
+  add({ entity: '999001', po: VDOC_ONLY.po, supplier: VDOC_ONLY.supplier, category: VDOC_ONLY.category, type: 'PROVISION', amount: VDOC_ONLY.accrued, date: minDay(`${year}-01-31`, today), doc: 'PRJ-TEST-57-1' });
   // Without a PO: expense reports (each naming the employee), payroll, an adjustment, a prepaid charge.
   const on = (m, d) => minDay(day(new Date(year, m - 1, d)), today);
   for (const [name, amount, date] of [['DOE John', 245.3, on(2, 14)], ['ROE Jane', 512.8, on(6, 3)], ['DOE John', 88.9, on(10, 21)]]) {
-    add({ entity: '100001', type: 'NDF', category: 'travel', supplier: name, amount, date, doc: `NDF-${date}`, description: `Note de frais ${name}` });
+    add({ entity: '999001', type: 'NDF', category: 'travel', supplier: name, amount, date, doc: `NDF-${date}`, description: `Note de frais ${name}` });
   }
   for (const [name, amount, date] of [['POE Max', 4200, on(3, 31)], ['ROE Jane', 4350, on(9, 30)]]) {
-    add({ entity: '100001', type: 'PAIE', category: 'staff', supplier: name, amount, date, doc: `PAIE-${date}`, description: `Paie ${name}` });
+    add({ entity: '999001', type: 'PAIE', category: 'staff', supplier: name, amount, date, doc: `PAIE-${date}`, description: `Paie ${name}` });
   }
-  add({ entity: '100001', type: 'OD', category: 'fees', amount: -420, date: on(7, 31), doc: 'OD-1', description: 'Reclassement' });
-  add({ entity: '100001', type: 'CCA', category: 'licences', amount: 1200, date: on(4, 30), doc: 'CCA-1', description: 'Charge constatée d\'avance' });
+  add({ entity: '999001', type: 'OD', category: 'fees', amount: -420, date: on(7, 31), doc: 'OD-1', description: 'Reclassement' });
+  add({ entity: '999001', type: 'CCA', category: 'licences', amount: 1200, date: on(4, 30), doc: 'CCA-1', description: 'Charge constatée d\'avance' });
   return rows;
 }
 

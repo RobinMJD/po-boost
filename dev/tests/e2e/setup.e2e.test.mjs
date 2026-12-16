@@ -33,7 +33,7 @@ async function applyAndLoad(button, { connect = null } = {}) {
 
 const SERVICE = {
   id: 'example-tracker', name: { en: 'Example tracker', fr: 'Suivi exemple' }, origin: 'https://tracker.example.com', manifest: '/po-boost/manifest.json',
-  channel: 'companion/1', auth: 'session', features: { receivePlan: 'allow' }, scope: { companies: ['100001'], suppliers: ['F000001'] },
+  channel: 'companion/1', auth: 'session', features: { receivePlan: 'allow' }, scope: { companies: ['999001'], suppliers: ['F000001'] },
 };
 
 before(async () => {
@@ -279,7 +279,7 @@ test('a companion block and a service for the same tracker (1.74.1): one service
   const card = app.getByTestId('org-card');
   await card.waitFor();
   const at = 'https://tracker.example.com';
-  const suppliers = Array.from({ length: 26 }, (_, i) => `F9${String(i).padStart(5, '0')}`);
+  const suppliers = Array.from({ length: 26 }, (_, i) => `SUP-TEST-${String(i).padStart(3, '0')}`);
   const legacy = { protocol: 1, name: 'Consumption tracker', url: at, apiBase: '/api/po-boost/v1', features: { fileExchange: true }, scope: { companies: [], suppliers } };
   // The organization's file, with its companion block: replaces all.
   await card.getByTestId('org-change').click();
@@ -324,7 +324,7 @@ test('a companion block and a service for the same tracker (1.74.1): one service
   assert.equal(await card.getByTestId('org-service-session').innerText(), 'Uses your session on this site');
   assert.equal(await card.getByTestId('org-service-scope-companies').innerText(), 'All your companies');
   assert.equal(await card.getByTestId('org-service-scope-suppliers').innerText(), '26 suppliers');
-  assert.match(await card.getByTestId('org-service-scope-suppliers').getAttribute('title'), /^F900000, F900001/);
+  assert.match(await card.getByTestId('org-service-scope-suppliers').getAttribute('title'), /^SUP-TEST-000, SUP-TEST-001/);
   const lines = await card.getByTestId('org-source-line').allInnerTexts();
   assert.match(lines[0], /^1\. Base: file po-boost-organization-x\.json · \d{4}-\d{2}-\d{2}$/);
   assert.match(lines[1], /^2\. Added: pasted text · \d{4}-\d{2}-\d{2}$/);
@@ -348,7 +348,7 @@ test('a companion block and a service for the same tracker (1.74.1): one service
 
 test('another Talentia, the demo in between: what PO Boost kept of the first one (owners read, names) is cleared', async () => {
   const kept = () => app.evaluate(() => chrome.storage.local.get(['poOwnerCache', 'peopleRead', 'orgDataOrigin']));
-  await app.evaluate(() => chrome.storage.local.set({ poOwnerCache: { '100001|1': { record: null, readAt: 1 } }, peopleRead: { x: { tried: 1 } } }));
+  await app.evaluate(() => chrome.storage.local.set({ poOwnerCache: { '999001|1': { record: null, readAt: 1 } }, peopleRead: { x: { tried: 1 } } }));
   const change = async () => {
     await app.goto(`chrome-extension://${extId}/app.html#settings?tab=org`);
     await app.getByTestId('org-card').waitFor();

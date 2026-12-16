@@ -74,7 +74,7 @@ describe('a description made to be slow to read (1.64.4)', () => {
 });
 
 describe('the period of a PO', () => {
-  const order = { company: '100001', number: '95555', description: 'PRJ-01006 - Q4 2026', date: '2026-09-21', realizationDate: '2026-10-01' };
+  const order = { company: '999001', number: '95555', description: 'PRJ-01006 - Q4 2026', date: '2026-09-21', realizationDate: '2026-10-01' };
 
   it('is the user\'s own, else the description\'s, else from the PO date to the expected delivery date', () => {
     assert.deepEqual(poPeriod(order, { start: '2026-10-15', end: '2026-12-15', at: 5 }), { start: '2026-10-15', end: '2026-12-15', source: 'saved', label: '', at: 5 });

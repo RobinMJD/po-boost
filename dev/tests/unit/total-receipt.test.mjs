@@ -16,7 +16,7 @@ import { totalReceiptActionPath, totalReceiptPath, finalReceiptActionPath, final
 import { cancellableOf } from '../../../extension/lib/receipt-history.js';
 
 const row = (fields = {}) => ({
-  id: '90000100', number: '97801', company: '100001', source: 'reception', status: '2', amount: 71340, received: 53505, invoiced: 53505, date: '2026-03-02',
+  id: '90000100', number: '97801', company: '999001', source: 'reception', status: '2', amount: 71340, received: 53505, invoiced: 53505, date: '2026-03-02',
   raw: { dateReception: '2026-11-30', receptionBy: 'jdoe', dateEngagement: '2026-03-02' }, ...fields,
 });
 const form = (fields = {}) => ({
@@ -137,7 +137,7 @@ describe('receiving everything left on a PO (Talentia\'s "Réception totale")', 
   it('enters a final receipt through Talentia\'s final receipt only, never the partial one in its place', async () => {
     const calls = [];
     const service = {
-      company: '100001',
+      company: '999001',
       receive: async (order) => { calls.push(['receive', order.number]); return { outcome: 'booked' }; },
       receiveFinal: async (order) => { calls.push(['final', order.number]); return order.number === '97803' ? Promise.reject(new Error('not offered')) : { outcome: 'booked', listed: false }; },
     };
@@ -168,10 +168,10 @@ describe('a final receipt told to the service (tracker 0.33.0)', () => {
   });
 
   it('marks every acknowledgment of a final receipt read back, and no other', async () => {
-    const row = (ref, po, final) => ({ outcome: 'received', value: 2, ...(final ? { final: true } : {}), row: { unit: 'day', byAmount: false, item: { ref, company: '100001', poNumber: po, lineId: `${po}1`, unit: 'day', revision: 1 } } });
+    const row = (ref, po, final) => ({ outcome: 'received', value: 2, ...(final ? { final: true } : {}), row: { unit: 'day', byAmount: false, item: { ref, company: '999001', poNumber: po, lineId: `${po}1`, unit: 'day', revision: 1 } } });
     const entries = await acksOf({
       results: [row('rp_1/p/0123abcd4567', '97801', true), row('rp_1/p/89abcdef0123', '97801', true), row('rp_2', '97802', false)],
-      service: 'example-tracker', date: '2026-12-15', receiptNos: new Map([['100001|97801', 3], ['100001|97802', 1]]), talentiaUser: 'jdoe',
+      service: 'example-tracker', date: '2026-12-15', receiptNos: new Map([['999001|97801', 3], ['999001|97802', 1]]), talentiaUser: 'jdoe',
     });
     assert.deepEqual(entries.map((e) => [e.body.poNumber, e.body.lines.length, e.final === true, 'final' in e.body]), [['97801', 2, true, false], ['97802', 1, false, false]]);
   });

@@ -115,12 +115,12 @@ test('the consultation\'s link: asked for once, checked (VDoc\'s address, a docu
     return { link: await get('budgetConsultation', null), ledger: JSON.stringify(await get('budgetLedger', null)) };
   });
   assert.equal(stored.link.path, '/vdoc/easysite/workplace/applications/budget-follow-up-0/BudgetProcess/edit-document/880001', 'where VDoc\'s own link led: read directly next time');
-  assert.equal(stored.link.title, 'Mon suivi budgétaire C90001');
+  assert.equal(stored.link.title, 'Mon suivi budgétaire CC-TEST-1');
   assert.doesNotMatch(stored.ledger, /DOE John|ROE Jane|POE Max|Note de frais|Paie /, 'no expense report\'s or payroll\'s name, no description kept');
-  assert.match(await page.getByTestId('bl-consultation').innerText(), /Your consultation: Mon suivi budgétaire C90001\./);
+  assert.match(await page.getByTestId('bl-consultation').innerText(), /Your consultation: Mon suivi budgétaire CC-TEST-1\./);
   assert.equal(await page.getByTestId('bl-title').innerText(), `Budgets · ${year}`);
   assert.equal(await page.getByTestId('bl-year').inputValue(), year, 'a ledger of two fiscal years: the current one first');
-  assert.match(await page.getByTestId('bl-scope').innerText(), /^C90001 - MOCK COST CENTER/);
+  assert.match(await page.getByTestId('bl-scope').innerText(), /^CC-TEST-1 - MOCK COST CENTER/);
   assert.deepEqual(scriptErrors, []);
   assert.deepEqual(outside, [], 'nothing left the browser');
 });
@@ -163,7 +163,7 @@ test('by budget line: each line\'s year amount, a line opened to its POs (a spli
   const split = rows.filter((r) => r[1] === '95977');
   assert.deepEqual(split.map((r) => [r[0], r[7], r[11], r[12], r[14]]), [['BL-00011', '4500.00', '4500.00', '0.00', 'Split: 25%'], ['BL-00019', '13500.00', '13500.00', '4500.00', 'Split: 75%']]);
   const north = rows.find((r) => r[1] === '90100');
-  assert.deepEqual(north.slice(0, 13), ['BL-00006', '90100', '100001', 'NORTHWIND IT', 'PRJ-01001 - Data Engineer - A. MARTIN', 'C90001 - MOCK COST CENTER/P90000 - Projet par défaut',
+  assert.deepEqual(north.slice(0, 13), ['BL-00006', '90100', '999001', 'NORTHWIND IT', 'PRJ-01001 - Data Engineer - A. MARTIN', 'CC-TEST-1 - MOCK COST CENTER/PRJ-TEST - Projet par défaut',
     '7) Honoraires', '19440.00', '7200.00', '0.00', '12240.00', '19440.00', '7200.00']);
   assert.match(north[13], new RegExp(`^\\d{4}-\\d{2}-\\d{2} – `));
   assert.deepEqual(rows.slice(-4).map((r) => [r[0], r[1]]).sort(), [['No budget line', '95700'], ['No budget line', '95929'], ['No budget line', '96410'], ['No budget line', '96410']]);
@@ -181,15 +181,15 @@ test('the checks\' chips filter: POs on no budget line (and why), possible dupli
   assert.deepEqual(await ids(page.getByTestId('bl-line')), ['']);
   const none = page.locator('[data-testid="bl-po"]');
   assert.deepEqual((await none.evaluateAll((rows) => rows.map((r) => `${r.dataset.key} ${r.dataset.note}`))).sort(),
-    ['100001|95700 notListed', '100001|95929 noRef', '100001|96410 notListed', '100002|96410 noRef']);
-  assert.match(await page.locator('[data-testid="bl-po"][data-key="100001|95700"]').innerText(), /not in your Talentia lists: its lines could not be read/);
+    ['999001|95700 notListed', '999001|95929 noRef', '999001|96410 notListed', '999002|96410 noRef']);
+  assert.match(await page.locator('[data-testid="bl-po"][data-key="999001|95700"]').innerText(), /not in your Talentia lists: its lines could not be read/);
   await chip('duplicates').click();
   assert.deepEqual(await ids(page.getByTestId('bl-line')), ['BL-00002', '']);
   assert.deepEqual((await page.locator('[data-testid="bl-po"]').evaluateAll((rows) => rows.map((r) => r.dataset.key))).sort(),
-    ['100001|95983', '100001|95987', '100001|96410', '100002|96410']);
-  assert.match(await page.locator('[data-testid="bl-po"][data-key="100001|95987"] [data-testid="bl-duplicate"]').getAttribute('data-tip'),
+    ['999001|95983', '999001|95987', '999001|96410', '999002|96410']);
+  assert.match(await page.locator('[data-testid="bl-po"][data-key="999001|95987"] [data-testid="bl-duplicate"]').getAttribute('data-tip'),
     /Same supplier, budget line and period as PO 95983, for a similar amount\./);
-  assert.match(await page.locator('[data-testid="bl-po"][data-key="100002|96410"] [data-testid="bl-duplicate"]').getAttribute('data-tip'), /PO 96410 is also counted under company 100001\./);
+  assert.match(await page.locator('[data-testid="bl-po"][data-key="999002|96410"] [data-testid="bl-duplicate"]').getAttribute('data-tip'), /PO 96410 is also counted under company 999001\./);
   await shot('v179-budgets-checks');
   // All POs, filtered the same.
   await page.getByTestId('bl-tab-pos').click();

@@ -4,7 +4,7 @@ import { closeEligible, closeVerdict, fiscalYearEnding, closeFacts, closeReady }
 import { solderActionPath, solderPath, PATHS } from '../../../extension/lib/talentia/engde.js';
 import { markedReceived, receivedInFull } from '../../../extension/lib/stages.js';
 
-const row = (fields = {}, raw = {}) => ({ id: '90000501', number: '97001', company: '100001', status: '3', amount: 24000, received: 21000, invoiced: 21000, raw: { isSolde: 'false', ...raw }, ...fields });
+const row = (fields = {}, raw = {}) => ({ id: '90000501', number: '97001', company: '999001', status: '3', amount: 24000, received: 21000, invoiced: 21000, raw: { isSolde: 'false', ...raw }, ...fields });
 
 describe('closing a PO (Solder, 1.72)', () => {
   it('is offered for an approved or marked received PO not closed yet, with its id', () => {

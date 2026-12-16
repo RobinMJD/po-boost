@@ -19,11 +19,11 @@ import { parseOrgSettings, lineSeedsOf } from '../../../extension/lib/org-config
 import { mockOrganization } from '../../mock-talentia/organization.mjs';
 
 const testDraft = (patch = {}) => ({
-  id: 'd_test', company: '100001', supplier: { code: 'F900607', label: 'NORTHWIND IT' }, description: 'TEST-001 - Data Engineer - A. MARTIN',
-  department: { code: 'IT_DIGITAL', label: 'IT DIGITAL SERVICES' }, nature: { code: 'AUTRE', label: 'AUTRE' }, realizationDate: todayIso(),
+  id: 'd_test', company: '999001', supplier: { code: 'SUP-TEST-1', label: 'NORTHWIND IT' }, description: 'TEST-001 - Data Engineer - A. MARTIN',
+  department: { code: 'TEST-ENTITY', label: 'TEST ENTITY SERVICES' }, nature: { code: 'AUTRE', label: 'AUTRE' }, realizationDate: todayIso(),
   headerNote: 'Mock test',
   lines: [{
-    category: { code: 'HONORAIRE' }, subcategory: { code: 'HONO_IT' }, item: { code: 'HONORAIREINFORMATIQUE' },
+    category: { code: 'HONORAIRE' }, subcategory: { code: 'HONO_IT' }, item: { code: 'TEST-CATEGORY' },
     description: 'TEST-001 - Data Engineer A. MARTIN', quantity: 27, unit: { code: 'J' }, unitPrice: 720,
   }],
   ...patch,
@@ -69,7 +69,7 @@ async function rejection(promise) {
 }
 
 describe('connect', () => {
-  it('is connected as jdoe on company 100001 once the portal\'s Finance tile has opened Finance after the SSO', async (t) => {
+  it('is connected as jdoe on company 999001 once the portal\'s Finance tile has opened Finance after the SSO', async (t) => {
     const mock = await startMock(t);
     const { fetch: fetchImpl, jar } = createCookieFetch();
     const portal = await signIn(fetchImpl, mock.url);
@@ -84,7 +84,7 @@ describe('connect', () => {
     const state = await service.connect();
     assert.equal(state.status, 'connected');
     assert.equal(state.requester, 'jdoe');
-    assert.equal(state.company, '100001');
+    assert.equal(state.company, '999001');
     assert.equal(state.user.userId, 'JDOE');
     const [criteria] = requestsTo(mock, 'criteresENGDE.action');
     assert.deepEqual(formNames(criteria.body), formNames(loadFixture('criteria.req.txt')));
@@ -133,8 +133,8 @@ describe('connect', () => {
 describe('lookups', () => {
   it('finds a supplier and its address', async (t) => {
     const { service } = await connectedService(t);
-    assert.deepEqual((await service.searchSuppliers('north')).items, [{ code: 'F900607', label: 'NORTHWIND IT', hint: 'FRS' }]);
-    const details = await service.supplierDetails('F900607');
+    assert.deepEqual((await service.searchSuppliers('north')).items, [{ code: 'SUP-TEST-1', label: 'NORTHWIND IT', hint: 'FRS' }]);
+    const details = await service.supplierDetails('SUP-TEST-1');
     assert.deepEqual(pick(details, ['name', 'type', 'address', 'postalCode', 'city']),
       { name: 'NORTHWIND IT', type: 'FRS', address: ['1, rue de la Gare'], postalCode: '75002', city: 'PARIS' });
   });
@@ -143,19 +143,19 @@ describe('lookups', () => {
     const { service } = await connectedService(t);
     const all = (await service.searchDepartments('')).items;
     assert.ok(all.length >= 3);
-    assert.deepEqual((await service.searchDepartments('digital')).items, [{ code: 'IT_DIGITAL', label: 'IT DIGITAL SERVICES' }]);
-    const cyber = await service.departmentDetails('IT_DIGITAL');
+    assert.deepEqual((await service.searchDepartments('entity')).items, [{ code: 'TEST-ENTITY', label: 'TEST ENTITY SERVICES' }]);
+    const cyber = await service.departmentDetails('TEST-ENTITY');
     assert.deepEqual(cyber, {
-      label: 'IT DIGITAL SERVICES',
-      axes: [{ code: 'C90010', label: 'IT DIGITAL SERVICES', axis: 0 }, { code: 'P90000', label: 'Projet par défaut', axis: 1 }, { code: 'IT500', label: 'Digital', axis: 2 }],
+      label: 'TEST ENTITY SERVICES',
+      axes: [{ code: 'CC-TEST', label: 'TEST ENTITY SERVICES', axis: 0 }, { code: 'PRJ-TEST', label: 'Projet par défaut', axis: 1 }, { code: 'IT500', label: 'Digital', axis: 2 }],
     });
-    const other = await service.departmentDetails(all.find((d) => d.code !== 'IT_DIGITAL').code);
+    const other = await service.departmentDetails(all.find((d) => d.code !== 'TEST-ENTITY').code);
     assert.notDeepEqual(other.axes, cyber.axes);
   });
 
-  it('lists the natures allowed for IT_DIGITAL and their receipt mode', async (t) => {
+  it('lists the natures allowed for TEST-ENTITY and their receipt mode', async (t) => {
     const { service } = await connectedService(t);
-    assert.deepEqual((await service.listNatures('IT_DIGITAL')).map((n) => n.code), ['AUTRE', 'IMMO', 'LOYER']);
+    assert.deepEqual((await service.listNatures('TEST-ENTITY')).map((n) => n.code), ['AUTRE', 'IMMO', 'LOYER']);
     assert.deepEqual(await service.natureDetails('AUTRE'), { label: 'AUTRE', manualReceipt: true });
     assert.equal((await service.natureDetails('IMMO')).manualReceipt, true);
     assert.equal((await service.natureDetails('LOYER')).manualReceipt, false, 'received automatically when invoiced');
@@ -163,7 +163,7 @@ describe('lookups', () => {
 
   it('lists companies', async (t) => {
     const { service } = await connectedService(t);
-    assert.ok((await service.listCompanies()).some((c) => c.code === '100001'));
+    assert.ok((await service.listCompanies()).some((c) => c.code === '999001'));
   });
 
   it('serves line lookups from a read-only view of an existing PO', async (t) => {
@@ -174,7 +174,7 @@ describe('lookups', () => {
     assert.equal(subcategories.total, 4);
     assert.ok(subcategories.items.some((s) => s.code === 'HONO_IT'));
     assert.deepEqual((await service.searchItems('AUTRE', 'HONORAIRE', 'HONO_IT', '')).items,
-      [{ code: 'HONORAIREINFORMATIQUE', label: 'Prestations informatiques', account: '622820', unit: '' }]);
+      [{ code: 'TEST-CATEGORY', label: 'Prestations informatiques', account: '000000', unit: '' }]);
     assert.ok((await service.listUnits('AUTRE')).items.some((u) => u.code === 'J'));
     assert.equal(requestsTo(mock, 'initSaisie.action').length, 1);
   });
@@ -190,7 +190,7 @@ describe('lookups', () => {
     assert.equal(categories.cachedAt, '2026-11-20T08:00:00.000Z');
     assert.deepEqual((await service.searchCategories('AUTRE', 'honor')).items.map((c) => c.code), ['HONORAIRE']);
     assert.deepEqual((await service.searchItems('AUTRE', 'HONORAIRE', 'HONO_IT', '')).items,
-      [{ code: 'HONORAIREINFORMATIQUE', label: 'Prestations informatiques', account: '622820', unit: '' }]);
+      [{ code: 'TEST-CATEGORY', label: 'Prestations informatiques', account: '000000', unit: '' }]);
     assert.ok((await service.listUnits('AUTRE')).items.some((u) => u.code === 'J'));
     assert.deepEqual(await service.searchCategories('INVEST', ''), { total: 0, items: [], unavailable: true });
   });
@@ -204,7 +204,7 @@ describe('lookups', () => {
     await live.connect();
     const subcategories = await live.searchSubcategories('AUTRE', 'HONORAIRE', '');
     await live.searchCategories('AUTRE', 'hon');
-    assert.deepEqual([...saved.keys()], ['100001|AUTRE|fkFamille|HONORAIRE|']);
+    assert.deepEqual([...saved.keys()], ['999001|AUTRE|fkFamille|HONORAIRE|']);
 
     mock.state.orders.length = 0;
     const later = new TalentiaService({ baseUrl: mock.url, lineCache });
@@ -218,7 +218,7 @@ describe('lookups', () => {
     const { mock, service } = await connectedService(t);
     mock.setScenario({ consultation500Once: true });
     const from = mock.state.requests.length;
-    assert.deepEqual((await service.searchDepartments('digital')).items.map((d) => d.code), ['IT_DIGITAL']);
+    assert.deepEqual((await service.searchDepartments('entity')).items.map((d) => d.code), ['TEST-ENTITY']);
     const calls = mock.state.requests.slice(from).map((r) => `${r.status} ${new URL(r.path, mock.url).pathname.split('/').pop()}`);
     assert.deepEqual(calls, ['500 all', '200 control.action', '200 onEngdeLoad.jsp', '200 all']);
   });
@@ -249,7 +249,7 @@ describe('submitPurchaseOrder: happy path (validation answers HTTP 500, as in pr
     const entry = (phase) => journal.entries.find((e) => e.phase === phase);
     assert.equal(entry(Phase.HEADER_CREATED).poNumber, '95962');
     assert.equal(entry(Phase.VALIDATION_RETURNED).validationHttp, 500);
-    assert.equal(entry(Phase.HEADER_SENDING).company, '100001');
+    assert.equal(entry(Phase.HEADER_SENDING).company, '999001');
     assert.ok(entry(Phase.HEADER_SENDING).maxNumberBefore >= 90100, 'boundary journaled before the header write');
   });
 
@@ -262,9 +262,9 @@ describe('submitPurchaseOrder: happy path (validation answers HTTP 500, as in pr
     assert.deepEqual(pick(form, ['validate', 'fkSociete', 'fkDemandeur', 'fkCodeService', 'niveauEngagement', 'fkNature', 'natureLibelle', 'libelle',
       'dateEngagement', 'dateRealisation', 'isReceptionManuelle', 'fkAxe0', 'fkAxe1Libelle', 'fkTypeTiers', 'fkFournisseur', 'raisonSocialeTiers',
       'adresse1Tiers', 'codePostalTiers', 'villeTiers', 'texteEntete']), {
-      validate: 'Valider', fkSociete: '100001', fkDemandeur: 'jdoe', fkCodeService: 'IT_DIGITAL', niveauEngagement: '2', fkNature: 'AUTRE',
+      validate: 'Valider', fkSociete: '999001', fkDemandeur: 'jdoe', fkCodeService: 'TEST-ENTITY', niveauEngagement: '2', fkNature: 'AUTRE',
       natureLibelle: 'AUTRE', libelle: draft.description, dateEngagement: isoToFr(todayIso()), dateRealisation: isoToFr(draft.realizationDate),
-      isReceptionManuelle: '1', fkAxe0: 'C90010', fkAxe1Libelle: 'Projet par défaut', fkTypeTiers: 'FRS', fkFournisseur: 'F900607',
+      isReceptionManuelle: '1', fkAxe0: 'CC-TEST', fkAxe1Libelle: 'Projet par défaut', fkTypeTiers: 'FRS', fkFournisseur: 'SUP-TEST-1',
       raisonSocialeTiers: 'NORTHWIND IT', adresse1Tiers: '1, rue de la Gare', codePostalTiers: '75002', villeTiers: 'PARIS', texteEntete: draft.headerNote,
     });
   });
@@ -301,10 +301,10 @@ describe('submitPurchaseOrder: happy path (validation answers HTTP 500, as in pr
   it('leaves the PO validated with its line in Talentia', () => {
     const order = orderNumbered(mock, '95962');
     assert.deepEqual(pick(order.raw, ['statusEngagement', 'valueSatut', 'montantEngage', 'libelle', 'fkFournisseur', 'texteEntete']), {
-      statusEngagement: '8', valueSatut: 'Workflow externe', montantEngage: 19440, libelle: draft.description, fkFournisseur: 'F900607', texteEntete: 'Mock test',
+      statusEngagement: '8', valueSatut: 'Workflow externe', montantEngage: 19440, libelle: draft.description, fkFournisseur: 'SUP-TEST-1', texteEntete: 'Mock test',
     });
     assert.deepEqual(pick(order.lines[0], ['fkCategorie', 'fkFamille', 'fkArticle', 'fkCompte', 'libelle', 'quantite', 'fkUniteOeuvre', 'prixUnitaire', 'montantHT']), {
-      fkCategorie: 'HONORAIRE', fkFamille: 'HONO_IT', fkArticle: 'HONORAIREINFORMATIQUE', fkCompte: '622820', libelle: draft.lines[0].description,
+      fkCategorie: 'HONORAIRE', fkFamille: 'HONO_IT', fkArticle: 'TEST-CATEGORY', fkCompte: '000000', libelle: draft.lines[0].description,
       quantite: 27, fkUniteOeuvre: 'J', prixUnitaire: 720, montantHT: 19440,
     });
   });
@@ -312,12 +312,12 @@ describe('submitPurchaseOrder: happy path (validation answers HTTP 500, as in pr
 
 describe('submitPurchaseOrder: failures', () => {
   it('throws and journals "rejected" when Talentia rejects the header; nothing is created', async (t) => {
-    const { mock, service } = await connectedService(t, { headerReject: 'Le fournisseur F900607 est bloqué.' });
+    const { mock, service } = await connectedService(t, { headerReject: 'Le fournisseur SUP-TEST-1 est bloqué.' });
     const journal = testJournal();
     const err = await rejection(submitPurchaseOrder({ service, draft: testDraft(), journal }));
     assert.equal(err.kind, ErrorKind.VALIDATION);
     assert.equal(err.outcome, 'rejected');
-    assert.equal(err.message, 'Le fournisseur F900607 est bloqué.');
+    assert.equal(err.message, 'Le fournisseur SUP-TEST-1 est bloqué.');
     assert.equal(journal.entries.at(-1).phase, Phase.REJECTED);
     assert.deepEqual(mock.state.orders.map((o) => o.raw.numeroEngagement), ['90100']);
     assert.equal(requestsTo(mock, 'ligneEng').length, 0);
@@ -383,7 +383,7 @@ describe('sends exactly what the review showed', () => {
       const err = await rejection(submitPurchaseOrder({ service, draft, journal: testJournal(), reviewed: changed }));
       assert.deepEqual([err.kind, err.outcome, err.i18n?.key], [ErrorKind.VALIDATION, 'rejected', key]);
     }
-    await mock.setScenario({ supplierAs: { fkFournisseur: 'F900999' } });
+    await mock.setScenario({ supplierAs: { fkFournisseur: 'SUP-TEST-999' } });
     const code = await rejection(submitPurchaseOrder({ service, draft, journal: testJournal() }));
     assert.equal(code.i18n?.key, 'err.supplierChanged', 'another supplier code stops the send even without a review');
     await mock.setScenario({ supplierAs: null });
@@ -408,8 +408,8 @@ describe('regressions found with the mock', () => {
 
   it('verifies a PO in the company it was created for', async (t) => {
     const { service } = await connectedService(t);
-    // No PO of this nature in 100002 to check the line codes from: the user acknowledged that in the review.
-    const result = await submitPurchaseOrder({ service, draft: testDraft({ company: '100002' }), journal: testJournal(), lineCodesAcknowledged: true });
+    // No PO of this nature in 999002 to check the line codes from: the user acknowledged that in the review.
+    const result = await submitPurchaseOrder({ service, draft: testDraft({ company: '999002' }), journal: testJournal(), lineCodesAcknowledged: true });
     assert.equal(result.reason, undefined);
     assert.equal(result.order?.status, '8');
   });
@@ -428,7 +428,7 @@ describe('regressions found with the mock', () => {
 
   it('writes nothing when line codes cannot be checked live and the user did not accept that', async (t) => {
     const { mock, service } = await connectedService(t);
-    const err = await rejection(submitPurchaseOrder({ service, draft: testDraft({ company: '100002' }), journal: testJournal() }));
+    const err = await rejection(submitPurchaseOrder({ service, draft: testDraft({ company: '999002' }), journal: testJournal() }));
     assert.equal(err.code, 'lines_unverified');
     assert.equal(requestsTo(mock, 'createEntete').length, 0);
   });
@@ -457,7 +457,7 @@ describe('regressions found with the mock', () => {
   it('marks the connection expired when the session ends during a lookup retry', async (t) => {
     const { mock, service } = await connectedService(t);
     mock.setScenario({ consultation500Once: true, expireAfter: { path: 'path=engEngagementEntete/create', count: 1 } });
-    const err = await rejection(service.searchDepartments('digital'));
+    const err = await rejection(service.searchDepartments('entity'));
     assert.equal(err.kind, ErrorKind.SIGNED_OUT);
     assert.equal(service.state.status, 'expired');
   });
@@ -494,19 +494,19 @@ describe('review findings: never unlock or confirm without evidence', () => {
     assert.equal(j.phase, Phase.NEEDS_ATTENTION);
     assert.equal(j.reason, 'header_unknown');
     assert.equal(j.poNumber, null);
-    const { orders } = await service.freshOrders('100001');
+    const { orders } = await service.freshOrders('999001');
     assert.equal(findCreatedOrder(orders, j), null, 'without the number Talentia answered, nothing proves which PO it is');
     const [created, ...others] = createdOrderCandidates(orders, j);
     assert.equal(created?.number, '95962', 'the new PO, not the older one with the same supplier');
     assert.deepEqual(others, []);
     assert.deepEqual(createdOrderCandidates(orders, { ...j, maxIdBefore: undefined, maxNumberBefore: undefined }), [], 'no evidence without the journaled boundary');
-    assert.deepEqual(createdOrderCandidates(orders, { ...j, company: '100002' }), [], 'never a PO of another company');
+    assert.deepEqual(createdOrderCandidates(orders, { ...j, company: '999002' }), [], 'never a PO of another company');
     assert.equal(assessOrder(created, expectedCentsOf(j)).reason, 'not_validated');
     assert.ok(orderNumbered(mock, '95962'));
   });
 
   it('refuses to write when Talentia opens the form for another company', async (t) => {
-    const { mock, service } = await connectedService(t, { formCompany: '100002' });
+    const { mock, service } = await connectedService(t, { formCompany: '999002' });
     const journal = testJournal();
     const err = await rejection(submitPurchaseOrder({ service, draft: testDraft(), journal }));
     assert.equal(err.kind, ErrorKind.VALIDATION);
@@ -546,7 +546,7 @@ describe('receipts list (ENRDE)', () => {
     assert.equal(service.receptionListOk, true);
     const [criteria] = requestsTo(mock, 'criteresENRDE.action');
     const form = new URLSearchParams(criteria.body);
-    assert.deepEqual([form.get('fkCodeFonction'), form.get('fkSociete1'), form.getAll('_currentTransaction')], ['ENRDE', '100001', ['ENRDE', 'ENRDE']]);
+    assert.deepEqual([form.get('fkCodeFonction'), form.get('fkSociete1'), form.getAll('_currentTransaction')], ['ENRDE', '999001', ['ENRDE', 'ENRDE']]);
     assert.match(form.get('_currentPath'), /path=engEnrde\/criteresEnrde&init=true&push=true&sessionId=\d+\.\d+$/);
   });
 
@@ -579,8 +579,8 @@ describe('receipts list (ENRDE)', () => {
   });
 
   it('never takes an approved or a colleague\'s PO for the one an interrupted send created without evidence', () => {
-    const draft = { supplier: { code: 'F900607' }, description: 'Same purchase' };
-    const po = (fields) => ({ id: '200', number: '95970', supplierCode: 'F900607', description: 'Same purchase', source: 'reception', requester: 'jdoe', createdBy: 'JDOE', ...fields });
+    const draft = { supplier: { code: 'SUP-TEST-1' }, description: 'Same purchase' };
+    const po = (fields) => ({ id: '200', number: '95970', supplierCode: 'SUP-TEST-1', description: 'Same purchase', source: 'reception', requester: 'jdoe', createdBy: 'JDOE', ...fields });
     const journal = { draft, maxIdBefore: 100, maxNumberBefore: 95960, boundarySources: ['entry', 'reception'], requester: 'jdoe' };
     assert.deepEqual(createdOrderCandidates([po()], journal).map((o) => o.number), ['95970']);
     assert.deepEqual(createdOrderCandidates([po()], { ...journal, boundarySources: undefined }), [], 'older journals only covered the entry list');
@@ -591,12 +591,12 @@ describe('receipts list (ENRDE)', () => {
   });
 
   it('counts as sent only a PO of the send\'s company and requester, in a status that proves it was submitted', () => {
-    const order = (fields) => ({ number: '95970', company: '100001', requester: 'jdoe', createdBy: 'JDOE', status: '8', amount: 100, ...fields });
-    const of = { company: '100001', requester: 'jdoe' };
+    const order = (fields) => ({ number: '95970', company: '999001', requester: 'jdoe', createdBy: 'JDOE', status: '8', amount: 100, ...fields });
+    const of = { company: '999001', requester: 'jdoe' };
     assert.equal(assessOrder(order(), 10000, of).phase, Phase.DONE);
     assert.equal(assessOrder(order({ status: '2' }), 10000, of).phase, Phase.DONE);
     for (const [fields, reason] of [[{ status: '' }, 'unknown_status'], [{ status: '5' }, 'unknown_status'], [{ status: '0' }, 'not_validated'],
-      [{ company: '100002' }, 'other_company'], [{ requester: 'asmith', createdBy: 'ASMITH' }, 'not_mine'], [{ amount: 99 }, 'amount_mismatch']]) {
+      [{ company: '999002' }, 'other_company'], [{ requester: 'asmith', createdBy: 'ASMITH' }, 'not_mine'], [{ amount: 99 }, 'amount_mismatch']]) {
       assert.deepEqual(assessOrder(order(fields), 10000, of), { phase: Phase.NEEDS_ATTENTION, reason }, JSON.stringify(fields));
     }
   });
@@ -853,7 +853,7 @@ describe('attachments', () => {
 });
 
 describe('multi-line purchase orders', () => {
-  const baseLine = { category: { code: 'HONORAIRE' }, subcategory: { code: 'HONO_IT' }, item: { code: 'HONORAIREINFORMATIQUE' }, unit: { code: 'J' } };
+  const baseLine = { category: { code: 'HONORAIRE' }, subcategory: { code: 'HONO_IT' }, item: { code: 'TEST-CATEGORY' }, unit: { code: 'J' } };
   const threeLines = () => testDraft({ lines: [
     { ...baseLine, description: 'Line A', quantity: 10, unitPrice: 700 },
     { ...baseLine, description: 'Line B', quantity: 2.5, unitPrice: 1000 },
@@ -1068,7 +1068,7 @@ describe('PO details (read-only)', () => {
     const po = service.orders.find((o) => o.number === '90100');
     const { fn, lines } = await service.orderLines(po);
     assert.equal(fn, 'ENGDE');
-    assert.deepEqual(lines.map((l) => [l.item, l.quantity, l.unit, l.unitPrice, l.amount]), [['HONORAIREINFORMATIQUE', 27, 'J', 720, 19440]]);
+    assert.deepEqual(lines.map((l) => [l.item, l.quantity, l.unit, l.unitPrice, l.amount]), [['TEST-CATEGORY', 27, 'J', 720, 19440]]);
   });
 
   it('never follows a receipt action to show a PO: without a view (never observed), an approved PO has no lines; a copy reads them from its receipt page, entering nothing', async (t) => {
@@ -1103,7 +1103,7 @@ describe('PO details (read-only)', () => {
     assert.deepEqual([details.lineCount, details.lines.length, details.truncated], [25, 20, true]);
     const draft = cloneAsNewDraft(details, { copiedFrom: copiedFromOrder(po, details) });
     const { basis, ...from } = draft.copiedFrom;
-    assert.deepEqual(from, { kind: 'talentia', label: 'PO 95950', from: { company: '100001', number: '95950' }, truncated: { total: 25, kept: 20 } });
+    assert.deepEqual(from, { kind: 'talentia', label: 'PO 95950', from: { company: '999001', number: '95950' }, truncated: { total: 25, kept: 20 } });
     assert.equal(basis.lines.length, 20, 'what it was, for its review (1.70)');
     assert.equal(draft.lines.at(-1).description, 'Part 20');
   });
@@ -1161,9 +1161,9 @@ describe('one Talentia window per session', () => {
 describe('JSP callbacks name their function session', () => {
   it('sends ?sessionId= on every *.jsp callback, like the captured UI', async (t) => {
     const { mock, service } = await connectedService(t);
-    await service.departmentDetails('IT_DIGITAL');
+    await service.departmentDetails('TEST-ENTITY');
     await service.natureDetails('AUTRE');
-    await service.supplierDetails('F900607');
+    await service.supplierDetails('SUP-TEST-1');
     const jsp = mock.state.requests.filter((r) => /\.jsp(\?|$)/.test(r.path) && r.path.includes('/engEngagementEntete/'));
     assert.ok(jsp.length >= 4);
     for (const r of jsp) assert.match(r.path, /\?sessionId=\d+\.\d+$/, r.path);
@@ -1233,10 +1233,10 @@ describe('mock: CSRF protection', () => {
       await res.text();
       return res;
     };
-    assert.equal((await post({ validate: 'Valider', sessionId: sid, fkSociete1: '100001' })).status, 302);
+    assert.equal((await post({ validate: 'Valider', sessionId: sid, fkSociete1: '999001' })).status, 302);
     const rotated = extractCsrf(await (await fetch(`${base}//dashboard-layout/wrapper.jsp?contentPage=/error/403.jsp`)).text());
     assert.notEqual(rotated, token);
-    assert.equal((await post({ validate: 'Valider', sessionId: sid, CSRFTOKEN: rotated, fkSociete1: '100001' })).status, 200);
+    assert.equal((await post({ validate: 'Valider', sessionId: sid, CSRFTOKEN: rotated, fkSociete1: '999001' })).status, 200);
   });
 });
 
@@ -1260,7 +1260,7 @@ describe('mock: captured formats', () => {
   it('accepts the captured header form and reads the new line with the captured elisions', async (t) => {
     const { mock, service } = await connectedService(t);
     const session = await EngdeSession.open(service.client);
-    await session.selectCompany('100001');
+    await session.selectCompany('999001');
     await session.openCreateForm();
     const captured = loadFixture('createEntete.req.txt', { SID: session.sid, CSRF: session.csrf }).replaceAll('20%2F11%2F2026', encodeURIComponent(isoToFr(todayIso())));
     assert.deepEqual(await session.createHeader([...new URLSearchParams(captured)]), { poNumber: '95962' });
@@ -1292,8 +1292,8 @@ describe('answers that hold what users typed (1.64.1)', () => {
 describe('the lists read again (refreshOrders, 1.64.1)', () => {
   it('applies nothing of a read begun before connecting to another company: that connection\'s lists and flags stay', async (t) => {
     const { mock, service } = await connectedService(t, { orders: [
-      { numeroEngagement: '90100', fkSociete: '100001', statusEngagement: '8' }, approved({ numeroEngagement: '90101', fkSociete: '100001' }),
-      { numeroEngagement: '90200', fkSociete: '100002', statusEngagement: '8' }, approved({ numeroEngagement: '90201', fkSociete: '100002' }),
+      { numeroEngagement: '90100', fkSociete: '999001', statusEngagement: '8' }, approved({ numeroEngagement: '90101', fkSociete: '999001' }),
+      { numeroEngagement: '90200', fkSociete: '999002', statusEngagement: '8' }, approved({ numeroEngagement: '90201', fkSociete: '999002' }),
     ] });
     mock.setScenario({ receptionListDelayMs: 300 });
     const told = [];
@@ -1301,12 +1301,12 @@ describe('the lists read again (refreshOrders, 1.64.1)', () => {
     const refresh = service.refreshOrders();
     await sleep(100);
     // That company only (1.71: the companies listed are those chosen, with the one connected to).
-    service.wantedCompanies = ['100002'];
-    assert.equal((await service.connect({ company: '100002' })).status, 'connected');
+    service.wantedCompanies = ['999002'];
+    assert.equal((await service.connect({ company: '999002' })).status, 'connected');
     assert.deepEqual((await refresh).map((o) => o.number).sort(), ['90100', '90101'], 'what it read, to its caller only');
     // That connection's lists only (its approved POs read already or still on their way: 1.68, a list read meanwhile in
     // another window is read again).
-    assert.equal(service.company, '100002');
+    assert.equal(service.company, '999002');
     assert.ok(service.orders.some((o) => o.number === '90200') && service.orders.every((o) => o.number.startsWith('902')));
     await service.receptionLoad;
     assert.deepEqual(service.orders.map((o) => o.number).sort(), ['90200', '90201']);
@@ -1315,7 +1315,7 @@ describe('the lists read again (refreshOrders, 1.64.1)', () => {
 
   it('a window opened while the entry list is read (its full list read meanwhile) never empties it: read again (1.68)', async (t) => {
     const { mock, service } = await connectedService(t, { orders: [
-      { numeroEngagement: '90100', fkSociete: '100001', statusEngagement: '8' }, approved({ numeroEngagement: '90101', fkSociete: '100001' }),
+      { numeroEngagement: '90100', fkSociete: '999001', statusEngagement: '8' }, approved({ numeroEngagement: '90101', fkSociete: '999001' }),
     ] });
     mock.setScenario({ windowRace: true });
     // Another window opened just after the entry list's criteria, while its list is read.
@@ -1391,7 +1391,7 @@ describe('Talentia\'s full list read after connecting (1.66)', () => {
     assert.equal(pressed.length, 1);
     assert.ok(receiptsAt > 0 && Date.parse(pressed[0].time) >= receiptsAt, 'after the receipts list');
     assert.deepEqual([service.closedOrders.orders.map((o) => o.number), service.closedOrders.ok, service.closedLoading], [['95521'], true, null]);
-    assert.deepEqual(told, [['100001', true, true], ['100001', false, false]]);
+    assert.deepEqual(told, [['999001', true, true], ['999001', false, false]]);
   });
 
   it('read at once when a page asks before the approved POs are, not again after them; never without the receipts function', async (t) => {
@@ -1426,7 +1426,7 @@ describe('Talentia\'s full list after connecting, when wanted (1.66)', () => {
     assert.equal((await service.connect()).status, 'connected');
     await service.receptionLoad;
     await service.closedLoad;
-    assert.deepEqual([asked, pressed(), service.closedPending, told], [[['100001', false, true]], 0, false, [{ company: '100001', loading: false, skipped: true }]],
+    assert.deepEqual([asked, pressed(), service.closedPending, told], [[['999001', false, true]], 0, false, [{ company: '999001', loading: false, skipped: true }]],
       'asked once the approved POs are read, still said on its way meanwhile');
     service.wantsFullList = () => true;
     assert.equal((await service.connect()).status, 'connected');
@@ -1490,7 +1490,7 @@ describe('the windows PO Boost keeps, refused as an old page\'s are (1.64.1)', (
     const { service } = await connectedService(t);
     const old = service.header;
     old.http.request = refusing();
-    assert.deepEqual((await service.searchDepartments('digital')).items.map((d) => d.code), ['IT_DIGITAL']);
+    assert.deepEqual((await service.searchDepartments('entity')).items.map((d) => d.code), ['TEST-ENTITY']);
     assert.notEqual(service.header, old);
     assert.equal(service.header.defaults.fkDemandeur, 'jdoe');
     const second = service.header;
@@ -1512,8 +1512,8 @@ describe('the windows PO Boost keeps, refused as an old page\'s are (1.64.1)', (
       return real(path, opts);
     };
     const from = mock.state.requests.length;
-    const [supplier, department] = await Promise.all([service.supplierDetails('F900607'), service.departmentDetails('IT_DIGITAL')]);
-    assert.deepEqual([supplier.code, department.axes.length > 0], ['F900607', true]);
+    const [supplier, department] = await Promise.all([service.supplierDetails('SUP-TEST-1'), service.departmentDetails('TEST-ENTITY')]);
+    assert.deepEqual([supplier.code, department.axes.length > 0], ['SUP-TEST-1', true]);
     assert.equal(mock.state.requests.slice(from).filter((r) => decodeURIComponent(r.path).includes('path=engEngagementEntete/create')).length, 1);
   });
 

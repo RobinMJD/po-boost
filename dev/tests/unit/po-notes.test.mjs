@@ -3,16 +3,16 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { withPoNote, noteOf, notesMapOf, cleanNote, compactPoNotes, noteTip, MAX_NOTES, MAX_NOTE } from '../../../extension/lib/po-notes.js';
 
-const po = (number, company = '100001') => ({ number, company });
+const po = (number, company = '999001') => ({ number, company });
 
 describe('notes on POs', () => {
   it('keeps a note as written (line breaks, blank lines, indents), without invisible characters or trailing blanks', () => {
     assert.equal(cleanNote('Day 1\r\n\r\n  - asked\u200b the invoice\t \n\n'), 'Day 1\n\n  - asked the invoice');
     assert.equal(cleanNote('x'.repeat(MAX_NOTE + 10)).length, MAX_NOTE);
     const map = withPoNote({}, po('96101'), '12 days used\n  - invoice asked', 5);
-    assert.deepEqual(map, { '100001|96101': { text: '12 days used\n  - invoice asked', at: 5 } });
+    assert.deepEqual(map, { '999001|96101': { text: '12 days used\n  - invoice asked', at: 5 } });
     assert.deepEqual(noteOf(map, po('96101')), { text: '12 days used\n  - invoice asked', at: 5 });
-    assert.equal(noteOf(map, po('96101', '100003')), null, 'one note per company and PO');
+    assert.equal(noteOf(map, po('96101', '999003')), null, 'one note per company and PO');
   });
 
   it('clears a note with an empty text; the same text again changes nothing; a PO without a number gets none', () => {
@@ -24,11 +24,11 @@ describe('notes on POs', () => {
   });
 
   it('reads what is kept strictly and keeps the latest MAX_NOTES written', () => {
-    assert.deepEqual(notesMapOf({ '100001|1': { text: 'a', at: 1 }, 'x|y': { text: 'b' }, '100001|2': { text: 3 }, '100001|3': { text: ' ' } }), { '100001|1': { text: 'a', at: 1 } });
-    const many = Object.fromEntries(Array.from({ length: MAX_NOTES + 2 }, (_, i) => [`100001|${i + 1}`, { text: 'n', at: i }]));
+    assert.deepEqual(notesMapOf({ '999001|1': { text: 'a', at: 1 }, 'x|y': { text: 'b' }, '999001|2': { text: 3 }, '999001|3': { text: ' ' } }), { '999001|1': { text: 'a', at: 1 } });
+    const many = Object.fromEntries(Array.from({ length: MAX_NOTES + 2 }, (_, i) => [`999001|${i + 1}`, { text: 'n', at: i }]));
     const kept = compactPoNotes(many);
     assert.equal(Object.keys(kept).length, MAX_NOTES);
-    assert.ok(!('100001|1' in kept) && !('100001|2' in kept) && `100001|${MAX_NOTES + 2}` in kept, 'the oldest go');
+    assert.ok(!('999001|1' in kept) && !('999001|2' in kept) && `999001|${MAX_NOTES + 2}` in kept, 'the oldest go');
   });
 
   it("a list's mark shows the note as written, cut after 24 lines or 1200 characters", () => {

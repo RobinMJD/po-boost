@@ -6,9 +6,9 @@ import {
 } from '../../../extension/lib/entities.js';
 
 const TODAY = '2026-11-27';
-// A ledger entry (lib/ledger.js ledgerValues) of company 100001.
+// A ledger entry (lib/ledger.js ledgerValues) of company 999001.
 const entry = (number, extra = {}) => ({
-  company: '100001', number: String(number), description: `Support ${number}`, supplierCode: 'F1', supplierName: 'NORTHWIND IT', department: 'IT_DIGITAL',
+  company: '999001', number: String(number), description: `Support ${number}`, supplierCode: 'F1', supplierName: 'NORTHWIND IT', department: 'TEST-ENTITY',
   nature: 'AUTRE', costCenter: '', project: '', requester: 'jdoe', createdBy: 'JDOE', mine: true, date: '2026-03-01', realizationDate: '', approvedOn: '',
   amount: 1000, received: 0, invoiced: 0, status: '2', closed: false, blocked: false, lastReceipt: '', firstReceipt: '', lastReceiptBy: '', listedAs: '', closedOn: '',
   firstSeen: 1, lastSeen: 1, goneAt: null, ...extra,
@@ -27,11 +27,11 @@ const STORED = ledger(
   // Refused before approval: not counted.
   entry(8, { status: '8', goneAt: 5 }),
 );
-const PERIODS = { '100001|1': { start: '2026-01-01', end: '2026-12-31', at: 1 }, '100001|2': { start: '2026-07-01', end: '2027-06-30', at: 1 } };
+const PERIODS = { '999001|1': { start: '2026-01-01', end: '2026-12-31', at: 1 }, '999001|2': { start: '2026-07-01', end: '2027-06-30', at: 1 } };
 
 describe('supplier page', () => {
   it('counts a supplier\'s POs per fiscal year, every year from its first, closed ones of past years included', () => {
-    const s = supplierStats(entityFacts(STORED, { company: '100001' }), { code: 'F1', today: TODAY, fyStart: 1 });
+    const s = supplierStats(entityFacts(STORED, { company: '999001' }), { code: 'F1', today: TODAY, fyStart: 1 });
     assert.equal(s.name, 'NORTHWIND IT');
     assert.equal(s.count, 4);
     assert.deepEqual(s.years.map((y) => [y.first, y.count, y.ordered, y.released, y.current]),
@@ -39,11 +39,11 @@ describe('supplier page', () => {
     assert.deepEqual([s.totals.ordered, s.fy.totals.ordered, s.totals.toReceive, s.first, s.last], [3500, 2200, 1100, '2023-02-01', '2026-06-01']);
     assert.deepEqual([s.open.map((f) => f.number), s.ended.map((f) => f.number)], [['2', '1'], ['3', '6']]);
     assert.deepEqual([s.lead.approval.median, s.lead.approval.count, s.lead.receipt.count], [3, 4, 4]);
-    assert.deepEqual(s.departments.map((g) => [g.key, g.total]), [['IT_DIGITAL', 2200], ['FINANCE', 1300]]);
+    assert.deepEqual(s.departments.map((g) => [g.key, g.total]), [['TEST-ENTITY', 2200], ['FINANCE', 1300]]);
   });
 
   it('keeps to the user\'s POs in the Mine scope; a supplier without PO has nothing; a fiscal year starting in July names its rows', () => {
-    const mine = supplierStats(entityFacts(STORED, { company: '100001', scope: 'mine' }), { code: 'F1', today: TODAY });
+    const mine = supplierStats(entityFacts(STORED, { company: '999001', scope: 'mine' }), { code: 'F1', today: TODAY });
     assert.equal(mine.count, 3);
     const none = supplierStats(entityFacts(STORED), { code: 'F9', today: TODAY });
     assert.deepEqual([none.count, none.years, none.name], [0, [], 'F9']);
@@ -57,18 +57,18 @@ describe('supplier page', () => {
   it('lists the suppliers and departments quick search finds, most POs first', () => {
     const facts = entityFacts(STORED);
     assert.deepEqual(suppliersOf(facts).map((s) => [s.code, s.name, s.count]), [['F1', 'NORTHWIND IT', 4], ['F4', 'ADATUM CONSULTING', 1], ['F2', 'CONTOSO SECURITY', 1], ['F3', 'FABRIKAM', 1]]);
-    assert.deepEqual(departmentsOf(facts).map((d) => [d.code, d.count]), [['FINANCE', 3], ['IT_DIGITAL', 3], ['LEGAL', 1]]);
+    assert.deepEqual(departmentsOf(facts).map((d) => [d.code, d.count]), [['FINANCE', 3], ['TEST-ENTITY', 3], ['LEGAL', 1]]);
   });
 });
 
 describe('department scorecards', () => {
   const lines = [{ id: 'b1', name: 'Finance 2026', fy: 2026, amount: 1000, dim: 'department', values: ['FINANCE'], pending: false }];
-  const months = new Map([['100001|1', 'due'], ['100001|2', 'received'], ['100001|5', 'missing']]);
+  const months = new Map([['999001|1', 'due'], ['999001|2', 'received'], ['999001|5', 'missing']]);
   const options = { today: TODAY, fyStart: 1, periods: PERIODS, months, lines, alertPct: 90 };
 
   it('scores each department of the period: ordered, received against time, this month\'s receipts, approvals, dormant, budgets', () => {
     const { rows } = departmentScorecards(entityFacts(STORED), options);
-    assert.deepEqual(rows.map((r) => r.key), ['IT_DIGITAL', 'FINANCE'], 'largest ordered first; LEGAL has nothing this year');
+    assert.deepEqual(rows.map((r) => r.key), ['TEST-ENTITY', 'FINANCE'], 'largest ordered first; LEGAL has nothing this year');
     const [it, fin] = rows;
     assert.deepEqual([it.count, it.totals.ordered, it.totals.approval], [3, 2200, 400]);
     assert.equal(it.pace.count, 2);
@@ -87,16 +87,16 @@ describe('department scorecards', () => {
 
   it('does not know this month\'s receipts signed out, and keeps to the period chosen', () => {
     const { rows } = departmentScorecards(entityFacts(STORED), { ...options, months: null, period: 'all' });
-    assert.deepEqual(rows.map((r) => r.key), ['FINANCE', 'IT_DIGITAL', 'LEGAL']);
+    assert.deepEqual(rows.map((r) => r.key), ['FINANCE', 'TEST-ENTITY', 'LEGAL']);
     assert.equal(rows[0].receipts.known, false);
     const table = scorecardTable(rows, { paceText: (r) => r.pace.status });
-    assert.deepEqual(table.rows[1].slice(0, 3), ['IT_DIGITAL', 3, 2200]);
+    assert.deepEqual(table.rows[1].slice(0, 3), ['TEST-ENTITY', 3, 2200]);
     assert.deepEqual([table.rows[1][7], table.rows[1][8], table.rows[1][12], table.rows[1][13]], ['behind', '', 1, 20]);
     assert.deepEqual([table.total[1], table.total[2], table.total[8]], [7, 4500, ''], 'receipts not known: no total');
   });
 
   it('details a department: its top suppliers and its people over the period', () => {
-    const d = departmentDetail(entityFacts(STORED), 'IT_DIGITAL', { ...options, ownerOf: (f) => (f.number === '2' ? 'asmith' : f.requester) });
+    const d = departmentDetail(entityFacts(STORED), 'TEST-ENTITY', { ...options, ownerOf: (f) => (f.number === '2' ? 'asmith' : f.requester) });
     assert.deepEqual(d.suppliers.map((g) => [g.label, g.total]), [['NORTHWIND IT', 2200], ['CONTOSO SECURITY', 400]]);
     assert.deepEqual(d.people.map((p) => [p.label, p.count, p.total]), [['jdoe', 2, 1600], ['asmith', 1, 1000]]);
     const legal = departmentDetail(entityFacts(STORED), 'LEGAL', options);

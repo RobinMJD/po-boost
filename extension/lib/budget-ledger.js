@@ -16,6 +16,7 @@
 import { poKey } from './po-key.js';
 import { amountOf, dayOf } from './vdoc/ledger.js';
 import { isXlsx, readXlsxRows } from './xlsx-read.js';
+import { riskyPattern } from './safe-regex.js';
 
 // Where it is kept (lib/store.js areas; not in its KEYS so that this stays apart): the ledger as summed, the consultation's
 // link, each PO's lines as Talentia gave them, the user's budget file.
@@ -154,7 +155,7 @@ export function lineRefOf(settings) {
   const raw = settings?.budgets?.lineRef;
   let pattern = null;
   let search = null;
-  if (typeof raw?.pattern === 'string' && raw.pattern) {
+  if (typeof raw?.pattern === 'string' && raw.pattern && !riskyPattern(raw.pattern)) {
     try {
       pattern = new RegExp(raw.pattern);
       const body = raw.pattern.replace(/^\^/, '').replace(/(?<!\\)\$$/, '');
@@ -173,7 +174,7 @@ const found = (re, value) => [...new Set((String(value ?? '').slice(0, 400).matc
 export function lineCodes(line, poLabel, ref) {
   const reference = text(line?.reference, BUDGET_LEDGER_LIMITS.id * 4);
   if (ref?.pattern) {
-    if (reference && ref.pattern.test(reference) && reference.length <= BUDGET_LEDGER_LIMITS.id) return [reference];
+    if (reference && reference.length <= BUDGET_LEDGER_LIMITS.id && ref.pattern.test(reference)) return [reference];
     const inside = reference ? found(ref.search, reference) : [];
     if (inside.length) return inside;
     if (!ref.searchLabels) return [];

@@ -21,7 +21,7 @@
   },
   "lineLists": [
     {
-      "company": "100001",
+      "company": "999001",
       "nature": "OTHER",
       "field": "category",
       "items": [
@@ -31,7 +31,7 @@
       ]
     },
     {
-      "company": "100001",
+      "company": "999001",
       "nature": "OTHER",
       "field": "subcategory",
       "category": "CONSULTING",
@@ -41,17 +41,17 @@
       ]
     },
     {
-      "company": "100001",
+      "company": "999001",
       "nature": "OTHER",
       "field": "item",
       "category": "CONSULTING",
       "subcategory": "CONS_IT",
       "items": [
-        ["ITSERVICES", "IT services", "600000"]
+        ["ITSERVICES", "IT services", "000000"]
       ]
     },
     {
-      "company": "100001",
+      "company": "999001",
       "nature": "OTHER",
       "field": "unit",
       "items": [
@@ -65,7 +65,8 @@
     "fiscalYearStart": 1,
     "yearEndDay": 15,
     "validationDay": 1,
-    "askReason": false
+    "askReason": false,
+    "dayRateRange": { "min": 150, "max": 2500 }
   },
   "budgets": {
     "lineRef": {
@@ -73,6 +74,13 @@
       "searchLabels": true
     }
   },
+  "invoiceLinks": [
+    {
+      "name": "Example invoices",
+      "hosts": ["invoices.example.com"],
+      "pathPrefix": "/document/view/"
+    }
+  ],
   "services": [
     {
       "id": "example-tracker",
@@ -93,7 +101,7 @@
         "peopleNames": "deny"
       },
       "scope": {
-        "companies": ["100001"],
+        "companies": ["999001"],
         "suppliers": ["F000001", "F000002"]
       }
     }

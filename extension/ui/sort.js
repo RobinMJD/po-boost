@@ -40,9 +40,24 @@ export function createSorter(listId, columns, onChange) {
       }, h('span', null, label), icon(on === 'asc' ? 'arrowUp' : on === 'desc' ? 'arrowDown' : 'arrowUpDown', { size: 12 })));
   }
 
-  // `rows` in the order chosen (a new array), or as given while none is.
-  function apply(rows) {
+  // `rows` in the order chosen (a new array), or as given while none is. `base` (optional): the whole list `rows` were
+  // filtered from, in the same order. A long list (LONG_LIST rows or more) is then sorted once per list and order, and each
+  // search or filter only picks its rows from it (1.81: no sort per keystroke); rows equal on the column keep the list's
+  // order either way, so the result is the same.
+  let memo = null;
+  function apply(rows, base = null) {
     if (!state) return rows;
+    if (!base || base.length < LONG_LIST) return sorted(rows);
+    const lang = getLanguage();
+    if (!memo || memo.base !== base || memo.by !== state.by || memo.dir !== state.dir || memo.lang !== lang) {
+      memo = { base, by: state.by, dir: state.dir, lang, rows: sorted(base) };
+    }
+    if (rows === base) return memo.rows.slice();
+    const keep = new Set(rows);
+    return memo.rows.filter((r) => keep.has(r));
+  }
+
+  function sorted(rows) {
     const col = columns[state.by];
     const cmp = comparator(col.type);
     const sign = state.dir === 'asc' ? 1 : -1;
@@ -67,6 +82,9 @@ export function createSorter(listId, columns, onChange) {
 
   return { th, apply, set, get state() { return state; } };
 }
+
+// From how many rows a list's order is kept between its searches (apply's `base`).
+export const LONG_LIST = 2000;
 
 const isEmpty = (v) => v == null || v === '' || (typeof v === 'number' && Number.isNaN(v));
 

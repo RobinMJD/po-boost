@@ -5,8 +5,15 @@
 
 const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
 export const round4 = (v) => Math.round(v * 10000) / 10000;
-// A day rate a line without a unit is taken to have (a line priced per day).
+// A day rate a line without a unit is taken to have (a line priced per day): PO Boost's own range, or the organization's
+// (1.81, `receipts.dayRateRange`, set once as the page starts: org.js).
 export const DAY_RATE_RANGE = Object.freeze({ min: 150, max: 2500 });
+let dayRate = DAY_RATE_RANGE;
+export const validDayRateRange = (r) => !!r && Number.isFinite(r.min) && Number.isFinite(r.max) && r.min > 0 && r.min < r.max && r.max <= 1e6;
+export function setDayRateRange(range) {
+  dayRate = validDayRateRange(range) ? Object.freeze({ min: range.min, max: range.max }) : DAY_RATE_RANGE;
+}
+export const dayRateRange = () => dayRate;
 export const DAY_BASES = Object.freeze(['day', 'day_inferred']);
 
 // How a line counts (`line`: lib/talentia/service.js lineOfRow): 'day' (unit J), 'month' (unit M), 'unit_<code>' (another
@@ -21,7 +28,7 @@ export function lineBasis(line) {
   if (quantity === 0) return 'amount_only';
   if (quantity === 1) return 'lump_sum';
   const price = num(line?.unitPrice);
-  return price >= DAY_RATE_RANGE.min && price <= DAY_RATE_RANGE.max ? 'day_inferred' : 'other';
+  return price >= dayRate.min && price <= dayRate.max ? 'day_inferred' : 'other';
 }
 export const isDayBasis = (basis) => DAY_BASES.includes(basis);
 

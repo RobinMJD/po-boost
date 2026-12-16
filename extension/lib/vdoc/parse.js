@@ -1,8 +1,10 @@
 // Pure parsers for VDoc (Moovapps) pages: the order list and an order's process document.
 // No DOM APIs, so they run in the extension and in Node tests. Everything is read by VDoc's own labels
-// (data-vdp-th column names, section titles, field labels), never by position or style.
+// (data-vdp-th column names, section titles, field labels), never by position or style; those labels are defaults the
+// organization's settings may name otherwise (1.81, lib/vdoc/labels.js).
 import { decodeEntities, stripTags, blocks } from '../talentia/parse.js';
 import { vdocListTitle, vdocTasksTitle, fold } from './settings.js';
+import { vdocLabel as L, vdocLabelGiven } from './labels.js';
 
 const text = (html) => stripTags(String(html || '').replace(/<br\s*\/?>/gi, ', ')).replace(/^,\s*|,\s*$/g, '').trim();
 const names = (html) => text(html).split(/\s*[,;]\s*/).map((s) => s.trim()).filter(Boolean);
@@ -12,7 +14,7 @@ const ENTITY = { é: 'eacute', è: 'egrave', ê: 'ecirc', à: 'agrave', ç: 'cce
 // A task's link: its document and the task itself (the workplace's task list, 2026-11-27).
 const TASK_RE = /\/vdoc\/easysite\/workplace\/plugin:sys\.process\/edit-document\/(\d+)\?(?:[^"'<>\s]*?&(?:amp;)?)?activity=(\d+)/;
 // Words with their accents raw or as HTML entities, for searching raw markup.
-const accented = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/[éèêàçù°]/g, (c) => `(?:${c}|&${ENTITY[c]};)`);
+const accented = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/[éèêàçù°]/g, (c) => `(?:${c}|&${ENTITY[c]};)`);
 // What the first element `open` starts holds, up to `close` (talentia/parse.js blocks(): tags read as [^<>]*, each
 // page in a time linear in its length, 1.64.4); undefined when there is none.
 const firstInner = (html, open, close) => {
@@ -63,19 +65,19 @@ export function parseVdocOrderList(html) {
     if (!tr.includes('data-vdp-th=')) continue;
     const cells = Object.create(null); // named by the page: no prototype to reach
     for (const td of blocks(tr, /<td\b[^<>]*\bdata-vdp-th="([^"]*)"[^<>]*>/, '</td>')) cells[decodeEntities(td.open[1])] = td.inner;
-    const poNumber = text(cells['N° de commande']);
+    const poNumber = text(cells[L('list.poNumber')]);
     if (!/^\d+$/.test(poNumber)) continue;
     rows.push({
       poNumber, docId: (DOC_RE.exec(tr) || [])[1] || null,
-      company: text(cells['Société']), nature: text(cells.Type_Demande), service: text(cells.Service),
-      creator: text(cells['Créateur de la commande']), directReport: text(cells['Direct Report']),
-      costCenter: text(cells['Cost Center']), project: text(cells.Projet), supplier: text(cells.Fournisseur),
-      amountEur: vdocNumber(text(cells['Montant HT Commandé en EUR'])), amount: vdocNumber(text(cells['Montant HT Commandé'])),
-      currency: text(cells.Devise), date: text(cells['Date Commande']), state: text(cells.Etat),
-      waitingFor: names(cells['Intervenants en attente']),
+      company: text(cells[L('list.company')]), nature: text(cells[L('list.nature')]), service: text(cells[L('list.service')]),
+      creator: text(cells[L('list.creator')]), directReport: text(cells[L('list.directReport')]),
+      costCenter: text(cells[L('list.costCenter')]), project: text(cells[L('list.project')]), supplier: text(cells[L('list.supplier')]),
+      amountEur: vdocNumber(text(cells[L('list.amountEur')])), amount: vdocNumber(text(cells[L('list.amount')])),
+      currency: text(cells[L('list.currency')]), date: text(cells[L('list.date')]), state: text(cells[L('list.state')]),
+      waitingFor: names(cells[L('list.waitingFor')]),
       // Empty while the level is pending (an order at level 1, 2026-11-26): Inferred to name who validated.
-      validators: ['Valideur N1', 'Valideur N2', 'Valideur N3'].map((k, i) => ({ level: i + 1, name: text(cells[k]) })).filter((a) => a.name),
-      pdf: pdfOf(cells.Image || ''),
+      validators: [1, 2, 3].map((level) => ({ level, name: text(cells[L(`list.approver${level}`)]) })).filter((a) => a.name),
+      pdf: pdfOf(cells[L('list.pdf')] || ''),
     });
   }
   const range = /éléments\s+(\d+)\s*-\s*(\d+)\s*\/\s*(\d+)/.exec(decodeEntities(page));
@@ -94,6 +96,7 @@ export function parseVdocTasks(html) {
   const ok = !!vdocTasksTitle() && fold(title) === fold(vdocTasksTitle());
   const tasks = [];
   const seen = new Set();
+  const orderRe = orderNumberRe();
   let headers = [];
   for (const { inner: tr } of blocks(page, /<tr\b[^<>]*>/, '</tr>')) {
     const heads = [...blocks(tr, /<th\b[^<>]*>/, '</th>')].map((th) => text(th.inner));
@@ -109,15 +112,18 @@ export function parseVdocTasks(html) {
       const label = decodeEntities((/data-vdp-th="([^"]*)"/.exec(td.open[1]) || [])[1] || '') || headers[i] || '';
       if (label && !(label in cells)) cells[label] = text(td.inner);
     });
-    const po = cells['N° de commande'] || (/Commande No (\d+)/.exec(cells['No de Commande'] || cells.Titre || '') || [])[1] || '';
+    const po = cells[L('tasks.poNumber')] || (orderRe.exec(cells[L('tasks.order')] || cells[L('tasks.title')] || '') || [])[1] || '';
     tasks.push({
       docId: link[1], activityId: link[2], reference: text(firstInner(tr, /<a\b[^<>]*>/, '</a>')),
-      title: cells.Titre || '', step: cells['Etape à traiter'] || '', assignee: cells['A traiter par'] || '', since: cells['A traiter depuis'] || '',
+      title: cells[L('tasks.title')] || '', step: cells[L('tasks.step')] || '', assignee: cells[L('tasks.assignee')] || '', since: cells[L('tasks.since')] || '',
       poNumber: /^\d+$/.test(po) ? po : '',
     });
   }
   return { ok, title, user: userOf(page), tasks };
 }
+
+// A PO's number in a title that names it ("Commande No 95223 du …"), after the organization's words for it.
+const orderNumberRe = () => new RegExp(`${accented(L('title.order'))} (\\d+)`);
 
 // Rows of the small HTML tables VDoc builds in its documents: [[cell, …], …] (cell = inner HTML).
 function tableRows(html) {
@@ -155,8 +161,10 @@ function tableAfter(page, title) {
 function budgetRows(table) {
   const [head = [], ...data] = tableRows(table);
   const keys = head.map((h) => text(h));
-  const col = (want) => keys.findIndex((k) => want.test(k));
-  const idx = { budget: col(/^Budget$/), committed: col(/Committed/), used: col(/used/i), available: col(/Available/) };
+  const col = (key, want) => (vdocLabelGiven(key) ? keys.findIndex((k) => fold(k) === fold(L(key))) : keys.findIndex((k) => want.test(k)));
+  const idx = {
+    budget: col('budget.budget', /^Budget$/), committed: col('budget.committed', /Committed/), used: col('budget.used', /used/i), available: col('budget.available', /Available/),
+  };
   return data.filter((r) => r.some((c) => text(c))).map((r) => ({
     name: text(r[0]), budget: vdocNumber(text(r[idx.budget])), committed: vdocNumber(text(r[idx.committed])),
     usedPct: vdocNumber(text(r[idx.used])), available: vdocNumber(text(r[idx.available])),
@@ -167,12 +175,13 @@ function budgetRows(table) {
 export function parseVdocDocument(html) {
   const page = String(html || '');
   const span = (cls) => text(firstInner(page, new RegExp(`<span\\s+class="${cls}"[^<>]*>`), '</span>'));
-  const ok = page.includes('document-label-task') || /D(?:é|&eacute;)tail de la commande/.test(page);
+  const detailsTitle = accented(L('doc.details'));
+  const ok = page.includes('document-label-task') || new RegExp(detailsTitle).test(page);
   const title = text(firstInner(page, /<title>/, '</title>'));
 
   // "Détail de la commande": label/value pairs in two columns; an unlabeled value continues the column's last field.
   const details = Object.create(null); // labelled by the page: no prototype to reach
-  const detailAt = page.search(/<h2[^<>]*>\s*<span[^<>]*>\s*D(?:é|&eacute;)tail de la commande\s*<\/span>/);
+  const detailAt = page.search(new RegExp(`<h2[^<>]*>\\s*<span[^<>]*>\\s*${detailsTitle}\\s*</span>`));
   const bodyAt = detailAt < 0 ? -1 : page.indexOf('<tbody', detailAt);
   if (bodyAt >= 0) {
     const last = [];
@@ -192,30 +201,30 @@ export function parseVdocDocument(html) {
   }
   const field = (sys) => text(firstInner(page, new RegExp(`data-vdp-sysname="${sys}"[^<>]*>`), '</div>'));
   // Where each "Commentaires Valideur Niveau N" title is, read once (1.64.4: again from the page's start for each comment).
-  const levels = [...page.matchAll(new RegExp(`${accented('Commentaires Valideur Niveau')}\\s*(\\d+)`, 'g'))];
+  const levels = [...page.matchAll(new RegExp(`${accented(L('doc.approverComments'))}\\s*(\\d+)`, 'g'))];
   let level = 0;
-  const lines = tableRows(tableAfter(page, 'Détail des lignes de commande')).slice(1).filter((r) => r.length >= 6).map((r) => ({
+  const lines = tableRows(tableAfter(page, L('doc.lines'))).slice(1).filter((r) => r.length >= 6).map((r) => ({
     costCenterProject: text(r[0]), heading: text(r[1]), reference: text(r[2]), label: text(r[3]), date: text(r[4]), amount: vdocNumber(text(r[5])),
   }));
   return {
     ok,
     user: userOf(page),
-    poNumber: details['N° de commande'] || (/Commande No (\d+)/.exec(title) || [])[1] || '',
+    poNumber: details[L('doc.poNumber')] || (orderNumberRe().exec(title) || [])[1] || '',
     reference: span('document-label-reference'), step: span('document-label-task'), process: span('document-label-process-name'),
-    state: details['Etat du document'] || '',
+    state: details[L('doc.state')] || '',
     details: {
-      company: details['Société'] || '', amountEur: vdocNumber(details['Montant de la commande EUR']), nature: details.Nature || '',
-      service: details.Service || '', supplier: details.Fournisseur || '', creator: details['Créateur de la commande'] || '',
-      deliveryAddress: details['Adresse de livraison'] || '', date: details['Date de la commande'] || '', supplierEmail: details['Email fournisseur'] || '',
+      company: details[L('doc.company')] || '', amountEur: vdocNumber(details[L('doc.amountEur')]), nature: details[L('doc.nature')] || '',
+      service: details[L('doc.service')] || '', supplier: details[L('doc.supplier')] || '', creator: details[L('doc.creator')] || '',
+      deliveryAddress: details[L('doc.deliveryAddress')] || '', date: details[L('doc.date')] || '', supplierEmail: details[L('doc.supplierEmail')] || '',
     },
-    approvers: [...page.matchAll(/<strong>\s*Valideur Niveau (\d+)\s*:\s*<\/strong>([^<]*)/g)].map((m) => ({ level: Number(m[1]), name: text(m[2]) })).filter((a) => a.name),
+    approvers: [...page.matchAll(new RegExp(`<strong>\\s*${accented(L('doc.approver'))} (\\d+)\\s*:\\s*</strong>([^<]*)`, 'g'))].map((m) => ({ level: Number(m[1]), name: text(m[2]) })).filter((a) => a.name),
     headerNote: field('Texte_ENT'),
     // Each under its section title "Commentaires Valideur Niveau N".
     approverComments: [...blocks(page, /data-vdp-sysname="(Commentaire_[^"]*)"[^<>]*>/, '</div>')].map((m) => {
       while (level < levels.length && levels[level].index < m.open.index) level += 1;
       return { level: level ? Number(levels[level - 1][1]) : null, text: text(m.inner) };
     }).filter((c) => c.text),
-    budget: { global: budgetRows(tableAfter(page, 'Budget Global')), categories: budgetRows(tableAfter(page, 'Avancement budgétaire par catégorie')) },
+    budget: { global: budgetRows(tableAfter(page, L('doc.budgetGlobal'))), categories: budgetRows(tableAfter(page, L('doc.budgetCategories'))) },
     lines,
     // Decisions only ("Décision '…' Par … Le … En tant que …"): a task's page also shows its open task, "Tâche à traiter
     // depuis le <date> Par <name>" (observed 2026-11-27), which is not one.

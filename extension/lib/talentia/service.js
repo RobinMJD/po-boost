@@ -899,7 +899,7 @@ export class TalentiaService extends EventTarget {
 
   // An invoice's files (`invoice`: one of orderHistory()'s), as its "Pièces jointes" lists them, read when asked, in a
   // window of its own: the PO's history read again, the same invoice found in it, then its attachments. Reads only.
-  // Each: an attachment (lib/talentia/parse.js attachmentOf: `link` for a link, as to Yooz).
+  // Each: an attachment (lib/talentia/parse.js attachmentOf: `link` for a link, as to an invoice capture service).
   async invoiceFiles(order, invoice) {
     try {
       return await readOnceMore(async (session) => {

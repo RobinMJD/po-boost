@@ -54,7 +54,7 @@ export function linkRecord(v) {
 
 // ---------------------------------------------------------------- the text in Talentia
 
-// A ref as written in `order`'s text: its number, and its company when not the PO's own ("12345 (100002)").
+// A ref as written in `order`'s text: its number, and its company when not the PO's own ("12345 (999002)").
 const refText = (r, order) => (r.company === String(order.company) ? r.number : `${r.number} (${r.company})`);
 const sideText = (list, order) => (list.length ? list.map((r) => refText(r, order)).join(', ') : '—');
 const label = (p) => (p?.name ? `${p.name} (${p.login})` : String(p?.login || ''));
@@ -101,7 +101,7 @@ const NEXT_LINE = SIDE_LINE('Suivante\\(s\\)\\s*\\/\\s*Next');
 const BY_LINE = new RegExp(`^${SP}D[ée]fini${SP}par${SP}\\/${SP}Set${SP}by${SP}:${SP}(.+?)${SP},${SP}(\\d{4}-\\d{2}-\\d{2})${SP}$`, 'im');
 const TITLE = /PO\s*Boost.*\b(li[ée]es|Linked)\b/i;
 
-// "12345, 12346 (100002)" in `order`'s text → refs (its own company when none is said), or null when not understood.
+// "12345, 12346 (999002)" in `order`'s text → refs (its own company when none is said), or null when not understood.
 function refsIn(text, order) {
   const v = String(text ?? '').trim();
   if (!v || v === '—' || v === '-') return [];

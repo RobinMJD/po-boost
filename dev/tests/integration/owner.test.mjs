@@ -85,7 +85,7 @@ describe('PO owners in Talentia', () => {
   });
 
   it('a colleague\'s browser finds an owner whose text sits on the working copy, though Talentia\'s row says the PO has no texts (1.67)', async (t) => {
-    const owned = await ownerText({ company: '100001', number: '96204' }, { login: 'asmith', name: 'Alice SMITH', by: { login: 'jdoe', name: '' }, on: '2026-12-01' });
+    const owned = await ownerText({ company: '999001', number: '96204' }, { login: 'asmith', name: 'Alice SMITH', by: { login: 'jdoe', name: '' }, on: '2026-12-01' });
     const { service, ownership, ctx } = await connected(t, { orders: [
       approved({ numeroEngagement: '96204', texts: [{ name: owned.title, text: owned.text, entityType: 'EngEngagementEnteteTravail' }] }),
     ] });
@@ -150,7 +150,7 @@ describe('PO owners in Talentia', () => {
   });
 
   it('two owner texts written at once: the newest verified counts, the other cleaned up when asked; one edited by hand is not taken', async (t) => {
-    const order0 = { company: '100001', number: '96204' };
+    const order0 = { company: '999001', number: '96204' };
     const first = await ownerText(order0, { login: 'asmith', name: '', by: { login: 'jdoe', name: '' }, on: '2026-12-01' });
     const second = await ownerText(order0, { login: 'bdurand', name: '', by: { login: 'mpoe', name: '' }, on: '2026-12-02' });
     const { mock, service, ownership, ctx } = await connected(t, { orders: [approved({ numeroEngagement: '96204', texts: [
@@ -168,7 +168,7 @@ describe('PO owners in Talentia', () => {
   });
 
   it('reads in the background the owners of the approved POs, one at a time in a window of its own; those with texts on the PO itself without moving them; keeps them once their texts moved to the working copy', async (t) => {
-    const owned = await ownerText({ company: '100001', number: '96211' }, { login: 'asmith', name: 'Alice SMITH', by: { login: 'jdoe', name: '' }, on: '2026-12-01' });
+    const owned = await ownerText({ company: '999001', number: '96211' }, { login: 'asmith', name: 'Alice SMITH', by: { login: 'jdoe', name: '' }, on: '2026-12-01' });
     const { mock, service, ownership, ctx } = await connected(t, { orders: [
       approved({ numeroEngagement: '96211', texts: [{ name: owned.title, text: owned.text }] }),
       approved({ numeroEngagement: '96212', texts: [{ name: 'Contact', text: 'Ask Jane' }] }),
@@ -209,7 +209,7 @@ describe('PO owners in Talentia', () => {
   });
 
   it('the scan opens a PO\'s view only when its texts are on its working copy already; texts found on the PO itself without an owner text leave the owner known as it is', async (t) => {
-    const owned = (number) => ownerText({ company: '100001', number }, { login: 'asmith', name: 'Alice SMITH', by: { login: 'jdoe', name: '' }, on: '2026-12-01' });
+    const owned = (number) => ownerText({ company: '999001', number }, { login: 'asmith', name: 'Alice SMITH', by: { login: 'jdoe', name: '' }, on: '2026-12-01' });
     const [copied, mixed] = await Promise.all([owned('96221'), owned('96222')]);
     const COPY = 'EngEngagementEnteteTravail';
     const { mock, service, ownership, ctx, store } = await connected(t, { orders: [
@@ -222,7 +222,7 @@ describe('PO owners in Talentia', () => {
     textsOf(mock, '96221')[0].entityType = COPY;
     // 96222's owner known already (read on its page two days ago).
     const known = service.orders.find((o) => o.number === '96222');
-    store.data.set('poOwnerCache', { '100001|96222': { record: { login: 'asmith', name: 'Alice SMITH', by: null, on: '2026-12-01', at: 1, noteId: '1' }, readAt: Date.now() - 2 * 864e5 } });
+    store.data.set('poOwnerCache', { '999001|96222': { record: { login: 'asmith', name: 'Alice SMITH', by: null, on: '2026-12-01', at: 1, noteId: '1' }, readAt: Date.now() - 2 * 864e5 } });
     await ownership.load();
     assert.equal(ownerOf(known, ctx.owners).login, 'asmith');
     const views = () => mock.state.requests.filter((r) => /initSaisie/.test(r.path)).map((r) => new URL(r.path, mock.url).searchParams.get('id'));
@@ -233,7 +233,7 @@ describe('PO owners in Talentia', () => {
     assert.deepEqual(views().slice(before), [copiedPo.id], 'its view only: nothing was left on the PO itself to move');
     assert.equal(service.viewedOnce(copiedPo), false, 'opened by the scan, not the user: reads ahead never open it again');
     assert.equal(ownerOf(known, ctx.owners).login, 'asmith', 'a note on the PO itself proves nothing of its working copy: the owner stays');
-    assert.equal(store.data.get('poOwnerCache')['100001|96222'].readAt > Date.now() - 60e3, true, 'read again in a day, not at once');
+    assert.equal(store.data.get('poOwnerCache')['999001|96222'].readAt > Date.now() - 60e3, true, 'read again in a day, not at once');
     assert.equal(mock.state.requests.filter((r) => /FROM_MENU_RECEPTION/.test(r.path)).length, 0, 'never a receipt page');
   });
 });

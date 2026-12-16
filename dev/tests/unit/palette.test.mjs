@@ -6,10 +6,10 @@ import { paletteScore, searchPalette } from '../../../extension/lib/palette.js';
 const items = [
   { kind: 'action', key: 'new', label: 'New purchase order', text: 'create start', idle: true },
   { kind: 'action', key: 'due', label: '3 receipts to do this month', text: 'receive receipts', idle: true },
-  { kind: 'po', key: 'o:96301', number: '96301', label: 'PO 96301 · PRJ-01001 - Data Engineer - A. MARTIN', text: 'NORTHWIND IT F900607 jdoe', idle: true },
-  { kind: 'po', key: 'o:96304', number: '96304', label: 'PO 96304 · Run Q3 2026 - Cloud licences', text: 'FABRIKAM CLOUD F900702' },
+  { kind: 'po', key: 'o:96301', number: '96301', label: 'PO 96301 · PRJ-01001 - Data Engineer - A. MARTIN', text: 'NORTHWIND IT SUP-TEST-1 jdoe', idle: true },
+  { kind: 'po', key: 'o:96304', number: '96304', label: 'PO 96304 · Run Q3 2026 - Cloud licences', text: 'FABRIKAM CLOUD SUP-TEST-702' },
   { kind: 'po', key: 'o:95962', number: '95962', label: 'PO 95962 · Réseau - équipement', text: 'CONTOSO' },
-  { kind: 'draft', key: 'd:1', label: 'Laptops - finance team', text: 'F900810 draft' },
+  { kind: 'draft', key: 'd:1', label: 'Laptops - finance team', text: 'SUP-TEST-810 draft' },
   { kind: 'page', key: 'p:budgets', label: 'Budgets', idle: true },
   { kind: 'page', key: 'p:reports', label: 'Reports', idle: true },
   { kind: 'page', key: 's:closed', label: 'Purchase orders · Closed' },

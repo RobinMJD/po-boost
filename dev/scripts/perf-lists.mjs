@@ -8,7 +8,7 @@ import { openPoBoost, until } from '../tests/helpers/e2e.mjs';
 import { todayIso } from '../../extension/lib/format.js';
 
 const TOTAL = Number(process.argv[2] || 60000);
-const COMPANIES = ['100001', '100002', '100003'];
+const COMPANIES = ['999001', '999002', '999003'];
 const per = Math.ceil(TOTAL / COMPANIES.length);
 const daysAgo = (n) => todayIso(new Date(Date.now() - n * 864e5));
 const orders = COMPANIES.flatMap((company, c) => Array.from({ length: per }, (_, i) => {
@@ -38,7 +38,7 @@ try {
   await app.waitForTimeout(20000);
   const heap = await app.evaluate(() => performance.memory?.usedJSHeapSize || 0);
   console.log(`page JS heap: ${(heap / 1e6).toFixed(0)} MB`);
-  const bytes = await app.evaluate(async () => ({ snapshot: await chrome.storage.local.getBytesInUse('listSnapshot'), ledger: await chrome.storage.local.getBytesInUse('ledger'), all: await chrome.storage.local.getBytesInUse(null) }));
+  const bytes = await app.evaluate(async () => ({ snapshot: await chrome.storage.local.getBytesInUse(['listSnapshot', 'listSnapshotFull']), ledger: await chrome.storage.local.getBytesInUse('ledger'), all: await chrome.storage.local.getBytesInUse(null) }));
   console.log(`kept: list snapshot ${(bytes.snapshot / 1e6).toFixed(1)} MB, ledger ${(bytes.ledger / 1e6).toFixed(1)} MB, all ${(bytes.all / 1e6).toFixed(1)} MB`);
   for (const stage of ['closed', 'all', 'closed', 'all']) {
     t = performance.now();

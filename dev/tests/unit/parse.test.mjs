@@ -46,7 +46,7 @@ describe('attachments ("Pièces jointes")', () => {
     assert.deepEqual(P.extractAttachmentTarget(loadFixture('attachments-page.html', { PO_ID: '90000134' })), { entity: 'EngEngagementEntete', ref: '90000134' });
     const [pdf] = loadJsonFixture('attachments-list.json').data.map(P.attachmentOf);
     assert.deepEqual(pdf, { id: '72219', name: 'Signed quote.pdf', size: 80096, mimeType: 'application/pdf', createdBy: 'JDOE', createdAt: Date.UTC(2026, 10, 27, 10, 53, 28, 83), entityId: '90000100', link: null });
-    // An invoice's attachment is a link to Yooz (observed 2026-11-30); a path on Talentia's server is never one.
+    // An invoice's attachment is a link to its capture service, here Yooz (observed 2026-11-30); a path on Talentia's server is never one.
     assert.equal(P.attachmentOf({ id: 1, attachment: 'https://eu1.getyooz.com/yooz/v1/core/document/viewFile/eyJhIjoxfQ==' }).link, 'https://eu1.getyooz.com/yooz/v1/core/document/viewFile/eyJhIjoxfQ==');
     assert.equal(P.attachmentOf({ id: 1, attachment: 'file://D:\\Talentia\\documents\\a.pdf' }).link, null);
     assert.ok(!('attachment' in pdf), 'never Talentia\'s storage path');
@@ -80,7 +80,7 @@ describe('extractConsultationPayloads', () => {
 
 describe('extractDropdownPayloads + buildDropdownRequest', () => {
   it('rebuilds the captured fkNature request, contextParameters from form values', () => {
-    const body = P.buildDropdownRequest(dropdown('create-page.html', 'fkNature'), { fkDemandeur: 'jdoe', fkCodeService: 'IT_DIGITAL', niveauEngagement: '2' });
+    const body = P.buildDropdownRequest(dropdown('create-page.html', 'fkNature'), { fkDemandeur: 'jdoe', fkCodeService: 'TEST-ENTITY', niveauEngagement: '2' });
     assert.equal(anyRenderStamp(JSON.stringify(body)), anyRenderStamp(loadFixture('dropdown-nature.req.json')));
   });
 
@@ -105,7 +105,7 @@ describe('parseAjaxResponse', () => {
   it('reads the values set by onEngdeLoad.jsp, and nothing else', () => {
     const parsed = P.parseAjaxResponse(loadFixture('onEngdeLoad.xml'));
     assert.deepEqual(parsed, { values: {
-      fkSociete: '100001', niveauEngagement: '2', _tswe_niveauEngagement: 'Commande', fkDemandeur: 'jdoe', fkDemandeurLibelle: 'DOE John',
+      fkSociete: '999001', niveauEngagement: '2', _tswe_niveauEngagement: 'Commande', fkDemandeur: 'jdoe', fkDemandeurLibelle: 'DOE John',
       fkCodeService: '', fkCodeServiceLibelle: '', dateEngagement: '20/11/2026', dateRealisation: '20/11/2026', isReceptionManuelle: '0', _tswe_isReceptionManuelle: 'Non',
     } });
   });
@@ -114,9 +114,9 @@ describe('parseAjaxResponse', () => {
     const xml = `<ajax-response><response>
       <set-property id="__proto__" property="polluted" value="yes" /><set-style id="__proto__" property="polluted" value="yes" />
       <set-property id="__proto__" property="value" value="yes" /><set-property id="constructor" property="value" value="x" />
-      <set-property id="prototype" property="value" value="x" /><set-property id="fkSociete" property="value" value="100001" />
+      <set-property id="prototype" property="value" value="x" /><set-property id="fkSociete" property="value" value="999001" />
     </response></ajax-response>`;
-    assert.deepEqual(P.parseAjaxResponse(xml).values, { fkSociete: '100001' });
+    assert.deepEqual(P.parseAjaxResponse(xml).values, { fkSociete: '999001' });
     assert.equal({}.polluted, undefined);
     assert.equal(Object.getPrototypeOf(P.parseAjaxResponse(xml).values), Object.prototype);
   });
@@ -162,13 +162,13 @@ describe('gridRows', () => {
     assert.equal(Object.keys(rows[0]).length, grid.data.columns.length);
     assert.equal(rows[0].tsweRowInfo[0], SAMPLE.ID_TEMP);
     assert.deepEqual(P.gridRows(grid).map((r) => ({ id: r.id, idTemp: r.idTemp, fkCategorie: r.fkCategorie, dateRealisation: r.dateRealisation, quantite: r.quantite, fkSens: r.fkSens, fkAxe0: r.fkAxe0, fkAxe3: r.fkAxe3, texteLigne: r.texteLigne })),
-      [{ id: null, idTemp: SAMPLE.ID_TEMP, fkCategorie: null, dateRealisation: SAMPLE.TODAY_ISO, quantite: 0, fkSens: 1, fkAxe0: 'C90010', fkAxe3: null, texteLigne: null }]);
+      [{ id: null, idTemp: SAMPLE.ID_TEMP, fkCategorie: null, dateRealisation: SAMPLE.TODAY_ISO, quantite: 0, fkSens: 1, fkAxe0: 'CC-TEST', fkAxe3: null, texteLigne: null }]);
   });
 
   it('reads a saved line with its amounts', () => {
     const [row] = P.gridRows(P.parseTsweJson(loadFixture('lines-read-view.tswe')));
     assert.deepEqual({ fkArticle: row.fkArticle, quantite: row.quantite, fkUniteOeuvre: row.fkUniteOeuvre, prixUnitaire: row.prixUnitaire, montantHT: row.montantHT, fkCompte: row.fkCompte },
-      { fkArticle: 'HONORAIREINFORMATIQUE', quantite: 27, fkUniteOeuvre: 'J', prixUnitaire: 720, montantHT: 19440, fkCompte: '622820' });
+      { fkArticle: 'TEST-CATEGORY', quantite: 27, fkUniteOeuvre: 'J', prixUnitaire: 720, montantHT: 19440, fkCompte: '000000' });
   });
 
   it('reads several rows given as nested arrays', () => {

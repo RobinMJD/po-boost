@@ -13,7 +13,7 @@ if (!globalThis.crypto) globalThis.crypto = webcrypto;
 const NOW = Date.parse('2026-12-03T10:00:00');
 // An approved PO as Talentia lists it, approved on 15 Oct.
 const po = (extra = {}, raw = {}) => ({
-  number: '96301', company: '100001', status: '2', statusLabel: 'Validé', description: 'PRJ-01001 - Data Engineer - A. MARTIN', date: '2026-10-10',
+  number: '96301', company: '999001', status: '2', statusLabel: 'Validé', description: 'PRJ-01001 - Data Engineer - A. MARTIN', date: '2026-10-10',
   amount: 19440, received: 0, mine: true, ...extra, raw: { dateValidation: '2026-10-15', dateReception: '', receptionBy: '', ...raw },
 });
 const life = (o, today, months = null, validationDay = VALIDATION_DAY) => poLifecycle({ order: o, today, months, validationDay });
@@ -164,17 +164,17 @@ describe('receipt months: the record kept in this browser', () => {
     assert.equal(monthsOfOrder(rm, po()).nr['2026-12'], NOW);
     assert.equal(setNotRequired(rm, po(), '2026-12', true, NOW + 1), rm, 'already marked');
     assert.equal(monthsOfOrder(setNotRequired(rm, po(), '2026-12', false), po()), null, 'nothing left: forgotten');
-    const old = { v: 1, pos: { '100001|96301': { desc: 'x', nr: { '2024-11': 1 }, got: { '2026-11': { day: '2026-11-03', by: '' } }, none: ['2024-10'], at: 1 } } };
-    assert.deepEqual(compactReceiptMonths(old, '2026-12-03').pos['100001|96301'], { desc: 'x', nr: {}, got: { '2026-11': { day: '2026-11-03', by: '' } }, none: [], at: 1 });
+    const old = { v: 1, pos: { '999001|96301': { desc: 'x', nr: { '2024-11': 1 }, got: { '2026-11': { day: '2026-11-03', by: '' } }, none: ['2024-10'], at: 1 } } };
+    assert.deepEqual(compactReceiptMonths(old, '2026-12-03').pos['999001|96301'], { desc: 'x', nr: {}, got: { '2026-11': { day: '2026-11-03', by: '' } }, none: [], at: 1 });
   });
 
   it('writes nothing when nothing changes: a PO with nothing to record yet, a record in any order (1.64.1)', () => {
     assert.equal(observe(receiptMonthsOf(null), [po({}, { dateValidation: '2026-12-01' })], '2026-12-03', NOW), null, 'approved this month, nothing received');
     const entry = (at) => ({ desc: 'x', nr: { '2026-11': at }, got: {}, none: [], at });
-    const kept = { v: 1, pos: { '100001|96301': entry(1), '100001|96302': entry(2) } };
+    const kept = { v: 1, pos: { '999001|96301': entry(1), '999001|96302': entry(2) } };
     assert.equal(compactReceiptMonths(kept, '2026-12-03'), kept, 'the latest changed last: not sorted again');
     const over = { v: 1, pos: { ...kept.pos, bad: entry(3) } };
-    assert.deepEqual(Object.keys(compactReceiptMonths(over, '2026-12-03').pos), ['100001|96302', '100001|96301'], 'a change: the latest first, as before');
+    assert.deepEqual(Object.keys(compactReceiptMonths(over, '2026-12-03').pos), ['999001|96302', '999001|96301'], 'a change: the latest first, as before');
   });
 
   it('travels in backups with favorites and tags, as fingerprints, without who entered a receipt', async () => {
@@ -188,14 +188,14 @@ describe('receipt months: the record kept in this browser', () => {
     assert.throws(() => readMonthsData({ received: { '2026-09': '2026-10-01' } }, { fail: () => { throw new Error('damaged'); }, readDate: Date.parse }), /damaged/);
     // Imported in another browser that already knows November was received: what it knows stays.
     const here = observe(receiptMonthsOf(null), [po({ received: 9000 }, { dateReception: '2026-11-20', receptionBy: 'asmith' })], '2026-11-27', NOW);
-    const merged = mergeMarks(marksOf(null), {}, [{ key: '100001|96301', desc: po().description, months: read.items[0].months, at: NOW }], here);
+    const merged = mergeMarks(marksOf(null), {}, [{ key: '999001|96301', desc: po().description, months: read.items[0].months, at: NOW }], here);
     const e = monthsOfOrder(merged.months, po());
     assert.deepEqual([e.got['2026-11'].by, e.got['2026-09'].day, e.nr['2026-11'], merged.changed], ['asmith', '2026-09-30', NOW, 1]);
-    assert.equal(mergeMonths(merged.months, '100001|96301', '', read.items[0].months).changed, false, 'twice: nothing new');
+    assert.equal(mergeMonths(merged.months, '999001|96301', '', read.items[0].months).changed, false, 'twice: nothing new');
     // Waiting for Talentia to show its PO, then found.
     const waiting = { ...marksOf(null), pending: [{ salt: 'abcdefghijklmnop', ref: 'a'.repeat(64), fav: false, tags: [], period: null, months: read.items[0].months, at: NOW }] };
-    const found = resolvePending(waiting, {}, [{ salt: 'abcdefghijklmnop', ref: 'a'.repeat(64), key: '100001|96301', desc: po().description }], null);
-    assert.deepEqual([found.resolved, found.marks.pending.length, Object.keys(found.months.pos)], [1, 0, ['100001|96301']]);
+    const found = resolvePending(waiting, {}, [{ salt: 'abcdefghijklmnop', ref: 'a'.repeat(64), key: '999001|96301', desc: po().description }], null);
+    assert.deepEqual([found.resolved, found.marks.pending.length, Object.keys(found.months.pos)], [1, 0, ['999001|96301']]);
     assert.deepEqual(monthsForFile(null), null);
   });
 });

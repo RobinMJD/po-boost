@@ -2,8 +2,8 @@
 // (CMD), each of its receipts (RECEP: numbered from 1, its day and amount) and, under each one, the invoices matched to it
 // (FACT: its accounting document's number, day and amount, and whether it has files). A receipt cancelled in Talentia
 // does not show there (said by the user). Talentia's lists give only the latest receipt.
-// An invoice's file is not in Talentia: its attachment is a link to Yooz, where the invoice was captured (observed on
-// every invoice seen, 2026-11-30); Talentia's download of it is an empty archive. Pure functions.
+// An invoice's file may not be in Talentia: its attachment can be a link to the service the invoice was captured in (an
+// invoice capture service; Talentia's download of it is then an empty archive). Pure functions.
 import { isoDay } from './days.js';
 
 const money = (v) => {
@@ -56,18 +56,30 @@ export function historyOf(rows, order) {
   };
 }
 
-// An invoice's link to Yooz as Talentia holds it (https://eu1.getyooz.com/yooz/v1/core/document/viewFile/<token>,
-// observed): the address to open, or null for anything else (another site, a page of Yooz other than a document, a
-// query, credentials, a port).
-const YOOZ_HOST = /^eu\d{1,2}\.getyooz\.com$/;
-const YOOZ_PATH = /^\/yooz\/v1\/core\/document\/viewFile\/[A-Za-z0-9_+-]{8,1000}={0,2}$/;
-export function yoozLink(text) {
+// An invoice's link as Talentia holds it in place of the file, to the service the invoice was captured in (1.81: only the
+// services the organization's settings name, `invoiceLinks`, lib/org-config.js; none built in). { url, name } to open, or
+// null for anything else: another site, another page of the service than a document under its path, http, a query, a
+// fragment, credentials, a port.
+const DOCUMENT_RE = /^[A-Za-z0-9._~+=-]{1,1000}$/;
+let INVOICE_LINKS = Object.freeze([]);
+export function setInvoiceLinks(list) {
+  INVOICE_LINKS = Object.freeze(Array.isArray(list) ? [...list] : []);
+}
+export const invoiceLinkServices = () => INVOICE_LINKS;
+// `*.example.com`: any name under example.com, never example.com itself.
+const hostFits = (pattern, host) => (pattern.startsWith('*.') ? host.endsWith(pattern.slice(1)) && host.length > pattern.length - 1 : host === pattern);
+export function invoiceLink(text, links = INVOICE_LINKS) {
   let u;
   try {
     u = new URL(String(text ?? ''));
   } catch {
     return null;
   }
-  if (u.protocol !== 'https:' || !YOOZ_HOST.test(u.hostname) || u.port || u.username || u.password || u.search || u.hash) return null;
-  return YOOZ_PATH.test(u.pathname) ? u.href : null;
+  if (u.protocol !== 'https:' || u.port || u.username || u.password || /[?#]/.test(u.href)) return null;
+  for (const l of links) {
+    if (!l?.hosts?.some((p) => hostFits(p, u.hostname)) || !u.pathname.startsWith(l.pathPrefix)) continue;
+    const rest = u.pathname.slice(l.pathPrefix.length);
+    if (DOCUMENT_RE.test(rest) && !/^\.+$/.test(rest)) return { url: u.href, name: l.name };
+  }
+  return null;
 }

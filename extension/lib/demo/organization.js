@@ -2,6 +2,7 @@
 // build-dev.mjs), what the demo uses, and what tests give PO Boost. Every value is the mock's own, made up.
 import { VDOC, VDOC_STATES } from './vdoc.js';
 import * as D from './data.js';
+import { DEMO_INVOICE_LINKS } from '../org-config.js';
 
 // The mock's Talentia sign-in name (/talentiaAuth/sso/{name}/login).
 export const MOCK_SIGN_IN = 'acme';
@@ -21,11 +22,12 @@ export const DEFAULT_LISTS = deepFreeze([
 ]);
 
 // `companion`: a companion service (format 2, 1.69), or none; `receipts`: the receipts' defaults (format 2, 1.69), or none;
-// `services`: the services (format 2, 1.74), or none; `revision`: the settings' revision, or none.
-export function mockOrganization(origin, { lineLists = DEFAULT_LISTS, companion = null, receipts = null, services = null, revision = null } = {}) {
+// `services`: the services (format 2, 1.74), or none; `revision`: the settings' revision, or none; `invoiceLinks`: the
+// invoice capture services (format 2, 1.81), the mock's made-up one unless none (null).
+export function mockOrganization(origin, { lineLists = DEFAULT_LISTS, companion = null, receipts = null, services = null, revision = null, invoiceLinks = DEMO_INVOICE_LINKS } = {}) {
   return {
     format: 'po-boost-organization',
-    version: companion || receipts || services || revision != null ? 2 : 1,
+    version: companion || receipts || services || revision != null || invoiceLinks ? 2 : 1,
     ...(revision != null ? { revision } : {}),
     name: 'ACME (mock)',
     talentia: { url: origin, signInName: MOCK_SIGN_IN },
@@ -37,5 +39,6 @@ export function mockOrganization(origin, { lineLists = DEFAULT_LISTS, companion 
     ...(companion ? { companion } : {}),
     ...(receipts ? { receipts } : {}),
     ...(services ? { services } : {}),
+    ...(invoiceLinks ? { invoiceLinks: structuredClone(invoiceLinks) } : {}),
   };
 }

@@ -13,7 +13,7 @@ import { coveredFor, colleaguesOf } from '../../../extension/lib/cover.js';
 import { demoOrders, withDemoOwners } from '../../../extension/lib/demo/scenario.js';
 import { matchesPerson } from '../../../extension/ui/person-picker.js';
 
-const PO = { company: '100001', number: '90001', id: '501', source: 'reception', requester: 'jdoe', createdBy: 'JDOE' };
+const PO = { company: '999001', number: '90001', id: '501', source: 'reception', requester: 'jdoe', createdBy: 'JDOE' };
 const OWNER = { login: 'asmith', name: 'Alice SMITH', by: { login: 'jdoe', name: 'John DOE' }, on: '2026-12-08' };
 const note = (text, extra = {}) => ({ id: '7', title: OWNER_TITLE, text, modifiedAt: 1000, createdAt: 900, ...extra });
 const DAY = 864e5;
@@ -66,7 +66,7 @@ describe('the owner text in Talentia', () => {
     }
     // Copied to another PO, or to another company's PO of that number.
     assert.equal((await ownerNotesOf([note(text)], { ...PO, number: '90002' })).texts[0].verified, false);
-    assert.equal((await ownerNotesOf([note(text)], { ...PO, company: '100002' })).texts[0].verified, false);
+    assert.equal((await ownerNotesOf([note(text)], { ...PO, company: '999002' })).texts[0].verified, false);
     // Signed with another key: not PO Boost's.
     const forged = await ownerText(PO, OWNER, { key: 'another key' });
     assert.equal((await read(forged.text)).verified, false);
@@ -93,12 +93,12 @@ describe('the owner text in Talentia', () => {
 });
 
 describe('whose a PO is', () => {
-  const owners = { '100001|90001': { login: 'ASmith', name: 'Alice SMITH', source: 'talentia', verified: true, by: { login: 'jdoe', name: '' }, on: '2026-12-08' } };
+  const owners = { '999001|90001': { login: 'ASmith', name: 'Alice SMITH', source: 'talentia', verified: true, by: { login: 'jdoe', name: '' }, on: '2026-12-08' } };
   it('is its owner when it has one, else its requester (who created it when none)', () => {
     assert.deepEqual(ownerOf(PO, owners), { login: 'ASmith', name: 'Alice SMITH', source: 'talentia', verified: true, by: { login: 'jdoe', name: '' }, on: '2026-12-08' });
     assert.deepEqual(ownerOf(PO, {}), { login: 'jdoe', name: '', source: 'requester', verified: false, by: null, on: '' });
     assert.equal(ownerOf({ ...PO, requester: '' }, null).login, 'JDOE');
-    assert.equal(ownerOf({ company: '100001', number: '90001' }, { '100001|90001': { login: 'x', source: 'local' } }).source, 'local');
+    assert.equal(ownerOf({ company: '999001', number: '90001' }, { '999001|90001': { login: 'x', source: 'local' } }).source, 'local');
     assert.ok(isOwnedBy(PO, 'asmith', owners) && !isOwnedBy(PO, 'jdoe', owners) && isOwnedBy(PO, 'JDOE', {}));
     assert.deepEqual(ownersOf({}), {});
     assert.equal(ownersOf({ owners }), owners);
@@ -111,7 +111,7 @@ describe('whose a PO is', () => {
     assert.equal(mineOf(PO, { owners: {}, me: '' }), false, 'the user not known');
     assert.equal(mineOf(PO, { owners, service: { state: { requester: 'ASMITH' } } }), true, 'from PO Boost\'s ctx');
     // Talentia cuts the user's own login to 10 characters (its PO form), an owner's is whole (1.67.0).
-    const long = { '100001|90001': { login: 'jean-pierre.martin', name: '', source: 'talentia' } };
+    const long = { '999001|90001': { login: 'jean-pierre.martin', name: '', source: 'talentia' } };
     assert.equal(mineOf(PO, { owners: long, me: 'jean-pierr' }), true, 'the user\'s login as Talentia cuts it');
     assert.equal(mineOf(PO, { owners: long, me: 'jean-pier' }), false, 'not a cut: another user');
     assert.equal(sameUser('JEAN-PIERRE.MARTIN', 'jean-pierr'), true);
@@ -124,9 +124,9 @@ describe('whose a PO is', () => {
     assert.equal(coveredFor({ ...rows[0] }, ['jdoe']), null, 'not for its requester any more');
     assert.deepEqual(colleaguesOf(rows, { me: 'jdoe' }), [{ code: 'asmith', label: 'ASmith', count: 1, name: 'Alice SMITH' }]);
     // The ledger's "mine" (Finance) follows.
-    const ledger = { v: 1, pos: { '100001|90001': { company: '100001', number: '90001', requester: 'jdoe', mine: true }, '100001|90002': { company: '100001', number: '90002', requester: 'jdoe', mine: true } } };
+    const ledger = { v: 1, pos: { '999001|90001': { company: '999001', number: '90001', requester: 'jdoe', mine: true }, '999001|90002': { company: '999001', number: '90002', requester: 'jdoe', mine: true } } };
     const next = withMine(ledger, (e) => mineOf(e, { owners, me: 'jdoe' }));
-    assert.deepEqual([next.pos['100001|90001'].mine, next.pos['100001|90002'].mine], [false, true]);
+    assert.deepEqual([next.pos['999001|90001'].mine, next.pos['999001|90002'].mine], [false, true]);
     assert.equal(withMine(next, (e) => mineOf(e, { owners, me: 'jdoe' })), null, 'nothing more to change');
   });
 });
@@ -134,13 +134,13 @@ describe('whose a PO is', () => {
 describe('owners kept', () => {
   it('in this browser: one per PO, set or forgotten, the latest written winning over Talentia\'s in this browser only', () => {
     let local = withLocalOwner({}, PO, { login: 'bdurand', name: 'Bob DURAND', by: { login: 'jdoe', name: '' }, on: '2026-12-01' }, 5000);
-    assert.deepEqual(local, { '100001|90001': { login: 'bdurand', name: 'Bob DURAND', by: { login: 'jdoe', name: '' }, on: '2026-12-01', at: 5000 } });
-    assert.deepEqual(localOwnersOf({ 'x|y': { login: 'a' }, '100001|2': { login: 'not a code' }, ...local }), local, 'only valid ones');
-    const cache = { '100001|90001': { record: { login: 'asmith', name: 'Alice SMITH', by: null, on: '', at: 4000, noteId: '7' }, readAt: 6000 } };
+    assert.deepEqual(local, { '999001|90001': { login: 'bdurand', name: 'Bob DURAND', by: { login: 'jdoe', name: '' }, on: '2026-12-01', at: 5000 } });
+    assert.deepEqual(localOwnersOf({ 'x|y': { login: 'a' }, '999001|2': { login: 'not a code' }, ...local }), local, 'only valid ones');
+    const cache = { '999001|90001': { record: { login: 'asmith', name: 'Alice SMITH', by: null, on: '', at: 4000, noteId: '7' }, readAt: 6000 } };
     let owners = mergeOwners(local, cache);
-    assert.deepEqual([owners['100001|90001'].login, owners['100001|90001'].source, owners['100001|90001'].other], ['bdurand', 'local', { source: 'talentia', login: 'asmith', name: 'Alice SMITH' }]);
-    owners = mergeOwners(local, { '100001|90001': { ...cache['100001|90001'], record: { ...cache['100001|90001'].record, at: 9000 } } });
-    assert.deepEqual([owners['100001|90001'].login, owners['100001|90001'].source, owners['100001|90001'].other.source], ['asmith', 'talentia', 'local'], 'a text written after it wins back');
+    assert.deepEqual([owners['999001|90001'].login, owners['999001|90001'].source, owners['999001|90001'].other], ['bdurand', 'local', { source: 'talentia', login: 'asmith', name: 'Alice SMITH' }]);
+    owners = mergeOwners(local, { '999001|90001': { ...cache['999001|90001'], record: { ...cache['999001|90001'].record, at: 9000 } } });
+    assert.deepEqual([owners['999001|90001'].login, owners['999001|90001'].source, owners['999001|90001'].other.source], ['asmith', 'talentia', 'local'], 'a text written after it wins back');
     local = withLocalOwner(local, PO, null);
     assert.deepEqual(local, {});
   });
@@ -148,10 +148,10 @@ describe('owners kept', () => {
   it('read from Talentia: kept with when read, forgotten after a while', () => {
     const now = 100 * DAY;
     let cache = withCachedOwner({}, PO, { login: 'asmith', name: '', by: null, on: '', at: 1, noteId: '7' }, now);
-    assert.deepEqual(ownerCacheOf(cache)['100001|90001'], { record: { login: 'asmith', name: '', by: null, on: '', at: 1, noteId: '7' }, readAt: now });
+    assert.deepEqual(ownerCacheOf(cache)['999001|90001'], { record: { login: 'asmith', name: '', by: null, on: '', at: 1, noteId: '7' }, readAt: now });
     assert.equal(withCachedOwner(cache, PO, { login: 'asmith', name: '', by: null, on: '', at: 1, noteId: '7' }, now + 1000), null, 'the same, just read: nothing written');
     cache = withCachedOwner(cache, { ...PO, number: '90002' }, null, now);
-    assert.equal(cache['100001|90002'].record, null, 'read: no owner');
+    assert.equal(cache['999001|90002'].record, null, 'read: no owner');
     assert.deepEqual(Object.keys(compactOwnerCache(cache, now + (OWNER_CACHE.days + 1) * DAY)), []);
     assert.equal(compactOwnerCache(cache, now), cache, 'nothing goes: the same object');
   });
@@ -168,10 +168,10 @@ describe('owners kept', () => {
       po('6'),
       po('7', { requester: 'bdurand', createdBy: 'bdurand' }),
     ];
-    const cache = { '100001|6': { record: null, readAt: now - OWNER_RESCAN_MS / 2 } };
+    const cache = { '999001|6': { record: null, readAt: now - OWNER_RESCAN_MS / 2 } };
     // 4: its row says it has no texts (1.67: read too, its texts may sit on its working copy), after those that do.
     assert.deepEqual(ownerScanQueue(orders, cache, { now, me: 'jdoe' }).map((o) => o.number), ['5', '2', '4', '7', '1']);
-    assert.deepEqual(ownerScanQueue(orders, cache, { now, me: 'jdoe', owners: { '100001|7': { login: 'JDOE' } }, skip: new Set(['100001|5']) }).map((o) => o.number), ['7', '2', '4', '1']);
+    assert.deepEqual(ownerScanQueue(orders, cache, { now, me: 'jdoe', owners: { '999001|7': { login: 'JDOE' } }, skip: new Set(['999001|5']) }).map((o) => o.number), ['7', '2', '4', '1']);
     assert.equal(OWNER_RESCAN_MS, 4 * 3600e3, 'read again after 4 hours');
     assert.ok(canHoldOwnerText(po('1')) && !canHoldOwnerText(po('1', { source: 'entry' })) && !canHoldOwnerText({ ...PO, source: undefined }));
   });
@@ -179,11 +179,11 @@ describe('owners kept', () => {
 
 describe('the demo', () => {
   it('has a PO given to a colleague by a verified owner text, and one whose owner text was edited by hand', async () => {
-    const orders = await withDemoOwners(demoOrders(new Date(2026, 11, 8)), { company: '100001' });
+    const orders = await withDemoOwners(demoOrders(new Date(2026, 11, 8)), { company: '999001' });
     const read = async (number) => {
       const spec = orders.find((o) => o.numeroEngagement === number);
       const notes = spec.texts.map((x, i) => ({ id: String(i + 1), title: x.name, text: x.text, modifiedAt: x.at }));
-      return ownerNotesOf(notes, { company: '100001', number });
+      return ownerNotesOf(notes, { company: '999001', number });
     };
     const given = await read('95946');
     assert.deepEqual([given.owner?.login, given.texts.length], ['jroe', 1]);

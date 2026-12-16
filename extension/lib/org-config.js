@@ -7,6 +7,9 @@
 // and means no companion. 1.74 adds `services[]` (lib/services.js): the services PO Boost may work with, each with what it
 // is allowed to do; the 1.69 `companion` block is read as one of them.
 import { servicesFrom, exportService } from './services.js';
+import { riskyPattern } from './safe-regex.js';
+import { validDayRateRange } from './companion-days.js';
+import { VDOC_LABELS, MAX_VDOC_LABEL } from './vdoc/labels.js';
 
 export const ORG_KEY = 'orgSettings';
 export const ORG_FORMAT = 'po-boost-organization';
@@ -134,6 +137,19 @@ function listOf(raw, i, problems) {
   };
 }
 
+// The labels VDoc's pages are read by (lib/vdoc/labels.js), as given: each a non-empty text; null when one is not.
+function vdocLabelsOf(given) {
+  if (typeof given !== 'object' || Array.isArray(given)) return null;
+  const kept = {};
+  for (const key of Object.keys(VDOC_LABELS)) {
+    if (!Object.hasOwn(given, key)) continue;
+    const v = text(given[key], MAX_VDOC_LABEL);
+    if (!v) return null;
+    kept[key] = v;
+  }
+  return kept;
+}
+
 function vdocOf(raw, problems, insecure) {
   if (raw == null || raw === false) return null;
   if (typeof raw !== 'object' || Array.isArray(raw)) return problems.push({ key: 'org.err.vdoc', path: 'vdoc' }), null;
@@ -165,6 +181,14 @@ function vdocOf(raw, problems, insecure) {
     ordersApp: name('ordersApp', true), process: name('process', true), listBlock: name('listBlock', true), tasksBlock: name('tasksBlock', false),
     listTitle: label('listTitle'), tasksTitle: label('tasksTitle'), approvedState: state('approvedState', 80), sentState: state('sentState', 80), mailWord: state('mailWord', 40),
   };
+  // The labels VDoc's pages are read by, as the organization's forms write them (1.81): only those it changes; a key
+  // PO Boost does not know is ignored (a later version's).
+  if (raw.labels != null) {
+    const labels = vdocLabelsOf(raw.labels);
+    if (!labels) problems.push({ key: 'org.err.vdocLabels', path: 'vdoc.labels', params: { max: MAX_VDOC_LABEL } });
+    out.labels = labels;
+    if (labels && !Object.keys(labels).length) delete out.labels;
+  }
   if (Object.values(out).some((v) => v == null)) return null;
   // What PO Boost cannot do without: recognise the orders list, the end of the flow, and the tasks list when there is one.
   const needed = ['listTitle', 'sentState', ...(out.tasksBlock ? ['tasksTitle'] : [])].filter((k) => !out[k]);
@@ -192,6 +216,7 @@ export function parseOrgSettings(input, { source = null, insecure = false } = {}
   if (raw.receipts != null && raw.version !== 2) return { problems: [{ key: 'org.err.receiptsVersion', path: 'version' }] };
   if (raw.services != null && raw.version !== 2) return { problems: [{ key: 'org.err.servicesVersion', path: 'version' }] };
   if (raw.budgets != null && raw.version !== 2) return { problems: [{ key: 'org.err.budgetsVersion', path: 'version' }] };
+  if (raw.invoiceLinks != null && raw.version !== 2) return { problems: [{ key: 'org.err.invoiceLinksVersion', path: 'version' }] };
   const problems = [];
   const name = text(raw.name ?? '', 80);
   if (name == null) problems.push({ key: 'org.err.name', path: 'name' });
@@ -209,17 +234,18 @@ export function parseOrgSettings(input, { source = null, insecure = false } = {}
   const companion = companionOf(raw.companion, problems, insecure);
   const receipts = receiptsOf(raw.receipts, problems);
   const budgets = budgetsOf(raw.budgets, problems);
+  const invoiceLinks = invoiceLinksOf(raw.invoiceLinks, problems, [address?.origin, vdoc?.url]);
   const services = servicesFrom(raw.services, problems, {
     addressOf: (v) => addressOf(v, { insecure }), pathOf: apiBaseOf, scopeOf: scopeFrom, companion: raw.companion != null,
     forbidden: [address?.origin, vdoc?.url].filter(Boolean),
   });
   if (problems.length) return { problems };
-  const v2 = revision != null || !!companion || !!receipts || !!services || !!budgets;
+  const v2 = revision != null || !!companion || !!receipts || !!services || !!budgets || !!invoiceLinks;
   return {
     settings: {
       format: ORG_FORMAT, version: v2 ? 2 : 1, name: name || '', talentia: { url: address.origin, signInName }, vdoc, lineLists,
       ...(revision != null ? { revision } : {}), ...(companion ? { companion } : {}), ...(receipts ? { receipts } : {}), ...(services ? { services } : {}),
-      ...(budgets ? { budgets } : {}), source: sourceOf(source),
+      ...(budgets ? { budgets } : {}), ...(invoiceLinks ? { invoiceLinks } : {}), source: sourceOf(source),
     },
   };
 }
@@ -229,7 +255,8 @@ export function parseOrgSettings(input, { source = null, insecure = false } = {}
 // The organization's defaults of three receipt settings (lib/org-defaults.js): the month its fiscal year starts in (1 to
 // 12), the fiscal year's last month's due day (1 to 28, or 0 for its last day) and finance's validation day (1 to 28).
 // Each optional; other names ignored. Null when none is given. (1.76) `askReason`: a lowered quantity's reason asked in a
-// receipt plan's review (a boolean, false unless said).
+// receipt plan's review (a boolean, false unless said). (1.81) `dayRateRange`: { min, max }, the unit prices a line without a
+// unit is taken to be priced per day at (PO Boost's own: 150 to 2,500).
 export const ORG_RECEIPT_RANGES = Object.freeze({ fiscalYearStart: [1, 12], yearEndDay: [0, 28], validationDay: [1, 28] });
 function receiptsOf(raw, problems) {
   if (raw == null) return null;
@@ -248,6 +275,12 @@ function receiptsOf(raw, problems) {
   if (raw.askReason != null) {
     if (typeof raw.askReason !== 'boolean') problems.push({ key: 'org.err.receiptsAskReason', path: 'receipts.askReason' });
     else out.askReason = raw.askReason;
+  }
+  if (raw.dayRateRange != null) {
+    const r = raw.dayRateRange;
+    if (!r || typeof r !== 'object' || Array.isArray(r) || typeof r.min !== 'number' || typeof r.max !== 'number' || !validDayRateRange(r)) {
+      problems.push({ key: 'org.err.receiptsDayRate', path: 'receipts.dayRateRange' });
+    } else out.dayRateRange = { min: r.min, max: r.max };
   }
   return Object.keys(out).length ? out : null;
 }
@@ -273,6 +306,7 @@ function budgetsOf(raw, problems) {
     if (ref.pattern != null && ref.pattern !== '') {
       let ok = typeof ref.pattern === 'string' && ref.pattern.length <= 200 && !new RegExp(INVISIBLE.source).test(ref.pattern);
       if (ok) { try { new RegExp(ref.pattern); } catch { ok = false; } }
+      if (ok && riskyPattern(ref.pattern)) ok = false;
       if (!ok) return fail('org.err.budgetsPattern', 'lineRef.pattern');
       lineRef.pattern = ref.pattern;
     }
@@ -302,6 +336,38 @@ function budgetsOf(raw, problems) {
 }
 export const budgetsOfSettings = (settings) => settings?.budgets || null;
 
+// ---------------------------------------------------------------- invoice links (format 2, 1.81)
+
+// The services an invoice's file may be opened in (lib/order-history.js invoiceLink): Talentia holds a link to it there in
+// place of the file. Each { name, hosts, pathPrefix }: the name shown (40 characters at most); its sites, https, each a
+// plain host or `*.` and one (any name under it, at least two labels: never a whole top-level domain), never Talentia's
+// or VDoc's; the path a document's own part follows, never one of Talentia's or VDoc's applications. None unless the
+// organization names one.
+export const MAX_INVOICE_LINKS = 5;
+const MAX_INVOICE_HOSTS = 10;
+const invoiceHostOf = (raw) => {
+  const host = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+  const bare = host.startsWith('*.') ? host.slice(2) : host;
+  return bare.includes('.') && !bare.startsWith('[') && plainHost(bare) ? host : null;
+};
+function invoiceLinksOf(raw, problems, forbidden) {
+  if (raw == null) return null;
+  const fail = (i) => { problems.push({ key: 'org.err.invoiceLinks', path: i == null ? 'invoiceLinks' : `invoiceLinks[${i}]`, params: { max: MAX_INVOICE_LINKS } }); return null; };
+  if (!Array.isArray(raw) || raw.length > MAX_INVOICE_LINKS) return fail();
+  const taken = forbidden.filter(Boolean).map((o) => new URL(o).hostname);
+  const out = [];
+  for (const [i, l] of raw.entries()) {
+    if (!l || typeof l !== 'object' || Array.isArray(l)) return fail(i);
+    const name = text(l.name, 40);
+    const hosts = Array.isArray(l.hosts) && l.hosts.length && l.hosts.length <= MAX_INVOICE_HOSTS ? l.hosts.map(invoiceHostOf) : null;
+    const base = apiBaseOf(l.pathPrefix);
+    if (!name || !hosts || hosts.some((h) => !h) || !base || APP_ROOTS.has(appRootOf(base))) return fail(i);
+    if (hosts.some((h) => taken.some((t) => (h.startsWith('*.') ? t.endsWith(h.slice(1)) : t === h)))) return fail(i);
+    out.push({ name, hosts: [...new Set(hosts)], pathPrefix: `${base}/` });
+  }
+  return out.length ? out : null;
+}
+
 // ---------------------------------------------------------------- the companion service (format 2, 1.69)
 
 // The settings' revision: an integer the organization raises with each change.
@@ -313,8 +379,6 @@ export const COMPANION_FEATURES = Object.freeze(['fileExchange', 'snapshotPush',
 // Talentia's company and supplier codes, as the companion's scope names them; how many at most.
 export const SCOPE_CODE_RE = /^[A-Za-z0-9_-]{1,20}$/;
 export const SCOPE_LIMITS = Object.freeze({ companies: 50, suppliers: 5000 });
-const GUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const API_SCOPE_RE = /^[A-Za-z0-9:/._~-]{1,200}$/;
 // A path on the companion's own site: segments of plain characters, never `.` or `..`, no query, no fragment.
 const API_SEGMENT_RE = /^[A-Za-z0-9_~-][A-Za-z0-9._~-]{0,63}$/;
 
@@ -338,13 +402,7 @@ function companionOf(raw, problems, insecure) {
   if (!address) fail('org.err.companionUrl', 'url');
   const apiBase = apiBaseOf(raw.apiBase);
   if (!apiBase) fail('org.err.companionApi', 'apiBase');
-  let auth = null;
-  if (raw.auth != null) {
-    const a = raw.auth;
-    if (!a || typeof a !== 'object' || Array.isArray(a) || a.type !== 'entra' || !GUID_RE.test(String(a.tenant ?? '')) || !GUID_RE.test(String(a.clientId ?? ''))
-      || !API_SCOPE_RE.test(String(a.scope ?? ''))) fail('org.err.companionAuth', 'auth');
-    else auth = { type: 'entra', tenant: String(a.tenant).toLowerCase(), clientId: String(a.clientId).toLowerCase(), scope: String(a.scope) };
-  }
+  // An `auth` block (a sign-in no version ever used: PO Boost is app-less) is ignored as any unknown field (1.81).
   const features = Object.fromEntries(COMPANION_FEATURES.map((f) => [f, false]));
   if (raw.features != null) {
     if (typeof raw.features !== 'object' || Array.isArray(raw.features)) fail('org.err.companionFeatures', 'features');
@@ -359,7 +417,7 @@ function companionOf(raw, problems, insecure) {
   }
   const scope = scopeFrom(raw.scope, (field, params) => fail('org.err.companionScope', field ? `scope.${field}` : 'scope', params));
   if (problems.length > before) return null;
-  return { protocol: raw.protocol, name, url: address.origin, apiBase, auth, features, scope };
+  return { protocol: raw.protocol, name, url: address.origin, apiBase, features, scope };
 }
 
 // A scope of Talentia's company and supplier codes (a companion's, a service's): each list optional, each code once. An
@@ -445,6 +503,7 @@ export function storedOrgSettings(value, { insecure = false } = {}) {
 export function demoOrgSettings(base) {
   const { settings } = parseOrgSettings({
     ...base, version: 2, name: 'Demo', companion: base?.companion || null, services: base?.services || DEMO_SERVICES, revision: base?.revision ?? 1,
+    invoiceLinks: DEMO_INVOICE_LINKS,
   }, { source: { kind: 'demo', at: base?.source?.at } });
   if (!settings || settings.talentia.url !== DEMO_ORIGIN || (settings.vdoc && settings.vdoc.url !== DEMO_ORIGIN)) return null;
   if (settings.companion && settings.companion.url !== DEMO_COMPANION.url) return null;
@@ -454,11 +513,12 @@ export function demoOrgSettings(base) {
 }
 // Never a real address: `.invalid` cannot be registered (RFC 2606).
 export const DEMO_ORIGIN = 'https://talentia.demo.invalid';
+// The demo's and the mock's invoice capture service (1.81): made up, at an address that cannot exist.
+export const DEMO_INVOICE_LINKS = Object.freeze([Object.freeze({ name: 'Demo invoices', hosts: Object.freeze(['invoices.demo.invalid']), pathPrefix: '/document/view/' })]);
 export const DEMO_COMPANION = Object.freeze({
   protocol: 1, name: 'Demo tracker', url: 'https://companion.demo.invalid', apiBase: '/api/po-boost/v1',
-  auth: Object.freeze({ type: 'entra', tenant: '00000000-0000-0000-0000-000000000000', clientId: '00000000-0000-0000-0000-000000000000', scope: 'api://00000000-0000-0000-0000-000000000000/demo-tracker/PoBoost.Sync' }),
   features: Object.freeze({ fileExchange: true, snapshotPush: false, receiptAcks: false, receiptPlan: false, peopleNames: false, invoicesInSnapshot: true }),
-  scope: Object.freeze({ companies: Object.freeze(['100001']), suppliers: Object.freeze(['F900101', 'F900105', 'F900106', 'F900607']) }),
+  scope: Object.freeze({ companies: Object.freeze(['999001']), suppliers: Object.freeze(['SUP-TEST-4', 'SUP-TEST-2', 'SUP-TEST-3', 'SUP-TEST-1']) }),
 });
 
 // The demo's service (1.74): a tracker of the work its POs pay for, made up, receiving the demo's receipt plan and taking
@@ -467,12 +527,12 @@ export const DEMO_SERVICES = Object.freeze([Object.freeze({
   id: 'demo-tracker', name: Object.freeze({ en: 'Demo consumption tracker', fr: 'Suivi des consommations (démo)' }), origin: 'https://tracker.demo.invalid',
   manifest: '/po-boost/manifest.json', channel: 'companion/1', auth: 'session',
   features: Object.freeze({ receivePlan: 'allow', sendSnapshot: 'allow', sendReceipts: 'allow', settingsRefresh: 'allow', pageHandoff: 'allow', peopleNames: 'allow' }),
-  scope: Object.freeze({ companies: Object.freeze(['100001']), suppliers: Object.freeze(['F900101', 'F900105', 'F900106', 'F900607']) }),
+  scope: Object.freeze({ companies: Object.freeze(['999001']), suppliers: Object.freeze(['SUP-TEST-4', 'SUP-TEST-2', 'SUP-TEST-3', 'SUP-TEST-1']) }),
 })]);
 
 // The settings file to give colleagues: what any browser needs, without where this one got it from.
 export function exportOrgSettings(settings) {
-  const v2 = settings.revision != null || !!settings.companion || !!settings.receipts || !!settings.services?.length || !!settings.budgets;
+  const v2 = settings.revision != null || !!settings.companion || !!settings.receipts || !!settings.services?.length || !!settings.budgets || !!settings.invoiceLinks?.length;
   const out = { format: ORG_FORMAT, version: v2 ? 2 : 1 };
   if (settings.revision != null) out.revision = settings.revision;
   if (settings.name) out.name = settings.name;
@@ -484,12 +544,13 @@ export function exportOrgSettings(settings) {
       ...(l.seenAt ? { seenAt: l.seenAt } : {}), items: l.items.map((it) => (l.field === 'unit' ? [it.code, it.label] : [it.code, it.label, it.account].filter((v, i) => i < 2 || v))),
     }));
   }
-  if (settings.receipts) out.receipts = { ...settings.receipts };
+  if (settings.receipts) out.receipts = structuredClone(settings.receipts);
   if (settings.budgets) out.budgets = structuredClone(settings.budgets);
+  if (settings.invoiceLinks?.length) out.invoiceLinks = settings.invoiceLinks.map((l) => ({ name: l.name, hosts: [...l.hosts], pathPrefix: l.pathPrefix }));
   const c = settings.companion;
   if (c) {
     out.companion = {
-      protocol: c.protocol, name: c.name, url: c.url, apiBase: c.apiBase, ...(c.auth ? { auth: { ...c.auth } } : {}),
+      protocol: c.protocol, name: c.name, url: c.url, apiBase: c.apiBase,
       features: { ...c.features }, scope: { companies: [...c.scope.companies], suppliers: [...c.scope.suppliers] },
     };
   }

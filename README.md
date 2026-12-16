@@ -4,7 +4,7 @@
 
 PO Boost is a Microsoft Edge extension for people who buy through Talentia Finance. It works through your own Talentia session and Talentia's own pages, with checks and shortcuts around them: the same work, just faster and nicer.
 
-Current version: **v1.80.1**
+Current version: **v1.81.0**
 
 ![PO Boost's purchase orders, by stage](store/assets/en/1-purchase-orders.png)
 
@@ -132,6 +132,18 @@ The mock is the extension's own copy of Talentia Finance and VDoc (`extension/li
 - `docs/`: the [user guide](docs/user-guide.md), the [code map](docs/code-map.md), release notes, and the sample organization settings.
 - `store/`: the store listing texts and images.
 - `dist/`: release archives (ignored by Git).
+
+### Test And Demo Data
+
+PO Boost is public and stays agnostic of any organization: what is specific to one belongs in its organization settings, never in the code. Fixtures, mocks, tests, the demo and the docs use made-up data only, with codes that are obviously fake and cannot match a real format:
+
+- companies `999001`, `999002`, … (never `00xxxx` or other real-looking codes);
+- cost centres and projects `CC-TEST`, `PRJ-TEST` (never `C5xxxx`);
+- suppliers `SUP-TEST-1`, …; accounts `000000`, `000001`, … (never `6xxxxx`);
+- categories, departments and units `TEST-CATEGORY`, `TEST-ENTITY`, `TESTUNIT`;
+- people `John Doe`, `Alex Martin`, and `example.com`/`example.org` addresses.
+
+Never copy a captured page, answer, log, HAR file or screenshot as is: rewrite every name, code and amount first.
 
 ## Disclaimer
 

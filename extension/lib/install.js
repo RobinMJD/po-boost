@@ -1,5 +1,5 @@
 // Where PO Boost comes from (1.66): loaded unpacked, in developer mode (chrome.management.getSelf: installType
-// 'development'), it is a local copy (Robin's, or a release ZIP unpacked) and says so everywhere it can: the toolbar icon
+// 'development'), it is a local copy (a developer's, or a release ZIP unpacked) and says so everywhere it can: the toolbar icon
 // on amber with a "DEV" tag (icons/dev/, dev/scripts/dev-icons.mjs), its tooltip, the tab's icon, the menu's logo and a
 // "Local" tag by the version. Installed from the store ('normal'), or by another program ('sideload'), never. Not the
 // build's environment: a release ZIP unpacked is local too. Pure.

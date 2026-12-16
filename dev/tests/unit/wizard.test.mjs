@@ -25,7 +25,7 @@ describe('wizard', () => {
   });
 
   it('opens an empty draft on the start, another on its first step left to do, a complete one on its lines, a copy on its order', () => {
-    const empty = newDraft({ company: '100001' });
+    const empty = newDraft({ company: '999001' });
     assert.equal(landingStep(empty, blockingOf(empty)), 'start');
     const started = { ...empty, supplier: { code: 'F1', label: 'North' } };
     assert.equal(landingStep(started, blockingOf(started)), 'order');

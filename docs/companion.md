@@ -25,14 +25,8 @@ A settings file of `"version": 2` may hold a `revision` (an integer the organiza
     "name": "Example tracker",
     "url": "https://tracker.example.com",
     "apiBase": "/api/po-boost/v1",
-    "auth": {
-      "type": "entra",
-      "tenant": "00000000-0000-0000-0000-000000000000",
-      "clientId": "00000000-0000-0000-0000-000000000000",
-      "scope": "api://00000000-0000-0000-0000-000000000000/example-tracker/PoBoost.Sync"
-    },
     "features": { "fileExchange": true, "snapshotPush": false, "receiptAcks": false, "receiptPlan": false, "peopleNames": false, "invoicesInSnapshot": false },
-    "scope": { "companies": ["100001"], "suppliers": ["F000001", "F000002"] }
+    "scope": { "companies": ["999001"], "suppliers": ["F000001", "F000002"] }
   }
 }
 ```
@@ -43,7 +37,7 @@ A settings file of `"version": 2` may hold a `revision` (an integer the organiza
 | `name` | Shown in PO Boost, 1–80 characters. |
 | `url` | As Talentia's and VDoc's addresses: `https`, one plain host, no credentials; only its origin is kept. |
 | `apiBase` | A path on that site, starting with `/`: plain segments, never `.` or `..`, no query, fragment, `%` or backslash. Kept for later versions. |
-| `auth` | Optional. `type` `entra`, `tenant` and `clientId` as GUIDs, a `scope`. Stored and shown only: phase 0 signs in to nothing. |
+| `auth` | Ignored since PO Boost 1.81, as any unknown field: PO Boost signs in to nothing (it uses the service's own session). Earlier versions stored and showed it. |
 | `features` | Booleans, each off unless set: `fileExchange` (the files below), `snapshotPush`, `receiptAcks`, `receiptPlan` (later versions), `peopleNames` (names in the plan shown), `invoicesInSnapshot`. Unknown names are ignored. |
 | `scope` | `companies` (Talentia company codes, 50 at most) and `suppliers` (Talentia supplier codes, 5,000 at most): codes of letters, digits, `-` and `_`. Only POs whose supplier is listed are shared: no supplier listed shares **nothing** (data minimisation). Their company must be listed too, except that no company listed means **all the companies the user lists in PO Boost** (no restriction; PO Boost 1.74.1, before which it shared nothing). Since PO Boost 1.71 one snapshot holds every company PO Boost lists (Settings & help, Organization, *Companies*); a company of the scope PO Boost does not list is named beside **Export for companion**. |
 
@@ -71,7 +65,7 @@ A format 2 file may list the services the organization works with in `services` 
     "channel": "companion/1",
     "auth": "session",
     "features": { "receivePlan": "allow", "sendSnapshot": "allow", "sendReceipts": "allow", "settingsRefresh": "deny", "pageHandoff": "deny", "peopleNames": "allow" },
-    "scope": { "companies": ["100001"], "suppliers": ["F000001", "F000002"] }
+    "scope": { "companies": ["999001"], "suppliers": ["F000001", "F000002"] }
   }
 ]
 ```
@@ -89,7 +83,7 @@ A format 2 file may list the services the organization works with in `services` 
 
 A `companion` block (1.69) is still read and shown as a service of id `companion`, exchanging files only: `fileExchange` allows `receivePlan` and `sendSnapshot`, `peopleNames` allows `peopleNames`. When both exist, the receipt plan and the snapshot go with the first service of `services` that allows them, then the companion.
 
-**One service, once (1.74.1).** When an entry of `services` has the companion's address (`origin` equal to the companion's `url`), the companion block is that service's **legacy alias**: PO Boost shows and uses one service. The entry of `services` wins for its name, features, scope, channel and sign-in; the companion only fills a feature the service does not name (its `fileExchange`: receipt plans and snapshots as files allowed) and says whether invoices go in the snapshot. Its API path and Microsoft Entra sign-in are not shown for a service using its own session. Two entries of `services` at one address in one file are refused; added on top, a service with the id or the address of one in use replaces it in place. The settings file exported keeps both, as loaded.
+**One service, once (1.74.1).** When an entry of `services` has the companion's address (`origin` equal to the companion's `url`), the companion block is that service's **legacy alias**: PO Boost shows and uses one service. The entry of `services` wins for its name, features, scope, channel and sign-in; the companion only fills a feature the service does not name (its `fileExchange`: receipt plans and snapshots as files allowed) and says whether invoices go in the snapshot. Its API path is not shown for a service using its own session. Two entries of `services` at one address in one file are refused; added on top, a service with the id or the address of one in use replaces it in place. The settings file exported keeps both, as loaded.
 
 *Settings & help → Organization → Services* shows each service and each value with its source: *Built-in* (PO Boost's default, e.g. a feature not given: `deny`) or *Organization settings (rev N)*; its connection (1.75) shows *Not allowed yet* (**Allow PO Boost on {host}**), *Allowed · Open {service} and sign in*, or *Connected: signed in as {name}* with *Options from {service} (rev N)*. New settings (file, link or **paste**, replacing those in use or added on top of them: [settings in layers](organization-settings.md#settings-in-layers)) show, before they are used, what changes in the services: added, removed, `origin`, features, scope; changes of `origin`, `auth` or `scope` are marked sensitive, in red.
 
@@ -102,11 +96,11 @@ A `companion` block (1.69) is still read and shown as a service of id `companion
   "schema": "companion.receipt-plan", "version": 1,
   "month": "2026-12", "generatedAt": "2026-12-14T07:30:00Z", "closesOn": "2026-12-16",
   "items": [
-    { "ref": "rp_000001", "revision": 2, "status": "approved", "company": "100001", "poNumber": "97001", "lineId": "90000501",
+    { "ref": "rp_000001", "revision": 2, "status": "approved", "company": "999001", "poNumber": "97001", "lineId": "90000501",
       "unit": "day", "quantity": 19.75, "lineReceivedAtPlan": 17,
       "components": { "approvedThisMonth": 17.75, "carriedOver": 2, "advanceUsed": 0 }, "people": [{ "ref": "p_0001" }] },
-    { "ref": "rp_000003", "revision": 1, "status": "confirmed", "company": "100001", "poNumber": "97003", "lineId": "90000503", "unit": "day", "quantity": 18 },
-    { "ref": "rp_000004", "revision": 1, "status": "needs_attention", "reason": "line_unlinked", "company": "100001", "poNumber": "97004",
+    { "ref": "rp_000003", "revision": 1, "status": "confirmed", "company": "999001", "poNumber": "97003", "lineId": "90000503", "unit": "day", "quantity": 18 },
+    { "ref": "rp_000004", "revision": 1, "status": "needs_attention", "reason": "line_unlinked", "company": "999001", "poNumber": "97004",
       "lineId": null, "unit": "deliverable", "quantity": null }
   ]
 }
@@ -239,7 +233,7 @@ Each reply carries a fresh `id`. An offer needs its feature allowed (`reviewPlan
 After the review, one acknowledgment per receipt Talentia confirmed, its lines those the user ticked (by quantity), its Talentia receipt number read back from the PO's history (never guessed: unread, the acknowledgment is left out). `POST` the action's path, JSON, `Idempotency-Key: <company>:<poNumber>:r<receiptNo>:<date>:<first 12 hex digits of SHA-256 of the lines>` where the lines are `lineId=unit:quantity` (quantity up to 4 decimals, no trailing zeros) sorted and joined by `;`:
 
 ```json
-{ "schema": "companion.receipt", "version": 1, "company": "100001", "poNumber": "97601", "talentiaReceiptNo": "3", "date": "2026-12-14",
+{ "schema": "companion.receipt", "version": 1, "company": "999001", "poNumber": "97601", "talentiaReceiptNo": "3", "date": "2026-12-14",
   "lines": [{ "lineId": "9760101", "unit": "day", "quantity": 6, "planRef": "rp_a", "planRevision": 2 }],
   "outcome": "received", "reason": "partial", "talentiaUser": "jdoe", "verified": true }
 ```
@@ -304,4 +298,4 @@ The service's own `title` is shown after the message, as plain text only.
 
 ## Later phases
 
-A `companion` block's `apiBase` and `auth` (an HTTPS API with a Microsoft Entra sign-in) stay kept and shown only: no version plans to use them, services replace them. Any change to a service's `origin`, `auth` or `scope` needs the user's approval.
+A `companion` block's `apiBase` stays kept and shown only, and its `auth` is ignored (1.81): no version plans to use them, services replace them. Any change to a service's `origin`, `auth` or `scope` needs the user's approval.

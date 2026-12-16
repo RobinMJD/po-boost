@@ -25,7 +25,7 @@ const shot = async (name) => {
 const daysAgo = (n) => todayIso(new Date(Date.now() - n * 864e5));
 // 20 days at 800: 5 received and invoiced, 15 left (made-up figures).
 const consultant = (n) => ({
-  numeroEngagement: n, fkFournisseur: 'F900607', raisonSocialeTiers: 'NORTHWIND IT', dateEngagement: daysAgo(120), statusEngagement: '2',
+  numeroEngagement: n, fkFournisseur: 'SUP-TEST-1', raisonSocialeTiers: 'NORTHWIND IT', dateEngagement: daysAgo(120), statusEngagement: '2',
   libelle: 'Data engineer - support', montantEngage: 16000, montantReception: 4000, montantFacture: 4000, dateReception: daysAgo(20), receptionBy: 'jdoe',
   receipts: [{ amount: 4000, date: daysAgo(20), by: 'jdoe' }],
   lines: [{ libelle: 'Consultant - days', quantite: 20, prixUnitaire: 800, montantHT: 16000, fkUniteOeuvre: 'J', montantReceptionne: 4000, quantiteReceptionne: 5 }],

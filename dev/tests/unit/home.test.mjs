@@ -32,12 +32,12 @@ describe('Home for a user who monitors', () => {
   const today = '2026-12-01';
   const now = new Date(2026, 11, 1, 12, 0).getTime();
   const approved = (number, requester, extra = {}, raw = {}) => ({
-    number, company: '100001', status: '2', statusLabel: 'Validé', description: `PRJ-0${number} - Made-up service`, date: '2026-10-10', amount: 1000, received: 0,
+    number, company: '999001', status: '2', statusLabel: 'Validé', description: `PRJ-0${number} - Made-up service`, date: '2026-10-10', amount: 1000, received: 0,
     mine: requester === 'jdoe', requester, createdBy: requester.toUpperCase(), ...extra, raw: { dateValidation: '2026-10-15', dateReception: '', receptionBy: '', ...raw },
   });
   const novReceipt = { received: 300 };
   const nov = { dateReception: '2026-11-20' };
-  const inApproval = (number, extra = {}) => ({ number, company: '100001', status: '8', statusLabel: 'Workflow externe', description: `PRJ-0${number}`, amount: 2000, received: 0,
+  const inApproval = (number, extra = {}) => ({ number, company: '999001', status: '8', statusLabel: 'Workflow externe', description: `PRJ-0${number}`, amount: 2000, received: 0,
     mine: false, requester: 'asmith', date: '2026-11-01', raw: {}, ...extra });
   const request = (at) => ({ decision: 'Demande de validation', by: 'System Administrator', at, as: 'Utilisateur' });
   const waitingFor = (names) => ({ state: 'Attente Validation Direct Report', step: 'Validation Niveau 1', waitingFor: names, approvers: names.map((name, i) => ({ level: i + 1, name })) });
@@ -81,9 +81,9 @@ describe('Home for a user who monitors', () => {
 
   it('dormant commitments: everyone\'s, of the company connected to, after the months set in Finance', () => {
     const po = (number, extra = {}, raw = {}) => ({
-      id: `id${number}`, number: String(number), company: '100001', description: `PO ${number}`, date: '2026-06-15', supplierCode: 'F1', supplierName: 'NORTHWIND IT',
-      department: 'IT_DIGITAL', nature: 'AUTRE', requester: 'jdoe', createdBy: 'JDOE', mine: true, amount: 1000, received: 0, invoiced: 0, status: '2',
-      raw: { fkAxe0: 'C90010', fkAxe1: 'P90000', dateValidation: '', isSolde: 'false', isBloque: 'false', dateReception: '', receptionBy: '', ...raw }, ...extra,
+      id: `id${number}`, number: String(number), company: '999001', description: `PO ${number}`, date: '2026-06-15', supplierCode: 'F1', supplierName: 'NORTHWIND IT',
+      department: 'TEST-ENTITY', nature: 'AUTRE', requester: 'jdoe', createdBy: 'JDOE', mine: true, amount: 1000, received: 0, invoiced: 0, status: '2',
+      raw: { fkAxe0: 'CC-TEST', fkAxe1: 'PRJ-TEST', dateValidation: '', isSolde: 'false', isBloque: 'false', dateReception: '', receptionBy: '', ...raw }, ...extra,
     });
     let stored = recordOrders(null, [
       po(1, { received: 300 }, { dateValidation: '2026-06-01', dateReception: '2026-08-27' }),
@@ -91,10 +91,10 @@ describe('Home for a user who monitors', () => {
       po(3, { amount: 5000 }, { dateValidation: '2026-05-02' }),
       po(4, { mine: false, amount: 800 }, { dateValidation: '2026-01-02' }),
       po(5, { status: '8', date: '2026-01-02' }),
-    ], { company: '100001', now: Date.parse('2026-11-27T12:00:00') });
-    stored = recordOrders(stored, [po(6, { company: '100002' }, { dateValidation: '2026-01-02' })], { company: '100002', now: Date.parse('2026-11-27T12:00:00') });
-    assert.deepEqual(dormantOf(stored, { company: '100001', today: '2026-11-27' }), { count: 3, amount: 6500, months: 3 }, 'a colleague\'s too; not one in approval');
-    assert.deepEqual(dormantOf(stored, { company: '100001', today: '2026-11-27', months: 6 }), { count: 2, amount: 5800, months: 6 });
+    ], { company: '999001', now: Date.parse('2026-11-27T12:00:00') });
+    stored = recordOrders(stored, [po(6, { company: '999002' }, { dateValidation: '2026-01-02' })], { company: '999002', now: Date.parse('2026-11-27T12:00:00') });
+    assert.deepEqual(dormantOf(stored, { company: '999001', today: '2026-11-27' }), { count: 3, amount: 6500, months: 3 }, 'a colleague\'s too; not one in approval');
+    assert.deepEqual(dormantOf(stored, { company: '999001', today: '2026-11-27', months: 6 }), { count: 2, amount: 5800, months: 6 });
     assert.equal(dormantOf(stored, { today: '2026-11-27' }).count, 4, 'every company');
     assert.deepEqual(dormantOf(null, { today: '2026-11-27' }), { count: 0, amount: 0, months: 3 });
   });

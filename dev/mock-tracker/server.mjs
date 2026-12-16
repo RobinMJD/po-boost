@@ -116,7 +116,7 @@ button.ghost{background:#fff;color:#2456d8}#setup{display:none}#log{font-size:13
       const who = PEOPLE.find((x) => x.id === parts[1]) || { name: 'Unknown PERSON' };
       return { kind: 'person', personId: parts[1], personName: who.name, ...(who.pos && who.pos.length ? { pos: who.pos.slice(0, 10) } : {}) };
     }
-    if (p === '/pos' && q.get('po')) return { kind: 'po', po: q.get('po'), company: '100001', ...(q.get('line') ? { line: q.get('line') } : {}) };
+    if (p === '/pos' && q.get('po')) return { kind: 'po', po: q.get('po'), company: '999001', ...(q.get('line') ? { line: q.get('line') } : {}) };
     if (p === '/pos' && q.get('tab') && q.get('tab') !== 'receive') return { kind: 'none' };
     if (p === '/own') return { kind: 'none' };
     return { kind: 'list' };
@@ -199,7 +199,7 @@ button.ghost{background:#fff;color:#2456d8}#setup{display:none}#log{font-size:13
       id, extractedAt: new Date().toISOString().slice(0, 16).replace('T', ' '), talentiaUser: 'jdoe', source: 'file', status: 'DryRun',
       sha256: crypto.createHash('sha256').update(text).digest('hex'), createdAt: new Date().toISOString(), createdBy: 'Jane DOE', appliedAt: null, appliedBy: null,
       report: {
-        parse: { schemaVersion, companies: { 100001: '' }, refused: null, companiesOutsideScope: ['100009'] },
+        parse: { schemaVersion, companies: { 999001: '' }, refused: null, companiesOutsideScope: ['999009'] },
         plan: {
           posCreated: 2, posUpdated: 1, posUnchanged: 3, linesAdded: 4, linesUpdated: 1, linesRemoved: 0, receiptsAdded: 3, receiptsUpdated: 0, receiptsMissing: 0,
           suppliersCreated: [], closedMonthFills: [], proposals: [{ poNumber: '97601' }],
@@ -207,7 +207,7 @@ button.ghost{background:#fff;color:#2456d8}#setup{display:none}#log{font-size:13
         },
         result: null,
       },
-      companies: [{ company: '100001', extractedAt: new Date().toISOString(), checks: true }], beforeGoLive: false, incomplete: false,
+      companies: [{ company: '999001', extractedAt: new Date().toISOString(), checks: true }], beforeGoLive: false, incomplete: false,
     };
   }
 

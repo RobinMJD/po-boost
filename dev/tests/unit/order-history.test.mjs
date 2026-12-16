@@ -1,8 +1,8 @@
 // lib/order-history.js: a PO's receipts and invoices as Talentia's "Révision" page lists them (observed 2026-11-30), and
-// an invoice's Yooz link, the only kind PO Boost opens.
+// an invoice's link to a capture service the organization's settings name, the only kind PO Boost opens.
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { historyOf, yoozLink } from '../../../extension/lib/order-history.js';
+import { historyOf, invoiceLink, setInvoiceLinks, invoiceLinkServices } from '../../../extension/lib/order-history.js';
 
 const po = { number: '95223', id: '90000122', received: 38000 };
 const fact = (id, number, date, amount, piece, files = true) => ({ niveau: 'FACT', id, identifier: number, date, montant1: 0, montant2: 0, montant3: amount, idPiece: piece, pieceJointe: files, nextItemRevisions: '' });
@@ -44,14 +44,26 @@ describe('a PO\'s history in Talentia', () => {
     assert.equal(historyOf(null, po), null);
   });
 
-  it('opens an invoice only through a Yooz document link', () => {
-    const ok = 'https://eu1.getyooz.com/yooz/v1/core/document/viewFile/eyJhcHBsaWNhdGlvbklkIjoiYzIzIiwiZmlsZUlkIjo0OTF9';
-    assert.equal(yoozLink(ok), ok);
-    assert.equal(yoozLink(`${ok}==`), `${ok}==`);
+  it('opens an invoice only through a document link of a service the settings name', () => {
+    const links = [{ name: 'Invoices', hosts: ['*.invoices.example'], pathPrefix: '/core/document/viewFile/' }, { name: 'Archive', hosts: ['archive.example.net'], pathPrefix: '/doc/' }];
+    const ok = 'https://eu1.invoices.example/core/document/viewFile/eyJhcHBsaWNhdGlvbklkIjoiYzIzIiwiZmlsZUlkIjo0OTF9';
+    assert.deepEqual(invoiceLink(ok, links), { url: ok, name: 'Invoices' });
+    assert.deepEqual(invoiceLink(`${ok}==`, links), { url: `${ok}==`, name: 'Invoices' });
+    assert.deepEqual(invoiceLink('https://archive.example.net/doc/A-1', links), { url: 'https://archive.example.net/doc/A-1', name: 'Archive' });
     for (const bad of [
-      ok.replace('https:', 'http:'), ok.replace('eu1.getyooz.com', 'getyooz.com.evil.example'), ok.replace('eu1.getyooz.com', 'eu1.getyooz.com:8443'),
-      `${ok}?next=https://evil.example`, `${ok}#x`, ok.replace('https://', 'https://user:pw@'), ok.replace('/viewFile/', '/deleteFile/'),
-      'https://eu1.getyooz.com/yooz/v1/core/document/viewFile/../../admin', 'file://D:\\Talentia\\a.pdf', 'javascript:alert(1)', '', null,
-    ]) assert.equal(yoozLink(bad), null, String(bad));
+      ok.replace('https:', 'http:'), ok.replace('eu1.invoices.example', 'invoices.example.evil.example'), ok.replace('eu1.invoices.example', 'eu1.invoices.example:8443'),
+      ok.replace('eu1.invoices.example', 'invoices.example'), ok.replace('eu1.invoices.example', 'eu1xinvoices.example'),
+      `${ok}?next=https://evil.example`, `${ok}?`, `${ok}#x`, ok.replace('https://', 'https://user:pw@'), ok.replace('/viewFile/', '/deleteFile/'),
+      'https://eu1.invoices.example/core/document/viewFile/../../admin', 'https://eu1.invoices.example/core/document/viewFile/a/b',
+      'https://eu1.invoices.example/core/document/viewFile/%2e%2e', 'https://eu1.invoices.example/core/document/viewFile/..', 'https://eu1.invoices.example/core/document/viewFile/',
+      'https://sub.archive.example.net/doc/A-1', 'file://D:\\Talentia\\a.pdf', 'javascript:alert(1)', '', null,
+    ]) assert.equal(invoiceLink(bad, links), null, String(bad));
+    // None built in: without settings naming a service, no link opens.
+    setInvoiceLinks(undefined);
+    assert.deepEqual(invoiceLinkServices(), []);
+    assert.equal(invoiceLink(ok), null);
+    setInvoiceLinks(links);
+    assert.equal(invoiceLink(ok)?.name, 'Invoices');
+    setInvoiceLinks(null);
   });
 });

@@ -25,7 +25,7 @@ const shot = async (name) => {
 
 const daysAgo = (n) => todayIso(new Date(Date.now() - n * 864e5));
 const po = (n, fields) => ({
-  numeroEngagement: n, fkFournisseur: 'F900607', raisonSocialeTiers: 'NORTHWIND IT', dateEngagement: daysAgo(120), dateValidation: daysAgo(118), isSolde: 'false', ...fields,
+  numeroEngagement: n, fkFournisseur: 'SUP-TEST-1', raisonSocialeTiers: 'NORTHWIND IT', dateEngagement: daysAgo(120), dateValidation: daysAgo(118), isSolde: 'false', ...fields,
 });
 const AUTO = { fkNature: 'LOYER', isReceptionManuelle: 'false', receptionBy: 'SYSTEM' };
 const ORDERS = [
@@ -178,7 +178,7 @@ test('a new PO: its nature says how it will be received', async () => {
   await app.getByTestId('wizard-step-order').click();
   await app.waitForFunction(() => location.hash === '#new?step=order');
   await app.getByTestId('description').fill('Maintenance 2027 - ticketing tool');
-  await pick('department', 'digital', 'IT_DIGITAL');
+  await pick('department', 'entity', 'TEST-ENTITY');
   await pick('nature', '', 'LOYER');
   const mode = app.getByTestId('np-receipt-mode');
   await until(async () => (await mode.count()) === 1 && (await mode.getAttribute('data-mode')) === 'auto', { what: 'automatic receipt said' });

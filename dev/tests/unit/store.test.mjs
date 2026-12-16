@@ -59,7 +59,7 @@ describe('store', () => {
   });
 
   it('never resets while a purchase order or files are being sent, in any tab', async () => {
-    for (const name of ['po-boost-send', 'po-boost-attachments:100001:90000134']) {
+    for (const name of ['po-boost-send', 'po-boost-attachments:999001:90000134']) {
       await navigator.locks.request(name, async () => {
         await assert.rejects(store.resetAll(), (err) => err.busy === true && err.i18n.key === 'err.resetBusy', name);
       });
@@ -73,7 +73,7 @@ describe('store', () => {
     const journals = {
       open: { draftId: 'open', phase: 'needs_attention', updatedAt: at(400), draft: { id: 'open' }, history: [] },
       fresh: { draftId: 'fresh', phase: 'done', updatedAt: at(5), poNumber: '95962', draft: { id: 'fresh' }, history: [] },
-      old: { draftId: 'old', phase: 'done', updatedAt: at(40), poNumber: '90100', fingerprint: 'f', company: '100001', draft: { id: 'old' }, history: [], error: null },
+      old: { draftId: 'old', phase: 'done', updatedAt: at(40), poNumber: '90100', fingerprint: 'f', company: '999001', draft: { id: 'old' }, history: [], error: null },
       ancient: { draftId: 'ancient', phase: 'done', updatedAt: at(400), poNumber: '95000' },
       refused: { draftId: 'refused', phase: 'rejected', updatedAt: at(31), draft: { id: 'refused' } },
       flight: { draftId: 'flight', phase: 'header_sending', updatedAt: at(90), draft: { id: 'flight' } },
@@ -82,16 +82,16 @@ describe('store', () => {
     assert.deepEqual(Object.keys(out), ['open', 'fresh', 'old', 'flight']);
     assert.equal(out.open, journals.open);
     assert.equal(out.flight, journals.flight);
-    assert.deepEqual(out.old, { draftId: 'old', phase: 'done', updatedAt: at(40), poNumber: '90100', fingerprint: 'f', company: '100001', compactedAt: NOW });
+    assert.deepEqual(out.old, { draftId: 'old', phase: 'done', updatedAt: at(40), poNumber: '90100', fingerprint: 'f', company: '999001', compactedAt: NOW });
     assert.equal(store.compactJournals(out, NOW + 1000).old, out.old, 'compacted once');
     assert.equal(store.compactJournals({ fresh: journals.fresh }, NOW).fresh, journals.fresh);
   });
 
   it('keeps the periods set last and the files to check of the POs sent to last, for 30 days', () => {
-    const periods = Object.fromEntries(Array.from({ length: store.RETENTION.periods + 2 }, (_, i) => [`100001|${90000 + i}`, { start: '2026-01-01', end: '2026-12-31', at: i }]));
+    const periods = Object.fromEntries(Array.from({ length: store.RETENTION.periods + 2 }, (_, i) => [`999001|${90000 + i}`, { start: '2026-01-01', end: '2026-12-31', at: i }]));
     const kept = store.compactPeriods(periods);
     assert.equal(Object.keys(kept).length, store.RETENTION.periods);
-    assert.ok(!('100001|90000' in kept) && !('100001|90001' in kept), 'the two set first go');
+    assert.ok(!('999001|90000' in kept) && !('999001|90001' in kept), 'the two set first go');
     const entry = (days) => ({ id: `x${days}`, name: 'Quote.pdf', size: 1, sentAt: NOW - days * DAY });
     const checks = { 'a:1': [entry(1), entry(31)], 'a:2': [entry(40)] };
     assert.deepEqual(store.compactChecks(checks, NOW), { 'a:1': [entry(1)] });
@@ -149,7 +149,7 @@ describe('a write under way, for reloading a local copy (1.73)', () => {
   it('is any send, files, receipt, close, shared text or data being written; reading or a page is not', async () => {
     const { isWriting } = await import('../../../extension/lib/store.js');
     const held = (...names) => names.map((name) => ({ name, mode: 'exclusive' }));
-    for (const name of ['po-boost-send', 'po-boost-attachments:100001:1', 'po-boost-receipt:100001:2', 'po-boost-close:100001:3', 'po-boost-texts:100001:4', 'po-boost-data', 'po-boost-store-journals']) {
+    for (const name of ['po-boost-send', 'po-boost-attachments:999001:1', 'po-boost-receipt:999001:2', 'po-boost-close:999001:3', 'po-boost-texts:999001:4', 'po-boost-data', 'po-boost-store-journals']) {
       assert.equal(isWriting(held(name)), true, name);
     }
     assert.equal(isWriting(held('po-boost-page:abc', 'po-boost-badge', 'po-boost-talentia-windows', 'po-boost-reminder')), false);

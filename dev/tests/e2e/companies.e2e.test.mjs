@@ -25,13 +25,13 @@ const shot = async (name) => {
 
 const daysAgo = (n) => todayIso(new Date(Date.now() - n * 864e5));
 const approved = (n, company, fields) => ({
-  numeroEngagement: n, fkSociete: company, statusEngagement: '2', fkFournisseur: 'F900607', raisonSocialeTiers: 'NORTHWIND IT', montantReception: 0,
+  numeroEngagement: n, fkSociete: company, statusEngagement: '2', fkFournisseur: 'SUP-TEST-1', raisonSocialeTiers: 'NORTHWIND IT', montantReception: 0,
   dateEngagement: daysAgo(10), dateValidation: daysAgo(9), ...fields,
 });
 const ORDERS = [
-  approved('97501', '100001', { libelle: 'Platform support', montantEngage: 10000 }),
-  approved('97502', '100002', { libelle: 'Office move - project management', montantEngage: 5000 }),
-  approved('97503', '100002', { libelle: 'Cloud subscription - US region', montantEngage: 11000, fkCodeDevise: 'USD', montantHTDevise: 12000 }),
+  approved('97501', '999001', { libelle: 'Platform support', montantEngage: 10000 }),
+  approved('97502', '999002', { libelle: 'Office move - project management', montantEngage: 5000 }),
+  approved('97503', '999002', { libelle: 'Cloud subscription - US region', montantEngage: 11000, fkCodeDevise: 'USD', montantHTDevise: 12000 }),
 ];
 
 async function download(act) {
@@ -51,7 +51,7 @@ const listed = () => app.getByTestId('talentia-table').locator('tr[data-po]').ev
 
 before(async () => {
   mock = await startMockTalentia({ port: 0, autoSignedIn: true });
-  await mock.setScenario({ orders: ORDERS, companyChoices: ['100001', '100002'] });
+  await mock.setScenario({ orders: ORDERS, companyChoices: ['999001', '999002'] });
   ({ app, close: closeBrowser } = await openPoBoost({ name: 'companies', build: { base: mock.url }, launch: { acceptDownloads: true }, errors: scriptErrors }));
   if (process.env.E2E_MOTION) await app.emulateMedia({ reducedMotion: 'no-preference' });
   await app.getByTestId('welcome').waitFor({ timeout: 20000 });
@@ -68,10 +68,10 @@ test('every company offered by default: the lists show each PO\'s company and fi
   await app.getByTestId('nav-settings').click();
   await app.getByTestId('settings-tab-org').click();
   const card = app.getByTestId('companies-card');
-  await card.getByTestId('company-choice-100002').waitFor({ timeout: 20000 });
-  assert.equal(await card.getByTestId('company-choice-100001').isChecked(), true);
-  assert.equal(await card.getByTestId('company-choice-100002').isChecked(), true);
-  assert.match(await card.innerText(), /100001 - SOCIETE 100001[\s\S]*100002 - SOCIETE DE TEST 100002/);
+  await card.getByTestId('company-choice-999002').waitFor({ timeout: 20000 });
+  assert.equal(await card.getByTestId('company-choice-999001').isChecked(), true);
+  assert.equal(await card.getByTestId('company-choice-999002').isChecked(), true);
+  assert.match(await card.innerText(), /999001 - SOCIETE 999001[\s\S]*999002 - SOCIETE DE TEST 999002/);
   await shot('c1-companies-setting');
 
   await app.getByTestId('nav-orders').click();
@@ -80,20 +80,20 @@ test('every company offered by default: the lists show each PO\'s company and fi
   await table.locator('tr[data-po="97503"]').waitFor({ timeout: 30000 });
   assert.deepEqual(await listed(), ['97501', '97502', '97503']);
   assert.ok((await table.locator('thead th').allInnerTexts()).some((x) => /^company/i.test(x.trim())), 'a Company column');
-  assert.equal(await table.locator('tr[data-po="97502"] [data-testid="po-company"]').innerText(), '100002');
+  assert.equal(await table.locator('tr[data-po="97502"] [data-testid="po-company"]').innerText(), '999002');
   // One company's POs only, then all again.
   // An icon only (1.73), its menu offering all companies or one; marked while one is chosen.
   const pick = app.getByTestId('orders-company');
   assert.equal(await pick.innerText(), '', 'no text, only its icon');
   await pick.click();
   assert.equal(await app.getByTestId('orders-company-all').getAttribute('aria-checked'), 'true');
-  await app.getByTestId('orders-company-100002').click();
+  await app.getByTestId('orders-company-999002').click();
   await until(async () => (await listed()).join() === '97502,97503');
-  assert.equal(await pick.getAttribute('data-value'), '100002');
-  assert.match(await pick.getAttribute('title'), /100002/);
+  assert.equal(await pick.getAttribute('data-value'), '999002');
+  assert.match(await pick.getAttribute('title'), /999002/);
   await shot('c2-company-filter');
   await pick.click();
-  assert.equal(await app.getByTestId('orders-company-100002').getAttribute('aria-checked'), 'true');
+  assert.equal(await app.getByTestId('orders-company-999002').getAttribute('aria-checked'), 'true');
   await app.getByTestId('orders-company-all').click();
   await until(async () => (await listed()).length === 3);
   assert.equal(await pick.getAttribute('data-value'), '');
@@ -102,7 +102,7 @@ test('every company offered by default: the lists show each PO\'s company and fi
   await table.locator('tr[data-po="97503"] [data-testid="po-open"]').click();
   const details = app.getByTestId('po-details');
   await details.getByTestId('po-fact-currency').waitFor({ timeout: 20000 });
-  assert.match(await details.getByTestId('po-fact-currency').innerText(), /12,000\s+USD[\s\S]*company 100002/);
+  assert.match(await details.getByTestId('po-fact-currency').innerText(), /12,000\s+USD[\s\S]*company 999002/);
   await shot('c3-foreign-currency');
   await app.keyboard.press('Escape');
   await details.waitFor({ state: 'detached' });
@@ -120,7 +120,7 @@ test('the export holds every company\'s POs with their company, and the currency
   const col = (name) => head.indexOf(name);
   assert.ok(col('Company') > 0 && col('Currency') > 0 && col('Amount in currency') > 0, head.join('|'));
   assert.deepEqual(rows.map((r) => [r[0], r[col('Company')], r[col('Currency')] ?? '', r[col('Amount in currency')] ?? '']).sort((a, b) => a[0].localeCompare(b[0])), [
-    ['97501', '100001', '', ''], ['97502', '100002', '', ''], ['97503', '100002', 'USD', '12000'],
+    ['97501', '999001', '', ''], ['97502', '999002', '', ''], ['97503', '999002', 'USD', '12000'],
   ]);
   assert.deepEqual(scriptErrors, []);
 });
@@ -132,17 +132,17 @@ test('Finance counts every company listed, or one; a company unticked leaves the
   const ordered = () => app.getByTestId('ov-kpi-ordered').getAttribute('data-value');
   await until(async () => (await ordered()) === '26000');
   assert.match(await app.getByTestId('ov-company-note').innerText(), /each company's currency/);
-  await app.getByTestId('ov-company').selectOption('100002');
+  await app.getByTestId('ov-company').selectOption('999002');
   await until(async () => (await ordered()) === '16000');
   await shot('c4-finance-company');
   await app.getByTestId('ov-company').selectOption('');
   await until(async () => (await ordered()) === '26000');
 
-  // Company 100002 unticked: the lists read again without it, and no Company column any more.
+  // Company 999002 unticked: the lists read again without it, and no Company column any more.
   await app.getByTestId('nav-settings').click();
   await app.getByTestId('settings-tab-org').click();
-  await app.getByTestId('company-choice-100002').uncheck();
-  await until(async () => (await app.evaluate(() => window.__poBoost.service.scope)) === '100001');
+  await app.getByTestId('company-choice-999002').uncheck();
+  await until(async () => (await app.evaluate(() => window.__poBoost.service.scope)) === '999001');
   await app.getByTestId('nav-orders').click();
   await until(async () => (await listed()).join() === '97501');
   assert.ok(!(await app.getByTestId('talentia-table').locator('thead th').allInnerTexts()).some((x) => /^company/i.test(x.trim())));
@@ -150,8 +150,8 @@ test('Finance counts every company listed, or one; a company unticked leaves the
   // Both again.
   await app.getByTestId('nav-settings').click();
   await app.getByTestId('settings-tab-org').click();
-  await app.getByTestId('company-choice-100002').check();
-  await until(async () => (await app.evaluate(() => window.__poBoost.service.scope)) === '100001,100002');
+  await app.getByTestId('company-choice-999002').check();
+  await until(async () => (await app.evaluate(() => window.__poBoost.service.scope)) === '999001,999002');
   assert.equal(await app.evaluate(() => window.__poBoost.settings.companies ?? null), null, 'all of them: nothing chosen');
   assert.deepEqual(scriptErrors, []);
 });

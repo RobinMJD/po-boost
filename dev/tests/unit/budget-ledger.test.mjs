@@ -19,7 +19,7 @@ const APP_DOC = '/vdoc/easysite/workplace/applications/budget-follow-up-0/Budget
 
 // A ledger row as VDoc's "Tableau Budget" answers it (observed shape; every value made up).
 const row = (po, type, amount, extra = {}) => ({
-  Entity: '100001', 'Fiscal year': '2026', 'Cost Center/Project': 'CC100 - Digital/P000 - Default', 'Budget category': ' 7) Fees', Supplier: 'NORTHWIND IT',
+  Entity: '999001', 'Fiscal year': '2026', 'Cost Center/Project': 'CC100 - Digital/P000 - Default', 'Budget category': ' 7) Fees', Supplier: 'NORTHWIND IT',
   'Document type': type, 'Document number': `D${Math.random().toString(36).slice(2, 8)}`, 'PO number': po, 'Accounting date': '2026-06-30', Description: 'Invoice June', 'Committed/Actual': amount,
   ...extra,
 });
@@ -67,7 +67,7 @@ describe('budgets from VDoc: reading the tables', () => {
     const rows = parseLedgerRows(VERIFIED);
     assert.equal(rows.length, VERIFIED.length);
     assert.deepEqual(rows[1], {
-      entity: '100001', year: '2026', costCenter: 'CC100 - Digital/P000 - Default', category: '7) Fees', type: 'paid', typeLabel: 'Facture réglée', supplier: 'NORTHWIND IT',
+      entity: '999001', year: '2026', costCenter: 'CC100 - Digital/P000 - Default', category: '7) Fees', type: 'paid', typeLabel: 'Facture réglée', supplier: 'NORTHWIND IT',
       po: '40346', date: '2026-06-30', amount: 17835,
     });
     assert.equal(rows[5].amount, -17835);
@@ -246,20 +246,20 @@ describe('budgets from VDoc: budget lines', () => {
   const rows = [
     ...VERIFIED,
     row('40600', 'Facture réglée', 10000, { Supplier: 'CONTOSO' }), row('40601', 'Commande', 9800, { Supplier: 'CONTOSO' }),
-    row('40700', 'Facture', 5000, { Entity: '100002' }), row('40700', 'Facture', 5000),
+    row('40700', 'Facture', 5000, { Entity: '999002' }), row('40700', 'Facture', 5000),
   ];
   const ledger = storedLedger(JSON.parse(JSON.stringify(ledgerForStore({ ledger: parseLedgerRows(rows) }))));
   const lines = (...l) => ({ at: 1, lines: l.map(([reference, amount, received = 0]) => ({ reference, label: '', amount, received })) });
   const poLines = {
-    '100001|40346': lines(['BL-00019', 71340, 53505]),
-    '100001|40520': lines(['BL-00002', 50000, 48025], ['BL-00006', 25000, 0]),
-    '100001|40511': lines(['Consulting', 67450]),
-    '100001|40600': lines(['BL-00011', 10000, 10000]),
-    '100001|40601': lines(['BL-00011', 10200]),
-    '100001|40700': { at: 1, lines: [], missing: 'notListed' },
+    '999001|40346': lines(['BL-00019', 71340, 53505]),
+    '999001|40520': lines(['BL-00002', 50000, 48025], ['BL-00006', 25000, 0]),
+    '999001|40511': lines(['Consulting', 67450]),
+    '999001|40600': lines(['BL-00011', 10000, 10000]),
+    '999001|40601': lines(['BL-00011', 10200]),
+    '999001|40700': { at: 1, lines: [], missing: 'notListed' },
   };
-  const info = { '100001|40600': { description: 'Firewall audit', supplierName: 'CONTOSO', amount: 10000, received: 10000, date: '2026-03-01', realizationDate: '2026-06-30' },
-    '100001|40601': { description: 'Firewall audit (2)', supplierName: 'CONTOSO', amount: 10200, received: 0, date: '2026-05-01', realizationDate: '2026-09-30' } };
+  const info = { '999001|40600': { description: 'Firewall audit', supplierName: 'CONTOSO', amount: 10000, received: 10000, date: '2026-03-01', realizationDate: '2026-06-30' },
+    '999001|40601': { description: 'Firewall audit (2)', supplierName: 'CONTOSO', amount: 10200, received: 0, date: '2026-05-01', realizationDate: '2026-09-30' } };
   const budget = budgetFileOf({ name: 'budget.csv', year: '2026', lines: [{ id: 'BL-00019', label: 'Upkeep SIEM', amount: 95000 }, { id: 'BL-00011', label: 'Licences', amount: 15000 }, { id: 'BL-00030', amount: 1000 }] });
   const view = budgetView({ ledger, year: '2026', poLines, poInfo: (k) => info[k] || null, ref, budget });
 
@@ -273,13 +273,13 @@ describe('budgets from VDoc: budget lines', () => {
     assert.ok(byId['BL-00006'].entries[0].split);
     assert.equal(byId['BL-00011'].over, true);
     assert.equal(view.lines[view.lines.length - 1].id, '', '"No budget line" last');
-    assert.deepEqual(view.checks.noLine.sort(), ['100001|40511', '100001|40700', '100002|40700']);
+    assert.deepEqual(view.checks.noLine.sort(), ['999001|40511', '999001|40700', '999002|40700']);
     assert.deepEqual(view.checks.duplicates.map((d) => d.kind).sort(), ['companies', 'similar']);
-    assert.deepEqual(view.checks.duplicates.find((d) => d.kind === 'similar'), { a: '100001|40600', b: '100001|40601', kind: 'similar' });
+    assert.deepEqual(view.checks.duplicates.find((d) => d.kind === 'similar'), { a: '999001|40600', b: '999001|40601', kind: 'similar' });
     assert.deepEqual(view.checks.over, ['BL-00011']);
     assert.deepEqual(view.checks.noPo, ['BL-00030']);
-    assert.equal(view.entries.find((e) => e.poKey === '100001|40700').note, 'notListed');
-    assert.equal(view.entries.find((e) => e.poKey === '100001|40511').note, 'noRef');
+    assert.equal(view.entries.find((e) => e.poKey === '999001|40700').note, 'notListed');
+    assert.equal(view.entries.find((e) => e.poKey === '999001|40511').note, 'noRef');
     assert.equal(view.totals.budget, 111000);
     assert.equal(view.totals.nonPo, 4262.4);
     assert.equal(view.totals.left, Math.round((111000 - view.totals.amount) * 100) / 100);
@@ -294,20 +294,20 @@ describe('budgets from VDoc: budget lines', () => {
     const split = out.filter((r) => r[1] === '40520');
     assert.deepEqual(split.map((r) => [r[0], r[7], r[11], r[12], r[14]]), [['BL-00002', 41083.33, 50000, 48025, 'Split 67%'], ['BL-00006', 20541.67, 25000, 0, 'Split 33%']]);
     const firewall = out.find((r) => r[1] === '40600');
-    assert.deepEqual(firewall, ['BL-00011', '40600', '100001', 'CONTOSO', 'Firewall audit', 'CC100 - Digital/P000 - Default', '7) Fees', 10000, 10000, 0, 0, 10000, 10000, '2026-03-01 – 2026-06-30', '']);
+    assert.deepEqual(firewall, ['BL-00011', '40600', '999001', 'CONTOSO', 'Firewall audit', 'CC100 - Digital/P000 - Default', '7) Fees', 10000, 10000, 0, 0, 10000, 10000, '2026-03-01 – 2026-06-30', '']);
     assert.equal(out[out.length - 1][0], 'No budget line');
     assert.equal(out.reduce((n, r) => n + r[7], 0).toFixed(2), view.totals.amount.toFixed(2), 'the rows add up to the year amount');
   });
 
   it('keeps each PO\'s lines read (references, labels, amounts only), a failed read keeping what it had; reads again what is old or missing', () => {
-    const got = new Map([['100001|1', { lines: [{ reference: 'BL-1', description: 'd', amount: 5, receivedAmount: 2, unitPrice: 9, account: '6220' }] }], ['100001|2', { lines: null, missing: 'failed' }]]);
+    const got = new Map([['999001|1', { lines: [{ reference: 'BL-1', description: 'd', amount: 5, receivedAmount: 2, unitPrice: 9, account: '6220' }] }], ['999001|2', { lines: null, missing: 'failed' }]]);
     let kept = withPoLines(null, got, { now: 10 });
-    assert.deepEqual(poLinesOf(kept)['100001|1'], { at: 10, label: '', lines: [{ reference: 'BL-1', label: 'd', amount: 5, received: 2 }], missing: null });
-    kept = withPoLines(kept, new Map([['100001|1', { lines: null, missing: 'failed' }]]), { now: 20 });
-    assert.equal(poLinesOf(kept)['100001|1'].lines.length, 1);
-    const toRead = poLinesToRead(ledger, { pos: { '100001|40346': { at: Date.now(), lines: [{}] }, '100001|40520': { at: 0, lines: [{}] }, '100001|40700': { at: Date.now(), missing: 'notListed' } } });
-    assert.ok(!toRead.keys.includes('100001|40346'));
-    assert.ok(toRead.keys.includes('100001|40520') && toRead.keys.includes('100001|40700'));
+    assert.deepEqual(poLinesOf(kept)['999001|1'], { at: 10, label: '', lines: [{ reference: 'BL-1', label: 'd', amount: 5, received: 2 }], missing: null });
+    kept = withPoLines(kept, new Map([['999001|1', { lines: null, missing: 'failed' }]]), { now: 20 });
+    assert.equal(poLinesOf(kept)['999001|1'].lines.length, 1);
+    const toRead = poLinesToRead(ledger, { pos: { '999001|40346': { at: Date.now(), lines: [{}] }, '999001|40520': { at: 0, lines: [{}] }, '999001|40700': { at: Date.now(), missing: 'notListed' } } });
+    assert.ok(!toRead.keys.includes('999001|40346'));
+    assert.ok(toRead.keys.includes('999001|40520') && toRead.keys.includes('999001|40700'));
   });
 });
 
@@ -356,7 +356,7 @@ describe('budgets from VDoc: backups', () => {
   it('carry the budget file, never VDoc\'s or Talentia\'s data; it is added where this browser has none', () => {
     const NOW = Date.parse('2026-12-15T12:00:00');
     const file = budgetFileOf({ name: 'budget.csv', year: '2026', lines: [{ id: 'BL-00006', label: 'Consultants', amount: 64000 }], at: NOW });
-    const stored = { budgetFile: file, budgetLedger: { v: 1, years: { 2026: { pos: [{ po: '1' }] } } }, budgetPoLines: { v: 1, pos: { '100001|1': { lines: [] } } }, budgetConsultation: { path: '/x' } };
+    const stored = { budgetFile: file, budgetLedger: { v: 1, years: { 2026: { pos: [{ po: '1' }] } } }, budgetPoLines: { v: 1, pos: { '999001|1': { lines: [] } } }, budgetConsultation: { path: '/x' } };
     const backup = JSON.parse(toJsonText(buildBackup(stored, { appVersion: '1.80.0', now: NOW }).file));
     assert.deepEqual(backup.budgetFile, { name: 'budget.csv', year: '2026', lines: [{ id: 'BL-00006', label: 'Consultants', amount: 64000 }] });
     assert.ok(!/budgetLedger|budgetPoLines|budgetConsultation/.test(JSON.stringify(backup)), 'VDoc\'s ledger, the POs\' lines and the link stay in this browser');

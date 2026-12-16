@@ -14,7 +14,8 @@ import {
 } from '../lib/org-config.js';
 import { INSECURE } from '../org.js';
 import { patternOf, reconcileOrigins } from '../lib/host-access.js';
-import { dateFormat, localeOf, todayIso } from '../lib/format.js';
+import { cappedText } from '../lib/talentia/http.js';
+import { dateFormat, localeOf, todayIso, displayNumber } from '../lib/format.js';
 import { dayOfMonthText } from '../lib/receipt-months.js';
 import { serviceRows, sourceLabel, scopeView } from '../ui/services.js';
 export { sourceLabel };
@@ -603,12 +604,15 @@ async function readLink(raw, keep, parse, asked) {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), LOAD_TIMEOUT_MS);
     // A redirect is not followed (1.64.4): its target could be any page. 'manual' rather than 'error', to say so.
-    const res = await fetch(url.toString(), { credentials: 'include', cache: 'no-store', redirect: 'manual', signal: ctrl.signal }).finally(() => clearTimeout(timer));
-    if (res.type === 'opaqueredirect' || res.redirected || (res.url && new URL(res.url).origin !== url.origin)) throw Object.assign(new Error('redirect'), { redirect: true });
-    if (!res.ok) throw Object.assign(new Error('http'), { status: res.status });
-    const declared = Number(res.headers.get('content-length'));
-    if (Number.isFinite(declared) && declared > MAX_ORG_BYTES) throw Object.assign(new Error('large'), { large: true });
-    result = parse(await res.text());
+    // The timeout covers the body too, and the body is read up to MAX_ORG_BYTES only (1.81), with or without Content-Length.
+    const text = await (async () => {
+      const res = await fetch(url.toString(), { credentials: 'include', cache: 'no-store', redirect: 'manual', signal: ctrl.signal });
+      if (res.type === 'opaqueredirect' || res.redirected || (res.url && new URL(res.url).origin !== url.origin)) throw Object.assign(new Error('redirect'), { redirect: true });
+      if (!res.ok) throw Object.assign(new Error('http'), { status: res.status });
+      return cappedText(res, MAX_ORG_BYTES);
+    })().finally(() => clearTimeout(timer));
+    if (text == null) throw Object.assign(new Error('large'), { large: true });
+    result = parse(text);
     if (result.raw) result.url = url;
   } catch (err) {
     result = {
@@ -674,6 +678,11 @@ export function orgRows(s, { ids, before = null } = {}) {
   if (s.vdoc) {
     for (const f of VDOC_NAMES) row(t(`org.f.vdoc.${f}`), s.vdoc[f] || '—', `vdoc-${f}`, { sub: true, changed: differs(s.vdoc[f], before?.vdoc?.[f]) });
   }
+  // The labels VDoc's pages are read by, those the settings name otherwise (1.81): each as "key: label".
+  const labelsOf = (v) => Object.entries(v?.labels || {}).map(([k, l]) => `${k}: ${l}`).join(' · ');
+  if (s.vdoc?.labels || before?.vdoc?.labels) {
+    row(t('org.k.vdocLabels'), labelsOf(s.vdoc) || '—', 'vdoc-labels', { sub: true, changed: differs(labelsOf(s.vdoc), labelsOf(before?.vdoc)), from: 'vdoc' });
+  }
   if (s.lineLists.length || before?.lineLists?.length) {
     row(t('org.k.lists'), s.lineLists.length ? listsBox(s, ids) : '—', 'lists', { changed: !!before && listsOf(s) !== listsOf(before), from: 'lineLists' });
   }
@@ -689,10 +698,11 @@ export function orgRows(s, { ids, before = null } = {}) {
       yearEndDay: (v) => (v === 0 ? t('st.yearEndLast') : t('st.yearEndOpt', { n: day(v) })),
       validationDay: (v) => t('st.validationDayOpt', { n: day(v) }),
       askReason: (v) => t(v ? 'org.askReason.yes' : 'org.askReason.no'),
+      dayRateRange: (v) => t('org.dayRateRange', { min: displayNumber(v.min, getLanguage()), max: displayNumber(v.max, getLanguage()) }),
     };
     for (const field of Object.keys(values)) {
       if (r[field] == null && b[field] == null) continue;
-      row(t(`org.f.receipts.${field}`), r[field] == null ? '—' : values[field](r[field]), `receipts-${field}`, { sub: true, changed: differs(String(r[field] ?? ''), String(b[field] ?? '')) });
+      row(t(`org.f.receipts.${field}`), r[field] == null ? '—' : values[field](r[field]), `receipts-${field}`, { sub: true, changed: differs(JSON.stringify(r[field] ?? ''), JSON.stringify(b[field] ?? '')) });
     }
   }
   // Budgets (1.80): how budget line IDs are recognised on PO lines, where VDoc's budget consultation reads its tables.
@@ -709,6 +719,12 @@ export function orgRows(s, { ids, before = null } = {}) {
       const shown = field === 'searchLabels' ? t(v ? 'org.searchLabels.yes' : 'org.searchLabels.no') : v || '—';
       row(t(`org.f.budgets.${field}`), shown, `budgets-${field}`, { sub: true, changed: differs(String(v ?? ''), String(w ?? '')) });
     }
+  }
+  // The invoice capture services an invoice's file may be opened in (1.81): a change of their sites is sensitive.
+  if (s.invoiceLinks?.length || before?.invoiceLinks?.length) {
+    const text = (list) => (list || []).map((l) => t('org.v.invoiceLinks', { name: l.name, hosts: l.hosts.join(', '), path: l.pathPrefix })).join(' · ');
+    const v = text(s.invoiceLinks);
+    row(t('org.k.invoiceLinks'), v || '—', 'invoice-links', { changed: differs(v, text(before?.invoiceLinks)), sensitive: true, from: 'invoiceLinks' });
   }
   rows.push(...companionRows(s, { ids, before }));
   // The services (1.74): what each may do, and what these settings change in them.
@@ -739,7 +755,6 @@ export function companionRows(s, { ids, before = null } = {}) {
   row(t('org.k.companion'), `${c.name} · ${new URL(c.url).host}`, 'companion', { changed: differs([c.name, c.url], b && [b.name, b.url]) });
   row(t('org.f.companion.url'), c.url, 'companion-url', { sub: true, changed: differs(c.url, b?.url), sensitive: true });
   row(t('org.f.companion.apiBase'), c.apiBase, 'companion-api', { sub: true, changed: differs(c.apiBase, b?.apiBase) });
-  row(t('org.f.companion.auth'), c.auth ? t('org.companionAuth', { tenant: c.auth.tenant, client: c.auth.clientId }) : '—', 'companion-auth', { sub: true, changed: differs(c.auth, b?.auth), sensitive: true });
   const on = Object.entries(c.features).filter(([, v]) => v).map(([k]) => t(`org.feature.${k}`));
   row(t('org.f.companion.features'), on.length ? on.join(', ') : t('org.companionNoFeature'), 'companion-features', { sub: true, changed: differs(c.features, b?.features) });
   row(t('org.f.companion.scope'), scopeBox(c, ids), 'companion-scope', { sub: true, changed: differs(c.scope, b?.scope), sensitive: true });

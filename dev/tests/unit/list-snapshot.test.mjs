@@ -2,7 +2,7 @@
 // rule that reads Talentia's full list as PO Boost connects.
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { snapshotOf, listsOf, withLists, withClosed, compactSnapshot, fullListDue, SNAPSHOT_COMPANIES, FULL_LIST_MAX_AGE } from '../../../extension/lib/list-snapshot.js';
+import { snapshotOf, listsOf, withLists, withClosed, compactSnapshot, compactSnapshots, splitSnapshot, joinSnapshot, packSnapshot, fullListDue, SNAPSHOT_COMPANIES, FULL_LIST_MAX_AGE } from '../../../extension/lib/list-snapshot.js';
 import { recordOrders } from '../../../extension/lib/ledger.js';
 import { shownLists, fullListReadAt, fullListRecent } from '../../../extension/ui/last-lists.js';
 
@@ -10,21 +10,21 @@ const NOW = Date.parse('2026-12-08T09:12:00Z');
 const HOUR = 3600e3;
 const DAY = 24 * HOUR;
 const ORIGIN = 'https://finance.example.test';
-const po = (number, extra = {}) => ({ id: `1${number}`, number, company: '100001', source: 'entry', mine: true, raw: {}, ...extra });
+const po = (number, extra = {}) => ({ id: `1${number}`, number, company: '999001', source: 'entry', mine: true, raw: {}, ...extra });
 
 describe('the lists as last read', () => {
   it('keeps each company\'s lists and full list, for Talentia\'s address only, 7 days at most', () => {
-    let kept = withLists(null, { origin: ORIGIN, company: '100001', orders: [po('90100'), po('90101', { source: 'reception' })], complete: true, receptionOk: true, now: NOW });
-    kept = withClosed(kept, { origin: ORIGIN, company: '100001', closed: { ok: true, at: NOW, orders: [po('95521', { source: 'received' })], complete: true, via: 'all' }, now: NOW });
-    const lists = listsOf(kept, '100001', { origin: ORIGIN, now: NOW });
+    let kept = withLists(null, { origin: ORIGIN, company: '999001', orders: [po('90100'), po('90101', { source: 'reception' })], complete: true, receptionOk: true, now: NOW });
+    kept = withClosed(kept, { origin: ORIGIN, company: '999001', closed: { ok: true, at: NOW, orders: [po('95521', { source: 'received' })], complete: true, via: 'all' }, now: NOW });
+    const lists = listsOf(kept, '999001', { origin: ORIGIN, now: NOW });
     assert.deepEqual([lists.at, lists.orders.map((o) => o.number), lists.complete, lists.receptionOk, lists.closed.orders.map((o) => o.number)], [NOW, ['90100', '90101'], true, true, ['95521']]);
-    assert.equal(listsOf(kept, '100001', { origin: 'https://other.example.test', now: NOW }), null, 'another organization: none');
-    assert.equal(listsOf(kept, '100001', { origin: ORIGIN, now: NOW + 8 * DAY }), null, 'older than 7 days: none');
+    assert.equal(listsOf(kept, '999001', { origin: 'https://other.example.test', now: NOW }), null, 'another organization: none');
+    assert.equal(listsOf(kept, '999001', { origin: ORIGIN, now: NOW + 8 * DAY }), null, 'older than 7 days: none');
     // A read that failed is not kept: what was read before stays.
-    assert.equal(withClosed(kept, { origin: ORIGIN, company: '100001', closed: { ok: false, orders: [] }, now: NOW }), kept);
+    assert.equal(withClosed(kept, { origin: ORIGIN, company: '999001', closed: { ok: false, orders: [] }, now: NOW }), kept);
     // Lists read again keep the full list read before.
-    const again = withLists(kept, { origin: ORIGIN, company: '100001', orders: [po('90100')], complete: true, receptionOk: true, now: NOW + HOUR });
-    assert.deepEqual([listsOf(again, '100001', { origin: ORIGIN, now: NOW + HOUR }).closed.at, listsOf(again, '100001', { origin: ORIGIN, now: NOW + HOUR }).at], [NOW, NOW + HOUR]);
+    const again = withLists(kept, { origin: ORIGIN, company: '999001', orders: [po('90100')], complete: true, receptionOk: true, now: NOW + HOUR });
+    assert.deepEqual([listsOf(again, '999001', { origin: ORIGIN, now: NOW + HOUR }).closed.at, listsOf(again, '999001', { origin: ORIGIN, now: NOW + HOUR }).at], [NOW, NOW + HOUR]);
   });
 
   it('keeps the companies read last, and forgets what is too old at start', () => {
@@ -39,7 +39,7 @@ describe('the lists as last read', () => {
   });
 
   it('reads the full list as PO Boost connects only when never read, older than 6 hours, or a PO left the usual lists since', () => {
-    const company = '100001';
+    const company = '999001';
     const kept = withClosed(withLists(null, { origin: ORIGIN, company, orders: [po('90100'), po('90101', { source: 'reception' })], complete: true, receptionOk: true, now: NOW }),
       { origin: ORIGIN, company, closed: { ok: true, at: NOW, orders: [], complete: true }, now: NOW });
     const before = listsOf(kept, company, { origin: ORIGIN, now: NOW });
@@ -59,18 +59,18 @@ describe('the lists as last read', () => {
   });
 
   it('shows what is kept until the lists are read live: all of it before connecting, the approved POs while their list is read (ui/last-lists.js)', () => {
-    let keptLists = withLists(null, { origin: ORIGIN, company: '100001', orders: [po('90100'), po('90101', { source: 'reception' }), po('90102', { source: 'reception' })], complete: true, receptionOk: true, now: NOW });
-    keptLists = withClosed(keptLists, { origin: ORIGIN, company: '100001', closed: { ok: true, at: NOW, orders: [po('95521', { source: 'received' })] }, now: NOW });
+    let keptLists = withLists(null, { origin: ORIGIN, company: '999001', orders: [po('90100'), po('90101', { source: 'reception' }), po('90102', { source: 'reception' })], complete: true, receptionOk: true, now: NOW });
+    keptLists = withClosed(keptLists, { origin: ORIGIN, company: '999001', closed: { ok: true, at: NOW, orders: [po('95521', { source: 'received' })] }, now: NOW });
     const service = { company: '', state: { status: 'connecting' }, orders: [], receptionLoading: false, closedOrders: null };
     const ctx = { service, keptLists, settings: {} };
     let shown = shownLists(ctx);
-    assert.deepEqual([shown.company, shown.orders.map((o) => o.number), shown.keptAt, shown.stale.size, shown.closed.kept], ['100001', ['90100', '90101', '90102'], NOW, 3, true]);
+    assert.deepEqual([shown.company, shown.orders.map((o) => o.number), shown.keptAt, shown.stale.size, shown.closed.kept], ['999001', ['90100', '90101', '90102'], NOW, 3, true]);
     // Connected, the approved POs on their way: the entry list read live, the approved POs as kept (one listed live already).
-    Object.assign(service, { company: '100001', state: { status: 'connected' }, receptionLoading: true, orders: [po('90100'), po('90102', { source: 'reception' })] });
+    Object.assign(service, { company: '999001', state: { status: 'connected' }, receptionLoading: true, orders: [po('90100'), po('90102', { source: 'reception' })] });
     shown = shownLists(ctx);
     assert.deepEqual([shown.orders.map((o) => o.number), shown.keptAt, [...shown.stale].map((o) => o.number)], [['90100', '90102', '90101'], NOW, ['90101']]);
     // Read live: nothing kept shown; the full list read in this page replaces the kept one.
-    Object.assign(service, { receptionLoading: false, closedOrders: { company: '100001', at: NOW + 1, ok: true, orders: [] } });
+    Object.assign(service, { receptionLoading: false, closedOrders: { company: '999001', at: NOW + 1, ok: true, orders: [] } });
     shown = shownLists(ctx);
     assert.deepEqual([shown.orders.length, shown.keptAt, shown.stale.size, shown.closed], [2, null, 0, { orders: [], at: NOW + 1, kept: false, ok: true }]);
   });
@@ -79,22 +79,64 @@ describe('the lists as last read', () => {
     const now = Date.now();
     const service = { closedOrders: null };
     // Read in part (1.79): never counted as read, whatever its time.
-    const partial = { service, keptLists: withClosed(null, { origin: ORIGIN, company: '100001', closed: { ok: true, complete: false, at: now - 60e3, orders: [] }, now }) };
-    assert.deepEqual([fullListReadAt(partial, '100001'), fullListRecent(partial, '100001')], [null, false], 'kept, read in part a minute ago');
-    service.closedOrders = { company: '100001', at: now - 60e3, ok: true, complete: false, orders: [] };
-    assert.equal(fullListRecent({ service }, '100001'), false, 'read here in part');
+    const partial = { service, keptLists: withClosed(null, { origin: ORIGIN, company: '999001', closed: { ok: true, complete: false, at: now - 60e3, orders: [] }, now }) };
+    assert.deepEqual([fullListReadAt(partial, '999001'), fullListRecent(partial, '999001')], [null, false], 'kept, read in part a minute ago');
+    service.closedOrders = { company: '999001', at: now - 60e3, ok: true, complete: false, orders: [] };
+    assert.equal(fullListRecent({ service }, '999001'), false, 'read here in part');
     service.closedOrders = null;
-    const ctx = { service, keptLists: withClosed(null, { origin: ORIGIN, company: '100001', closed: { ok: true, complete: true, at: now - 7 * HOUR, orders: [] }, now }) };
-    assert.deepEqual([fullListReadAt(ctx, '100001'), fullListRecent(ctx, '100001')], [now - 7 * HOUR, false], 'kept, 7 hours old');
+    const ctx = { service, keptLists: withClosed(null, { origin: ORIGIN, company: '999001', closed: { ok: true, complete: true, at: now - 7 * HOUR, orders: [] }, now }) };
+    assert.deepEqual([fullListReadAt(ctx, '999001'), fullListRecent(ctx, '999001')], [now - 7 * HOUR, false], 'kept, 7 hours old');
     assert.equal(fullListRecent(ctx, 'OTHER'), false, 'never read');
-    service.closedOrders = { company: '100001', at: now - 60e3, ok: false, orders: [] };
-    assert.equal(fullListRecent(ctx, '100001'), false, 'a read that failed does not count');
-    service.closedOrders = { company: '100001', at: now - 60e3, ok: true, complete: true, orders: [] };
-    assert.equal(fullListRecent(ctx, '100001'), true, 'read here a minute ago');
+    service.closedOrders = { company: '999001', at: now - 60e3, ok: false, orders: [] };
+    assert.equal(fullListRecent(ctx, '999001'), false, 'a read that failed does not count');
+    service.closedOrders = { company: '999001', at: now - 60e3, ok: true, complete: true, orders: [] };
+    assert.equal(fullListRecent(ctx, '999001'), true, 'read here a minute ago');
     service.closedOrders = null;
-    const ledger = recordOrders(null, [po('95521', { source: 'received' })], { company: '100001', complete: true, lists: 'closed', now: now - 2 * HOUR });
-    assert.deepEqual([fullListReadAt(ctx, '100001', { ledger }), fullListRecent(ctx, '100001', { ledger })], [now - 2 * HOUR, true], 'the ledger\'s');
-    ctx.ledgerFullAt = { 100001: now - 5 * HOUR };
-    assert.equal(fullListRecent(ctx, '100001'), true, 'as seen when PO Boost connected');
+    const ledger = recordOrders(null, [po('95521', { source: 'received' })], { company: '999001', complete: true, lists: 'closed', now: now - 2 * HOUR });
+    assert.deepEqual([fullListReadAt(ctx, '999001', { ledger }), fullListRecent(ctx, '999001', { ledger })], [now - 2 * HOUR, true], 'the ledger\'s');
+    ctx.ledgerFullAt = { 999001: now - 5 * HOUR };
+    assert.equal(fullListRecent(ctx, '999001'), true, 'as seen when PO Boost connected');
+  });
+});
+
+describe('the lists as last read, written in two keys (1.81)', () => {
+  const both = () => {
+    const kept = withLists(null, { origin: ORIGIN, company: '999001', orders: [po('90100')], complete: true, receptionOk: true, now: NOW });
+    return withClosed(kept, { origin: ORIGIN, company: '999001', closed: { ok: true, at: NOW, orders: [po('95521', { source: 'received', date: '2020-01-02', raw: { numeroEngagement: '95521' } })], complete: true, via: 'all' }, now: NOW });
+  };
+
+  it('splits the usual lists from the full lists (packed), and joins them back for the same address only', () => {
+    const { lists, full } = splitSnapshot(both());
+    assert.equal('closed' in lists.companies['999001'], false, 'the usual lists without the full list');
+    assert.deepEqual([full.origin, Array.isArray(full.companies['999001'].orders[0])], [ORIGIN, true], 'the full list packed, for its address');
+    assert.equal(splitSnapshot(both(), { full: false }).full, undefined, 'not made when not asked');
+    const back = listsOf(joinSnapshot(lists, full), '999001', { origin: ORIGIN, now: NOW });
+    assert.deepEqual([back.orders.map((o) => o.number), back.closed.orders.map((o) => o.number), back.closed.orders[0].compact], [['90100'], ['95521'], true]);
+    assert.equal(joinSnapshot(lists, { ...full, origin: 'https://other.example.test' }), lists, 'another address\'s full lists: not joined');
+    const legacy = packSnapshot(both());
+    assert.deepEqual(joinSnapshot(legacy, full), legacy, 'a snapshot of earlier versions: as it is');
+    assert.deepEqual(splitSnapshot(null), { lists: null, full: null });
+  });
+
+  it('keeps what did not change the same object, so that nothing is unpacked, copied or written again', () => {
+    const snap = snapshotOf(both(), { origin: ORIGIN, now: NOW });
+    const again = snapshotOf(snap, { origin: ORIGIN, now: NOW + HOUR });
+    assert.equal(again.companies['999001'], snap.companies['999001']);
+    assert.equal(again.companies['999001'].closed, snap.companies['999001'].closed);
+    const read = withLists(snap, { origin: ORIGIN, company: '999001', orders: [po('90101')], now: NOW + HOUR });
+    assert.equal(read.companies['999001'].closed, snap.companies['999001'].closed, 'the usual lists read again: the full list untouched');
+    assert.equal(snapshotOf(snap, { origin: ORIGIN, now: NOW + 8 * DAY }).companies['999001'], undefined, 'still forgotten once too old');
+  });
+
+  it('at start: leaves both keys as they are when nothing goes, moves a one-key snapshot to two, drops a full list left alone', () => {
+    const { lists, full } = splitSnapshot(both());
+    const same = compactSnapshots(lists, full, NOW + HOUR);
+    assert.equal(same.lists, lists);
+    assert.equal(same.full, full);
+    const moved = compactSnapshots(packSnapshot(both()), undefined, NOW + HOUR);
+    assert.equal('closed' in moved.lists.companies['999001'], false);
+    assert.deepEqual(Object.keys(moved.full.companies), ['999001']);
+    assert.deepEqual(compactSnapshots(null, full, NOW), { lists: null, full: null }, 'a full list without its usual lists: dropped');
+    assert.deepEqual(compactSnapshots(lists, full, NOW + 8 * DAY), { lists: null, full: null }, 'all too old: none left');
   });
 });

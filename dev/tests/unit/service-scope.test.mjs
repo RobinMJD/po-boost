@@ -2,11 +2,12 @@
 // checked, the plan read with only the parameters the service's endpoint lists, a person's share of a line as a plan item,
 // ETags kept per service, month and scope, a lowered quantity's reason (asked only when the organization says so), whom
 // the popup greets and its one main action. Made-up values.
-import { describe, it } from 'node:test';
+import { describe, it, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { contextOf, contextForPage, pageUrlOf, scopeOf, scopeOfContext, scopeKey, sameScope, offerOf, manifestOf, actionOf, actionPath, answerProblem } from '../../../extension/lib/service-protocol.js';
 import { parsePlan, ITEM_REF_RE, isShare } from '../../../extension/lib/companion-plan.js';
 import { parseOrgSettings, exportOrgSettings, askReasonOf } from '../../../extension/lib/org-config.js';
+import { lineBasis, setDayRateRange, dayRateRange, DAY_RATE_RANGE } from '../../../extension/lib/companion-days.js';
 import { parseOrgAddition, composeOrg, newSource } from '../../../extension/lib/org-merge.js';
 import { firstNameOf, planCounts, mainAction, anywayRoute, anywayHash, posOfParam, personMatch } from '../../../extension/lib/service-popup.js';
 import { planKey, planEtagOf } from '../../../extension/ui/service-actions.js';
@@ -16,7 +17,7 @@ const GUID = '3f2a1b4c-0d9e-4f6a-8b7c-1d2e3f4a5b6c';
 describe('the page\'s context', () => {
   it('takes a person, a PO, a PO line, a list, or none; anything else is none', () => {
     assert.deepEqual(contextOf({ kind: 'person', personId: GUID, personName: '  Alex\u202e   DURAND ' }), { kind: 'person', personId: GUID, personName: 'Alex DURAND' });
-    assert.deepEqual(contextOf({ kind: 'po', po: '97701', company: '100001' }), { kind: 'po', po: '97701', company: '100001' });
+    assert.deepEqual(contextOf({ kind: 'po', po: '97701', company: '999001' }), { kind: 'po', po: '97701', company: '999001' });
     assert.deepEqual(contextOf({ kind: 'po', po: 97702, line: 3 }), { kind: 'po', po: '97702', line: '3' });
     assert.deepEqual(contextOf({ kind: 'list', extra: 'x' }), { kind: 'list' });
     assert.deepEqual(contextOf({ kind: 'none' }), { kind: 'none' });
@@ -39,8 +40,8 @@ describe('the page\'s context', () => {
   });
   it('gives each context its scope; none for none', () => {
     assert.deepEqual(scopeOfContext({ kind: 'person', personId: GUID, personName: 'A' }), { personId: GUID });
-    assert.deepEqual(scopeOfContext({ kind: 'po', po: '97701', company: '100001' }), { po: '97701', company: '100001' });
-    assert.deepEqual(scopeOfContext({ kind: 'po', po: '97701', company: '100001', line: '2' }), { po: '97701', line: '2' });
+    assert.deepEqual(scopeOfContext({ kind: 'po', po: '97701', company: '999001' }), { po: '97701', company: '999001' });
+    assert.deepEqual(scopeOfContext({ kind: 'po', po: '97701', company: '999001', line: '2' }), { po: '97701', line: '2' });
     assert.deepEqual(scopeOfContext({ kind: 'list' }), {});
     assert.equal(scopeOfContext({ kind: 'none' }), null);
   });
@@ -49,7 +50,7 @@ describe('the page\'s context', () => {
 describe('an offer\'s scope and the plan\'s parameters', () => {
   it('takes { personId } | { po, company? } | { po, line }, nothing mixed', () => {
     assert.deepEqual(scopeOf({ personId: GUID }), { personId: GUID });
-    assert.deepEqual(scopeOf({ po: '97701', company: '100001' }), { po: '97701', company: '100001' });
+    assert.deepEqual(scopeOf({ po: '97701', company: '999001' }), { po: '97701', company: '999001' });
     assert.deepEqual(scopeOf({ po: 97701, line: '2' }), { po: '97701', line: '2' });
     assert.deepEqual(scopeOf(undefined), {});
     for (const bad of [{ personId: GUID, po: '1' }, { po: '1', line: '2', company: 'A' }, { line: '2' }, { personId: 'a b' }, { po: '1', user: 'jdoe' }, 'po=1']) assert.equal(scopeOf(bad), null, JSON.stringify(bad));
@@ -63,7 +64,7 @@ describe('an offer\'s scope and the plan\'s parameters', () => {
     assert.equal(sameScope({ po: '1', company: 'A' }, { company: 'A', po: '1' }), true);
     assert.equal(sameScope({ po: '1' }, { po: '1', line: '2' }), false);
     assert.equal(sameScope({ po: '1', company: 'A' }, { po: '1', company: 'B' }), false, 'one PO number in two companies');
-    assert.equal(scopeKey({ company: '100001', po: '97701' }), 'po=97701&company=100001');
+    assert.equal(scopeKey({ company: '999001', po: '97701' }), 'po=97701&company=999001');
     assert.equal(sameScope(undefined, {}), true);
   });
   it('sends only the parameters the endpoint lists (a list, or as before)', () => {
@@ -73,8 +74,8 @@ describe('an offer\'s scope and the plan\'s parameters', () => {
     const noCompany = actionOf(manifest(['month', 'personId', 'po', 'line']), 'reviewPlan', () => true);
     assert.equal(actionPath(all, { month: '2026-12', scope: { personId: GUID } }), `/api/po-boost/receipt-plan?month=2026-12&personId=${GUID}`);
     assert.equal(actionPath(all, { month: '2026-12', scope: { po: '97702', line: '3' } }), '/api/po-boost/receipt-plan?month=2026-12&po=97702&line=3');
-    assert.equal(actionPath(all, { month: '2026-12', scope: { po: '97702', company: '100001' } }), '/api/po-boost/receipt-plan?month=2026-12&po=97702&company=100001', 'the PO with its company (1.76.1)');
-    assert.equal(actionPath(noCompany, { month: '2026-12', scope: { po: '97702', company: '100001' } }), '/api/po-boost/receipt-plan?month=2026-12&po=97702', 'not listed: the company left out');
+    assert.equal(actionPath(all, { month: '2026-12', scope: { po: '97702', company: '999001' } }), '/api/po-boost/receipt-plan?month=2026-12&po=97702&company=999001', 'the PO with its company (1.76.1)');
+    assert.equal(actionPath(noCompany, { month: '2026-12', scope: { po: '97702', company: '999001' } }), '/api/po-boost/receipt-plan?month=2026-12&po=97702', 'not listed: the company left out');
     assert.equal(actionPath(noCompany, { month: '2026-12', scope: { po: '97702', line: '3' } }), '/api/po-boost/receipt-plan?month=2026-12&po=97702&line=3');
     const monthOnly = actionOf(manifest({ month: 'yyyy-MM' }), 'reviewPlan', () => true);
     assert.equal(actionPath(monthOnly, { month: '2026-12', scope: { personId: GUID } }), null, 'a person\'s plan never read as the whole list');
@@ -91,7 +92,7 @@ describe('an offer\'s scope and the plan\'s parameters', () => {
 
 describe('a person\'s share of a line, validated and received', () => {
   const plan = (items) => parsePlan({ schema: 'companion.receipt-plan', version: 1, month: '2026-12', generatedAt: '2026-12-14T07:30:00Z', items }, { today: '2026-12-14' });
-  const item = (fields) => ({ ref: 'rp_1', revision: 1, status: 'approved', company: '100001', poNumber: '97701', lineId: '9770101', unit: 'day', quantity: 8, lineReceivedAtPlan: 4, ...fields });
+  const item = (fields) => ({ ref: 'rp_1', revision: 1, status: 'approved', company: '999001', poNumber: '97701', lineId: '9770101', unit: 'day', quantity: 8, lineReceivedAtPlan: 4, ...fields });
   it('takes a share\'s ref and the days validated and received', () => {
     const got = plan([item({ ref: 'rp_0a1b2c/p/0123abcd4567', validated: 16, received: 8 })]);
     assert.deepEqual([got.plan.items[0].ref, got.plan.items[0].validated, got.plan.items[0].received], ['rp_0a1b2c/p/0123abcd4567', 16, 8]);
@@ -140,6 +141,24 @@ describe('a lowered quantity\'s reason: asked only when the organization says so
   });
 });
 
+describe('the day rate of a line without a unit: PO Boost\'s range unless the organization gives its own (1.81)', () => {
+  const base = { format: 'po-boost-organization', version: 2, talentia: { url: 'https://acme.finance.talentiacloud.com', signInName: 'acme' } };
+  afterEach(() => setDayRateRange(null));
+  it('reads receipts.dayRateRange, refuses one it cannot use, and counts lines by it', () => {
+    const line = { unit: '', quantity: 10, unitPrice: 3000 };
+    assert.equal(lineBasis(line), 'other', 'above PO Boost\'s 2,500');
+    const own = parseOrgSettings({ ...base, receipts: { dayRateRange: { min: 400, max: 4000 } } }).settings;
+    assert.deepEqual(exportOrgSettings(own).receipts, { dayRateRange: { min: 400, max: 4000 } });
+    setDayRateRange(own.receipts.dayRateRange);
+    assert.deepEqual([lineBasis(line), lineBasis({ ...line, unitPrice: 200 })], ['day_inferred', 'other']);
+    for (const dayRateRange of [{ min: 500, max: 100 }, { min: 0, max: 100 }, { min: '1', max: 100 }, [1, 2], 5]) {
+      assert.deepEqual(parseOrgSettings({ ...base, receipts: { dayRateRange } }).problems.map((p) => p.key), ['org.err.receiptsDayRate'], JSON.stringify(dayRateRange));
+    }
+    setDayRateRange({ min: 9, max: 1 });
+    assert.deepEqual(dayRateRange(), DAY_RATE_RANGE, 'one it cannot use: PO Boost\'s');
+  });
+});
+
 describe('the popup: whom it greets, and its one main action', () => {
   const counts = planCounts({ items: [
     { status: 'approved', unit: 'day', quantity: 8, poNumber: '97701', validated: 16, received: 8 },
@@ -165,20 +184,20 @@ describe('the popup: whom it greets, and its one main action', () => {
 
 describe('nobody stuck (1.77): "Receive in Talentia anyway…"', () => {
   it('takes a person\'s POs (tracker 0.33.0 `pos`) only well formed, 10 at most, on person contexts', () => {
-    const pos = [{ po: '97701', company: '100001' }, { po: 97702, company: 'ACME_2' }, { po: '12a' }, { po: '97703', company: 'bad code!' }, 'x'];
-    assert.deepEqual(contextOf({ kind: 'person', personId: GUID, personName: 'Alex DURAND', pos }).pos, [{ po: '97701', company: '100001' }, { po: '97702', company: 'ACME_2' }]);
-    assert.equal(contextOf({ kind: 'person', personId: GUID, personName: 'Alex DURAND', pos: Array.from({ length: 12 }, (_, i) => ({ po: String(97700 + i), company: '100001' })) }).pos.length, 10);
+    const pos = [{ po: '97701', company: '999001' }, { po: 97702, company: 'ACME_2' }, { po: '12a' }, { po: '97703', company: 'bad code!' }, 'x'];
+    assert.deepEqual(contextOf({ kind: 'person', personId: GUID, personName: 'Alex DURAND', pos }).pos, [{ po: '97701', company: '999001' }, { po: '97702', company: 'ACME_2' }]);
+    assert.equal(contextOf({ kind: 'person', personId: GUID, personName: 'Alex DURAND', pos: Array.from({ length: 12 }, (_, i) => ({ po: String(97700 + i), company: '999001' })) }).pos.length, 10);
     assert.equal('pos' in contextOf({ kind: 'person', personId: GUID, personName: 'Alex DURAND', pos: [] }), false);
     assert.equal('pos' in contextOf({ kind: 'person', personId: GUID, personName: 'Alex DURAND', pos: 'x' }), false);
     assert.equal('pos' in contextOf({ kind: 'po', po: '97701', pos: [{ po: '97702' }] }), false);
   });
 
   it('routes a PO to its Receive, a person to their PO (one), their POs (several) or their name; never a list or none', () => {
-    assert.deepEqual(anywayRoute({ kind: 'po', po: '97701', company: '100001' }), { po: '97701', company: '100001' });
+    assert.deepEqual(anywayRoute({ kind: 'po', po: '97701', company: '999001' }), { po: '97701', company: '999001' });
     assert.deepEqual(anywayRoute({ kind: 'po', po: '97701', line: '3' }), { po: '97701' });
-    assert.deepEqual(anywayRoute({ kind: 'person', personName: 'Alex DURAND', pos: [{ po: '97701', company: '100001' }] }), { po: '97701', company: '100001' });
-    assert.deepEqual(anywayRoute({ kind: 'person', personName: 'Alex DURAND', pos: [{ po: '97701', company: '100001' }, { po: '97702', company: '100001' }] }),
-      { who: 'Alex DURAND', pos: [{ po: '97701', company: '100001' }, { po: '97702', company: '100001' }] });
+    assert.deepEqual(anywayRoute({ kind: 'person', personName: 'Alex DURAND', pos: [{ po: '97701', company: '999001' }] }), { po: '97701', company: '999001' });
+    assert.deepEqual(anywayRoute({ kind: 'person', personName: 'Alex DURAND', pos: [{ po: '97701', company: '999001' }, { po: '97702', company: '999001' }] }),
+      { who: 'Alex DURAND', pos: [{ po: '97701', company: '999001' }, { po: '97702', company: '999001' }] });
     assert.deepEqual(anywayRoute({ kind: 'person', personName: 'Alex DURAND' }), { who: 'Alex DURAND' });
     assert.equal(anywayRoute({ kind: 'list' }), null);
     assert.equal(anywayRoute({ kind: 'none' }), null);
@@ -186,11 +205,11 @@ describe('nobody stuck (1.77): "Receive in Talentia anyway…"', () => {
   });
 
   it('builds PO Boost\'s address from checked parts only, and reads its POs back', () => {
-    assert.equal(anywayHash({ po: '97701', company: '100001' }), '#orders?stage=active&po=97701&company=100001&receive=1');
+    assert.equal(anywayHash({ po: '97701', company: '999001' }), '#orders?stage=active&po=97701&company=999001&receive=1');
     assert.equal(anywayHash({ who: 'Alex DURAND' }), '#orders?stage=active&who=Alex+DURAND');
-    assert.equal(anywayHash({ who: 'Alex DURAND', pos: [{ po: '97701', company: '100001' }, { po: '97702' }, { po: 'x' }] }), '#orders?stage=active&who=Alex+DURAND&pos=100001%3A97701%2C%3A97702');
+    assert.equal(anywayHash({ who: 'Alex DURAND', pos: [{ po: '97701', company: '999001' }, { po: '97702' }, { po: 'x' }] }), '#orders?stage=active&who=Alex+DURAND&pos=999001%3A97701%2C%3A97702');
     for (const bad of [null, 'x', {}, { po: '97701&x=1' }, { po: '97701', company: '../x' }, { who: '  ' }]) assert.equal(anywayHash(bad), '', JSON.stringify(bad));
-    assert.deepEqual(posOfParam('100001:97701,:97702,bad,1:x,a b:97703'), [{ company: '100001', po: '97701' }, { company: '', po: '97702' }]);
+    assert.deepEqual(posOfParam('999001:97701,:97702,bad,1:x,a b:97703'), [{ company: '999001', po: '97701' }, { company: '', po: '97702' }]);
     assert.deepEqual(posOfParam(''), []);
   });
 

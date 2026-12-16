@@ -24,7 +24,7 @@ const today = localDay(now);
 const month = localMonth(now);
 const lastDay = localDay(new Date(now.getFullYear(), now.getMonth() + 1, 0));
 const lastMonthDay = localDay(new Date(now.getFullYear(), now.getMonth(), 0));
-const approved = (n, fields) => ({ numeroEngagement: n, libelle: `Tracked ${n}`, statusEngagement: '2', fkFournisseur: 'F900607', raisonSocialeTiers: 'NORTHWIND IT', dateEngagement: lastMonthDay, ...fields });
+const approved = (n, fields) => ({ numeroEngagement: n, libelle: `Tracked ${n}`, statusEngagement: '2', fkFournisseur: 'SUP-TEST-1', raisonSocialeTiers: 'NORTHWIND IT', dateEngagement: lastMonthDay, ...fields });
 const ORDERS = [
   // 20 days at 800, 5 received (by hand, after the plan knew 2).
   approved('97721', { montantEngage: 16000, montantReception: 4000, dateReception: lastMonthDay, receptionBy: 'jdoe',
@@ -36,7 +36,7 @@ const ORDERS = [
 const lineOf = (po) => String(mock.state.orders.find((o) => o.raw.numeroEngagement === po).lines[0].id);
 // `ago`: minutes before now (a plan made again is a later one).
 const plan = (items, ago = 240) => ({ schema: 'companion.receipt-plan', version: 1, month, generatedAt: planGeneratedAt(ago), closesOn: lastDay, items });
-const item = (ref, po, quantity, knew, revision = 1) => ({ ref, revision, status: 'approved', company: '100001', poNumber: po, lineId: lineOf(po), unit: 'day', quantity, lineReceivedAtPlan: knew });
+const item = (ref, po, quantity, knew, revision = 1) => ({ ref, revision, status: 'approved', company: '999001', poNumber: po, lineId: lineOf(po), unit: 'day', quantity, lineReceivedAtPlan: knew });
 
 async function openTracker() {
   if (page && !page.isClosed()) await page.close();
@@ -65,7 +65,7 @@ before(async () => {
   tracker = await startMockTracker({ port: 0 });
   const SERVICE = {
     id: 'example-tracker', name: 'Example tracker', origin: tracker.origin, manifest: '/api/po-boost/manifest', channel: 'companion/1', auth: 'session',
-    features: { receivePlan: 'allow', sendReceipts: 'allow', sendSnapshot: 'allow', settingsRefresh: 'allow', pageHandoff: 'allow' }, scope: { companies: [], suppliers: ['F900607'] },
+    features: { receivePlan: 'allow', sendReceipts: 'allow', sendSnapshot: 'allow', settingsRefresh: 'allow', pageHandoff: 'allow' }, scope: { companies: [], suppliers: ['SUP-TEST-1'] },
   };
   ({ app, context, close: closeBrowser } = await openPoBoost({
     name: 'review-refresh', build: { base: mock.url, org: mockOrganization(mock.url, { services: [SERVICE], revision: 7 }) }, errors: scriptErrors,

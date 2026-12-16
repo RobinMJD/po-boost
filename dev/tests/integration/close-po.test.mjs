@@ -116,12 +116,12 @@ describe('closing a PO (Solder, 1.72)', () => {
   });
 
   it('a PO of another company listed is read in its own company\'s list', async (t) => {
-    const { mock, service } = await connected(t, { companyChoices: ['100001', '100002'], orders: [approved({ numeroEngagement: '97608', fkSociete: '100002', montantReception: 100, montantFacture: 100 })] });
+    const { mock, service } = await connected(t, { companyChoices: ['999001', '999002'], orders: [approved({ numeroEngagement: '97608', fkSociete: '999002', montantReception: 100, montantFacture: 100 })] });
     const order = listed(service, '97608');
     const check = await service.closeCheck(order);
     assert.equal(check.offered, true);
     assert.equal((await service.closeOrder(order, { expected: check.facts })).outcome, 'closed');
     const posts = mock.state.requests.filter((r) => r.path.includes('criteresENGDE.action') && r.method === 'POST').map((r) => new URLSearchParams(r.body)).filter((f) => f.get('validate'));
-    assert.ok(posts.some((f) => f.get('fkSociete1') === '100002' && !f.get('fkSociete2')), 'its company alone');
+    assert.ok(posts.some((f) => f.get('fkSociete1') === '999002' && !f.get('fkSociete2')), 'its company alone');
   });
 });

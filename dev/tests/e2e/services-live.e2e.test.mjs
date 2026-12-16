@@ -42,7 +42,7 @@ const today = localDay(now);
 const month = localMonth(now);
 const lastDay = localDay(new Date(now.getFullYear(), now.getMonth() + 1, 0));
 const lastMonthDay = localDay(new Date(now.getFullYear(), now.getMonth(), 0));
-const approved = (n, fields) => ({ numeroEngagement: n, libelle: `Tracked ${n}`, statusEngagement: '2', fkFournisseur: 'F900607', raisonSocialeTiers: 'NORTHWIND IT', dateEngagement: lastMonthDay, ...fields });
+const approved = (n, fields) => ({ numeroEngagement: n, libelle: `Tracked ${n}`, statusEngagement: '2', fkFournisseur: 'SUP-TEST-1', raisonSocialeTiers: 'NORTHWIND IT', dateEngagement: lastMonthDay, ...fields });
 const ORDERS = [
   approved('97701', { montantEngage: 16000, lines: [{ libelle: 'Engineer - days', quantite: 20, prixUnitaire: 800, fkUniteOeuvre: 'J' }] }),
   approved('97702', { montantEngage: 9000, lines: [{ libelle: 'Analyst - days', quantite: 10, prixUnitaire: 900, fkUniteOeuvre: 'J' }] }),
@@ -50,7 +50,7 @@ const ORDERS = [
 ];
 const lineOf = (po) => String(mock.state.orders.find((o) => o.raw.numeroEngagement === po).lines[0].id);
 const plan = (items) => ({ schema: 'companion.receipt-plan', version: 1, month, generatedAt: planGeneratedAt(), closesOn: lastDay, items });
-const item = (ref, po, quantity, fields = {}) => ({ ref, revision: 1, status: 'approved', company: '100001', poNumber: po, lineId: lineOf(po), unit: 'day', quantity, lineReceivedAtPlan: 0, ...fields });
+const item = (ref, po, quantity, fields = {}) => ({ ref, revision: 1, status: 'approved', company: '999001', poNumber: po, lineId: lineOf(po), unit: 'day', quantity, lineReceivedAtPlan: 0, ...fields });
 
 // The extension's page: a browser call made there (its tabs, its storage, its popups).
 const inApp = (fn, arg) => app.evaluate(fn, arg);
@@ -93,7 +93,7 @@ before(async () => {
   tracker = await startMockTracker({ port: 0 });
   const SERVICE = {
     id: 'example-tracker', name: 'Example tracker', origin: tracker.origin, manifest: '/api/po-boost/manifest', channel: 'companion/1', auth: 'session',
-    features: { receivePlan: 'allow', sendReceipts: 'allow', sendSnapshot: 'allow', settingsRefresh: 'allow', pageHandoff: 'allow' }, scope: { companies: [], suppliers: ['F900607'] },
+    features: { receivePlan: 'allow', sendReceipts: 'allow', sendSnapshot: 'allow', settingsRefresh: 'allow', pageHandoff: 'allow' }, scope: { companies: [], suppliers: ['SUP-TEST-1'] },
   };
   tracker.setPlan(plan([item('rp_1', '97701', 3), item('rp_2', '97702', 2.5)]));
   ({ app, context, extId, close: closeBrowser } = await openPoBoost({
@@ -228,7 +228,7 @@ test('the page\'s handshake, then an offer: the plan read live, reviewed, receiv
   assert.equal(posted.length, 2);
   for (const c of posted) {
     assert.deepEqual([c.headers['x-companion'], c.headers['x-act-as-session'], c.headers.origin], ['po-boost/1', 'none', tracker.origin]);
-    assert.match(c.headers['idempotency-key'], new RegExp(`^100001:977\\d\\d:r1:${today}:[0-9a-f]{12}$`));
+    assert.match(c.headers['idempotency-key'], new RegExp(`^999001:977\\d\\d:r1:${today}:[0-9a-f]{12}$`));
     assert.ok(c.headers['x-xsrf-token']);
     const body = JSON.parse(c.body);
     assert.equal(/amount|price|name/i.test(c.body), false, 'days only');
@@ -370,7 +370,7 @@ test('a Talentia export: what will be sent, a dry run, its summary, applied; the
   assert.equal(/montant|"amount"/.test(posted.body), false, 'days only');
   assert.equal(await dialog.getByTestId('svc-snap-pos').innerText(), '2 new · 1 updated · 3 unchanged');
   assert.equal(await dialog.getByTestId('svc-snap-flagged').innerText(), '1');
-  assert.equal(await dialog.getByTestId('svc-snap-outside').innerText(), '100009');
+  assert.equal(await dialog.getByTestId('svc-snap-outside').innerText(), '999009');
   await shot('v175-snapshot-dryrun');
   await dialog.getByTestId('svc-snap-apply').click();
   await dialog.getByTestId('svc-snap-applied').waitFor();
@@ -449,7 +449,7 @@ test('every error said plainly: signed out, refused, version, acting as someone,
   tracker.setScenario({ failPlanWindow: null });
   // Receipts refused: each kept with its reason, dropped on request; a stop (acting as someone) leaves the rest waiting.
   const entry = (po, key) => ({ key, service: 'example-tracker', kind: 'receipt', status: 'waiting', at: Date.now(),
-    body: { schema: 'companion.receipt', version: 1, company: '100001', poNumber: po, talentiaReceiptNo: '1', date: today, lines: [{ lineId: '1', unit: 'day', quantity: 1, planRef: `rp_${po}`, planRevision: 1 }], outcome: 'received', reason: null, talentiaUser: 'jdoe', verified: true } });
+    body: { schema: 'companion.receipt', version: 1, company: '999001', poNumber: po, talentiaReceiptNo: '1', date: today, lines: [{ lineId: '1', unit: 'day', quantity: 1, planRef: `rp_${po}`, planRevision: 1 }], outcome: 'received', reason: null, talentiaUser: 'jdoe', verified: true } });
   const sentKey = [...tracker.state.receipts.keys()][0];
   tracker.setScenario({ ownWork: ['97801'], unknownPos: ['97802'] });
   await inApp((list) => chrome.storage.local.set({ serviceOutbox: list }), [entry('97801', 'k-own'), entry('97802', 'k-unknown'), entry('97803', sentKey)]);

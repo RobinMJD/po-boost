@@ -6,7 +6,7 @@ import { recordOrders } from '../../../extension/lib/ledger.js';
 
 const TODAY = '2026-11-18';
 const order = (status, extra = {}, raw = {}) => ({
-  number: '96001', company: '100001', status, amount: 1000, received: 0, description: 'Data', date: '2026-09-01',
+  number: '96001', company: '999001', status, amount: 1000, received: 0, description: 'Data', date: '2026-09-01',
   raw: { dateValidation: status === '2' ? '2026-09-02' : '', isSolde: 'false', isBloque: 'false', dateReception: '', ...raw }, ...extra,
 });
 const life = (o, extra = {}) => poLifecycle({ order: o, today: TODAY, ...extra });
@@ -49,11 +49,11 @@ describe('purchase orders by stage', () => {
   it('keeps the POs Talentia\'s lists no longer show, the latest gone first, and says how they ended as far as the lists said', () => {
     const NOW = Date.parse('2026-11-27T12:00:00');
     const listed = [order('2', { number: '1', amount: 500, received: 500 }), order('2', { number: '2', received: 400 }), order('8', { number: '3' }),
-      order('2', { number: '4', received: 100 }, { isSolde: 'true', dateReception: '2026-10-30', receptionBy: 'jdoe' }), order('2', { number: '5', company: '100002' })];
-    let stored = recordOrders(null, listed, { company: '100001', now: NOW - 3 * 864e5 });
-    stored = recordOrders(stored, [listed[0]], { company: '100001', complete: true, now: NOW - 864e5 });
-    stored = recordOrders(stored, [], { company: '100001', complete: true, now: NOW });
-    const gone = closedEntries(stored, { company: '100001' });
+      order('2', { number: '4', received: 100 }, { isSolde: 'true', dateReception: '2026-10-30', receptionBy: 'jdoe' }), order('2', { number: '5', company: '999002' })];
+    let stored = recordOrders(null, listed, { company: '999001', now: NOW - 3 * 864e5 });
+    stored = recordOrders(stored, [listed[0]], { company: '999001', complete: true, now: NOW - 864e5 });
+    stored = recordOrders(stored, [], { company: '999001', complete: true, now: NOW });
+    const gone = closedEntries(stored, { company: '999001' });
     assert.deepEqual(gone.map((e) => [e.number, closedStateOf(e)]), [['1', 'received'], ['4', 'closed'], ['3', 'beforeApproval'], ['2', 'left']]);
     const o = orderFromLedger(gone[1]);
     assert.deepEqual([o.number, o.amount, o.received, o.raw.dateReception, o.raw.receptionBy, o.raw.isSolde, o.goneAt], ['4', 1000, 100, '2026-10-30', 'jdoe', true, NOW - 864e5]);
@@ -63,7 +63,7 @@ describe('purchase orders by stage', () => {
   });
 
   it('says what Talentia\'s lists of POs received in full and closed POs say (1.52): which list, its last receipt or closing day', () => {
-    const row = (source, raw, received = 10000) => ({ company: '100001', number: '95521', amount: 11400, received, status: '3', source, raw: { dateReception: '2026-11-30', receptionBy: 'jroe', ...raw } });
+    const row = (source, raw, received = 10000) => ({ company: '999001', number: '95521', amount: 11400, received, status: '3', source, raw: { dateReception: '2026-11-30', receptionBy: 'jroe', ...raw } });
     const received = closedEntryOf(row('received', { isSolde: 'false' }, 11400));
     assert.deepEqual([received.listedAs, closedStateOf(received), received.goneAt], ['received', 'received', null]);
     const life = closedLife(received);
@@ -80,7 +80,7 @@ describe('purchase orders by stage', () => {
   });
 
   it('says receiving closed, with what will never be received, after a final receipt (1.77.1: status 3 and isBloque); a receipt of everything left stays received in full', () => {
-    const row = (raw, received) => ({ company: '100001', number: '97831', amount: 80750, received, status: '3', source: 'received', raw: { dateReception: '2026-12-15', receptionBy: 'jdoe', isSolde: 'false', ...raw } });
+    const row = (raw, received) => ({ company: '999001', number: '97831', amount: 80750, received, status: '3', source: 'received', raw: { dateReception: '2026-12-15', receptionBy: 'jdoe', isSolde: 'false', ...raw } });
     const final = closedEntryOf(row({ isBloque: 'true' }, 61625));
     assert.equal(closedStateOf(final), 'final');
     const life = closedLife(final);
@@ -102,11 +102,11 @@ describe('purchase orders by stage', () => {
     const NOW = Date.parse('2026-12-08T12:00:00');
     const row = (number, source, raw = {}, extra = {}) => order(source === 'closed' ? '2' : '3', { number, source, received: 1000, ...extra }, raw);
     let stored = recordOrders(null, [order('2', { number: '1', received: 400 }), order('8', { number: '2' }), order('2', { number: '3', received: 200 })],
-      { company: '100001', now: NOW - 6 * 864e5 });
-    stored = recordOrders(stored, [order('2', { number: '3', received: 200 })], { company: '100001', complete: true, now: NOW - 5 * 864e5 });
+      { company: '999001', now: NOW - 6 * 864e5 });
+    stored = recordOrders(stored, [order('2', { number: '3', received: 200 })], { company: '999001', complete: true, now: NOW - 5 * 864e5 });
     stored = recordOrders(stored, [row('4', 'received', { dateReception: '2026-11-30' }), row('5', 'closed', { isSolde: 'true', dateSolde: '2026-12-05' }, { received: 600 })],
-      { company: '100001', complete: true, now: NOW, lists: 'closed' });
-    const ended = closedEntries(stored, { company: '100001' });
+      { company: '999001', complete: true, now: NOW, lists: 'closed' });
+    const ended = closedEntries(stored, { company: '999001' });
     assert.deepEqual(ended.map((e) => [e.number, e.listedAs || '', closedStateOf(e)]),
       [['5', 'closed', 'closed'], ['2', '', 'beforeApproval'], ['1', '', 'left'], ['4', 'received', 'received']], 'by when they ended; not 3, still to receive');
     assert.equal(orderFromLedger(ended[0]).goneAt, new Date('2026-12-05T00:00:00').getTime(), 'the day Talentia closed it');

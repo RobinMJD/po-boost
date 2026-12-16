@@ -10,7 +10,7 @@ import { compactPoNotes } from './po-notes.js';
 import { compactFollowups } from './followups.js';
 import { compactPeople } from './people.js';
 import { compactOwnerCache } from './owner.js';
-import { compactSnapshot } from './list-snapshot.js';
+import { compactSnapshots } from './list-snapshot.js';
 import { compactPlan } from './companion-plan.js';
 import { outboxOf } from './service-state.js';
 import { compactLinkCache } from './po-links.js';
@@ -139,6 +139,9 @@ export const KEYS = Object.freeze({
   // Talentia's lists as last read, by company, shown the moment PO Boost opens until read again (1.66,
   // lib/list-snapshot.js): 7 days at most. Talentia's data: never in backups.
   listSnapshot: 'listSnapshot',
+  // Its full lists (1.81, lib/list-snapshot.js splitSnapshot): kept apart, so that reading the usual lists again never
+  // rewrites them. The same rules. Talentia's data: never in backups.
+  listSnapshotFull: 'listSnapshotFull',
   // login → the colleague's name, from Talentia's USERS, a PO's view or VDoc (1.66, lib/people.js). Personal data: never in
   // backups; forgotten when the organization changes.
   people: 'people',
@@ -416,10 +419,16 @@ export async function compact(now = Date.now()) {
   return changes;
 }
 
+function snapshotsOf(current, now) {
+  const { lists, full } = compactSnapshots(current[KEYS.listSnapshot], current[KEYS.listSnapshotFull], now);
+  return { [KEYS.listSnapshot]: lists, [KEYS.listSnapshotFull]: full };
+}
+
 function compactAll(now) {
   const keys = [KEYS.journals, KEYS.periods, KEYS.attachmentChecks, KEYS.ledger, KEYS.receiptMonths, KEYS.vdocBudgets, KEYS.poUnits, KEYS.poRates, KEYS.poNotes,
-    KEYS.lineLists, KEYS.followups, KEYS.ownerCache, KEYS.listSnapshot, KEYS.people, KEYS.companionPlan, KEYS.linkCache, KEYS.serviceOutbox];
+    KEYS.lineLists, KEYS.followups, KEYS.ownerCache, KEYS.listSnapshot, KEYS.listSnapshotFull, KEYS.people, KEYS.companionPlan, KEYS.linkCache, KEYS.serviceOutbox];
   return updateMany(keys, (current) => ({
+    ...snapshotsOf(current, now),
     [KEYS.journals]: compactJournals(current[KEYS.journals], now),
     [KEYS.periods]: compactPeriods(current[KEYS.periods]),
     [KEYS.attachmentChecks]: compactChecks(current[KEYS.attachmentChecks], now),
@@ -432,7 +441,6 @@ function compactAll(now) {
     [KEYS.lineLists]: compactLineLists(current[KEYS.lineLists], now),
     [KEYS.followups]: compactFollowups(current[KEYS.followups], todayIso(new Date(now))),
     [KEYS.ownerCache]: compactOwnerCache(current[KEYS.ownerCache], now),
-    [KEYS.listSnapshot]: compactSnapshot(current[KEYS.listSnapshot], now),
     [KEYS.people]: compactPeople(current[KEYS.people], now),
     [KEYS.companionPlan]: compactPlan(current[KEYS.companionPlan], todayIso(new Date(now))),
     [KEYS.linkCache]: compactLinkCache(current[KEYS.linkCache], now),

@@ -96,13 +96,13 @@ async function screens() {
     await app.getByTestId('nav-new').click();
     await app.getByTestId('create-mode-page').click();
     await app.getByTestId('supplier').waitFor();
-    await pick(app, 'supplier', 'north', 'F900607');
+    await pick(app, 'supplier', 'north', 'SUP-TEST-1');
     await app.getByTestId('description').fill('PRJ-01004 - Data Engineer - Q1 2027');
-    await pick(app, 'department', 'digital', 'IT_DIGITAL');
+    await pick(app, 'department', 'digital', 'TEST-ENTITY');
     await pick(app, 'nature', '', 'AUTRE');
     await pick(app, 'category', '', 'HONORAIRE');
     await pick(app, 'subcategory', '', 'HONO_IT');
-    await pick(app, 'item', '', 'HONORAIREINFORMATIQUE');
+    await pick(app, 'item', '', 'TEST-CATEGORY');
     await app.getByTestId('copy-description').click();
     await app.getByTestId('quantity').fill('60');
     await pick(app, 'unit', '', 'J');

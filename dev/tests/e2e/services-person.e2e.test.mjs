@@ -46,7 +46,7 @@ const lastDay = localDay(new Date(now.getFullYear(), now.getMonth() + 1, 0));
 const lastMonthDay = localDay(new Date(now.getFullYear(), now.getMonth(), 0));
 const ALEX = '3f2a1b4c-0d9e-4f6a-8b7c-1d2e3f4a5b6c';
 const SAM = '9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d';
-const approved = (n, fields) => ({ numeroEngagement: n, libelle: `Person ${n}`, statusEngagement: '2', fkFournisseur: 'F900607', raisonSocialeTiers: 'NORTHWIND IT', dateEngagement: lastMonthDay, ...fields });
+const approved = (n, fields) => ({ numeroEngagement: n, libelle: `Person ${n}`, statusEngagement: '2', fkFournisseur: 'SUP-TEST-1', raisonSocialeTiers: 'NORTHWIND IT', dateEngagement: lastMonthDay, ...fields });
 const ORDERS = [
   approved('97801', { montantEngage: 16000, lines: [{ libelle: 'Engineers - days', quantite: 20, prixUnitaire: 800, fkUniteOeuvre: 'J' }] }),
   approved('97802', { montantEngage: 16000, montantReception: 8000, dateReception: lastMonthDay, receptionBy: 'jdoe',
@@ -58,11 +58,11 @@ const ORDERS = [
 const lineOf = (po) => String(mock.state.orders.find((o) => o.raw.numeroEngagement === po).lines[0].id);
 const planOf = (items) => ({ schema: 'companion.receipt-plan', version: 1, month, generatedAt: planGeneratedAt(), closesOn: lastDay, items });
 const fullPlan = () => planOf([
-  { ref: 'rp_1', revision: 1, status: 'approved', company: '100001', poNumber: '97801', lineId: lineOf('97801'), lineNo: 1, unit: 'day', quantity: 16, validated: 16, received: 0, lineReceivedAtPlan: 0,
+  { ref: 'rp_1', revision: 1, status: 'approved', company: '999001', poNumber: '97801', lineId: lineOf('97801'), lineNo: 1, unit: 'day', quantity: 16, validated: 16, received: 0, lineReceivedAtPlan: 0,
     shares: [{ personId: ALEX, quantity: 10, validated: 10, received: 0 }, { personId: SAM, quantity: 6, validated: 6, received: 0 }] },
-  { ref: 'rp_2', revision: 1, status: 'approved', company: '100001', poNumber: '97802', lineId: lineOf('97802'), lineNo: 1, unit: 'day', quantity: 5, validated: 16, received: 8, lineReceivedAtPlan: 8,
+  { ref: 'rp_2', revision: 1, status: 'approved', company: '999001', poNumber: '97802', lineId: lineOf('97802'), lineNo: 1, unit: 'day', quantity: 5, validated: 16, received: 8, lineReceivedAtPlan: 8,
     shares: [{ personId: SAM, quantity: 5, validated: 16, received: 8 }] },
-  { ref: 'rp_3', revision: 1, status: 'confirmed', company: '100001', poNumber: '97801', lineId: lineOf('97801'), unit: 'day', quantity: 2, lineReceivedAtPlan: 0 },
+  { ref: 'rp_3', revision: 1, status: 'confirmed', company: '999001', poNumber: '97801', lineId: lineOf('97801'), unit: 'day', quantity: 2, lineReceivedAtPlan: 0 },
 ]);
 
 const inApp = (fn, arg) => app.evaluate(fn, arg);
@@ -110,7 +110,7 @@ before(async () => {
   tracker.setPlan(fullPlan());
   const SERVICE = {
     id: 'example-tracker', name: 'Example tracker', origin: tracker.origin, manifest: '/api/po-boost/manifest', channel: 'companion/1', auth: 'session',
-    features: { receivePlan: 'allow', sendReceipts: 'allow', sendSnapshot: 'allow', settingsRefresh: 'allow', pageHandoff: 'allow' }, scope: { companies: [], suppliers: ['F900607'] },
+    features: { receivePlan: 'allow', sendReceipts: 'allow', sendSnapshot: 'allow', settingsRefresh: 'allow', pageHandoff: 'allow' }, scope: { companies: [], suppliers: ['SUP-TEST-1'] },
   };
   ({ app, context, extId, close: closeBrowser } = await openPoBoost({
     name: 'services-person', build: { base: mock.url, org: mockOrganization(mock.url, { services: [SERVICE], revision: 7 }) }, errors: scriptErrors,
@@ -183,7 +183,7 @@ test('a PO\'s page, a list, a page of none, nothing to receive, out of scope', a
   assert.equal(await p.getByTestId('pp-main').getAttribute('data-kind'), 'po');
   assert.equal(await p.getByTestId('pp-main-title').innerText(), 'Receive 5 days on PO 97802');
   assert.equal(await p.getByTestId('pp-main-sub').innerText(), 'Received 8 of 16 so far · you check first');
-  assert.equal(tracker.callsTo('/api/po-boost/receipt-plan').at(-1).path, `/api/po-boost/receipt-plan?month=${month}&po=97802&company=100001`, 'the PO with its company');
+  assert.equal(tracker.callsTo('/api/po-boost/receipt-plan').at(-1).path, `/api/po-boost/receipt-plan?month=${month}&po=97802&company=999001`, 'the PO with its company');
   await shotPopup('v176-popup-po', p);
   await p.close();
   await navigate('/to-receive');
@@ -262,7 +262,7 @@ test('the tracker\'s pages (0.30.0): a PO line, the PO in another query without 
   tracker.setScenario({ filterInvalid: false });
   // People's shares of one line and its carry-over: one quantity for the Talentia line, never more than it has left
   // (12.5 days: 7.5 received in the first test).
-  const share = (ref, quantity) => ({ ref, revision: 1, status: 'approved', company: '100001', poNumber: '97801', lineId: lineOf('97801'), unit: 'day', quantity, lineReceivedAtPlan: 7.5 });
+  const share = (ref, quantity) => ({ ref, revision: 1, status: 'approved', company: '999001', poNumber: '97801', lineId: lineOf('97801'), unit: 'day', quantity, lineReceivedAtPlan: 7.5 });
   tracker.setPlan(planOf([share('rp_5/p/0123abcd4567', 6), share('rp_5/p/89abcdef0123', 4), share('rp_6-overrun', 4)]));
   await navigate('/pos?po=97801');
   await page.getByTestId('trk-send-plan').click();
@@ -406,7 +406,7 @@ test('nobody stuck (1.77): nothing to receive on a person\'s or a PO\'s page, "R
   await receipt.getByTestId('rd-cancel').click();
   await app.getByTestId('po-details').getByTestId('po-details-close').click();
   // The person's page naming their POs (tracker 0.33.0 `pos`): one, its Receive; several, exactly those.
-  tracker.setPeople([{ id: ALEX, name: 'Alex DURAND', pos: [{ po: '97802', company: '100001' }] }, { id: SAM, name: 'Sam LEE', pos: [{ po: '97801', company: '100001' }, { po: '97802', company: '100001' }] }]);
+  tracker.setPeople([{ id: ALEX, name: 'Alex DURAND', pos: [{ po: '97802', company: '999001' }] }, { id: SAM, name: 'Sam LEE', pos: [{ po: '97801', company: '999001' }, { po: '97802', company: '999001' }] }]);
   await openTracker(`/team/${ALEX}`);
   p = await anyway();
   await p.getByTestId('pp-anyway').click();
@@ -437,7 +437,7 @@ test('nobody stuck (1.77): nothing to receive on a person\'s or a PO\'s page, "R
 test('a PO locked after its receipt in the review (tracker 0.33.0): `final: true` on its acknowledgment where the tracker takes it, never otherwise; the tracker\'s answers said plainly', async () => {
   // Many requests in this file already: the tracker's rate limit not in the way here.
   tracker.setScenario({ rateLimit: 1000 });
-  const finalItem = (po) => ({ ref: `rp_${po}`, revision: 1, status: 'approved', company: '100001', poNumber: po, lineId: lineOf(po), unit: 'day', quantity: 16, validated: 16, received: 0, lineReceivedAtPlan: 56.5 });
+  const finalItem = (po) => ({ ref: `rp_${po}`, revision: 1, status: 'approved', company: '999001', poNumber: po, lineId: lineOf(po), unit: 'day', quantity: 16, validated: 16, received: 0, lineReceivedAtPlan: 56.5 });
   const receiveFinal = async (po) => {
     tracker.setPlan(planOf([finalItem(po)]));
     await navigate('/to-receive');
@@ -460,7 +460,7 @@ test('a PO locked after its receipt in the review (tracker 0.33.0): `final: true
   // A tracker that takes final receipts.
   const first = await receiveFinal('97803');
   assert.deepEqual([first.poNumber, first.final, first.outcome, first.verified], ['97803', true, 'received', true]);
-  assert.ok(tracker.state.closedPos.has('100001|97803'));
+  assert.ok(tracker.state.closedPos.has('999001|97803'));
   // One that does not (before 0.33.0): no `final`, taken as before.
   tracker.setScenario({ finalReceipt: false });
   const second = await receiveFinal('97804');
@@ -468,7 +468,7 @@ test('a PO locked after its receipt in the review (tracker 0.33.0): `final: true
   tracker.setScenario({ finalReceipt: true });
   // Later: another receipt of the closed PO, and the closing receipt acknowledged without `final`: refused, said plainly.
   const ack = (key, receiptNo, lines) => ({ key, service: 'example-tracker', kind: 'receipt', status: 'waiting', at: Date.now(),
-    body: { schema: 'companion.receipt', version: 1, company: '100001', poNumber: '97803', talentiaReceiptNo: receiptNo, date: today, lines, outcome: 'received', reason: null, talentiaUser: 'jdoe', verified: true } });
+    body: { schema: 'companion.receipt', version: 1, company: '999001', poNumber: '97803', talentiaReceiptNo: receiptNo, date: today, lines, outcome: 'received', reason: null, talentiaUser: 'jdoe', verified: true } });
   const line = (quantity) => [{ lineId: lineOf('97803'), unit: 'day', quantity, planRef: 'rp_97803', planRevision: 1 }];
   await inApp((list) => chrome.storage.local.set({ serviceOutbox: list }), [ack('k-later', '9', line(1)), ack('k-mismatch', first.talentiaReceiptNo, line(2))]);
   await app.bringToFront();

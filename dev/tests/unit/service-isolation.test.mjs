@@ -128,7 +128,7 @@ describe('two services allowing the same: each request with its own service', ()
   });
   const ctx = { config: { org }, companionPlan: null };
   const [a, b] = servicesWith(ctx, 'sendSnapshot');
-  const orders = [{ number: '97001', company: '100001', supplierCode: 'F000001' }, { number: '97002', company: '100001', supplierCode: 'F000002' }];
+  const orders = [{ number: '97001', company: '999001', supplierCode: 'F000001' }, { number: '97002', company: '999001', supplierCode: 'F000002' }];
 
   it('the snapshot asked by B: B\'s scope, never A\'s', () => {
     assert.deepEqual([a.id, b.id], ['tracker-a', 'tracker-b']);

@@ -4,7 +4,7 @@
 //   its own company and year (observed 2026-11-28: one cost centre's budget differs on POs dated 2024, 2025 and 2026, and
 //   between companies), so each is kept per company and year, the year of the PO's date (1.44.1). Figures kept before
 //   (`v: 1`) did not say which year they were: left out.
-//     { v: 2, rows: { "100001|2026|global|C10001 / P10001": { kind, name, company, companyName, year, budget, committed,
+//     { v: 2, rows: { "999001|2026|global|C10001 / P10001": { kind, name, company, companyName, year, budget, committed,
 //       usedPct, available, at, po } } }
 //   Budget lines: the user's own (store.KEYS.budgets, in backups): a name, a fiscal year, an amount, the POs it covers (all,
 //   or those of some suppliers, departments, cost centres, projects or natures), and whether POs awaiting approval count.

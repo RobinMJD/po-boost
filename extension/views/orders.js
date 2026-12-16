@@ -22,7 +22,7 @@ import { COLUMNS, columnHeader, sortsOf, actionsHeader, columnsDialog } from '..
 import { saveTables } from '../ui/exports.js';
 import { exportOrdersDialog } from '../ui/po-export.js';
 import { poTables } from '../lib/reports.js';
-import { createSorter } from '../ui/sort.js';
+import { createSorter, LONG_LIST } from '../ui/sort.js';
 import { savedPeriodOf } from '../ui/pace.js';
 import { renewalsOf, renewOrder, renewItem, periodOfOrder } from '../ui/renew.js';
 import { markFilters, storedFilters, saveFilters, filtering, toggleFavorite, coveredFilter } from '../ui/marks.js';
@@ -67,6 +67,8 @@ import { linksCount, linkedText } from '../ui/links.js';
 // The lists show at once as PO Boost last read them (1.66, ui/last-lists.js), "as of" their time, until read live: no
 // receipt is offered on a row shown from them. Long lists draw ROWS_STEP rows, more as the list scrolls (1.66).
 const ROWS_STEP = 100;
+// How long typing pauses before a long list is searched (1.81).
+const SEARCH_PAUSE_MS = 160;
 export function renderOrders(ctx, root) {
   const service = ctx.service;
   const lang = getLanguage();
@@ -132,8 +134,15 @@ export function renderOrders(ctx, root) {
   const body = h('div', { class: 'orders-body' });
   const searchInput = h('input', {
     class: 'input search', type: 'search', placeholder: t('or.search'), 'aria-label': t('or.search'), 'data-testid': 'orders-filter', value: search,
-    oninput: (e) => { search = e.target.value; paint(); },
+    oninput: (e) => { search = e.target.value; searched(); },
   });
+  // Typing in a long list (1.81): drawn once the typing pauses, not at each key; a short list at once.
+  let searchTimer = 0;
+  function searched() {
+    clearTimeout(searchTimer);
+    if ((built?.rows?.length || 0) < LONG_LIST) paint();
+    else searchTimer = setTimeout(() => { if (!destroyed) paint(); }, SEARCH_PAUSE_MS);
+  }
   // Refresh (1.74): in the head, beside the stages and Active's main action, named, with how old the list is (as the top
   // bar's data chip says it); "Reading…" while Talentia is read, tinted while the list shown is as last read.
   const refreshIcon = h('span', { class: 'rf-icon' }, icon('refresh', { size: 16 }));
@@ -368,11 +377,20 @@ export function renderOrders(ctx, root) {
   // Found by a colleague's name too, when known (1.66, ui/people.js).
   const textOf = (r) => (r.text ??= [r.o.number, r.o.description, r.o.supplierName, r.o.supplierCode, r.o.createdBy, r.o.requester, knownName(r.o.requester), knownName(r.o.createdBy), r.sent ? 'PO Boost' : '',
     ...tagsOfOrder(marks(), r.o).map((tg) => tg.name)].filter(Boolean).join(' ').toLowerCase());
-  const rowMatches = (r) => {
+  const matchOf = (r) => {
     if (personOn() && person.pos.length) return person.pos.some((p) => p.po === r.o.number && (!p.company || String(r.o.company || '') === p.company));
     if (personOn() && person.match) return person.match(textOf(r));
     const w = words();
     return !w || textOf(r).includes(w);
+  };
+  // Whether a row matches the search, worked out once per row and search for the stages' counts, the list and "found in"
+  // (1.81: a long list is searched once per key, not once per stage).
+  let matchMemo = { search: null, person: null, seen: new WeakMap() };
+  const rowMatches = (r) => {
+    if (matchMemo.search !== search || matchMemo.person !== person) matchMemo = { search, person, seen: new WeakMap() };
+    let m = matchMemo.seen.get(r);
+    if (m === undefined) matchMemo.seen.set(r, (m = matchOf(r)));
+    return m;
   };
   // The person filter (1.77) while it holds: its name still the search (or their POs), and it found some.
   const personOn = () => !!person && !person.none && (person.pos.length ? !search.trim() : search === person.who);
@@ -819,10 +837,10 @@ export function renderOrders(ctx, root) {
   let moreWatch = null;
   const preloader = createPreloader(ctx);
   let stopPreload = null;
-  function poTable(id, rows) {
+  function poTable(id, rows, base = null) {
     const cols = columnsOf(ctx.settings, id);
     const sorter = sorters[id];
-    const ordered = sorter.apply(rows);
+    const ordered = sorter.apply(rows, base);
     const all = h('input', {
       type: 'checkbox', class: 'sel-box', 'aria-label': t('bk.selectAll'), title: t('bk.selectAll'), 'data-testid': 'select-all',
       onchange: (e) => {
@@ -1229,7 +1247,7 @@ export function renderOrders(ctx, root) {
         parts.push(card(empty(t(`or.empty.${stage}`), { approval: 'clock', active: 'truck', closed: 'checkCircle', all: 'list' }[stage], elsewhere(rows))));
       }
     } else {
-      parts.push(poTable(stage, visible));
+      parts.push(poTable(stage, visible, rows));
     }
     if (readsClosed(stage)) parts.push(closedNote({ status: stage === 'all' }));
     return parts.filter(Boolean);
@@ -1485,6 +1503,7 @@ export function renderOrders(ctx, root) {
       headObserver?.disconnect();
       clearInterval(refreshTimer);
       clearTimeout(ordersTimer);
+      clearTimeout(searchTimer);
       ctx.onSessionChange = null;
       ctx.onOrdersChange = null;
       ctx.onLocalDataChange = null;

@@ -113,5 +113,5 @@ export async function startDemo({ origin = DEMO_ORIGIN } = {}) {
   const plan = parsePlan(demoPlan(state.orders), { today: todayIso(), name: 'demo-receipt-plan.json' }).plan || null;
   // Its service's (1.75.2: a plan names the service it came from).
   if (plan) plan.service = (await import('../org-config.js')).DEMO_SERVICES[0].id;
-  return { fetch: demoFetch, addresses: [origin, 'https://eu1.getyooz.com', 'https://companion.demo.invalid', 'https://tracker.demo.invalid'], state, pageStorage, plan };
+  return { fetch: demoFetch, addresses: [origin, 'https://invoices.demo.invalid', 'https://companion.demo.invalid', 'https://tracker.demo.invalid'], state, pageStorage, plan };
 }

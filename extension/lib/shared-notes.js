@@ -73,7 +73,7 @@ export function sharedNoteOf(row) {
     entityType: String(row.entityType ?? ''),
     number: headers.length >= 4 ? headers[3] : '',
     company: headers.length >= 4 ? headers[0] : '',
-    // On the working copy, Talentia keys a text by its header ("100001;;2;90001" → "100001__2_90001", observed).
+    // On the working copy, Talentia keys a text by its header ("999001;;2;90001" → "999001__2_90001", observed).
     key: headers.length >= 4 ? headers.join('_') : '',
     type: String(row.textAttachmentType ?? ''),
     status: String(row.textAttachmentStatus ?? ''),
@@ -82,7 +82,7 @@ export function sharedNoteOf(row) {
 
 // Whether a text read is `order`'s, on its PO header or its working copy (`entity`: that one only). On the header: by the
 // PO's id, and by its number when its header says one. On the working copy, Talentia keys it by company, establishment,
-// level and number instead of the PO's id ("100001__2_90001", observed 2026-12-04): its key must be its own header's, and
+// level and number instead of the PO's id ("999001__2_90001", observed 2026-12-04): its key must be its own header's, and
 // that header this PO's (its number, and its company when known).
 export function isNoteOf(note, order, entity = null) {
   if (!note || (entity && note.entityType !== entity)) return false;

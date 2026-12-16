@@ -17,8 +17,8 @@ import { receivable } from '../../../extension/ui/receipt.js';
 const NOW = Date.parse('2026-11-18T12:00:00');
 const TODAY = '2026-11-18';
 const po = (number, raw = {}, extra = {}) => ({
-  id: `id${number}`, number: String(number), company: '100001', description: `PO ${number}`, date: '2026-06-15', realizationDate: '', source: 'reception',
-  supplierCode: 'F1', supplierName: 'NORTHWIND IT', department: 'IT_DIGITAL', nature: 'AUTRE', requester: 'jdoe', createdBy: 'JDOE', mine: true,
+  id: `id${number}`, number: String(number), company: '999001', description: `PO ${number}`, date: '2026-06-15', realizationDate: '', source: 'reception',
+  supplierCode: 'F1', supplierName: 'NORTHWIND IT', department: 'TEST-ENTITY', nature: 'AUTRE', requester: 'jdoe', createdBy: 'JDOE', mine: true,
   amount: 12000, received: 3000, invoiced: 3000, status: '2', statusLabel: 'Validé',
   raw: { dateValidation: '2026-06-16', isSolde: 'false', isBloque: 'false', dateReception: '2026-09-30', receptionBy: 'SYSTEM', isReceptionManuelle: 'true', ...raw },
   ...extra,
@@ -54,10 +54,10 @@ describe('POs received automatically (1.78)', () => {
   });
 
   it('keeps the flag in the ledger, and leaves it out of the late, stale, dormant and missing lists', () => {
-    const stored = recordOrders(null, [manual, auto], { company: '100001', now: NOW });
+    const stored = recordOrders(null, [manual, auto], { company: '999001', now: NOW });
     const entries = ledgerOf(stored);
-    assert.equal(entries['100001|2'].autoReceipt, true);
-    assert.equal(entries['100001|1'].autoReceipt, false);
+    assert.equal(entries['999001|2'].autoReceipt, true);
+    assert.equal(entries['999001|1'].autoReceipt, false);
     const facts = Object.values(entries).map(factsOf);
     assert.deepEqual(facts.map((f) => [f.number, f.auto]).sort(), [['1', false], ['2', true]]);
     const nothing = facts.map((f) => ({ ...f, received: 0, lastReceipt: '' }));
@@ -79,10 +79,10 @@ describe('POs received automatically (1.78)', () => {
     const row = { state: 'ok', latest: true, amount: 3000, invoiced: 0, invoices: [] };
     assert.deepEqual(cancellableOf(row, { order: auto }), { ok: false, reason: 'auto' });
     const plan = { month: '2026-11', generatedAt: '2026-11-18T07:30:00Z', closesOn: '2026-11-30', endsOn: '2026-11-30', importedAt: 0, name: 'plan.json', items: [
-      { ref: 'a', revision: 1, status: 'approved', company: '100001', poNumber: '2', lineId: '21', unit: 'day', quantity: 1, lineReceivedAtPlan: 0, reason: null,
+      { ref: 'a', revision: 1, status: 'approved', company: '999001', poNumber: '2', lineId: '21', unit: 'day', quantity: 1, lineReceivedAtPlan: 0, reason: null,
         poLabel: '', lineLabel: '', waitingFor: '', components: null, people: [], approvedAt: null },
     ] };
-    const reads = new Map([['100001|2', { lines: [{ id: '21', description: 'Maintenance', quantity: 4, unit: '', unitPrice: 3000, amount: 12000, receivedAmount: 3000, receivedQuantity: 1 }] }]]);
+    const reads = new Map([['999001|2', { lines: [{ id: '21', description: 'Maintenance', quantity: 4, unit: '', unitPrice: 3000, amount: 12000, receivedAmount: 3000, receivedQuantity: 1 }] }]]);
     const r = buildReview(plan, { orders: [auto], reads, today: TODAY, names: true });
     const rows = r.groups.flatMap((g) => g.rows);
     assert.deepEqual(rows.map((x) => [x.state, x.reasons.map((y) => y.key)]), [['blocked', ['rpr.b.auto']]]);

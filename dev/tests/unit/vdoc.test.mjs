@@ -5,6 +5,7 @@ import { samePerson, waitingFromDocument, isFinalVdocState, pruneKnown } from '.
 import { createVdocConnect } from '../../../extension/lib/vdoc/connect.js';
 import { renderVdocList, renderVdocOtherPage, renderVdocDocument, renderVdocTasks, renderVdocSignedOut, VDOC_USER, DIRECT_REPORT } from '../../mock-talentia/vdoc.mjs';
 import { setVdocSettings } from '../../../extension/lib/vdoc/settings.js';
+import { VDOC_LABELS } from '../../../extension/lib/vdoc/labels.js';
 import { mockOrganization } from '../../mock-talentia/organization.mjs';
 
 const ORIGIN = 'https://vdoc.example.test';
@@ -18,9 +19,9 @@ function order(po, status, vdoc, extra = {}) {
   return {
     docId: String(93000 + Number(po) % 1000),
     vdoc,
-    lines: [{ libelle: `Line of ${po}`, fkArticle: 'HONORAIREINFORMATIQUE', montantHT: 1200 }],
+    lines: [{ libelle: `Line of ${po}`, fkArticle: 'TEST-CATEGORY', montantHT: 1200 }],
     raw: {
-      numeroEngagement: po, statusEngagement: status, montantEngage: 1200, dateEngagement: '2026-11-26', fkSociete: '001000',
+      numeroEngagement: po, statusEngagement: status, montantEngage: 1200, dateEngagement: '2026-11-26', fkSociete: '999100',
       fkNature: 'AUTRE', fkCodeService: 'IT_MOCK', fkFournisseur: 'F000001', raisonSocialeTiers: 'MOCK SUPPLIER', libelle: `PO ${po}`,
       texteEntete: 'Header <note> & co', ...extra,
     },
@@ -117,7 +118,7 @@ describe('VDoc pages (the mock\'s templates, as observed on 2026-11-26)', () => 
           { decision: 'Demande de validation', by: 'System Administrator', at: '26/11/2026 18:34', as: 'Utilisateur' },
           { decision: 'Valider', by: 'Jane ROE', at: '27/11/2026 09:10', as: 'Valideur Niveau 1' },
         ],
-        budget: { global: [{ name: 'C90001 / P90000', budget: 1250000, committed: 1175000.75 }], categories: [{ name: '7) Honoraires', budget: 500000, committed: 520000.5 }] },
+        budget: { global: [{ name: 'CC-TEST-1 / PRJ-TEST', budget: 1250000, committed: 1175000.75 }], categories: [{ name: '7) Honoraires', budget: 500000, committed: 520000.5 }] },
       }),
     }));
     assert.equal(doc.ok, true);
@@ -129,10 +130,10 @@ describe('VDoc pages (the mock\'s templates, as observed on 2026-11-26)', () => 
       ['Demande de validation', 'System Administrator', '26/11/2026 18:34', 'Utilisateur'],
       ['Valider', 'Jane ROE', '27/11/2026 09:10', 'Valideur Niveau 1'],
     ]);
-    assert.deepEqual(doc.budget.global, [{ name: 'C90001 / P90000', budget: 1250000, committed: 1175000.75, usedPct: 94, available: 74999.25 }]);
+    assert.deepEqual(doc.budget.global, [{ name: 'CC-TEST-1 / PRJ-TEST', budget: 1250000, committed: 1175000.75, usedPct: 94, available: 74999.25 }]);
     assert.deepEqual(doc.budget.categories, [{ name: '7) Honoraires', budget: 500000, committed: 520000.5, usedPct: 104, available: -20000.5 }]);
     assert.deepEqual(doc.details, {
-      company: '001000 - MOCK COMPANY', amountEur: 1200, nature: 'AUTRE - AUTRE', service: 'IT_MOCK', supplier: 'FRS / F000001 - MOCK SUPPLIER',
+      company: '999100 - MOCK COMPANY', amountEur: 1200, nature: 'AUTRE - AUTRE', service: 'IT_MOCK', supplier: 'FRS / F000001 - MOCK SUPPLIER',
       creator: VDOC_USER, deliveryAddress: '1 rue de la Paix, 75002 PARIS', date: '26/11/2026', supplierEmail: '',
     });
     assert.equal(doc.headerNote, 'Header <note> & co');
@@ -185,6 +186,44 @@ describe('VDoc pages (the mock\'s templates, as observed on 2026-11-26)', () => 
     assert.equal(vdocNumber('104 %'), 104);
     assert.equal(vdocNumber('\u00a0'), null);
     assert.equal(vdocNumber('n/a'), null);
+  });
+});
+
+describe('VDoc labels from the organization settings (1.81)', () => {
+  const base = mockOrganization(ORIGIN).vdoc;
+  after(() => setVdocSettings(base));
+  const page = (html, renames) => Object.entries(renames).reduce((out, [from, to]) => out.split(from).join(to), html);
+
+  it('reads the list by the labels the settings give, and only by them once given', () => {
+    const html = page(renderVdocList({ origin: ORIGIN, orders: [order('96001', '8')] }), { 'Cost Center': 'Test centre', Fournisseur: 'Test supplier' });
+    setVdocSettings(base);
+    const [plain] = parseVdocOrderList(html).rows;
+    assert.deepEqual([plain.poNumber, plain.supplier], ['96001', ''], 'a renamed column is not read by its default');
+    setVdocSettings({ ...base, labels: { 'list.costCenter': 'Test centre', 'list.supplier': 'Test supplier' } });
+    const [row] = parseVdocOrderList(html).rows;
+    assert.equal(row.supplier, 'F000001 - MOCK SUPPLIER');
+    assert.equal(row.poNumber, '96001', 'the other columns keep their defaults');
+  });
+
+  it('reads an order page whose sections and fields are named otherwise', () => {
+    const html = page(renderVdocDocument({
+      origin: ORIGIN,
+      order: order('96001', '8', { circuit: ['Jane ROE'], budget: { global: [{ name: 'CC-TEST-1', budget: 1000, committed: 250 }], categories: [] } }),
+    }), { 'Budget Global': 'Test budget', 'Valideur Niveau': 'Test approver', 'Etat du document': 'Test state' });
+    setVdocSettings({ ...base, labels: { 'doc.budgetGlobal': 'Test budget', 'doc.approver': 'Test approver', 'doc.approverComments': 'Commentaires Test approver', 'doc.state': 'Test state' } });
+    const doc = parseVdocDocument(html);
+    assert.equal(doc.ok, true);
+    assert.equal(doc.state, 'Attente Validation Direct Report');
+    assert.deepEqual(doc.approvers, [{ level: 1, name: 'Jane ROE' }]);
+    assert.deepEqual(doc.budget.global.map((r) => [r.name, r.budget, r.committed]), [['CC-TEST-1', 1000, 250]]);
+  });
+
+  it('takes a label as text, never as a pattern, and ignores keys it does not know', () => {
+    setVdocSettings({ ...base, labels: { 'doc.budgetGlobal': '.*(', 'no.such': 'x' } });
+    const doc = parseVdocDocument(renderVdocDocument({ origin: ORIGIN, order: order('96001', '8') }));
+    assert.equal(doc.ok, true);
+    assert.deepEqual(doc.budget.global, []);
+    assert.equal(Object.hasOwn(VDOC_LABELS, 'no.such'), false);
   });
 });
 

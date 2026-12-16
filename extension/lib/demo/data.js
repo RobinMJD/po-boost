@@ -66,28 +66,28 @@ export function newLineRow({ idTemp, idTempAna, dateRealisation, axes }) {
 // ---------------------------------------------------------------- reference tables
 
 export const COMPANIES = Object.freeze([
-  { ukCode: '100001', libelleSociete: 'SOCIETE 100001' },
-  { ukCode: '100002', libelleSociete: 'SOCIETE DE TEST 100002' }, // mock
-  { ukCode: '100003', libelleSociete: 'SOCIETE DE TEST 100003' }, // mock (1.71: a third company)
+  { ukCode: '999001', libelleSociete: 'SOCIETE 999001' },
+  { ukCode: '999002', libelleSociete: 'SOCIETE DE TEST 999002' }, // mock
+  { ukCode: '999003', libelleSociete: 'SOCIETE DE TEST 999003' }, // mock (1.71: a third company)
   // mock (1.71): more than five companies, read in two criteria posts
-  ...['100004', '100005', '100006', '100007'].map((ukCode) => ({ ukCode, libelleSociete: `SOCIETE DE TEST ${ukCode}` })),
+  ...['999004', '999005', '999006', '999007'].map((ukCode) => ({ ukCode, libelleSociete: `SOCIETE DE TEST ${ukCode}` })),
 ]);
 
 export const NATURES = Object.freeze(JSON.parse(fixture('dropdown-nature.json')).data.map((n) => ({
   code: n.ukCode, label: n.libelle, manualReceipt: n.ukCode !== 'LOYER', row: n,
 })));
 
-// Departments (services) and the analytics axes their callback returns. IT_DIGITAL is the fixtures'.
+// Departments (services) and the analytics axes their callback returns. TEST-ENTITY is the fixtures'.
 export const DEPARTMENTS = Object.freeze([
-  { code: 'IT_DIGITAL', label: 'IT DIGITAL SERVICES', id: '34', natures: ['AUTRE', 'IMMO', 'LOYER'],
-    axes: [['C90010', 'IT DIGITAL SERVICES'], ['P90000', 'Projet par défaut'], ['IT500', 'Digital'], ['', '']] },
+  { code: 'TEST-ENTITY', label: 'TEST ENTITY SERVICES', id: '34', natures: ['AUTRE', 'IMMO', 'LOYER'],
+    axes: [['CC-TEST', 'TEST ENTITY SERVICES'], ['PRJ-TEST', 'Projet par défaut'], ['IT500', 'Digital'], ['', '']] },
   { code: 'IT_INFRA', label: 'IT INFRASTRUCTURE', id: '35', natures: ['AUTRE', 'IMMO', 'LOYER'],
-    axes: [['C90011', 'IT INFRASTRUCTURE'], ['P90000', 'Projet par défaut'], ['IT510', 'Infrastructure'], ['', '']] },
+    axes: [['CC-TEST-11', 'IT INFRASTRUCTURE'], ['PRJ-TEST', 'Projet par défaut'], ['IT510', 'Infrastructure'], ['', '']] },
   { code: 'FIN_COMPTA', label: 'FINANCE COMPTABILITE', id: '41', natures: ['AUTRE', 'LOYER'],
-    axes: [['C90020', 'FINANCE COMPTABILITE'], ['P90000', 'Projet par défaut'], ['FI200', 'Comptabilité'], ['', '']],
+    axes: [['CC-TEST-20', 'FINANCE COMPTABILITE'], ['PRJ-TEST', 'Projet par défaut'], ['FI200', 'Comptabilité'], ['', '']],
     delivery: { adresse1Travaux: '25, rue du Mock', codePostalTravaux: '75008', villeTravaux: 'PARIS' } },
   { code: 'RH_PAIE', label: 'RH PAIE', id: '52', natures: ['AUTRE'],
-    axes: [['C90030', 'RH PAIE'], ['P90023', 'Projet SIRH'], ['RH310', 'Paie'], ['A0001', 'Axe libre']] },
+    axes: [['CC-TEST-30', 'RH PAIE'], ['PRJ-TEST-23', 'Projet SIRH'], ['RH310', 'Paie'], ['A0001', 'Axe libre']] },
 ]);
 
 const serviceTemplate = JSON.parse(fixture('consultation-services.json')).rows[0];
@@ -95,10 +95,10 @@ export function serviceRow(dep) {
   return { ...structuredClone(serviceTemplate), id: dep.id, ukCode: dep.code, libelle: dep.label, codeValue: dep.code };
 }
 
-// Suppliers: F900607 is the fixtures' sample; the 12 others are the search rows of the fixture, with mock addresses.
+// Suppliers: SUP-TEST-1 is the fixtures' sample; the 12 others are the search rows of the fixture, with mock addresses.
 const fixtureSuppliers = JSON.parse(fixture('consultation-suppliers.json')).rows;
 export const SUPPLIERS = Object.freeze([
-  { code: 'F900607', name: 'NORTHWIND IT', short: 'NORTHWIND IT', type: 'FRS', address: ['1, rue de la Gare', '', ''], postalCode: '75002', city: 'PARIS', email: '' },
+  { code: 'SUP-TEST-1', name: 'NORTHWIND IT', short: 'NORTHWIND IT', type: 'FRS', address: ['1, rue de la Gare', '', ''], postalCode: '75002', city: 'PARIS', email: '' },
   ...fixtureSuppliers.map((r, i) => ({
     code: r.ukNumeroCompte, name: r.libCompte, short: r.libCourtCompte, type: r.fkTypeTiers,
     address: [`${i + 1}, rue du Mock`, '', ''], postalCode: `750${String((i % 20) + 1).padStart(2, '0')}`, city: 'PARIS', email: '',
@@ -106,7 +106,7 @@ export const SUPPLIERS = Object.freeze([
 ].sort((a, b) => a.code.localeCompare(b.code)));
 
 export function supplierRow(s) {
-  return { ukNumeroCompte: s.code, libCompte: s.name, libCourtCompte: s.short, fkTypeTiers: s.type, codeParamCode: 'UG01', dateDebut: '01/01/2000' };
+  return { ukNumeroCompte: s.code, libCompte: s.name, libCourtCompte: s.short, fkTypeTiers: s.type, codeParamCode: 'TESTUNIT', dateDebut: '01/01/2000' };
 }
 
 export const UNITS = Object.freeze([
@@ -115,15 +115,15 @@ export const UNITS = Object.freeze([
 ].sort((a, b) => a.ukCode.localeCompare(b.ukCode)));
 
 // Line classification: category → subcategory (fkFamille) → item (fkArticle).
-// From the fixtures: the AUTRE categories, the HONORAIRE subcategories and item HONORAIREINFORMATIQUE.
+// From the fixtures: the AUTRE categories, the HONORAIRE subcategories and item TEST-CATEGORY.
 // Mock: one category for IMMO and LOYER, one subcategory per other category, one item per other subcategory.
 const catRows = JSON.parse(fixture('consultation-categories.json')).rows;
 const subRows = JSON.parse(fixture('consultation-subcategories.json')).rows;
 const artRows = JSON.parse(fixture('consultation-articles.json')).rows;
 const clone = (row, patch) => ({ ...structuredClone(row), ...patch });
 
-const ACCOUNTS = { HONORAIRE: ['622600', 'FG0700'], IMMOINFO: ['218300', 'IN0100'], LOYERS: ['613200', 'FG0300'] };
-const DEFAULT_ACCOUNT = ['628000', 'FG0900'];
+const ACCOUNTS = { HONORAIRE: ['000001', 'FG0700'], IMMOINFO: ['000002', 'IN0100'], LOYERS: ['000003', 'FG0300'] };
+const DEFAULT_ACCOUNT = ['000009', 'FG0900'];
 
 export const CATEGORIES = Object.freeze([
   ...catRows.map((row) => ({ code: row.ukCode, label: row.libelle, id: row.id, natures: ['AUTRE'], row })),
@@ -147,7 +147,7 @@ const subById = new Map(SUBCATEGORIES.map((s) => [s.id, s]));
 export const ARTICLES = Object.freeze([
   ...artRows.map((row) => {
     const sub = subById.get(row.categorieId);
-    return { code: row.ukCode, label: row.libelle, id: row.id, subcategory: sub.code, category: sub.category, account: '622820', rubrique: 'FG0700', unit: row.fkUniteOeuvre || '', row };
+    return { code: row.ukCode, label: row.libelle, id: row.id, subcategory: sub.code, category: sub.category, account: '000000', rubrique: 'FG0700', unit: row.fkUniteOeuvre || '', row };
   }),
   ...SUBCATEGORIES.filter((s) => s.code !== 'HONO_IT').map((s, i) => {
     const code = `${s.code}_ART`;

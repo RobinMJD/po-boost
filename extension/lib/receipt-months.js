@@ -16,7 +16,8 @@ import { orderKey, isPoKey } from './po-key.js';
 import { isoDay, zonedMidnight, PARIS } from './days.js';
 import { effectiveOf } from './org-defaults.js';
 
-// 1.71: sized for several companies' lists (about 10,000 POs).
+// 1.71: sized for several companies' lists (about 10,000 POs). Only the POs whose months were recorded (received, not received,
+// none) within the last 24 months are kept here, not every PO listed: past 12,000 of them, those changed longest ago go.
 export const RM_LIMITS = Object.freeze({ months: 24, pos: 12000 });
 export const VALIDATION_DAY = 1;
 const YM = /^\d{4}-(0[1-9]|1[0-2])$/;

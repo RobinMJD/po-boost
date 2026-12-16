@@ -76,7 +76,7 @@ async function auditUi(testId) {
 before(async () => {
   mock = await startMockTalentia({ port: 0, autoSignedIn: true });
   // 97404: Bob's PO, given to the user by a text PO Boost wrote; found by the background scan.
-  const given = await ownerText({ company: '100001', number: '97404' }, { login: 'jdoe', name: 'John DOE', by: { login: 'bdurand', name: 'Bob DURAND' }, on: today });
+  const given = await ownerText({ company: '999001', number: '97404' }, { login: 'jdoe', name: 'John DOE', by: { login: 'bdurand', name: 'Bob DURAND' }, on: today });
   await mock.setScenario({ orders: [
     po('97401'),
     po('97402', colleague('asmith')),
@@ -238,7 +238,7 @@ test('a PO in approval: said kept in this browser only; everyone Talentia names 
   assert.equal(await page.getByTestId('owner-source').innerText(), 'Only in this browser');
   await closeDialogs();
   await app.waitForFunction(() => !document.querySelector('[data-testid="talentia-table"] tr[data-po="97403"]'), null, { timeout: 20000 });
-  assert.equal(await app.evaluate(() => window.__poBoost.owners['100001|97403']?.source), 'local');
+  assert.equal(await app.evaluate(() => window.__poBoost.owners['999001|97403']?.source), 'local');
 });
 
 test('Talentia refusing the owner text (no right): said, kept in this browser when asked; a code typed proposes the person it is; the PO joins Mine', async () => {
@@ -326,7 +326,7 @@ test('several POs at once: one dialog saying how many go where, someone typed in
   assert.equal(textsOf('97401').length, 1, 'its owner text changed, not another one');
   assert.match(textsOf('97401')[0].textAttachment, /^Responsable \/ Owner : Max POE \(mpoe\)/);
   assert.match(textsOf('97402')[0].textAttachment, /^Responsable \/ Owner : Max POE \(mpoe\)/);
-  await app.waitForFunction(() => window.__poBoost.owners['100001|97402']?.source === 'talentia', null, { timeout: 20000 });
+  await app.waitForFunction(() => window.__poBoost.owners['999001|97402']?.source === 'talentia', null, { timeout: 20000 });
   assert.deepEqual(scriptErrors, []);
 });
 

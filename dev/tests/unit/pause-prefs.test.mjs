@@ -95,7 +95,7 @@ describe('while PO Boost\'s tab is hidden', () => {
 });
 
 describe('a PO read ahead under the pointer', () => {
-  const order = (n, source = 'reception') => ({ id: `1${n}`, number: String(n), company: '100001', source });
+  const order = (n, source = 'reception') => ({ id: `1${n}`, number: String(n), company: '999001', source });
   function setup({ held = [], viewed = [] } = {}) {
     const cache = new Map();
     const reads = [];
@@ -136,7 +136,7 @@ describe('a PO read ahead under the pointer', () => {
     ctx.service.state.status = 'signed_out';
     assert.equal(await p.preload(order(42)), false);
     assert.ok(!reads.some((r) => /view/.test(r) && !r.endsWith(' 2')), JSON.stringify(reads));
-    const busy = setup({ held: [{ name: 'po-boost-receipt:100001:143' }] });
+    const busy = setup({ held: [{ name: 'po-boost-receipt:999001:143' }] });
     assert.equal(await busy.p.preload(order(43)), false, 'a receipt being entered: not now');
     assert.deepEqual(busy.reads, []);
   });

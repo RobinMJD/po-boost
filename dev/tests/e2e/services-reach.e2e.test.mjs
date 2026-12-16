@@ -44,7 +44,7 @@ async function waitingResult() {
   n += 1;
   const po = String(97850 + n);
   const entry = { key: `k-reach-${n}-${Date.now()}`, service: 'example-tracker', kind: 'receipt', status: 'waiting', at: Date.now(),
-    body: { schema: 'companion.receipt', version: 1, company: '100001', poNumber: po, talentiaReceiptNo: '1', date: today, lines: [{ lineId: '1', unit: 'day', quantity: 1, planRef: `rp_${po}`, planRevision: 1 }], outcome: 'received', reason: null, talentiaUser: 'jdoe', verified: true } };
+    body: { schema: 'companion.receipt', version: 1, company: '999001', poNumber: po, talentiaReceiptNo: '1', date: today, lines: [{ lineId: '1', unit: 'day', quantity: 1, planRef: `rp_${po}`, planRevision: 1 }], outcome: 'received', reason: null, talentiaUser: 'jdoe', verified: true } };
   await inApp((e) => chrome.storage.local.set({ serviceOutbox: [e] }), entry);
 }
 // The results dialog, from Purchase orders → Active's banner.
@@ -68,7 +68,7 @@ before(async () => {
   tracker = await startMockTracker({ port: 0 });
   const SERVICE = {
     id: 'example-tracker', name: 'Example tracker', origin: tracker.origin, manifest: '/api/po-boost/manifest', channel: 'companion/1', auth: 'session',
-    features: { receivePlan: 'allow', sendReceipts: 'allow', sendSnapshot: 'allow', settingsRefresh: 'allow', pageHandoff: 'allow' }, scope: { companies: [], suppliers: ['F900607'] },
+    features: { receivePlan: 'allow', sendReceipts: 'allow', sendSnapshot: 'allow', settingsRefresh: 'allow', pageHandoff: 'allow' }, scope: { companies: [], suppliers: ['SUP-TEST-1'] },
   };
   ({ app, context, close: closeBrowser } = await openPoBoost({
     name: 'services-reach', build: { base: mock.url, org: mockOrganization(mock.url, { services: [SERVICE], revision: 7 }) }, errors: scriptErrors,

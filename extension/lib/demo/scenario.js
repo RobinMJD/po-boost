@@ -21,26 +21,26 @@ export function demoOrders(now = new Date()) {
           { decision: 'Demande de validation', by: 'John DOE', at: `${today} 17:24`, as: 'Utilisateur' },
           { decision: 'Valider', by: 'Jane ROE', at: `${today} 18:05`, as: 'Valideur Niveau 1' },
         ],
-        budget: { global: [{ name: 'C90001 / P90000', budget: 500000, committed: 284000 }], categories: [{ name: '7) Honoraires', budget: 180000, committed: 112000 }] },
+        budget: { global: [{ name: 'CC-TEST-1 / PRJ-TEST', budget: 500000, committed: 284000 }], categories: [{ name: '7) Honoraires', budget: 180000, committed: 112000 }] },
       } },
     { numeroEngagement: '95980', libelle: 'PRJ-01003 - Cloud security review', statusEngagement: '8', montantEngage: 21850,
-      raisonSocialeTiers: 'CONTOSO SECURITY', libelleTiersCourt: 'CONTOSO SECURITY', fkFournisseur: 'F900105' },
+      raisonSocialeTiers: 'CONTOSO SECURITY', libelleTiersCourt: 'CONTOSO SECURITY', fkFournisseur: 'SUP-TEST-2' },
     { numeroEngagement: '90100', libelle: 'PRJ-01001 - Data Engineer - A. MARTIN', statusEngagement: '2', montantEngage: 19440, montantReception: 7200,
       dateEngagement: daysAgo(80), dateValidation: daysAgo(78), dateReception: lastMonth(28), receptionBy: 'jdoe', montantFacture: '7200',
       texts: [{ name: 'Mission scope', text: 'Data platform migration, phase 2.\nWeekly status on Mondays.', from: daysAgo(78), at: now.getTime() - 78 * 86400000 }],
       lines: [{ libelle: 'Data Engineer - days', quantite: 27, prixUnitaire: 720, montantHT: 19440, montantReceptionne: 7200, quantiteReceptionne: 10 }] },
     { numeroEngagement: '95975', libelle: 'Licences 2027 - collaboration suite', statusEngagement: '2', montantEngage: 12600, montantReception: 3150,
-      raisonSocialeTiers: 'FABRIKAM', libelleTiersCourt: 'FABRIKAM', fkFournisseur: 'F900106', dateEngagement: daysAgo(70), dateValidation: daysAgo(69), dateReception: thisMonth(3), receptionBy: 'jdoe', receipts: [{ amount: 3150, date: thisMonth(3), by: 'jdoe' }],
+      raisonSocialeTiers: 'FABRIKAM', libelleTiersCourt: 'FABRIKAM', fkFournisseur: 'SUP-TEST-3', dateEngagement: daysAgo(70), dateValidation: daysAgo(69), dateReception: thisMonth(3), receptionBy: 'jdoe', receipts: [{ amount: 3150, date: thisMonth(3), by: 'jdoe' }],
       lines: [{ libelle: 'Collaboration suite - users', quantite: 12, prixUnitaire: 1050, montantHT: 12600, montantReceptionne: 3150, quantiteReceptionne: 3 }] },
     { numeroEngagement: '95970', libelle: 'Run 2026 - Backup service', statusEngagement: '2', montantEngage: 40000, montantReception: 30000,
-      raisonSocialeTiers: 'FABRIKAM', libelleTiersCourt: 'FABRIKAM', fkFournisseur: 'F900106', dateEngagement: daysAgo(300), dateValidation: daysAgo(298), dateReception: lastMonth(30), receptionBy: 'jdoe',
+      raisonSocialeTiers: 'FABRIKAM', libelleTiersCourt: 'FABRIKAM', fkFournisseur: 'SUP-TEST-3', dateEngagement: daysAgo(300), dateValidation: daysAgo(298), dateReception: lastMonth(30), receptionBy: 'jdoe',
       lines: [{ libelle: 'Backup operations - days', quantite: 50, prixUnitaire: 800, montantHT: 40000, montantReceptionne: 30000, quantiteReceptionne: 37.5 }] },
     { numeroEngagement: '95983', libelle: 'Penetration test - customer portal', statusEngagement: '2', montantEngage: 9800, montantReception: 0,
-      raisonSocialeTiers: 'CONTOSO SECURITY', libelleTiersCourt: 'CONTOSO SECURITY', fkFournisseur: 'F900105', dateEngagement: daysAgo(40), dateValidation: daysAgo(38),
+      raisonSocialeTiers: 'CONTOSO SECURITY', libelleTiersCourt: 'CONTOSO SECURITY', fkFournisseur: 'SUP-TEST-2', dateEngagement: daysAgo(40), dateValidation: daysAgo(38),
       lines: [{ libelle: 'Penetration test - days', quantite: 7, prixUnitaire: 1400, montantHT: 9800 }] },
     // Dormant (1.66): approved, money left, nothing received for over four months.
     { numeroEngagement: '95929', libelle: 'PRJ-00995 - Network redesign - phase 2', statusEngagement: '2', montantEngage: 16800, montantReception: 4200,
-      raisonSocialeTiers: 'ADATUM CONSULTING', libelleTiersCourt: 'ADATUM CONSULTI', fkFournisseur: 'F900101', dateEngagement: daysAgo(160), dateValidation: daysAgo(158),
+      raisonSocialeTiers: 'ADATUM CONSULTING', libelleTiersCourt: 'ADATUM CONSULTI', fkFournisseur: 'SUP-TEST-4', dateEngagement: daysAgo(160), dateValidation: daysAgo(158),
       dateReception: daysAgo(130), receptionBy: 'jdoe', lines: [{ libelle: 'Network redesign - days', quantite: 24, prixUnitaire: 700, montantHT: 16800, montantReceptionne: 4200, quantiteReceptionne: 6 }] },
     // Received automatically by Talentia when invoiced (1.78): manual receipt off (isReceptionManuelle false, set by
     // their nature), received by a technical account. One still open; one received in full, its invoice not in yet.
@@ -67,7 +67,7 @@ export function demoOrders(now = new Date()) {
     received({ numeroEngagement: '95862', libelle: 'Penetration test - intranet', montantEngage: 8400, montantFacture: 8400, ...CONTOSO,
       dateEngagement: lastYear(5, 6), dateValidation: lastYear(5, 7), dateReception: lastYear(7, 25), lines: [{ libelle: 'Penetration test - days', quantite: 6, prixUnitaire: 1400, montantHT: 8400 }] }),
     { numeroEngagement: '95851', libelle: 'PRJ-00987 - Cloud migration support', statusEngagement: '2', montantEngage: 28800, montantReception: 25200,
-      montantFacture: 25200, raisonSocialeTiers: 'ADATUM CONSULTING', libelleTiersCourt: 'ADATUM CONSULTI', fkFournisseur: 'F900101', isSolde: 'true',
+      montantFacture: 25200, raisonSocialeTiers: 'ADATUM CONSULTING', libelleTiersCourt: 'ADATUM CONSULTI', fkFournisseur: 'SUP-TEST-4', isSolde: 'true',
       dateEngagement: lastYear(3, 3), dateValidation: lastYear(3, 5), dateReception: lastYear(10, 30), receptionBy: 'jdoe', dateSolde: lastYear(11, 16),
       lines: [{ libelle: 'Cloud migration - days', quantite: 40, prixUnitaire: 720, montantHT: 28800 }] },
     // Marked received by Talentia (status 3) with less received than ordered, and less invoiced than received (1.72): shown
@@ -79,12 +79,12 @@ export function demoOrders(now = new Date()) {
       invoices: [{ number: 'INV-2026-0042', date: daysAgo(40), amount: 20800, receipt: 1, link: null }] },
     // Two other companies the user may use (1.71): PO Boost lists them all. One label pasted with a tab (Talentia sends it
     // as it is); one PO in another currency than its company's.
-    { numeroEngagement: '96410', fkSociete: '100002', libelle: 'Office move - project management', statusEngagement: '2', montantEngage: 18000, montantReception: 6300,
-      raisonSocialeTiers: 'ADATUM CONSULTING', libelleTiersCourt: 'ADATUM CONSULTI', fkFournisseur: 'F900101', dateEngagement: daysAgo(60), dateValidation: daysAgo(58),
+    { numeroEngagement: '96410', fkSociete: '999002', libelle: 'Office move - project management', statusEngagement: '2', montantEngage: 18000, montantReception: 6300,
+      raisonSocialeTiers: 'ADATUM CONSULTING', libelleTiersCourt: 'ADATUM CONSULTI', fkFournisseur: 'SUP-TEST-4', dateEngagement: daysAgo(60), dateValidation: daysAgo(58),
       dateReception: lastMonth(27), receptionBy: 'jdoe', lines: [{ libelle: 'Project management - days', quantite: 20, prixUnitaire: 900, montantHT: 18000, montantReceptionne: 6300, quantiteReceptionne: 7 }] },
-    { numeroEngagement: '96415', fkSociete: '100002', libelle: '•\tWorkshop catering - quarterly', statusEngagement: '8', montantEngage: 2400, ...FABRIKAM,
+    { numeroEngagement: '96415', fkSociete: '999002', libelle: '•\tWorkshop catering - quarterly', statusEngagement: '8', montantEngage: 2400, ...FABRIKAM,
       lines: [{ libelle: 'Catering - quarters', quantite: 4, prixUnitaire: 600, montantHT: 2400 }] },
-    { numeroEngagement: '96720', fkSociete: '100003', libelle: 'Cloud subscription - US region', statusEngagement: '2', montantEngage: 11000, montantReception: 2750,
+    { numeroEngagement: '96720', fkSociete: '999003', libelle: 'Cloud subscription - US region', statusEngagement: '2', montantEngage: 11000, montantReception: 2750,
       fkCodeDevise: 'USD', montantHTDevise: 12000, ...FABRIKAM, dateEngagement: daysAgo(45), dateValidation: daysAgo(44), dateReception: lastMonth(25), receptionBy: 'jdoe',
       lines: [{ libelle: 'Cloud subscription - months', quantite: 12, fkUniteOeuvre: 'M', prixUnitaire: 916.67, montantHT: 11000, montantReceptionne: 2750, quantiteReceptionne: 3 }] },
   ];
@@ -121,7 +121,7 @@ export function demoPlan(orders, now = new Date()) {
     const l = o?.lines?.[0];
     if (!o || !l) return null;
     return {
-      ref, revision: 1, company: String(o.raw.fkSociete || '100001'), poNumber: number, lineId: String(l.id), poLabel: String(o.raw.libelle || ''),
+      ref, revision: 1, company: String(o.raw.fkSociete || '999001'), poNumber: number, lineId: String(l.id), poLabel: String(o.raw.libelle || ''),
       lineLabel: String(l.libelle || ''), unit: 'day', lineReceivedAtPlan: received(l), ...fields,
     };
   };
@@ -134,7 +134,7 @@ export function demoPlan(orders, now = new Date()) {
     item('rp_demo_9', '96720', { status: 'approved', quantity: 1 }),
     item('rp_demo_3', '95970', { status: 'confirmed', quantity: 6, waitingFor: 'approval', people: [{ ref: 'p_demo_3' }] }),
     item('rp_demo_4', '95929', { status: 'needs_attention', reason: 'amendment_pending', quantity: null, lineId: null }),
-    { ref: 'rp_demo_5', revision: 1, status: 'approved', company: '100001', poNumber: '95990', lineId: '90009990', unit: 'day', quantity: 4, lineReceivedAtPlan: 0 },
+    { ref: 'rp_demo_5', revision: 1, status: 'approved', company: '999001', poNumber: '95990', lineId: '90009990', unit: 'day', quantity: 4, lineReceivedAtPlan: 0 },
   ].filter(Boolean);
   // Received since the plan was made: 2 days more than the plan knew.
   const stale = items.find((it) => it.ref === 'rp_demo_8');
@@ -168,8 +168,8 @@ export async function withDemoLinks(orders, { company, now = new Date() } = {}) 
   return orders;
 }
 
-const CONTOSO = Object.freeze({ raisonSocialeTiers: 'CONTOSO SECURITY', libelleTiersCourt: 'CONTOSO SECURITY', fkFournisseur: 'F900105' });
-const FABRIKAM = Object.freeze({ raisonSocialeTiers: 'FABRIKAM', libelleTiersCourt: 'FABRIKAM', fkFournisseur: 'F900106' });
+const CONTOSO = Object.freeze({ raisonSocialeTiers: 'CONTOSO SECURITY', libelleTiersCourt: 'CONTOSO SECURITY', fkFournisseur: 'SUP-TEST-2' });
+const FABRIKAM = Object.freeze({ raisonSocialeTiers: 'FABRIKAM', libelleTiersCourt: 'FABRIKAM', fkFournisseur: 'SUP-TEST-3' });
 // A PO received in full (status 3, Réceptionné): all of it received, the last time by the user.
 const received = (spec) => ({ statusEngagement: '3', valueSatut: 'Réceptionné', montantReception: spec.montantEngage, receptionBy: 'jdoe', ...spec });
 
@@ -179,14 +179,14 @@ const line = (item, label, quantity, unitPrice) => ({
 });
 const template = (id, name, description, lines, ageDays) => ({
   id, name, createdAt: Date.now() - 86400000 * ageDays, draft: {
-    id: `d_${id}`, company: '100001', supplier: { code: 'F900607', label: 'NORTHWIND IT' }, description,
-    department: { code: 'IT_DIGITAL', label: 'IT DIGITAL SERVICES' }, nature: { code: 'AUTRE', label: 'Autre' }, realizationDate: '', headerNote: '', lines,
+    id: `d_${id}`, company: '999001', supplier: { code: 'SUP-TEST-1', label: 'NORTHWIND IT' }, description,
+    department: { code: 'TEST-ENTITY', label: 'TEST ENTITY SERVICES' }, nature: { code: 'AUTRE', label: 'Autre' }, realizationDate: '', headerNote: '', lines,
   },
 });
 
 // Templates the demo starts with (lib/store.js KEYS.templates).
 export const DEMO_TEMPLATES = Object.freeze([
-  template('t_data', 'Data Engineer (quarter)', 'Data Engineer - quarter', [line('HONORAIREINFORMATIQUE', 'Prestations informatiques', 60, 720)], 9),
-  template('t_soc', 'SOC monitoring (year)', 'SOC monitoring - year', [line('HONORAIREINFORMATIQUE', 'Prestations informatiques', 12, 5300)], 8),
-  template('t_pentest', 'Penetration test', 'Penetration test', [line('HONORAIREINFORMATIQUE', 'Prestations informatiques', 7, 1400)], 7),
+  template('t_data', 'Data Engineer (quarter)', 'Data Engineer - quarter', [line('TEST-CATEGORY', 'Prestations informatiques', 60, 720)], 9),
+  template('t_soc', 'SOC monitoring (year)', 'SOC monitoring - year', [line('TEST-CATEGORY', 'Prestations informatiques', 12, 5300)], 8),
+  template('t_pentest', 'Penetration test', 'Penetration test', [line('TEST-CATEGORY', 'Prestations informatiques', 7, 1400)], 7),
 ]);

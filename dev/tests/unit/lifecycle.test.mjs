@@ -10,7 +10,7 @@ before(() => setVdocSettings(mockOrganization('https://vdoc.example.test').vdoc)
 after(() => setVdocSettings(null));
 
 const order = (status, extra = {}) => ({
-  number: '96001', company: '100001', status, statusLabel: { 0: 'En cours de saisie', 8: 'Workflow externe', 2: 'Validé' }[status] || 'Autre',
+  number: '96001', company: '999001', status, statusLabel: { 0: 'En cours de saisie', 8: 'Workflow externe', 2: 'Validé' }[status] || 'Autre',
   amount: 21850, received: 0, createdAt: '2026-11-26 18:33:51.2', mine: true, raw: { dateValidation: status === '2' ? '2026-11-27' : '' }, ...extra,
 });
 const me = (name) => samePerson(name, 'John DOE');
@@ -175,11 +175,11 @@ describe('lifecycle helpers', () => {
   });
 
   it('links a record imported from a file only to the PO it describes', () => {
-    const order = { number: '7', company: 'A', supplierCode: 'F900607', description: 'PRJ-01001 - Data Engineer', amount: 19440 };
-    const record = (patch) => ({ poNumber: '7', importedAt: 1, amount: 19440, draft: { company: 'A', supplier: { code: 'F900607' }, description: 'PRJ-01001 - Data  engineer' }, ...patch });
+    const order = { number: '7', company: 'A', supplierCode: 'SUP-TEST-1', description: 'PRJ-01001 - Data Engineer', amount: 19440 };
+    const record = (patch) => ({ poNumber: '7', importedAt: 1, amount: 19440, draft: { company: 'A', supplier: { code: 'SUP-TEST-1' }, description: 'PRJ-01001 - Data  engineer' }, ...patch });
     assert.equal(matchSentRecords([record()], [order]).byOrder.size, 1, 'same supplier, description (spaces and case aside) and amount');
-    for (const other of [record({ amount: 500 }), record({ draft: { company: 'A', supplier: { code: 'F900999' }, description: 'PRJ-01001 - Data Engineer' } }),
-      record({ draft: { company: 'A', supplier: { code: 'F900607' }, description: 'Something else' } }), record({ draft: null })]) {
+    for (const other of [record({ amount: 500 }), record({ draft: { company: 'A', supplier: { code: 'SUP-TEST-999' }, description: 'PRJ-01001 - Data Engineer' } }),
+      record({ draft: { company: 'A', supplier: { code: 'SUP-TEST-1' }, description: 'Something else' } }), record({ draft: null })]) {
       const { byOrder, unmatched } = matchSentRecords([other], [order]);
       assert.deepEqual([byOrder.size, unmatched.length], [0, 1], JSON.stringify(other));
     }

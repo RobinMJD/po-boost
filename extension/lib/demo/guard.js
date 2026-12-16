@@ -1,4 +1,4 @@
-// In the demo (1.64), the addresses its made-up data points to (its Talentia and VDoc, an invoice's Yooz page) lead
+// In the demo (1.64), the addresses its made-up data points to (its Talentia and VDoc, an invoice's page) lead
 // nowhere real: they are never opened in a tab (ui/open.js, app.js).
 let blocked = [];
 

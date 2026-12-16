@@ -5,7 +5,8 @@ import assert from 'node:assert/strict';
 import { startMockTalentia } from '../../mock-talentia/server.mjs';
 import { TalentiaService } from '../../../extension/lib/talentia/service.js';
 import { EngdeSession, receiptActionPath, receiptPath, cancelActionPath, cancelPath, revisionActionPath, revisionPath, pieceAttachmentsActionPath, pieceAttachmentsPath, listModeOf } from '../../../extension/lib/talentia/engde.js';
-import { yoozLink } from '../../../extension/lib/order-history.js';
+import { invoiceLink } from '../../../extension/lib/order-history.js';
+import { DEMO_INVOICE_LINKS } from '../../../extension/lib/org-config.js';
 import { ErrorKind, readOnceMore, TalentiaError } from '../../../extension/lib/talentia/http.js';
 import { todayIso } from '../../../extension/lib/format.js';
 import { createReceiptLedger } from '../../../extension/lib/receipt-ledger.js';
@@ -510,7 +511,7 @@ describe('receipts: entering one (ENRDE, Réception partielle)', () => {
 
   it('opens a receipt only for a PO still to receive, and only through the action Talentia offers', async (t) => {
     const { service } = await connected(t, { orders: [days()] });
-    const err = await service.openReceipt({ number: '12345', company: '100001' }).catch((e) => e);
+    const err = await service.openReceipt({ number: '12345', company: '999001' }).catch((e) => e);
     assert.equal(err.i18n?.key, 'err.receiptNotListed');
     // The same number, another PO (its id known): not that one (1.64.1).
     const po = service.orders.find((o) => o.number === '90100');
@@ -707,7 +708,7 @@ describe('a PO\'s history ("Révision", observed 2026-11-30): its receipts and t
       '/manageAttachment.action?action=deleteAttachment&id=69603&sessionId=0.1&push=true']) assert.equal(pj(url), null, url);
   });
 
-  it('reads each receipt Talentia keeps with its invoices, then an invoice\'s Yooz link when asked; a cancelled receipt is gone', async (t) => {
+  it('reads each receipt Talentia keeps with its invoices, then an invoice\'s capture-service link when asked; a cancelled receipt is gone', async (t) => {
     const { mock, service } = await connected(t, { orders: [days({
       montantReception: 4320, montantFacture: 3600, dateReception: '2026-11-27', receptionBy: 'adam',
       receipts: [{ amount: 3600, date: '2026-10-30', by: 'adam' }, { amount: 720, date: '2026-11-27', by: 'adam' }],
@@ -725,7 +726,7 @@ describe('a PO\'s history ("Révision", observed 2026-11-30): its receipts and t
     assert.equal(history.consistent, true);
     const files = await service.invoiceFiles(order, history.receipts[0].invoices[0]);
     assert.equal(files.length, 1);
-    assert.ok(yoozLink(files[0].link), 'a Yooz link');
+    assert.equal(invoiceLink(files[0].link, DEMO_INVOICE_LINKS)?.name, 'Demo invoices', 'a link to the mock\'s invoice service');
     assert.deepEqual(await service.invoiceFiles(order, history.receipts[0].invoices[1]), [], 'no file');
     await assert.rejects(service.invoiceFiles(order, { ...history.receipts[0].invoices[0], piece: '1' }), (err) => err.i18n?.key === 'err.invoiceGone');
     assert.equal(requests(mock, 'piecesJointes.action?entityName=PieceComptable').length, 2, 'only the invoices asked');
@@ -733,7 +734,7 @@ describe('a PO\'s history ("Révision", observed 2026-11-30): its receipts and t
     assert.equal(writes(), writesBefore, 'reads only: nothing written, no receipt page opened');
     assert.equal(requests(mock, 'FROM_MENU_RECEPTION').length, 0);
     // Cancelled in Talentia: the latest receipt is no longer listed.
-    const path = await (async () => { const s = await service.openSession('ENRDE'); await s.selectCompany('100001'); await s.listOrders(); return { s, p: await s.cancelReceiptPath(order) }; })();
+    const path = await (async () => { const s = await service.openSession('ENRDE'); await s.selectCompany('999001'); await s.listOrders(); return { s, p: await s.cancelReceiptPath(order) }; })();
     await path.s.cancelReceipt(path.p);
     await service.refreshOrders();
     const after = await service.orderHistory(service.orders.find((o) => o.number === '90100'));
@@ -793,7 +794,7 @@ describe('POs received in full and closed POs (the receipts list\'s "Réceptionn
       approved({ numeroEngagement: '95200', statusEngagement: '8' }),
     ] });
     const s = await service.openSession('ENRDE');
-    await s.selectCompany('100001');
+    await s.selectCompany('999001');
     assert.equal(s.listMode, 'default', 'as the page\'s buttons say');
     await s.showList('all');
     const toggles = mock.state.listModeToggles;
@@ -802,7 +803,7 @@ describe('POs received in full and closed POs (the receipts list\'s "Réceptionn
     assert.deepEqual((await s.listAllOrders()).orders.map((o) => o.number), ['90100', '95521', '95100']);
     mock.setScenario({ allListBroken: true });
     const other = await service.openSession('ENRDE');
-    await other.selectCompany('100001');
+    await other.selectCompany('999001');
     await assert.rejects(other.showList('all'), (err) => err.kind === ErrorKind.PROTOCOL && err.i18n?.key === 'err.listMode');
   });
 
@@ -841,11 +842,11 @@ describe('POs received in full and closed POs (the receipts list\'s "Réceptionn
       approved({ numeroEngagement: '95521', statusEngagement: '3', valueSatut: 'Réceptionné', montantEngage: 11400, montantReception: 11400 }),
     ], validerKeepsMode: true });
     const s = await service.openSession('ENRDE');
-    await s.selectCompany('100001');
+    await s.selectCompany('999001');
     await s.showList('received');
-    await s.selectCompany('100001');
+    await s.selectCompany('999001');
     assert.equal(s.listMode, 'received', 'Valider kept it, as its buttons say');
-    const usual = await service.readReceptionList(null, '100001', s);
+    const usual = await service.readReceptionList(null, '999001', s);
     assert.deepEqual([usual.ok, usual.orders.map((o) => o.number), s.listMode], [true, ['90100'], 'default']);
     // "Tous" in the window kept for it: still shown after Valider, not pressed again.
     await service.loadClosedOrders();
@@ -926,8 +927,8 @@ describe('the receipt grid\'s requests', () => {
   it('builds the captured operations: the change, the row, then the final row and "Réceptionner"', () => {
     const session = new EngdeSession({ http: null }, { sid: '0.1', csrf: 'AAAA-BBBB-CCCC-DDDD-EEEE-FFFF-GGGG-HHHH' }, 'ENRDE');
     const row = {
-      id: '90000201', idTemp: '90000201', fkCategorie: 'HONORAIRE', fkFamille: 'HONO_IT', fkArticle: 'HONORAIREINFORMATIQUE', referenceExterne: 'Prestations informatiques',
-      libelle: 'PRJ-01001 - Data Engineer Alex MARTIN', dateRealisation: '2026-11-20', quantite: 27, prixUnitaire: 720, montantHT: 19440, fkSens: 1, fkCompte: '622820',
+      id: '90000201', idTemp: '90000201', fkCategorie: 'HONORAIRE', fkFamille: 'HONO_IT', fkArticle: 'TEST-CATEGORY', referenceExterne: 'Prestations informatiques',
+      libelle: 'PRJ-01001 - Data Engineer Alex MARTIN', dateRealisation: '2026-11-20', quantite: 27, prixUnitaire: 720, montantHT: 19440, fkSens: 1, fkCompte: '000000',
       quantiteSolde: 27, montantSolde: 19440, quantiteRecu: 0, quantiteRefus: 0, montantRecu: 0, quantiteReceptionne: 0, montantReceptionne: 0,
       oldMontantHT: 19440, oldQuantite: 27, oldPrixUnitaire: 720,
     };
@@ -941,8 +942,8 @@ describe('the receipt grid\'s requests', () => {
     });
     // The captured row, key by key.
     const captured = {
-      _defaultId: '', action: '', dateExclusion: '', dateRealisation: '2026-11-20', dirty: true, exclusionCommentaire: '', fkArticle: 'HONORAIREINFORMATIQUE',
-      ...Object.fromEntries([0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map((i) => [`fkAxe${i}`, ''])), fkCategorie: 'HONORAIRE', fkCodeTVA: '', fkCompte: '622820', fkFamille: 'HONO_IT',
+      _defaultId: '', action: '', dateExclusion: '', dateRealisation: '2026-11-20', dirty: true, exclusionCommentaire: '', fkArticle: 'TEST-CATEGORY',
+      ...Object.fromEntries([0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map((i) => [`fkAxe${i}`, ''])), fkCategorie: 'HONORAIRE', fkCodeTVA: '', fkCompte: '000000', fkFamille: 'HONO_IT',
       fkMotifExclusion: '', fkRubrique: '', fkSens: '1', fkUniteOeuvre: '', id: '90000201', idField: 'id', idTemp: '90000201', libelle: 'PRJ-01001 - Data Engineer Alex MARTIN',
       libelleMotifExclusion: '', montantHT: '19\u00a0440,00', montantReceptionne: '0,00', montantRecu: '0,00', montantSolde: '19\u00a0440,00', motifRefus: '', oldMontantHT: '19440',
       oldPrixUnitaire: '720', oldQuantite: '27', prixUnitaire: '720,00', quantite: '27,000', quantiteReceptionne: '0,000', quantiteRecu: '5,000', quantiteRefus: '0,000',

@@ -57,8 +57,8 @@ describe('features', () => {
     assert.equal(interfaceOf({ createMode: 'page' }).createMode, 'page');
     assert.equal(withInterface({}, { ...interfaceOf({}), createMode: 'page' }).createMode, 'page', 'how a new PO is filled in comes back');
     assert.equal(withInterface({}, { ...interfaceOf({}), createMode: 'wizardly' }).createMode, undefined);
-    const elsewhere = withInterface({ lang: 'en', company: '100001' }, { ...chosen, featuresOff: ['pace', 'forecasts'] });
-    assert.deepEqual(elsewhere, { lang: 'en', company: '100001', view: 'advanced', features: { pace: false }, colleagues: true, dense: false },
+    const elsewhere = withInterface({ lang: 'en', company: '999001' }, { ...chosen, featuresOff: ['pace', 'forecasts'] });
+    assert.deepEqual(elsewhere, { lang: 'en', company: '999001', view: 'advanced', features: { pace: false }, colleagues: true, dense: false },
       'the other settings kept; a feature this PO Boost does not know is left out');
   });
 

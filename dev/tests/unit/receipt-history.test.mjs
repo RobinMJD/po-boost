@@ -4,8 +4,8 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { receiptRows, cancellableOf, invoicedBeyond } from '../../../extension/lib/receipt-history.js';
 
-const order = (received, day, by = 'jdoe', extra = {}) => ({ number: '90100', company: '100001', id: '1', source: 'reception', status: '2', received, raw: { dateReception: day, receptionBy: by }, ...extra });
-const booked = (id, date, amount, before, at, extra = {}) => ({ id, company: '100001', poId: '1', po: '90100', date, amount, before, after: before + amount, at, outcome: 'booked', lines: [{ n: 0, q: amount / 720 }], ...extra });
+const order = (received, day, by = 'jdoe', extra = {}) => ({ number: '90100', company: '999001', id: '1', source: 'reception', status: '2', received, raw: { dateReception: day, receptionBy: by }, ...extra });
+const booked = (id, date, amount, before, at, extra = {}) => ({ id, company: '999001', poId: '1', po: '90100', date, amount, before, after: before + amount, at, outcome: 'booked', lines: [{ n: 0, q: amount / 720 }], ...extra });
 const rows = (o, entries, months = null, today = '2026-11-30') => receiptRows({ order: o, entries, months, today, validationDay: 5, me: 'jdoe' });
 
 describe('receipt history', () => {
@@ -39,7 +39,7 @@ describe('receipt history', () => {
   });
 
   it('keeps a cancelled receipt in the list, said cancelled, and the one before it becomes the latest', () => {
-    const cancel = (id, target, outcome = 'cancelled', extra = {}) => ({ id, kind: 'cancel', company: '100001', poId: '1', at: 9, outcome, before: 4320, after: 3600, amount: 720, target, ...extra });
+    const cancel = (id, target, outcome = 'cancelled', extra = {}) => ({ id, kind: 'cancel', company: '999001', poId: '1', at: 9, outcome, before: 4320, after: 3600, amount: 720, target, ...extra });
     const entries = [booked('a', '2026-11-27', 3600, 0, 2), booked('b', '2026-11-30', 720, 3600, 3), cancel('c', { day: '2026-11-30', by: 'jdoe', amount: 720, entryId: 'b' })];
     const list = rows(order(3600, '2026-11-27'), entries);
     assert.deepEqual(list.map((r) => [r.day, r.state, r.latest]), [['2026-11-30', 'cancelled', false], ['2026-11-27', 'booked', true]]);
@@ -65,7 +65,7 @@ describe('receipt history', () => {
   });
 
   it('greys the latest receipt once Talentia refused to cancel it, with its words; not for a lock only, nor for another receipt', () => {
-    const refusal = (id, target, message) => ({ id, kind: 'cancel', company: '100001', poId: '1', at: 9, checkedAt: Date.UTC(2026, 11, 1, 15), outcome: 'notCancelled', before: 11250, after: 11250, amount: null, target, message });
+    const refusal = (id, target, message) => ({ id, kind: 'cancel', company: '999001', poId: '1', at: 9, checkedAt: Date.UTC(2026, 11, 1, 15), outcome: 'notCancelled', before: 11250, after: 11250, amount: null, target, message });
     const months = { got: { '2026-11': { day: '2026-11-30', by: 'jroe', total: 11250 } } };
     const o = order(11250, '2026-11-30', 'jroe');
     const said = 'La période est clôturée';
@@ -82,7 +82,7 @@ describe('receipt history', () => {
   it('with Talentia\'s history: each receipt it keeps, who entered it when known, its invoices; those PO Boost cancelled stay struck through', () => {
     const inv = { id: '9', number: '0000002366', day: '2026-11-25', amount: 720, piece: '673117', files: true, receipt: 2 };
     const history = { receipts: [{ n: 1, day: '2026-10-30', amount: 3600, invoiced: 0, invoices: [] }, { n: 2, day: '2026-11-27', amount: 720, invoiced: 720, invoices: [inv] }], invoices: [inv], received: 4320, invoiced: 720, consistent: true };
-    const cancel = { id: 'c', kind: 'cancel', company: '100001', poId: '1', at: 9, outcome: 'cancelled', before: 5040, after: 4320, amount: 720, target: { day: '2026-11-30', by: 'jdoe', entryId: 'x' } };
+    const cancel = { id: 'c', kind: 'cancel', company: '999001', poId: '1', at: 9, outcome: 'cancelled', before: 5040, after: 4320, amount: 720, target: { day: '2026-11-30', by: 'jdoe', entryId: 'x' } };
     const entries = [booked('b', '2026-11-27', 720, 3600, 2), booked('x', '2026-11-30', 720, 4320, 3), cancel];
     const months = { got: { '2026-10': { day: '2026-10-30', by: 'adam', total: 3600 } } };
     const list = receiptRows({ order: order(4320, '2026-11-27', 'jdoe'), entries, months, today: '2026-11-30', validationDay: 5, me: 'jdoe', history });

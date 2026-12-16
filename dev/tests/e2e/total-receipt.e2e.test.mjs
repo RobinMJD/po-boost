@@ -26,7 +26,7 @@ const shot = async (name) => {
 const today = todayIso();
 const daysAgo = (n) => todayIso(new Date(Date.now() - n * 864e5));
 const po = (n, fields) => ({
-  numeroEngagement: n, fkFournisseur: 'F900607', raisonSocialeTiers: 'NORTHWIND IT', dateEngagement: daysAgo(200), statusEngagement: '2', ...fields,
+  numeroEngagement: n, fkFournisseur: 'SUP-TEST-1', raisonSocialeTiers: 'NORTHWIND IT', dateEngagement: daysAgo(200), statusEngagement: '2', ...fields,
 });
 // 95 days at 850: 56.5 received and invoiced, 38.5 left (made-up figures).
 const consultant = (n, label) => po(n, {

@@ -50,7 +50,7 @@ describe('the outbox', () => {
 });
 
 describe('acknowledgments of a review\'s results', () => {
-  const row = (ref, po, lineId, fields = {}) => ({ unit: 'day', byAmount: false, reasons: [], item: { ref, revision: 1, company: '100001', poNumber: po, lineId, unit: 'day' }, ...fields });
+  const row = (ref, po, lineId, fields = {}) => ({ unit: 'day', byAmount: false, reasons: [], item: { ref, revision: 1, company: '999001', poNumber: po, lineId, unit: 'day' }, ...fields });
   const results = [
     { row: row('rp_a', '97601', '9760101'), outcome: 'received', value: 6 },
     { row: row('rp_b', '97601', '9760102'), outcome: 'received', value: 3.5, reason: 'partial' },
@@ -61,11 +61,11 @@ describe('acknowledgments of a review\'s results', () => {
     { row: row('rp_g', '97650', '9765001'), outcome: 'notEntered', value: 2 },
   ];
   it('one per receipt Talentia confirmed, with its number; none whose number is unknown', async () => {
-    const receiptNos = new Map([['100001|97601', 3]]);
+    const receiptNos = new Map([['999001|97601', 3]]);
     const acks = await acksOf({ results, service: 'example-tracker', date: '2026-12-14', receiptNos, talentiaUser: 'jdoe', now });
     assert.equal(acks.length, 1, 'PO 97610\'s receipt number was not read: left out');
     const [a] = acks;
-    assert.equal(a.key, await receiptKey({ company: '100001', poNumber: '97601', receiptNo: 3, date: '2026-12-14', lines: [{ lineId: '9760101', unit: 'day', quantity: 6 }, { lineId: '9760102', unit: 'day', quantity: 3.5 }] }));
+    assert.equal(a.key, await receiptKey({ company: '999001', poNumber: '97601', receiptNo: 3, date: '2026-12-14', lines: [{ lineId: '9760101', unit: 'day', quantity: 6 }, { lineId: '9760102', unit: 'day', quantity: 3.5 }] }));
     assert.deepEqual([a.kind, a.status, a.service, a.body.talentiaReceiptNo, a.body.reason, a.body.talentiaUser], ['receipt', 'waiting', 'example-tracker', '3', 'partial', 'jdoe']);
     assert.deepEqual(a.body.lines.map((l) => [l.lineId, l.quantity, l.planRef]), [['9760101', 6, 'rp_a'], ['9760102', 3.5, 'rp_b']]);
     assert.deepEqual(outboxCounts(acks), { receipts: 1, lines: 2, days: 9.5, feedback: 0 });
@@ -86,7 +86,7 @@ describe('acknowledgments of a review\'s results', () => {
     assert.deepEqual(acks.map(shape), [['feedback', 'rp_h:1:auto_receipt', 'auto_receipt']]);
     const [a] = acks;
     assert.deepEqual(a.body, {
-      schema: 'companion.receipt', version: 1, company: '100001', poNumber: '97660',
+      schema: 'companion.receipt', version: 1, company: '999001', poNumber: '97660',
       lines: [{ lineId: '9766001', unit: 'day', quantity: null, planRef: 'rp_h', planRevision: 1 }], outcome: 'auto_receipt', talentiaUser: 'jdoe', verified: false,
     }, 'quantity null, not verified; no receipt number, no reason, no final');
     assert.deepEqual(ackForSend({ ...a, final: true }, { features: ['finalReceipt', 'autoReceipt'] }), a.body, 'never final');

@@ -3,8 +3,9 @@
 // checked as strictly as any settings (lib/org-config.js parseOrgSettings), each value remembering which source set it.
 //
 // The rules, in order of the layers (the base first, then each addition):
-//   - `name`, `revision`: replaced when the addition sets them;
-//   - `talentia`, `vdoc`, `receipts`: field by field, only the fields the addition sets;
+//   - `name`, `revision`, `invoiceLinks` (1.81): replaced as a whole when the addition sets them;
+//   - `talentia`, `vdoc`, `receipts`: field by field, only the fields the addition sets (`vdoc.labels`, 1.81, replaced as
+//     a whole);
 //   - `budgets` (1.80): field by field at its first level (`lineRef`, `vdoc`, each replaced as a whole);
 //   - `companion`: field by field at its first level (`protocol`, `name`, `url`, `apiBase`, `auth`, `features`, `scope`,
 //     each replaced as a whole);
@@ -19,7 +20,7 @@ import { companionAlias } from './services.js';
 
 // How many sources settings may be made of (the base and its additions).
 export const MAX_SOURCES = 10;
-const SECTIONS = ['name', 'revision', 'talentia', 'vdoc', 'receipts', 'companion', 'lineLists', 'services', 'budgets'];
+const SECTIONS = ['name', 'revision', 'talentia', 'vdoc', 'receipts', 'companion', 'lineLists', 'services', 'budgets', 'invoiceLinks'];
 const FIELD_SECTIONS = ['talentia', 'vdoc', 'receipts', 'companion', 'budgets'];
 const isMap = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
 const given = (v) => v !== undefined && v !== null;
@@ -50,10 +51,12 @@ export function parseOrgAddition(input) {
   if (raw.receipts != null && raw.version !== 2) return { problems: [{ key: 'org.err.receiptsVersion', path: 'version' }] };
   if (raw.services != null && raw.version !== 2) return { problems: [{ key: 'org.err.servicesVersion', path: 'version' }] };
   if (raw.budgets != null && raw.version !== 2) return { problems: [{ key: 'org.err.budgetsVersion', path: 'version' }] };
+  if (raw.invoiceLinks != null && raw.version !== 2) return { problems: [{ key: 'org.err.invoiceLinksVersion', path: 'version' }] };
   const problems = [];
   const kinds = { talentia: 'org.err.talentiaUrl', vdoc: 'org.err.vdoc', receipts: 'org.err.receipts', companion: 'org.err.companion', budgets: 'org.err.budgets' };
   for (const [section, key] of Object.entries(kinds)) if (raw[section] != null && !isMap(raw[section])) problems.push({ key, path: section });
   if (raw.lineLists != null && !Array.isArray(raw.lineLists)) problems.push({ key: 'org.err.lists', path: 'lineLists' });
+  if (raw.invoiceLinks != null && !Array.isArray(raw.invoiceLinks)) problems.push({ key: 'org.err.invoiceLinks', path: 'invoiceLinks', params: { max: 5 } });
   if (raw.services != null && !Array.isArray(raw.services)) problems.push({ key: 'org.err.services', path: 'services', params: { max: 10 } });
   if (Array.isArray(raw.services) && raw.services.some((s) => !isMap(s) || typeof s.id !== 'string')) problems.push({ key: 'org.err.serviceId', path: 'services' });
   if (problems.length) return { problems };
@@ -71,8 +74,8 @@ export function mergeOrgRaw(base, added, { who = null, from = null } = {}) {
   const mark = (key) => { if (who) sources[key] = who; };
   out.format = ORG_FORMAT;
   out.version = Math.max(Number(base.version) || 1, Number(added.version) || 1);
-  for (const section of ['name', 'revision']) {
-    if (given(added[section])) { out[section] = added[section]; mark(section); }
+  for (const section of ['name', 'revision', 'invoiceLinks']) {
+    if (given(added[section])) { out[section] = structuredClone(added[section]); mark(section); }
   }
   for (const section of FIELD_SECTIONS) {
     const a = added[section];
@@ -203,15 +206,15 @@ const readable = (s) => (s?.kind === 'link' || s?.kind === 'service') && !!s.url
 export const readableSources = (settings) => (settings?.sources || []).filter(readable);
 
 // What sets of settings `after` changes from `before` that are sensitive (in red): Talentia's and VDoc's addresses, the
-// companion's address, sign-in and scope. (A service's are lib/services.js serviceChanges'.)
+// companion's address and scope, (1.81) the sites invoices are opened on. (A service's are lib/services.js serviceChanges'.)
 export function sensitiveOrgChanges(before, after) {
   if (!before || !after) return [];
   const pairs = {
     'talentia.url': [before.talentia?.url, after.talentia?.url],
     'vdoc.url': [before.vdoc?.url, after.vdoc?.url],
     'companion.url': [before.companion?.url, after.companion?.url],
-    'companion.auth': [before.companion?.auth, after.companion?.auth],
     'companion.scope': [before.companion?.scope, after.companion?.scope],
+    invoiceLinks: [before, after].map((x) => (x.invoiceLinks || []).map((l) => [l.hosts, l.pathPrefix])),
   };
   // A companion block that is now a service's legacy alias (1.74): that service's changes say it (serviceChanges).
   const aliased = !!companionAlias(after);

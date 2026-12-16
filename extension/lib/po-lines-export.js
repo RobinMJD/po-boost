@@ -78,6 +78,11 @@ export async function waitQuiet(service, { busy = () => false, stopped = () => {
 // How long reading `left` POs takes, from what the reads took so far (`spent` ms for `done`), else ESTIMATE_MS each.
 export const ESTIMATE_MS = 4000;
 export const minutesLeft = (left, { done = 0, spent = 0 } = {}) => Math.ceil((left * (done ? spent / done : ESTIMATE_MS)) / 60000);
+// From how many POs to read the export says first how long it may take (1.81): read one at a time, to spare Talentia,
+// 1,000 POs take about an hour.
+export const MANY_LINE_READS = 1000;
+// How many of `items` (as collectOrderLines takes them) would be read from Talentia: those it lists, whose lines are not kept.
+export const linesToRead = (service, items) => items.filter((it) => it.readable && !(it.order?.number && service.cachedDetail?.('lines', it.order))).length;
 
 // Each PO's lines: `items` [{ key, order, readable }] (readable: Talentia's lists hold it now). Those kept are reused
 // (service.cachedDetail), the others read one at a time (service.orderLines: its view, never a receipt page). `signal`:

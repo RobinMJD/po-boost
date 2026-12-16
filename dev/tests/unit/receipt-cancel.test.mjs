@@ -6,7 +6,7 @@ import { settledCancel, SETTLE_AFTER_MS } from '../../../extension/ui/receipt-hi
 describe('receipts: a cancellation not confirmed, settled by a later read (1.64.4)', () => {
   const at = Date.UTC(2026, 11, 7, 9);
   const entry = {
-    id: 'c_1', kind: 'cancel', company: '100001', poId: '7', po: '97301', at, checkedAt: at + 2000, outcome: 'unknown', before: 2880, after: null, amount: null,
+    id: 'c_1', kind: 'cancel', company: '999001', poId: '7', po: '97301', at, checkedAt: at + 2000, outcome: 'unknown', before: 2880, after: null, amount: null,
     target: { day: '2026-12-07', by: 'jdoe', amount: 1440, entryId: 'r_1' },
   };
   const receipts = (...list) => list.map(([day, amount], i) => ({ n: i + 1, day, amount, invoiced: 0, invoices: [] }));

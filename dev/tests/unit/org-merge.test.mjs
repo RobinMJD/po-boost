@@ -13,17 +13,17 @@ const base = {
   vdoc: { url: 'https://vdoc-acme.fr.saas-talentia.eu', ordersApp: 'orders', process: 'Purchase', listBlock: 'List', listTitle: 'Orders', sentState: 'Order sent' },
   receipts: { fiscalYearStart: 1, validationDay: 2 },
   lineLists: [
-    { company: '100001', nature: 'OTHER', field: 'category', items: [['CONSULTING', 'Consulting']] },
-    { company: '100001', nature: 'OTHER', field: 'unit', items: [['D', 'Days']] },
+    { company: '999001', nature: 'OTHER', field: 'category', items: [['CONSULTING', 'Consulting']] },
+    { company: '999001', nature: 'OTHER', field: 'unit', items: [['D', 'Days']] },
   ],
   services: [{
     id: 'example-tracker', name: { en: 'Example tracker', fr: 'Suivi exemple' }, origin: 'https://tracker.example.com', manifest: '/po-boost/manifest.json',
-    channel: 'companion/1', auth: 'session', features: { receivePlan: 'allow' }, scope: { companies: ['100001'], suppliers: ['F000001'] },
+    channel: 'companion/1', auth: 'session', features: { receivePlan: 'allow' }, scope: { companies: ['999001'], suppliers: ['F000001'] },
   }],
 };
 const service = (id, extra = {}) => ({
   id, name: { en: `Service ${id}`, fr: `Service ${id}` }, origin: `https://${id}.example.com`, manifest: '/po-boost/manifest.json', channel: 'companion/1', auth: 'session',
-  features: { sendReceipts: 'allow' }, scope: { companies: ['100001'], suppliers: [] }, ...extra,
+  features: { sendReceipts: 'allow' }, scope: { companies: ['999001'], suppliers: [] }, ...extra,
 });
 const baseLayer = (raw = base) => ({ source: newSource('file', { label: 'org.json' }), raw });
 const added = (raw, kind = 'file', extra = {}) => ({ source: newSource(kind, { label: 'more.json', role: 'added', ...extra }), raw: parseOrgAddition(raw).raw });
@@ -44,7 +44,7 @@ describe('organization settings in layers (1.74)', () => {
   it('merges by the rules: name and revision replaced; Talentia, VDoc and receipts field by field; lists by key; services by id, whole', () => {
     const more = {
       version: 2, revision: 5, talentia: { signInName: 'acme2' }, vdoc: { listTitle: 'All orders' }, receipts: { validationDay: 5 },
-      lineLists: [{ company: '100001', nature: 'OTHER', field: 'unit', items: [['H', 'Hours']] }, { company: '100002', nature: 'OTHER', field: 'unit', items: [['M', 'Months']] }],
+      lineLists: [{ company: '999001', nature: 'OTHER', field: 'unit', items: [['H', 'Hours']] }, { company: '999002', nature: 'OTHER', field: 'unit', items: [['M', 'Months']] }],
       services: [service('example-tracker', { features: { peopleNames: 'allow' } }), service('svc-b')],
     };
     const { raw, sources } = mergeOrgRaw(base, more, { who: 'add-1', from: { name: 'base' } });
@@ -54,14 +54,14 @@ describe('organization settings in layers (1.74)', () => {
     assert.equal(raw.vdoc.listTitle, 'All orders');
     assert.equal(raw.vdoc.url, base.vdoc.url);
     assert.deepEqual(raw.receipts, { fiscalYearStart: 1, validationDay: 5 });
-    assert.deepEqual(raw.lineLists.map((l) => [listKey(l), l.items[0][0]]), [['100001|OTHER|category||', 'CONSULTING'], ['100001|OTHER|unit||', 'H'], ['100002|OTHER|unit||', 'M']]);
+    assert.deepEqual(raw.lineLists.map((l) => [listKey(l), l.items[0][0]]), [['999001|OTHER|category||', 'CONSULTING'], ['999001|OTHER|unit||', 'H'], ['999002|OTHER|unit||', 'M']]);
     // The same service replaced as a whole (its receivePlan, not repeated, is gone), the new one after.
     assert.deepEqual(raw.services.map((s) => [s.id, s.features]), [['example-tracker', { peopleNames: 'allow' }], ['svc-b', { sendReceipts: 'allow' }]]);
     assert.equal(sources.name, 'base');
     assert.equal(sources['talentia.signInName'], 'add-1');
     assert.equal(sources['talentia.url'], undefined);
     assert.equal(sources['services.svc-b'], 'add-1');
-    assert.equal(sources['lineLists.100002|OTHER|unit||'], 'add-1');
+    assert.equal(sources['lineLists.999002|OTHER|unit||'], 'add-1');
     // Neither input changes.
     assert.equal(base.talentia.signInName, 'acme');
     assert.equal(base.services.length, 1);
@@ -114,6 +114,19 @@ describe('organization settings in layers (1.74)', () => {
     assert.deepEqual(sensitiveOrgChanges(before, composeOrg([baseLayer(), added({ version: 2, name: 'Renamed' })]).settings), []);
     assert.equal(sameSettings(before, composeOrg([baseLayer()]).settings), true);
     assert.equal(sameSettings(before, after), false);
+  });
+
+  it('replaces the invoice services as a whole, a change of their sites being sensitive (1.81)', () => {
+    const inv = (name, host) => ({ name, hosts: [host], pathPrefix: '/doc/' });
+    const before = composeOrg([baseLayer({ ...base, invoiceLinks: [inv('A', 'a.example.com'), inv('B', 'b.example.com')] })]).settings;
+    const after = composeOrg([baseLayer({ ...base, invoiceLinks: [inv('A', 'a.example.com'), inv('B', 'b.example.com')] }), added({ version: 2, invoiceLinks: [inv('C', 'c.example.com')] })]).settings;
+    assert.deepEqual(after.invoiceLinks.map((l) => l.name), ['C']);
+    assert.deepEqual(sourcesOfSection(after, 'invoiceLinks').map((x) => x.role), ['added']);
+    assert.deepEqual(sensitiveOrgChanges(before, after), ['invoiceLinks']);
+    const renamed = composeOrg([baseLayer({ ...base, invoiceLinks: [inv('A', 'a.example.com'), inv('B', 'b.example.com')] }), added({ version: 2, invoiceLinks: [inv('A2', 'a.example.com'), inv('B', 'b.example.com')] })]).settings;
+    assert.deepEqual(sensitiveOrgChanges(before, renamed), [], 'a name alone');
+    assert.deepEqual(keys(parseOrgAddition({ version: 1, invoiceLinks: [] })), ['org.err.invoiceLinksVersion']);
+    assert.deepEqual(keys(parseOrgAddition({ version: 2, invoiceLinks: {} })), ['org.err.invoiceLinks']);
   });
 
   it('keeps the sources with the settings stored, strictly; settings from before 1.74 are their own base', () => {

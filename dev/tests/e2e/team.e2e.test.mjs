@@ -36,10 +36,10 @@ const ASMITH = { fkDemandeur: 'asmith', createdBy: 'ASMITH' };
 const BDURAND = { fkDemandeur: 'bdurand', createdBy: 'BDURAND' };
 const CLEROY = { fkDemandeur: 'cleroy', createdBy: 'CLEROY' };
 const approved = (n, extra) => ({
-  numeroEngagement: n, statusEngagement: '2', fkCodeService: 'IT_DIGITAL', montantReception: 0, dateReception: '', dateEngagement: dayOf(1, 5), dateValidation: dayOf(1, 6), ...extra,
+  numeroEngagement: n, statusEngagement: '2', fkCodeService: 'TEST-ENTITY', montantReception: 0, dateReception: '', dateEngagement: dayOf(1, 5), dateValidation: dayOf(1, 6), ...extra,
 });
 const inApproval = (n, waitingFor, created, extra) => ({
-  numeroEngagement: n, statusEngagement: '8', fkCodeService: 'IT_DIGITAL', montantEngage: 3000, dateEngagement: created, creationDate: `${created} 10:00:00`,
+  numeroEngagement: n, statusEngagement: '8', fkCodeService: 'TEST-ENTITY', montantEngage: 3000, dateEngagement: created, creationDate: `${created} 10:00:00`,
   vdoc: { step: 'Validation Niveau 1', waitingFor, circuit: ['Jane ROE', 'Max POE'] }, ...extra,
 });
 // Made-up POs: the user's own to receive; asmith's to receive, received this month and one received two months ago;
@@ -144,7 +144,7 @@ test('month-end board: the month being closed and its deadline, each person\'s r
   assert.equal(await app.locator('[data-testid="team-person-row"][data-login="bdurand"] [data-testid="team-person-open"]').innerText(), 'Bruno DURAND');
   assert.deepEqual(await smith.locator('td.num').allInnerTexts(), ['2', '1', '0', '0', '0', money(7000)]);
   assert.match(await smith.locator('.team-progress-num').innerText(), /33\s?%/);
-  assert.deepEqual(await rows('team-depts'), ['IT_DIGITAL', 'IT_INFRA']);
+  assert.deepEqual(await rows('team-depts'), ['TEST-ENTITY', 'IT_INFRA']);
   // A figure opens the POs behind it.
   await app.getByTestId('team-kpi-todo').click();
   const drill = app.getByTestId('team-drill');

@@ -10,15 +10,15 @@ import { exportMarks, matchFingerprints, marksOf, resolvePending, deleteTag } fr
 const NOW = Date.UTC(2026, 10, 27, 2, 30);
 const line = (over = {}) => ({
   category: { code: 'HONORAIRE', label: 'Honoraires' }, subcategory: { code: 'HONO_IT', label: 'Honoraires IT' },
-  item: { code: 'HONORAIREINFORMATIQUE', label: 'Prestations informatiques' }, description: 'Data Engineer', quantity: 27,
+  item: { code: 'TEST-CATEGORY', label: 'Prestations informatiques' }, description: 'Data Engineer', quantity: 27,
   unit: { code: 'J', label: 'Jour' }, unitPrice: 720, ...over,
 });
 // A complete draft as the form stores it, with what Talentia said about its codes (names, address, axes).
 const po = (over = {}) => ({
-  ...newDraft({ company: '100001' }), createdAt: NOW - 3600000, updatedAt: NOW - 1800000,
-  supplier: { code: 'F900607', label: 'NORTHWIND IT', details: { name: 'NORTHWIND IT', address: ['1, rue de la Gare'] } },
+  ...newDraft({ company: '999001' }), createdAt: NOW - 3600000, updatedAt: NOW - 1800000,
+  supplier: { code: 'SUP-TEST-1', label: 'NORTHWIND IT', details: { name: 'NORTHWIND IT', address: ['1, rue de la Gare'] } },
   description: 'Data Engineer - A. MARTIN',
-  department: { code: 'IT_DIGITAL', label: 'IT DIGITAL SERVICES', axes: [{ code: 'C90010', label: 'Digital' }] },
+  department: { code: 'TEST-ENTITY', label: 'TEST ENTITY SERVICES', axes: [{ code: 'CC-TEST', label: 'Digital' }] },
   nature: { code: 'AUTRE', label: 'Autre', manualReceipt: true },
   realizationDate: '2026-12-01', headerNote: 'Replacement\nuntil 31/12', lines: [line()],
   ...over,
@@ -66,7 +66,7 @@ describe('export', () => {
       activeDraftId: 'd_empty',
       drafts: {
         d_work: po({ id: 'd_work', description: 'Work in progress', copiedFrom: { kind: 'talentia', label: 'PO 90100', headerOnly: true } }),
-        d_empty: { ...newDraft({ company: '100001' }), id: 'd_empty' },
+        d_empty: { ...newDraft({ company: '999001' }), id: 'd_empty' },
         d_sent: po({ id: 'd_sent' }),
         d_locked: po({ id: 'd_locked', description: 'Locked' }),
       },
@@ -76,11 +76,11 @@ describe('export', () => {
         d_locked: { draftId: 'd_locked', phase: 'header_created', poNumber: '95990', reason: 'after_header', attemptAt: NOW - 600000, draft: po({ id: 'd_locked', description: 'Locked' }) },
         d_work: { draftId: 'd_work', phase: 'preparing', draft: po({ id: 'd_work' }) },
       },
-      recentValues: { supplier: [{ code: 'F900607', label: 'NORTHWIND IT' }], 'category:AUTRE': [{ code: 'HONORAIRE', label: 'Honoraires' }], bogus: [{ code: 'X' }] },
-      lineLists: { '100001|AUTRE': { categories: [{ code: 'SECRET_LIST', label: 'From Talentia' }] } },
+      recentValues: { supplier: [{ code: 'SUP-TEST-1', label: 'NORTHWIND IT' }], 'category:AUTRE': [{ code: 'HONORAIRE', label: 'Honoraires' }], bogus: [{ code: 'X' }] },
+      lineLists: { '999001|AUTRE': { categories: [{ code: 'SECRET_LIST', label: 'From Talentia' }] } },
       vdocDocs: { 95962: { docId: '123', approvers: ['Jane ROE'] } },
-      poPeriods: { '100001|95962': { start: '2026-10-01', end: '2026-12-31', at: NOW - 60000, desc: 'Data Engineer - A. MARTIN' } },
-      poMarks: { tags: [{ id: 'g_a', name: 'Morgan', color: 'violet' }], pos: { '100001|95890': { fav: true, tags: ['g_a'], desc: 'Fabrikam - Conseils', at: NOW - 1000 } }, pending: [] },
+      poPeriods: { '999001|95962': { start: '2026-10-01', end: '2026-12-31', at: NOW - 60000, desc: 'Data Engineer - A. MARTIN' } },
+      poMarks: { tags: [{ id: 'g_a', name: 'Morgan', color: 'violet' }], pos: { '999001|95890': { fav: true, tags: ['g_a'], desc: 'Fabrikam - Conseils', at: NOW - 1000 } }, pending: [] },
     };
     const marks = await exportMarks({ marks: stored.poMarks, periods: stored.poPeriods }, { salt: 'abcdefghijklmnop' });
     const { file, skipped } = buildBackup(stored, { appVersion: '1.6.0', language: 'en', now: NOW, marks: marks.section });
@@ -92,19 +92,19 @@ describe('export', () => {
       [['favorite,ref,setAt,tags', true], ['period,ref,setAt', true]], 'favorites, tags and periods by fingerprint only');
     for (const leak of ['95890', '95962', 'Fabrikam', 'Data Engineer']) assert.ok(!JSON.stringify(file.poMarks).includes(leak), leak);
     assert.deepEqual([file.format, file.formatVersion, file.exportedAt, file.exportedWith], ['po-boost-backup', 1, '2026-11-27T02:30:00.000Z', 'PO Boost 1.6.0']);
-    for (const leak of ['lineLists', 'SECRET_LIST', 'vdocDocs', 'Jane ROE', 'journals', 'activeDraftId', 'axes', 'C90010', 'details', 'rue de la Gare', 'manualReceipt', 'fingerprint', 'bogus']) {
+    for (const leak of ['lineLists', 'SECRET_LIST', 'vdocDocs', 'Jane ROE', 'journals', 'activeDraftId', 'axes', 'CC-TEST', 'details', 'rue de la Gare', 'manualReceipt', 'fingerprint', 'bogus']) {
       assert.ok(!text.includes(leak), leak);
     }
     assert.deepEqual(file.drafts.map((d) => d.id), ['d_work'], 'no empty draft, no sent or locked one');
     assert.deepEqual(file.drafts[0].copiedFrom, { kind: 'talentia', label: 'PO 90100', headerOnly: true });
-    assert.deepEqual(file.drafts[0].purchaseOrder.supplier, { code: 'F900607', label: 'NORTHWIND IT' });
-    assert.deepEqual([file.drafts[0].purchaseOrder.company, file.drafts[0].purchaseOrder.expectedDeliveryDate], ['100001', '2026-12-01']);
+    assert.deepEqual(file.drafts[0].purchaseOrder.supplier, { code: 'SUP-TEST-1', label: 'NORTHWIND IT' });
+    assert.deepEqual([file.drafts[0].purchaseOrder.company, file.drafts[0].purchaseOrder.expectedDeliveryDate], ['999001', '2026-12-01']);
     assert.deepEqual(file.sentPurchaseOrders.map((e) => [e.id, e.poNumber, e.phase, e.reason]),
       [['h_1', '95962', 'done', null], ['h_d_locked', '95990', 'needs_attention', 'after_header']], 'a send known only by its record is kept, to check');
     assert.equal(file.sentPurchaseOrders[0].lastSeen.at, '2026-11-27T01:30:00.000Z');
-    assert.equal(file.templates[0].purchaseOrder.company, '100001');
+    assert.equal(file.templates[0].purchaseOrder.company, '999001');
     assert.ok(!('expectedDeliveryDate' in file.templates[0].purchaseOrder), 'a template has no date: using it starts today');
-    assert.deepEqual(file.recentValues, { supplier: [{ code: 'F900607', label: 'NORTHWIND IT' }], 'category:AUTRE': [{ code: 'HONORAIRE', label: 'Honoraires' }] });
+    assert.deepEqual(file.recentValues, { supplier: [{ code: 'SUP-TEST-1', label: 'NORTHWIND IT' }], 'category:AUTRE': [{ code: 'HONORAIRE', label: 'Honoraires' }] });
     assert.deepEqual(file.preferences, { language: 'fr' });
   });
 
@@ -118,7 +118,7 @@ describe('export', () => {
     assert.deepEqual(Object.keys(x.purchaseOrder), ['supplier', 'description', 'department', 'nature', 'headerNote', 'lines']);
     assert.deepEqual(x.purchaseOrder.lines, [{
       category: { code: 'HONORAIRE', label: 'Honoraires' }, subcategory: { code: 'HONO_IT', label: 'Honoraires IT' },
-      item: { code: 'HONORAIREINFORMATIQUE', label: 'Prestations informatiques' }, description: 'Data Engineer', quantity: 27, unit: { code: 'J', label: 'Jour' }, unitPrice: 720,
+      item: { code: 'TEST-CATEGORY', label: 'Prestations informatiques' }, description: 'Data Engineer', quantity: 27, unit: { code: 'J', label: 'Jour' }, unitPrice: 720,
     }]);
   });
 
@@ -143,27 +143,27 @@ describe('import', () => {
       templates: [tpl('t_1', 'Data Engineer')],
       drafts: { d_work: po({ id: 'd_work', copiedFrom: { kind: 'renewal', label: 'PO 95962', next: { start: '2027-01-01', end: '2027-03-31' }, text: 'updated', bogus: 1 } }) },
       history: [sent('h_1', 'd_sent', { lastSeen: { status: '2', statusLabel: 'Workflow externe', amount: 19440, received: 0, at: NOW - 3600000 } })],
-      recentValues: { supplier: [{ code: 'F900607', label: 'NORTHWIND IT' }], unit: [{ code: 'J', label: 'Jour' }] }, settings: { lang: 'fr' },
+      recentValues: { supplier: [{ code: 'SUP-TEST-1', label: 'NORTHWIND IT' }], unit: [{ code: 'J', label: 'Jour' }] }, settings: { lang: 'fr' },
     };
     const plan = planImport(roundTrip(buildBackup(stored, { appVersion: '1.6.0', now: NOW }).file), {}, { language: 'en', now: NOW, unlocked: true });
     assert.deepEqual([plan.kind, plan.exportedAt, plan.exportedWith], ['backup', NOW, 'PO Boost 1.6.0']);
-    assert.deepEqual(plan.templates.map((x) => [x.status, x.finalName, x.supplier, x.lines, x.total]), [['new', 'Data Engineer', 'F900607', 1, 19440]]);
+    assert.deepEqual(plan.templates.map((x) => [x.status, x.finalName, x.supplier, x.lines, x.total]), [['new', 'Data Engineer', 'SUP-TEST-1', 1, 19440]]);
     assert.deepEqual([plan.drafts.add.map((d) => d.id), plan.sent.kept, plan.recent.count], [['d_work'], 1, 2]);
     assert.deepEqual(plan.language, { value: 'fr', suggested: true });
 
     const { updates, added } = applyImport(plan, everything(plan), {}, { now: NOW });
     const [t0] = updates.templates;
-    assert.deepEqual([t0.name, t0.importedAt, t0.draft.company], ['Data Engineer', NOW, '100001']);
+    assert.deepEqual([t0.name, t0.importedAt, t0.draft.company], ['Data Engineer', NOW, '999001']);
     assert.equal(templateSignature(t0.draft), templateSignature(stored.templates[0].draft), 'the same purchase order');
-    assert.deepEqual(t0.draft.supplier, { code: 'F900607', label: 'F900607' }, 'names come from Talentia again');
+    assert.deepEqual(t0.draft.supplier, { code: 'SUP-TEST-1', label: 'SUP-TEST-1' }, 'names come from Talentia again');
     const d = updates.drafts.d_work;
-    assert.deepEqual([d.company, d.realizationDate, d.headerNote, d.lines[0].item], ['100001', '2026-12-01', 'Replacement\nuntil 31/12', { code: 'HONORAIREINFORMATIQUE', label: 'HONORAIREINFORMATIQUE' }]);
+    assert.deepEqual([d.company, d.realizationDate, d.headerNote, d.lines[0].item], ['999001', '2026-12-01', 'Replacement\nuntil 31/12', { code: 'TEST-CATEGORY', label: 'TEST-CATEGORY' }]);
     assert.deepEqual(d.copiedFrom, { kind: 'renewal', label: 'PO 95962', next: { start: '2027-01-01', end: '2027-03-31' }, text: 'updated' }, 'a renewal stays one (Renew is not offered again)');
     const [h0] = updates.history;
     assert.deepEqual([h0.id, h0.draftId, h0.draft.id, h0.poNumber, h0.importedAt], ['h_1', 'd_sent', 'd_sent', '95962', NOW]);
     assert.equal(h0.fingerprint, fingerprint(stored.history[0].draft), 'duplicate checks recognise it');
     assert.deepEqual(h0.lastSeen, { status: '2', statusLabel: 'Workflow externe', amount: 19440, received: 0, at: NOW - 3600000 });
-    assert.deepEqual(updates.recentValues, { supplier: [{ code: 'F900607', label: 'F900607' }], unit: [{ code: 'J', label: 'J' }] });
+    assert.deepEqual(updates.recentValues, { supplier: [{ code: 'SUP-TEST-1', label: 'SUP-TEST-1' }], unit: [{ code: 'J', label: 'J' }] });
     assert.deepEqual(added, {
       templates: [t0.id], drafts: 1, sent: 1, marks: 0, marksLater: 0, marksNoRoom: 0, marksLeftOut: 0, tags: 0, tagsLeftOut: 0, budgets: 0, notes: 0, followups: 0, owners: 0, recent: 2,
       language: null, startPage: null, interface: null,
@@ -193,7 +193,7 @@ describe('import', () => {
       mutate(f);
       return [f, 'damaged', part, index];
     };
-    const draft = (id, description = id) => ({ ...newDraft({ company: '100001' }), id, description });
+    const draft = (id, description = id) => ({ ...newDraft({ company: '999001' }), id, description });
     const cases = [
       [null, 'not_po_boost'], [[], 'not_po_boost'], ['text', 'not_po_boost'], [{ format: 'other' }, 'not_po_boost'], [{ app: 'other', data: {} }, 'not_po_boost'],
       [{ ...tplFile, formatVersion: 0 }, 'not_po_boost'], [{ ...tplFile, formatVersion: '1' }, 'not_po_boost'], [{ ...tplFile, formatVersion: 2 }, 'newer'],
@@ -202,7 +202,7 @@ describe('import', () => {
       damaged(tplFile, (f) => { f.templates[0].name = '   '; }, 'templates', 1),
       damaged(tplFile, (f) => { f.templates[0].purchaseOrder.lines = []; }, 'templates', 1),
       damaged(tplFile, (f) => { f.templates[0].purchaseOrder.lines = Array(21).fill(f.templates[0].purchaseOrder.lines[0]); }, 'templates', 1),
-      damaged(tplFile, (f) => { f.templates[0].purchaseOrder.supplier = 'F900607'; }, 'templates', 1),
+      damaged(tplFile, (f) => { f.templates[0].purchaseOrder.supplier = 'SUP-TEST-1'; }, 'templates', 1),
       damaged(tplFile, (f) => { f.templates[0].purchaseOrder.supplier = { code: 'F0\u0000' }; }, 'templates', 1),
       damaged(tplFile, (f) => { f.templates[0].purchaseOrder.lines[0].quantity = '27'; }, 'templates', 1),
       damaged(tplFile, (f) => { f.templates[0].purchaseOrder.lines[0].unitPrice = 1e13; }, 'templates', 1),
@@ -213,7 +213,7 @@ describe('import', () => {
       damaged(backup, (f) => { f.drafts[0].purchaseOrder.company = '00 1352'; }, 'drafts', 1),
       damaged(backup, (f) => { f.sentPurchaseOrders[0].phase = 'header_created'; }, 'sent', 1),
       damaged(backup, (f) => { f.sentPurchaseOrders[0].poNumber = 'PO-1'; }, 'sent', 1),
-      damaged(backup, (f) => { f.recentValues = { supplier: 'F900607' }; }, 'recent'),
+      damaged(backup, (f) => { f.recentValues = { supplier: 'SUP-TEST-1' }; }, 'recent'),
       damaged(backup, (f) => { f.recentValues = JSON.parse('{"__proto__": [{"code": "X"}]}'); }, 'recent'),
       damaged(backup, (f) => { f.preferences = 'fr'; }, 'preferences'),
     ];
@@ -263,11 +263,11 @@ describe('import', () => {
 
   it('saves a ticked language in the same write as the rest, keeping the other settings', () => {
     const file = { format: 'po-boost-backup', formatVersion: 1, templates: buildTemplatesFile([tpl('t_1', 'Data')], { now: NOW }).file.templates, preferences: { language: 'fr' } };
-    const current = { settings: { lang: 'en', company: '100001' } };
+    const current = { settings: { lang: 'en', company: '999001' } };
     const plan = planImport(file, current, { language: 'en', now: NOW, unlocked: true });
     const { updates, added } = applyImport(plan, { ...everything(plan), language: true }, current, { now: NOW });
     assert.deepEqual(Object.keys(updates).sort(), ['settings', 'templates']);
-    assert.deepEqual([updates.settings, added.language], [{ lang: 'fr', company: '100001' }, 'fr']);
+    assert.deepEqual([updates.settings, added.language], [{ lang: 'fr', company: '999001' }, 'fr']);
     const already = applyImport(plan, { ...everything(plan), language: true }, { settings: { lang: 'fr' } }, { now: NOW });
     assert.deepEqual([already.updates.settings, already.added.language], [undefined, null], 'switched meanwhile: nothing to write');
   });
@@ -290,27 +290,27 @@ describe('import', () => {
 
   it('favorites, tags and periods travel as fingerprints: found again in Talentia\'s lists, or kept until it shows them', async () => {
     const orders = [
-      { company: '100001', number: '95890', description: 'PRJ-01103 - Fabrikam - Conseils IT et M&A' },
-      { company: '100001', number: '95872', description: 'PRJ-01071_DataEng_Contoso_Q4-26_Architecture' },
+      { company: '999001', number: '95890', description: 'PRJ-01103 - Fabrikam - Conseils IT et M&A' },
+      { company: '999001', number: '95872', description: 'PRJ-01071_DataEng_Contoso_Q4-26_Architecture' },
     ];
     const stored = {
       poMarks: {
         tags: [{ id: 'g_a', name: 'Morgan', color: 'violet' }, { id: 'g_b', name: 'Receptions', color: 'teal' }],
         pos: {
-          '100001|95890': { fav: true, tags: ['g_a'], desc: orders[0].description, at: NOW - 5000 },
-          '100001|95999': { fav: true, tags: [], desc: 'Closed one', at: NOW - 4000 },
+          '999001|95890': { fav: true, tags: ['g_a'], desc: orders[0].description, at: NOW - 5000 },
+          '999001|95999': { fav: true, tags: [], desc: 'Closed one', at: NOW - 4000 },
         },
         pending: [],
       },
       // Set by PO Boost 1.8, which did not keep the description: Talentia's lists give it.
-      poPeriods: { '100001|95872': { start: '2026-10-01', end: '2026-12-31', at: NOW - 3000 } },
+      poPeriods: { '999001|95872': { start: '2026-10-01', end: '2026-12-31', at: NOW - 3000 } },
     };
     assert.throws(() => buildBackup(stored, { now: NOW }), /marks section is missing/, 'never left out silently');
     const marks = await exportMarks({ marks: stored.poMarks, periods: stored.poPeriods, orders }, { salt: 'abcdefghijklmnop' });
     assert.equal(marks.skipped, 0);
     const { file } = buildBackup(stored, { now: NOW, marks: marks.section });
     const text = JSON.stringify(file.poMarks);
-    for (const leak of ['95890', '95872', '95999', 'Fabrikam', 'Contoso', 'Closed one', '100001']) assert.ok(!text.includes(leak), `no ${leak} in the file`);
+    for (const leak of ['95890', '95872', '95999', 'Fabrikam', 'Contoso', 'Closed one', '999001']) assert.ok(!text.includes(leak), `no ${leak} in the file`);
     assert.equal(file.poMarks.items.length, 3);
     assert.equal(file.poMarks.hash, 'sha256(salt, company, PO number, description)');
 
@@ -323,17 +323,17 @@ describe('import', () => {
     assert.deepEqual([added.marks, added.marksLater, added.tags], [2, 1, 1]);
     const next = marksOf(updates.poMarks);
     assert.deepEqual(next.tags.map((tg) => [tg.id, tg.name]), [['g_mine', 'morgan'], ['g_new', 'Receptions']], 'a tag of the same name is the same tag');
-    assert.deepEqual(next.pos['100001|95890'], { fav: true, tags: ['g_mine'], desc: orders[0].description, at: NOW - 5000 });
-    assert.deepEqual(updates.poPeriods['100001|95872'], { start: '2026-10-01', end: '2026-12-31', at: NOW - 3000, desc: orders[1].description });
+    assert.deepEqual(next.pos['999001|95890'], { fav: true, tags: ['g_mine'], desc: orders[0].description, at: NOW - 5000 });
+    assert.deepEqual(updates.poPeriods['999001|95872'], { start: '2026-10-01', end: '2026-12-31', at: NOW - 3000, desc: orders[1].description });
     assert.equal(next.pending.length, 1, 'kept until Talentia shows it');
     assert.deepEqual(applyImport(plan, { templates: new Set(), marks: false }, current, { now: NOW }).updates, {}, 'left unticked: nothing written');
 
     // Talentia shows 95999 later: matched then.
-    const later = [{ company: '100001', number: '95999', description: 'Closed one' }];
+    const later = [{ company: '999001', number: '95999', description: 'Closed one' }];
     const hits = await matchFingerprints(next.pending, later);
     const found = next.pending.map((p, i) => (hits[i] ? { salt: p.salt, ref: p.ref, ...hits[i] } : null)).filter(Boolean);
     const out = resolvePending(updates.poMarks, updates.poPeriods, found);
-    assert.deepEqual([out.resolved, out.marks.pending.length, out.marks.pos['100001|95999'].fav], [1, 0, true]);
+    assert.deepEqual([out.resolved, out.marks.pending.length, out.marks.pos['999001|95999'].fav], [1, 0, true]);
 
     // The same file again adds nothing.
     const now = { poMarks: out.marks, poPeriods: out.periods };
@@ -346,10 +346,10 @@ describe('import', () => {
   it('says what PO Boost\'s limits leave out, and a PO still waiting takes what the same file brings again', async () => {
     const salt = 'abcdefghijklmnop';
     const fileOf = async (stored) => roundTrip(buildBackup(stored, { now: NOW, marks: (await exportMarks({ marks: stored.poMarks }, { salt })).section }).file);
-    const orders = [{ company: '100001', number: '1', description: 'One' }, { company: '100001', number: '2', description: 'Two' }];
+    const orders = [{ company: '999001', number: '1', description: 'One' }, { company: '999001', number: '2', description: 'Two' }];
     const file = await fileOf({ poMarks: { tags: [{ id: 'g_x', name: 'Extra', color: 'red' }, { id: 'g_y', name: 'Tag 1', color: 'red' }], pos: {
-      '100001|1': { fav: false, tags: ['g_x'], desc: 'One', at: 1 },
-      '100001|2': { fav: true, tags: ['g_x', 'g_y'], desc: 'Two', at: 1 },
+      '999001|1': { fav: false, tags: ['g_x'], desc: 'One', at: 1 },
+      '999001|2': { fav: true, tags: ['g_x', 'g_y'], desc: 'Two', at: 1 },
     }, pending: [] } });
     // This browser has 50 tags already, "Tag 1" among them: "Extra" finds no room, nor PO 1 (tagged "Extra" only).
     const current = { poMarks: { tags: Array.from({ length: 50 }, (_, i) => ({ id: `g_${i}`, name: `Tag ${i}`, color: 'blue' })), pos: {}, pending: [] } };
@@ -357,10 +357,10 @@ describe('import', () => {
     plan.marks.matches = await matchFingerprints(plan.marks.items, orders);
     const { updates, added } = applyImport(plan, { templates: new Set(), marks: true }, current, { now: NOW });
     assert.deepEqual([added.marks, added.tags, added.tagsLeftOut, added.marksLeftOut], [1, 0, 1, 1]);
-    assert.deepEqual(marksOf(updates.poMarks).pos['100001|2'], { fav: true, tags: ['g_1'], desc: 'Two', at: 1 });
+    assert.deepEqual(marksOf(updates.poMarks).pos['999001|2'], { fav: true, tags: ['g_1'], desc: 'Two', at: 1 });
 
     // A PO Talentia does not show yet; its tag deleted here, then the same file imported again: the tag comes back on it.
-    const seven = await fileOf({ poMarks: { tags: [{ id: 'g_r', name: 'Receptions', color: 'teal' }], pos: { '100001|7': { fav: true, tags: ['g_r'], desc: 'Seven', at: 1 } }, pending: [] } });
+    const seven = await fileOf({ poMarks: { tags: [{ id: 'g_r', name: 'Receptions', color: 'teal' }], pos: { '999001|7': { fav: true, tags: ['g_r'], desc: 'Seven', at: 1 } }, pending: [] } });
     const first = applyImport(planImport(seven, {}, { now: NOW, unlocked: true }), { templates: new Set(), marks: true }, {}, { now: NOW }).updates;
     const marks = marksOf(first.poMarks);
     const here = { poMarks: deleteTag(marks, marks.tags[0].id) };
@@ -371,25 +371,25 @@ describe('import', () => {
   });
 
   it('carries notes on POs unless left out; a note here is never replaced, and a damaged one refuses the file', () => {
-    const poNotes = { '100001|96101': { text: 'Asked:\n\n  - invoice', at: NOW - 2000 }, '100001|96102': { text: 'Same', at: NOW - 1000 }, '100003|96104': { text: 'New one', at: NOW - 3000 } };
+    const poNotes = { '999001|96101': { text: 'Asked:\n\n  - invoice', at: NOW - 2000 }, '999001|96102': { text: 'Same', at: NOW - 1000 }, '999003|96104': { text: 'New one', at: NOW - 3000 } };
     const file = roundTrip(buildBackup({ poNotes }, { now: NOW }).file);
     assert.deepEqual(file.poNotes, [
-      { company: '100001', number: '96102', text: 'Same', at: new Date(NOW - 1000).toISOString() },
-      { company: '100001', number: '96101', text: 'Asked:\n\n  - invoice', at: new Date(NOW - 2000).toISOString() },
-      { company: '100003', number: '96104', text: 'New one', at: new Date(NOW - 3000).toISOString() },
+      { company: '999001', number: '96102', text: 'Same', at: new Date(NOW - 1000).toISOString() },
+      { company: '999001', number: '96101', text: 'Asked:\n\n  - invoice', at: new Date(NOW - 2000).toISOString() },
+      { company: '999003', number: '96104', text: 'New one', at: new Date(NOW - 3000).toISOString() },
     ], 'latest first, as written');
     assert.ok(!('poNotes' in buildBackup({ poNotes }, { now: NOW, notes: false }).file), 'left out when asked');
     assert.ok(!('poNotes' in buildBackup({}, { now: NOW }).file), 'no section without notes');
 
-    const here = { '100001|96101': { text: 'Mine', at: 1 }, '100001|96102': { text: 'Same', at: 2 } };
+    const here = { '999001|96101': { text: 'Mine', at: 1 }, '999001|96102': { text: 'Same', at: 2 } };
     const plan = planImport(file, { poNotes: here }, { now: NOW, unlocked: true });
     assert.deepEqual([plan.inFile.notes, plan.notes.add.map((n) => n.number), plan.notes.present, plan.notes.differ], [3, ['96104'], 1, 1]);
     assert.ok(!('poNotes' in applyImport(plan, { ...everything(plan), notes: false }, { poNotes: here }, { now: NOW }).updates));
     const { updates, added } = applyImport(plan, { ...everything(plan), notes: true }, { poNotes: here }, { now: NOW });
     assert.equal(added.notes, 1);
-    assert.deepEqual(updates.poNotes, { ...here, '100003|96104': { text: 'New one', at: NOW - 3000 } });
+    assert.deepEqual(updates.poNotes, { ...here, '999003|96104': { text: 'New one', at: NOW - 3000 } });
     // Full here: none of this browser's pushed out for the file's newer ones (1.67.0).
-    const full = Object.fromEntries(Array.from({ length: 2000 }, (_, i) => [`100001|${80000 + i}`, { text: 'Old', at: i + 1 }]));
+    const full = Object.fromEntries(Array.from({ length: 2000 }, (_, i) => [`999001|${80000 + i}`, { text: 'Old', at: i + 1 }]));
     const fullPlan = planImport(file, { poNotes: full }, { now: NOW, unlocked: true });
     const fullOut = applyImport(fullPlan, { ...everything(fullPlan), notes: true }, { poNotes: full }, { now: NOW });
     assert.equal(fullOut.added.notes, 0);
@@ -403,22 +403,22 @@ describe('import', () => {
 
   it('carries the owners of POs kept in this browser (1.66); one here is never replaced, and a damaged one refuses the file', () => {
     const poOwners = {
-      '100001|96101': { login: 'jroe', name: 'Jane ROE', by: { login: 'jdoe', name: 'John DOE' }, on: '2026-11-20', at: NOW - 2000 },
-      '100001|96102': { login: 'mpoe', name: '', by: null, on: '', at: NOW - 1000 },
+      '999001|96101': { login: 'jroe', name: 'Jane ROE', by: { login: 'jdoe', name: 'John DOE' }, on: '2026-11-20', at: NOW - 2000 },
+      '999001|96102': { login: 'mpoe', name: '', by: null, on: '', at: NOW - 1000 },
     };
     const file = roundTrip(buildBackup({ poOwners }, { now: NOW }).file);
     assert.deepEqual(file.poOwners, [
-      { company: '100001', number: '96102', owner: { login: 'mpoe', name: '' }, setBy: null, on: '', at: new Date(NOW - 1000).toISOString() },
-      { company: '100001', number: '96101', owner: { login: 'jroe', name: '' }, setBy: { login: 'jdoe', name: '' }, on: '2026-11-20', at: new Date(NOW - 2000).toISOString() },
+      { company: '999001', number: '96102', owner: { login: 'mpoe', name: '' }, setBy: null, on: '', at: new Date(NOW - 1000).toISOString() },
+      { company: '999001', number: '96101', owner: { login: 'jroe', name: '' }, setBy: { login: 'jdoe', name: '' }, on: '2026-11-20', at: new Date(NOW - 2000).toISOString() },
     ], 'latest first; logins only: colleagues\' names stay in this browser');
-    assert.ok(!('poOwners' in buildBackup({ poOwnerCache: { '100001|96103': { record: { login: 'x' }, readAt: NOW } } }, { now: NOW }).file), 'never those read from Talentia');
-    const here = { '100001|96102': { login: 'other', name: '', at: 1 } };
+    assert.ok(!('poOwners' in buildBackup({ poOwnerCache: { '999001|96103': { record: { login: 'x' }, readAt: NOW } } }, { now: NOW }).file), 'never those read from Talentia');
+    const here = { '999001|96102': { login: 'other', name: '', at: 1 } };
     const plan = planImport(file, { poOwners: here }, { now: NOW, unlocked: true });
     assert.deepEqual([plan.inFile.owners, plan.owners.add.map((o) => o.number), plan.owners.present, plan.owners.differ], [2, ['96101'], 0, 1]);
     const { updates, added } = applyImport(plan, { ...everything(plan), owners: true }, { poOwners: here }, { now: NOW });
     assert.equal(added.owners, 1);
-    assert.deepEqual(updates.poOwners['100001|96101'], { ...poOwners['100001|96101'], name: '', by: { login: 'jdoe', name: '' } });
-    assert.equal(updates.poOwners['100001|96102'].login, 'other', 'kept as here');
+    assert.deepEqual(updates.poOwners['999001|96101'], { ...poOwners['999001|96101'], name: '', by: { login: 'jdoe', name: '' } });
+    assert.equal(updates.poOwners['999001|96102'].login, 'other', 'kept as here');
     for (const bad of [{ ...file.poOwners[0], number: 'PO1' }, { ...file.poOwners[0], owner: { login: 'not a code' } }, { ...file.poOwners[0], owner: null }, 'x']) {
       assert.throws(() => planImport({ ...file, poOwners: [file.poOwners[1], bad] }, {}, { now: NOW, unlocked: true }),
         (err) => err instanceof ImportError && err.code === 'damaged' && err.detail.part === 'owners' && err.detail.index === 2, JSON.stringify(bad));
@@ -426,7 +426,7 @@ describe('import', () => {
   });
 
   it('refuses a damaged fingerprint section', async () => {
-    const stored = { poMarks: { tags: [{ id: 'g_a', name: 'A', color: 'blue' }], pos: { '100001|1': { fav: true, tags: ['g_a'], desc: 'x', at: 1 } }, pending: [] } };
+    const stored = { poMarks: { tags: [{ id: 'g_a', name: 'A', color: 'blue' }], pos: { '999001|1': { fav: true, tags: ['g_a'], desc: 'x', at: 1 } }, pending: [] } };
     const { section } = await exportMarks({ marks: stored.poMarks }, { salt: 'abcdefghijklmnop' });
     const file = roundTrip(buildBackup(stored, { now: NOW, marks: section }).file);
     const item = file.poMarks.items[0];
@@ -453,7 +453,7 @@ describe('import', () => {
   });
 
   it('on the Templates page, takes the templates of a backup and nothing else, whatever is ticked', async () => {
-    const poMarks = { tags: [{ id: 'g_a', name: 'A', color: 'blue' }], pos: { '100001|1': { fav: true, tags: ['g_a'], desc: 'One', at: 1 } }, pending: [] };
+    const poMarks = { tags: [{ id: 'g_a', name: 'A', color: 'blue' }], pos: { '999001|1': { fav: true, tags: ['g_a'], desc: 'One', at: 1 } }, pending: [] };
     const { section } = await exportMarks({ marks: poMarks }, { salt: 'abcdefghijklmnop' });
     const stored = { templates: [tpl('t_1', 'Data')], drafts: { d_1: po({ id: 'd_1' }) }, settings: { lang: 'fr', startPage: 'receipts' }, poMarks };
     const file = roundTrip(buildBackup(stored, { now: NOW, marks: section }).file);
@@ -466,7 +466,7 @@ describe('import', () => {
     const all = planImport(file, {}, { now: NOW, unlocked: true });
     const { updates } = applyImport({ ...all, scope: 'templates' }, ticked, {}, { now: NOW });
     assert.deepEqual(Object.keys(updates), ['templates']);
-    assert.equal(updates.templates[0].draft.company, '100001', 'your own backup keeps its companies');
+    assert.equal(updates.templates[0].draft.company, '999001', 'your own backup keeps its companies');
   });
 
   it('offers the file\'s language only when it differs, and ticks it only for a browser that never chose one', () => {
@@ -483,10 +483,10 @@ describe('import', () => {
     assert.deepEqual(planImport(file, {}, { now: NOW, unlocked: true }).startPage, { value: 'reports', suggested: true });
     assert.deepEqual(planImport(file, { settings: { startPage: 'new' } }, { now: NOW, unlocked: true }).startPage, { value: 'reports', suggested: false });
     assert.equal(planImport(file, { settings: { startPage: 'reports' } }, { now: NOW, unlocked: true }).startPage, null);
-    const current = { settings: { lang: 'fr', startPage: 'new', company: '100001' } };
+    const current = { settings: { lang: 'fr', startPage: 'new', company: '999001' } };
     const plan = planImport(file, current, { language: 'fr', now: NOW, unlocked: true });
     const { updates, added } = applyImport(plan, { templates: new Set(), startPage: true, language: true }, current, { now: NOW });
-    assert.deepEqual(updates.settings, { lang: 'en', startPage: 'reports', company: '100001' }, 'one write, the other settings kept');
+    assert.deepEqual(updates.settings, { lang: 'en', startPage: 'reports', company: '999001' }, 'one write, the other settings kept');
     assert.deepEqual([added.language, added.startPage], ['en', 'reports']);
     assert.equal(planImport({ ...file, preferences: { language: 'en', startPage: 'nowhere' } }, {}, { now: NOW, unlocked: true }).startPage, null, 'a page PO Boost does not know is ignored');
     assert.deepEqual(roundTrip(buildBackup({ settings: { lang: 'en' } }, { now: NOW }).file).preferences, { language: 'en' }, 'none chosen, none written');
@@ -558,9 +558,9 @@ describe('import', () => {
   });
 
   it('keeps codes only from a backup: whatever else it holds is never imported, and what is here wins', () => {
-    const draft = (id, description = id) => ({ ...newDraft({ company: '100001' }), id, description });
+    const draft = (id, description = id) => ({ ...newDraft({ company: '999001' }), id, description });
     const fake = {
-      company: '100001', supplier: { code: 'F0099', label: 'ACME Office Supplies', details: { name: 'ACME', address: ['1 fake street'] } },
+      company: '999001', supplier: { code: 'F0099', label: 'ACME Office Supplies', details: { name: 'ACME', address: ['1 fake street'] } },
       description: 'd9', department: { code: 'IT', label: 'Fake', axes: [{ code: 'X', label: 'Y' }] }, nature: { code: 'AUTRE', label: 'Other', manualReceipt: true },
       lines: [{ category: { code: 'C', label: 'Fake cat', unverified: true }, subcategory: { code: 'S' }, item: { code: 'I', label: 'Fake item' }, description: 'x', quantity: 1, unit: { code: 'J', label: 'Days' }, unitPrice: 5, extra: '<b>' }],
       surprise: { anything: true },
@@ -573,7 +573,7 @@ describe('import', () => {
       drafts: [{ id: 'd1', purchaseOrder: { ...fake, description: 'theirs' } }, { id: 'd9', purchaseOrder: fake, surprise: 1 }],
       sentPurchaseOrders: [{ id: 'h9', draftId: 'other', sentAt: '2026-11-26T00:00:00Z', phase: 'needs_attention', purchaseOrder: fake }],
       recentValues: { supplier: [{ code: 'F0099', label: 'ACME Office Supplies' }] },
-      settings: { lang: 'fr' }, journals: { d9: { phase: 'preparing' } }, lineLists: { '100001|AUTRE': { categories: [{ code: 'FAKE' }] } }, vdocDocs: { 1: {} },
+      settings: { lang: 'fr' }, journals: { d9: { phase: 'preparing' } }, lineLists: { '999001|AUTRE': { categories: [{ code: 'FAKE' }] } }, vdocDocs: { 1: {} },
     };
     const plan = planImport(file, current, { language: 'en', now: NOW, unlocked: true });
     assert.deepEqual(plan.templates.map((x) => [x.name, x.status]), [['Theirs', 'present'], ['Team', 'new']]);

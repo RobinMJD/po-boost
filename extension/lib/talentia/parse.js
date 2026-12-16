@@ -258,7 +258,7 @@ export function attachmentOf(row) {
     id: String(row?.id ?? ''), name: String(row?.name ?? ''), size: Number.isFinite(size) && size > 0 ? size : null,
     mimeType: String(row?.mimeType ?? ''), createdBy: String(row?.createdBy ?? ''), createdAt: Date.parse(at) || null,
     entityId: String(row?.entityId ?? ''),
-    // A link Talentia holds in place of a file (an invoice's, to Yooz: observed 2026-11-30); never a path on its server.
+    // A link Talentia holds in place of a file (an invoice's, to the service it was captured in: observed 2026-11-30); never a path on its server.
     link: /^https:\/\//.test(String(row?.attachment ?? '')) ? String(row.attachment) : null,
   };
 }

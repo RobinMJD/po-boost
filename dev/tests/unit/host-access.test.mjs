@@ -3,7 +3,7 @@
 import { describe, it, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { patternOf, reconcileOrigins } from '../../../extension/lib/host-access.js';
-import { parseOrgSettings } from '../../../extension/lib/org-config.js';
+import { parseOrgSettings, MAX_ORG_BYTES } from '../../../extension/lib/org-config.js';
 
 // The setup's link reading (views/setup.js), which imports PO Boost's start (org.js): read without settings here.
 const { readOrgLink } = await import('../../../extension/views/setup.js');
@@ -119,6 +119,19 @@ describe('host access: a settings link', () => {
     assert.deepEqual((await readOrgLink(LINK)).problems.map((p) => p.key), ['org.err.urlRedirect']);
     fakeBrowser({ answer: () => ({ ...ok(file()), redirected: true }) });
     assert.deepEqual((await readOrgLink(LINK)).problems.map((p) => p.key), ['org.err.urlRedirect']);
+  });
+
+  it('reads no more of an answer than settings can be, Content-Length said or not (1.81)', async () => {
+    let pulled = 0;
+    let cancelled = false;
+    const endless = () => new Response(new ReadableStream({
+      pull(c) { pulled += 64 * 1024; c.enqueue(new Uint8Array(64 * 1024).fill(32)); },
+      cancel() { cancelled = true; },
+    }));
+    fakeBrowser({ answer: endless });
+    assert.deepEqual((await readOrgLink(LINK)).problems.map((p) => p.key), ['org.err.tooLarge']);
+    assert.equal(cancelled, true, 'the rest is not read');
+    assert.ok(pulled <= MAX_ORG_BYTES + 3 * 64 * 1024, `read ${pulled} bytes`);
   });
 
   it('a link that needs signing in (401, 403) says to save the file and load it; other errors stay as they were (1.72)', async () => {

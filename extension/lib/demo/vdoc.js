@@ -69,9 +69,9 @@ export function vdocRecord(order) {
     docId: order.docId, process: 'Validation des commandes', reference: `CDE_${date.slice(6)}_${date.slice(3, 5)}_${String(order.raw.numeroEngagement).padStart(6, '0')}`,
     // Who created it in Talentia, as VDoc names them (1.66: made-up, lib/demo/people.js).
     circuit: [DIRECT_REPORT], directReport: DIRECT_REPORT, creator: vdocNameOf(order.raw.createdBy) || VDOC_USER, comments: {}, address: ['1 rue de la Paix', '75002 PARIS'],
-    costCenter: 'C90001 - MOCK COST CENTER', project: 'P90000 - Projet par défaut', supplierEmail: '',
+    costCenter: 'CC-TEST-1 - MOCK COST CENTER', project: 'PRJ-TEST - Projet par défaut', supplierEmail: '',
     budget: {
-      global: [{ name: 'C90001 / P90000', budget: 500000, committed: 120000 + amount }],
+      global: [{ name: 'CC-TEST-1 / PRJ-TEST', budget: 500000, committed: 120000 + amount }],
       categories: [{ name: '7) Honoraires', budget: 200000, committed: 90000 + amount }],
     },
     ...base, ...(order.vdoc || {}),

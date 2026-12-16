@@ -7,8 +7,8 @@ import {
 
 // As listed on 2026-12-02 (its text shortened): fields as Talentia's list sends them.
 const row = {
-  textAttachmentType: 'NOTE', headers: '100001;;2;96101', lastModifiedDate: 1796215026827, entityType: 'EngEngagementEntete', lastModifiedBy: 'unknown',
-  entityId: '90061001', textAttachmentStatus: 'NOTE', creationDate: 1796214932793, filter: 'UG01', textAttachment: 'Phase\r\n2', createdBy: 'unknown',
+  textAttachmentType: 'NOTE', headers: '999001;;2;96101', lastModifiedDate: 1796215026827, entityType: 'EngEngagementEntete', lastModifiedBy: 'unknown',
+  entityId: '90061001', textAttachmentStatus: 'NOTE', creationDate: 1796214932793, filter: 'TESTUNIT', textAttachment: 'Phase\r\n2', createdBy: 'unknown',
   dateDebut: 1795993200000, name: 'Suivi du projet', dateFin: 190288306800000, id: 2,
 };
 
@@ -16,7 +16,7 @@ describe('shared notes', () => {
   it('reads a text as Talentia lists it: Paris days, no end when it says a far-off day, never who wrote it', () => {
     assert.deepEqual(sharedNoteOf(row), {
       id: '2', title: 'Suivi du projet', text: 'Phase\n2', cut: false, from: '2026-11-30', until: null, createdAt: 1796214932793, modifiedAt: 1796215026827,
-      entityId: '90061001', entityType: 'EngEngagementEntete', number: '96101', company: '100001', key: '100001__2_96101', type: 'NOTE', status: 'NOTE',
+      entityId: '90061001', entityType: 'EngEngagementEntete', number: '96101', company: '999001', key: '999001__2_96101', type: 'NOTE', status: 'NOTE',
     });
     assert.equal(sharedNoteOf({ ...row, dateFin: 1803769200000 }).until, '2027-02-28');
     assert.equal(sharedNoteOf({ ...row, id: 'x' }), null);
@@ -49,15 +49,15 @@ describe('shared notes', () => {
     assert.equal(isNoteOf(note, { ...order, number: '96102' }), false);
     // Moved to the working copy by the PO's view (observed 2026-12-04): keyed by its header, not the PO's id; still the
     // PO's, unless that list must be the PO's own.
-    const moved = sharedNoteOf({ ...row, entityType: 'EngEngagementEnteteTravail', entityId: '100001__2_96101' });
+    const moved = sharedNoteOf({ ...row, entityType: 'EngEngagementEnteteTravail', entityId: '999001__2_96101' });
     assert.equal(isNoteOf(moved, order), true);
-    assert.equal(isNoteOf(moved, { ...order, company: '100001' }, 'EngEngagementEnteteTravail'), true);
+    assert.equal(isNoteOf(moved, { ...order, company: '999001' }, 'EngEngagementEnteteTravail'), true);
     assert.equal(isNoteOf(moved, order, 'EngEngagementEntete'), false);
     assert.equal(isNoteOf(note, order, 'EngEngagementEnteteTravail'), false);
     assert.equal(isNoteOf(moved, { ...order, number: '96102' }), false, 'another PO');
-    assert.equal(isNoteOf(moved, { ...order, company: '100003' }), false, 'another company');
+    assert.equal(isNoteOf(moved, { ...order, company: '999003' }), false, 'another company');
     assert.equal(isNoteOf({ ...moved, entityId: '90061001' }, order), false, 'the key must be its header\'s');
-    assert.equal(isNoteOf({ ...moved, entityId: '100001__2_96102' }, order), false);
+    assert.equal(isNoteOf({ ...moved, entityId: '999001__2_96102' }, order), false);
     assert.equal(isNoteOf(sharedNoteOf({ ...row, entityType: 'EngEngagementEnteteTravail', entityId: '', headers: '' }), order), false, 'no header: never the PO\'s');
     assert.equal(isNoteOf({ ...note, entityType: 'PieceComptable' }, order), false);
     assert.equal(isNoteOf({ ...note, number: '' }, order), true, 'no number in its header: by id');

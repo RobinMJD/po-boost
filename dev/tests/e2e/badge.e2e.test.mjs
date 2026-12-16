@@ -40,21 +40,23 @@ after(async () => {
   await mock?.close();
 });
 
-// The icon as the browser shows it, read from PO Boost's page (a reload may be under way: asked again then).
-const iconNow = async () => {
+// Something read from PO Boost's page; a reload may be under way ("Delete all data" starts PO Boost afresh): asked again then.
+const settled = async (fn, arg) => {
   for (let i = 0; ; i++) {
     try {
-      return await app.evaluate(async () => ({
-        text: await chrome.action.getBadgeText({}), title: await chrome.action.getTitle({}), color: await chrome.action.getBadgeBackgroundColor({}),
-      }));
+      return await app.evaluate(fn, arg);
     } catch (err) {
-      if (i > 20) throw err;
+      if (i > 20 || !/context was destroyed|navigat|Target closed/i.test(err?.message || '')) throw err;
       await new Promise((resolve) => setTimeout(resolve, 200));
     }
   }
 };
-const stored = (keys) => app.evaluate((k) => chrome.storage.local.get(k), keys);
-const alarmsNow = async () => (await app.evaluate(() => chrome.alarms.getAll())).filter((a) => [REMINDER_ALARM, BADGE_ALARM].includes(a.name));
+// The icon as the browser shows it.
+const iconNow = () => settled(async () => ({
+  text: await chrome.action.getBadgeText({}), title: await chrome.action.getTitle({}), color: await chrome.action.getBadgeBackgroundColor({}),
+}));
+const stored = (keys) => settled((k) => chrome.storage.local.get(k), keys);
+const alarmsNow = async () => (await settled(() => chrome.alarms.getAll())).filter((a) => [REMINDER_ALARM, BADGE_ALARM].includes(a.name));
 const reminderAlarm = async () => (await alarmsNow()).find((a) => a.name === REMINDER_ALARM) || null;
 const rgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
 
@@ -147,7 +149,7 @@ test('the reminder asks the browser\'s permission from the click: unanswered or 
     await app.evaluate(async ([key, today]) => {
       await window.__poBoost.saveSettings({ receiptReminder: { on: true, days: 2, time: '00:00' } });
       await chrome.storage.local.set({ [key]: {
-        v: 1, at: Date.now(), company: '100001', month: today.slice(0, 7), deadline: today, receipts: 3, approvals: null, soon: 10,
+        v: 1, at: Date.now(), company: '999001', month: today.slice(0, 7), deadline: today, receipts: 3, approvals: null, soon: 10,
         texts: { title: 'PO Boost — 3 receipts due by today', notifyTitle: 'Receipts to do', notify: '3 receipts due by today', open: 'Open PO Boost', asOf: '' },
       } });
     }, [BADGE_KEY, today]);
@@ -232,7 +234,7 @@ test('the reminder at its time: the receipts due, as of when, once a day; never 
   const today = localDay();
   // Written and read from PO Boost's page (the worker, maybe asleep, is woken by the change as in use).
   const state = (receipts, hoursAgo) => ({
-    v: 1, at: Date.now() - hoursAgo * 3600e3, company: '100001', month: today.slice(0, 7), deadline: today, receipts, approvals: null, soon: 10,
+    v: 1, at: Date.now() - hoursAgo * 3600e3, company: '999001', month: today.slice(0, 7), deadline: today, receipts, approvals: null, soon: 10,
     texts: { title: `PO Boost — ${receipts} receipts due by today`, notifyTitle: 'Receipts to do', notify: `${receipts} receipts due by today`, open: 'Open PO Boost', asOf: 'as of yesterday' },
   });
   const notes = () => app.evaluate(() => chrome.notifications.getAll());

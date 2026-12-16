@@ -7,7 +7,7 @@ PO Boost 1.70 links purchase orders to one another: a PO renewed, replaced or sp
 Title: `PO Boost · Commandes liées / Linked POs` (one per PO). Text, five lines (line breaks as Talentia keeps them):
 
 ```
-Précédente(s) / Previous : 97001, 96990 (100002)
+Précédente(s) / Previous : 97001, 96990 (999002)
 Suivante(s) / Next : 97010
 Défini par / Set by : John DOE (jdoe), 2026-12-11
 Géré par PO Boost : modifiez-le depuis PO Boost. / Managed by PO Boost: change it from PO Boost.

@@ -105,7 +105,7 @@ async function cappedBlob(res, max) {
 }
 
 // The body of `res` as text (UTF-8, as res.text() reads it), read as cappedBlob() reads it; null past `max` bytes.
-async function cappedText(res, max) {
+export async function cappedText(res, max) {
   if (!res.body?.getReader) {
     const text = await res.text();
     return new TextEncoder().encode(text).length > max ? null : text;

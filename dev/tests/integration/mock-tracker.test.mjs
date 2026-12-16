@@ -17,7 +17,7 @@ const post = async (path, body, extra = {}) => {
   return { status: res.status, json: await res.json().catch(() => null) };
 };
 const ack = (fields = {}) => ({
-  schema: 'companion.receipt', version: 1, company: '100001', poNumber: '97660',
+  schema: 'companion.receipt', version: 1, company: '999001', poNumber: '97660',
   lines: [{ lineId: '9766001', unit: 'day', quantity: null, planRef: 'rp_h', planRevision: 1 }], outcome: 'auto_receipt', talentiaUser: 'jdoe', verified: false, ...fields,
 });
 const snapshot = async (doc) => {
@@ -41,8 +41,8 @@ describe('the mock tracker and POs received automatically (0.34.0)', () => {
     const features = async () => (await (await fetch(`${tracker.origin}/api/po-boost/manifest`, { headers: headers() })).json()).features;
     assert.deepEqual(await features(), ['finalReceipt', 'somethingLater']);
     assert.equal((await post('/api/po-boost/receipts', ack(), { 'idempotency-key': 'rp_h:1:auto_receipt' })).status, 400);
-    assert.equal((await snapshot(doc('1.3', [{ company: '100001', poNumber: '97660', autoReceipt: true }]))).status, 400);
-    assert.equal((await snapshot(doc('1.2', [{ company: '100001', poNumber: '97660' }]))).status, 200, '1.2 as before');
+    assert.equal((await snapshot(doc('1.3', [{ company: '999001', poNumber: '97660', autoReceipt: true }]))).status, 400);
+    assert.equal((await snapshot(doc('1.2', [{ company: '999001', poNumber: '97660' }]))).status, 200, '1.2 as before');
     tracker.setScenario({ autoReceipt: true });
     assert.deepEqual(await features(), ['finalReceipt', 'autoReceipt', 'somethingLater']);
   });
@@ -68,7 +68,7 @@ describe('the mock tracker and POs received automatically (0.34.0)', () => {
 
   it('a 1.3 snapshot applied marks its POs; a later false clears the mark; a marked PO is never offered', async () => {
     const month = new Date().toISOString().slice(0, 7);
-    tracker.setPlan({ schema: 'companion.receipt-plan', version: 1, month, items: [{ ref: 'rp_h', revision: 1, status: 'approved', company: '100001', poNumber: '97660', lineId: '9766001', unit: 'day', quantity: 1 }] });
+    tracker.setPlan({ schema: 'companion.receipt-plan', version: 1, month, items: [{ ref: 'rp_h', revision: 1, status: 'approved', company: '999001', poNumber: '97660', lineId: '9766001', unit: 'day', quantity: 1 }] });
     const plan = async (q = '') => fetch(`${tracker.origin}/api/po-boost/receipt-plan?month=${month}${q}`, { headers: headers() });
     const apply = async (pos) => {
       const r = await snapshot(doc('1.3', pos));
@@ -76,11 +76,11 @@ describe('the mock tracker and POs received automatically (0.34.0)', () => {
       assert.equal(r.json.report.parse.schemaVersion, '1.3');
       assert.equal((await post(`/api/talentia/snapshots/${r.json.id}/apply`, {})).status, 200);
     };
-    assert.equal((await snapshot(doc('1.3', [{ company: '100001', poNumber: '97660', autoReceipt: 'yes' }]))).status, 400, 'a boolean');
-    await apply([{ company: '100001', poNumber: '97660', autoReceipt: true }]);
+    assert.equal((await snapshot(doc('1.3', [{ company: '999001', poNumber: '97660', autoReceipt: 'yes' }]))).status, 400, 'a boolean');
+    await apply([{ company: '999001', poNumber: '97660', autoReceipt: true }]);
     assert.deepEqual((await (await plan()).json()).items, []);
     assert.equal((await plan('&po=97660')).status, 404, 'a scope naming only it');
-    await apply([{ company: '100001', poNumber: '97660', autoReceipt: false }]);
+    await apply([{ company: '999001', poNumber: '97660', autoReceipt: false }]);
     assert.deepEqual((await (await plan()).json()).items.map((x) => x.ref), ['rp_h']);
   });
 });

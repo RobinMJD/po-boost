@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
   parseOrgSettings, exportOrgSettings, formatOrgSettings, storedOrgSettings, addressOf, orgOrigins, lineSeedsOf, vdocOrdersUrl,
-  isTalentiaCloud, demoOrgSettings, DEMO_ORIGIN, MAX_ORG_BYTES, plainHost, settingsLinkOf,
+  isTalentiaCloud, demoOrgSettings, DEMO_ORIGIN, MAX_ORG_BYTES, plainHost, settingsLinkOf, DEMO_INVOICE_LINKS,
 } from '../../../extension/lib/org-config.js';
 import { setVdocSettings, vdocDocumentPath, vdocListPath, isFinalVdocState, isMailVdocStage } from '../../../extension/lib/vdoc/settings.js';
 import { setLineSeeds, seededLineList, lineListKey } from '../../../extension/lib/talentia/line-seed.js';
@@ -58,12 +58,12 @@ describe('organization settings', () => {
     assert.deepEqual(keys(parseOrgSettings({ ...minimal, vdoc: { url: 'https://vdoc.example', ordersApp: 'orders', process: 'P', listBlock: 'L' } })),
       ['org.err.vdocLabel', 'org.err.vdocLabel'], 'list title and sent state are needed');
     assert.deepEqual(keys(parseOrgSettings({ ...minimal, vdoc: { ...vdocOk, ordersApp: '../x' } })), ['org.err.vdocName'], 'never a path');
-    assert.deepEqual(keys(parseOrgSettings({ ...minimal, lineLists: [{ company: '100001', nature: 'OTHER', field: 'item', category: 'C', items: [['I', 'Item']] }] })),
+    assert.deepEqual(keys(parseOrgSettings({ ...minimal, lineLists: [{ company: '999001', nature: 'OTHER', field: 'item', category: 'C', items: [['I', 'Item']] }] })),
       ['org.err.listParent']);
-    assert.deepEqual(keys(parseOrgSettings({ ...minimal, lineLists: [{ company: '100001', nature: 'OTHER', field: 'colour', items: [['I', 'Item']] }] })), ['org.err.listField']);
+    assert.deepEqual(keys(parseOrgSettings({ ...minimal, lineLists: [{ company: '999001', nature: 'OTHER', field: 'colour', items: [['I', 'Item']] }] })), ['org.err.listField']);
     // Names every object has (1.64.1): not a field either.
     for (const field of ['constructor', '__proto__', 'toString']) {
-      assert.deepEqual(keys(parseOrgSettings({ ...minimal, lineLists: [{ company: '100001', nature: 'OTHER', field, items: [['I', 'Item']] }] })), ['org.err.listField'], field);
+      assert.deepEqual(keys(parseOrgSettings({ ...minimal, lineLists: [{ company: '999001', nature: 'OTHER', field, items: [['I', 'Item']] }] })), ['org.err.listField'], field);
     }
     // What is stored is checked again as it is read.
     assert.equal(storedOrgSettings({ talentia: { url: 'http://acme.example', signInName: 'acme' } }), null);
@@ -98,10 +98,10 @@ describe('organization settings', () => {
     assert.equal(isFinalVdocState('Order email sent'), false, 'without settings: no VDoc');
     setLineSeeds(lineSeedsOf(settings));
     try {
-      const items = seededLineList(lineListKey('100001', 'OTHER', 'fkArticle', { fkCategorie: 'CONSULTING', fkFamille: 'CONS_IT' }));
-      assert.deepEqual(items.items, [{ code: 'ITSERVICES', label: 'IT services', account: '600000', unit: '' }]);
-      assert.deepEqual(seededLineList(lineListKey('100001', 'OTHER', 'fkUniteOeuvre')).items.map((u) => u.code), ['D', 'H', 'U']);
-      assert.equal(seededLineList(lineListKey('100002', 'OTHER', 'fkUniteOeuvre')), null);
+      const items = seededLineList(lineListKey('999001', 'OTHER', 'fkArticle', { fkCategorie: 'CONSULTING', fkFamille: 'CONS_IT' }));
+      assert.deepEqual(items.items, [{ code: 'ITSERVICES', label: 'IT services', account: '000000', unit: '' }]);
+      assert.deepEqual(seededLineList(lineListKey('999001', 'OTHER', 'fkUniteOeuvre')).items.map((u) => u.code), ['D', 'H', 'U']);
+      assert.equal(seededLineList(lineListKey('999002', 'OTHER', 'fkUniteOeuvre')), null);
     } finally {
       setLineSeeds({});
     }
@@ -187,5 +187,37 @@ describe('organization settings', () => {
     assert.equal(ssoLoginUrl('https://acme.finance.talentiacloud.com/x', 'acme'),
       'https://acme.finance.talentiacloud.com/talentiaAuth/sso/acme/login?url=https://acme.finance.talentiacloud.com/talentiaAdmin/authentification.jsf&http-method=POST');
     assert.throws(() => ssoLoginUrl('https://acme.finance.talentiacloud.com', '../x'));
+  });
+
+  it('reads the VDoc labels the settings name otherwise (1.81): known keys only, each a short text', () => {
+    assert.equal(parseOrgSettings({ ...minimal, vdoc: vdocOk }).settings.vdoc.labels, undefined, 'none unless said');
+    const { settings, problems } = parseOrgSettings({ ...minimal, vdoc: { ...vdocOk, labels: { 'list.costCenter': ' Test  centre ', 'later.key': 'x' } } });
+    assert.equal(problems, undefined);
+    assert.deepEqual(settings.vdoc.labels, { 'list.costCenter': 'Test centre' }, 'trimmed, unknown keys dropped');
+    assert.deepEqual(parseOrgSettings(formatOrgSettings(exportOrgSettings(settings))).settings.vdoc.labels, settings.vdoc.labels, 'exported and read again');
+    for (const bad of [[], 'x', { 'doc.lines': '' }, { 'doc.lines': 'x'.repeat(121) }, { 'doc.lines': { a: 1 } }]) {
+      assert.deepEqual(keys(parseOrgSettings({ ...minimal, vdoc: { ...vdocOk, labels: bad } })), ['org.err.vdocLabels'], JSON.stringify(bad));
+    }
+  });
+
+  it('reads the invoice services an invoice may be opened in (1.81): none built in, never Talentia\'s or VDoc\'s sites', () => {
+    const v2 = { version: 2, ...minimal, vdoc: vdocOk };
+    const inv = { name: 'Invoices', hosts: ['*.Invoices.example.com', 'invoices.example.com'], pathPrefix: '/core/document/view' };
+    assert.equal(parseOrgSettings(v2).settings.invoiceLinks, undefined, 'none unless said');
+    const { settings, problems } = parseOrgSettings({ ...v2, invoiceLinks: [inv] });
+    assert.equal(problems, undefined);
+    assert.deepEqual(settings.invoiceLinks, [{ name: 'Invoices', hosts: ['*.invoices.example.com', 'invoices.example.com'], pathPrefix: '/core/document/view/' }]);
+    assert.deepEqual(parseOrgSettings(formatOrgSettings(exportOrgSettings(settings))).settings.invoiceLinks, settings.invoiceLinks, 'exported and read again');
+    assert.deepEqual(keys(parseOrgSettings({ ...minimal, version: 1, invoiceLinks: [inv] })), ['org.err.invoiceLinksVersion']);
+    for (const bad of [
+      {}, [{ ...inv, name: '' }], [{ ...inv, hosts: [] }], [{ ...inv, hosts: ['*.com'] }], [{ ...inv, hosts: ['localhost'] }], [{ ...inv, hosts: ['[::1]'] }],
+      [{ ...inv, hosts: ['https://invoices.example.com'] }], [{ ...inv, hosts: ['invoices.example.com:8443'] }],
+      [{ ...inv, hosts: ['acme.finance.talentiacloud.com'] }], [{ ...inv, hosts: ['*.talentiacloud.com'] }], [{ ...inv, hosts: ['vdoc.example'] }],
+      [{ ...inv, pathPrefix: '/talentiafinance/x' }], [{ ...inv, pathPrefix: 'doc' }], [{ ...inv, pathPrefix: '/doc/../x' }], [{ ...inv, pathPrefix: '/doc?x' }],
+      Array.from({ length: 6 }, () => inv),
+    ]) assert.deepEqual(keys(parseOrgSettings({ ...v2, invoiceLinks: bad })), ['org.err.invoiceLinks'], JSON.stringify(bad));
+    // The demo's: a made-up service, at an address that cannot exist.
+    assert.deepEqual(demoOrgSettings({ talentia: { url: DEMO_ORIGIN, signInName: 'acme' }, vdoc: { ...vdocOk, url: DEMO_ORIGIN } }).invoiceLinks, DEMO_INVOICE_LINKS);
+    assert.ok(DEMO_INVOICE_LINKS.every((l) => l.hosts.every((h) => h.endsWith('.invalid'))));
   });
 });

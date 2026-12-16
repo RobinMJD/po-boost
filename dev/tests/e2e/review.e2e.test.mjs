@@ -29,9 +29,9 @@ const month = localMonth(now);
 const lastMonthDay = localDay(new Date(now.getFullYear(), now.getMonth(), 0));
 const SERVICE = {
   id: 'example-tracker', name: { en: 'Example tracker', fr: 'Suivi exemple' }, origin: 'https://tracker.example.com', manifest: '/api/po-boost/v1/manifest',
-  channel: 'companion/1', auth: 'session', features: { receivePlan: 'allow', sendReceipts: 'allow', peopleNames: 'allow' }, scope: { companies: ['100001'], suppliers: ['F900607'] },
+  channel: 'companion/1', auth: 'session', features: { receivePlan: 'allow', sendReceipts: 'allow', peopleNames: 'allow' }, scope: { companies: ['999001'], suppliers: ['SUP-TEST-1'] },
 };
-const approved = (n, fields) => ({ numeroEngagement: n, libelle: `Plan ${n}`, statusEngagement: '2', fkFournisseur: 'F900607', raisonSocialeTiers: 'NORTHWIND IT', dateEngagement: lastMonthDay, ...fields });
+const approved = (n, fields) => ({ numeroEngagement: n, libelle: `Plan ${n}`, statusEngagement: '2', fkFournisseur: 'SUP-TEST-1', raisonSocialeTiers: 'NORTHWIND IT', dateEngagement: lastMonthDay, ...fields });
 const ORDERS = [
   // Two day lines: the first with 5 days received.
   approved('97601', { montantEngage: 30000, montantReception: 4000, dateReception: lastMonthDay, receptionBy: 'jdoe',
@@ -50,7 +50,7 @@ const orderOf = (po) => mock.state.orders.find((o) => o.raw.numeroEngagement ===
 const lineOf = (po, i = 0) => String(orderOf(po).lines[i].id);
 
 function planFile() {
-  const item = (ref, po, fields) => ({ ref, revision: 1, company: '100001', poNumber: po, lineId: lineOf(po), unit: 'day', lineReceivedAtPlan: 0, ...fields });
+  const item = (ref, po, fields) => ({ ref, revision: 1, company: '999001', poNumber: po, lineId: lineOf(po), unit: 'day', lineReceivedAtPlan: 0, ...fields });
   return {
     schema: 'companion.receipt-plan', version: 1, month, generatedAt: planGeneratedAt(),
     items: [
@@ -59,7 +59,7 @@ function planFile() {
       item('rp_c', '97610', { status: 'approved', quantity: 3, lineReceivedAtPlan: 5 }),
       item('rp_d', '97620', { status: 'approved', quantity: 2, lineReceivedAtPlan: 6 }),
       item('rp_e', '97630', { status: 'confirmed', quantity: 8 }),
-      { ref: 'rp_f', revision: 1, status: 'approved', company: '100002', poNumber: '97699', lineId: '1', unit: 'day', quantity: 2, lineReceivedAtPlan: 0 },
+      { ref: 'rp_f', revision: 1, status: 'approved', company: '999002', poNumber: '97699', lineId: '1', unit: 'day', quantity: 2, lineReceivedAtPlan: 0 },
     ],
   };
 }
@@ -121,7 +121,7 @@ test('new settings pasted (Replace all): refused when not understood; shown befo
   await setup.getByTestId('setup-next').click();
   assert.match(await setup.getByTestId('setup-problems').innerText(), /JSON|read/i);
   const changed = mockOrganization(mock.url, {
-    revision: 5, services: [{ ...SERVICE, origin: 'https://tracker2.example.com', features: { ...SERVICE.features, settingsRefresh: 'allow' }, scope: { companies: ['100001', '100002'], suppliers: ['F900607'] } }],
+    revision: 5, services: [{ ...SERVICE, origin: 'https://tracker2.example.com', features: { ...SERVICE.features, settingsRefresh: 'allow' }, scope: { companies: ['999001', '999002'], suppliers: ['SUP-TEST-1'] } }],
   });
   await setup.getByTestId('setup-paste').fill(JSON.stringify(changed));
   await setup.getByTestId('setup-next').click();
@@ -172,7 +172,7 @@ test('a plan file reviewed: ready lines ticked, one to check unticked, one block
   assert.match(await line('rp_c').getByTestId('rv-checks').innerText(), new RegExp(`already entered this month, on ${today} by John DOE \\(2 days\\)`));
   assert.match(await line('rp_d').getByTestId('rv-checks').innerText(), /More than is left on the line \(0\.5 left\)/);
   assert.match(await review.getByTestId('rv-waiting').innerText(), /Waiting for approval in Example tracker: PO 97630/);
-  assert.match(await review.getByTestId('rv-not-found').innerText(), /PO 97699 \(company 100002\)/);
+  assert.match(await review.getByTestId('rv-not-found').innerText(), /PO 97699 \(company 999002\)/);
   assert.equal(await review.getByTestId('rv-send-next').innerText(), 'Send results to Example tracker\nReport blocked lines');
   assert.equal(await review.getByTestId('rv-report-blocked').isChecked(), false, 'blocked lines reported only when asked');
   assert.equal(await review.getByTestId('rv-send').isChecked(), true, 'ticked unless unticked');
@@ -238,21 +238,21 @@ test('a plan file reviewed: ready lines ticked, one to check unticked, one block
   await review.getByTestId('rv-copy').click();
   const [copied] = await app.evaluate(() => window.__copied);
   assert.equal(copied.split('\n')[0], `Receipts from the plan of Example tracker, ${month}, dated ${today}`);
-  assert.match(copied, /PO 97601 \(100001\) · Architect - days · 3\.5 days · Received: checked in Talentia/);
-  assert.match(copied, /PO 97620 \(100001\) · Change manager - days · — · Blocked: More than is left/);
+  assert.match(copied, /PO 97601 \(999001\) · Architect - days · 3\.5 days · Received: checked in Talentia/);
+  assert.match(copied, /PO 97620 \(999001\) · Change manager - days · — · Blocked: More than is left/);
   // Export: a sheet of the results.
   const [download] = await Promise.all([app.waitForEvent('download'), review.getByTestId('rv-export-csv').click()]);
   assert.match(download.suggestedFilename(), new RegExp(`^PO Boost - Receipts from the plan ${month}_\\d{4}-\\d{2}-\\d{2}_\\d{2}-\\d{2}-\\d{2}\\.csv$`));
   const csv = await readFile(await download.path(), 'utf8');
   const row = csv.split(/\r?\n/).find((l) => l.includes('Architect - days'));
-  assert.match(row, /^97601[,;]100001[,;]Architect - days[,;]\d+[,;]day[,;]4(\.00?)?[,;]3[.,]50?[,;]Received[,;]checked in Talentia[,;]Correction$/);
+  assert.match(row, /^97601[,;]999001[,;]Architect - days[,;]\d+[,;]day[,;]4(\.00?)?[,;]3[.,]50?[,;]Received[,;]checked in Talentia[,;]Correction$/);
   // The receipt Talentia confirmed waits in this browser for the service (its site not allowed: no tab), days only.
   assert.equal(await review.getByTestId('rv-sent').getAttribute('data-state'), 'stopped');
   assert.equal(await review.getByTestId('rv-sent').getAttribute('data-key'), 'svc.err.noTab');
   const outbox = await app.evaluate(async () => (await chrome.storage.local.get('serviceOutbox')).serviceOutbox);
   assert.deepEqual(outbox.map((e) => [e.kind, e.status, e.service, e.body.poNumber, e.body.reason, e.body.lines.map((l) => [l.planRef, l.quantity])]),
     [['receipt', 'waiting', 'example-tracker', '97601', 'correction', [['rp_a', 6], ['rp_b', 3.5]]]]);
-  assert.match(outbox[0].key, new RegExp(`^100001:97601:r\\d+:${today}:[0-9a-f]{12}$`));
+  assert.match(outbox[0].key, new RegExp(`^999001:97601:r\\d+:${today}:[0-9a-f]{12}$`));
   assert.equal(/amount|price/i.test(JSON.stringify(outbox)), false);
   await review.getByTestId('rv-done-close').click();
   await review.waitFor({ state: 'detached' });

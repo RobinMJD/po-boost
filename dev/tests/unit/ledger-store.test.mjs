@@ -42,11 +42,11 @@ const { KEYS, LEDGER_META, LEDGER_BUCKETS, ledgerBucketKey, ledgerBucketOf, spli
 const DAY = 864e5;
 const NOW = Date.parse('2026-11-27T12:00:00');
 const po = (n, extra = {}) => ({
-  number: String(n), company: '100001', description: `Made-up PO ${n} - consulting days`, date: '2026-06-15', supplierCode: 'F900607', supplierName: 'NORTHWIND IT',
-  department: 'IT_DIGITAL', nature: 'AUTRE', requester: 'jdoe', createdBy: 'JDOE', mine: true, amount: 1000 + n, received: 0, invoiced: 0, status: '2',
-  raw: { fkAxe0: 'C90010', fkAxe1: 'P90000', dateValidation: '2026-06-16', isSolde: 'false', isBloque: 'false', dateReception: '', receptionBy: '' }, ...extra,
+  number: String(n), company: '999001', description: `Made-up PO ${n} - consulting days`, date: '2026-06-15', supplierCode: 'SUP-TEST-1', supplierName: 'NORTHWIND IT',
+  department: 'TEST-ENTITY', nature: 'AUTRE', requester: 'jdoe', createdBy: 'JDOE', mine: true, amount: 1000 + n, received: 0, invoiced: 0, status: '2',
+  raw: { fkAxe0: 'CC-TEST', fkAxe1: 'PRJ-TEST', dateValidation: '2026-06-16', isSolde: 'false', isBloque: 'false', dateReception: '', receptionBy: '' }, ...extra,
 });
-const ledgerOfSize = (n, now = NOW) => recordOrders(null, Array.from({ length: n }, (_, i) => po(90000 + i)), { company: '100001', now });
+const ledgerOfSize = (n, now = NOW) => recordOrders(null, Array.from({ length: n }, (_, i) => po(90000 + i)), { company: '999001', now });
 const stored = async () => area.get(null);
 
 beforeEach(async () => {
@@ -58,8 +58,8 @@ beforeEach(async () => {
 
 describe('the ledger in buckets', () => {
   it('splits a ledger by a stable hash of each PO\'s key, and joins it back whole', () => {
-    assert.deepEqual(['100001|90000', '100001|90001', '200002|12345'].map(ledgerBucketOf), [24, 43, 2], 'the same in every version');
-    const ledger = { ...ledgerOfSize(300), full: { 100001: NOW } };
+    assert.deepEqual(['999001|90000', '999001|90001', '200002|12345'].map(ledgerBucketOf), [42, 61, 2], 'the same in every version');
+    const ledger = { ...ledgerOfSize(300), full: { 999001: NOW } };
     const { meta, buckets } = splitLedger(ledger);
     assert.deepEqual(Object.keys(meta), ['v', 'full', 'buckets']);
     assert.ok(meta.buckets.length > LEDGER_BUCKETS / 2 && meta.buckets.length <= LEDGER_BUCKETS);
@@ -70,7 +70,7 @@ describe('the ledger in buckets', () => {
   });
 
   it('keeps the contract: the whole value out of get, update and getAll; nothing but buckets and meta stored', async () => {
-    const value = await store.update(KEYS.ledger, (v) => recordOrders(v, [po(1), po(2)], { company: '100001', now: NOW }) || v, null);
+    const value = await store.update(KEYS.ledger, (v) => recordOrders(v, [po(1), po(2)], { company: '999001', now: NOW }) || v, null);
     const keys = Object.keys(await stored());
     assert.ok(keys.includes(LEDGER_META) && !keys.includes(KEYS.ledger), keys.join());
     assert.ok(keys.every((k) => k === LEDGER_META || /^poLedger:\d+$/.test(k)));
@@ -79,7 +79,7 @@ describe('the ledger in buckets', () => {
     assert.deepEqual(Object.keys(await store.getAll()), [KEYS.ledger], 'its buckets left out');
     // Returning the value as given writes nothing.
     writes.length = 0;
-    const again = await store.update(KEYS.ledger, (v) => recordOrders(v, [po(1), po(2)], { company: '100001', now: NOW + 1000 }) || v, null);
+    const again = await store.update(KEYS.ledger, (v) => recordOrders(v, [po(1), po(2)], { company: '999001', now: NOW + 1000 }) || v, null);
     assert.deepEqual([again, writes.length], [value, 0]);
     // Nothing kept: the fallback.
     await store.forgetLedger();
@@ -92,18 +92,18 @@ describe('the ledger in buckets', () => {
     const total = writes[0].bytes;
     writes.length = 0;
     // One PO received: its bucket only, about 1/64 of the bytes.
-    const update = (v) => recordOrders(v, [po(90123, { received: 400 }, { dateReception: '2026-11-20' })], { company: '100001', now: NOW + 1000 });
+    const update = (v) => recordOrders(v, [po(90123, { received: 400 }, { dateReception: '2026-11-20' })], { company: '999001', now: NOW + 1000 });
     await store.update(KEYS.ledger, update, null);
     assert.equal(writes.length, 1, 'one storage call');
-    assert.deepEqual(writes[0].keys, [ledgerBucketKey(ledgerBucketOf('100001|90123'))]);
+    assert.deepEqual(writes[0].keys, [ledgerBucketKey(ledgerBucketOf('999001|90123'))]);
     assert.ok(writes[0].bytes < (total / LEDGER_BUCKETS) * 1.5, `${writes[0].bytes} bytes of ${total}`);
-    assert.equal(ledgerOf(await store.get(KEYS.ledger, null))['100001|90123'].received, 400);
+    assert.equal(ledgerOf(await store.get(KEYS.ledger, null))['999001|90123'].received, 400);
     // When Talentia's full list was last read: meta alone.
     writes.length = 0;
-    await store.update(KEYS.ledger, (v) => ({ ...v, full: { 100001: NOW } }), null);
+    await store.update(KEYS.ledger, (v) => ({ ...v, full: { 999001: NOW } }), null);
     assert.deepEqual(writes.map((w) => w.keys), [[LEDGER_META]]);
     // The POs of one bucket gone: that key removed, meta without it.
-    const bucket = ledgerBucketOf('100001|90000');
+    const bucket = ledgerBucketOf('999001|90000');
     writes.length = 0;
     await store.update(KEYS.ledger, (v) => ({ ...v, pos: Object.fromEntries(Object.entries(v.pos).filter(([k]) => ledgerBucketOf(k) !== bucket)) }), null);
     assert.deepEqual(writes.map((w) => w.keys), [[LEDGER_META]]);
@@ -135,17 +135,17 @@ describe('the ledger in buckets', () => {
     assert.deepEqual([half[KEYS.ledger] !== undefined, half[LEDGER_META].moving], [true, true], 'the single key still there, meta marked');
     assert.deepEqual(await store.get(KEYS.ledger, null), old, 'read from the buckets');
     // The single key changed by nobody since: the next write finishes the move, keeping the buckets' value.
-    const changed = await store.update(KEYS.ledger, (v) => recordOrders(v, [po(90001, { received: 50 }, { dateReception: '2026-11-21' })], { company: '100001', now: NOW + 1000 }) || v, null);
+    const changed = await store.update(KEYS.ledger, (v) => recordOrders(v, [po(90001, { received: 50 }, { dateReception: '2026-11-21' })], { company: '999001', now: NOW + 1000 }) || v, null);
     const done = await stored();
     assert.deepEqual([done[KEYS.ledger], done[LEDGER_META].moving], [undefined, undefined]);
     assert.deepEqual(await store.get(KEYS.ledger, null), changed);
-    assert.equal(ledgerOf(changed)['100001|90001'].received, 50);
+    assert.equal(ledgerOf(changed)['999001|90001'].received, 50);
   });
 
   it('tells a change of a bucket or meta as one of the ledger, for pages to read it again', async () => {
     const seen = [];
     const stop = store.onChange((changes) => seen.push(changes));
-    await store.update(KEYS.ledger, (v) => recordOrders(v, [po(1)], { company: '100001', now: NOW }) || v, null);
+    await store.update(KEYS.ledger, (v) => recordOrders(v, [po(1)], { company: '999001', now: NOW }) || v, null);
     stop();
     assert.ok(seen.length && seen.every((c) => c[KEYS.ledger]), 'KEYS.ledger in each change');
     assert.deepEqual(store.withLedgerChange({ settings: {} }), { settings: {} }, 'others as they are');
@@ -153,14 +153,14 @@ describe('the ledger in buckets', () => {
 
   it('applies the ledger\'s retention through the buckets, and removes those an interrupted write left', async () => {
     const recent = ledgerOfSize(20, NOW);
-    const oldOnes = recordOrders(null, [po(1), po(2)], { company: '100002', now: NOW - (LEDGER_RETENTION.days + 5) * DAY });
+    const oldOnes = recordOrders(null, [po(1), po(2)], { company: '999002', now: NOW - (LEDGER_RETENTION.days + 5) * DAY });
     await store.set(KEYS.ledger, { ...recent, pos: { ...recent.pos, ...oldOnes.pos } });
     const meta = (await stored())[LEDGER_META];
     const unused = Array.from({ length: LEDGER_BUCKETS }, (_, n) => n).find((n) => !meta.buckets.includes(n));
     await area.set({ [ledgerBucketKey(unused)]: { 'x|1': { number: '1' } } });
     await store.compact(NOW);
     const pos = ledgerOf(await store.get(KEYS.ledger, null));
-    assert.deepEqual([Object.keys(pos).length, pos['100002|1']], [20, undefined], 'forgotten 3 years after it was last listed');
+    assert.deepEqual([Object.keys(pos).length, pos['999002|1']], [20, undefined], 'forgotten 3 years after it was last listed');
     assert.equal((await stored())[ledgerBucketKey(unused)], undefined, 'a stray bucket removed');
   });
 

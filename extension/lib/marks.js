@@ -39,7 +39,7 @@ const managedPart = (on) => (on === true ? { managed: true } : {});
 export const markKey = orderKey;
 export const emptyMarks = () => ({ tags: [], pos: {}, pending: [] });
 
-// "100001|90001" → ['100001', '90001'], or null for a key that is not a PO's.
+// "999001|90001" → ['999001', '90001'], or null for a key that is not a PO's.
 export const splitKey = parsePoKey;
 
 export const isTagId = (id) => typeof id === 'string' && TAG_ID.test(id) && !(id in Object.prototype);

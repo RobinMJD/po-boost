@@ -18,10 +18,10 @@ describe('receipt ledger', () => {
     let held = [];
     const mine = createReceiptLedger({ storage, owner: 'a', held: async () => held });
     const other = createReceiptLedger({ storage, owner: 'b', held: async () => held });
-    mine.add({ sid: '3.1', po: 96301, company: '100001', at: 1 });
-    mine.add({ sid: '3.1', po: 96301, company: '100001', at: 2 });
-    mine.add({ sid: '4.1', po: 96304, company: '100001', at: 3 });
-    other.add({ sid: '5.1', po: 96305, company: '100001', at: 4 });
+    mine.add({ sid: '3.1', po: 96301, company: '999001', at: 1 });
+    mine.add({ sid: '3.1', po: 96301, company: '999001', at: 2 });
+    mine.add({ sid: '4.1', po: 96304, company: '999001', at: 3 });
+    other.add({ sid: '5.1', po: 96305, company: '999001', at: 4 });
     assert.deepEqual((await other.orphans()).map((e) => [e.sid, e.po, e.at]), [['3.1', '96301', 2], ['4.1', '96304', 3]], 'once each, never its own');
     held = [{ name: `${PAGE_LOCK}a` }, { name: 'po-boost-store-x' }];
     assert.deepEqual(await other.orphans(), [], 'a living page\'s receipts are its own business');
@@ -38,7 +38,7 @@ describe('receipt ledger', () => {
   it('keeps no line, quantity or amount, and survives a damaged or unavailable storage', async () => {
     const storage = memoryStorage();
     const ledger = createReceiptLedger({ storage, owner: 'a', held: async () => [] });
-    ledger.add({ sid: '3.1', po: '96301', company: '100001', quantity: 5, amount: 100, at: 1 });
+    ledger.add({ sid: '3.1', po: '96301', company: '999001', quantity: 5, amount: 100, at: 1 });
     assert.deepEqual(Object.keys(JSON.parse(storage.getItem(LEDGER_KEY))[0]).sort(), ['at', 'company', 'mark', 'owner', 'po', 'sid']);
     storage.setItem(LEDGER_KEY, '{not json');
     assert.deepEqual(await createReceiptLedger({ storage, owner: 'b', held: async () => [] }).orphans(), []);
