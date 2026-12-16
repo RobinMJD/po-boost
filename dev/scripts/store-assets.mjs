@@ -98,7 +98,7 @@ async function screens() {
     await app.getByTestId('supplier').waitFor();
     await pick(app, 'supplier', 'north', 'SUP-TEST-1');
     await app.getByTestId('description').fill('PRJ-01004 - Data Engineer - Q1 2027');
-    await pick(app, 'department', 'digital', 'TEST-ENTITY');
+    await pick(app, 'department', 'entity', 'TEST-ENTITY');
     await pick(app, 'nature', '', 'AUTRE');
     await pick(app, 'category', '', 'HONORAIRE');
     await pick(app, 'subcategory', '', 'HONO_IT');

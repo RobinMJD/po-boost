@@ -6,11 +6,11 @@ TEST (Edge, submitted package):
 1. Click the toolbar icon: PO Boost opens in a tab on "Set up PO Boost".
 2. "Try with made-up data", then "Start the demo" on "Check these settings". Choose "Use the advanced view". Top bar: "Demo", "Connected to Talentia".
 3. Purchase orders > All: POs in approval (VDoc levels), to receive, received in full or closed.
-4. Active > "Receive this month": type a quantity (e.g. 1) on each card, book, confirm: each receipt is booked once, then read back.
-5. Open PO 90100: tabs Overview, Receipts, Follow-up, Lines, Notes, Files, Linked POs, Details.
+4. Active > "Receive this month": type a quantity on a card, book, confirm: each receipt is booked once, then read back.
+5. Open PO 90100: top bar (star, tags, Refresh), tabs Overview, Receipts, Follow-up, Lines, Notes, Files, Linked POs, Details.
 6. In approval > PO 95980 > Files: add any PDF, confirm ("Add to Talentia").
 7. Monitoring > Team: a person's "Ask to receive" builds a message to copy.
 8. "New purchase order": guided steps, then "Create purchase order" returns a demo PO number.
 9. Settings & help > Organization > "Set up your organization": the real setup.
 
-PERMISSIONS: Host access (https://*/*) is optional, never asked in the demo; a real setup asks only for the Talentia and VDoc origins shown. "cookies" only hashes Talentia's session cookies (SHA-256). "unlimitedStorage": over 10 MB of local data. Sync between computers (off by default, Settings & help > Data): browser sync only. "alarms": icon counts and the optional reminder ("notifications", optional, asked when turned on), from data kept in the browser (Settings & help > Receipts). "scripting": PO Boost's own page script, only on the site of a service named in an organization's settings, once the user allows that site (Settings & help > Organization > Services); not used in the demo. No remote code or tracking.
+PERMISSIONS: Host access (https://*/*) is optional, never asked in the demo; a real setup asks only for the Talentia and VDoc origins shown. "cookies" only hashes Talentia's session cookies (SHA-256). "unlimitedStorage": over 10 MB of local data. Sync between computers (off by default, Settings & help > Data & backups): browser sync only. "alarms": icon counts, the optional reminder ("notifications", optional, asked when turned on) and the optional daily sync, all local. "scripting": PO Boost's own page script, only on the site of a service named in an organization's settings, once allowed (Settings & help > Organization > Services); not used in the demo. No remote code or tracking.
