@@ -178,6 +178,28 @@ test('"From Example tracker" on the PO page: its figures and rows as given, a ro
   assert.deepEqual(scriptErrors, []);
 });
 
+test('the PO page\'s Refresh (1.83): what the tracker says of it read again, live (never If-None-Match), its new figures shown', async () => {
+  const pd = await openPo('97701');
+  const box = pd.getByTestId('svc-po');
+  await until(async () => (await box.getAttribute('data-state')) === 'ok', { what: 'the tracker\'s figures read', timeout: 20000 });
+  assert.match(await box.getByTestId('svc-po-to-receive').innerText(), /3 days/);
+  const before = tracker.callsTo('/api/po-boost/po-info').length;
+  tracker.setScenario({ poInfo: { [`${CO}|97701`]: { ...PO_INFO(), toReceive: 1, rows: [{ personName: 'Alex TEST', month, status: 'toReceive', validated: 5, received: 4, toReceive: 1 }] } } });
+  try {
+    await pd.getByTestId('po-refresh-btn').click();
+    await until(() => tracker.callsTo('/api/po-boost/po-info').length > before, { what: 'the tracker asked again', timeout: 20000 });
+    await until(async () => /1 day\b/.test(await box.getByTestId('svc-po-to-receive').innerText().catch(() => '')), { what: 'its new figures shown', timeout: 20000 });
+    const call = tracker.callsTo('/api/po-boost/po-info').at(-1);
+    assert.equal(call.path, `/api/po-boost/po-info?po=97701&company=${CO}`);
+    assert.equal(call.headers['if-none-match'], undefined, 'read live');
+    await until(async () => (await pd.getByTestId('po-refresh-btn').getAttribute('aria-disabled')) !== 'true', { what: 'the refresh done', timeout: 30000 });
+    assert.equal(await pd.getByTestId('po-refresh-failed').isVisible(), false);
+  } finally {
+    tracker.setScenario({ poInfo: { [`${CO}|97701`]: PO_INFO() } });
+  }
+  assert.deepEqual(scriptErrors, []);
+});
+
 test('"Refresh from Talentia": that PO only, read now and reviewed; export schema 1.4 with what made it, when it was read, and its PO', async () => {
   const pd = await openPo('97701');
   const box = pd.getByTestId('svc-po');
@@ -266,6 +288,24 @@ test('a receipt entered by hand on a PO of the kept plan: the plan read again, a
   assert.equal(told.method, 'POST');
   assert.match(told.body, /"rp_1"/);
   assert.equal(/montant|"amount"|prixUnitaire|"personName"/.test(told.body), false, 'days only, no names');
+  assert.deepEqual(scriptErrors, []);
+});
+
+test('the PO page\'s Refresh (1.83) on a PO of the kept plan: the plan read again live (never If-None-Match); a PO outside it: not', async () => {
+  const plans = tracker.callsTo('/api/po-boost/receipt-plan').length;
+  const pd = await openPo('97701');
+  await pd.getByTestId('po-refresh-btn').click();
+  await until(() => tracker.callsTo('/api/po-boost/receipt-plan').length > plans, { what: 'the kept plan read again', timeout: 30000 });
+  assert.equal(tracker.callsTo('/api/po-boost/receipt-plan').at(-1).headers['if-none-match'], undefined, 'read live');
+  await until(async () => (await pd.getByTestId('po-refresh-btn').getAttribute('aria-disabled')) !== 'true', { what: 'the refresh done', timeout: 30000 });
+  assert.equal(await pd.getByTestId('po-refresh-failed').isVisible(), false);
+  // 97702: no item of the plan on it.
+  const after = tracker.callsTo('/api/po-boost/receipt-plan').length;
+  const other = await openPo('97702');
+  await other.getByTestId('po-refresh-btn').click();
+  await until(async () => (await other.getByTestId('po-refresh-btn').getAttribute('aria-disabled')) !== 'true', { what: 'the refresh done', timeout: 30000 });
+  await new Promise((r) => setTimeout(r, 500));
+  assert.equal(tracker.callsTo('/api/po-boost/receipt-plan').length, after);
   assert.deepEqual(scriptErrors, []);
 });
 

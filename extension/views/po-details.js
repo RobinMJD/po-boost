@@ -113,6 +113,7 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
   let attachBox = null;
   let linksBox = null;
   let svcPoBox = null;
+  let stopSvcRefresh = null;
   // How many POs it is linked to (1.70), in its header: opens its Linked POs tab.
   const linkedChip = h('button', { type: 'button', class: 'chip lk-chip', 'data-testid': 'po-linked', hidden: true, 'aria-label': t('pd.tab.links'), onclick: () => select('links', { focusTab: true }) });
   let footer = [];
@@ -160,6 +161,7 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
       attachBox?.dispose();
       linksBox?.dispose();
       svcPoBox?.dispose?.();
+      stopSvcRefresh?.();
     },
   });
   openDialogs.set(key, modal);
@@ -950,6 +952,10 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
     onReceive: stage === 'active' ? (service) => runService('reviewPlan', service) : null,
     onRefresh: (service) => runService('sendSnapshot', service),
   }) : null;
+  // Its Refresh (1.83) reads what the services say of it again too, live.
+  if (svcPoBox?.reload && ctx.poRefresh) {
+    stopSvcRefresh = ctx.poRefresh.add((o) => (String(o?.number) === String(order.number) && modal.open ? svcPoBox.reload() : null));
+  }
   // Closed with PO Boost with an invoice missing (1.77): said at the top of its page.
   const missingBox = h('div');
   if (closedListed) {

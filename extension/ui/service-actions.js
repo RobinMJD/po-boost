@@ -365,26 +365,36 @@ export async function readPlanLive(ctx, service, plan, { tabId = null } = {}) {
 // The plan kept, read again from its service after a receipt (1.82): only a plan read live from a service's tab, for its
 // month and scope, with its ETag (nothing changed: nothing done). Quiet: no dialog, no message; not reached, signed out or
 // refused, the plan stays as kept. One read at a time; asked again meanwhile, once more after it.
+// `fresh` (1.83, a PO page's Refresh): read without its ETag (never a 304 from what was kept); resolves to null once read,
+// else to what kept it from being read (a text), the plan kept as it was.
 let refreshing = null;
 let refreshAgain = false;
-export function refreshKeptPlan(ctx) {
+let againFresh = false;
+export function refreshKeptPlan(ctx, { fresh = false } = {}) {
   if (refreshing) {
     refreshAgain = true;
+    againFresh ||= fresh;
     return refreshing;
   }
+  againFresh = fresh;
   refreshing = (async () => {
+    let said = null;
     try {
       do {
         refreshAgain = false;
-        await refreshOnce(ctx);
+        const live = againFresh;
+        againFresh = false;
+        const out = await refreshOnce(ctx, { fresh: live });
+        if (live) said = typeof out === 'string' ? out : null;
       } while (refreshAgain);
     } finally {
       refreshing = null;
     }
+    return said;
   })();
   return refreshing;
 }
-async function refreshOnce(ctx) {
+async function refreshOnce(ctx, { fresh = false } = {}) {
   const plan = ctx.companionPlan;
   if (!plan?.live || !plan.service) return false;
   const service = connectedServices(ctx.config?.org).find((s) => s.id === plan.service);
@@ -395,11 +405,13 @@ async function refreshOnce(ctx) {
   const path = action ? actionPath(action, { month: plan.month, scope }) : null;
   if (!path) return false;
   const asked = planKey(plan);
-  const etag = planEtagOf(ctx, service, plan.month, scope);
-  const answer = await viaTab(service, { method: 'GET', path, max: LIMITS.plan, etag }).catch(() => null);
-  if (!answer || answer.problem || answer.status === 304 || planKey(ctx.companionPlan) !== asked) return false;
+  const etag = fresh ? null : planEtagOf(ctx, service, plan.month, scope);
+  const answer = await viaTab(service, { method: 'GET', path, max: LIMITS.plan, etag }).catch((err) => ({ problem: { key: 'svc.err.other', params: { status: err?.message || '' } } }));
+  const missed = (text) => t('pd.refresh.plan', { service: nameOf(service), error: text });
+  if (answer.problem) return missed(problemText(service, answer.problem, answer));
+  if (answer.status === 304 || planKey(ctx.companionPlan) !== asked) return false;
   const read = parsePlan(answer.text || '', { today: todayIso(), settings: ctx.settings, name: t('svc.planSource', { time: new Date().toTimeString().slice(0, 5) }) });
-  if (read.problems) return false;
+  if (read.problems) return missed(t(read.problems[0].key, read.problems[0].params || {}));
   Object.assign(read.plan, { service: service.id, scope, live: true, ...(plan.scopeLabel ? { scopeLabel: plan.scopeLabel } : {}) });
   ctx.planEtags = {};
   ctx.companionPlan = read.plan;

@@ -69,7 +69,8 @@ import { savedViewsNav } from './ui/saved-views.js';
 import { companiesSetting, scopeKey, scopeCompanies } from './lib/companies.js';
 import { showCompanyColumn } from './lib/stages.js';
 import { financeCompany } from './ui/companies.js';
-import { watchServiceRequests, planKey } from './ui/service-actions.js';
+import { watchServiceRequests, planKey, refreshKeptPlan } from './ui/service-actions.js';
+import { planItemsOf } from './lib/companion-plan.js';
 import { poRefreshHooks } from './lib/po-refresh.js';
 
 const VERSION = chrome.runtime.getManifest().version;
@@ -905,6 +906,13 @@ ctx.planEvents = new EventTarget();
 // What a PO's page's Refresh reads besides Talentia (1.83, lib/po-refresh.js): a service's PO information or plan items,
 // read live; none added, nothing.
 ctx.poRefresh = poRefreshHooks();
+// The receipt plan kept, read live from a service, with items for that PO: read again (its PO page draws them again).
+ctx.poRefresh.add(async (order, { fresh }) => {
+  const plan = ctx.companionPlan;
+  if (!plan?.live || !planItemsOf(plan, { company: order?.company || ctx.service?.company || '', number: order?.number }).length) return;
+  const missed = await refreshKeptPlan(ctx, { fresh });
+  if (missed) throw new Error(missed);
+});
 ctx.setPoNote = (order, text) => store.update(store.KEYS.poNotes, (v) => withPoNote(v, order, text), {})
   .then((saved) => {
     ctx.poNotes = notesMapOf(saved);
