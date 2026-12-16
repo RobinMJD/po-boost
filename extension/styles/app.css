@@ -2530,10 +2530,9 @@ button.ov-lead-stat:not(:disabled):hover { border-color: var(--primary); }
 .mk-more { min-width: 30px; padding: 0 8px; font-size: 12px; font-weight: 650; }
 .pd-top-gap { margin-left: auto; }
 .pd-read-ago { flex: none; font-size: 12.5px; color: var(--muted); white-space: nowrap; }
-.pd-refresh.busy { opacity: .55; cursor: not-allowed; }
-.pd-refresh.spinning { cursor: progress; }
-.pd-refresh.spinning .icon { animation: spin 1s linear infinite; }
-@media (prefers-reduced-motion: reduce) { .pd-refresh.spinning .icon { animation: none; } }
+/* Not offered while the PO is read or written to; "Reading this PO again…" is the page's one wait shown moving. */
+.pd-refresh.pd-wait { opacity: .55; cursor: not-allowed; }
+.pd-refresh.pd-wait[aria-busy="true"] { cursor: progress; }
 .pd-done { margin-bottom: 12px; }
 /* 1.77: a final receipt chosen in a receipt review: its PO's group in red, its note under the head. */
 .seg button[aria-checked="true"] { background: var(--surface); color: var(--text); box-shadow: var(--shadow); }

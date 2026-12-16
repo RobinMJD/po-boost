@@ -210,8 +210,7 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
     const busy = refreshBusy();
     // Not `disabled`: a disabled button loses the keyboard's focus. Clicks are ignored all the same.
     refreshBtn.setAttribute('aria-disabled', String(busy));
-    refreshBtn.classList.toggle('busy', busy);
-    refreshBtn.classList.toggle('spinning', refreshing);
+    refreshBtn.classList.toggle('pd-wait', busy);
     refreshBtn.setAttribute('aria-busy', String(refreshing));
     refreshBtn.title = busy && !refreshing ? t('pd.refreshBusy') : t('pd.refreshTip');
   }

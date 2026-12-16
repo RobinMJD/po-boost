@@ -2471,7 +2471,7 @@ test('settings: eight tabs, each setting in one; each choice says its default an
   await closeDialogs(app);
   await openSettings(app, 'general');
   assert.deepEqual(await app.getByTestId('settings-tabs').getByRole('tab').allInnerTexts(),
-    ['You', 'Organization', 'Pages & features', 'Purchase orders', 'Receipts', 'Finance', 'Data & backups', 'Help']);
+    ['You', 'Purchase orders', 'Receipts', 'Finance', 'Pages & features', 'Organization', 'Data & backups', 'Help']);
   // General: the default said; changed, its tab offers to go back.
   const start = app.getByTestId('start-page-select');
   assert.equal(await start.locator('option[value="home"]').innerText(), 'Home (default)');

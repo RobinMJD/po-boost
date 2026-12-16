@@ -215,6 +215,7 @@ export function markEditor(order, { compact = false } = {}) {
       }, icon('x', { size: 11 }))));
     more = compact ? h('button', {
       type: 'button', class: 'btn sm ghost mk-more', 'data-testid': 'po-tags-more', hidden: true, 'aria-expanded': String(unfolded),
+      'aria-label': t('mk.lessTags'), title: t('mk.lessTags'),
       onclick: () => { unfolded = !unfolded; fit(); },
     }) : null;
     const addBtn = compact
