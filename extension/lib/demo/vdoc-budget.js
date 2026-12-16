@@ -18,10 +18,17 @@ export const BUDGET_DEMO = Object.freeze({
   costCenter: 'CC-TEST-1 - MOCK COST CENTER',
   project: 'PRJ-TEST - Projet par défaut',
   title: 'Mon suivi budgétaire CC-TEST-1',
+  // (1.87) The user's saved consultations, as the budget application's index lists them (made up): this one, and an
+  // older one of the same cost centre (its page reads the same tables).
+  older: Object.freeze({ docId: '880002', title: 'Suivi budgétaire CC-TEST-1 (ancien)' }),
 });
 export const BUDGET_PLUGIN = `/vdoc/easysite/workplace/plugin:sys.process/edit-document/${BUDGET_DEMO.docId}`;
 export const BUDGET_DOC = `/vdoc/easysite/workplace/applications/${BUDGET_DEMO.app}/${BUDGET_DEMO.process}/edit-document/${BUDGET_DEMO.docId}`;
 export const BUDGET_APP_INDEX = `/vdoc/easysite/workplace/applications/${BUDGET_DEMO.app}/index`;
+const PLUGIN = '/vdoc/easysite/workplace/plugin:sys.process/edit-document/';
+const DOC = `/vdoc/easysite/workplace/applications/${BUDGET_DEMO.app}/${BUDGET_DEMO.process}/edit-document/`;
+// The demo's consultations by document, newest first (`count`: how many the index lists, 0 to 2).
+const consultations = (count = 2) => [{ docId: BUDGET_DEMO.docId, title: BUDGET_DEMO.title, daysAgo: 40 }, { ...BUDGET_DEMO.older, daysAgo: 420 }].slice(0, Math.max(0, count));
 const SQL = '/vdoc/navigation/sql';
 
 // Budget categories, as VDoc writes them (a space first, observed), and their budget this year.
@@ -192,7 +199,7 @@ export function budgetChartRows(ledger, now = new Date()) {
 }
 
 // The consultation's page: its title, filters and totals, and the script that fills its tables (naming their scope).
-export function renderBudgetConsultation({ user, orders, now = new Date() }) {
+export function renderBudgetConsultation({ user, orders, now = new Date(), title = BUDGET_DEMO.title }) {
   const ledger = budgetLedgerRows(orders, now);
   const year = String(now.getFullYear());
   const committed = round(ledger.filter((r) => r['Fiscal year'] === year).reduce((n, r) => n + r['Committed/Actual'], 0));
@@ -201,9 +208,9 @@ export function renderBudgetConsultation({ user, orders, now = new Date() }) {
   const e = escapeHtml;
   const table = (command) => `<div class="vdp-sql" data-command="${e(command)}"></div>`;
   return `<!DOCTYPE html>
-<html><head><meta charset="utf-8"><title>${e(BUDGET_DEMO.title)}</title></head>
+<html><head><meta charset="utf-8"><title>${e(title)}</title></head>
 <body><div class="header"><strong class="username">${e(user)}</strong></div>
-<div class="panel-content"><h1>${e(BUDGET_DEMO.title)}</h1>
+<div class="panel-content"><h1>${e(title)}</h1>
 <table class="filters"><tr><td><strong>CostCenter/Project</strong></td><td>${e(`${BUDGET_DEMO.costCenter} / ${BUDGET_DEMO.project}`)}</td></tr>
 <tr><td><strong>Budget category</strong></td><td>Toutes</td></tr></table>
 <table class="totals"><tr><td>Budget</td><td>${fr(budget)}</td><td>Committed / Actual</td><td>${fr(committed)}</td><td>To be committed</td><td>${fr(budget - committed)}</td>
@@ -216,11 +223,40 @@ export function renderBudgetConsultation({ user, orders, now = new Date() }) {
 `;
 }
 
+// The budget application's index (1.87): the user's saved consultations, shaped as observed (2026-12-15: a table view,
+// one row each, its title linking VDoc's own link to the document, its creator and its creation date as dd/MM/yyyy, the
+// pager saying "1 - N / M"). `count`: how many it lists; 'broken': a page that is not the list.
+export function renderBudgetIndex({ user, count = 2, now = new Date() }) {
+  const e = escapeHtml;
+  if (count === 'broken') return '<!DOCTYPE html><html><head><meta charset="utf-8"><title>Suivi budgétaire</title></head><body><h1>Suivi budgétaire</h1><p>Indisponible.</p></body></html>\n';
+  const list = consultations(Number(count));
+  const fr = (d) => `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${d.getFullYear()}`;
+  const rows = list.map((c) => `<tr id="" class=""><td nowrap="true" class="cell1 " width="1%"><span class="popup-menu-handler handler-actions"><div class="checkbox-div"><input type="checkbox" class="checkbox" /></div></span>
+<div style="display:none;" rel="popup-menu handler-actions-menu"><ul><li class="action-delete first"><a href="javascript:void(0);" target="_self"><span>Supprimer</span></a></li></ul></div></td>
+<td class="cell1 has-title " data-vdp-th="Intitulé de la consultation"><a href="${PLUGIN}${c.docId}" target="_self" class="postaction">${e(c.title)}</a></td>
+<td class="cell1 has-title " data-vdp-th="Créateur">${e(user)}</td><td class="cell1 has-title " data-vdp-th="Date de création">${fr(new Date(now.getTime() - c.daysAgo * 864e5))}</td></tr>`).join('\n');
+  return `<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Suivi budgétaire</title></head>
+<body><div class="header"><div class="page-title"><h1>Suivi budgétaire</h1></div><strong class="username">${e(user)}</strong></div>
+<div class="screen vui-screen-view processView-view"><form method="POST" action="/vdoc/navigation"><div class="view-area">
+<div class="pager"><div class="items">Éléments ${list.length ? 1 : 0} - ${list.length} / ${list.length}</div></div>
+<div class="table-view responsive-table"><table border="0" cellspacing="0" cellpadding="0" class="table">
+<tr><th width="1%"><div class="">&nbsp;</div></th><th><div class="unsorted"><a href="javascript:void(0);" class="postaction">Intitulé de la consultation</a></div></th>
+<th><div class="unsorted"><a href="javascript:void(0);" class="postaction">Créateur</a></div></th><th><div class="unsorted"><a href="javascript:void(0);" class="postaction">Date de création</a></div></th></tr>
+${rows}
+</table></div></div></form></div></body></html>
+`;
+}
+
 // What the copy of VDoc answers for its budget pages (`path`, `query`; the copy of Talentia's `orders`), or null when the
 // request is not one of them: { redirect } or { status, type, body }.
-export function answerBudget({ path, query, orders, user = VDOC_USER, now = new Date() }) {
-  if (path === BUDGET_PLUGIN) return { redirect: BUDGET_DOC };
-  if (path === BUDGET_DOC) return { status: 200, type: 'text/html;charset=UTF-8', body: renderBudgetConsultation({ user, orders, now }) };
+export function answerBudget({ path, query, orders, user = VDOC_USER, now = new Date(), consultationCount = 2 }) {
+  if (path === BUDGET_APP_INDEX) return { status: 200, type: 'text/html;charset=UTF-8', body: renderBudgetIndex({ user, count: consultationCount, now }) };
+  const docs = consultations(2);
+  const plugin = path.startsWith(PLUGIN) ? docs.find((c) => path === `${PLUGIN}${c.docId}`) : null;
+  if (plugin) return { redirect: `${DOC}${plugin.docId}` };
+  const doc = path.startsWith(DOC) ? docs.find((c) => path === `${DOC}${c.docId}`) : null;
+  if (doc) return { status: 200, type: 'text/html;charset=UTF-8', body: renderBudgetConsultation({ user, orders, now, title: doc.title }) };
   if (path !== SQL) return null;
   if (query.get('scopeURI') !== BUDGET_DEMO.scope) return { status: 200, type: 'text/json;charset=UTF-8', body: JSON.stringify({ rows: [], definition: { numberOfRows: 0 } }) };
   const ledger = budgetLedgerRows(orders, now);

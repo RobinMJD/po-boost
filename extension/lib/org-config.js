@@ -233,7 +233,7 @@ export function parseOrgSettings(input, { source = null, insecure = false } = {}
   if (revision != null && (!Number.isInteger(revision) || revision < 0 || revision > MAX_REVISION)) problems.push({ key: 'org.err.revision', path: 'revision' });
   const companion = companionOf(raw.companion, problems, insecure);
   const receipts = receiptsOf(raw.receipts, problems);
-  const budgets = budgetsOf(raw.budgets, problems);
+  const budgets = budgetsOf(raw.budgets, problems, vdoc);
   const invoiceLinks = invoiceLinksOf(raw.invoiceLinks, problems, [address?.origin, vdoc?.url]);
   const services = servicesFrom(raw.services, problems, {
     addressOf: (v) => addressOf(v, { insecure }), pathOf: apiBaseOf, scopeOf: scopeFrom, companion: raw.companion != null,
@@ -291,10 +291,11 @@ function receiptsOf(raw, problems) {
 // whole *Référence externe* matches (200 characters at most), and `searchLabels`, an ID looked for in the lines' and the
 // PO's labels when the reference has none. Where VDoc's budget consultation reads its tables (`vdoc`, to be set only when
 // its page does not say it): `scope` (uril://vdoc/workflowContainer/…) and the tables' names (`ledger`, `categories`,
-// `chart`). Each optional; other names ignored. Null when none is given.
+// `chart`). (1.87) `vdoc.app`: VDoc's budget application (as `vdoc.ordersApp` is named, never the same), whose index lists
+// each user's own consultations: found there, never asked for. Each optional; other names ignored. Null when none is given.
 const BUDGET_SCOPE_RE = /^uril:\/\/vdoc\/workflowContainer\/[A-Za-z0-9._~:/-]{1,300}$/;
 export const BUDGET_TABLES = Object.freeze(['ledger', 'categories', 'chart']);
-function budgetsOf(raw, problems) {
+function budgetsOf(raw, problems, orgVdoc = null) {
   if (raw == null) return null;
   const fail = (key, path) => { problems.push({ key, path: `budgets${path ? `.${path}` : ''}` }); return null; };
   if (typeof raw !== 'object' || Array.isArray(raw)) return fail('org.err.budgets', '');
@@ -323,6 +324,11 @@ function budgetsOf(raw, problems) {
     if (v.scope != null && v.scope !== '') {
       if (typeof v.scope !== 'string' || !BUDGET_SCOPE_RE.test(v.scope)) return fail('org.err.budgetsScope', 'vdoc.scope');
       vdoc.scope = v.scope;
+    }
+    if (v.app != null && v.app !== '') {
+      const app = typeof v.app === 'string' ? v.app.trim() : '';
+      if (!NAME_RE.test(app) || /^\.+$/.test(app) || (orgVdoc?.ordersApp && app === orgVdoc.ordersApp)) return fail('org.err.budgetsApp', 'vdoc.app');
+      vdoc.app = app;
     }
     for (const k of BUDGET_TABLES) {
       if (v[k] == null || v[k] === '') continue;

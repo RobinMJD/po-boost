@@ -1224,4 +1224,6 @@ for (const type of ['dragover', 'drop']) {
 })();
 
 // Development builds only (dev/scripts/build-dev.mjs): the browser tests drive PO Boost through it.
+// The demo's scenario, for the end-to-end tests (lib/demo/talentia.js: its keys; 1.87).
+if (CONFIG.environment === 'development' && DEMO) ctx.demoScenario = DEMO.state.scenario;
 if (CONFIG.environment === 'development') window.__poBoost = ctx;

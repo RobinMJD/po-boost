@@ -589,7 +589,7 @@ export const CHAPTERS = [
         blocks: [
           ['p', '**Budgets** dit ce que coûte vraiment chaque **ligne budgétaire** cette année : d’après le grand livre de VDoc, et l’identifiant de ligne budgétaire écrit sur chaque ligne de commande dans Talentia (*Référence externe*).'],
           ['steps', [
-            '**Mettre à jour depuis VDoc** : la première fois, collez le lien de votre consultation budgétaire (VDoc → *Suivi budgétaire* → votre consultation).',
+            '**Mettre à jour depuis VDoc** : la première fois, choisissez votre consultation budgétaire parmi celles que VDoc liste (ou la seule est utilisée) ; quand votre organisation ne les liste pas, collez son lien (VDoc → *Suivi budgétaire* → votre consultation).',
             'PO Boost lit son grand livre, puis les lignes des commandes dans Talentia. Rien n’est modifié ni dans l’un ni dans l’autre.',
             '**Exporter pour mon classeur budgétaire** : une ligne par commande et ligne budgétaire, prête pour votre SOMME.SI.',
           ]],

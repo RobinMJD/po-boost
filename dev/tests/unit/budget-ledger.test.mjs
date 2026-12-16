@@ -2,6 +2,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   consultationLinkOf, storedConsultation, amountOf, parseLedgerRows, parseCategoryRows, parseChartRows, parseConsultationPage, sqlRowsOf, readConsultation, docTypeOf,
+  parseConsultationIndex, readConsultations, consultationIndexPath,
 } from '../../../extension/lib/vdoc/ledger.js';
 import {
   summarizeLedger, ledgerForStore, storedLedger, defaultYear, lineRefOf, lineCodes, budgetSharesOf, withPoLines, poLinesOf, poLinesToRead, budgetView,
@@ -54,6 +55,86 @@ describe('budgets from VDoc: the consultation\'s link', () => {
     assert.equal(storedConsultation({ path: APP_DOC, title: 'Mine', at: 5 }, ORIGIN).title, 'Mine');
     assert.equal(storedConsultation({ path: APP_DOC }, 'https://other.example.org').docId, '880001', 'kept as a path: checked again for the address in use');
     assert.equal(storedConsultation({ path: '/vdoc/other' }, ORIGIN), null);
+  });
+});
+
+describe('budgets from VDoc: the user\'s consultations (1.87)', () => {
+  const PLUGIN = '/vdoc/easysite/workplace/plugin:sys.process/edit-document/';
+  // The budget application's index as observed (a table view, one row per consultation; every value made up).
+  const rowOf = (href, title, creator, date) => `<tr id="" class=""><td nowrap="true" class="cell1 "><input type="checkbox" class="checkbox" /><a href="javascript:void(0);"><span>Supprimer</span></a></td>
+<td class="cell1 has-title " data-vdp-th="Intitulé de la consultation"><a href="${href}" target="_self" class="postaction">${title}</a></td>
+<td class="cell1 has-title " data-vdp-th="Créateur">${creator}</td><td class="cell1 has-title " data-vdp-th="Date de création">${date}</td></tr>`;
+  const indexOf = (rows, { user = 'John DOE', pager = true, total = rows.length } = {}) => `<html><body><strong class="username">${user}</strong>
+<div class="screen vui-screen-view"><div class="pager">${pager ? `<div class="items">Éléments 1 - ${rows.length} / ${total}</div>` : ''}</div>
+<div class="table-view responsive-table"><table class="table"><tr><th></th><th>Intitulé de la consultation</th><th>Créateur</th><th>Date de création</th></tr>
+${rows.join('\n')}</table></div></div></body></html>`;
+
+  it('lists the user\'s own consultations, newest first, each once; never another site\'s, a PO\'s, or the creator', () => {
+    const got = parseConsultationIndex(indexOf([
+      rowOf(`${PLUGIN}880001`, 'Budget CC-TEST &amp; co', 'John DOE', '03/11/2026'),
+      rowOf(`${PLUGIN}880002`, 'Old budget', 'john  doe', '15/01/2025'),
+      rowOf(`${PLUGIN}880003`, 'Not mine', 'Jane ROE', '01/12/2026'),
+      rowOf(`${PLUGIN}880001`, 'Again', 'John DOE', '01/12/2026'),
+      rowOf(`https://elsewhere.example.org${PLUGIN}880004`, 'Elsewhere', 'John DOE', '01/12/2026'),
+      rowOf(`${ORIGIN}/vdoc/easysite/workplace/applications/budget-follow-up-0/BudgetProcess/edit-document/880005`, 'Absolute', 'John DOE', '2026-12-10'),
+      rowOf('/vdoc/easysite/workplace/applications/purchase-orders-1/PurchaseProcess/edit-document/5', 'A PO', 'John DOE', '01/12/2026'),
+      rowOf('/vdoc/easysite/workplace/applications/a/../b/edit-document/6', 'Odd', 'John DOE', '01/12/2026'),
+    ], { total: 8 }), { origin: ORIGIN, ordersApp: 'purchase-orders-1' });
+    assert.equal(got.readable, true);
+    assert.deepEqual(got.items, [
+      { path: '/vdoc/easysite/workplace/applications/budget-follow-up-0/BudgetProcess/edit-document/880005', docId: '880005', title: 'Absolute', date: '2026-12-10' },
+      { path: `${PLUGIN}880001`, docId: '880001', title: 'Budget CC-TEST & co', date: '2026-11-03' },
+      { path: `${PLUGIN}880002`, docId: '880002', title: 'Old budget', date: '2025-01-15' },
+    ]);
+    assert.equal(got.shown, 3);
+    assert.equal(got.total, 7, 'as the pager counts, less the other user\'s');
+    assert.ok(!JSON.stringify(got).includes('DOE'), 'the creator is never kept');
+  });
+
+  it('keeps every row when the user is not named among the creators; says an empty list, and a page that is not the list', () => {
+    const rows = [rowOf(`${PLUGIN}880001`, 'A', 'Jane ROE', '03/11/2026'), rowOf(`${PLUGIN}880002`, 'B', 'Jim POE', '02/11/2026')];
+    assert.equal(parseConsultationIndex(indexOf(rows, { user: 'Someone' })).shown, 2);
+    assert.equal(parseConsultationIndex(indexOf(rows, { user: '' })).shown, 2);
+    const more = parseConsultationIndex(indexOf(rows.slice(0, 1), { user: 'Someone', total: 60 }));
+    assert.deepEqual([more.shown, more.total], [1, 60], 'one page of 60: said');
+    const empty = parseConsultationIndex(indexOf([]));
+    assert.deepEqual([empty.readable, empty.shown, empty.total], [true, 0, 0]);
+    for (const page of ['', '<html><body><h1>Error</h1></body></html>', null, 42]) {
+      const got = parseConsultationIndex(page);
+      assert.deepEqual([got.readable, got.items.length], [false, 0]);
+    }
+  });
+
+  it('reads the index with one GET, its redirects not followed; signed out said; a name that is not one never asked', async () => {
+    const asked = [];
+    const vdocOf = (answer) => {
+      const changes = [];
+      const fetchImpl = async (url, init) => {
+        asked.push({ path: new URL(url).pathname, method: init.method || 'GET', redirect: init.redirect });
+        return answer();
+      };
+      return { changes, vdoc: { enabled: true, origin: ORIGIN, http: createTransport({ baseUrl: ORIGIN, fetchImpl, name: 'VDoc' }), changed: (p) => changes.push(p) } };
+    };
+    const html = (body, status = 200, headers = {}) => new Response(body, { status, headers: { 'content-type': 'text/html', ...headers } });
+    const ok = vdocOf(() => html(indexOf([rowOf(`${PLUGIN}880001`, 'Mine', 'John DOE', '03/11/2026')])));
+    const got = await readConsultations(ok.vdoc, 'budget-follow-up-0');
+    assert.equal(got.status, 'ok');
+    assert.deepEqual(got.items.map((i) => i.docId), ['880001']);
+    assert.deepEqual(asked, [{ path: '/vdoc/easysite/workplace/applications/budget-follow-up-0/index', method: 'GET', redirect: 'manual' }]);
+    const signIn = vdocOf(() => html('<html><script>location.replace("/vdoc/navigation/openid-connect-auth?url=x")</script></html>'));
+    assert.equal((await readConsultations(signIn.vdoc, 'budget-follow-up-0')).status, 'signed_out');
+    assert.equal(signIn.changes[0].status, 'signed_out');
+    const moved = vdocOf(() => new Response(null, { status: 302, headers: { location: '/vdoc/navigation/login' } }));
+    assert.equal((await readConsultations(moved.vdoc, 'budget-follow-up-0')).status, 'signed_out');
+    const missing = vdocOf(() => html('no', 404));
+    assert.equal((await readConsultations(missing.vdoc, 'budget-follow-up-0')).status, 'unavailable');
+    asked.length = 0;
+    for (const app of ['', '..', 'a/b', 'x?y', 'purchase-orders-1']) {
+      assert.deepEqual(await readConsultations(ok.vdoc, app, { ordersApp: 'purchase-orders-1' }), { status: 'unavailable', reason: 'app' });
+    }
+    assert.equal(asked.length, 0);
+    assert.equal(consultationIndexPath('../x'), '');
+    assert.equal((await readConsultations({ enabled: false }, 'budget-follow-up-0')).status, 'disabled');
   });
 });
 
@@ -390,5 +471,20 @@ describe('budgets from VDoc: the organization\'s settings', () => {
     assert.deepEqual(merged.raw.budgets, { lineRef: { pattern: '^X-\\d+$' }, vdoc: settings.budgets.vdoc });
     assert.equal(merged.sources['budgets.lineRef'], 'add-1');
     assert.equal(parseOrgAddition({ version: 1, budgets: {} }).problems[0].key, 'org.err.budgetsVersion');
+  });
+  it('reads budgets.vdoc.app (1.87): a VDoc application name, never the purchase order application; kept, exported and merged', () => {
+    const vdoc = { url: 'https://vdoc.example.org', ordersApp: 'orders-app-1', process: 'OrderProcess', listBlock: 'OrderList', listTitle: 'My orders', sentState: 'Order mail sent' };
+    const { settings } = parseOrgSettings({ ...base, vdoc, budgets: { vdoc: { app: ' budget-follow-up-0 ' } } });
+    assert.deepEqual(settings.budgets, { vdoc: { app: 'budget-follow-up-0' } });
+    assert.equal(settings.version, 2);
+    assert.deepEqual(exportOrgSettings(settings).budgets, settings.budgets);
+    const problem = (app) => parseOrgSettings({ ...base, vdoc, budgets: { vdoc: { app } } }).problems?.[0];
+    for (const bad of ['orders-app-1', '..', 'a/b', 'x'.repeat(81), 12, 'app?x=1']) assert.deepEqual(problem(bad), { key: 'org.err.budgetsApp', path: 'budgets.vdoc.app' }, String(bad));
+    assert.equal(parseOrgSettings({ ...base, vdoc, budgets: { vdoc: { app: '' } } }).settings.budgets, undefined, 'empty: none');
+    const added = parseOrgAddition({ version: 2, budgets: { vdoc: { app: 'budget-app-2' } } });
+    const merged = mergeOrgRaw(exportOrgSettings(settings), added.raw, { who: 'add-1' });
+    assert.deepEqual(merged.raw.budgets.vdoc, { app: 'budget-app-2' });
+    const clash = mergeOrgRaw(exportOrgSettings(settings), parseOrgAddition({ version: 2, budgets: { vdoc: { app: 'orders-app-1' } } }).raw, { who: 'add-2' });
+    assert.equal(parseOrgSettings(clash.raw).problems?.[0]?.key, 'org.err.budgetsApp', 'the merge is checked as a whole');
   });
 });

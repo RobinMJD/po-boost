@@ -2,7 +2,8 @@
 // fiscal year, from VDoc's ledger of the user's own budget consultation (*Suivi budgétaire*, lib/vdoc/ledger.js) and the
 // budget line IDs written on the POs' lines in Talentia (lib/budget-ledger.js).
 //   - One main action: Export for my budget workbook (one row per PO and budget line, CSV or Excel).
-//   - Update from VDoc: the consultation (its link asked for once), its three tables, then the lines of the POs found that
+//   - Update from VDoc: the consultation (found in the organization's budget application when it names one, 1.87: the
+//     only one used, one of several picked; else its link asked for once), its three tables, then the lines of the POs found that
 //     PO Boost does not know yet, read from Talentia one at a time (bounded, stopped when asked).
 //   - Import my budget file…: the user's own budget per budget line (CSV or Excel), for what is left and the checks.
 //   - Header figures, the checks as chips that filter, and four views: by budget line (expandable to its POs), by
@@ -23,7 +24,7 @@ import {
   BUDGET_KEYS, storedLedger, ledgerForStore, defaultYear, lineRefOf, budgetView, poLinesOf, poLinesToRead, withPoLines, exportTable, readBudgetFile,
   guessMapping, budgetFromTable, budgetFileOf, storedBudgetFile, checkPos,
 } from '../lib/budget-ledger.js';
-import { readConsultation, consultationLinkOf, storedConsultation } from '../lib/vdoc/ledger.js';
+import { readConsultation, readConsultations, consultationLinkOf, storedConsultation } from '../lib/vdoc/ledger.js';
 import { collectOrderLines } from '../lib/po-lines-export.js';
 import { vdocSettings } from '../lib/vdoc/settings.js';
 import { openPoDrill } from '../ui/po-drill.js';
@@ -122,7 +123,7 @@ export function renderBudgets(ctx, root) {
     exportBtn.dataset.tip = t('bl.exportTip');
     const read = bl ? h('span', { 'data-testid': 'bl-read-at' }, t('bl.readAt', { at: displayDateTime(bl.at, lang) })) : null;
     const link = consultation ? h('span', { class: 'bl-consultation', 'data-testid': 'bl-consultation' }, ' ', t('bl.consultation', { title: consultation.title || bl?.title || t('bl.consultationNoTitle') }), ' ',
-      h('button', { type: 'button', class: 'link-btn', 'data-testid': 'bl-change-link', onclick: () => askLink() }, t('bl.changeLink'))) : null;
+      h('button', { type: 'button', class: 'link-btn', 'data-testid': 'bl-change-link', onclick: () => changeConsultation() }, t('bl.changeLink'))) : null;
     return h('div', { class: 'page-head bl-head' },
       h('div', { class: 'grow' },
         h('div', { class: 'bl-titleline' }, h('h1', { 'data-testid': 'bl-title' }, year && bl ? t('bl.titleYear', { year }) : t('bd.title')), yearPick,
@@ -388,14 +389,122 @@ export function renderBudgets(ctx, root) {
   const orgBudgets = () => org?.budgets || null;
   const linkOptions = () => ({ ordersApp: vdocSettings()?.ordersApp || '' });
 
-  // The consultation's link, asked for once (or to change it): resolves to the link kept, or null.
-  function askLink() {
+  // Keeps the consultation chosen ({ path, title }): the one read from then on.
+  async function keepConsultation({ path, title = '' }) {
+    const kept = { path, title, at: Date.now() };
+    await store.set(BUDGET_KEYS.consultation, kept);
+    consultation = storedConsultation(kept, vdocOrigin, linkOptions());
+    return consultation;
+  }
+
+  // The user's consultations in the organization's budget application (budgets.vdoc.app, 1.87): its index read (GET only),
+  // signing in to VDoc first when needed. Resolves to readConsultations' answer, null when there is no such application,
+  // or { status: 'not_connected' }.
+  async function listConsultations() {
+    const app = orgBudgets()?.vdoc?.app || '';
+    if (!app || !ctx.vdoc?.enabled) return null;
+    run = { step: 'consultations' };
+    render();
+    try {
+      let res = await readConsultations(ctx.vdoc, app, linkOptions());
+      if (res.status === 'signed_out' && ctx.connectVdoc) {
+        run = { step: 'connecting' };
+        if (!destroyed) render();
+        if (!(await ctx.connectVdoc({ wait: true }))) return { status: 'not_connected' };
+        res = await readConsultations(ctx.vdoc, app, linkOptions());
+      }
+      return res;
+    } catch (err) {
+      return { status: 'error', message: errorText(err) };
+    } finally {
+      run = null;
+      if (!destroyed) render();
+    }
+  }
+
+  // The consultation to read: the only one found is used and kept; one of several picked; none found (or the list not
+  // read), its link asked for with the reason. `change`: the user asked to change it (always offered the choice).
+  // Resolves to the consultation kept, or null.
+  async function findConsultation({ change = false } = {}) {
+    const found = await listConsultations();
+    if (destroyed) return null;
+    if (!found) return askLink();
+    if (found.status === 'not_connected') {
+      toast(t('bd.vdocNotConnected'), 'info', 8000);
+      return null;
+    }
+    const items = found.status === 'ok' ? found.items : [];
+    if (items.length === 1 && !change) return keepConsultation(items[0]);
+    if (items.length) return pickConsultation(found);
+    return askLink({ reason: found.status === 'ok' && found.readable ? 'none' : 'unreadable' });
+  }
+
+  // Change link: the consultation chosen again (from the list when the organization names its budget application), then
+  // read when it is another one.
+  async function changeConsultation() {
+    if (run) return;
+    const before = consultation?.docId || '';
+    const next = await (orgBudgets()?.vdoc?.app && ctx.vdoc?.enabled ? findConsultation({ change: true }) : askLink());
+    if (destroyed) return;
+    render();
+    if (next && next.docId !== before) await update();
+  }
+
+  // One of the user's consultations, picked by its title (newest first; the one in use chosen): resolves to the one
+  // kept, or null. Its link can be pasted instead.
+  function pickConsultation({ items, total }) {
+    return new Promise((resolve) => {
+      let done = false;
+      const finish = (value) => { if (!done) { done = true; resolve(value); } };
+      const initial = items.find((c) => c.docId === consultation?.docId)?.docId || items[0].docId;
+      let current = initial;
+      const rows = items.map((c) => {
+        const input = h('input', { type: 'radio', name: 'bl-pick', value: c.docId, checked: c.docId === initial, autofocus: c.docId === initial || null, 'data-testid': `bl-pick-${c.docId}` });
+        const row = h('label', { class: `split-option${c.docId === initial ? ' on' : ''}`, 'data-value': c.docId }, input,
+          h('span', { class: 'opt-text' }, h('b', null, c.title || t('bl.consultationNoTitle')),
+            c.date ? h('span', { class: 'help' }, t('bl.pick.created', { date: displayDate(c.date, lang) })) : null));
+        input.addEventListener('change', () => {
+          current = c.docId;
+          for (const r of rows) r.classList.toggle('on', r.dataset.value === current);
+        });
+        input.addEventListener('dblclick', () => use.click());
+        return row;
+      });
+      const use = h('button', {
+        type: 'button', class: 'btn primary', 'data-testid': 'bl-pick-use',
+        onclick: async () => {
+          const chosen = items.find((c) => c.docId === current);
+          if (!chosen) return;
+          const same = consultation?.docId === chosen.docId;
+          finish(same ? consultation : await keepConsultation(chosen));
+          m.close();
+        },
+      }, icon('check', { size: 15 }), t('bl.pick.use'));
+      const paste = h('button', {
+        type: 'button', class: 'link-btn', 'data-testid': 'bl-pick-paste',
+        onclick: () => { const next = askLink(); finish(next); m.close(); },
+      }, t('bl.pick.paste'));
+      const m = openModal({
+        title: t('bl.pick.title'), testId: 'bl-pick-dialog', onClose: () => finish(null),
+        content: h('div', { class: 'stack' },
+          h('p', null, tn('bl.pick.text', items.length)),
+          h('div', { class: 'rn-options bl-picks', role: 'radiogroup', 'aria-label': t('bl.pick.title') }, ...rows),
+          total > items.length ? h('p', { class: 'help', 'data-testid': 'bl-pick-more' }, t('bl.pick.more', { shown: items.length, total })) : null,
+          h('p', { class: 'help' }, t('bl.pick.other'), ' ', paste)),
+        footer: [h('button', { type: 'button', class: 'btn', 'data-testid': 'bl-pick-cancel', onclick: () => m.close() }, t('g.cancel')), use],
+      });
+    });
+  }
+
+  // The consultation's link, asked for once (or to change it): resolves to the link kept, or null. `reason`: why it is
+  // asked for although the organization names its budget application ('none' found, or the list 'unreadable').
+  function askLink({ reason = '' } = {}) {
     return new Promise((resolve) => {
       let done = false;
       const finish = (value) => { if (!done) { done = true; resolve(value); } };
       const input = h('input', {
         class: 'input', id: 'bl-link-input', type: 'url', 'data-testid': 'bl-link-input', autocomplete: 'off', spellcheck: 'false', autofocus: true,
-        placeholder: `${vdocOrigin || 'https://…'}/vdoc/easysite/workplace/…/edit-document/…`, value: consultation ? `${vdocOrigin}${consultation.path}` : '',
+        placeholder: 'https://…/vdoc/easysite/workplace/…/edit-document/…', value: consultation ? `${vdocOrigin}${consultation.path}` : '',
       });
       input.setAttribute('aria-describedby', 'bl-link-help');
       const problem = h('p', { class: 'field-error', 'data-testid': 'bl-link-problem', hidden: true, role: 'alert' });
@@ -427,6 +536,7 @@ export function renderBudgets(ctx, root) {
       const m = openModal({
         title: t('bl.link.title'), testId: 'bl-link-dialog', onClose: () => finish(null),
         content: h('div', { class: 'stack' },
+          reason ? h('p', { class: 'banner info', 'data-testid': 'bl-link-reason', role: 'status' }, t(`bl.link.reason.${reason}`)) : null,
           h('p', { id: 'bl-link-help' }, t('bl.link.text')),
           h('ol', { class: 'bl-steps' }, h('li', null, t('bl.link.step1')), h('li', null, t('bl.link.step2')), h('li', null, t('bl.link.step3'))),
           h('div', { class: 'field' }, h('label', { for: 'bl-link-input' }, t('bl.link.label')), input), demoNote, problem,
@@ -447,8 +557,8 @@ export function renderBudgets(ctx, root) {
     }
     let link = consultation;
     if (!link) {
-      link = await askLink();
-      if (!link || destroyed) return;
+      link = await findConsultation();
+      if (!link || destroyed || run) return;
     }
     run = { step: 'page' };
     render();

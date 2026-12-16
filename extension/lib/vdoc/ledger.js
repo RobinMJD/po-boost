@@ -11,6 +11,11 @@
 // rows name people: their supplier and description are dropped as they are read; no description is kept at all.
 // To be confirmed on the real site: which `additionalParameters` the tables need (sent empty), where the page names the
 // tables' scope (looked for in it; the organization may set it: `budgets.vdoc.scope`), and the tables' names.
+// (1.87) The consultation found rather than asked for, when the organization names its budget application
+// (`budgets.vdoc.app`): that application's index (`GET …/applications/{app}/index`, observed 2026-12-15) is a table of the
+// user's saved consultations, one row each: its title linking VDoc's own link to the document
+// (plugin:sys.process/edit-document/{id}), its creator (the user) and its creation date (dd/MM/yyyy); 50 a page, the
+// pager saying "1 - N / M". Read the same way: GET only, never a sign-in started here.
 import { ErrorKind, TalentiaError } from '../talentia/http.js';
 import { isVdocSignInPage } from './parse.js';
 
@@ -65,6 +70,70 @@ export function storedConsultation(value, origin, options) {
   if (!isMap(value) || typeof value.path !== 'string') return null;
   const got = consultationLinkOf(`${origin}${value.path}`, origin, options).link;
   return got ? { ...got, title: text(value.title, 120), at: Number(value.at) || 0 } : null;
+}
+
+// ---------------------------------------------------------------- the user's consultations (1.87)
+
+// The budget application's index, where VDoc lists the user's consultations; '' for a name that is not one.
+export const consultationIndexPath = (app) => (NAME_RE.test(String(app || '')) ? `/vdoc/easysite/workplace/applications/${app}/index` : '');
+// The consultations read from the index at most.
+export const INDEX_LIMIT = 500;
+const DAY_TEXT_RE = /^(\d{2}\/\d{2}\/\d{4}|\d{4}-\d{2}-\d{2})/;
+const fold = (s) => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+const stripHtml = (s, max = 160) => text(decode(String(s || '').replace(/<[^>]*>/g, ' ')), max);
+
+// The budget application's index page: { readable (it is VDoc's list, even empty), items: [{ path, docId, title, date }]
+// (newest first; the user's own when the page says who the user is and names them as creator), shown, total (as the
+// pager says; else as many as found) }. A row is kept only for a link to a process document on VDoc (VDoc's own link, or
+// the document in an application: never the purchase order application's, `ordersApp`), each document once. The creator
+// is used to choose the rows only, never kept.
+export function parseConsultationIndex(html, { origin = '', ordersApp = '' } = {}) {
+  const page = String(html || '');
+  const user = fold(stripHtml(/<strong class="username">([\s\S]*?)<\/strong>/i.exec(page)?.[1]));
+  let base = '';
+  try { base = origin ? new URL(origin).origin : ''; } catch { /* none */ }
+  const pathOf = (href) => {
+    const raw = decode(String(href || '')).trim();
+    if (raw.startsWith('/') && !raw.startsWith('//')) return raw.split(/[?#]/)[0];
+    if (!base) return '';
+    try {
+      const u = new URL(raw);
+      return u.origin === base && !u.username && !u.password ? u.pathname : '';
+    } catch { return ''; }
+  };
+  const found = [];
+  const seen = new Set();
+  for (const tr of page.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/gi)) {
+    if (found.length >= INDEX_LIMIT) break;
+    const row = tr[1];
+    let link = null;
+    let title = '';
+    for (const a of row.matchAll(/<a\b[^>]*\bhref="([^"]*)"[^>]*>([\s\S]*?)<\/a>/gi)) {
+      const path = pathOf(a[1]);
+      if (/%|\/\.{1,2}(\/|$)|\/\//.test(path)) continue;
+      const plugin = PLUGIN_DOC_RE.exec(path);
+      const doc = plugin ? null : APP_DOC_RE.exec(path);
+      if (plugin) link = { path: `${PLUGIN_PATH}${plugin[1]}`, docId: plugin[1] };
+      else if (doc && NAME_RE.test(doc[1]) && NAME_RE.test(doc[2]) && !(ordersApp && doc[1] === ordersApp)) link = { path, docId: doc[3] };
+      if (link) { title = stripHtml(a[2], 120); break; }
+    }
+    if (!link || seen.has(link.docId)) continue;
+    const cells = [...row.matchAll(/<td\b([^>]*)>([\s\S]*?)<\/td>/gi)].map((c) => ({
+      head: fold(decode(/data-vdp-th="([^"]*)"/i.exec(c[1])?.[1] || '')), value: stripHtml(c[2], 160),
+    }));
+    const creator = fold(cells.find((c) => /createur|creator|auteur|author|proprietaire|owner/.test(c.head))?.value);
+    const dated = cells.find((c) => /date/.test(c.head) && DAY_TEXT_RE.test(c.value)) || cells.find((c) => DAY_TEXT_RE.test(c.value));
+    seen.add(link.docId);
+    found.push({ ...link, title, date: dated ? dayOf(dated.value) : '', creator });
+  }
+  const mine = user && found.some((r) => r.creator === user) ? found.filter((r) => !r.creator || r.creator === user) : found;
+  const items = mine.map(({ creator, ...r }) => r)
+    .sort((a, b) => (b.date || '').localeCompare(a.date || '') || Number(b.docId) - Number(a.docId));
+  const pager = /class="items"[^>]*>[^<]*?(\d+)\s*-\s*(\d+)\s*\/\s*(\d+)/i.exec(page);
+  const counted = pager ? Number(pager[3]) : NaN;
+  const total = Number.isSafeInteger(counted) && counted >= found.length ? counted - (found.length - mine.length) : items.length;
+  const readable = found.length > 0 || !!pager || /class="[^"]*\b(table-view|vui-screen-view)\b/i.test(page);
+  return { readable, items, shown: items.length, total };
 }
 
 // ---------------------------------------------------------------- parsing
@@ -266,6 +335,23 @@ async function get(vdoc, path, { query = null, label, ajax = false, accept = 'ht
 
 const statusOf = (err) => (err?.kind === ErrorKind.SIGNED_OUT ? 'signed_out'
   : [ErrorKind.NETWORK, ErrorKind.TIMEOUT].includes(err?.kind) ? 'error' : 'unavailable');
+
+// Reads the user's consultations from the budget application `app`'s index (parseConsultationIndex) through `vdoc`: one
+// GET, its redirects not followed. Resolves to { status: 'ok', readable, items, shown, total } or { status: 'disabled' |
+// 'signed_out' | 'unavailable' | 'error', reason?, message, i18n }.
+export async function readConsultations(vdoc, app, { ordersApp = '' } = {}) {
+  if (!vdoc?.enabled || !vdoc.http) return { status: 'disabled' };
+  const path = consultationIndexPath(app);
+  if (!path || (ordersApp && app === ordersApp)) return { status: 'unavailable', reason: 'app' };
+  try {
+    const res = await get(vdoc, path, { label: 'VDoc budget application' });
+    return { status: 'ok', ...parseConsultationIndex(res.text, { origin: vdoc.origin, ordersApp }) };
+  } catch (err) {
+    const status = statusOf(err);
+    if (status === 'signed_out') vdoc.changed?.({ status, message: err.message, i18n: err.i18n || null, at: Date.now() });
+    return { status, message: err?.message || String(err), i18n: err?.i18n || null };
+  }
+}
 
 // Reads the consultation `link` (consultationLinkOf) through `vdoc` (lib/vdoc/service.js VdocService: its transport and
 // address): its page, then its three tables, one after the other. `scope`, `commands`: the organization's (budgets.vdoc),

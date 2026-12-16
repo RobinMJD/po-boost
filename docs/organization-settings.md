@@ -64,7 +64,8 @@ The settings in use remember their sources, in this browser only: `{ id, kind: f
 {
   "version": 2,
   "budgets": {
-    "lineRef": { "pattern": "^BL-\\d{5}$", "searchLabels": true }
+    "lineRef": { "pattern": "^BL-\\d{5}$", "searchLabels": true },
+    "vdoc": { "app": "budget-follow-up-0" }
   }
 }
 ```
@@ -73,10 +74,11 @@ The settings in use remember their sources, in this browser only: `{ id, kind: f
 |---|---|
 | `lineRef.pattern` | A regular expression (200 characters at most) that a whole *Référence externe* matches: `BL-00006`. A reference holding one (`see BL-00007`) gives it too. Without a pattern, any non-empty *Référence externe* is a budget line ID as it is (an item's name there would be one: set a pattern). |
 | `lineRef.searchLabels` | `true`: when a line's *Référence externe* has none, its label is searched, then its PO's description, for the `pattern`'s IDs (only with a `pattern`: PO Boost assumes no shape of its own). `false` unless said. |
+| `vdoc.app` (1.87) | Your VDoc budget application's name, as in its address (`…/vdoc/easysite/workplace/applications/budget-follow-up-0/index`): letters, digits, `.`, `_`, `-`, 80 at most, never the purchase order application (`vdoc.ordersApp`). With it, users are not asked for their consultation's link: **Update from VDoc** reads that application's list of the user's saved consultations (one GET, on VDoc's own address), uses the only one there, or lets the user choose among several by title; none listed, or the list not read, the link is asked for, saying why. One value serves everyone: each user's consultations are their own. |
 | `vdoc.scope` | Only if your budget consultation's page does not say where VDoc keeps its tables: their scope, `uril://vdoc/workflowContainer/…`. |
 | `vdoc.ledger`, `vdoc.categories`, `vdoc.chart` | Only if your *Suivi budgétaire* names its tables otherwise: the year's ledger (*Tableau Budget*), the budget by category (*Cumul par rubrique*) and the cost centre's chart (*Select BAR CHART*). |
 
-Each field is optional and checked (a pattern that is not a regular expression, a scope that is not VDoc's, a section without `"version": 2`: refused, saying why). Added on top, `lineRef` and `vdoc` each replace the ones in use as a whole. *Settings & help → Organization* shows them (*Budgets*: the pattern, whether labels are searched, the scope and tables when set), with the source they came from. Nothing in them is ever sent: they only say how to read what Talentia and VDoc show the user.
+Each field is optional and checked (a pattern that is not a regular expression, a scope that is not VDoc's, a section without `"version": 2`: refused, saying why). Added on top, `lineRef` and `vdoc` each replace the ones in use as a whole. *Settings & help → Organization* shows them (*Budgets*: the pattern, whether labels are searched, the budget application, the scope and tables when set), with the source they came from. Nothing in them is ever sent: they only say how to read what Talentia and VDoc show the user.
 
 ## VDoc labels: how its pages are read (1.81)
 

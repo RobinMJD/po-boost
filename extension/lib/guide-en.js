@@ -595,7 +595,7 @@ export const CHAPTERS = [
         blocks: [
           ['p', '**Budgets** says what each **budget line** really costs this year: from VDoc\'s ledger, and the budget line ID written on each PO line in Talentia (*Référence externe*).'],
           ['steps', [
-            '**Update from VDoc**: the first time, paste your budget consultation\'s link (VDoc → *Suivi budgétaire* → your consultation).',
+            '**Update from VDoc**: the first time, choose your budget consultation among those VDoc lists (or the only one is used); when your organization does not list them, paste its link (VDoc → *Suivi budgétaire* → your consultation).',
             'PO Boost reads its ledger, then the POs\' lines from Talentia. Nothing is changed in either.',
             '**Export for my budget workbook**: one row per PO and budget line, ready for your SUMIF.',
           ]],

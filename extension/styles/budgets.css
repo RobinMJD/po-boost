@@ -71,6 +71,8 @@
 .bl-card-actions { display: flex; gap: 8px; align-items: center; }
 .bl-steps { margin: 0; padding-left: 20px; color: var(--text-2); }
 .bl-steps li { margin: 2px 0; }
+/* The user's consultations to choose from (1.87): a long list scrolls inside the dialog. */
+.bl-picks { max-height: min(50vh, 420px); overflow-y: auto; padding: 2px; }
 .bl-map { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
 @media (max-width: 800px) { .bl-map { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .bl-import-preview p { margin: 0 0 8px; font-weight: 600; }

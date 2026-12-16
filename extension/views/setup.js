@@ -712,7 +712,7 @@ export function orgRows(s, { ids, before = null } = {}) {
     row(t('org.k.budgets'), s.budgets ? t('org.budgetsText') : '—', 'budgets', { changed: differs(JSON.stringify(g), JSON.stringify(b)) && !!before, from: 'budgets' });
     const fields = [
       ['pattern', g.lineRef?.pattern, b.lineRef?.pattern], ['searchLabels', g.lineRef?.searchLabels, b.lineRef?.searchLabels],
-      ['scope', g.vdoc?.scope, b.vdoc?.scope], ['tables', [g.vdoc?.ledger, g.vdoc?.categories, g.vdoc?.chart].filter(Boolean).join(' · '), [b.vdoc?.ledger, b.vdoc?.categories, b.vdoc?.chart].filter(Boolean).join(' · ')],
+      ['app', g.vdoc?.app, b.vdoc?.app], ['scope', g.vdoc?.scope, b.vdoc?.scope], ['tables', [g.vdoc?.ledger, g.vdoc?.categories, g.vdoc?.chart].filter(Boolean).join(' · '), [b.vdoc?.ledger, b.vdoc?.categories, b.vdoc?.chart].filter(Boolean).join(' · ')],
     ];
     for (const [field, v, w] of fields) {
       if ((v == null || v === '') && (w == null || w === '')) continue;

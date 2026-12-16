@@ -82,14 +82,28 @@ after(async () => {
   await closeBrowser?.();
 });
 
-test('the consultation\'s link: asked for once, checked (VDoc\'s address, a document, not a PO); then Update from VDoc reads it and the POs\' lines', async () => {
+test('the consultation: the user\'s own listed from the organization\'s budget application (1.87), else its link pasted and checked (VDoc\'s address, a document, not a PO); then Update from VDoc reads it and the POs\' lines', async () => {
   await app.getByTestId('nav-budgets').click();
   const page = app.getByTestId('budgets');
   await page.getByTestId('bl-empty').waitFor({ timeout: 20000 });
   assert.equal(await page.getByTestId('bd-lines').count(), 1, 'the user\'s own budget lines stay, below');
   await page.getByTestId('bl-start').click();
+  // The organization names its budget application: the user's consultations in it, newest first, to choose from.
+  const picker = app.getByTestId('bl-pick-dialog');
+  await picker.waitFor({ timeout: 20000 });
+  assert.match(await picker.innerText(), /VDoc lists 2 budget consultations of yours\./);
+  assert.deepEqual(await picker.locator('input[name="bl-pick"]').evaluateAll((els) => els.map((e) => [e.value, e.checked])), [['880001', true], ['880002', false]]);
+  assert.match(await picker.locator('label', { has: app.getByTestId('bl-pick-880002') }).innerText(), /Suivi budgétaire CC-TEST-1 \(ancien\)\s+Created \d{2} \w{3} \d{4}/);
+  assert.equal(await picker.getByTestId('bl-pick-more').count(), 0, 'all listed');
+  assert.deepEqual(await auditUi(), [], 'the consultations\' dialog');
+  await shot('v187-budgets-pick');
+  // Its link pasted instead.
+  await picker.getByTestId('bl-pick-paste').click();
+  await picker.waitFor({ state: 'detached' });
   const dialog = app.getByTestId('bl-link-dialog');
   await dialog.waitFor();
+  assert.equal(await dialog.getByTestId('bl-link-reason').count(), 0, 'asked for: no reason said');
+  assert.equal(await dialog.getByTestId('bl-link-input').getAttribute('placeholder'), 'https://…/vdoc/easysite/workplace/…/edit-document/…', 'no address of an organization');
   const input = dialog.getByTestId('bl-link-input');
   const problem = dialog.getByTestId('bl-link-problem');
   await input.fill('https://vdoc.elsewhere.example/vdoc/easysite/workplace/plugin:sys.process/edit-document/880001');
@@ -275,6 +289,53 @@ test('a ledger read in part is said, never cut in silence: VDoc\'s rows read of 
   assert.match(said, /VDoc counted 214,500 rows in the budget table; PO Boost read 200,000\./);
   assert.match(said, new RegExp(`The 12 smallest POs of ${year} \\(€341 in all\\) are left out\\. The totals below are lower than VDoc’s\\.$`));
   await shot('v1801-budgets-partial');
+  assert.deepEqual(scriptErrors, []);
+  assert.deepEqual(outside, [], 'nothing left the browser');
+});
+
+test('the consultation found (1.87): the only one used without asking; Change link offers the user\'s, another read; none, or a list not read, said before its link is asked for', async () => {
+  const page = app.getByTestId('budgets');
+  const scenario = (patch) => app.evaluate((p) => Object.assign(window.__poBoost.demoScenario, p), patch);
+  const kept = () => app.evaluate(async () => (await (await import('./lib/store.js')).get('budgetConsultation', null))?.path || null);
+  const forget = async () => {
+    await app.evaluate(async () => (await import('./lib/store.js')).set('budgetConsultation', null));
+    await app.getByTestId('nav-orders').click();
+    await app.getByTestId('nav-budgets').click();
+    await page.getByTestId('bl-update').waitFor({ timeout: 20000 });
+    assert.equal(await page.getByTestId('bl-consultation').count(), 0);
+  };
+  // Change link: the user's consultations, the one in use chosen; another one read at once.
+  await page.getByTestId('bl-change-link').click();
+  const picker = app.getByTestId('bl-pick-dialog');
+  await picker.waitFor({ timeout: 20000 });
+  assert.equal(await picker.getByTestId('bl-pick-880001').isChecked(), true, 'the one in use');
+  await picker.getByTestId('bl-pick-880002').check();
+  await picker.getByTestId('bl-pick-use').click();
+  await picker.waitFor({ state: 'detached' });
+  await toastText(`Read from VDoc: 17 POs in ${year}.`).last().waitFor({ timeout: 120000 });
+  await until(async () => /Suivi budgétaire CC-TEST-1 \(ancien\)/.test(await page.getByTestId('bl-consultation').innerText()), { what: 'the other consultation' });
+  assert.equal(await kept(), '/vdoc/easysite/workplace/applications/budget-follow-up-0/BudgetProcess/edit-document/880002');
+  // The only one listed: used and kept, nothing asked.
+  await scenario({ budgetConsultations: 1 });
+  await forget();
+  await page.getByTestId('bl-update').click();
+  await until(async () => (await kept()) === '/vdoc/easysite/workplace/applications/budget-follow-up-0/BudgetProcess/edit-document/880001', { what: 'the only consultation kept', timeout: 120000 });
+  await until(async () => (await page.getByTestId('bl-progress').count()) === 0, { what: 'read', timeout: 120000 });
+  assert.equal(await app.getByTestId('bl-pick-dialog').count(), 0);
+  assert.equal(await app.getByTestId('bl-link-dialog').count(), 0);
+  // None listed, then a page that is not the list: said, then its link asked for.
+  for (const [count, said] of [[0, /PO Boost found no budget consultation of yours in VDoc\./], ['broken', /PO Boost could not read your budget consultations from VDoc\./]]) {
+    await scenario({ budgetConsultations: count });
+    await forget();
+    await page.getByTestId('bl-update').click();
+    const dialog = app.getByTestId('bl-link-dialog');
+    await dialog.waitFor({ timeout: 20000 });
+    assert.match(await dialog.getByTestId('bl-link-reason').innerText(), said);
+    if (count === 0) assert.deepEqual(await auditUi(), [], 'the link\'s dialog, with its reason');
+    await dialog.getByTestId('bl-link-cancel').click();
+    await dialog.waitFor({ state: 'detached' });
+  }
+  await scenario({ budgetConsultations: 2 });
   assert.deepEqual(scriptErrors, []);
   assert.deepEqual(outside, [], 'nothing left the browser');
 });

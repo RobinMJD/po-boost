@@ -23,8 +23,9 @@ function loadFixtures() {
 export async function demoOrganization() {
   await loadFixtures();
   const { mockOrganization } = await import('./organization.js');
-  // How the demo's budget line IDs are written on its PO lines (1.80, budgets.lineRef).
-  return { ...mockOrganization(DEMO_ORIGIN), version: 2, budgets: { lineRef: { pattern: '^BL-\\d{5}$', searchLabels: true } } };
+  const { BUDGET_DEMO } = await import('./vdoc-budget.js');
+  // How the demo's budget line IDs are written on its PO lines (1.80, budgets.lineRef); its budget application (1.87).
+  return { ...mockOrganization(DEMO_ORIGIN), version: 2, budgets: { lineRef: { pattern: '^BL-\\d{5}$', searchLabels: true }, vdoc: { app: BUDGET_DEMO.app } } };
 }
 
 const LATENCY_MS = 60;
