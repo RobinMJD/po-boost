@@ -25,8 +25,9 @@ const CURRENCY_COLUMNS = ['currency', 'amountInCurrency'];
 const readable = (ctx, r) => ctx.service.state.status === 'connected' && !!r.o?.id && (r.kind === 'order' || (r.kind === 'ledger' && r.listed === true));
 
 // `rows`: what to save, in the list's order; `name`: the file's name (its date is added); `selection`: the POs ticked
-// (else the list as shown); `env`: the columns' (ui/po-columns.js).
-export function exportOrdersDialog(ctx, { stage, rows, name, env, selection = false }) {
+// (else the list as shown); `env`: the columns' (ui/po-columns.js); `companies`: those the list is filtered on (1.84: the
+// file's name says them; [] = all).
+export function exportOrdersDialog(ctx, { stage, rows, name, env, selection = false, companies = [] }) {
   if (!rows.length) {
     toast(t('ex.nothing'), 'info');
     return null;
@@ -166,7 +167,7 @@ export function exportOrdersDialog(ctx, { stage, rows, name, env, selection = fa
       return;
     }
     try {
-      await saveTables({ name, format, settings: ctx.settings, tables: [exportTable(t(`or.stage.${stage}`), rows, cols, env)] });
+      await saveTables({ name, companies, format, settings: ctx.settings, tables: [exportTable(t(`or.stage.${stage}`), rows, cols, env)] });
       m.close();
     } catch (err) {
       toast(t('ex.failed', { error: err?.message || String(err) }), 'bad', 6000);
@@ -212,7 +213,7 @@ export function exportOrdersDialog(ctx, { stage, rows, name, env, selection = fa
         ? [linesTable({ name: sheetName, head: exportTable(sheetName, rows, cols, env), rows, linesOf, t, ref })]
         : [exportTable(sheetName, rows, cols, env), linesTable({ name: t('xl.sheet'), head: keyHead(), rows, linesOf, t, ref })];
       try {
-        await saveTables({ name: `${name} - ${t('xl.file')}`, format, settings: ctx.settings, tables });
+        await saveTables({ name: `${name} - ${t('xl.file')}`, companies, format, settings: ctx.settings, tables });
         m.close();
       } catch (err) {
         toast(t('ex.failed', { error: err?.message || String(err) }), 'bad', 6000);

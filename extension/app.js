@@ -66,9 +66,9 @@ import { installLastLists } from './ui/last-lists.js';
 import { whenShown, everyWhileShown } from './lib/visibility.js';
 import { usePrefsStorage } from './lib/prefs-memory.js';
 import { savedViewsNav } from './ui/saved-views.js';
-import { companiesSetting, scopeKey, scopeCompanies } from './lib/companies.js';
+import { companiesSetting, scopeKey, scopeCompanies, migrateCompanyFilters } from './lib/companies.js';
 import { showCompanyColumn } from './lib/stages.js';
-import { financeCompany } from './ui/companies.js';
+import { financeCompany, financePicks } from './ui/companies.js';
 import { watchServiceRequests, planKey, refreshKeptPlan } from './ui/service-actions.js';
 import { planItemsOf } from './lib/companion-plan.js';
 import { poRefreshHooks } from './lib/po-refresh.js';
@@ -82,6 +82,8 @@ const fetchImpl = DEMO?.fetch;
 if (DEMO) setDemoAddresses(DEMO.addresses);
 // The demo's remembered choices stay in its page (1.66, lib/prefs-memory.js).
 if (DEMO) usePrefsStorage(DEMO.pageStorage);
+// The company filters of earlier versions (one company or all) as lists (1.84, ui/companies.js).
+migrateCompanyFilters();
 const httpLog = [];
 
 // The tab's icon, with the version in its address: after an update the browser shows the current logo, not one it kept.
@@ -585,6 +587,8 @@ ctx.connect = () => {
 ctx.scope = () => ctx.service.scope || ctx.keptScope || ctx.settings.company || '';
 // The company the Finance pages count (1.71: their company filter, ui/companies.js).
 ctx.financeCompany = () => financeCompany(ctx);
+// The companies picked in the Finance pages' filter ([] = all listed; 1.84: their exports say them).
+ctx.financePicks = () => financePicks(ctx);
 // The companies Talentia offered the user when last asked (1.71: Settings & help shows them signed out too).
 ctx.companyChoices = () => (ctx.service.state.companyChoices?.length ? ctx.service.state.companyChoices : ctx.keptCompanyChoices || []);
 // Several companies listed (1.71): the lists' default columns show each PO's company, once the POs read really come from

@@ -18,12 +18,15 @@ import { followFullList, fullListNote } from '../ui/full-list.js';
 import { entityLink } from '../ui/entity-link.js';
 import { openPoDrill } from '../ui/po-drill.js';
 import { amounts, keptScope, scopeSwitch, figure, poTable } from '../ui/entity-parts.js';
+import { companyPicks, picksIn, scopeKey, scopeCompanies } from '../lib/companies.js';
 
 export function renderSupplier(ctx, root) {
   const service = ctx.service;
   const params = ctx.routeParams || new URLSearchParams();
   const code = (params.get('code') || '').trim();
-  const company = () => params.get('company') || ctx.financeCompany();
+  // The companies the address names (1.84: one, or several "A,B"), else those the Finance pages count.
+  const asked = companyPicks(params.get('company'));
+  const company = () => (asked.length ? scopeKey(asked) : ctx.financeCompany());
   const a = amounts(ctx);
   let scope = keptScope(ctx, 'entity.scope');
   let stored = null;
@@ -48,12 +51,12 @@ export function renderSupplier(ctx, root) {
 
   function head(s) {
     const name = s?.count ? s.name : code;
-    const sub = [t('ent.code', { code: s?.supplierCode || code }), t('ent.company', { company: s?.companies.length ? s.companies.join(', ') : company() })];
+    const sub = [t('ent.code', { code: s?.supplierCode || code }), t('ent.company', { company: s?.companies.length ? s.companies.join(', ') : scopeCompanies(company()).join(', ') })];
     return h('div', { class: 'page-head' },
       h('div', null, h('p', { class: 'ent-kind' }, icon('truck', { size: 14 }), t('ent.supplier')), h('h1', { 'data-testid': 'sup-name' }, name || t('ent.supplier')),
         h('p', { 'data-testid': 'sup-sub' }, sub.join(' · '))),
       h('div', { class: 'head-actions no-print' },
-        isOn(ctx.settings, 'reports') ? exportButton(ctx, { testId: 'sup-export', csv: false, build: exportTables }) : null,
+        isOn(ctx.settings, 'reports') ? exportButton(ctx, { testId: 'sup-export', csv: false, build: exportTables, companies: () => picksIn(scopeCompanies(company()), ctx.scope()) }) : null,
         h('button', { type: 'button', class: 'btn', 'data-testid': 'sup-print', title: t('ov.printTip'), onclick: () => window.print() }, icon('printer', { size: 16 }), t('ov.print'))));
   }
 

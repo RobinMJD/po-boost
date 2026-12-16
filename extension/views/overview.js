@@ -126,7 +126,7 @@ export function renderOverview(ctx, root) {
     const print = h('button', { type: 'button', class: 'btn', 'data-testid': 'ov-print', title: t('ov.printTip'), onclick: () => window.print() }, icon('printer', { size: 16 }), t('ov.print'));
     return h('div', { class: 'page-head' }, h('div', null, h('h1', null, t('ov.title'), ' ', guideLink('overview')), h('p', null, t('ov.subtitle'))),
       h('div', { class: 'head-actions no-print' }, refresh,
-        isOn(ctx.settings, 'reports') ? exportButton(ctx, { testId: 'ov-export', csv: false, build: () => financePack(ctx, { ledger: stored, budgets, scope, period, state }) }) : null,
+        isOn(ctx.settings, 'reports') ? exportButton(ctx, { testId: 'ov-export', csv: false, companies: ctx.financePicks, build: () => financePack(ctx, { ledger: stored, budgets, scope, period, state }) }) : null,
         print));
   }
 

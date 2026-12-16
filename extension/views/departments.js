@@ -195,7 +195,7 @@ export function renderDepartments(ctx, root) {
   function head() {
     return h('div', { class: 'page-head' }, h('div', null, h('h1', null, t('ent.dep.title')), h('p', null, t('ent.dep.subtitle'))),
       h('div', { class: 'head-actions no-print' }, tools.refresh(),
-        isOn(ctx.settings, 'reports') ? exportButton(ctx, { testId: 'dep-export', build: exportTables }) : null, tools.print()));
+        isOn(ctx.settings, 'reports') ? exportButton(ctx, { testId: 'dep-export', build: exportTables, companies: ctx.financePicks }) : null, tools.print()));
   }
 
   // The table as shown: sorted as chosen.
@@ -312,7 +312,7 @@ export function renderDepartment(ctx, root) {
         h('span', { class: 'ent-print-only' }, t('ent.department'))),
       h('h1', { 'data-testid': 'dpt-name' }, code || t('ov.unknown')), h('p', null, t('ent.dep.detailSub', { company: data.company() || '—' }))),
       h('div', { class: 'head-actions no-print' }, tools.refresh(),
-        isOn(ctx.settings, 'reports') && d ? exportButton(ctx, { testId: 'dpt-export', csv: false, build: exportTables }) : null, tools.print()));
+        isOn(ctx.settings, 'reports') && d ? exportButton(ctx, { testId: 'dpt-export', csv: false, build: exportTables, companies: ctx.financePicks }) : null, tools.print()));
   }
 
   function exportTables() {

@@ -36,8 +36,8 @@ import { poKey, orderKey } from '../lib/po-key.js';
 import { shownLists, asOfMark, asOfTime, fullListRecent } from '../ui/last-lists.js';
 import { tabHidden, onShown } from '../lib/visibility.js';
 import { recall, remember, forget, remembers } from '../lib/prefs-memory.js';
-import { scopeCompanies } from '../lib/companies.js';
-import { companyText, manyCompanies } from '../ui/companies.js';
+import { scopeCompanies, companyPicks, picksIn, pickTest } from '../lib/companies.js';
+import { manyCompanies, companyPicker } from '../ui/companies.js';
 import { createPreloader } from '../ui/po-preload.js';
 import { viewsMenu, viewItems } from '../ui/saved-views.js';
 import { findView, viewState, sameViewState } from '../lib/saved-views.js';
@@ -92,8 +92,11 @@ export function renderOrders(ctx, root) {
   const keptScope = recall('orders.scope') || sessionStorage.getItem('orders.scope') || (sessionStorage.getItem('orders.colleagues') === '1' ? 'all' : null);
   let scope = keptScope === 'all' || keptScope === 'mine' ? keptScope : ctx.settings.colleagues === true ? 'all' : 'mine';
   let period = [recall('orders.period'), sessionStorage.getItem('orders.period')].find((p) => PERIODS.includes(p)) || 'all';
-  // One company's POs only (1.71, several companies listed): '' for all of them.
-  let companyPick = typeof recall('orders.company') === 'string' ? recall('orders.company') : '';
+  // Some companies' POs only (1.71: one; 1.84: any set, several companies listed): [] for all of them. The address says
+  // them (?companies=A,B: a link or a reload keeps them), else as last chosen.
+  const askedCompanies = ctx.routeParams?.has('companies') ? companyPicks(ctx.routeParams.get('companies')) : null;
+  let companyPick = askedCompanies || companyPicks(recall('orders.company'));
+  if (askedCompanies) remember('orders.company', askedCompanies.length ? askedCompanies : null);
   let search = person && !person.pos.length ? person.who : '';
   // The saved view shown (1.66), while the list shows it as saved.
   let activeView = null;
@@ -158,7 +161,7 @@ export function renderOrders(ctx, root) {
   const exportBtn = h('button', {
     type: 'button', class: 'btn icon-only no-print', 'data-testid': 'orders-export', title: t('or.exportTip'), 'aria-label': t('or.exportTip'), 'aria-haspopup': 'dialog',
     onclick: () => exportOrdersDialog(ctx, {
-      stage, env, rows: sorters[stage]?.apply(shownRows) || shownRows, name: `${t('rp.orders.file')} - ${t(`or.stage.${stage}`)}`,
+      stage, env, rows: sorters[stage]?.apply(shownRows) || shownRows, name: `${t('rp.orders.file')} - ${t(`or.stage.${stage}`)}`, companies: companiesOn(),
     }),
   }, icon('download', { size: 16 }));
   // The columns the stage shows, chosen (ui/po-columns.js).
@@ -258,38 +261,23 @@ export function renderOrders(ctx, root) {
   const periodSelect = h('select', { class: 'input', id: 'orders-period', 'data-testid': 'orders-period', onchange: (e) => setPeriod(e.target.value) });
   const periodEl = h('label', { class: 'ov-period orders-period', title: t('or.periodTip') }, h('span', { class: 'sr-only' }, t('ov.period')), icon('calendar', { size: 16 }), periodSelect);
   let periodSig = '';
-  // The companies listed (1.71): all of them, or one; shown while several are.
-  // Rarely changed (1.73): an icon only, its menu offering all companies or one; marked while one is chosen.
-  const companyBtn = h('button', { type: 'button', class: 'btn icon-only orders-company', 'data-testid': 'orders-company', 'aria-label': t('co.filter') },
-    icon('building', { size: 16 }), h('span', { class: 'dot', hidden: true }));
-  const pickCompany = (code) => {
-    companyPick = code;
-    remember('orders.company', companyPick || null);
+  // The companies listed (1.71): all of them, or some (1.84); shown while several are.
+  // Rarely changed (1.73): an icon only while all count; the choice beside it otherwise ("3 companies", ui/companies.js).
+  const pickCompanies = (next) => {
+    companyPick = companyPicks(next);
+    remember('orders.company', companyPick.length ? companyPick : null);
+    keepAddress();
     paint();
   };
-  const companyMenu = attachMenu(companyBtn, (close) => ['', ...companiesListed()].map((code) => {
-    const item = menuItem({
-      iconName: 'check', title: code ? companyText(ctx, code) : t('co.all'), testId: `orders-company-${code || 'all'}`,
-      onClick: () => { close(); pickCompany(code); },
-    });
-    item.setAttribute('role', 'menuitemradio');
-    item.setAttribute('aria-checked', String((companyOn() ? companyPick : '') === code));
-    return item;
-  }));
-  companyMenu.wrap.classList.add('company-menu');
-  const companyEl = companyMenu.wrap;
+  const companyMenu = companyPicker(ctx, { testId: 'orders-company', compact: true, picks: () => companyPick, onChange: pickCompanies });
+  const companyEl = companyMenu.el;
   const companiesListed = () => scopeCompanies(ctx.scope());
-  const companyOn = () => !!companyPick && manyCompanies(ctx) && companiesListed().includes(companyPick);
+  // The companies picked that count now ([]: all), and a quick test of a row's (null: every company).
+  const companiesOn = () => (manyCompanies(ctx) ? picksIn(companyPick, ctx.scope()) : []);
+  const companyOn = () => companiesOn().length > 0;
   // Several companies' full list takes longer (1.71: minutes for thousands of POs): said so.
   const closedReadingText = () => (manyCompanies(ctx) ? t('or.closedReadingMany', { n: companiesListed().length }) : t('or.closedReading'));
-  function syncCompany() {
-    const on = companyOn();
-    const now = on ? companyText(ctx, companyPick) : t('co.all');
-    companyBtn.title = `${t('co.filterTip')}: ${now}`;
-    companyBtn.dataset.value = on ? companyPick : '';
-    companyBtn.classList.toggle('on', on);
-    companyBtn.lastChild.hidden = !on;
-  }
+  const syncCompany = () => companyMenu.sync();
   // Each period named as in the Finance overview ("This fiscal year (2026)"): its options drawn again when a name changes.
   function syncPeriod() {
     const today = todayIso();
@@ -528,7 +516,8 @@ export function renderOrders(ctx, root) {
   };
   const inStage = (rows, id, dated = true) => {
     let shown = id === 'all' ? rows : rows.filter((r) => r.stage === id);
-    if (companyOn()) shown = shown.filter((r) => String(r.o.company || '') === companyPick);
+    const inCompanies = pickTest(companiesOn());
+    if (inCompanies) shown = shown.filter((r) => inCompanies(r.o.company));
     return dated && periodOn(id) ? shown.filter(inPeriod) : shown;
   };
   // What a stage shows from Talentia's lists is known once they are read; Drafts and Closed come from this browser.
@@ -536,7 +525,7 @@ export function renderOrders(ctx, root) {
 
   // The address says the stage and its quick filter (and the view saved shown, 1.66), so that a reload (or Back) shows the
   // same; never a new page.
-  const keepAddress = () => history.replaceState(null, '', hrefOf('orders', { stage, filter: quick, view: activeView?.id }));
+  const keepAddress = () => history.replaceState(null, '', hrefOf('orders', { stage, filter: quick, view: activeView?.id, companies: companyPick.join(',') || null }));
   function setStage(next, nextFilter = null) {
     if (next !== stage) selected = new Set();
     stage = next;
@@ -601,7 +590,7 @@ export function renderOrders(ctx, root) {
   const filtered = () => scope !== scopeDefault() || period !== 'all' || !!quick || !!search.trim() || filtering(shownFilter()) || companyOn() || remembers('orders.scope', 'orders.period');
   function resetFilters() {
     forget('orders.scope', 'orders.period', 'orders.company');
-    companyPick = '';
+    companyPick = [];
     sessionStorage.removeItem('orders.scope');
     sessionStorage.removeItem('orders.period');
     scope = scopeDefault();
@@ -949,7 +938,7 @@ export function renderOrders(ctx, root) {
         else openBatchReceipt(ctx, live.map((r) => r.o), { onDone: afterReceipt(ctx) });
       },
       exportRows: on('reports') ? (list) => exportOrdersDialog(ctx, {
-        stage, env, rows: sorters[stage]?.apply(list) || list, name: `${t('rp.orders.file')} - ${t('bk.selection')}`, selection: true,
+        stage, env, rows: sorters[stage]?.apply(list) || list, name: `${t('rp.orders.file')} - ${t('bk.selection')}`, selection: true, companies: companiesOn(),
       }) : null,
       onClear: () => {
         selected = new Set();

@@ -6,6 +6,8 @@
 // A set of companies read together is kept as one "scope": its codes sorted, joined by "," (one company's scope is its
 // code: what earlier versions kept by company stays as it was).
 
+import { recall, remember } from './prefs-memory.js';
+
 // Companies one criteria post names at most (Talentia's five fields).
 export const COMPANIES_PER_READ = 5;
 // Companies kept at most (choices and the setting).
@@ -71,4 +73,74 @@ export function companyBatches(companies, size = COMPANIES_PER_READ) {
   const out = [];
   for (let i = 0; i < list.length; i += size) out.push(list.slice(i, i + size));
   return out;
+}
+
+// ----- Company filters (1.84): any set of the companies listed, not only one or all.
+// A filter keeps the codes picked, sorted, each once; [] (nothing kept) = every company listed. Purchase orders keep theirs
+// as `orders.company`, the Finance pages share `finance.company` (lib/prefs-memory.js).
+export const COMPANY_FILTER_KEYS = Object.freeze(['orders.company', 'finance.company']);
+
+// A filter's codes from what was kept or said: a list, or a text (one code, as earlier versions kept it, or "A,B" as an
+// address says it); '', 'all', null and anything else: [] (all). Odd codes are left out.
+export function companyPicks(v) {
+  const list = Array.isArray(v) ? v : typeof v === 'string' ? v.split(',') : [];
+  const codes = new Set();
+  for (const c of list) {
+    const code = typeof c === 'string' ? c.trim() : '';
+    if (code && code !== 'all' && isCompanyCode(code)) codes.add(code);
+  }
+  return [...codes].sort().slice(0, MAX_COMPANIES);
+}
+
+// What a filter kept by an earlier version becomes (one time): one company a list of one, "all" (or nothing) null
+// (forgotten: all). A list stays as it is, tidied.
+export function migratedPicks(v) {
+  const codes = companyPicks(v);
+  return codes.length ? codes : null;
+}
+
+// The codes picked that count among the companies listed (`scope`, its key), sorted: [] when none of them is listed, when
+// every one listed is picked, or with one company listed (all of them, then).
+export function picksIn(picks, scope) {
+  const listed = scopeCompanies(scope);
+  if (listed.length < 2) return [];
+  const wanted = new Set(companyPicks(picks));
+  const on = listed.filter((c) => wanted.has(c));
+  return on.length && on.length < listed.length ? on.sort() : [];
+}
+
+// The scope a filter counts: the companies picked among those listed, as one key; every one listed when none is.
+export function pickedScope(picks, scope) {
+  const on = picksIn(picks, scope);
+  return on.length ? scopeKey(on) : String(scope ?? '');
+}
+
+// The picks after a change in the filter: `code` ticked (`on`) or unticked, from `picks` among `listed` (codes). Every one
+// ticked: [] (all). The last one cannot be unticked (a filter showing nothing): the picks stay as they were.
+export function togglePick(picks, code, on, listed) {
+  const all = scopeCompanies(Array.isArray(listed) ? listed.join(',') : listed);
+  const now = companyPicks(picks).filter((c) => all.includes(c));
+  const ticked = new Set(now.length ? now : all);
+  if (on) ticked.add(code);
+  else ticked.delete(code);
+  const next = all.filter((c) => ticked.has(c));
+  if (!next.length) return now;
+  return next.length === all.length ? [] : next.sort();
+}
+
+// A quick test whether a PO's company is among those picked (null: every company), for long lists (10k+ POs).
+export function pickTest(picks) {
+  const codes = companyPicks(picks);
+  if (!codes.length) return null;
+  const set = new Set(codes);
+  return (company) => set.has(String(company ?? ''));
+}
+
+// One time (1.84, app.js): what earlier versions kept, one company or all, becomes a list (one company: a list of one;
+// all: nothing kept). Reading tidies it as well, so a backup of an earlier version reads the same.
+export function migrateCompanyFilters() {
+  for (const key of COMPANY_FILTER_KEYS) {
+    const v = recall(key);
+    if (v != null && !Array.isArray(v)) remember(key, migratedPicks(v));
+  }
 }

@@ -146,7 +146,7 @@ export function renderReports(ctx, root) {
     }, icon('refresh', { size: 16 }), t('or.refresh'));
     const pack = h('button', {
       type: 'button', class: 'btn primary', 'data-testid': 'rp-pack', title: t('rp.pack.tip'), disabled: !got?.data.facts.length && !got?.data.dormant.count,
-      onclick: busyClick(() => saveTables({ ...financePack(ctx, { ledger, budgets, scope, period, state }), format: 'xlsx', settings: ctx.settings })),
+      onclick: busyClick(() => saveTables({ ...financePack(ctx, { ledger, budgets, scope, period, state }), companies: ctx.financePicks?.() || [], format: 'xlsx', settings: ctx.settings })),
     }, icon('download', { size: 16 }), t('rp.pack'));
     return h('div', { class: 'page-head' }, h('div', null, h('h1', null, t('rp.title')), h('p', null, t('rp.subtitle'))),
       h('div', { class: 'head-actions no-print' }, refresh, pack));
@@ -201,7 +201,7 @@ export function renderReports(ctx, root) {
   function card(id, table, target = false) {
     // Lead times: its POs (its rows are groups), on a sheet of their own in Excel; the CSV file holds the groups.
     const count = id === 'leadTimes' ? table.count : table.rows.length;
-    const save = (format) => busyClick(() => saveTables({ name: t(`rp.${id}.file`), tables: format === 'csv' ? [table] : sheetsOf(table), format, settings: ctx.settings }));
+    const save = (format) => busyClick(() => saveTables({ name: t(`rp.${id}.file`), tables: format === 'csv' ? [table] : sheetsOf(table), companies: ctx.financePicks?.() || [], format, settings: ctx.settings }));
     const pct = (share) => numberFormat(localeOf(lang), { style: 'percent', maximumFractionDigits: 0, signDisplay: 'exceptZero' }).format(share).replace('-', '\u2212');
     const meta = [tn(`rp.n.${NOUNS[id] || 'pos'}`, count), count && table.amount != null ? whole.format(table.amount) : null,
       id === 'yoy' && count && table.change != null ? pct(table.change) : null,
@@ -257,7 +257,7 @@ export function renderReports(ctx, root) {
         h('label', { class: 'ana-field', for: 'rp-closing-month' }, h('span', null, t('rp.closing.month'))), input,
         h('button', {
           type: 'button', class: 'btn sm primary', 'data-testid': 'rp-closing-xlsx',
-          onclick: busyClick(() => saveTables({ name: file, title: file, tables: build().tables.map(({ facts, ...table }) => table), format: 'xlsx', settings: ctx.settings })),
+          onclick: busyClick(() => saveTables({ name: file, title: file, tables: build().tables.map(({ facts, ...table }) => table), companies: ctx.financePicks?.() || [], format: 'xlsx', settings: ctx.settings })),
         }, icon('download', { size: 14 }), t('rp.closing.save')),
         h('button', {
           type: 'button', class: 'btn sm ghost', 'data-testid': 'rp-closing-view',

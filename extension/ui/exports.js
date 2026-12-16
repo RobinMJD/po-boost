@@ -3,10 +3,11 @@
 import { h, icon } from './dom.js';
 import { rowMenu } from './row-menu.js';
 import { toast } from './components.js';
-import { t, getLanguage } from '../lib/i18n.js';
+import { t, tn, getLanguage } from '../lib/i18n.js';
 import { buildXlsx, XLSX_TYPE } from '../lib/xlsx.js';
 import { buildCsv, csvFormatOf, CSV_TYPE } from '../lib/csv.js';
 import { exportFileName } from '../lib/backup.js';
+import { companyPicks } from '../lib/companies.js';
 
 export function downloadBlob(fileName, blob) {
   const url = URL.createObjectURL(blob);
@@ -17,9 +18,20 @@ export function downloadBlob(fileName, blob) {
   setTimeout(() => URL.revokeObjectURL(url), 30000);
 }
 
+// What is saved filtered on some companies (1.84, `companies`: their codes; [] = all): the file's name says them (three
+// at most, else their number), the workbook's title every one.
+export function withCompanies(name, companies) {
+  const codes = companyPicks(companies);
+  if (!codes.length) return { name, list: '' };
+  return { name: `${name} - ${codes.length <= 3 ? codes.join(', ') : tn('co.count', codes.length)}`, list: codes.join(', ') };
+}
+
 // Saves `tables` as `format`: 'xlsx' (one sheet each) or 'csv' (the first table), named `name` and today's date.
-// `settings.csvSeparator`: Settings' choice ('auto': the language's). Returns the file's name.
-export async function saveTables({ name, tables, format = 'xlsx', settings = {}, title = name }) {
+// `settings.csvSeparator`: Settings' choice ('auto': the language's). `companies`: those the page is filtered on (1.84).
+// Returns the file's name.
+export async function saveTables({ name: asked, tables, format = 'xlsx', settings = {}, title: askedTitle = asked, companies = [] }) {
+  const { name, list } = withCompanies(asked, companies);
+  const title = list ? `${askedTitle} - ${list}` : askedTitle;
   let fileName;
   if (format === 'csv') {
     fileName = exportFileName(name, new Date(), 'csv');
@@ -34,8 +46,9 @@ export async function saveTables({ name, tables, format = 'xlsx', settings = {},
 
 // An Export button. `build()`: { name, tables, title? } when a format is chosen, or null when there is nothing to save
 // (it says so). `csv`: false when what is saved holds several tables.
-// `iconOnly`: the button shows its icon, its name on hover and for screen readers.
-export function exportButton(ctx, { build, testId = 'export', csv = true, label = t('ex.export'), iconOnly = false }) {
+// `iconOnly`: the button shows its icon, its name on hover and for screen readers. `companies()`: those the page is
+// filtered on (1.84: the file's name says them).
+export function exportButton(ctx, { build, testId = 'export', csv = true, label = t('ex.export'), iconOnly = false, companies = null }) {
   const run = async (format) => {
     try {
       const what = await build();
@@ -43,7 +56,7 @@ export function exportButton(ctx, { build, testId = 'export', csv = true, label 
         toast(t('ex.nothing'), 'info');
         return;
       }
-      await saveTables({ ...what, format, settings: ctx.settings });
+      await saveTables({ companies: companies?.() || [], ...what, format, settings: ctx.settings });
     } catch (err) {
       toast(t('ex.failed', { error: err?.message || String(err) }), 'bad', 6000);
     }

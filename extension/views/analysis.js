@@ -135,7 +135,7 @@ export function renderAnalysis(ctx, root) {
             }
           }),
         }, icon('refresh', { size: 16 }), t('or.refresh')),
-        isOn(ctx.settings, 'reports') ? exportButton(ctx, { testId: 'ana-export', build: exportTable }) : null,
+        isOn(ctx.settings, 'reports') ? exportButton(ctx, { testId: 'ana-export', build: exportTable, companies: ctx.financePicks }) : null,
         h('button', { type: 'button', class: 'btn', 'data-testid': 'ana-print', title: t('ov.printTip'), onclick: () => window.print() }, icon('printer', { size: 16 }), t('ov.print'))));
   }
 

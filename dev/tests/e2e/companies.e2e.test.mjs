@@ -82,18 +82,24 @@ test('every company offered by default: the lists show each PO\'s company and fi
   assert.ok((await table.locator('thead th').allInnerTexts()).some((x) => /^company/i.test(x.trim())), 'a Company column');
   assert.equal(await table.locator('tr[data-po="97502"] [data-testid="po-company"]').innerText(), '999002');
   // One company's POs only, then all again.
-  // An icon only (1.73), its menu offering all companies or one; marked while one is chosen.
+  // An icon only while all count (1.73); 1.84: a checkbox each, "Only this one", the choice said beside the icon.
   const pick = app.getByTestId('orders-company');
   assert.equal(await pick.innerText(), '', 'no text, only its icon');
   await pick.click();
-  assert.equal(await app.getByTestId('orders-company-all').getAttribute('aria-checked'), 'true');
-  await app.getByTestId('orders-company-999002').click();
+  assert.equal(await app.getByTestId('orders-company-all').isChecked(), true);
+  assert.equal(await app.getByTestId('orders-company-999002').isChecked(), true, 'all: each ticked');
+  await app.getByTestId('orders-company-only-999002').click();
   await until(async () => (await listed()).join() === '97502,97503');
   assert.equal(await pick.getAttribute('data-value'), '999002');
+  assert.equal((await pick.innerText()).trim(), '999002');
   assert.match(await pick.getAttribute('title'), /999002/);
   await shot('c2-company-filter');
   await pick.click();
-  assert.equal(await app.getByTestId('orders-company-999002').getAttribute('aria-checked'), 'true');
+  assert.equal(await app.getByTestId('orders-company-999001').isChecked(), false);
+  assert.equal(await app.getByTestId('orders-company-999002').isChecked(), true);
+  // The last one ticked stays ticked.
+  await app.getByTestId('orders-company-999002').click();
+  assert.equal(await app.getByTestId('orders-company-999002').isChecked(), true);
   await app.getByTestId('orders-company-all').click();
   await until(async () => (await listed()).length === 3);
   assert.equal(await pick.getAttribute('data-value'), '');
@@ -132,10 +138,13 @@ test('Finance counts every company listed, or one; a company unticked leaves the
   const ordered = () => app.getByTestId('ov-kpi-ordered').getAttribute('data-value');
   await until(async () => (await ordered()) === '26000');
   assert.match(await app.getByTestId('ov-company-note').innerText(), /each company's currency/);
-  await app.getByTestId('ov-company').selectOption('999002');
+  await app.getByTestId('ov-company').click();
+  await app.getByTestId('ov-company-only-999002').click();
   await until(async () => (await ordered()) === '16000');
+  assert.equal(await app.getByTestId('ov-company-note').count(), 0, 'one company: its currency');
   await shot('c4-finance-company');
-  await app.getByTestId('ov-company').selectOption('');
+  await app.getByTestId('ov-company').click();
+  await app.getByTestId('ov-company-all').click();
   await until(async () => (await ordered()) === '26000');
 
   // Company 999002 unticked: the lists read again without it, and no Company column any more.

@@ -111,7 +111,7 @@ export function renderBudgets(ctx, root) {
     const importBtn = h('button', { type: 'button', class: 'btn', 'data-testid': 'bl-import', 'data-tip': t('bl.importTip'), onclick: () => importDialog() },
       icon('upload', { size: 15 }), t(file ? 'bl.importAgain' : 'bl.import'));
     const exportBtn = exportButton(ctx, {
-      testId: 'bl-export', label: t('bl.export'),
+      testId: 'bl-export', label: t('bl.export'), companies: ctx.financePicks,
       build: () => {
         const cur = view();
         return cur ? { name: t('bl.x.file', { year: cur.year }), tables: [exportTable(cur, { t, pct, name: t('bl.x.sheet') })] } : null;
@@ -677,7 +677,7 @@ export function renderBudgets(ctx, root) {
       h('div', { class: 'ov-card-head' }, h('h3', null, icon('target'), t('bl.mine.title')),
         h('div', { class: 'bl-card-actions' },
           isOn(ctx.settings, 'reports') && lines.length ? exportButton(ctx, {
-            testId: 'bd-export',
+            testId: 'bd-export', companies: ctx.financePicks,
             build: () => ({
               name: t('rp.budgets.file'),
               tables: [reportTable('budgets', { budgetFacts: facts(), lines, fyStart: prefs().fyStart, alertPct: prefs().alertPct, today: todayIso() })],

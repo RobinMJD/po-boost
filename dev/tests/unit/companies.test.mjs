@@ -2,7 +2,9 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   companyChoicesOf, companyLabel, companiesSetting, chosenCompanies, scopeKey, scopeCompanies, inScope, companyBatches, COMPANIES_PER_READ,
+  companyPicks, migratedPicks, migrateCompanyFilters, picksIn, pickedScope, togglePick, pickTest,
 } from '../../../extension/lib/companies.js';
+import { usePrefsStorage, recall, remember, PREFS_KEY } from '../../../extension/lib/prefs-memory.js';
 import { recordOrders, fullListAt, ledgerOf } from '../../../extension/lib/ledger.js';
 import { fullListDue } from '../../../extension/lib/list-snapshot.js';
 import { stillListed } from '../../../extension/lib/po-key.js';
@@ -90,5 +92,71 @@ describe('the companies a user may list (1.71)', () => {
     assert.deepEqual(interfaceOf({ companies: ['999002', 'x y'] }).companies, ['999002']);
     assert.deepEqual(withInterface({}, { ...interfaceOf({}), companies: ['999003'] }).companies, ['999003']);
     assert.equal('companies' in withInterface({ companies: ['999001'] }, { ...interfaceOf({}), companies: null }), true, 'not chosen in the file: kept');
+  });
+});
+
+describe('several companies in a filter (1.84)', () => {
+  const memory = (kept) => {
+    const data = new Map(kept ? [[PREFS_KEY, JSON.stringify(kept)]] : []);
+    return { getItem: (k) => data.get(k) ?? null, setItem: (k, v) => data.set(k, v), removeItem: (k) => data.delete(k), raw: () => JSON.parse(data.get(PREFS_KEY) || '{}') };
+  };
+
+  it('migrates what earlier versions kept without loss: all stays all, one company becomes a list of one', () => {
+    assert.equal(migratedPicks('all'), null);
+    assert.equal(migratedPicks(''), null);
+    assert.equal(migratedPicks(null), null);
+    assert.deepEqual(migratedPicks('999002'), ['999002']);
+    assert.deepEqual(migratedPicks(['999003', '999001', '999003']), ['999001', '999003']);
+    const store = memory({ 'orders.company': '999002', 'finance.company': 'all', 'orders.scope': 'all' });
+    usePrefsStorage(store);
+    try {
+      migrateCompanyFilters();
+      assert.deepEqual(store.raw(), { 'orders.company': ['999002'], 'orders.scope': 'all' });
+      migrateCompanyFilters();
+      assert.deepEqual(recall('orders.company'), ['999002'], 'run again: the same');
+      remember('finance.company', ['999001', '999003']);
+      migrateCompanyFilters();
+      assert.deepEqual(recall('finance.company'), ['999001', '999003'], 'a list stays as it is');
+    } finally {
+      usePrefsStorage(null);
+    }
+  });
+
+  it('reads a list, one code or an address\'s "A,B"; odd values mean all', () => {
+    assert.deepEqual(companyPicks('999003,999001'), ['999001', '999003']);
+    assert.deepEqual(companyPicks(' 999002 '), ['999002']);
+    assert.deepEqual(companyPicks(['999002', 'all', '', 'bad code!', 42]), ['999002']);
+    assert.deepEqual(companyPicks({ code: '999001' }), []);
+  });
+
+  it('builds the scope counted from the companies picked among those listed', () => {
+    const listed = '999001,999002,999003';
+    assert.deepEqual(picksIn(['999003', '999001'], listed), ['999001', '999003']);
+    assert.equal(pickedScope(['999003', '999001'], listed), '999001,999003');
+    assert.equal(pickedScope(['999002'], listed), '999002');
+    assert.equal(pickedScope([], listed), listed, 'none picked: all listed');
+    assert.equal(pickedScope(['999001', '999002', '999003'], listed), listed, 'all picked: all');
+    assert.equal(pickedScope(['999004'], listed), listed, 'none of them listed any more: all');
+    assert.deepEqual(picksIn(['999001', '999004'], listed), ['999001'], 'one no longer listed: left out');
+    assert.deepEqual(picksIn(['999001'], '999001'), [], 'one company listed: no filter');
+  });
+
+  it('ticks and unticks: all ticked means all, the last one stays', () => {
+    const listed = ['999001', '999002', '999003'];
+    assert.deepEqual(togglePick([], '999002', false, listed), ['999001', '999003']);
+    assert.deepEqual(togglePick(['999001', '999003'], '999002', true, listed), [], 'every one: all');
+    assert.deepEqual(togglePick(['999001'], '999003', true, listed), ['999001', '999003']);
+    assert.deepEqual(togglePick(['999001'], '999001', false, listed), ['999001'], 'the last one stays');
+  });
+
+  it('tests a long list\'s rows quickly', () => {
+    assert.equal(pickTest([]), null);
+    const on = pickTest(['999001', '999003']);
+    const rows = Array.from({ length: 30000 }, (_, i) => ({ company: `99900${(i % 3) + 1}` }));
+    const t0 = performance.now();
+    const kept = rows.filter((r) => on(r.company));
+    assert.equal(kept.length, 20000);
+    assert.ok(performance.now() - t0 < 200, 'well under a frame per thousand rows');
+    assert.equal(on(undefined), false);
   });
 });
