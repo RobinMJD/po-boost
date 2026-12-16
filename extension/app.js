@@ -146,6 +146,9 @@ const RENDER = {
   // A supplier's page, department scorecards and one department's (1.66).
   supplier: renderSupplier, departments: renderDepartments, department: renderDepartment,
 };
+// How wide each page goes (1.86.1, styles/app.css --page-read): forms, settings and the guide keep a reading width;
+// every other page (lists, tables, dashboards) takes all the width there is.
+const PAGE_WIDTH = Object.freeze({ new: 'read', templates: 'read', settings: 'read', guide: 'read' });
 
 let currentView = null;
 // The welcome dialog, while it asks for a view (ui/welcome.js).
@@ -413,6 +416,7 @@ function renderRoute() {
   dropDataChanges();
   currentView?.destroy?.();
   const content = clear(document.getElementById('content'));
+  content.parentElement.dataset.width = PAGE_WIDTH[ctx.route] || 'wide';
   currentView = RENDER[ctx.route](ctx, content) || null;
   content.focus({ preventScroll: true });
   // Another page starts at its top (a Home card low on the page opens its page from the top).

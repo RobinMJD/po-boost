@@ -42,8 +42,14 @@
   --shadow: 0 1px 2px rgba(15, 23, 42, .04), 0 4px 16px rgba(15, 23, 42, .05);
   --shadow-lg: 0 10px 40px rgba(15, 23, 42, .18);
   --focus: 0 0 0 3px rgba(37, 99, 235, .28);
+  /* 1.86.1: how wide a page goes (app.js PAGE_WIDTH sets .main's data-width). Lists, tables and dashboards take all the
+     width there is; forms, settings and the guide keep a reading width. The large dialogs grow on wide screens. */
+  --page-wide: none;
+  --page-read: 1320px;
+  --modal-xl: 1140px;
   color-scheme: light;
 }
+@media (min-width: 1600px) { :root { --modal-xl: 1480px; } }
 
 @media (prefers-color-scheme: dark) {
   :root {
@@ -182,10 +188,12 @@ html.pb-masked input.money-input { color: transparent; text-shadow: 0 0 7px var(
   padding: 12px 32px; background: color-mix(in srgb, var(--bg) 86%, transparent);
   backdrop-filter: blur(10px); border-bottom: 1px solid var(--border);
 }
-.content { padding: 28px 32px 64px; max-width: 1320px; width: 100%; margin: 0 auto; }
+.main { --page-max: var(--page-wide); }
+.main[data-width="read"] { --page-max: var(--page-read); }
+.content { padding: 28px 32px 64px; max-width: var(--page-max); width: 100%; margin: 0 auto; }
 /* Focused by script on each page so the keyboard starts there; a ring around the whole page would only look broken. */
 .content:focus { outline: none; }
-.signin-help { padding: 18px 32px 0; max-width: 1320px; width: 100%; margin: 0 auto; }
+.signin-help { padding: 18px 32px 0; max-width: var(--page-max); width: 100%; margin: 0 auto; }
 .signin-help:empty { display: none; }
 .signin-help .banner { margin-bottom: 0; align-items: center; }
 .page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin-bottom: 18px; flex-wrap: wrap; }
@@ -579,7 +587,7 @@ label.im-head:hover { background: var(--surface-2); }
 .modal { width: min(760px, 100%); max-height: calc(100vh - 48px); overflow: auto; background: var(--surface); border-radius: 18px; box-shadow: var(--shadow-lg); animation: rise .18s ease-out; }
 .modal.sm { width: min(460px, 100%); }
 .modal.lg { width: min(1000px, 100%); }
-.modal.xl { width: min(1140px, 100%); }
+.modal.xl { width: min(var(--modal-xl), 100%); }
 .modal-head { display: flex; align-items: center; justify-content: space-between; padding: 20px 24px 8px; }
 .modal-head h2 { margin: 0; font-size: 20px; }
 .modal-body { padding: 8px 24px 20px; }

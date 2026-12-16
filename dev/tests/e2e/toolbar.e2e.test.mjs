@@ -1,6 +1,7 @@
 // End-to-end test of Purchase orders' toolbar (1.74.1): the filters on one row with the view tools grouped at its right
 // (one View menu on a narrower list), the chips on one row scrolled sideways, the actions in the page head; colleagues by
-// name in the chips. At several widths, in the demo (made-up data), as released.
+// name in the chips. At several widths, in the demo (made-up data), as released. On wide screens (1.86.1), the pages take
+// the width there is.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
@@ -89,5 +90,51 @@ test('the toolbar at 1280, 1600 and 2560 px: at most two rows, one height, the c
   await app.getByTestId('nav-team').click();
   await app.waitForFunction(() => !!document.querySelector('.team-toolbar'), null, { timeout: 30000 });
   await shot('v1741-team-toolbar');
+  assert.deepEqual(scriptErrors, []);
+});
+
+test('wide screens (1.86.1): lists take all the width, a PO list of many columns fits; settings keep a reading width; a PO wider', async () => {
+  await app.evaluate(() => window.__poBoost.saveSettings({ columns: { all: ['number', 'description', 'supplier', 'amount', 'date', 'status', 'received', 'remaining', 'invoiced'] } }));
+  const widthOf = () => app.evaluate(() => {
+    const c = document.getElementById('content').getBoundingClientRect();
+    const scroll = document.querySelector('[data-testid="talentia-table"]')?.closest('.table-scroll');
+    return { content: Math.round(c.width), right: Math.round(innerWidth - c.right), scrolls: scroll ? scroll.scrollWidth > scroll.clientWidth + 1 : null };
+  });
+  try {
+    for (const width of [1920, 2560]) {
+      await app.setViewportSize({ width, height: 1000 });
+      await app.waitForFunction((w) => window.innerWidth === w, width);
+      await app.getByTestId('nav-orders').click();
+      await app.getByTestId('stage-all').click();
+      await app.getByTestId('talentia-table').locator('tbody tr').first().waitFor({ timeout: 30000 });
+      await app.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      const list = await widthOf();
+      // The whole room beside the menu (252 px): no empty band on the right, nothing to scroll sideways.
+      assert.equal(list.content, width - 252, `${width} px: Purchase orders ${list.content} px wide`);
+      assert.equal(list.right, 0, `${width} px: Purchase orders ends ${list.right} px before the right edge`);
+      assert.equal(list.scrolls, false, `${width} px: the PO list scrolls sideways`);
+      await shot(`v1861-orders-${width}`);
+      await app.getByTestId('nav-settings').click();
+      await app.locator('.settings-page').waitFor();
+      assert.equal((await widthOf()).content, 1320, `${width} px: Settings keeps its reading width`);
+    }
+    await app.getByTestId('nav-orders').click();
+    await app.getByTestId('talentia-table').locator('tbody tr .po-num').first().click();
+    const dialog = app.getByTestId('po-details');
+    await dialog.waitFor();
+    assert.equal(Math.round((await dialog.boundingBox()).width), 1480);
+    await app.keyboard.press('Escape');
+    await dialog.waitFor({ state: 'detached' });
+    // Laptop widths as before: the PO dialog at 1140 px.
+    await app.setViewportSize({ width: 1440, height: 1000 });
+    await app.getByTestId('talentia-table').locator('tbody tr .po-num').first().click();
+    await dialog.waitFor();
+    assert.equal(Math.round((await dialog.boundingBox()).width), 1140);
+    await app.keyboard.press('Escape');
+    await dialog.waitFor({ state: 'detached' });
+  } finally {
+    await app.evaluate(() => window.__poBoost.saveSettings({ columns: undefined }));
+    await app.setViewportSize({ width: 1600, height: 1000 });
+  }
   assert.deepEqual(scriptErrors, []);
 });
