@@ -1,20 +1,22 @@
-PURPOSE: PO Boost creates, follows and receives purchase orders in an organization's Talentia Finance, through the user's own Talentia session.
+PURPOSE: PO Boost creates, follows and receives purchase orders in an organization's Talentia Finance, via the user's own session.
 
-ACCESS: Real use needs a Talentia account, which testers cannot have. Please use the BUILT-IN DEMO: made-up data inside the extension, no login, no permission, nothing sent.
+ACCESS: Real use needs a Talentia account, which testers cannot have. Please use the BUILT-IN DEMO: made-up data, no login, no permission, nothing sent.
 
 TEST:
 1. Click the toolbar icon: PO Boost opens on "Set up PO Boost".
 2. "Try with made-up data" > "Start the demo" > "Use the advanced view". Top bar shows "Demo".
-3. Purchase orders > All. Company filter: tick several of 999001-999003, "Only this one" or "All companies".
-4. Open PO 90100: top bar (star, tags, Refresh), tabs Overview, Receipts, Lines, Files...
+3. Purchase orders > All: company filter (999001-999003, "Only this one", "All companies").
+4. Open PO 90100: top bar (star, tags, Refresh) and its tabs.
 5. Active > "Receive this month": type a quantity, book, confirm.
-6. "New purchase order": guided steps, "Create purchase order" gives a demo number.
-7. Finance > Budgets: budget lines against the POs, and VDoc budgets.
-8. Monitoring > Team: "Ask to receive" builds a message to copy.
-9. Settings & help > Data & backups: "Sync between my computers" card, OFF by default; in the demo it says it is not available.
+6. "New purchase order": guided steps give a demo number.
+7. Finance > Budgets: budget lines and VDoc budgets.
+8. Monitoring > Team: "Ask to receive" builds a message.
+9. Settings & help > Data & backups: "Sync between my computers", OFF by default, not in the demo.
 
-DATA: No password or credential stored; "cookies" only keeps a SHA-256 digest of Talentia's session cookies to tell if the session changed. No server of our own: data goes only to the Talentia (and optional VDoc) addresses an organization sets, never in the demo. chrome.storage.sync is used only once the user turns sync on, and holds only the user's own settings and work, never Talentia data.
+NEW IN 1.86.0: "Review & receive" (needs an organization's tracker service, not in the demo) offers only the user's POs under "Mine"; others' POs only under "Everyone's", tagged "Not yours", unticked. No new data or permission.
 
-PERMISSIONS: Host access (https://*/*) is optional and asked only for the organization's Talentia/VDoc origins. "unlimitedStorage": local data over 10 MB. "alarms": icon counts, optional reminder ("notifications", optional) and the optional daily sync. "scripting": PO Boost's own script, only on a service site named in the organization's settings, once allowed; not in the demo. "tabGroups": folds its own sign-in tabs.
+DATA: No password or credential stored; "cookies" keeps only a SHA-256 digest of Talentia's session cookies to see if the session changed. No server of our own: data goes only to the organization's Talentia (and optional VDoc) addresses, never in the demo. chrome.storage.sync: only once the user turns sync on, only their own settings and work, never Talentia data.
 
-NO REMOTE CODE: all code ships in the package. NO TRACKING, analytics, ads.
+PERMISSIONS: Host access (https://*/*): optional, asked only for the organization's Talentia/VDoc origins. "unlimitedStorage": local data over 10 MB. "alarms": icon counts, optional reminder ("notifications", optional), optional daily sync. "scripting": its own script, only on a service site the organization names, once allowed; not in the demo. "tabGroups": folds its own sign-in tabs.
+
+NO REMOTE CODE: all code is in the package. NO TRACKING, analytics, ads.
