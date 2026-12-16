@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import {
   pathOf, pageMessageOf, offerOf, rateCheck, helloAck, resultMessage, manifestOf, manifestChanges, actionPath, followPath, actionsAllowed, actionOf,
   requestOf, headersOf, answerProblem, answerTitle, canonicalLines, receiptKey, feedbackKey, receiptAck, snapshotReportOf, LIMITS,
+  poInfoOf, openPageUrl, poPageOf, takesScopedSnapshot, VERSION_HEADER,
 } from '../../../extension/lib/service-protocol.js';
 
 const ORIGIN = 'https://tracker.example.com';
@@ -224,5 +225,86 @@ describe('a snapshot\'s report', () => {
     const applied = snapshotReportOf({ id: 'x1', status: 'Applied', report: { plan: { posCreated: 4 }, result: { posCreated: 3 } } });
     assert.equal(applied.counts.posCreated, 3);
     assert.equal(applied.applied, true);
+  });
+});
+
+describe('a PO\'s figures, its page and the version header (1.82)', () => {
+  const SITE = 'https://tracker.example.test';
+  const raw = {
+    ...MANIFEST, nextClosesOn: '2027-01-15', features: ['receiptAck', 'scopedSnapshot'],
+    actions: [
+      { id: 'poInfo', label: 'PO figures', kind: 'poInfo', endpoint: { method: 'GET', path: '/api/po-boost/po-info', query: ['po', 'company'] } },
+      { id: 'openPo', label: { en: 'Open in the tracker', fr: 'Ouvrir dans le suivi' }, kind: 'openPage', endpoint: { path: '/pos', query: { poNumber: '{po}', company: '{company}' } } },
+      { id: 'toReceive', label: 'To receive', kind: 'openPage', endpoint: { path: '/pos', query: { tab: 'receive' } } },
+      { id: 'poOnly', label: 'PO only', kind: 'poInfo', endpoint: { path: '/api/po-info', query: ['po'] } },
+      { id: 'otherHolder', label: 'Other', kind: 'openPage', endpoint: { path: '/pos', query: { who: '{person}' } } },
+    ],
+  };
+  const { manifest } = manifestOf(raw);
+  it('reads poInfo with both its parameters, openPage placeholders and nextClosesOn; ignores the rest', () => {
+    assert.equal(manifest.nextClosesOn, '2027-01-15');
+    assert.deepEqual(manifest.actions.map((a) => a.id), ['poInfo', 'openPo', 'toReceive']);
+    assert.deepEqual(manifest.ignored.map((x) => [x.id, x.why]), [['poOnly', 'query'], ['otherHolder', 'query']]);
+    const info = actionOf(manifest, 'poInfo', (f) => f === 'receivePlan');
+    assert.equal(actionPath(info, { scope: { po: '999001', company: 'CC-TEST' } }), '/api/po-boost/po-info?po=999001&company=CC-TEST');
+    assert.equal(actionOf(manifest, 'poInfo', () => false), null, 'the receipt plan\'s ceiling');
+    assert.equal(manifestOf({ ...raw, nextClosesOn: '15/01/2027' }).manifest.nextClosesOn, null);
+  });
+  it('opens a PO\'s page on the service\'s own site, its placeholders filled and checked', () => {
+    const page = poPageOf(manifest);
+    assert.equal(page.id, 'openPo');
+    assert.equal(openPageUrl(page, SITE, { po: '999001', company: 'CC-TEST' }), `${SITE}/pos?poNumber=999001&company=CC-TEST`);
+    assert.equal(openPageUrl(page, SITE, { po: '99x', company: 'CC-TEST' }), null);
+    assert.equal(openPageUrl(page, SITE, { po: '999001', company: 'a&b=c' }), null);
+    assert.equal(openPageUrl(page, SITE, { po: '999001' }), null);
+    assert.equal(actionPath(page), null, 'never opened without its PO');
+    assert.equal(openPageUrl(manifest.actions[2], SITE, { po: '999001' }), null, 'no placeholder: an ordinary page');
+    // A change of placeholders is a change of endpoint.
+    const moved = manifestOf({ ...raw, actions: raw.actions.map((a) => (a.id === 'openPo' ? { ...a, endpoint: { path: '/pos', query: { poNumber: '{company}', company: '{po}' } } } : a)) }).manifest;
+    assert.ok(manifestChanges(moved, manifest).some((c) => c.id === 'openPo' && c.field === 'endpoint'));
+  });
+  it('takes a scoped snapshot only when the service lists it', () => {
+    assert.equal(takesScopedSnapshot(manifest), true);
+    assert.equal(takesScopedSnapshot(manifestOf({ ...raw, features: ['receiptAck'] }).manifest), false);
+    assert.equal(takesScopedSnapshot(manifestOf({ ...raw, features: undefined }).manifest), false);
+  });
+  it('sends its version with X-Companion, a plain semver only; never a manifest\'s own', () => {
+    const get = requestOf({ method: 'GET', path: '/api/po-boost/po-info?po=999001&company=CC-TEST' });
+    assert.deepEqual(headersOf(get, null, '1.82.0'), { 'X-Companion': 'po-boost/1', [VERSION_HEADER]: '1.82.0', Accept: 'application/json' });
+    assert.equal(headersOf(get, null, '1.82.0-beta')[VERSION_HEADER], undefined);
+    assert.equal(headersOf(get)[VERSION_HEADER], undefined);
+    const post = requestOf({ method: 'POST', path: '/x', post: { headers: { 'X-Companion-Version': '9.9.9', 'X-Act-As-Session': 'none' } } });
+    assert.deepEqual(post.post.headers, { 'X-Act-As-Session': 'none' });
+    assert.deepEqual(manifestOf({ ...raw, postHeaders: { 'X-Companion-Version': '9.9.9' } }).problems?.map((p) => p.key), ['svc.m.postHeaders']);
+  });
+  it('reads a PO\'s figures: days only, rows as given, beyond the PO never to receive', () => {
+    const answer = {
+      po: '999001', company: 'CC-TEST', unit: 'day', ordered: 20, validated: 22, received: 15, toReceive: 5, closesOn: '2027-01-15', lang: 'fr',
+      rows: [
+        { personName: 'Test PERSON', month: '2026-11', validated: 10, received: 10, toReceive: 0, status: 'received' },
+        { personName: 'Autres', month: '2026-12', validated: 7, received: 2, toReceive: 5, status: 'toReceive' },
+        { personName: 'Test PERSON', month: '2026-12', validated: 5, received: 0, toReceive: 2, status: 'overPo' },
+        { personName: 'Test PERSON', month: '2026-12', validated: 0, received: 0, toReceive: 0, status: 'somethingNew', extra: 1 },
+        { personName: 'Bad', month: '12/2026', status: 'received' },
+      ],
+      notes: ['5 jours validés à réceptionner avant le 2027-01-15', '<b>x</b>', `Ouvrir dans le suivi : ${SITE}/pos?po=abc`],
+      url: `${SITE}/pos?po=abc`, syncedAt: '2026-12-15T07:30:00Z', syncedBy: 'Test PERSON', stale: true, budgetIds: ['X-1'],
+    };
+    const { info } = poInfoOf(answer, { po: '999001', company: 'CC-TEST', origin: SITE });
+    assert.equal(info.toReceive, 5);
+    assert.equal(info.over, 2);
+    assert.equal(info.lang, 'fr');
+    assert.deepEqual(info.rows.map((r) => [r.name, r.status, r.toReceive, r.over]), [['Test PERSON', 'received', 0, 0], ['Autres', 'toReceive', 5, 0], ['Test PERSON', 'overPo', 0, 2], ['Test PERSON', 'somethingNew', 0, 0]]);
+    assert.equal(info.url, `${SITE}/pos?po=abc`);
+    assert.equal(info.syncedAt, '2026-12-15T07:30:00.000Z');
+    assert.equal(info.stale, true);
+    assert.equal(poInfoOf(JSON.stringify(answer), { po: '999001', origin: SITE }).info.po, '999001');
+    // Another PO, company, unit or site: not this PO's figures.
+    assert.equal(poInfoOf(answer, { po: '999002' }), null);
+    assert.equal(poInfoOf(answer, { po: '999001', company: 'OTHER' }), null);
+    assert.equal(poInfoOf({ ...answer, unit: 'eur' }, { po: '999001' }), null);
+    assert.equal(poInfoOf(answer, { po: '999001', origin: 'https://other.example.test' }).info.url, null);
+    assert.equal(poInfoOf({ ...answer, url: 'http://tracker.example.test/x' }, { po: '999001' }).info.url, null);
+    assert.equal(poInfoOf('not json', { po: '999001' }), null);
   });
 });

@@ -2,9 +2,11 @@
 // user allowed PO Boost there (Settings & help → Services, or the toolbar popup), in the top frame, in the browser's
 // isolated world (the page's scripts cannot see or call it). It does two things, and nothing else:
 //   1. the page channel (`companion/1`): answers the page's `hello` (after asking PO Boost) and passes the page's `offer`
-//      on to PO Boost, which opens its own review; carries PO Boost's `result` back (counts only);
+//      on to PO Boost, which opens its own review; carries PO Boost's `result` back (counts only), and (1.82) its
+//      `progress` while it still works on the offer (a step and counts);
 //   2. same-origin requests PO Boost asks for: `fetch(sameOriginUrl(path), { credentials: 'same-origin', redirect:
-//      'manual' })` (an absolute address on this origin, 1.75.1), with `X-Companion: po-boost/1`, on a POST the antiforgery
+//      'manual' })` (an absolute address on this origin, 1.75.1), with `X-Companion: po-boost/1` and (1.82) PO Boost's
+//      version, `X-Companion-Version`, on a POST the antiforgery
 //      token (read just before, never kept) and the manifest's fixed headers. Paths are relative to this site only;
 //      answers are size-limited and say this origin.
 // It never reads the page's content, its forms or what the site keeps in the browser, and never calls another origin.
@@ -42,6 +44,16 @@
   const HEADER_RE = /^X-[A-Za-z0-9-]{1,60}$/;
   const SEGMENT_RE = /^[A-Za-z0-9_~-][A-Za-z0-9._~-]{0,99}$/;
   const QUERY = { month: /^\d{4}-(0[1-9]|1[0-2])$/, personId: /^[A-Za-z0-9-]{1,64}$/, po: /^\d{1,12}$/, company: /^[A-Za-z0-9_-]{1,20}$/, line: /^\d{1,12}$/ };
+  // PO Boost's version (1.82), sent with every request: `X-Companion-Version`.
+  const VERSION = (() => {
+    try {
+      const v = String(chrome.runtime.getManifest().version || '');
+      return /^\d{1,4}\.\d{1,4}\.\d{1,4}$/.test(v) ? v : null;
+    } catch {
+      return null;
+    }
+  })();
+  const baseHeaders = () => ({ 'X-Companion': 'po-boost/1', ...(VERSION ? { 'X-Companion-Version': VERSION } : {}), Accept: 'application/json' });
   // The page's nonce, from its latest hello this page load, once PO Boost acknowledged it.
   let nonce = null;
 
@@ -118,16 +130,16 @@
   async function request(req) {
     if (!req || !['GET', 'POST'].includes(req.method) || !pathOk(req.path)) return { refused: true };
     const max = Number.isInteger(req.max) && req.max > 0 && req.max <= MAX_BODY ? req.max : 64 * 1024;
-    const headers = { 'X-Companion': 'po-boost/1', Accept: 'application/json' };
+    const headers = baseHeaders();
     if (req.method === 'GET' && typeof req.etag === 'string' && req.etag.length <= 200 && !/[\r\n]/.test(req.etag)) headers['If-None-Match'] = req.etag;
     let body;
     if (req.method === 'POST') {
       const fixed = req.post && typeof req.post.headers === 'object' && req.post.headers ? req.post.headers : {};
-      for (const [k, v] of Object.entries(fixed).slice(0, 10)) if (HEADER_RE.test(k) && !/^x-companion$/i.test(k) && typeof v === 'string' && v.length <= 100 && !/[^\x20-\x7e]/.test(v)) headers[k] = v;
+      for (const [k, v] of Object.entries(fixed).slice(0, 10)) if (HEADER_RE.test(k) && !/^x-companion(-version)?$/i.test(k) && typeof v === 'string' && v.length <= 100 && !/[^\x20-\x7e]/.test(v)) headers[k] = v;
       const anti = req.post?.antiforgery;
       if (anti && pathOk(anti.path) && !anti.path.includes('?') && HEADER_RE.test(String(anti.header)) && /^[A-Za-z0-9_]{1,40}$/.test(String(anti.field))) {
         // Read the moment it is needed, never kept.
-        const res = await fetch(sameOriginUrl(anti.path), { credentials: 'same-origin', redirect: 'manual', cache: 'no-store', headers: { 'X-Companion': 'po-boost/1', Accept: 'application/json' } });
+        const res = await fetch(sameOriginUrl(anti.path), { credentials: 'same-origin', redirect: 'manual', cache: 'no-store', headers: baseHeaders() });
         if (res.type === 'opaqueredirect' || res.redirected || !fromOrigin(res)) return { status: 0, redirected: true };
         if (!res.ok) return { status: res.status, text: await readText(res, 64 * 1024).catch(() => '') };
         let token = null;
@@ -158,7 +170,7 @@
     if (sender.id !== chrome.runtime.id || typeof sender.url !== 'string' || !sender.url.startsWith(EXT)) return false;
     if (!msg || typeof msg !== 'object') return false;
     // Meant for this origin only (1.75.2): the tab may have gone to another site since PO Boost checked it.
-    if ((msg.kind === 'svc-fetch' || msg.kind === 'svc-result') && msg.origin !== ORIGIN) {
+    if ((msg.kind === 'svc-fetch' || msg.kind === 'svc-result' || msg.kind === 'svc-progress') && msg.origin !== ORIGIN) {
       respond({ status: 0, refused: true, otherOrigin: true, origin: ORIGIN });
       return false;
     }
@@ -173,6 +185,15 @@
       // The result of an offer this page made: counts only, to the page's own window, with its nonce.
       if (nonce && msg.nonce === nonce && typeof msg.action === 'string' && ['done', 'cancelled', 'failed'].includes(msg.status)) {
         post('result', { action: msg.action.slice(0, 40), status: msg.status, summary: String(msg.summary || '').slice(0, 200) });
+      }
+      respond({ ok: true });
+      return false;
+    }
+    if (msg.kind === 'svc-progress') {
+      // PO Boost still works on an offer this page made (1.82, `progress`): its step and counts only, with its nonce.
+      const n = (v) => Number.isInteger(v) && v >= 0 && v <= 1e6;
+      if (nonce && msg.nonce === nonce && ['sendSnapshot', 'reviewPlan'].includes(msg.action) && ['reading', 'review', 'sending'].includes(msg.step)) {
+        post('progress', { action: msg.action, step: msg.step, ...(n(msg.done) && n(msg.total) && msg.done <= msg.total ? { done: msg.done, total: msg.total } : {}) });
       }
       respond({ ok: true });
       return false;

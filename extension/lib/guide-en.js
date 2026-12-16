@@ -552,6 +552,18 @@ export const CHAPTERS = [
           ['do', 'settingsOrg'],
         ],
       },
+      {
+        id: 'po',
+        title: 'On a PO\'s page',
+        blocks: [
+          ['list', [
+            '**From {service}**, when the service offers it: its figures for this PO in days, its people\'s rows and notes as it gives them. Days beyond what the PO can still take are said, never offered to receive.',
+            '**Refresh from Talentia**, when the service says its figures may be out of date: this PO only is read in Talentia now and sent after you check the service\'s dry run.',
+            '**Tell {service} about this receipt**, after a receipt you entered by hand on days the service approved: one click sends the result, in days. Nothing is sent by itself.',
+          ]],
+          ['tip', 'The popup says **Receive by tomorrow** when the service\'s next deadline is that close.'],
+        ],
+      },
     ],
   },
   {

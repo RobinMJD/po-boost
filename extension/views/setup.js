@@ -432,7 +432,7 @@ export function openSetup({ first = false, current = null, candidate = null, can
     const keptFor = kept || (before && !before.demo ? before.talentia.url : null);
     if (!s.demo) {
       if (keptFor && keptFor !== s.talentia.url) {
-        await globalThis.chrome.storage.local.remove([...store.LEDGER_STORAGE_KEYS, store.KEYS.people, store.KEYS.peopleRead, store.KEYS.ownerCache]).catch(() => {});
+        await globalThis.chrome.storage.local.remove([...store.LEDGER_STORAGE_KEYS, store.KEYS.people, store.KEYS.peopleRead, store.KEYS.ownerCache, store.KEYS.exportCache]).catch(() => {});
       }
       await globalThis.chrome.storage.local.set({ [DATA_ORIGIN_KEY]: s.talentia.url }).catch(() => {});
     } else if (!kept && keptFor) {

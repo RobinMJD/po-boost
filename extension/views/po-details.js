@@ -25,6 +25,7 @@ import { rowMenu } from '../ui/row-menu.js';
 import { lastQuantities } from '../lib/receipts.js';
 import { lockBanner } from '../ui/receipt-lock.js';
 import { planBox } from '../ui/companion.js';
+import { servicePoPanel } from '../ui/service-po.js';
 import { linksPanel } from '../ui/links.js';
 import { unitsOfLines } from '../lib/receipt-plan.js';
 import { linesOfUnits, unitsKey, draftUnitsLines } from '../lib/po-units.js';
@@ -109,6 +110,7 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
   const ownerBox = order?.number && ctx.ownership ? ownerPanel(ctx, order) : null;
   let attachBox = null;
   let linksBox = null;
+  let svcPoBox = null;
   // How many POs it is linked to (1.70), in its header: opens its Linked POs tab.
   const linkedChip = h('button', { type: 'button', class: 'chip lk-chip', 'data-testid': 'po-linked', hidden: true, 'aria-label': t('pd.tab.links'), onclick: () => select('links', { focusTab: true }) });
   let footer = [];
@@ -138,6 +140,7 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
       ownerBox?.dispose();
       attachBox?.dispose();
       linksBox?.dispose();
+      svcPoBox?.dispose?.();
     },
   });
   openDialogs.set(key, modal);
@@ -252,7 +255,14 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
     childOpen = true;
     return () => { childOpen = false; afterChild(); };
   };
-  const openReceive = () => openReceiptDialog(ctx, order, { onDone: (r) => refreshAfterWrite(receiptText(r), { row: r?.row }), onClose: child() });
+  const openReceive = () => openReceiptDialog(ctx, order, {
+    onDone: (r) => {
+      refreshAfterWrite(receiptText(r), { row: r?.row });
+      // The plan kept holds this PO (1.82): its service may be told of this receipt.
+      if (r?.outcome === 'booked' && ctx.companionPlan?.live) import('../ui/service-actions.js').then((m) => m.offerTell(ctx, order, r)).catch(() => {});
+    },
+    onClose: child(),
+  });
   // Receive's menu (1.77): everything left at once, offered only when Talentia's own row menu offers it (read with the
   // PO's lines) and something is left to receive. (Locking the PO after a receipt is an option of Receive, 1.77.1.)
   const knownDetail = listed ? ctx.service.cachedDetail?.('lines', order) : null;
@@ -803,6 +813,16 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
   ctx.clock?.addEventListener('tick', onClock);
   // A companion's receipt plan's items for it (1.69, ui/companion.js).
   const planEl = stage === 'active' && listed ? planBox(ctx, order) : null;
+  // What a service says of it (1.82, ui/service-po.js): only where a service's manifest declares it. Its receipt plan for
+  // this PO and its scoped snapshot open PO Boost's own reviews (ui/service-actions.js), this page closed first.
+  const runService = (action, service) => {
+    modal.close();
+    import('../ui/service-actions.js').then((m) => m.runRequest(ctx, { action, service: service.id, scope: { po: String(order.number), company: order.company || ctx.service.company }, tabId: null })).catch(() => {});
+  };
+  svcPoBox = (stage === 'active' || stage === 'closed') && listed && order?.number ? servicePoPanel(ctx, order, {
+    onReceive: stage === 'active' ? (service) => runService('reviewPlan', service) : null,
+    onRefresh: (service) => runService('sendSnapshot', service),
+  }) : null;
   // Closed with PO Boost with an invoice missing (1.77): said at the top of its page.
   const missingBox = h('div');
   if (closedListed) {
@@ -815,7 +835,7 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
   // Received automatically by Talentia when invoiced (1.78): said once, with what it means.
   const autoNote = order && autoReceived(order) ? h('div', { class: 'banner info pd-auto', 'data-testid': 'po-auto-note' }, icon('zap'),
     h('div', { class: 'grow' }, h('b', null, t('auto.short')), ' ', t('auto.help'), ' ', guideLink('auto', { dialog: true }))) : null;
-  modal.setContent(h('div', { class: 'pd', 'data-stage': stage }, updatingLine, doneLine, head, autoNote, lockBox, missingBox, planEl, facts, renewNote, markBox?.el || null, ownerBox?.el || null, main));
+  modal.setContent(h('div', { class: 'pd', 'data-stage': stage }, updatingLine, doneLine, head, autoNote, lockBox, missingBox, planEl, svcPoBox?.el || null, facts, renewNote, markBox?.el || null, ownerBox?.el || null, main));
   footer = [
     onUseAgain ? h('button', { type: 'button', class: 'btn', 'data-testid': 'po-details-use', onclick: () => { modal.close(); onUseAgain(); } }, icon('copy', { size: 16 }), t('or.useAgain')) : null,
     onRenew && stage === 'active' ? h('button', { type: 'button', class: 'btn', 'data-testid': 'po-details-renew', title: t('rn.renewTipShort'), onclick: () => { modal.close(); onRenew(); } }, icon('calendar', { size: 16 }), t('rn.renew')) : null,

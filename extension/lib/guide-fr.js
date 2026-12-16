@@ -546,6 +546,18 @@ export const CHAPTERS = [
           ['do', 'settingsOrg'],
         ],
       },
+      {
+        id: 'po',
+        title: 'Sur la page d’une commande',
+        blocks: [
+          ['list', [
+            '**Selon {service}**, quand le service le propose : ses chiffres pour cette commande, en jours, les lignes de ses personnes et ses notes telles qu’il les donne. Les jours au-delà de ce que la commande peut encore prendre sont signalés, jamais proposés à la réception.',
+            '**Actualiser depuis Talentia**, quand le service dit que ses chiffres peuvent être dépassés : seule cette commande est lue dans Talentia maintenant, puis envoyée après que vous avez vérifié l’essai du service.',
+            '**Signaler cette réception à {service}**, après une réception saisie à la main sur des jours que le service a validés : un clic envoie le résultat, en jours. Rien n’est envoyé tout seul.',
+          ]],
+          ['tip', 'La petite fenêtre indique **À réceptionner d’ici demain** quand la prochaine échéance du service est aussi proche.'],
+        ],
+      },
     ],
   },
   {

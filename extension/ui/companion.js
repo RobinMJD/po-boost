@@ -6,16 +6,12 @@
 // for a file, the only one allowing it (`receivePlan`, `sendSnapshot`), or the one the user picks when several do.
 import { h, icon } from './dom.js';
 import { openModal, toast, busyClick } from './components.js';
-import { t, tn, getLanguage, errorText } from '../lib/i18n.js';
+import { t, tn, getLanguage } from '../lib/i18n.js';
 import { displayNumber, displayDate, todayIso, dateFormat, localeOf } from '../lib/format.js';
 import * as store from '../lib/store.js';
 import { serviceFor, servicesOf, serviceName, allows } from '../lib/services.js';
-import { parsePlan, activePlan, planItemsOf, planNotFound, planLastDay, PLAN_LIMITS, PLAN_REASONS } from '../lib/companion-plan.js';
-import { collectSnapshot, snapshotProblems, snapshotItems, exportCompanies, exportOrders, exportEstimate, PACE_MS, SNAPSHOT_LIMITS, EXPORT_SCHEMA } from '../lib/companion-snapshot.js';
-import { remember, recall } from '../lib/prefs-memory.js';
-import { exportFileName, toJsonText } from '../lib/backup.js';
-import { ownersOf } from '../lib/owner.js';
-import { downloadBlob } from './exports.js';
+import { parsePlan, activePlan, planItemsOf, planNotFound, planLastDay, notFoundReasons, PLAN_LIMITS, PLAN_REASONS } from '../lib/companion-plan.js';
+import { exportDialog } from './export-job.js';
 
 // The services allowing `feature` (lib/services.js).
 export const servicesWith = (ctx, feature) => servicesOf(ctx.config?.org).filter((s) => allows(s, feature));
@@ -222,8 +218,24 @@ export function planBanner(ctx, { orders = null, onReview = null } = {}) {
         h('span', { 'data-testid': 'plan-counts' }, counts), ' · ', t('cpl.until', { day: planLastDay(plan) })),
       h('div', { class: 'muted plan-from' }, t('cpl.from', { file: plan.name || '—', at: displayDate(todayIso(new Date(plan.importedAt)), lang), generated: String(plan.generatedAt).slice(0, 10) })),
       byPo.size ? h('div', { class: 'plan-missing', 'data-testid': 'plan-not-found' }, h('b', null, t('cpl.notFound')), ' ',
-        [...byPo.values()].map((list) => tn('cpl.notFoundPo', list.length, { po: list[0].poNumber, company: list[0].company })).join(' · ')) : null),
+        ...notFoundParts(ctx, missing, (items) => {
+          const per = new Map();
+          for (const it of items) per.set(`${it.company}|${it.poNumber}`, [...(per.get(`${it.company}|${it.poNumber}`) || []), it]);
+          return [...per.values()].map((list) => tn('cpl.notFoundPo', list.length, { po: list[0].poNumber, company: list[0].company })).join(' · ');
+        })) : null),
     h('div', { class: 'plan-actions' }, receive, remove));
+}
+
+// Plan items not in Talentia's lists (1.82), by reason, each said plainly after its POs (`label(items)`): a reason per
+// group (lib/companion-plan.js notFoundReasons), from what PO Boost knows of the lists read now.
+export function notFoundParts(ctx, items, label) {
+  const svc = ctx.service;
+  const groups = notFoundReasons(items, {
+    listed: svc?.companies || [], offered: (svc?.state?.companyChoices || []).map((c) => c.code),
+    closedRead: !!svc?.closedOrders && svc.closedOrders.company === svc.scope,
+  });
+  return groups.map((g, i) => h('span', { class: 'nf-group', 'data-testid': 'nf-reason', 'data-reason': g.reason },
+    i ? ' ' : '', label(g.items), ' — ', t(`nf.${g.reason}`, { company: g.company || '' })));
 }
 
 // A PO's page: its items, each with its line (Active).
@@ -274,143 +286,10 @@ export function companionExportCard(ctx, { service = null } = {}) {
 
 // The POs PO Boost holds now (Talentia's lists as last read for the pages): only for a company whose lists an export
 // could not read in full (1.76.2).
-const heldOrders = (ctx) => {
+export const heldOrders = (ctx) => {
   const svc = ctx.service;
   return svc.state.status === 'connected' ? [...(svc.orders || []), ...(svc.closedOrders?.company === svc.scope ? svc.closedOrders.orders || [] : [])] : [];
 };
 
-// Every PO of the service's scope read from Talentia's lists (1.76.2, its companies, whoever raised the POs: never the
-// lists a page shows), then said before anything else is read: how many POs, from how many suppliers, about how long, and
-// any company whose lists could not all be read (a partial export is never started without saying so); then each PO's
-// lines and history, one at a time, with its progress and a Stop; then the file.
-// `onDoc(doc, m)` (1.75): the document made, handed over in the same dialog instead of saved (sent to the service).
-// `onEnd(status)`: the dialog closed before (cancelled, stopped or failed). `service`: the service it is for (1.75.1: the
-// one that asked, or the one chosen): its scope and invoices, never another's. `schema`: the export schema (1.79: a file
-// always EXPORT_SCHEMA, 1.3; sent live, what the service takes).
-export function exportDialog(ctx, { onDoc = null, onEnd = null, service = null, schema = EXPORT_SCHEMA } = {}) {
-  const c = companionOf(ctx, service || snapshotServiceOf(ctx));
-  let ctrl = new AbortController();
-  let handed = false;
-  let ended = false;
-  // The answer the count waits for (closed meanwhile: not to go on).
-  let decide = null;
-  let status = 'cancelled';
-  const end = (status) => {
-    if (handed || ended) return;
-    ended = true;
-    onEnd?.(status);
-  };
-  const bar = h('progress', { 'data-testid': 'cx-progress', 'aria-label': t('cx.listing') });
-  const label = h('div', { class: 'muted', 'data-testid': 'cx-step' }, t('cx.starting'));
-  const stop = h('button', { type: 'button', class: 'btn', 'data-testid': 'cx-stop', onclick: () => ctrl.abort() }, t('cx.stop'));
-  const m = openModal({ title: t('cx.title', { name: c.name }), size: 'md', testId: 'cx-dialog', dismissible: false, onClose: () => { ctrl.abort(); decide?.(false); end(status); } });
-  m.setContent(h('div', { class: 'cx-body', 'data-testid': 'cx-listing' }, h('p', null, t('cx.listing')), bar, label));
-  m.setFooter([stop]);
-  const close = h('button', { type: 'button', class: 'btn primary', 'data-testid': 'cx-close', onclick: () => m.close() }, t('g.close'));
-  const failedWith = (err) => {
-    if (err?.name !== 'AbortError') status = 'failed';
-    m.setDismissible(true);
-    m.setContent(h('div', { class: `banner ${err?.name === 'AbortError' ? 'info' : 'bad'}`, 'data-testid': 'cx-failed' }, icon(err?.name === 'AbortError' ? 'info' : 'alert'),
-      h('div', { class: 'grow' }, err?.name === 'AbortError' ? t('cx.stopped') : t('cx.failed', { error: errorText(err) }))));
-    m.setFooter([close]);
-  };
-  (async () => {
-    // 1. The scope's POs, from Talentia's lists of its companies.
-    const companies = exportCompanies(c, { choices: ctx.service.state.companyChoices, listed: ctx.service.companies });
-    let got;
-    try {
-      got = await ctx.service.exportLists(companies, {
-        signal: ctrl.signal,
-        onCompany: ({ company, done, total }) => {
-          bar.max = String(Math.max(1, total));
-          bar.value = String(done);
-          label.textContent = company ? t('cx.listStep', { company, done: done + 1, total }) : t('cx.starting');
-        },
-      });
-      if (ctrl.signal.aborted) throw Object.assign(new Error('Stopped'), { name: 'AbortError' });
-    } catch (err) {
-      failedWith(err);
-      return;
-    }
-    const orders = exportOrders({ read: got.orders, failed: got.failed, held: heldOrders(ctx), companion: c });
-    const est = exportEstimate(orders, Number(recall('cx.pace')) || PACE_MS);
-    const partial = got.failed.map(({ company, error }) => h('li', { 'data-testid': 'cx-partial-company', 'data-company': company },
-      t('cx.partialCompany', { company }), error ? h('span', { class: 'muted' }, ` (${errorText(error)})`) : null));
-    m.setDismissible(true);
-    if (!orders.length) {
-      m.setContent(h('div', { class: 'cx-body' }, h('div', { class: 'banner info', 'data-testid': 'cx-none' }, icon('info'), h('div', { class: 'grow' }, t('cx.none'))),
-        partial.length ? h('ul', { class: 'cx-partial', 'data-testid': 'cx-partial' }, ...partial) : null));
-      m.setFooter([close]);
-      return;
-    }
-    // 2. Said before anything else is read: one click to go on, or not.
-    const go = await new Promise((resolve) => {
-      decide = resolve;
-      m.setContent(h('div', { class: 'cx-body', 'data-testid': 'cx-ready' },
-        h('p', { 'data-testid': 'cx-count' }, h('b', null, [tn('cx.n.pos', est.pos), tn('cx.n.suppliers', est.suppliers), tn('cx.n.minutes', est.minutes)].join(' · '))),
-        h('p', { class: 'help' }, t('cx.everyPoLong')),
-        partial.length ? h('div', { class: 'banner warn', 'data-testid': 'cx-partial' }, icon('alert'),
-          h('div', { class: 'grow' }, h('div', null, t('cx.partial')), h('ul', null, ...partial))) : null));
-      m.setFooter([
-        h('button', { type: 'button', class: 'btn', 'data-testid': 'cx-cancel', onclick: () => resolve(false) }, t('g.cancel')),
-        h('button', { type: 'button', class: 'btn primary', 'data-testid': 'cx-start', onclick: () => resolve(true) }, t(partial.length ? 'cx.startAnyway' : 'cx.start')),
-      ]);
-    });
-    decide = null;
-    if (!go || !m.open) {
-      m.close();
-      return;
-    }
-    // 3. Each PO's lines and history, one at a time.
-    ctrl = new AbortController();
-    m.setDismissible(false);
-    bar.max = '1';
-    bar.value = '0';
-    label.textContent = t('cx.starting');
-    m.setContent(h('div', { class: 'cx-body' }, h('p', null, t('cx.reading')), bar, label));
-    m.setFooter([stop]);
-    let doc;
-    const began = Date.now();
-    try {
-      doc = await collectSnapshot({
-        service: ctx.service, orders, companion: c, settings: ctx.settings, today: todayIso(), schema, owners: ownersOf(ctx), lastRead: (o) => ctx.ownership?.lastRead?.(o) || null, linksOf: (o) => ctx.links?.forSnapshot(o) || null,
-        busy: () => !!ctx.sending || ctx.attaching > 0, signal: ctrl.signal,
-        onProgress: ({ done, total, order }) => {
-          bar.max = String(Math.max(1, total));
-          bar.value = String(done);
-          label.textContent = order ? t('cx.step', { done: done + 1, total, po: order.number }) : t('cx.making');
-        },
-      });
-    } catch (err) {
-      failedWith(err);
-      return;
-    }
-    // The pace said next time (ms per PO read).
-    if (orders.length) remember('cx.pace', Math.round((Date.now() - began) / orders.length));
-    const problems = snapshotProblems(doc);
-    const textOut = toJsonText(doc);
-    m.setDismissible(true);
-    if (problems.length || new TextEncoder().encode(textOut).length > SNAPSHOT_LIMITS.bytes) {
-      status = 'failed';
-      m.setContent(h('div', { class: 'banner bad', 'data-testid': 'cx-failed' }, icon('alert'),
-        h('div', { class: 'grow' }, t('cx.tooLarge', { items: snapshotItems(doc), max: SNAPSHOT_LIMITS.items }))));
-      m.setFooter([close]);
-      return;
-    }
-    if (onDoc) {
-      handed = true;
-      onDoc(doc, m, textOut);
-      return;
-    }
-    const name = exportFileName(t('cx.file'));
-    downloadBlob(name, new Blob([textOut], { type: 'application/json' }));
-    const exact = doc.receiptLines.filter((x) => x.confidence === 'exact').length;
-    m.setContent(h('div', { class: 'banner ok', 'data-testid': 'cx-done' }, icon('checkCircle'),
-      h('div', { class: 'grow' }, h('div', null, t('cx.saved', { name })),
-        h('div', { class: 'muted' }, [tn('cx.n.pos', doc.pos.length), tn('cx.n.lines', doc.lines.length), tn('cx.n.receipts', doc.receipts.length),
-          t('cx.n.receiptLines', { exact, inferred: doc.receiptLines.length - exact }), doc.invoices ? tn('cx.n.invoices', doc.invoices.length) : null].filter(Boolean).join(' · ')),
-        h('div', { class: 'muted' }, t('cx.give', { name: c.name })))));
-    m.setFooter([close]);
-  })();
-  return m;
-}
+// The export itself, its dialog and its job (1.82): ui/export-job.js.
+export { exportDialog };

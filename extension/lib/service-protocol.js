@@ -15,9 +15,10 @@ export const CHANNEL_VERSION = 1;
 export const PROTOCOLS = Object.freeze([1]);
 export const LIMITS = Object.freeze({ message: 64 * 1024, manifest: 64 * 1024, plan: 2 * 1024 * 1024, body: 2 * 1024 * 1024, offersPerMinute: 5, actions: 12, postHeaders: 10 });
 // Each kind's method, fixed: a manifest declaring another one has that action refused.
-export const KINDS = Object.freeze({ reviewPlan: 'GET', sendReceipts: 'POST', sendSnapshot: 'POST', refreshSettings: 'GET', openPage: 'GET' });
-// The settings' feature each kind needs (lib/services.js); openPage is always allowed (same-origin paths only).
-export const FEATURE_OF = Object.freeze({ reviewPlan: 'receivePlan', sendReceipts: 'sendReceipts', sendSnapshot: 'sendSnapshot', refreshSettings: 'settingsRefresh', openPage: null });
+export const KINDS = Object.freeze({ reviewPlan: 'GET', sendReceipts: 'POST', sendSnapshot: 'POST', refreshSettings: 'GET', openPage: 'GET', poInfo: 'GET' });
+// The settings' feature each kind needs (lib/services.js); openPage is always allowed (same-origin paths only). A PO's
+// figures (`poInfo`, 1.82: data only, read on PO Boost's PO page) go with the receipt plan's ceiling, `receivePlan`.
+export const FEATURE_OF = Object.freeze({ reviewPlan: 'receivePlan', sendReceipts: 'sendReceipts', sendSnapshot: 'sendSnapshot', refreshSettings: 'settingsRefresh', openPage: null, poInfo: 'receivePlan' });
 // What a page may offer: an action PO Boost then reviews with the user.
 export const OFFER_ACTIONS = Object.freeze(['reviewPlan', 'refreshSettings', 'sendSnapshot']);
 // The only query parameter PO Boost fills (an endpoint's `query` names it with the placeholder `yyyy-MM`); an `openPage`
@@ -37,6 +38,12 @@ const FIXED_KEY_RE = /^[a-z][A-Za-z0-9_]{0,19}$/;
 const FIXED_VALUE_RE = /^[A-Za-z0-9_-]{1,40}$/;
 // The header every request carries.
 export const COMPANION_HEADER = Object.freeze(['X-Companion', 'po-boost/1']);
+// And (1.82) PO Boost's own version, with it: `X-Companion-Version: 1.82.0` (a plain semver only).
+export const VERSION_HEADER = 'X-Companion-Version';
+export const SEMVER_RE = /^\d{1,4}\.\d{1,4}\.\d{1,4}$/;
+// The placeholders an `openPage` endpoint's query may hold (1.82): PO Boost fills them with the PO it shows, where it
+// knows it (its PO page), each by its pattern.
+export const PLACEHOLDERS = Object.freeze({ '{po}': 'po', '{company}': 'company' });
 
 const isMap = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
 const TOKEN_RE = /^[A-Za-z0-9_-]{1,64}$/;
@@ -271,6 +278,8 @@ export function manifestOf(raw) {
   const providerVersion = isMap(raw.provider) ? plain(String(raw.provider.version ?? ''), 40) : null;
   const openMonth = typeof raw.openMonth === 'string' && QUERY_PARAMS.month.test(raw.openMonth) ? raw.openMonth : null;
   const closesOn = typeof raw.closesOn === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw.closesOn) ? raw.closesOn : null;
+  // 1.82: the next receiving deadline (a "by tomorrow" chip), as `closesOn`.
+  const nextClosesOn = typeof raw.nextClosesOn === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw.nextClosesOn) ? raw.nextClosesOn : null;
   let antiforgery = null;
   if (raw.antiforgery != null) {
     const a = raw.antiforgery;
@@ -284,7 +293,7 @@ export function manifestOf(raw) {
     else {
       for (const [k, v] of Object.entries(raw.postHeaders)) {
         // Fixed values only, named X-…; never one PO Boost sets itself.
-        if (!HEADER_RE.test(k) || /^x-companion$/i.test(k) || (antiforgery && k.toLowerCase() === antiforgery.header.toLowerCase())
+        if (!HEADER_RE.test(k) || /^x-companion(-version)?$/i.test(k) || (antiforgery && k.toLowerCase() === antiforgery.header.toLowerCase())
           || typeof v !== 'string' || v.length > 100 || /[^\x20-\x7e]/.test(v)) problems.push({ key: 'svc.m.postHeaders' });
         else postHeaders[k] = v;
       }
@@ -307,20 +316,27 @@ export function manifestOf(raw) {
     const q = e.query == null ? {} : Array.isArray(e.query) ? e.query : isMap(e.query) ? e.query : null;
     const params = [];
     const fixed = {};
+    // 1.82: an `openPage` parameter filled with the PO PO Boost shows (`{ poNumber: 'po', company: 'company' }`).
+    const fills = {};
+    // A PO's figures (1.82) take its number and company, both.
+    const takes = (k) => k === 'month' || a.kind === 'reviewPlan' || (a.kind === 'poInfo' && (k === 'po' || k === 'company'));
     let queryOk = !!q;
     if (Array.isArray(q)) {
       for (const k of q) {
-        if (typeof k === 'string' && Object.hasOwn(QUERY_PARAMS, k) && (k === 'month' || a.kind === 'reviewPlan') && !params.includes(k)) params.push(k);
+        if (typeof k === 'string' && Object.hasOwn(QUERY_PARAMS, k) && takes(k) && !params.includes(k)) params.push(k);
         else queryOk = false;
       }
     } else {
       for (const [k, x] of Object.entries(q || {})) {
         if (k === 'month' && x === 'yyyy-MM') params.push('month');
         else if (a.kind === 'reviewPlan' && SCOPE_PARAMS.includes(k) && x === k) params.push(k);
+        else if (a.kind === 'poInfo' && (k === 'po' || k === 'company') && x === k) params.push(k);
+        else if (a.kind === 'openPage' && FIXED_KEY_RE.test(k) && typeof x === 'string' && Object.hasOwn(PLACEHOLDERS, x)) fills[k] = PLACEHOLDERS[x];
         else if (a.kind === 'openPage' && FIXED_KEY_RE.test(k) && !QUERY_PARAMS[k] && typeof x === 'string' && FIXED_VALUE_RE.test(x)) fixed[k] = x;
         else queryOk = false;
       }
     }
+    if (a.kind === 'poInfo' && !(params.includes('po') && params.includes('company'))) queryOk = false;
     if (!queryOk) { ignored.push({ id, why: 'query' }); continue; }
     const path = pathOf(e.path);
     if (!path || path.includes('?')) { ignored.push({ id, why: 'path' }); continue; }
@@ -333,10 +349,10 @@ export function manifestOf(raw) {
     }
     if (actions.length >= LIMITS.actions) { ignored.push({ id, why: 'many' }); continue; }
     ids.add(id);
-    actions.push({ id, kind: a.kind, label, description: textOf(a.description, 140), method: KINDS[a.kind], path, query: params, fixed, ...(follow ? follow : {}) });
+    actions.push({ id, kind: a.kind, label, description: textOf(a.description, 140), method: KINDS[a.kind], path, query: params, fixed, ...(Object.keys(fills).length ? { fills } : {}), ...(follow ? follow : {}) });
   }
   if (problems.length) return { problems };
-  return { manifest: { revision: raw.revision, provider, providerVersion, user: user ? { name: user, ...(firstName ? { firstName } : {}) } : null, openMonth, closesOn, antiforgery, postHeaders, actions, ignored, features: featuresOf(raw.features) } };
+  return { manifest: { revision: raw.revision, provider, providerVersion, user: user ? { name: user, ...(firstName ? { firstName } : {}) } : null, openMonth, closesOn, nextClosesOn, antiforgery, postHeaders, actions, ignored, features: featuresOf(raw.features) } };
 }
 
 // What of a manifest the user sees, and what decides where PO Boost sends: a new revision that changes any of it is
@@ -344,7 +360,7 @@ export function manifestOf(raw) {
 export function manifestVisible(m) {
   if (!m) return null;
   return {
-    actions: m.actions.map((a) => ({ id: a.id, kind: a.kind, label: a.label, description: a.description, path: a.path, query: a.query, fixed: a.fixed, apply: a.apply || null, discard: a.discard || null })),
+    actions: m.actions.map((a) => ({ id: a.id, kind: a.kind, label: a.label, description: a.description, path: a.path, query: a.query, fixed: a.fixed, ...(a.fills ? { fills: a.fills } : {}), apply: a.apply || null, discard: a.discard || null })),
     antiforgery: m.antiforgery, postHeaders: m.postHeaders, provider: m.provider,
   };
 }
@@ -363,7 +379,7 @@ export function manifestChanges(before, after) {
     if (!y) out.push({ field: 'action', id, before: null, after: x, sensitive: true });
     else {
       if (!same(x.label, y.label) || !same(x.description, y.description)) out.push({ field: 'label', id, before: y.label, after: x.label, sensitive: false });
-      if (x.kind !== y.kind || x.path !== y.path || !same(x.query, y.query) || !same(x.fixed, y.fixed) || x.apply !== y.apply || x.discard !== y.discard) out.push({ field: 'endpoint', id, before: `${y.kind} ${y.path}`, after: `${x.kind} ${x.path}`, sensitive: true });
+      if (x.kind !== y.kind || x.path !== y.path || !same(x.query, y.query) || !same(x.fixed, y.fixed) || !same(x.fills, y.fills) || x.apply !== y.apply || x.discard !== y.discard) out.push({ field: 'endpoint', id, before: `${y.kind} ${y.path}`, after: `${x.kind} ${x.path}`, sensitive: true });
     }
   }
   for (const [id, y] of A) if (!B.has(id)) out.push({ field: 'action', id, before: y, after: null, sensitive: false });
@@ -378,6 +394,8 @@ export function manifestChanges(before, after) {
 // person's plan read as the whole list would be another plan). A PO's company (1.76.1) is sent when listed, and left
 // out otherwise (it only tells two POs of one number apart).
 export function actionPath(action, { month = null, scope = null } = {}) {
+  // An `openPage` with placeholders (1.82): only with its PO (openPageUrl).
+  if (action?.fills) return null;
   const query = {};
   if (action.query?.includes('month') && month) query.month = month;
   for (const k of SCOPE_PARAMS) {
@@ -403,6 +421,85 @@ export function actionsAllowed(manifest, allowed) {
 }
 export const actionOf = (manifest, kind, allowed) => actionsAllowed(manifest, allowed).find((a) => a.kind === kind) || null;
 
+// Whether the service takes a snapshot for a part of its list (1.82: `"scopedSnapshot"` among its features): a page's
+// offer scoped to a PO or a person is then honoured, written in export schema 1.4. Never otherwise.
+export const takesScopedSnapshot = (manifest) => Array.isArray(manifest?.features) && manifest.features.includes('scopedSnapshot');
+
+// An `openPage` action for a PO (1.82: `{ poNumber: "{po}", company: "{company}" }`): its address on `origin`, the
+// placeholders filled with the PO's number and company (each by its pattern, encoded), its fixed parameters kept; null
+// when the PO does not fit them, or the action has no placeholder (it is then opened as any other page).
+export function openPageUrl(action, origin, { po = null, company = null } = {}) {
+  if (action?.kind !== 'openPage' || !isMap(action.fills)) return null;
+  const values = { po: po == null ? null : String(po), company: company == null ? null : String(company) };
+  const query = {};
+  for (const [k, from] of Object.entries(action.fills)) {
+    const v = values[from];
+    if (v == null || !QUERY_PARAMS[from].test(v)) return null;
+    query[k] = v;
+  }
+  const base = pathOf(action.path, { fixed: action.fixed || null });
+  if (!base) return null;
+  const [path, search = ''] = base.split('?');
+  const params = new URLSearchParams(search);
+  for (const [k, v] of Object.entries(query)) params.set(k, v);
+  return sameOriginUrl(`${path}?${params.toString()}`, origin);
+}
+// The first `openPage` action of a manifest that opens a PO (1.82).
+export const poPageOf = (manifest) => (manifest?.actions || []).find((a) => a.kind === 'openPage' && a.fills && Object.values(a.fills).includes('po')) || null;
+
+// A PO's figures from the service (`poInfo`, 1.82, tracker 0.36): days only, shown on PO Boost's PO page, never kept.
+// { info } with what PO Boost shows, each checked, or null. Numbers: non-negative, bounded; texts plain and short; a row's
+// status as given (an unknown one shown as is); `overPo` rows (beyond what the PO can still take, tracker 0.36.3) are
+// information only: never counted as to receive. The names are the service's, display only.
+export const PO_ROW_STATUSES = Object.freeze(['closedInTalentia', 'autoReceipt', 'toReceive', 'overPo', 'submitted', 'receivedAhead', 'received', 'forecast']);
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const days = (v) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 1e6 ? Math.round(v * 10000) / 10000 : null);
+export function poInfoOf(raw, { po = null, company = null, origin = null } = {}) {
+  if (typeof raw === 'string') {
+    if (raw.length > LIMITS.manifest) return null;
+    try { raw = JSON.parse(raw); } catch { return null; }
+  }
+  if (!isMap(raw)) return null;
+  if (!QUERY_PARAMS.po.test(String(raw.po ?? '')) || (po != null && String(raw.po) !== String(po))) return null;
+  if (raw.company != null && !COMPANY_RE.test(String(raw.company))) return null;
+  if (company != null && raw.company != null && String(raw.company) !== String(company)) return null;
+  if (raw.unit != null && raw.unit !== 'day') return null;
+  const rows = [];
+  for (const r of Array.isArray(raw.rows) ? raw.rows.slice(0, 200) : []) {
+    if (!isMap(r) || !QUERY_PARAMS.month.test(String(r.month ?? ''))) continue;
+    const status = plain(String(r.status ?? ''), 40) || '';
+    rows.push({
+      name: plain(r.personName, 80) || '', month: r.month, status,
+      validated: days(r.validated) ?? 0, received: days(r.received) ?? 0,
+      // Beyond the PO: information only, never to receive here.
+      toReceive: status === 'overPo' ? 0 : days(r.toReceive) ?? 0,
+      over: status === 'overPo' ? days(r.toReceive) ?? 0 : 0,
+      submitted: days(r.submitted) ?? 0, forecast: days(r.forecast) ?? 0,
+    });
+  }
+  const notes = (Array.isArray(raw.notes) ? raw.notes : []).map((n) => plain(n, 200)).filter(Boolean).slice(0, 10);
+  let url = null;
+  try {
+    const u = typeof raw.url === 'string' && raw.url.length <= 300 ? new URL(raw.url) : null;
+    if (u && u.protocol === 'https:' && (!origin || u.origin === origin)) url = u.href;
+  } catch { url = null; }
+  const stamp = typeof raw.syncedAt === 'string' && raw.syncedAt.length <= 40 && !Number.isNaN(Date.parse(raw.syncedAt)) ? new Date(raw.syncedAt).toISOString() : null;
+  return {
+    info: {
+      po: String(raw.po), company: raw.company != null ? String(raw.company) : company,
+      lang: raw.lang === 'fr' ? 'fr' : 'en',
+      ordered: days(raw.ordered), validated: days(raw.validated), received: days(raw.received), toReceive: days(raw.toReceive) ?? 0,
+      over: rows.reduce((n, r) => n + r.over, 0),
+      closesOn: typeof raw.closesOn === 'string' && DATE_RE.test(raw.closesOn) ? raw.closesOn : null,
+      closedOn: typeof raw.closedInTalentiaOn === 'string' && DATE_RE.test(raw.closedInTalentiaOn) ? raw.closedInTalentiaOn : null,
+      autoReceipt: raw.autoReceipt === true,
+      rows, notes, url,
+      title: plain(raw.title, 120), submitted: days(raw.submitted), remaining: days(raw.remaining),
+      syncedAt: stamp, syncedBy: plain(raw.syncedBy, 80), stale: raw.stale === true,
+    },
+  };
+}
+
 // ---------------------------------------------------------------- requests through the service's tab
 
 // A request PO Boost asks the page script to make, checked before it is sent (and again by the page script):
@@ -418,7 +515,7 @@ export function requestOf(req) {
     const post = isMap(req.post) ? req.post : {};
     const anti = post.antiforgery && pathOf(post.antiforgery.path) && HEADER_RE.test(String(post.antiforgery.header)) && FIELD_RE.test(String(post.antiforgery.field))
       ? { path: post.antiforgery.path, header: post.antiforgery.header, field: post.antiforgery.field } : null;
-    const fixed = isMap(post.headers) ? Object.fromEntries(Object.entries(post.headers).filter(([k, v]) => HEADER_RE.test(k) && !/^x-companion$/i.test(k) && typeof v === 'string' && v.length <= 100 && !/[^\x20-\x7e]/.test(v)).slice(0, LIMITS.postHeaders)) : {};
+    const fixed = isMap(post.headers) ? Object.fromEntries(Object.entries(post.headers).filter(([k, v]) => HEADER_RE.test(k) && !/^x-companion(-version)?$/i.test(k) && typeof v === 'string' && v.length <= 100 && !/[^\x20-\x7e]/.test(v)).slice(0, LIMITS.postHeaders)) : {};
     out.post = { antiforgery: anti, headers: fixed };
     if (isMap(req.body?.json)) {
       if (sizeOf(req.body.json) > LIMITS.body) return null;
@@ -436,8 +533,9 @@ export function requestOf(req) {
 
 // The headers of a request: `X-Companion` always; on POST the antiforgery token (read just before, never kept), the
 // manifest's fixed headers, and an idempotency key when there is one.
-export function headersOf(req, token = null) {
+export function headersOf(req, token = null, version = null) {
   const out = { [COMPANION_HEADER[0]]: COMPANION_HEADER[1], Accept: req.accept === 'text' ? 'text/plain, application/json' : 'application/json' };
+  if (version && SEMVER_RE.test(String(version))) out[VERSION_HEADER] = String(version);
   if (req.method === 'GET' && req.etag) out['If-None-Match'] = req.etag;
   if (req.method === 'POST') {
     Object.assign(out, req.post?.headers || {});

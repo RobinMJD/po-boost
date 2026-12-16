@@ -9,7 +9,7 @@ import { parsePlan, ITEM_REF_RE, isShare } from '../../../extension/lib/companio
 import { parseOrgSettings, exportOrgSettings, askReasonOf } from '../../../extension/lib/org-config.js';
 import { lineBasis, setDayRateRange, dayRateRange, DAY_RATE_RANGE } from '../../../extension/lib/companion-days.js';
 import { parseOrgAddition, composeOrg, newSource } from '../../../extension/lib/org-merge.js';
-import { firstNameOf, planCounts, mainAction, anywayRoute, anywayHash, posOfParam, personMatch } from '../../../extension/lib/service-popup.js';
+import { firstNameOf, planCounts, mainAction, anywayRoute, anywayHash, posOfParam, personMatch, closesSoon } from '../../../extension/lib/service-popup.js';
 import { planKey, planEtagOf } from '../../../extension/ui/service-actions.js';
 
 const GUID = '3f2a1b4c-0d9e-4f6a-8b7c-1d2e3f4a5b6c';
@@ -160,6 +160,14 @@ describe('the day rate of a line without a unit: PO Boost\'s range unless the or
 });
 
 describe('the popup: whom it greets, and its one main action', () => {
+  it('says a deadline today or tomorrow (1.82), the next one first', () => {
+    assert.equal(closesSoon({ nextClosesOn: '2027-01-15', closesOn: '2026-12-16' }, '2027-01-14'), 'tomorrow');
+    assert.equal(closesSoon({ nextClosesOn: '2027-01-15' }, '2027-01-15'), 'today');
+    assert.equal(closesSoon({ closesOn: '2026-12-16' }, '2026-12-15'), 'tomorrow');
+    assert.equal(closesSoon({ nextClosesOn: '2027-01-15' }, '2027-01-12'), null);
+    assert.equal(closesSoon({ nextClosesOn: '2027-01-15' }, '2027-01-16'), null);
+    assert.equal(closesSoon({}, '2027-01-14'), null);
+  });
   const counts = planCounts({ items: [
     { status: 'approved', unit: 'day', quantity: 8, poNumber: '97701', validated: 16, received: 8 },
     { status: 'approved', unit: 'day', quantity: 4.5, poNumber: '97702', validated: 4.5, received: 0 },

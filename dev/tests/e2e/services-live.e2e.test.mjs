@@ -7,7 +7,7 @@
 // Run: node --test --test-concurrency=1 tests/e2e/services-live.e2e.test.mjs   (from po-boost/dev). Screenshots: $E2E_SHOTS.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { startMockTalentia } from '../../mock-talentia/server.mjs';
 import { mockOrganization } from '../../mock-talentia/organization.mjs';
@@ -394,6 +394,44 @@ test('a Talentia export: what will be sent, a dry run, its summary, applied; the
   assert.deepEqual(scriptErrors, []);
 });
 
+test('a Talentia export for the service in the background (1.82): ready while its window is closed, reviewed from the top bar; another asked meanwhile turned down', async () => {
+  // Nothing kept from the exports above: every PO read again, slowly.
+  await inApp(async () => chrome.storage.local.remove('companionExportCache'));
+  await app.reload();
+  await app.waitForFunction(() => document.querySelector('[data-testid="session-pill"]')?.dataset.status === 'connected', null, { timeout: 30000 });
+  await mock.setScenario({ latencyMs: 400 });
+  try {
+    await page.bringToFront();
+    await page.getByTestId('trk-send-snapshot').click();
+    const dialog = app.getByTestId('cx-dialog');
+    await dialog.getByTestId('cx-start').click({ timeout: 60000 });
+    await dialog.getByTestId('cx-reading').waitFor();
+    await dialog.getByTestId('cx-hide').click();
+    await dialog.waitFor({ state: 'detached' });
+    const sent = tracker.callsTo('/api/talentia/snapshots').filter((c) => c.method === 'POST').length;
+    // Asked again by the service meanwhile: turned down, the running one goes on.
+    await page.evaluate(() => { document.body.dataset.result = ''; });
+    await page.getByTestId('trk-send-snapshot').click();
+    await page.waitForFunction(() => document.body.dataset.result === 'failed:busy');
+    const chip = app.getByTestId('cx-chip');
+    await chip.getByTestId('cx-chip-open').filter({ hasText: 'Export ready · Review' }).waitFor({ timeout: 60000 });
+    await app.getByTestId('cx-ready-review').waitFor();
+    assert.equal(tracker.callsTo('/api/talentia/snapshots').filter((c) => c.method === 'POST').length, sent, 'nothing sent before it is reviewed');
+    await chip.getByTestId('cx-chip-open').click();
+    await dialog.getByTestId('svc-snap-what').waitFor();
+    await chip.waitFor({ state: 'hidden' });
+    await dialog.getByTestId('modal-close').click();
+    await dialog.waitFor({ state: 'detached' });
+    await until(async () => (await resultOf()) === 'cancelled:');
+    assert.equal(tracker.callsTo('/api/talentia/snapshots').filter((c) => c.method === 'POST').length, sent);
+  } finally {
+    await mock.setScenario({ latencyMs: 0 });
+    // Its two offers out of the service's five a minute: given back for the tests after it.
+    await inApp(async () => chrome.storage.session.remove('svcRates'));
+  }
+  assert.deepEqual(scriptErrors, []);
+});
+
 test('new settings from the service\'s page: reviewed before and after, recorded as its page, checked for updates through its tab', async () => {
   tracker.setSettings({ format: 'po-boost-organization', version: 2, revision: 9 });
   await page.bringToFront();
@@ -479,4 +517,11 @@ test('every error said plainly: signed out, refused, version, acting as someone,
   tracker.setScenario({ schemaInvalid: false });
   await dialog.getByTestId('svc-ob-close').click();
   assert.deepEqual(scriptErrors, []);
+});
+
+test('every call PO Boost made to the service said its version too (1.82): X-Companion-Version, with X-Companion', async () => {
+  const { version } = JSON.parse(await readFile(new URL('../../../extension/manifest.json', import.meta.url), 'utf8'));
+  const ours = tracker.state.calls.filter((c) => c.headers['x-companion']);
+  assert.ok(ours.length > 10);
+  assert.deepEqual([...new Set(ours.map((c) => `${c.headers['x-companion']} ${c.headers['x-companion-version']}`))], [`po-boost/1 ${version}`]);
 });

@@ -226,7 +226,9 @@ export function openReceiptDialog(ctx, order, { onDone = null, onClose = null } 
         m.setDismissible(true);
       }
       outcome(result, res);
-      if (result.outcome === 'booked' || result.outcome === 'left' || result.outcome === 'unknown' || result.outcome === 'notBooked' || result.reason === 'received') onDone?.(result);
+      // What was entered on each line (1.82: told to a service whose plan holds the PO, ui/service-actions.js offerTell).
+      const taken = [...(res.values || new Map())].map(([index, qty]) => ({ lineId: plan.lines[index]?.id ?? '', qty, byAmount: !!plan.lines[index]?.byAmount }));
+      if (result.outcome === 'booked' || result.outcome === 'left' || result.outcome === 'unknown' || result.outcome === 'notBooked' || result.reason === 'received') onDone?.({ ...result, taken, day: date });
     };
     if (locks) await locks.request(name, { ifAvailable: true }, run);
     else await run({ name });
@@ -292,10 +294,12 @@ export const afterReceipt = (ctx) => () => listsAfterWrite(ctx);
 
 // After any write to a PO (1.77): Talentia's lists read again (its full list too, when it was read: the PO may now be
 // there), the pages and counts following them; the popup's counts on a service's tab forgotten (read again when it opens).
+// The plan kept, read again from its service too (1.82, quietly: ui/service-actions.js refreshKeptPlan).
 export function listsAfterWrite(ctx) {
   globalThis.chrome?.storage?.session?.remove?.('svcPopupPlans')?.catch?.(() => {});
   const lists = ctx.service.refreshOrders().catch(() => {});
   const full = ctx.service.closedOrders ? ctx.service.loadClosedOrders?.().catch(() => {}) : null;
+  if (ctx.companionPlan?.live) import('./service-actions.js').then((m) => m.refreshKeptPlan(ctx)).catch(() => {});
   return Promise.all([lists, full]).then(() => ctx.onOrdersChange?.());
 }
 

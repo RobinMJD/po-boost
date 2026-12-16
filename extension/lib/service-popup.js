@@ -94,3 +94,13 @@ export function personMatch(name) {
     return wanted.every((w) => t.includes(w));
   };
 }
+
+// The service's next receiving deadline (1.82, the manifest's `nextClosesOn`, else `closesOn`) when it is today or
+// tomorrow (`today`: yyyy-MM-dd): 'today' or 'tomorrow', for the popup's chip; null otherwise (or passed).
+export function closesSoon(manifest, today) {
+  const on = manifest?.nextClosesOn || manifest?.closesOn || null;
+  if (!on || !/^\d{4}-\d{2}-\d{2}$/.test(on) || !/^\d{4}-\d{2}-\d{2}$/.test(String(today))) return null;
+  const d = (s) => Date.UTC(+s.slice(0, 4), +s.slice(5, 7) - 1, +s.slice(8, 10));
+  const diff = Math.round((d(on) - d(today)) / 864e5);
+  return diff === 0 ? 'today' : diff === 1 ? 'tomorrow' : null;
+}

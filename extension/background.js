@@ -9,7 +9,7 @@ import { allows } from './lib/services.js';
 import { offerOf, contextOf, pageUrlOf, rateCheck, FEATURE_OF, messageId } from './lib/service-protocol.js';
 import { anywayHash } from './lib/service-popup.js';
 import {
-  connectedServices, serviceAt, serviceById, wantsPage, originPattern, pageScriptOf, requestOf, REQUEST_KEY, BUSY_KEY, TABS_KEY, READY_KEY, READY_EVENT, RATES_KEY, MANIFESTS_KEY, BUSY_MS, OFF_KEY, offOf,
+  connectedServices, serviceAt, serviceById, wantsPage, originPattern, pageScriptOf, requestOf, REQUEST_KEY, BUSY_KEY, TABS_KEY, READY_KEY, READY_EVENT, RATES_KEY, MANIFESTS_KEY, OFF_KEY, offerLive, offerBeat, offOf,
 } from './lib/service-state.js';
 
 const APP_URL = chrome.runtime.getURL('app.html');
@@ -241,24 +241,39 @@ chrome.tabs.onRemoved.addListener(async (tabId) => {
   if (busy && busy.appTabId === tabId) await endOffer(busy.id, { status: 'cancelled', summary: '' });
 });
 
-// The offer under way: one at a time, forgotten after BUSY_MS.
-async function busyNow() {
+// The latest offer (whether still under way or not), and the one under way: one at a time, kept while PO Boost's tab
+// works on it (1.82: its beats, 2 h at most; lib/service-state.js offerLive).
+async function lastOffer() {
   const { [BUSY_KEY]: busy = null } = await session.get(BUSY_KEY).catch(() => ({}));
-  return busy && Date.now() - (Number(busy.at) || 0) < BUSY_MS ? busy : null;
+  return busy && typeof busy === 'object' ? busy : null;
 }
-async function endOffer(requestId, { status, summary }) {
-  const busy = await busyNow();
-  if (!busy || busy.id !== requestId) return;
-  await session.remove(BUSY_KEY).catch(() => {});
-  // Back to the offering tab only while it still shows that service's site (1.75.1).
+async function busyNow() {
+  const busy = await lastOffer();
+  return offerLive(busy) ? busy : null;
+}
+// Its offering tab, while it still shows that service's site (1.75.1).
+async function offerTab(busy) {
   const tab = busy.tabId > 0 && busy.nonce ? await chrome.tabs.get(busy.tabId).catch(() => null) : null;
   let origin = '';
   try {
     origin = tab?.url ? new URL(tab.url).origin : '';
   } catch { origin = ''; }
-  if (tab && origin && origin === busy.origin) {
-    await chrome.tabs.sendMessage(busy.tabId, { kind: 'svc-result', origin: busy.origin, nonce: busy.nonce, action: busy.action, status, summary }, { frameId: 0, ...(busy.documentId ? { documentId: busy.documentId } : {}) }).catch(() => {});
-  }
+  return tab && origin && origin === busy.origin ? tab : null;
+}
+const toOfferTab = (busy, msg) => chrome.tabs.sendMessage(busy.tabId, { ...msg, origin: busy.origin, nonce: busy.nonce, action: busy.action }, { frameId: 0, ...(busy.documentId ? { documentId: busy.documentId } : {}) }).catch(() => {});
+// An offer's result, back to its page. Late too (1.82: its page takes it while open), unless another offer started since.
+async function endOffer(requestId, { status, summary }) {
+  const busy = await lastOffer();
+  if (!busy || busy.id !== requestId) return;
+  await session.remove(BUSY_KEY).catch(() => {});
+  if (await offerTab(busy)) await toOfferTab(busy, { kind: 'svc-result', status, summary });
+}
+// PO Boost's tab still works on the offer (1.82): kept; its page told so (`progress`) every 30 s at most.
+async function offerProgress(msg) {
+  const beat = offerBeat(await lastOffer(), msg);
+  if (!beat) return;
+  await session.set({ [BUSY_KEY]: beat.busy }).catch(() => {});
+  if (beat.progress && (await offerTab(beat.busy))) await toOfferTab(beat.busy, { kind: 'svc-progress', ...beat.progress });
 }
 
 // A request for PO Boost's page (an offer, a popup's action): kept for its tab, which takes it (ui/service-actions.js).
@@ -323,7 +338,9 @@ async function fromPage(msg, sender) {
   const id = `of_${messageId()}`;
   // Its scope (1.76): what the page offered (a person, a PO, a line), with the person's name the page gave as context.
   const label = offer.scope?.personId && known.context?.kind === 'person' && known.context.personId === offer.scope.personId ? known.context.personName : null;
-  const appTabId = await handOver({ id, action: offer.action, month: offer.month || null, scope: offer.scope || null, label, service: service.id, tabId, offer: true });
+  // A person's POs (1.82, a scoped snapshot): only those that tab's hello gave for that very person (10 at most).
+  const pos = offer.scope?.personId && known.context?.kind === 'person' && known.context.personId === offer.scope.personId ? known.context.pos || [] : null;
+  const appTabId = await handOver({ id, action: offer.action, month: offer.month || null, scope: offer.scope || null, label, ...(pos ? { pos } : {}), service: service.id, tabId, offer: true });
   await session.set({ [BUSY_KEY]: { id, tabId, nonce: msg.nonce, action: offer.action, appTabId, service: service.id, origin: service.origin, documentId: known.documentId || null, at: Date.now() } });
   return { status: 'opened' };
 }
@@ -362,6 +379,10 @@ async function fromExtension(msg) {
     await handOver(request);
     return { ok: true };
   }
+  if (msg.kind === 'svc-progress') {
+    await offerProgress({ requestId: msg.requestId, step: msg.step, done: msg.done, total: msg.total });
+    return { ok: true };
+  }
   if (msg.kind === 'svc-result') {
     if (typeof msg.requestId !== 'string' || !['done', 'cancelled', 'failed'].includes(msg.status)) return null;
     await endOffer(msg.requestId, { status: msg.status, summary: typeof msg.summary === 'string' ? msg.summary.slice(0, 200) : '' });
@@ -386,7 +407,7 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
   if (sender.id !== chrome.runtime.id || !msg || typeof msg !== 'object' || typeof msg.kind !== 'string') return false;
   const fromOwnPage = typeof sender.url === 'string' && sender.url.startsWith(EXT_URL);
   let work = null;
-  if (fromOwnPage && ['svc-request', 'svc-result', 'svc-open', 'svc-follow'].includes(msg.kind)) work = fromExtension(msg);
+  if (fromOwnPage && ['svc-request', 'svc-result', 'svc-progress', 'svc-open', 'svc-follow'].includes(msg.kind)) work = fromExtension(msg);
   else if (!fromOwnPage && ['svc-ready', 'svc-hello', 'svc-offer'].includes(msg.kind) && sender.tab?.id > 0 && sender.frameId === 0 && typeof sender.url === 'string') work = fromPage(msg, sender);
   if (!work) return false;
   work.then((answer) => respond(answer ?? null), () => respond(null));

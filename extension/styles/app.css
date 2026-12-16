@@ -2774,6 +2774,7 @@ body.popup-page { width: 320px; min-height: 0; margin: 0; background: var(--surf
 .sp-calm { margin: 0 14px; padding: 12px 14px; border-radius: 10px; background: var(--surface-2); color: var(--text-2); font-size: 13.5px; }
 .sp-calm small { display: block; margin-top: 3px; color: var(--muted); font-size: 12px; }
 /* 1.77: never stuck: a quiet way to receive in Talentia anyway, under the calm note. */
+.sp-soon { display: inline-flex; align-items: center; gap: 6px; margin: -4px 14px 10px; padding: 3px 9px; border-radius: 999px; background: var(--danger-50); color: var(--danger); font-size: 12px; font-weight: 600; }
 .sp-anyway { display: block; margin: 6px 14px 0; padding: 4px 0; border: 0; background: none; color: var(--muted); font: inherit; font-size: 12.5px; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; text-align: left; }
 .sp-anyway:hover { color: var(--text-2); }
 .sp-note { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 10px 14px 0; padding: 7px 10px; border: 1px solid #fde68a; border-radius: 8px; background: var(--warning-50); color: var(--warning); font-size: 12.5px; }
@@ -2888,3 +2889,31 @@ body.popup-page { width: 320px; min-height: 0; margin: 0; background: var(--surf
 /* Talentia's lists as read (1.79, Settings & help → Data). */
 .lr .ok-text { color: var(--success); font-weight: 600; }
 .lr .warn-text { color: var(--warning); font-weight: 600; }
+
+/* A PO's figures from a service (1.82, ui/service-po.js) */
+.svc-po { margin: 0 0 16px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
+.svc-po-h { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.svc-po-h .chip { margin-left: auto; }
+.svc-po-sync { font-size: 12px; margin: -4px 0 8px; }
+.svc-po-line { display: flex; align-items: center; gap: 10px; }
+.svc-po-facts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.svc-po-by { display: flex; align-items: center; gap: 6px; margin-top: 8px; font-size: 12.5px; color: var(--warning); }
+.svc-po-over { margin: 10px 0 0; }
+.svc-po-rows { margin-top: 10px; font-size: 13px; }
+.svc-po-rows th, .svc-po-rows td { padding: 6px 10px; }
+.svc-po-rows tr.over td { color: var(--muted); }
+.svc-po .chip.warn { background: var(--warning-50); color: var(--warning); border-color: color-mix(in srgb, var(--warning) 25%, transparent); }
+.svc-po .chip.bad { background: var(--danger-50); color: var(--danger); border-color: color-mix(in srgb, var(--danger) 25%, transparent); }
+.svc-po .chip.info { background: var(--primary-50, var(--surface-2)); color: var(--primary); }
+.svc-po-notes { margin: 10px 0 0; padding-left: 18px; font-size: 12.5px; color: var(--text-2); }
+.svc-po-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.svc-po-actions:empty { display: none; }
+@media (max-width: 720px) { .svc-po-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* The export for a companion going on (1.82, ui/export-job.js): its chip in the top bar. */
+.cx-chip { display: inline-flex; align-items: center; gap: 4px; }
+.cx-chip[hidden] { display: none; }
+.cx-chip-open { cursor: pointer; font-variant-numeric: tabular-nums; }
+.cx-chip-open .spinner { width: 12px; height: 12px; }
+.cx-breakdown summary { cursor: pointer; }
+.cx-breakdown ul { margin: 6px 0 0; padding-left: 18px; }

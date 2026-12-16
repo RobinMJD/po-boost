@@ -5,6 +5,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   pageScriptOf, requestOf, outboxOf, withEntries, waitingOf, acksOf, outboxCounts, OUTBOX_LIMITS, wantsPage, offOf,
+  offerLive, offerBeat,
 } from '../../../extension/lib/service-state.js';
 import { receiptKey, ackForSend, takesAutoReceipt } from '../../../extension/lib/service-protocol.js';
 
@@ -25,6 +26,11 @@ describe('the page script and requests', () => {
     // A scope (1.76): checked; the person's name plain text.
     const scoped = requestOf({ id: 'rq_0123456789', action: 'reviewPlan', service: 'example-tracker', scope: { personId: 'a1b2-c3' }, label: 'Alex\u202e DURAND' });
     assert.deepEqual([scoped.scope, scoped.label], [{ personId: 'a1b2-c3' }, 'Alex DURAND']);
+    // A person's POs (1.82, a scoped snapshot): as that tab's hello gave them, checked, 10 at most.
+    const pos = [{ po: '97001', company: '999001' }, { po: 97002 }, { po: '../x' }, { po: '97003', company: 'a b' }, ...Array.from({ length: 12 }, (_, i) => ({ po: String(98000 + i) }))];
+    const withPos = requestOf({ id: 'rq_0123456789', action: 'sendSnapshot', service: 'example-tracker', scope: { personId: 'a1b2-c3' }, pos });
+    assert.deepEqual(withPos.pos.slice(0, 3), [{ po: '97001', company: '999001' }, { po: '97002' }, { po: '98000' }]);
+    assert.equal(withPos.pos.length, 10);
     assert.equal(requestOf({ id: 'rq_0123456789', action: 'reviewPlan', service: 'example-tracker', scope: { personId: '../x' } }), null);
     assert.equal(requestOf({ id: 'rq_0123456789', action: 'deleteAll', service: 'example-tracker' }), null);
     assert.equal(requestOf({ id: 'rq_0123456789', action: 'reviewPlan', service: 'Example Tracker' }), null);
@@ -122,5 +128,38 @@ describe('acknowledgments of a review\'s results', () => {
     assert.ok(KEPT_PROBLEMS.includes('svc.err.autoKnown'), 'never retried');
     assert.equal(of({ body: { outcome: 'received' } }, 409, { code: 'poboost.idempotency-conflict' }), 'svc.err.conflict', 'a receipt: as before');
     assert.equal(autoProblemOf(autoEntry, { status: 201, problem: null }), null);
+  });
+});
+
+describe('an offer under way: kept by its beats, 2 h at most; its page told every 30 s at most', () => {
+  const T = 1_000_000_000;
+  const busy = { id: 'r1', action: 'sendSnapshot', nonce: 'n-test', at: T };
+  it('is forgotten 2 min after its last beat, and 2 h after the offer even when still beating', () => {
+    assert.equal(offerLive(busy, T + 119e3), true);
+    assert.equal(offerLive(busy, T + 121e3), false);
+    assert.equal(offerLive({ ...busy, alive: T + 100 * 60e3 }, T + 101 * 60e3), true);
+    assert.equal(offerLive({ ...busy, alive: T + 120 * 60e3 - 1e3 }, T + 120 * 60e3 + 1), false);
+    assert.equal(offerLive(null, T), false);
+  });
+  it('a beat for another offer, or once it is over: nothing kept', () => {
+    assert.equal(offerBeat(busy, { requestId: 'r2', step: 'reading' }, T + 1e3), null);
+    assert.equal(offerBeat(busy, { requestId: 'r1', step: 'reading' }, T + 3 * 60e3), null);
+  });
+  it('tells the page 30 s after the offer, then 30 s after the last told; counts only when they make sense', () => {
+    const early = offerBeat(busy, { requestId: 'r1', step: 'reading', done: 1, total: 4 }, T + 10e3);
+    assert.equal(early.progress, null);
+    assert.equal(early.busy.alive, T + 10e3);
+    const first = offerBeat(early.busy, { requestId: 'r1', step: 'reading', done: 2, total: 4 }, T + 30e3);
+    assert.deepEqual(first.progress, { action: 'sendSnapshot', step: 'reading', done: 2, total: 4 });
+    assert.equal(first.busy.toldAt, T + 30e3);
+    assert.equal(offerBeat(first.busy, { requestId: 'r1', step: 'review' }, T + 50e3).progress, null);
+    assert.deepEqual(offerBeat(first.busy, { requestId: 'r1', step: 'review', done: 5, total: 4 }, T + 60e3).progress, { action: 'sendSnapshot', step: 'review' });
+    assert.deepEqual(offerBeat(first.busy, { requestId: 'r1', step: 'sending', done: -1, total: 2.5 }, T + 60e3).progress, { action: 'sendSnapshot', step: 'sending' });
+  });
+  it('an offer whose page has no step to be told (or an unknown step): kept, the page not told', () => {
+    const r = offerBeat({ ...busy, action: 'sendReceipts' }, { requestId: 'r1', step: 'reading' }, T + 60e3);
+    assert.equal(r.progress, null);
+    assert.equal(r.busy.alive, T + 60e3);
+    assert.equal(offerBeat(busy, { requestId: 'r1', step: 'thinking' }, T + 60e3).progress, null);
   });
 });

@@ -11,19 +11,20 @@ import { todayIso, displayNumber } from '../lib/format.js';
 import { allows, serviceName, serviceHost } from '../lib/services.js';
 import {
   LIMITS, actionOf, actionPath, followPath, snapshotReportOf, answerTitle, actionsAllowed, scopeKey, sameScope,
-  ackForSend, takesAutoReceipt, AUTO_RECEIPT_OUTCOME,
+  ackForSend, takesAutoReceipt, takesScopedSnapshot, AUTO_RECEIPT_OUTCOME,
 } from '../lib/service-protocol.js';
 import {
-  REQUEST_KEY, serviceById, connectedServices, requestOf, outboxOf, withEntries, waitingOf, outboxCounts, acksOf,
+  REQUEST_KEY, OFFER_BEAT_MS, OFFER_CAP_MS, serviceById, connectedServices, requestOf, outboxOf, withEntries, waitingOf, outboxCounts, acksOf,
 } from '../lib/service-state.js';
 import {
   viaTab, readManifest, confirmManifest, confirmedManifest, serviceTabs, siteAllowed, allowSite, disconnectSite, reachProblem, openService, reloadService, onServiceReady,
 } from '../lib/service-client.js';
 import { wantsPage } from '../lib/service-state.js';
-import { parsePlan } from '../lib/companion-plan.js';
+import { parsePlan, manualResultsOf } from '../lib/companion-plan.js';
 import { parseOrgAddition, addLayer, sameSettings, newSource, layersOf } from '../lib/org-merge.js';
-import { exportDialog, monthName } from './companion.js';
-import { EXPORT_SCHEMA, LIVE_FALLBACK_SCHEMA } from '../lib/companion-snapshot.js';
+import { monthName } from './companion.js';
+import { exportDialog } from './export-job.js';
+import { EXPORT_SCHEMA, LIVE_FALLBACK_SCHEMA, SCOPED_SCHEMA } from '../lib/companion-snapshot.js';
 import { problemText as orgProblemText, LAYERS_KEY } from '../views/setup.js';
 import { INSECURE } from '../org.js';
 
@@ -114,7 +115,36 @@ const reachNow = async (service) => (await readManifest(service)).problem || nul
 // The result of an offer, back to its page (counts only); nothing for a popup's request.
 export function reportResult(req, status, summary = '') {
   if (!req?.offer) return;
+  stopBeat(req);
   globalThis.chrome?.runtime?.sendMessage({ kind: 'svc-result', requestId: req.id, status, summary: String(summary).slice(0, 200) }).catch(() => {});
+}
+
+// An offer PO Boost still works on (1.82): what it does now ('reading', 'review', 'sending'; `done` of `total` POs), said
+// to the background as it changes and every 10 s until its result (2 h at most). The background keeps the offer under
+// way while it hears from it, and tells its page every 30 s at most (`progress`, lib/service-state.js offerBeat).
+const beats = new Map();
+export function offerStep(req, step, done = null, total = null) {
+  if (!req?.offer || !req.id) return;
+  let b = beats.get(req.id);
+  if (!b) {
+    const say = () => {
+      if (Date.now() - b.since > OFFER_CAP_MS) return stopBeat(req);
+      globalThis.chrome?.runtime?.sendMessage({ kind: 'svc-progress', requestId: req.id, ...b.state })?.catch?.(() => {});
+      return undefined;
+    };
+    b = { since: Date.now(), state: {}, say, timer: setInterval(() => say(), OFFER_BEAT_MS) };
+    beats.set(req.id, b);
+  }
+  const state = { step, ...(Number.isInteger(done) && Number.isInteger(total) ? { done, total } : {}) };
+  const changed = state.step !== b.state.step || state.done !== b.state.done;
+  b.state = state;
+  if (changed) b.say();
+}
+function stopBeat(req) {
+  const b = beats.get(req?.id);
+  if (!b) return;
+  clearInterval(b.timer);
+  beats.delete(req.id);
 }
 
 // ---------------------------------------------------------------- requests handed over by the background
@@ -138,6 +168,8 @@ export async function watchServiceRequests(ctx) {
 export async function runRequest(ctx, req) {
   const service = serviceById(ctx.config?.org, req.service);
   if (!service) return reportResult(req, 'failed', '');
+  // Kept under way while PO Boost works on it (1.82): reading first.
+  offerStep(req, 'reading');
   // The settings' links and services' pages read again, silently (1.76): said only when something changed.
   quietSettingsCheck(ctx).catch(() => {});
   if (req.action === 'reviewPlan') return livePlan(ctx, service, req);
@@ -291,6 +323,8 @@ async function livePlan(ctx, service, req) {
     // and the person's name the page gave (1.76), for the review's title.
     read.plan.service = service.id;
     read.plan.scope = scope;
+    // Read live (1.82): read again by itself after a receipt (refreshKeptPlan). A file's plan never is.
+    read.plan.live = true;
     if (scope.personId && req.label) read.plan.scopeLabel = req.label;
     ctx.planEtags = {};
     ctx.companionPlan = read.plan;
@@ -318,8 +352,7 @@ export async function readPlanLive(ctx, service, plan, { tabId = null } = {}) {
   if (answer.problem) return { problem: answer.problem, answer };
   const read = parsePlan(answer.text || '', { today: todayIso(), settings: ctx.settings, name: t('svc.planSource', { time: new Date().toTimeString().slice(0, 5) }) });
   if (read.problems) return { problem: { key: read.problems[0].key, params: read.problems[0].params || {} } };
-  read.plan.service = service.id;
-  read.plan.scope = plan.scope || {};
+  Object.assign(read.plan, { service: service.id, scope: plan.scope || {}, live: true });
   if (plan.scopeLabel) read.plan.scopeLabel = plan.scopeLabel;
   ctx.planEtags = {};
   if (answer.etag) ctx.planEtags[service.id] = { month: plan.month, scope: scopeKey(plan.scope || {}), etag: answer.etag, plan: planKey(read.plan) };
@@ -327,6 +360,79 @@ export async function readPlanLive(ctx, service, plan, { tabId = null } = {}) {
   await store.set(store.KEYS.companionPlan, read.plan);
   ctx.planEvents?.dispatchEvent(new Event('change'));
   return { plan: read.plan };
+}
+
+// The plan kept, read again from its service after a receipt (1.82): only a plan read live from a service's tab, for its
+// month and scope, with its ETag (nothing changed: nothing done). Quiet: no dialog, no message; not reached, signed out or
+// refused, the plan stays as kept. One read at a time; asked again meanwhile, once more after it.
+let refreshing = null;
+let refreshAgain = false;
+export function refreshKeptPlan(ctx) {
+  if (refreshing) {
+    refreshAgain = true;
+    return refreshing;
+  }
+  refreshing = (async () => {
+    try {
+      do {
+        refreshAgain = false;
+        await refreshOnce(ctx);
+      } while (refreshAgain);
+    } finally {
+      refreshing = null;
+    }
+  })();
+  return refreshing;
+}
+async function refreshOnce(ctx) {
+  const plan = ctx.companionPlan;
+  if (!plan?.live || !plan.service) return false;
+  const service = connectedServices(ctx.config?.org).find((s) => s.id === plan.service);
+  if (!service || !allows(service, 'receivePlan')) return false;
+  const kept = await confirmedManifest(service).catch(() => null);
+  const action = kept ? actionOf(kept.manifest, 'reviewPlan', allowedOf(service)) : null;
+  const scope = plan.scope || {};
+  const path = action ? actionPath(action, { month: plan.month, scope }) : null;
+  if (!path) return false;
+  const asked = planKey(plan);
+  const etag = planEtagOf(ctx, service, plan.month, scope);
+  const answer = await viaTab(service, { method: 'GET', path, max: LIMITS.plan, etag }).catch(() => null);
+  if (!answer || answer.problem || answer.status === 304 || planKey(ctx.companionPlan) !== asked) return false;
+  const read = parsePlan(answer.text || '', { today: todayIso(), settings: ctx.settings, name: t('svc.planSource', { time: new Date().toTimeString().slice(0, 5) }) });
+  if (read.problems) return false;
+  Object.assign(read.plan, { service: service.id, scope, live: true, ...(plan.scopeLabel ? { scopeLabel: plan.scopeLabel } : {}) });
+  ctx.planEtags = {};
+  ctx.companionPlan = read.plan;
+  if (answer.etag) ctx.planEtags[service.id] = { month: plan.month, scope: scopeKey(scope), etag: answer.etag, plan: planKey(read.plan) };
+  await store.set(store.KEYS.companionPlan, read.plan).catch(() => {});
+  ctx.planEvents?.dispatchEvent(new Event('change'));
+  return true;
+}
+
+// After a receipt entered by hand (1.82, views/po-details.js): when the plan kept (read from a service) has approved items
+// on the lines received, "Tell {service} about this receipt", offered for a while. Taken: acknowledged like the review's
+// (its number read back in Talentia, never guessed; days only), queued, then sent. Never by itself.
+export function offerTell(ctx, order, r) {
+  if (r?.outcome !== 'booked' || !r.day) return false;
+  const plan = ctx.companionPlan;
+  const service = plan?.service ? connectedServices(ctx.config?.org).find((s) => s.id === plan.service) : null;
+  if (!service || !allows(service, 'sendReceipts')) return false;
+  const results = manualResultsOf(plan, order, { taken: r.taken, date: r.day });
+  if (!results.length) return false;
+  const name = nameOf(service);
+  toast(t('svc.tell.offer', { service: name, po: order.number }), 'info', 30000, {
+    action: {
+      testId: 'svc-tell', label: t('svc.tell.button', { service: name }),
+      run: async () => {
+        const out = await afterReview(ctx, { service, results, date: r.day, send: true });
+        if (out.sent > 0 && !out.stop && !out.problems) toast(t('svc.tell.done', { service: name }), 'ok', 6000);
+        else if (!out.entries?.length) toast(t('svc.tell.noNumber', { po: order.number }), 'bad', 10000);
+        else if (out.stop) toast(`${problemText(service, out.stop, out.answer)} ${t('svc.tell.kept', { service: name })}`, 'bad', 12000);
+        else toast(t('svc.tell.refused', { service: name }), 'bad', 12000);
+      },
+    },
+  });
+  return true;
 }
 
 // A plan kept, as one key: its service, its scope (1.76), when it was taken and made (one plan from another).
@@ -448,6 +554,8 @@ export async function sendEntries(ctx, service, keys, { tabId = null } = {}) {
   const done = all.filter((e) => keys.includes(e.key));
   await store.update(store.KEYS.serviceOutbox, (v) => withEntries(v, done), []).catch(() => {});
   ctx.planEvents?.dispatchEvent(new Event('outbox'));
+  // The service knows of these receipts now: its plan kept, read again (1.82).
+  if (sent) refreshKeptPlan(ctx).catch(() => {});
   return { sent, problems, stop, answer: stopAnswer, done };
 }
 
@@ -565,6 +673,14 @@ export async function waitingResults(ctx) {
 
 // ---------------------------------------------------------------- a snapshot, checked then applied
 
+// The POs a scoped snapshot is asked for: [{ po, company? }] (empty: none it can be).
+export function snapshotAsk(req) {
+  const scope = req?.scope || {};
+  if (scope.personId) return Array.isArray(req.pos) ? req.pos.slice(0, 10) : [];
+  if (scope.po && !scope.line) return [{ po: String(scope.po), ...(scope.company ? { company: String(scope.company) } : {}) }];
+  return [];
+}
+
 async function sendSnapshot(ctx, service, req) {
   const got = await ensureManifest(ctx, service, { tabId: req.tabId });
   if (!got.manifest) {
@@ -575,6 +691,14 @@ async function sendSnapshot(ctx, service, req) {
   if (!action) {
     toast(t('svc.notOffered', { service: nameOf(service) }), 'bad', 8000);
     return reportResult(req, 'failed', '');
+  }
+  // Only some POs (1.82, `scopedSnapshot` in its manifest): a PO, or a person's POs as that tab's hello gave them; a
+  // scope it cannot be (a PO line, a person without POs said) said, never the whole list sent instead.
+  const scoped = takesScopedSnapshot(got.manifest);
+  const ask = scoped && scopeKey(req.scope) ? snapshotAsk(req) : null;
+  if (ask && !ask.length) {
+    toast(t('svc.snap.noScope', { service: nameOf(service) }), 'bad', 10000);
+    return reportResult(req, 'failed', 'scope');
   }
   if (!(await listsRead(ctx))) {
     toast(t('cx.signedOut'), 'bad', 8000);
@@ -589,9 +713,22 @@ async function sendSnapshot(ctx, service, req) {
   };
   return exportDialog(ctx, {
     // Export schema 1.3 (each PO's autoReceipt, 1.79) only to a service that takes it; 1.2 otherwise, as before.
-    service, schema: takesAutoReceipt(got.manifest) ? EXPORT_SCHEMA : LIVE_FALLBACK_SCHEMA, onEnd: (status) => end(status),
+    // Export schema 1.4 (1.82: its `readAt`s, a scoped send's POs) only to a service listing `scopedSnapshot`.
+    service, schema: scoped ? SCOPED_SCHEMA : takesAutoReceipt(got.manifest) ? EXPORT_SCHEMA : LIVE_FALLBACK_SCHEMA, ask, onEnd: (status) => end(status),
+    // Its page told PO Boost still works on it (1.82): reading (so many POs of so many), then the review, then sending.
+    onProgress: (p) => offerStep(req, 'reading', p?.done, p?.total),
     onDoc: (doc, m, text) => {
       let dryRun = null;
+      offerStep(req, 'review');
+      // Sent to the service: said so meanwhile, back to the review after.
+      const sending = async (run) => {
+        offerStep(req, 'sending');
+        try {
+          return await run();
+        } finally {
+          if (!finished) offerStep(req, 'review');
+        }
+      };
       m.setTitle(t('svc.snap.title', { service: nameOf(service) }));
       // Closed: the dry run discarded, nothing applied.
       const discard = async () => {
@@ -613,11 +750,12 @@ async function sendSnapshot(ctx, service, req) {
       m.setContent(h('div', { class: 'svc-snap', 'data-testid': 'svc-snap-what' },
         h('p', null, t('svc.snap.what', { service: nameOf(service) })),
         h('p', { 'data-testid': 'svc-snap-counts' }, h('b', null, counts)),
+        doc.scope?.pos?.length ? h('p', { 'data-testid': 'svc-snap-scope' }, t('svc.snap.scope', { pos: doc.scope.pos.map((x) => `${x.po} (${x.company})`).join(', ') })) : null,
         h('p', { class: 'help' }, t('svc.snap.fields'))));
-      const post = () => viaTab(service, {
+      const post = () => sending(() => viaTab(service, {
         method: 'POST', path: action.path, max: LIMITS.body, body: { file: { name: 'companion-snapshot.json', text } },
         post: { antiforgery: got.manifest.antiforgery, headers: got.manifest.postHeaders },
-      }, { tabId: got.tabId });
+      }, { tabId: got.tabId }));
       let reach = null;
       const sendBtn = h('button', {
         type: 'button', class: 'btn primary', 'data-testid': 'svc-snap-send',
@@ -680,7 +818,7 @@ async function sendSnapshot(ctx, service, req) {
             type: 'button', class: 'btn primary', 'data-testid': 'svc-snap-apply',
             onclick: busyClick(async () => {
               const path = followPath(action, 'apply', r.id);
-              const answer = path ? await viaTab(service, { method: 'POST', path, max: LIMITS.body, post: { antiforgery: got.manifest.antiforgery, headers: got.manifest.postHeaders } }, { tabId: got.tabId })
+              const answer = path ? await sending(() => viaTab(service, { method: 'POST', path, max: LIMITS.body, post: { antiforgery: got.manifest.antiforgery, headers: got.manifest.postHeaders } }, { tabId: got.tabId }))
                 : { problem: { key: 'svc.err.refusedLocal' } };
               if (answer.problem) {
                 m.setContent(h('div', null, problemBox(service, answer.problem, answer), reportBox(r, 'svc-snap-report')));

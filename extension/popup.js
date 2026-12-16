@@ -14,7 +14,7 @@ import { actionOf, actionPath, scopeOfContext, scopeKey, contextForPage, LIMITS 
 import { serviceAt, serviceById, outboxOf, waitingOf, TABS_KEY } from './lib/service-state.js';
 import { siteAllowed, allowSite, readManifest, confirmManifest, confirmedManifest, viaTab, startInOpenTabs } from './lib/service-client.js';
 import { parsePlan } from './lib/companion-plan.js';
-import { firstNameOf, planCounts, mainAction, anywayRoute } from './lib/service-popup.js';
+import { firstNameOf, planCounts, mainAction, anywayRoute, closesSoon } from './lib/service-popup.js';
 
 const root = document.getElementById('popup');
 const params = new URLSearchParams(location.search);
@@ -140,10 +140,14 @@ async function render() {
   }
   const mf = read.manifest;
   const first = firstNameOf(mf.user);
-  const status = statusLine('signedIn', first ? t('pop.connectedAs', { name: first }) : t('pop.connected'), 'ok', mf.closesOn ? ` · ${t('pop.receiveBy', { date: mf.closesOn })}` : '');
+  const status = statusLine('signedIn', first ? t('pop.connectedAs', { name: first }) : t('pop.connected'), 'ok', (mf.nextClosesOn || mf.closesOn) ? ` · ${t('pop.receiveBy', { date: mf.nextClosesOn || mf.closesOn })}` : '');
+  // The next deadline today or tomorrow (1.82, `nextClosesOn`): one red chip under the status line.
+  const soon = closesSoon(mf, todayIso());
+  const soonChip = soon ? h('div', { class: 'sp-soon', 'data-testid': 'pp-soon', 'data-when': soon, role: 'note' },
+    icon('clock', { size: 13 }), h('span', null, t(`pop.soon.${soon}`, { date: mf.nextClosesOn || mf.closesOn }))) : null;
   // The tracker's options: new ones are reviewed in PO Boost first (the one main button then); the same ones, kept quietly.
   if (read.first || read.changes.length) {
-    frame(service, { status, main: [button({ class: 'sp-main', 'data-testid': 'pp-review-options', onclick: request(service, tabId, 'checkManifest') }, h('span', null, t('pop.newOptions')), h('small', null, t('pop.newOptionsDetail'))), outbox].filter(Boolean) });
+    frame(service, { status, main: [soonChip, button({ class: 'sp-main', 'data-testid': 'pp-review-options', onclick: request(service, tabId, 'checkManifest') }, h('span', null, t('pop.newOptions')), h('small', null, t('pop.newOptionsDetail'))), outbox].filter(Boolean) });
     return;
   }
   if (!read.notModified) await confirmManifest(service, { raw: read.raw, etag: read.etag }).catch(() => {});
@@ -154,11 +158,13 @@ async function render() {
   const context = await contextOfTab(tab, service);
   const scope = scopeOfContext(context);
   let main = null;
+  let nothing = false;
   if (plan && scope) {
     const got = await scopedCounts(service, plan, tabId, month, scope);
     const act = got.problem ? null : mainAction(context, got.counts, { notFound: got.notFound });
     if (got.problem) main = calm(t(got.problem.key, { service: name, status: got.answer?.status ?? '' }));
     else if (act.kind === 'nothing') {
+      nothing = true;
       main = act.here ? calm(t('pop.nothingHere')) : calm(t('pop.nothingYet'), act.waiting ? tn('pop.waitingValidation', act.waiting) : t('pop.allReceived', { month: monthOnly(month) }));
       // Nobody stuck (1.77): on a person's or a PO's page, receiving in Talentia stays one click away; nothing is sent to
       // the service.
@@ -184,7 +190,8 @@ async function render() {
   }
   const more = snapshot ? h('details', { class: 'sp-more', 'data-testid': 'pp-more' }, h('summary', null, t('pop.more')),
     button({ class: 'sp-more-it', 'data-testid': 'pp-update', onclick: request(service, tabId, 'sendSnapshot') }, t('pop.update'))) : null;
-  frame(service, { status, main: [main, outbox, more].filter(Boolean) });
+  // Nothing left to receive here: no deadline to hurry for.
+  frame(service, { status, main: [nothing ? null : soonChip, main, outbox, more].filter(Boolean) });
 }
 
 render().catch(() => frame(null, { status: statusLine('problem', t('svc.err.other', { service: '', status: '' }), 'w') }));

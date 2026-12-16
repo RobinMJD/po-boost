@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { startMockTalentia } from '../../mock-talentia/server.mjs';
 import { TalentiaService } from '../../../extension/lib/talentia/service.js';
 import { collectSnapshot, snapshotProblems, exportOrders } from '../../../extension/lib/companion-snapshot.js';
+import { withExportReads } from '../../../extension/lib/export-cache.js';
 import { parsePlan, checkPlanItem } from '../../../extension/lib/companion-plan.js';
 import { todayIso } from '../../../extension/lib/format.js';
 
@@ -42,7 +43,7 @@ async function connected(t) {
 const requests = (mock, fragment) => mock.state.requests.filter((r) => r.path.includes(fragment));
 
 describe('companion: snapshot and receipt plan against the mock', () => {
-  it('reads the scope\'s POs one at a time, writes nothing, and makes a snapshot in days', async (t) => {
+  it('reads the scope\'s POs several at once (1.82), writes nothing, and makes a snapshot in days; again: only what changed is read', async (t) => {
     const { mock, service, orders } = await connected(t);
     const steps = [];
     let reading = 0;
@@ -57,9 +58,17 @@ describe('companion: snapshot and receipt plan against the mock', () => {
     service.orderLines = track(lines);
     service.orderHistory = track(history);
     const before = mock.state.requests.length;
-    const doc = await collectSnapshot({ service, orders: orders(), companion: COMPANION, today: todayIso(), onProgress: (p) => steps.push([p.done, p.total, p.order?.number || null]) });
-    assert.equal(most, 1, 'one read at a time');
-    assert.deepEqual(steps, [[0, 2, '97001'], [1, 2, '97002'], [2, 2, null]]);
+    let reads = null;
+    const doc = await collectSnapshot({
+      service, orders: orders(), companion: COMPANION, today: todayIso(), generator: { version: '9.9.9' }, onReads: (r) => { reads = r; },
+      onProgress: (p) => steps.push([p.done, p.total, p.order?.number || null]),
+    });
+    assert.equal(most, 2, 'both POs read at once');
+    assert.deepEqual([steps[0], steps.at(-1)], [[0, 2, null], [2, 2, null]]);
+    assert.deepEqual(steps.filter((s) => s[2]).map((s) => s[2]).sort(), ['97001', '97002']);
+    assert.deepEqual(doc.generator, { name: 'PO Boost', version: '9.9.9' });
+    assert.equal(Object.keys(doc)[0], 'generator');
+    assert.deepEqual(Object.keys(reads).sort(), ['999001|97001', '999001|97002']);
     assert.deepEqual(snapshotProblems(doc), []);
     assert.deepEqual(doc.pos.map((p) => [p.poNumber, p.dayBasis, p.daysOrdered, p.daysReceived]), [['97001', 'day', 20, 5], ['97002', 'day', 20, null]]);
     assert.deepEqual(doc.lines.map((l) => [l.poNumber, l.quantityReceived, l.receivedFromAmount]), [['97001', 9, 5], ['97002', 3, 3], ['97002', 3, 3]]);
@@ -72,6 +81,36 @@ describe('companion: snapshot and receipt plan against the mock', () => {
     const sent = mock.state.requests.slice(before);
     assert.equal(sent.some((r) => /tableENRDE\.action|receptionAnnulation|FROM_MENU_RECEPTION/.test(r.path)), false, 'nothing written, no receipt page');
     assert.ok(requests(mock, 'revision.action').length >= 2);
+  });
+
+  it('one at a time when asked (1.82); a PO unchanged since the last export taken again, one changed read again', async (t) => {
+    const { mock, service, orders } = await connected(t);
+    let reading = 0;
+    let most = 0;
+    const lines = service.orderLines.bind(service);
+    service.orderLines = async (...args) => {
+      reading += 1;
+      most = Math.max(most, reading);
+      try { return await lines(...args); } finally { reading -= 1; }
+    };
+    let reads = null;
+    const first = await collectSnapshot({ service, orders: orders(), companion: COMPANION, today: todayIso(), concurrency: 1, onReads: (r) => { reads = r; } });
+    assert.equal(most, 1, 'one read at a time');
+    const previous = withExportReads(null, reads);
+    service.details.clear();
+    const before = mock.state.requests.length;
+    const progress = [];
+    const again = await collectSnapshot({ service, orders: orders(), companion: COMPANION, today: todayIso(), previous, onProgress: (p) => progress.push(p) });
+    assert.equal(mock.state.requests.length, before, 'nothing read in Talentia');
+    assert.deepEqual([progress[0].toRead, progress[0].reused], [0, 2]);
+    assert.deepEqual(again.lines, first.lines);
+    assert.deepEqual(again.receipts, first.receipts);
+    // One PO received since: its list says so, it is read again.
+    const changed = orders().map((o) => (o.number === '97001' ? { ...o, received: (o.received || 0) + 1 } : o));
+    const third = [];
+    await collectSnapshot({ service, orders: changed, companion: COMPANION, today: todayIso(), previous, onProgress: (p) => third.push(p) });
+    assert.deepEqual([third[0].toRead, third[0].reused], [1, 1]);
+    assert.ok(mock.state.requests.length > before);
   });
 
   it('stops when asked, before the next PO, making nothing', async (t) => {

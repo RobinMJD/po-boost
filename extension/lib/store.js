@@ -14,6 +14,7 @@ import { compactSnapshots } from './list-snapshot.js';
 import { compactPlan } from './companion-plan.js';
 import { outboxOf } from './service-state.js';
 import { compactLinkCache } from './po-links.js';
+import { compactExportCache } from './export-cache.js';
 import { forgetAllPrefs } from './prefs-memory.js';
 import { todayIso } from './format.js';
 
@@ -167,6 +168,9 @@ export const KEYS = Object.freeze({
   serviceOutbox: 'serviceOutbox',
   // The manifests confirmed of the services worked with through their tab (1.75, lib/service-state.js).
   serviceManifests: 'serviceManifests',
+  // What the last exports for a companion read of each PO, and what the last one covered (1.82, lib/export-cache.js):
+  // taken again for a PO unchanged since, 7 days at most. Talentia's data: never in backups.
+  exportCache: 'companionExportCache',
 });
 
 export async function get(key, fallback) {
@@ -426,7 +430,7 @@ function snapshotsOf(current, now) {
 
 function compactAll(now) {
   const keys = [KEYS.journals, KEYS.periods, KEYS.attachmentChecks, KEYS.ledger, KEYS.receiptMonths, KEYS.vdocBudgets, KEYS.poUnits, KEYS.poRates, KEYS.poNotes,
-    KEYS.lineLists, KEYS.followups, KEYS.ownerCache, KEYS.listSnapshot, KEYS.listSnapshotFull, KEYS.people, KEYS.companionPlan, KEYS.linkCache, KEYS.serviceOutbox];
+    KEYS.lineLists, KEYS.followups, KEYS.ownerCache, KEYS.listSnapshot, KEYS.listSnapshotFull, KEYS.people, KEYS.companionPlan, KEYS.linkCache, KEYS.serviceOutbox, KEYS.exportCache];
   return updateMany(keys, (current) => ({
     ...snapshotsOf(current, now),
     [KEYS.journals]: compactJournals(current[KEYS.journals], now),
@@ -445,6 +449,7 @@ function compactAll(now) {
     [KEYS.companionPlan]: compactPlan(current[KEYS.companionPlan], todayIso(new Date(now))),
     [KEYS.linkCache]: compactLinkCache(current[KEYS.linkCache], now),
     [KEYS.serviceOutbox]: compactOutbox(current[KEYS.serviceOutbox], now),
+    [KEYS.exportCache]: compactExportCache(current[KEYS.exportCache], now),
   }));
 }
 

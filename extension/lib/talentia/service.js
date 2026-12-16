@@ -543,6 +543,21 @@ export class TalentiaService extends EventTarget {
     return { label: v.natureLibelle || code, manualReceipt: v.isReceptionManuelle === '1' };
   }
 
+  // The companies Talentia offers the user, read again for an export (1.82) when connecting could not read them: kept in
+  // the state, nothing else changed (the lists and their companies stay as they are). [] when Talentia does not say.
+  async readCompanyChoices() {
+    if (this.state.companyChoices?.length) return this.state.companyChoices;
+    try {
+      const choices = await (await this.openSession()).companyChoices();
+      if (choices?.length) this.setState({ companyChoices: choices });
+      return choices || [];
+    } catch (err) {
+      this.handleSignedOut(err);
+      if (err instanceof TalentiaError && err.kind === ErrorKind.SIGNED_OUT) throw err;
+      return [];
+    }
+  }
+
   // The companies Talentia offers the user, read again (1.71: Settings & help's Refresh), in a window of its own; the
   // companies listed follow (those chosen among them).
   async refreshCompanyChoices() {
@@ -664,7 +679,9 @@ export class TalentiaService extends EventTarget {
   // ENRDE (receipts list) for approved ones. `lines` is null when no view is offered; `offered` names the actions.
   // `receiptPage`: for an approved PO Talentia offers no view of (observed 2026-11-27), its lines as its receipt page
   // shows them (receiptPageLines): for copies the user asked for (a new PO from it, Renew, Like last time, an export).
-  async orderLines(order, { receiptPage = false } = {}) {
+  // `lane` (1.82, lib/talentia/lane.js): an export reading several POs at once; its window opened and its list read in
+  // turn with the others'.
+  async orderLines(order, { receiptPage = false, lane = null } = {}) {
     const stamp = this.detailsStamp();
     const kept = (result) => {
       this.keepDetail('lines', order, { fn: result.fn, lines: result.lines, offered: result.offered, totalOffered: !!result.totalOffered, finalOffered: !!result.finalOffered, cancelOffered: result.cancelOffered ?? null, fromReceipt: !!result.fromReceipt }, stamp);
@@ -672,7 +689,7 @@ export class TalentiaService extends EventTarget {
     };
     const fn = functionOf(order);
     const viewed = await readOnceMore(async (session) => {
-      await this.listedIn(session, order);
+      await this.listedIn(session, order, lane);
       const form = await session.openView(order);
       const offered = session.offeredActions || [];
       // Its row menu offers "Réception totale" (1.77): the PO's page then offers to receive everything left.
@@ -684,7 +701,7 @@ export class TalentiaService extends EventTarget {
       if (!form) return { fn, lines: null, offered, totalOffered, finalOffered, cancelOffered, session: null };
       const rows = await session.readLines();
       return { fn, lines: rows.map((r) => lineOfRow(r)), offered, totalOffered, finalOffered, cancelOffered, session };
-    }, () => this.openSession(fn));
+    }, () => this.laneSession(fn, lane));
     if (viewed.lines || !receiptPage || order.source !== 'reception') return kept(viewed);
     try {
       const rows = await this.receiptPageLines(order);
@@ -860,35 +877,43 @@ export class TalentiaService extends EventTarget {
 
   // `session` on the list `order` was read from (its company, then the list of POs received in full or closed when it
   // came from one, 1.52), that list read: Talentia's row menus act on the list a window shows.
-  async listedIn(session, order) {
-    await session.selectCompany(order.company || this.company);
-    const mode = listModeOf(order);
-    if (mode) await session.showList(mode);
-    else await session.showUsualList();
-    return session.listOrders();
+  async listedIn(session, order, lane = null) {
+    const read = async () => {
+      await session.selectCompany(order.company || this.company);
+      const mode = listModeOf(order);
+      if (mode) await session.showList(mode);
+      else await session.showUsualList();
+      return session.listOrders();
+    };
+    return lane ? lane.list(read) : read();
+  }
+
+  // A window of its own for `fn`, opened in turn with an export's list reads (`lane`, 1.82).
+  laneSession(fn, lane = null) {
+    return lane ? lane.open(() => this.openSession(fn)) : this.openSession(fn);
   }
 
   // A session of the receipts list on `order`'s history page (EngdeSession.openRevision) and its list read; reads only.
   // Null when Talentia offers no history page for the PO.
-  async revisionOf(session, order) {
-    await this.listedIn(session, order);
+  async revisionOf(session, order, lane = null) {
+    await this.listedIn(session, order, lane);
     if (!(await session.openRevision(order))) return null;
     return session.readRevision();
   }
 
   // `order`'s receipts and their invoices as Talentia's "Révision" page lists them (lib/order-history.js historyOf), in a
   // window of its own: null for a PO that is not in Talentia's receipts list, or when Talentia offers no such page.
-  async orderHistory(order) {
+  async orderHistory(order, { lane = null } = {}) {
     if (functionOf(order) !== 'ENRDE') return null;
     const stamp = this.detailsStamp();
     try {
       const history = await readOnceMore(async (session) => {
-        const rows = await this.revisionOf(session, order);
+        const rows = await this.revisionOf(session, order, lane);
         if (!rows) return null;
         const read = historyOf(rows, order);
         if (!read) throw new TalentiaError(ErrorKind.PROTOCOL, 'Talentia\'s history page did not list this PO as expected.', { label: 'PO history', i18n: { key: 'err.historyList' } });
         return read;
-      }, () => this.openSession('ENRDE'));
+      }, () => this.laneSession('ENRDE', lane));
       this.keepDetail('history', order, history, stamp);
       return history;
     } catch (err) {
@@ -1568,6 +1593,11 @@ export class TalentiaService extends EventTarget {
   // What was kept of `order` (`kind`), or undefined.
   cachedDetail(kind, order) {
     return order?.number ? this.details.get(this.detailKey(order))?.[kind]?.value : undefined;
+  }
+
+  // The same with when it was read (1.82: { value, at } or undefined), for an export taking what was read just before.
+  cachedDetailAt(kind, order) {
+    return order?.number ? this.details.get(this.detailKey(order))?.[kind] : undefined;
   }
 
   // Whether this page opened `order`'s view already (a read ahead may then open it again).

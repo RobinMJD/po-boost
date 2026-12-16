@@ -23,8 +23,38 @@ export const READY_KEY = 'svcReady';
 // waiting for the service tries again by itself.
 export const READY_EVENT = 'svc-tab-ready';
 export const RATES_KEY = 'svcRates';
-// An offer under way longer than this is forgotten (the review left open, PO Boost's tab gone).
-export const BUSY_MS = 30 * 60e3;
+// An offer under way (1.82): kept while PO Boost's tab says it still works on it (a beat every 10 s, OFFER_BEAT_MS),
+// forgotten OFFER_ALIVE_MS after its last beat (PO Boost's tab gone) and OFFER_CAP_MS after the offer at most. Its result
+// still goes back to its page after that, as long as no other offer started (endOffer, background.js).
+export const OFFER_BEAT_MS = 10e3;
+export const OFFER_ALIVE_MS = 2 * 60e3;
+export const OFFER_CAP_MS = 2 * 60 * 60e3;
+// The page told PO Boost still works on its offer (`progress`, companion channel v1): every 30 s at most, sendSnapshot
+// and reviewPlan only (the page then waits 2 more minutes, up to 2 h after the offer).
+export const PROGRESS_MS = 30e3;
+export const PROGRESS_ACTIONS = Object.freeze(['sendSnapshot', 'reviewPlan']);
+export const PROGRESS_STEPS = Object.freeze(['reading', 'review', 'sending']);
+
+// Whether the offer kept (`busy`) is still under way at `now`.
+export function offerLive(busy, now = Date.now()) {
+  if (!busy || typeof busy !== 'object') return false;
+  const at = Number(busy.at) || 0;
+  const alive = Number(busy.alive) || at;
+  return now - at < OFFER_CAP_MS && now - alive < OFFER_ALIVE_MS;
+}
+
+// A beat from PO Boost's tab for offer `requestId` (`step`, `done`, `total`): null when it is not the offer under way;
+// otherwise the offer kept again ({ busy }) and, when its page may be told now, what to tell it ({ progress }).
+export function offerBeat(busy, { requestId, step, done, total } = {}, now = Date.now()) {
+  if (!offerLive(busy, now) || typeof requestId !== 'string' || busy.id !== requestId) return null;
+  const next = { ...busy, alive: now };
+  if (!PROGRESS_ACTIONS.includes(busy.action) || !PROGRESS_STEPS.includes(step) || !busy.nonce) return { busy: next, progress: null };
+  if (now - (Number(busy.toldAt) || Number(busy.at) || 0) < PROGRESS_MS) return { busy: next, progress: null };
+  const count = (n) => (Number.isInteger(n) && n >= 0 && n <= 1e6 ? n : null);
+  const progress = { action: busy.action, step };
+  if (count(done) != null && count(total) != null && done <= total) Object.assign(progress, { done, total });
+  return { busy: { ...next, toldAt: now }, progress };
+}
 
 // The services PO Boost works with through their tab: `channel` companion/1, `auth` session (lib/services.js).
 export const connectedServices = (org) => (org && !org.demo ? servicesOf(org).filter((s) => serviceUsable(s)) : []);
@@ -41,6 +71,12 @@ export const pageScriptOf = (s) => ({
 });
 // A request for PO Boost's page: what to do, for which service, from which tab; checked as read.
 export const REQUEST_ACTIONS = Object.freeze(['reviewPlan', 'refreshSettings', 'sendSnapshot', 'sendResults', 'importPlanFile', 'checkManifest']);
+// A person's POs as their service's tab gave them (1.82): [{ po, company? }], 10 at most; null when none were given.
+export function posListOf(raw) {
+  if (!Array.isArray(raw)) return null;
+  return raw.filter((p) => p && typeof p === 'object' && /^\d{1,12}$/.test(String(p.po ?? '')) && (p.company == null || /^[A-Za-z0-9_-]{1,20}$/.test(String(p.company))))
+    .slice(0, 10).map((p) => ({ po: String(p.po), ...(p.company != null ? { company: String(p.company) } : {}) }));
+}
 export function requestOf(v) {
   if (!v || typeof v !== 'object' || typeof v.id !== 'string' || !/^[\w-]{6,64}$/.test(v.id) || !REQUEST_ACTIONS.includes(v.action)) return null;
   if (typeof v.service !== 'string' || !/^[a-z0-9-]{3,40}$/.test(v.service)) return null;
@@ -50,7 +86,7 @@ export function requestOf(v) {
   const label = typeof v.label === 'string' ? v.label.replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g, '').trim().slice(0, 80) : '';
   return {
     id: v.id, action: v.action, service: v.service, month: typeof v.month === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(v.month) ? v.month : null,
-    scope, label,
+    scope, label, ...(posListOf(v.pos) ? { pos: posListOf(v.pos) } : {}),
     tabId: Number.isInteger(v.tabId) ? v.tabId : null, appTabId: Number.isInteger(v.appTabId) ? v.appTabId : null, offer: v.offer === true, at: Number(v.at) || 0,
   };
 }

@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import {
   parseOrgSettings, exportOrgSettings, formatOrgSettings, storedOrgSettings, orgOrigins, inCompanionScope, apiBaseOf, demoOrgSettings, DEMO_ORIGIN, DEMO_COMPANION, DEMO_SERVICES,
 } from '../../../extension/lib/org-config.js';
-import { parsePlan, activePlan, compactPlan, planEndOf, checkPlanItem, planNotFound, planItemsOf, inPlanMonth, PLAN_LIMITS } from '../../../extension/lib/companion-plan.js';
+import { parsePlan, activePlan, compactPlan, planEndOf, checkPlanItem, planNotFound, planItemsOf, inPlanMonth, manualResultsOf, notFoundReasons, PLAN_LIMITS } from '../../../extension/lib/companion-plan.js';
 import { lineBasis, receivedFromAmount, poDays, receiptLineSplits, lineRemainder } from '../../../extension/lib/companion-days.js';
 import { snapshotOfPo, snapshotDocument, snapshotProblems, scopedOrders, ownerTag, monthLocked, exportCompanies, exportOrders, exportEstimate, PACE_MS, SNAPSHOT_FIELDS, LINK_FIELDS, posFieldsOf, EXPORT_SCHEMA, LIVE_FALLBACK_SCHEMA } from '../../../extension/lib/companion-snapshot.js';
 import { linksForSnapshot, linkCacheOf, pendingOf } from '../../../extension/lib/po-links.js';
@@ -219,6 +219,31 @@ describe('receipt plan', () => {
   });
 });
 
+describe('after a receipt (1.82)', () => {
+  const item = (o) => ({ ref: `r-${o.lineId}-${o.q}`, revision: 1, status: 'approved', company: 'ACME', poNumber: '999001', lineId: '1', unit: 'day', quantity: 2, ...o });
+  const plan = { month: '2031-03', endsOn: '2031-03-31', closesOn: null, items: [item({}), item({ lineId: '2', quantity: 1 }), item({ lineId: '2', quantity: 3, q: 'b' }), item({ lineId: '3', status: 'confirmed' })] };
+  const order = { company: 'ACME', number: '999001' };
+  it('acknowledges a hand-entered receipt only on lines the plan approved, shares only when they add up', () => {
+    const taken = [{ lineId: '1', qty: 1.5 }, { lineId: '2', qty: 4 }, { lineId: '3', qty: 1 }, { lineId: '4', qty: 1 }];
+    const out = manualResultsOf(plan, order, { taken, date: '2031-03-10' });
+    assert.deepEqual(out.map((r) => [r.row.item.lineId, r.value]), [['1', 1.5], ['2', 1], ['2', 3]]);
+    assert.ok(out.every((r) => r.outcome === 'received' && r.row.order === order && r.row.byAmount === false));
+    assert.deepEqual(manualResultsOf(plan, order, { taken: [{ lineId: '2', qty: 2 }], date: '2031-03-10' }), []);
+    assert.deepEqual(manualResultsOf(plan, order, { taken: [{ lineId: '1', qty: 2, byAmount: true }], date: '2031-03-10' }), []);
+    // Dated outside the plan's month, or another PO: nothing.
+    assert.deepEqual(manualResultsOf(plan, order, { taken, date: '2031-04-01' }), []);
+    assert.deepEqual(manualResultsOf(plan, { company: 'ACME', number: '999002' }, { taken, date: '2031-03-10' }), []);
+  });
+  it('says why a plan\'s PO is not in the lists', () => {
+    const items = [{ company: 'ACME', poNumber: '1' }, { company: 'CC-TEST', poNumber: '2' }, { company: 'OTHER', poNumber: '3' }, { company: 'ACME', poNumber: '4' }];
+    const g = notFoundReasons(items, { listed: ['ACME'], offered: ['ACME', 'CC-TEST'] });
+    assert.deepEqual(g.map((x) => [x.reason, x.company ?? null, x.items.map((i) => i.poNumber)]), [['noAccess', 'OTHER', ['3']], ['company', 'CC-TEST', ['2']], ['maybeClosed', null, ['1', '4']]]);
+    assert.deepEqual(notFoundReasons(items.slice(0, 1), { listed: ['ACME'], closedRead: true }).map((x) => x.reason), ['notYours']);
+    // Companies Talentia offers not known: not chosen, never "no access".
+    assert.deepEqual(notFoundReasons(items.slice(2, 3), { listed: ['ACME'] }).map((x) => x.reason), ['company']);
+  });
+});
+
 describe('days from Talentia\'s amounts', () => {
   it('tells how each line counts, and what it received in its own unit from its amounts', () => {
     assert.deepEqual([
@@ -332,7 +357,7 @@ describe('snapshot for the companion', () => {
     // Caught: the field in 1.2, not a boolean in 1.3, another schema.
     assert.deepEqual(snapshotProblems({ ...doc12, pos: [doc13.pos[0]] }), ['pos[0].autoReceipt: not allowed']);
     assert.deepEqual(snapshotProblems({ ...doc13, pos: [{ ...doc13.pos[0], autoReceipt: 'yes' }] }), ['pos[0].autoReceipt: not true or false']);
-    assert.deepEqual(snapshotProblems({ ...doc13, exportSchema: '1.4' }), ['exportSchema: 1.4', 'pos[0].autoReceipt: not allowed']);
+    assert.deepEqual(snapshotProblems({ ...doc13, exportSchema: '1.5' }), ['exportSchema: 1.5', 'pos[0].autoReceipt: not allowed']);
   });
 
   it('says an owner text not signed by PO Boost, and none known', () => {

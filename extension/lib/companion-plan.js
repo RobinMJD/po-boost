@@ -183,11 +183,57 @@ export function planItemsOf(plan, order) {
   return plan.items.filter((it) => poKey(it.company, it.poNumber) === key);
 }
 
+// A receipt entered by hand on `order` (1.82, ui/receipt.js: `taken`, each line's quantity), as the plan's results to
+// acknowledge: each line received by quantity with the plan's approved items on it, dated in the plan's month. One item:
+// the quantity entered. People's shares of one line: only when what was entered is exactly what they add up to (each its
+// own); otherwise that line is left out (never split by a guess). Results in the review's shape (lib/service-state.js
+// acksOf): { outcome: 'received', row: { item, order, byAmount: false }, value }.
+export function manualResultsOf(plan, order, { taken = [], date = '' } = {}) {
+  if (!plan || !inPlanMonth(plan, date)) return [];
+  const items = planItemsOf(plan, order).filter((it) => it.status === 'approved' && it.lineId != null);
+  const out = [];
+  for (const line of taken) {
+    const qty = Number(line?.qty);
+    if (line?.byAmount || !(qty > 0)) continue;
+    const on = items.filter((it) => String(it.lineId) === String(line.lineId));
+    if (!on.length) continue;
+    if (on.length === 1) {
+      out.push({ outcome: 'received', row: { item: on[0], order, byAmount: false }, value: qty });
+      continue;
+    }
+    if (on.some((it) => it.quantity == null)) continue;
+    const sum = Math.round(on.reduce((s, it) => s + Number(it.quantity), 0) * 1000) / 1000;
+    if (Math.abs(sum - qty) > 0.0005) continue;
+    for (const it of on) if (Number(it.quantity) > 0) out.push({ outcome: 'received', row: { item: it, order, byAmount: false }, value: Number(it.quantity) });
+  }
+  return out;
+}
+
 // The items whose PO Talentia's lists, as read (`orders`), do not hold: said, never filled in.
 export function planNotFound(plan, orders) {
   if (!plan) return [];
   const known = new Set((orders || []).map((o) => poKey(o.company, o.number)));
   return plan.items.filter((it) => !known.has(poKey(it.company, it.poNumber)));
+}
+
+// Why each PO of `items` (planNotFound) is not in Talentia's lists (1.82), as plainly as PO Boost can tell, grouped by
+// reason: [{ reason, company?, items }]. `listed`: the companies the lists cover; `offered`: those Talentia lets the user
+// list (null: not known); `closedRead`: whether the full list (received in full, closed) was read for them.
+// 'noAccess' (Talentia does not offer that company), 'company' (not chosen), 'maybeClosed' (only the open POs read),
+// 'notYours' (neither open nor closed for this user: someone else's, or not approved yet).
+export const NOT_FOUND_REASONS = Object.freeze(['noAccess', 'company', 'maybeClosed', 'notYours']);
+export function notFoundReasons(items, { listed = [], offered = null, closedRead = false } = {}) {
+  const groups = new Map();
+  const cover = new Set((listed || []).map(String));
+  const can = Array.isArray(offered) && offered.length ? new Set(offered.map(String)) : null;
+  for (const it of items || []) {
+    const company = String(it.company);
+    const reason = !cover.has(company) ? (can && !can.has(company) ? 'noAccess' : 'company') : closedRead ? 'notYours' : 'maybeClosed';
+    const key = reason === 'noAccess' || reason === 'company' ? `${reason}|${company}` : reason;
+    if (!groups.has(key)) groups.set(key, { reason, ...(key.includes('|') ? { company } : {}), items: [] });
+    groups.get(key).items.push(it);
+  }
+  return [...groups.values()].sort((a, b) => NOT_FOUND_REASONS.indexOf(a.reason) - NOT_FOUND_REASONS.indexOf(b.reason));
 }
 
 // Whether `item`'s unit is the line's: days on a day line (unit J, or a day rate without a unit), months on a month line

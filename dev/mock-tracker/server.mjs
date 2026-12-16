@@ -16,6 +16,12 @@
 // 1.3 (1.3 only with the feature; each PO's `autoReceipt` true marks it, a later false clears the mark: `autoPos`), and
 // the feedback `auto_receipt` (`verified: false`, every line's `quantity: null`, no `talentiaReceiptNo`, `final` or
 // `reason`; otherwise 400 with `args.field`; a replay of the same key: the first answer, other content: 409).
+// Tracker 0.36 (PO Boost 1.82): a PO's figures (`poInfo`, scenario `poInfo`: { 'company|po': body }, else 404), the
+// page of a PO (`openPo`, `{po}`/`{company}`), the next deadline (`nextClosesOn`), and the feature `scopedSnapshot`
+// (scenario `scopedSnapshot`): snapshots of export schema 1.4 (1.3, `generator`, each PO's `readAt`, `scope.pos`) and a
+// page button offering a snapshot of the page's PO or person only. Tracker 0.39.0: a PO's figures say how they were last
+// synced (`syncedAt`, `syncedBy`, `syncVia`; an applied snapshot syncs its POs), `X-Companion-Version` kept
+// (`companionVersion`). Tracker 0.39.1: the page takes `progress` (window.progressSeen, data-progress).
 // Usage: const t = await startMockTracker({ port: 0 }); … t.setPlan(plan); t.setScenario({ actAs: true }); await t.close();
 import http from 'node:http';
 import crypto from 'node:crypto';
@@ -44,7 +50,7 @@ export async function startMockTracker({ port = 0, host = '127.0.0.1', name = 'E
     snapshots: new Map(), // id → dto
     people: [], // { id, name } the user may receive for
     calls: [], // { method, path, headers, body }
-    scenario: { finalReceipt: true, autoReceipt: false, contextDelay: 0, filterInvalid: false, actAs: false, rateLimit: 60, ownWork: [], unknownPos: [], schemaInvalid: false, failPlanWindow: null, dropActions: [], refuseSameOrigin: false, relabel: null, moveReceipts: false, version: false, forbidden: false, badToken: false, notModified: false },
+    scenario: { finalReceipt: true, autoReceipt: false, contextDelay: 0, filterInvalid: false, actAs: false, rateLimit: 60, ownWork: [], unknownPos: [], schemaInvalid: false, failPlanWindow: null, dropActions: [], refuseSameOrigin: false, relabel: null, moveReceipts: false, version: false, forbidden: false, badToken: false, notModified: false, poInfo: null, scopedSnapshot: false, nextClosesOn: null },
     rate: [],
     settings,
   };
@@ -67,15 +73,19 @@ export async function startMockTracker({ port = 0, host = '127.0.0.1', name = 'E
       { id: 'refreshSettings', label: { en: 'Check for new settings', fr: 'Vérifier les nouveaux paramètres' }, kind: 'refreshSettings',
         endpoint: { method: 'GET', path: '/po-boost/organization.json' } },
       { id: 'openToReceive', label: { en: 'Open To receive', fr: 'Ouvrir À réceptionner' }, kind: 'openPage', endpoint: { method: 'GET', path: '/to-receive' } },
+      ...(state.scenario.poInfo ? [
+        { id: 'poInfo', label: { en: 'Figures of this PO', fr: 'Chiffres de cette commande' }, kind: 'poInfo', endpoint: { method: 'GET', path: '/api/po-boost/po-info', query: ['po', 'company'] } },
+        { id: 'openPo', label: { en: 'Open in the tracker', fr: 'Ouvrir dans le suivi' }, kind: 'openPage', endpoint: { method: 'GET', path: '/pos', query: { po: '{po}', company: '{company}' } } },
+      ] : []),
       { id: 'unknownKind', label: 'Something new', kind: 'somethingNew', endpoint: { method: 'GET', path: '/x' } },
     ];
     // The month PO Boost receives now: the plan's (its own month), as the tracker's open month.
     const month = state.plan?.month || new Date().toISOString().slice(0, 7);
     return {
       schema: 'companion.manifest', version: 1, revision: state.revision, provider: { name, version: state.scenario.finalReceipt ? '0.33.0' : '0.30.0' }, user: { name: user, firstName: user.split(' ')[0] },
-      ...(state.scenario.finalReceipt || state.scenario.autoReceipt
-        ? { features: [...(state.scenario.finalReceipt ? ['finalReceipt'] : []), ...(state.scenario.autoReceipt ? ['autoReceipt'] : []), 'somethingLater'] } : {}),
-      openMonth: month, closesOn: `${month}-28`,
+      ...(state.scenario.finalReceipt || state.scenario.autoReceipt || state.scenario.scopedSnapshot
+        ? { features: [...(state.scenario.finalReceipt ? ['finalReceipt'] : []), ...(state.scenario.autoReceipt ? ['autoReceipt'] : []), ...(state.scenario.scopedSnapshot ? ['scopedSnapshot'] : []), 'somethingLater'] } : {}),
+      openMonth: month, closesOn: `${month}-28`, ...(state.scenario.nextClosesOn ? { nextClosesOn: state.scenario.nextClosesOn } : {}),
       antiforgery: { path: '/api/antiforgery', header: 'X-XSRF-TOKEN', field: 'token' }, postHeaders: { 'X-Act-As-Session': 'none' },
       actions: all.filter((a) => !state.scenario.dropActions.includes(a.id)).map((a) => (state.scenario.relabel && a.id === 'reviewPlan' ? { ...a, label: state.scenario.relabel } : a)),
     };
@@ -91,7 +101,7 @@ button.ghost{background:#fff;color:#2456d8}#setup{display:none}#log{font-size:13
 <body><header>${name} · ${title}</header><main>
 <div class="card"><h2 style="margin-top:0">To receive</h2><table><tr><th>PO</th><th>Line</th><th>Validated days</th></tr>${(state.plan?.items || []).filter((i) => i.status === 'approved').map((i) => `<tr><td>${i.poNumber}</td><td>${i.lineId}</td><td>${i.quantity ?? '—'}</td></tr>`).join('')}</table></div>
 <div class="card" id="po-boost"><div id="setup" data-testid="trk-setup">PO Boost is not set up here: ask your administrator. <button class="ghost" id="again" data-testid="trk-again">Check again</button></div>
-<div id="buttons" hidden><button id="send-plan" data-testid="trk-send-plan">Send to PO Boost</button><button id="send-snapshot" class="ghost" data-testid="trk-send-snapshot">Send Talentia data from PO Boost</button><button id="send-settings" class="ghost" data-testid="trk-send-settings">Send settings to PO Boost</button></div>
+<div id="buttons" hidden><button id="send-plan" data-testid="trk-send-plan">Send to PO Boost</button><button id="send-snapshot" class="ghost" data-testid="trk-send-snapshot">Send Talentia data from PO Boost</button><button id="send-settings" class="ghost" data-testid="trk-send-settings">Send settings to PO Boost</button><button id="send-snapshot-here" class="ghost" data-testid="trk-send-snapshot-here">Refresh this from Talentia</button></div>
 <p id="log" data-testid="trk-log" aria-live="polite"></p>
 <nav data-testid="trk-nav">${state.people.map((pp) => `<a href="/team/${pp.id}" data-nav data-testid="trk-nav-person-${pp.id}">${pp.name}</a>`).join(' · ')}
  · <a href="/pos" data-nav data-testid="trk-nav-list">To receive</a> · <a href="/own" data-nav data-testid="trk-nav-own">My own work</a></nav>
@@ -144,6 +154,10 @@ button.ghost{background:#fff;color:#2456d8}#setup{display:none}#log{font-size:13
     } else if (d.type === 'result') {
       log('PO Boost: ' + d.payload.action + ' ' + d.payload.status + (d.payload.summary ? ' · ' + d.payload.summary : ''));
       document.body.dataset.result = d.payload.status + ':' + (d.payload.summary || '');
+    } else if (d.type === 'progress') {
+      // 0.39.1: PO Boost still works on the offer (each one keeps the page waiting 2 more minutes).
+      window.progressSeen = (window.progressSeen || []).concat([d.payload]);
+      document.body.dataset.progress = d.payload.action + ':' + d.payload.step + (d.payload.total != null ? ':' + d.payload.done + '/' + d.payload.total : '');
     }
   });
   // The month the page's buttons show (the plan's: the month PO Boost receives now), carried by their offers.
@@ -163,6 +177,8 @@ button.ghost{background:#fff;color:#2456d8}#setup{display:none}#log{font-size:13
   for (const a of document.querySelectorAll('[data-nav]')) a.onclick = (e) => { e.preventDefault(); history.pushState({}, '', a.getAttribute('href')); arrive(); };
   window.mockNavigate = (path) => { history.pushState({}, '', path); arrive(); };
   document.getElementById('send-snapshot').onclick = () => { log('Sent to PO Boost…'); send('offer', { action: 'sendSnapshot' }); };
+  // 0.36 (scopedSnapshot): a snapshot of what the page shows only (its PO, or its person's POs).
+  document.getElementById('send-snapshot-here').onclick = () => { log('Sent to PO Boost…'); send('offer', { action: 'sendSnapshot', scope: scopeNow() }); };
   document.getElementById('send-settings').onclick = () => { log('Sent to PO Boost…'); send('offer', { action: 'refreshSettings' }); };
   document.getElementById('again').onclick = () => hello();
   // For the tests only (this mock): an offer with another nonce, or posted by a frame.
@@ -247,11 +263,21 @@ button.ghost{background:#fff;color:#2456d8}#setup{display:none}#log{font-size:13
       }
       const companion = p.startsWith('/api/po-boost/') || req.headers['x-companion'] != null;
       if (companion && !guard(req, res, user, { post: req.method === 'POST' })) return undefined;
+      // 0.39.0: the companion's version kept (`X-Companion-Version`, informative).
+      if (companion && typeof req.headers['x-companion-version'] === 'string') state.companionVersion = req.headers['x-companion-version'];
       if (p === '/api/po-boost/manifest' && req.method === 'GET') {
         const m = manifest(user.user);
         const etag = `"m${crypto.createHash('sha256').update(JSON.stringify(m)).digest('hex').slice(0, 16)}"`;
         if (req.headers['if-none-match'] === etag) { res.writeHead(304, { ETag: etag }); return res.end(); }
         return json(res, 200, m, { ETag: etag });
+      }
+      if (p === '/api/po-boost/po-info' && req.method === 'GET') {
+        const po = url.searchParams.get('po');
+        const company = url.searchParams.get('company');
+        if (!/^\d{1,12}$/.test(po || '')) return problemArgs(res, 400, 'poboost.po-info-invalid', { field: 'po' });
+        if (!/^[A-Za-z0-9_-]{1,20}$/.test(company || '')) return problemArgs(res, 400, 'poboost.po-info-invalid', { field: 'company' });
+        const info = state.scenario.poInfo?.[`${company}|${po}`];
+        return info ? json(res, 200, info) : problem(res, 404, 'not-found');
       }
       if (p === '/api/po-boost/receipt-plan' && req.method === 'GET') {
         if (state.scenario.failPlanWindow) return problem(res, 400, state.scenario.failPlanWindow);
@@ -341,9 +367,14 @@ button.ghost{background:#fff;color:#2456d8}#setup{display:none}#log{font-size:13
         let doc = null;
         try { doc = JSON.parse(/\r\n\r\n(\{[\s\S]*\})\s*\r\n--/.exec(text)?.[1] || 'null'); } catch { doc = null; }
         const schemaVersion = String(doc?.exportSchema ?? '');
-        if (!doc || !['1.0', '1.1', '1.2', '1.3'].includes(schemaVersion) || (schemaVersion === '1.3' && !state.scenario.autoReceipt)) return problem(res, 400, 'snapshot.schema');
-        if (schemaVersion === '1.3' && (doc.pos || []).some((x) => typeof x.autoReceipt !== 'boolean')) return problemArgs(res, 400, 'snapshot.schema', { field: 'autoReceipt' });
-        if (schemaVersion !== '1.3' && (doc.pos || []).some((x) => 'autoReceipt' in x)) return problemArgs(res, 400, 'snapshot.schema', { field: 'autoReceipt' });
+        if (!doc || !['1.0', '1.1', '1.2', '1.3', '1.4'].includes(schemaVersion) || (schemaVersion === '1.3' && !state.scenario.autoReceipt) || (schemaVersion === '1.4' && !state.scenario.scopedSnapshot)) return problem(res, 400, 'snapshot.schema');
+        const auto = schemaVersion === '1.3' || schemaVersion === '1.4';
+        if (auto && (doc.pos || []).some((x) => typeof x.autoReceipt !== 'boolean')) return problemArgs(res, 400, 'snapshot.schema', { field: 'autoReceipt' });
+        if (!auto && (doc.pos || []).some((x) => 'autoReceipt' in x)) return problemArgs(res, 400, 'snapshot.schema', { field: 'autoReceipt' });
+        // 1.4 (0.36): `readAt` a UTC time where given, `scope.pos` (when given) the very POs sent.
+        if (schemaVersion !== '1.4' && (doc.pos || []).some((x) => 'readAt' in x)) return problemArgs(res, 400, 'snapshot.schema', { field: 'readAt' });
+        if (schemaVersion === '1.4' && (doc.pos || []).some((x) => 'readAt' in x && !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/.test(x.readAt))) return problemArgs(res, 400, 'snapshot.schema', { field: 'readAt' });
+        if (schemaVersion === '1.4' && doc.scope?.pos && (doc.pos || []).some((x) => !doc.scope.pos.some((q) => String(q.po) === String(x.poNumber) && String(q.company) === String(x.company)))) return problemArgs(res, 400, 'snapshot.schema', { field: 'scope.pos' });
         const id = crypto.randomUUID();
         const dto = dryRun(id, text, schemaVersion);
         state.snapshotDocs.set(id, doc);
@@ -361,12 +392,18 @@ button.ghost{background:#fff;color:#2456d8}#setup{display:none}#log{font-size:13
         }
         // Applied (0.34.0): a 1.3 document's POs marked received automatically, or the mark cleared.
         const doc = state.snapshotDocs.get(follow[1]);
-        if (doc?.exportSchema === '1.3') {
+        if (doc?.exportSchema === '1.3' || doc?.exportSchema === '1.4') {
           for (const x of doc.pos || []) {
             const k = `${x.company}|${x.poNumber}`;
             if (x.autoReceipt === true) state.autoPos.add(k);
             else state.autoPos.delete(k);
           }
+        }
+        // 0.39.0: a PO's figures synced by that snapshot (`syncedAt`, `syncedBy`, `syncVia`), no longer stale.
+        for (const x of doc?.pos || []) {
+          const k = `${x.company}|${x.poNumber}`;
+          const info = state.scenario.poInfo?.[k];
+          if (info) state.scenario.poInfo[k] = { ...info, stale: false, syncedAt: new Date().toISOString().replace(/\.\d+Z$/, 'Z'), syncedBy: 'Jane DOE', syncVia: 'snapshot' };
         }
         const applied = { ...dto, status: 'Applied', appliedAt: new Date().toISOString(), appliedBy: user.user, report: { ...dto.report, result: dto.report.plan } };
         state.snapshots.set(follow[1], applied);

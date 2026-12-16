@@ -54,6 +54,7 @@ import { sessionMarkOf, withSessionMark, MARKS_KEY } from './lib/talentia/sessio
 import { setDemoAddresses, demoAddress } from './lib/demo/guard.js';
 import { watchIconBadge } from './ui/icon-badge.js';
 import { createFreshness } from './ui/freshness.js';
+import { mountExportChip } from './ui/export-job.js';
 import { isLocal } from './ui/install-mark.js';
 import { RELOAD_REOPEN } from './lib/install.js';
 import { createOwnership } from './lib/talentia/owners.js';
@@ -504,6 +505,7 @@ function renderTopbar() {
   const session = h('div', { class: 'session' }, demoChip, pill, ...actions);
   bar.append(search, session);
   ctx.freshness?.mount(session, pill);
+  mountExportChip(ctx, session);
 }
 
 // What the Talentia sign-in is doing (in its tab of the "PO Boost" tab group, lib/sign-in.js), and the step left to
@@ -739,7 +741,7 @@ const tagLists = () => {
 ctx.service.addEventListener('orders', tagLists);
 ctx.service.addEventListener('closed', tagLists);
 ctx.ownership = createOwnership({
-  service: ctx.service, store, events: ctx.ownerEvents, busy: () => ctx.sending || ctx.attaching > 0,
+  service: ctx.service, store, events: ctx.ownerEvents, busy: () => ctx.sending || ctx.attaching > 0 || !!ctx.exporting,
   onOwners: (owners) => { ctx.owners = owners; },
   // Every PO's texts read: its linked POs too (1.70).
   onTexts: (order, notes, options) => ctx.links?.read(order, notes, options),
@@ -748,7 +750,7 @@ ctx.ownership = createOwnership({
 // this browser while one cannot hold a text yet; `ctx.linkEvents` says 'change' as they change.
 ctx.linkEvents = new EventTarget();
 ctx.links = createLinks({
-  service: ctx.service, store, events: ctx.linkEvents, busy: () => ctx.sending || ctx.attaching > 0,
+  service: ctx.service, store, events: ctx.linkEvents, busy: () => ctx.sending || ctx.attaching > 0 || !!ctx.exporting,
   me: () => {
     const login = String(ctx.service.state.requester || '').trim();
     return { login, name: knownPersonName(login) || String(ctx.service.state.requesterLabel || '').trim() };
@@ -1055,7 +1057,8 @@ document.addEventListener('keydown', (e) => {
 });
 setInterval(() => {
   if (document.visibilityState === 'visible' && Date.now() - ctx.lastActivity < 30 * 60 * 1000) ctx.service.keepAlive();
-  if (ctx.service.state.status === 'connected') recoverReceipts();
+  // Not while an export reads Talentia (1.82): after it.
+  if (ctx.service.state.status === 'connected' && !ctx.exporting) recoverReceipts();
 }, 4 * 60 * 1000);
 document.addEventListener('visibilitychange', () => {
   const st = ctx.service.state.status;
@@ -1065,8 +1068,8 @@ document.addEventListener('visibilitychange', () => {
 });
 
 window.addEventListener('beforeunload', (e) => {
-  // A PO or files being sent: leaving would lose what Talentia did with them.
-  if (ctx.sending || ctx.attaching > 0) {
+  // A PO or files being sent: leaving would lose what Talentia did with them; an export being read (1.82), what it read.
+  if (ctx.sending || ctx.attaching > 0 || ctx.exporting) {
     e.preventDefault();
     e.returnValue = '';
   }

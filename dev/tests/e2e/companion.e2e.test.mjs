@@ -232,7 +232,7 @@ test('Reports → Export for companion: every PO of its scope (a colleague\'s to
   await card.getByTestId('rp-companion-export').click();
   const dialog = app.getByTestId('cx-dialog');
   await dialog.getByTestId('cx-ready').waitFor({ timeout: 60000 });
-  assert.equal(await dialog.getByTestId('cx-count').innerText(), '4 POs · 2 suppliers · about 1 min');
+  assert.equal(await dialog.getByTestId('cx-count').innerText(), '4 POs · 2 suppliers · less than a minute');
   assert.equal(await dialog.getByTestId('cx-partial').count(), 0);
   const [download] = await Promise.all([app.waitForEvent('download', { timeout: 60000 }), dialog.getByTestId('cx-start').click()]);
   assert.match(download.suggestedFilename(), /^PO Boost - Companion snapshot_\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}\.json$/);
@@ -267,5 +267,55 @@ test('Reports → Export for companion: every PO of its scope (a colleague\'s to
   await dialog.getByTestId('cx-cancel').click();
   await dialog.waitFor({ state: 'detached' });
   await mock.setScenario({ listFailures: null });
+  assert.deepEqual(scriptErrors, []);
+});
+
+test('Export for companion in the background (1.82): the window closed, the top bar says how far it is, the user keeps working; the next export takes again what has not changed', async () => {
+  // Nothing kept from the export above: every PO is read again in Talentia, slowly.
+  await app.evaluate(async () => chrome.storage.local.remove('companionExportCache'));
+  await app.reload();
+  await mock.setScenario({ latencyMs: 400 });
+  try {
+    await app.getByTestId('nav-reports').click();
+    const card = app.getByTestId('rp-companion');
+    await card.waitFor({ timeout: 30000 });
+    await card.getByTestId('rp-companion-export').click();
+    const dialog = app.getByTestId('cx-dialog');
+    await dialog.getByTestId('cx-ready').waitFor({ timeout: 60000 });
+    assert.equal(await dialog.getByTestId('cx-reuse').count(), 0);
+    assert.match(await dialog.getByTestId('cx-why').innerText(), /\S/, 'what is included, and why');
+    await dialog.getByTestId('cx-start').click();
+    await dialog.getByTestId('cx-reading').waitFor();
+    await dialog.getByTestId('cx-hide').click();
+    await dialog.waitFor({ state: 'detached' });
+    const chip = app.getByTestId('cx-chip');
+    await chip.waitFor();
+    assert.match(await chip.innerText(), /Export(ing \d\/4 · |: starting)/);
+    assert.equal(await chip.getByTestId('cx-chip-stop').count(), 1);
+    // The interface stays free.
+    const downloaded = app.waitForEvent('download', { timeout: 60000 });
+    await app.getByTestId('nav-orders').click();
+    await app.getByTestId('scope-mine').click();
+    const download = await downloaded;
+    const doc = JSON.parse(await readFile(await download.path(), 'utf8'));
+    assert.deepEqual(Object.keys(doc)[0], 'generator');
+    assert.equal(doc.generator.name, 'PO Boost');
+    assert.match(doc.generator.version, /^\d+\.\d+\.\d+$/);
+    assert.equal(doc.pos.length, 4);
+    await app.locator('.toast').filter({ hasText: /^Saved as PO Boost - Companion snapshot_/ }).waitFor();
+    await chip.waitFor({ state: 'hidden' });
+    // Again: the 4 POs unchanged since are not read again, and the last export is said.
+    await mock.setScenario({ latencyMs: 0 });
+    await app.getByTestId('nav-reports').click();
+    await card.getByTestId('rp-companion-export').click();
+    await dialog.getByTestId('cx-ready').waitFor({ timeout: 60000 });
+    assert.match(await dialog.getByTestId('cx-reuse').innerText(), /0 POs to read in Talentia; 4 unchanged since the last export/);
+    assert.equal(await dialog.getByTestId('cx-last').count(), 0, 'the same POs as the last export: nothing to compare');
+    await shot('c7-export-again');
+    await dialog.getByTestId('cx-cancel').click();
+    await dialog.waitFor({ state: 'detached' });
+  } finally {
+    await mock.setScenario({ latencyMs: 0 });
+  }
   assert.deepEqual(scriptErrors, []);
 });

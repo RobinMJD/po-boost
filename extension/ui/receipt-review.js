@@ -20,12 +20,12 @@ import {
 } from '../lib/receipt-review.js';
 import { allows } from '../lib/services.js';
 import { serviceById } from '../lib/service-state.js';
-import { afterReview, resultSummary, reportResult, problemText, planKey, reachBox, sendEntries, readPlanLive } from './service-actions.js';
+import { afterReview, resultSummary, reportResult, offerStep, problemText, planKey, reachBox, sendEntries, readPlanLive } from './service-actions.js';
 import { reachProblem, confirmedManifest } from '../lib/service-client.js';
 import { sameScope, takesAutoReceipt } from '../lib/service-protocol.js';
 import { askReasonOf } from '../lib/org-config.js';
 import { receiptJournal, unconfirmedReceipt } from '../lib/receipts.js';
-import { planNow, planServiceOf, planServiceName, planNames, planNeedsService, pickService, reasonText, monthName, importPlanFile } from './companion.js';
+import { planNow, planServiceOf, planServiceName, planNames, planNeedsService, pickService, reasonText, monthName, importPlanFile, notFoundParts } from './companion.js';
 import * as store from '../lib/store.js';
 import { nameOfLogin } from './people.js';
 import { saveTables } from './exports.js';
@@ -104,6 +104,8 @@ export function openPlanReview(ctx, { orders, onDone = null, onWithout = null, l
   // Whether the plan's service takes POs received automatically (1.79: its confirmed manifest lists "autoReceipt").
   let autoTaken = false;
   const tell = (status, summary = '') => { if (!told && live?.request) { told = true; reportResult(live.request, status, summary); } };
+  // What PO Boost does for the offer that opened this review (1.82: reading, the review, sending), until it is told.
+  const step = (name, done = null, total = null) => { if (!told && live?.request) offerStep(live.request, name, done, total); };
   const m = openModal({ title: titleOf(), size: 'xl', testId: 'review-dialog', help: guideLink('review', { dialog: true }), onClose: () => { closed = true; current = null; reachNow?.dispose(); tell('cancelled'); } });
   current = m;
   const makeHead = () => h('div', { class: 'rv-head' },
@@ -136,6 +138,8 @@ export function openPlanReview(ctx, { orders, onDone = null, onWithout = null, l
       if (closed) return;
       n += 1;
       reading.lastChild.textContent = t('rpr.reading', { n, total: keys.size, po: order.number });
+      // Its service's page told PO Boost still works on its offer (1.82).
+      step('reading', n - 1, keys.size);
       const read = {};
       try {
         const [lines, pending] = await Promise.all([ctx.service.orderLines(order, { receiptPage: true }), unconfirmedReceipt(order.company || ctx.service.company, order.id).catch(() => null)]);
@@ -152,7 +156,10 @@ export function openPlanReview(ctx, { orders, onDone = null, onWithout = null, l
       reads.set(key, read);
     }
     if (sendsTo()) autoTaken = takesAutoReceipt((await confirmedManifest(sendsTo()).catch(() => null))?.manifest);
-    if (!closed) review();
+    if (!closed) {
+      step('review');
+      review();
+    }
   }
 
   // ----- the plan read again (1.79.1): from its service, through its tab, or a newer file; then reviewed again in place.
@@ -537,6 +544,7 @@ export function openPlanReview(ctx, { orders, onDone = null, onWithout = null, l
   // ----- step 2: entered one PO at a time, each checked on Talentia's list; the first not confirmed stops the others
 
   async function enter(r, receipts, sel, date) {
+    step('sending');
     entering = true;
     ctx.sending = true;
     m.setDismissible(false);
@@ -651,6 +659,7 @@ export function openPlanReview(ctx, { orders, onDone = null, onWithout = null, l
     const svc = sendsTo();
     if (!svc || entering || closed) return;
     entering = true;
+    step('sending');
     m.setDismissible(false);
     m.el.querySelectorAll('.modal-foot button').forEach((b) => { b.disabled = true; });
     const results = rows.map((row) => ({ row, outcome: 'blocked' }));
@@ -731,7 +740,7 @@ export function openPlanReview(ctx, { orders, onDone = null, onWithout = null, l
       r.attention.length ? h('p', { 'data-testid': 'rv-attention' }, icon('alert', { size: 14 }), h('b', null, t('rpr.attention')), ' ',
         r.attention.map((it) => `PO ${it.poNumber}: ${reasonText(it.reason)}`).join(' · ')) : null,
       r.notFound.length ? h('p', { 'data-testid': 'rv-not-found' }, icon('search', { size: 14 }), h('b', null, t('rpr.notFound')), ' ',
-        [...new Set(r.notFound.map((it) => t('rpr.notFoundPo', { po: it.poNumber, company: it.company })))].join(', '), '. ', t('rpr.notFoundWhy')) : null);
+        ...notFoundParts(ctx, r.notFound, (items) => [...new Set(items.map((it) => t('rpr.notFoundPo', { po: it.poNumber, company: it.company })))].join(', '))) : null);
   }
 
   // A reason's values as said: quantities in the user's format.
