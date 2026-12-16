@@ -12,6 +12,7 @@ import { parseUserNumber, displayNumber } from './format.js';
 import { checkPlanItem, planNotFound, planLastDay } from './companion-plan.js';
 import { lineBasis, receivedFromAmount, lineRemainder, poDays, round4 } from './companion-days.js';
 import { receiptPlan, checkReceipt } from './receipt-plan.js';
+import { whoseKind } from './cover.js';
 
 // What a lowered quantity's reason may be (sent back with the result, 1.75).
 export const LOWER_REASONS = Object.freeze(['partial', 'correction', 'advance']);
@@ -30,24 +31,21 @@ const receivable = (o) => o?.source === 'reception' && String(o.status) === '2' 
 //   orders: Talentia's lists as read (the usual ones, and the full list's: a PO received in full or closed is said so);
 //   reads: poKey → { lines (lib/talentia/service.js lineOfRow), error, locked (Talentia said it is locked), pending (a
 //          receipt sent from PO Boost not confirmed yet), thisMonth ({ day, by, days }: a receipt already this month) };
-//   names: the people may be named (the service allows `peopleNames`).
-// Returns { month, lastDay, groups: [{ key, company, number, order, ordered, received, rows }], waiting, attention,
-// notFound, counts }. Each row: { ref, item, index, line, unit, basis, byAmount, plan, value, max, received, ordered,
+//   names: the people may be named (the service allows `peopleNames`);
+//   scope, covering, marks, explicit: whose POs are offered (1.86, scopePlan).
+// Returns { month, lastDay, groups: [{ key, company, number, order, whose, ordered, received, rows }], waiting, attention,
+// notFound, others (the items left out: other people's POs under Mine), counts }. Each row: { ref, item, index, line, unit, basis, byAmount, plan, value, max, received, ordered,
 // people, state: 'ready' | 'check' | 'blocked', reasons: [{ key, params }], fixed }.
-export function buildReview(plan, { orders = [], reads = new Map(), today, names = false } = {}) {
-  const byKey = new Map();
-  for (const o of orders) {
-    const key = poKey(o.company, o.number);
-    // The usual lists first: a PO they hold is the one to receive.
-    if (!byKey.has(key) || (receivable(o) && !receivable(byKey.get(key)))) byKey.set(key, o);
-  }
+export function buildReview(plan, { orders = [], reads = new Map(), today, names = false, scope = 'all', covering = [], marks = null, explicit = false } = {}) {
+  const { byKey, whose, others } = scopePlan(plan, { orders, scope, covering, marks, explicit });
+  const left = new Set(others.map((it) => it.ref));
   const notFound = planNotFound(plan, [...byKey.values()]);
   const missing = new Set(notFound.map((it) => it.ref));
   const waiting = [];
   const attention = [];
   const groups = new Map();
   for (const item of plan.items) {
-    if (missing.has(item.ref)) continue;
+    if (missing.has(item.ref) || left.has(item.ref)) continue;
     if (item.status === 'confirmed') { waiting.push(item); continue; }
     if (item.status === 'needs_attention') { attention.push(item); continue; }
     const key = poKey(item.company, item.poNumber);
@@ -56,7 +54,7 @@ export function buildReview(plan, { orders = [], reads = new Map(), today, names
     if (!groups.has(key)) {
       const days = read.lines ? poDays(read.lines) : null;
       groups.set(key, {
-        key, company: item.company, number: item.poNumber, order, error: read.error || null,
+        key, company: item.company, number: item.poNumber, order, whose: whose.get(key) || null, error: read.error || null,
         ordered: days?.basis === 'day' ? days.ordered : null,
         received: days?.basis === 'day' ? days.toDays(num(order?.received)).days : null,
         rows: [],
@@ -68,14 +66,45 @@ export function buildReview(plan, { orders = [], reads = new Map(), today, names
   const rows = list.flatMap((g) => g.rows);
   const ready = rows.filter((r) => r.state === 'ready');
   return {
-    month: plan.month, lastDay: planLastDay(plan), groups: list, waiting, attention, notFound,
+    month: plan.month, lastDay: planLastDay(plan), groups: list, waiting, attention, notFound, others,
     counts: {
+      others: others.length, othersPos: new Set(others.map((it) => poKey(it.company, it.poNumber))).size,
+      notMine: list.filter((g) => g.whose && g.whose.kind !== 'own').length,
       ready: ready.length, readyDays: round4(ready.filter((r) => r.unit === 'day').reduce((s, r) => s + num(r.value), 0)),
       check: rows.filter((r) => r.state === 'check').length, blocked: rows.filter((r) => r.state === 'blocked').length,
       waiting: waiting.length, attention: attention.length, notFound: notFound.length,
     },
   };
 }
+
+// Whose POs a receipt plan's review offers (1.86): the plan is made for every PO of the service's scope, whoever raised
+// it (1.76.2), so what is offered follows the Purchase orders' view. `scope`: 'mine' (the user's own POs, those the user
+// manages and those of the colleagues covered for: lib/cover.js) or 'all'; `explicit`: the plan was asked for someone
+// else's POs (the service's own scope, a person's POs), offered whatever the view. Returns { byKey (poKey → the PO of
+// the lists to receive), whose (poKey → lib/cover.js whoseKind), shown, others }: `others`, the items on other people's
+// POs left out under Mine; an item whose PO is not in the lists is shown (said not found).
+export function scopePlan(plan, { orders = [], scope = 'all', covering = [], marks = null, explicit = false } = {}) {
+  const byKey = new Map();
+  for (const o of orders || []) {
+    const key = poKey(o.company, o.number);
+    // The usual lists first: a PO they hold is the one to receive.
+    if (!byKey.has(key) || (receivable(o) && !receivable(byKey.get(key)))) byKey.set(key, o);
+  }
+  const whose = new Map();
+  for (const [key, o] of byKey) whose.set(key, whoseKind(o, covering, marks));
+  const hide = scope === 'mine' && !explicit;
+  const shown = [];
+  const others = [];
+  for (const item of plan?.items || []) {
+    const w = whose.get(poKey(item.company, item.poNumber));
+    (hide && w?.kind === 'other' ? others : shown).push(item);
+  }
+  return { byKey, whose, shown, others };
+}
+
+// Whether a plan was asked for someone or for a PO (1.76: its scope, a person, a PO, a PO line): its POs are offered
+// whatever Purchase orders' view, each said whose it is (1.86).
+export const planExplicit = (plan) => !!plan?.scope && ['personId', 'po', 'line'].some((k) => plan.scope[k] != null && plan.scope[k] !== '');
 
 function rowOf(item, { plan, order, read, today, names }) {
   const lines = read.lines || [];

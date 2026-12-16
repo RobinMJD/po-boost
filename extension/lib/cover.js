@@ -46,6 +46,18 @@ export function coveredEntry(entry, covering, owners = {}) {
 // The user's own POs, those of the colleagues covered for, and those the user manages (`marks`: lib/marks.js marksOf).
 export const ownOrCovered = (order, covering, marks = null) => !!order?.mine || !!coveredFor(order, covering) || (!!marks && isManaged(marks, order));
 
+// Whose a PO is, for what is offered to receive (1.86, lib/receipt-review.js): { kind: 'own' } (the user's, one whose
+// owner is not known, or one the user manages), { kind: 'covering', code } (a covered colleague's) or { kind: 'other' }
+// (anyone else's), with `login` (whose it is, as Talentia writes it) and `name` (its owner's, when known). Null: no PO.
+export function whoseKind(order, covering = [], marks = null) {
+  if (!order) return null;
+  const login = String(order.owner?.login || order.requester || order.createdBy || '');
+  const name = String(order.owner?.name || '');
+  if (order.mine !== false || (marks && isManaged(marks, order))) return { kind: 'own', login, name };
+  const code = coveredFor(order, covering);
+  return code ? { kind: 'covering', code, login, name } : { kind: 'other', login, name };
+}
+
 // The colleagues Talentia's lists show POs of (requesters, who entered them and owners, the user apart), most POs first:
 // [{ code, label, count, name? }] (`label`: the code as Talentia writes it; `name`: an owner's name when known, 1.66).
 export function colleaguesOf(orders, { me = '' } = {}) {

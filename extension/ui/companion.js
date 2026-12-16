@@ -11,6 +11,7 @@ import { displayNumber, displayDate, todayIso, dateFormat, localeOf } from '../l
 import * as store from '../lib/store.js';
 import { serviceFor, servicesOf, serviceName, allows } from '../lib/services.js';
 import { parsePlan, activePlan, planItemsOf, planNotFound, planLastDay, notFoundReasons, PLAN_LIMITS, PLAN_REASONS } from '../lib/companion-plan.js';
+import { scopePlan, planExplicit } from '../lib/receipt-review.js';
 import { exportDialog } from './export-job.js';
 
 // The services allowing `feature` (lib/services.js).
@@ -185,17 +186,24 @@ export function importPlanButton(ctx, { onImported = null } = {}) {
 
 // Purchase orders → Active: the plan in use, what it holds, the items whose PO is not in the user's Talentia lists (once
 // they are read: `orders`, null meanwhile), its review (`onReview()`, 1.74: ui/receipt-review.js), and removing it.
-export function planBanner(ctx, { orders = null, onReview = null } = {}) {
+export function planBanner(ctx, { orders = null, whose = null, onReview = null } = {}) {
   const plan = planNow(ctx);
   if (!plan) return null;
   const name = planServiceName(ctx);
   const lang = getLanguage();
-  const count = (status) => plan.items.filter((it) => it.status === status).length;
+  // Its items on POs the view shows (1.86, lib/receipt-review.js scopePlan: other people's left out under Mine), once
+  // the lists are read; those left out counted apart.
+  const scoped = orders ? scopePlan(plan, {
+    orders, scope: whose?.scope?.() || 'all', covering: whose?.covering?.() || [], marks: whose?.marks?.() || null, explicit: planExplicit(plan),
+  }) : { shown: plan.items, others: [] };
+  const count = (status) => scoped.shown.filter((it) => it.status === status).length;
   const counts = [
     count('approved') ? tn('cpl.n.approved', count('approved')) : null,
     count('confirmed') ? tn('cpl.n.waiting', count('confirmed')) : null,
     count('needs_attention') ? tn('cpl.n.attention', count('needs_attention')) : null,
   ].filter(Boolean).join(' · ') || t('cpl.n.none');
+  const others = scoped.others.length ? h('span', { class: 'muted', 'data-testid': 'plan-others', title: t('cpl.othersTip') },
+    ' · ', tn('cpl.n.others', scoped.others.length)) : null;
   const missing = orders ? planNotFound(plan, orders) : [];
   const byPo = new Map();
   for (const it of missing) byPo.set(`${it.company}|${it.poNumber}`, [...(byPo.get(`${it.company}|${it.poNumber}`) || []), it]);
@@ -215,7 +223,7 @@ export function planBanner(ctx, { orders = null, onReview = null } = {}) {
   return h('div', { class: 'banner info plan-banner', 'data-testid': 'plan-banner', 'data-month': plan.month }, icon('clipboard'),
     h('div', { class: 'grow' },
       h('div', null, h('b', null, t('cpl.banner', { month: monthName(plan.month, lang), name })), ' · ',
-        h('span', { 'data-testid': 'plan-counts' }, counts), ' · ', t('cpl.until', { day: planLastDay(plan) })),
+        h('span', { 'data-testid': 'plan-counts' }, counts), others, ' · ', t('cpl.until', { day: planLastDay(plan) })),
       h('div', { class: 'muted plan-from' }, t('cpl.from', { file: plan.name || '—', at: displayDate(todayIso(new Date(plan.importedAt)), lang), generated: String(plan.generatedAt).slice(0, 10) })),
       byPo.size ? h('div', { class: 'plan-missing', 'data-testid': 'plan-not-found' }, h('b', null, t('cpl.notFound')), ' ',
         ...notFoundParts(ctx, missing, (items) => {

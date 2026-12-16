@@ -59,7 +59,7 @@ describe('a receipt plan\'s review (1.74)', () => {
       l: ['blocked', 'rpr.b.lineNotFound'],
     });
     assert.deepEqual([r.waiting.map((x) => x.ref), r.attention.map((x) => x.ref), r.notFound.map((x) => x.ref)], [['w'], ['x'], ['y']]);
-    assert.deepEqual(r.counts, { ready: 1, readyDays: 6, check: 2, blocked: 9, waiting: 1, attention: 1, notFound: 1 });
+    assert.deepEqual(r.counts, { others: 0, othersPos: 0, notMine: 0, ready: 1, readyDays: 6, check: 2, blocked: 9, waiting: 1, attention: 1, notFound: 1 });
     const a = r.groups[0].rows[0];
     assert.deepEqual([a.people, a.received, a.value, a.max, leftAfter(a)], [['Alex MARTIN'], 5, 6, 6, 9]);
     assert.deepEqual([r.groups[0].ordered, r.groups[0].received], [20, 5]);
@@ -136,5 +136,39 @@ describe('a receipt plan\'s review (1.74)', () => {
     const over = lineOverflows([{ row: a, value: 4 }, { row: b, value: 3 }, { row: c, value: 4 }]);
     assert.deepEqual(over.map((e) => [e.rows.length, e.sum, e.left]), [[3, 11, 10]]);
     assert.deepEqual(lineOverflows([{ row: a, value: 4 }]), [], 'one row of a line: checked as before');
+  });
+});
+
+describe('whose POs a receipt plan\'s review offers (1.86)', () => {
+  const managedMarks = { tags: [], pos: { '999001|97024': { fav: false, tags: [], managed: true, desc: 'x', at: 1 } }, pending: [] };
+  const orders = [
+    order('97021', { mine: true }), order('97022', { mine: false, requester: 'colleague.a' }), order('97023', { mine: false, requester: 'colleague.b' }),
+    order('97024', { mine: false, requester: 'colleague.c' }), order('97025', { mine: false, requester: 'colleague.d', owner: { login: 'colleague.a', name: 'Alex SAMPLE' } }),
+  ];
+  const reads = new Map(orders.map((o) => [`999001|${o.number}`, { lines: [line(o.number)] }]));
+  const items = [item('r1', '97021'), item('r2', '97022'), item('r3', '97023'), item('r4', '97024'), item('r5', '97025'), item('r6', '97023', { status: 'confirmed' }), item('r7', '97099')];
+  const opts = { orders, reads, today: TODAY, covering: ['colleague.a'], marks: managedMarks };
+  const kinds = (r) => Object.fromEntries(r.groups.map((g) => [g.number, g.whose?.kind]));
+
+  it('under Mine: the user\'s, managed and covered POs; other people\'s left out, counted, waiting items too', () => {
+    const r = buildReview(plan(items), { ...opts, scope: 'mine' });
+    assert.deepEqual(kinds(r), { 97021: 'own', 97022: 'covering', 97024: 'own', 97025: 'covering' });
+    assert.deepEqual(r.others.map((it) => it.ref), ['r3', 'r6'], 'colleague.b\'s, its waiting item too');
+    assert.deepEqual([r.counts.others, r.counts.othersPos, r.counts.notMine, r.counts.waiting], [2, 1, 2, 0]);
+    assert.deepEqual(r.notFound.map((it) => it.ref), ['r7'], 'not in the lists: still said not found');
+    assert.equal(r.groups.find((g) => g.number === '97025').whose.code, 'colleague.a', 'covered by its owner, not its requester');
+  });
+
+  it('under Everyone\'s, or asked for someone else: every PO, each said whose', () => {
+    for (const r of [buildReview(plan(items), { ...opts, scope: 'all' }), buildReview(plan(items), { ...opts, scope: 'mine', explicit: true })]) {
+      assert.deepEqual(kinds(r), { 97021: 'own', 97022: 'covering', 97023: 'other', 97024: 'own', 97025: 'covering' });
+      assert.deepEqual([r.others.length, r.counts.notMine, r.counts.waiting], [0, 3, 1]);
+      assert.deepEqual(r.groups.find((g) => g.number === '97023').whose, { kind: 'other', login: 'colleague.b', name: '' });
+    }
+  });
+
+  it('a PO whose owner is not known counts as the user\'s (as before)', () => {
+    const r = buildReview(plan([item('r1', '97031')]), { orders: [order('97031')], reads: new Map([['999001|97031', { lines: [line('97031')] }]]), today: TODAY, scope: 'mine' });
+    assert.deepEqual([kinds(r), r.others.length], [{ 97031: 'own' }, 0]);
   });
 });

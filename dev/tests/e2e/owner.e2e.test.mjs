@@ -176,7 +176,9 @@ test('an owner picked by searching the list, saved in Talentia once said for eve
   // Anna's now: not Mine any more; Everyone's says whose.
   await app.waitForFunction(() => !document.querySelector('[data-testid="talentia-table"] tr[data-po="97401"]'), null, { timeout: 20000 });
   await list('active', 'all');
-  assert.match(await row('97401').getByTestId('po-whose').innerText(), /^by John DOE \(you\) · owner Anna SMITH$/, 'its creator and its owner (1.67.0)');
+  // 1.86: no longer the user's, said plainly beside it.
+  assert.match(await row('97401').getByTestId('po-whose').innerText(), /^Not yours\s+by John DOE \(you\) · owner Anna SMITH$/, 'its creator and its owner (1.67.0)');
+  assert.equal(await row('97401').getByTestId('not-mine-tag').count(), 1);
   assert.equal(await app.evaluate(() => window.__poBoost.service.orders.find((o) => o.number === '97401').mine), false);
 });
 

@@ -5,8 +5,12 @@
   --surface: #ffffff;
   --surface-2: #f7f9fc;
   --surface-3: #eef2f8;
-  --border: #e3e8f0;
-  --border-strong: #cfd7e3;
+  --border: #dbe2ec;
+  --border-strong: #bfc9d7;
+  /* 1.86: what must be told apart at a glance (a field's edge, a block to tick): 3:1 at least on --surface and --bg. */
+  --border-ui: #7a889e;
+  /* 1.86: a block's header band (a PO's in a plan's review), set apart from its rows. */
+  --band: #e8edf5;
   --text: #0f172a;
   --text-2: #334155;
   --muted: #566276;
@@ -15,7 +19,7 @@
   --primary-50: #eff4ff;
   --primary-100: #dbe6ff;
   --accent: #6366f1;
-  --success: #059669;
+  --success: #047857;
   --success-50: #ecfdf5;
   --warning: #b45309;
   --warning-50: #fffbeb;
@@ -23,10 +27,13 @@
   --caution: #eab308;
   --caution-text: #854d0e;
   --caution-50: #fefce8;
-  --danger: #dc2626;
+  --danger: #c81e1e;
   --danger-50: #fef2f2;
   --you: #bb006a;
   --you-50: #fdf0f7;
+  /* 1.86: someone else's PO, shown where it is not the user's ("Not yours"). */
+  --others: #6d28d9;
+  --others-50: #f5f3ff;
   --sidebar: #0b1730;
   --sidebar-2: #13213f;
   --sidebar-text: #c7d2e5;
@@ -44,8 +51,10 @@
     --surface: #111a2e;
     --surface-2: #142039;
     --surface-3: #1a2745;
-    --border: #22304f;
-    --border-strong: #2f4069;
+    --border: #263659;
+    --border-strong: #3a4e7c;
+    --border-ui: #5d72a0;
+    --band: #1a2847;
     --text: #e5ecf7;
     --text-2: #c3cee0;
     --muted: #8a99b5;
@@ -64,6 +73,8 @@
     --danger-50: #2d1416;
     --you: #f472b6;
     --you-50: #33152a;
+    --others: #c4b5fd;
+    --others-50: #221a3d;
     --sidebar: #070d1b;
     --sidebar-2: #0f1830;
     --shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 4px 16px rgba(0, 0, 0, .25);
@@ -249,7 +260,7 @@ body:has(> .modal-backdrop) .app :is(*, *::before, *::after) { animation-play-st
 }
 
 /* Cards & sections */
-.card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); }
+.card { background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--radius); box-shadow: var(--shadow); }
 .section { padding: 22px 24px; }
 .section + .section { border-top: 1px solid var(--border); }
 .section-head { display: flex; align-items: center; gap: 12px; margin-bottom: 18px; }
@@ -293,11 +304,11 @@ body:has(> .modal-backdrop) .app :is(*, *::before, *::after) { animation-play-st
 
 .input, .textarea {
   width: 100%; height: 40px; padding: 0 12px; border-radius: var(--radius-sm);
-  border: 1px solid var(--border-strong); background: var(--surface); color: var(--text);
+  border: 1px solid var(--border-ui); background: var(--surface); color: var(--text);
   transition: border-color .15s, box-shadow .15s, background .15s;
 }
 .textarea { height: auto; min-height: 84px; padding: 10px 12px; resize: vertical; line-height: 1.45; }
-.input:hover, .textarea:hover { border-color: color-mix(in srgb, var(--primary) 35%, var(--border-strong)); }
+.input:hover, .textarea:hover { border-color: color-mix(in srgb, var(--primary) 45%, var(--border-ui)); }
 .input:focus, .textarea:focus { outline: none; border-color: var(--primary); box-shadow: var(--focus); }
 .input[readonly] { background: var(--surface-2); color: var(--text-2); }
 .input[disabled], .textarea[disabled] { background: var(--surface-2); color: var(--muted); cursor: not-allowed; }
@@ -310,7 +321,7 @@ body:has(> .modal-backdrop) .app :is(*, *::before, *::after) { animation-play-st
 .combo { position: relative; }
 .combo-box {
   display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 10px 0 12px;
-  border-radius: var(--radius-sm); border: 1px solid var(--border-strong); background: var(--surface);
+  border-radius: var(--radius-sm); border: 1px solid var(--border-ui); background: var(--surface);
   transition: border-color .15s, box-shadow .15s;
 }
 .combo-box:focus-within { border-color: var(--primary); box-shadow: var(--focus); }
@@ -432,7 +443,7 @@ body:has(> .modal-backdrop) .app :is(*, *::before, *::after) { animation-play-st
 /* Wide enough for its placeholder in both languages; the other controls wrap below first. */
 .toolbar .search { flex: 1 1 340px; min-width: min(100%, 340px); max-width: 420px; }
 .table { width: 100%; border-collapse: collapse; }
-.table th { text-align: left; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); padding: 12px 16px; border-bottom: 1px solid var(--border); background: var(--surface-2); }
+.table th { text-align: left; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); padding: 12px 16px; border-bottom: 1px solid var(--border-strong); background: var(--surface-2); }
 .table td { padding: 12px 16px; border-bottom: 1px solid var(--border); vertical-align: middle; }
 .table tr:last-child td { border-bottom: 0; }
 .table tr:hover td { background: var(--surface-2); }
@@ -2584,9 +2595,27 @@ button.ov-lead-stat:not(:disabled):hover { border-color: var(--primary); }
 .rv-chip.warn, .rv-state.warn { background: var(--warning-50); color: var(--warning); border-color: color-mix(in srgb, var(--warning) 30%, transparent); }
 .rv-chip.bad, .rv-state.bad { background: var(--danger-50); color: var(--danger); border-color: color-mix(in srgb, var(--danger) 30%, transparent); }
 .rv-chip.muted { color: var(--text-2); }
-.rv-po { padding: 0; overflow: hidden; }
-.rv-po-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px 14px; background: var(--surface-2, var(--primary-50)); border-bottom: 1px solid var(--border); }
+.rv-chip.caution { background: var(--others-50); color: var(--others); border-color: color-mix(in srgb, var(--others) 35%, transparent); }
+/* 1.86: each PO one block, told apart from the next: its edge 3:1, its header a band, its lock option and its table apart. */
+.rv-po { padding: 0; overflow: hidden; border-color: var(--border-ui); margin-top: 6px; }
+.rv-po-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px 14px; background: var(--band); border-bottom: 1px solid var(--border-strong); }
 .rv-po-head .mono { font-family: var(--mono); }
+.rv-po-no { padding: 1px 8px; border-radius: 6px; background: var(--surface); border: 1px solid var(--border-strong); }
+.rv-po .rv-block { background: var(--surface-2); border-top: 0; border-bottom: 1px solid var(--border-strong); padding-top: 8px; }
+.rv-po .rv-block + .rv-block-note:not([hidden]) { margin-top: 10px; }
+.rv-po .rv-table th { background: var(--surface-2); }
+.rv-po.not-mine { border-left: 4px solid var(--others); }
+.rv-po.not-mine .rv-po-head { background: color-mix(in srgb, var(--others-50) 70%, var(--band)); }
+.banner.caution { background: var(--others-50); border-color: color-mix(in srgb, var(--others) 35%, transparent); color: var(--text-2); }
+.banner.caution > .icon { color: var(--others); }
+.rv-confirm-others { margin: 10px 0 6px; }
+/* Whose a PO is when not the user's (1.86): in a plan's review and in the lists. */
+.whose-tag { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; min-width: 0; padding: 1px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; white-space: nowrap; vertical-align: middle; }
+.whose-tag .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.whose-tag svg { flex: none; }
+.whose-tag.other { background: var(--others-50); color: var(--others); border: 1px solid color-mix(in srgb, var(--others) 40%, transparent); }
+.whose-tag.covering { background: var(--primary-50); color: var(--primary-700, var(--primary)); border: 1px solid var(--primary-100); }
+.table tr[data-whose="other"] td:first-child { box-shadow: inset 3px 0 0 var(--others); }
 .rv-table td { vertical-align: top; }
 .rv-table .sub { font-size: 12px; }
 .rv-line.blocked td:not(:last-child) { color: var(--text-2); }
@@ -2594,12 +2623,12 @@ button.ov-lead-stat:not(:disabled):hover { border-color: var(--primary); }
 .rv-now { min-width: 120px; }
 .rv-qnote { margin-top: 4px; font-size: 12px; display: grid; gap: 4px; justify-items: end; }
 .rv-why { font-size: 12.5px; margin-top: 4px; max-width: 34ch; }
-.rv-bar { height: 4px; margin-top: 4px; margin-left: auto; width: 80px; border-radius: 999px; background: var(--border); overflow: hidden; }
+.rv-bar { height: 4px; margin-top: 4px; margin-left: auto; width: 80px; border-radius: 999px; background: var(--border-strong); overflow: hidden; }
 .rv-bar span { display: block; height: 100%; background: var(--success); }
 .rv .bad-text, .svc .bad-text { color: var(--danger); }
 .rv .warn-text { color: var(--warning); }
 .svc .ok-text { color: var(--success); font-weight: 600; }
-.rv-notnow { border: 1px dashed var(--border); border-radius: 10px; padding: 8px 14px; }
+.rv-notnow { border: 1px dashed var(--border-ui); border-radius: 10px; padding: 8px 14px; background: var(--surface-2); margin-top: 6px; }
 .rv-notnow h3 { margin: 4px 0 8px; font-size: 14px; }
 .rv-notnow p { margin: 6px 0; }
 .rv-notnow p .icon { vertical-align: -2px; margin-right: 6px; }

@@ -82,6 +82,12 @@ function whose(o, env) {
   const by = [byLogin ? t('or.by', { name: named(byLogin) }) : null,
     creator || (owner && !byLogin) ? t('ow.whose', { name: named(owner.login, o.owner.name) }) : null].filter(Boolean).join(' · ');
   const login = owner?.login || byLogin;
+  // Someone else's PO (1.86), neither covered nor managed: said so, plainly, beside whose it is.
+  if (!covered && !managed && o.mine === false) {
+    return h('div', { class: 'sub whose', title: login || null, 'data-login': login || null, 'data-testid': 'po-whose' },
+      h('span', { class: 'whose-tag other', 'data-testid': 'not-mine-tag', title: t('or.notMineTip') }, icon('user', { size: 12 }), h('span', { class: 'nm' }, t('or.notMine'))),
+      h('span', { class: 'owner' }, by));
+  }
   if (!covered && !managed) return h('div', { class: 'sub', title: login || null, 'data-login': login || null, 'data-testid': 'po-whose' }, by);
   return h('div', { class: 'sub whose' }, managed ? managedChip() : null,
     covered ? h('span', { class: 'cover-tag', 'data-testid': 'cover-tag', title: t('cv.tagTip', { name: nameOfLogin(covered) }) }, icon('users', { size: 12 }), h('span', { class: 'nm' }, t('cv.tag', { name: nameOfLogin(covered) })))

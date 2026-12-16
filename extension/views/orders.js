@@ -180,14 +180,16 @@ export function renderOrders(ctx, root) {
   // review opens once imported (1.74, ui/receipt-review.js).
   const planImport = companionFilesOn(ctx) ? importPlanButton(ctx, { onImported: () => reviewPlan() }) : null;
   // The review of the plan in use, on Talentia's lists read live (not those kept: 1.66).
+  const planOrders = () => [...(service.orders || []), ...(service.closedOrders?.company === service.scope ? service.closedOrders.orders || [] : [])];
+  // Whose POs it offers (1.86): Mine's (the user's, managed, covered) or Everyone's, as the list shows now.
+  const planWhose = { scope: () => scope, covering: () => covering(), marks: () => allMarks() };
   function reviewPlan({ onWithout = null, live = null } = {}) {
     if (!connected() || !stageReady('active') || keptAt() != null) {
       toast(t('ls.receiveWait'), 'info', 6000);
       return;
     }
     openPlanReview(ctx, {
-      orders: () => [...(service.orders || []), ...(service.closedOrders?.company === service.scope ? service.closedOrders.orders || [] : [])],
-      onDone: afterReceipt(ctx), onWithout, live,
+      orders: planOrders, onDone: afterReceipt(ctx), onWithout, live, whose: planWhose,
     });
   }
   // A plan read live from its service's tab (1.75, ui/service-actions.js): its review opened once Active's lists are read.
@@ -852,9 +854,11 @@ export function renderOrders(ctx, root) {
         syncSelection();
       },
     });
+    // Someone else's PO (1.86: neither the user's, covered nor managed), marked along its row.
+    const whoseOfRow = (r) => (r.o?.mine === false ? (coveredFor(r.o, covering()) ? 'covering' : managedOf(r.o) ? 'managed' : 'other') : null);
     const rowEl = (r, i) => h('tr', {
       'data-po': r.o.number || null, 'data-record': r.kind === 'record' ? r.sent.id : null, 'data-kind': r.kind, 'data-stage': r.stage,
-      'data-poboost': r.sent ? '1' : null, 'data-key': r.key, 'data-stale': r.stale ? '1' : null,
+      'data-poboost': r.sent ? '1' : null, 'data-key': r.key, 'data-stale': r.stale ? '1' : null, 'data-whose': whoseOfRow(r),
       class: `clickable${selected.has(r.key) ? ' selected' : ''}${r.stale ? ' stale' : ''}`, onclick: rowOpener(() => openRow(r)),
     }, h('td', { class: 'sel' }, box(r, i)), ...cols.map((c) => COLUMNS[c].cell(r, env)), h('td', { class: 'actions' }, ...actionsOf(r)));
     // Long lists (1.66): ROWS_STEP rows drawn, ROWS_STEP more as the list scrolls near its end, or all at once; as many as
@@ -1117,8 +1121,7 @@ export function renderOrders(ctx, root) {
     // The receipt plan in use (1.69): what it holds, and its items whose PO the lists read now do not show.
     if (stage === 'active' && planImport) {
       const read = connected() && stageReady('active') && keptAt() == null && service.ordersComplete !== false;
-      const orders = read ? [...(service.orders || []), ...(service.closedOrders?.company === service.scope ? service.closedOrders.orders || [] : [])] : null;
-      const banner = planBanner(ctx, { orders, onReview: read ? () => reviewPlan() : null });
+      const banner = planBanner(ctx, { orders: read ? planOrders() : null, whose: planWhose, onReview: read ? () => reviewPlan() : null });
       if (banner) parts.push(banner);
       if (read && ctx.pendingReview) setTimeout(reviewPending, 0);
     }

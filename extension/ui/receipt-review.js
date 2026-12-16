@@ -15,7 +15,7 @@ import { poKey } from '../lib/po-key.js';
 import { inPlanMonth } from '../lib/companion-plan.js';
 import { poDays } from '../lib/companion-days.js';
 import {
-  buildReview, checkQuantity, lowered, stepped, totalsOf, receiptsOf, leftAfter, lineOverflows, quantityText, summaryText, summaryCounts, enterReceipts,
+  buildReview, scopePlan, planExplicit, checkQuantity, lowered, stepped, totalsOf, receiptsOf, leftAfter, lineOverflows, quantityText, summaryText, summaryCounts, enterReceipts,
   LOWER_REASONS, DEFAULT_LOWER_REASON,
 } from '../lib/receipt-review.js';
 import { allows } from '../lib/services.js';
@@ -39,7 +39,7 @@ let current = null;
 // `onDone()` once something may have been entered; `onWithout()`: this month's receipts without the plan (Receive this
 // month's own screen), offered when given. `live` (1.75): the plan read through its service's tab ({ tabId, request }:
 // the page's offer, told the result).
-export function openPlanReview(ctx, { orders, onDone = null, onWithout = null, live = null } = {}) {
+export function openPlanReview(ctx, { orders, onDone = null, onWithout = null, live = null, whose = null } = {}) {
   if (current?.open) return current;
   // The plan reviewed: read again in place when the user asks (1.79.1, Refresh the plan).
   let plan = planNow(ctx);
@@ -72,7 +72,7 @@ export function openPlanReview(ctx, { orders, onDone = null, onWithout = null, l
       ctx.companionPlan = next;
       await store.set(store.KEYS.companionPlan, next).catch(() => {});
       ctx.planEvents?.dispatchEvent(new Event('change'));
-      openPlanReview(ctx, { orders, onDone, onWithout });
+      openPlanReview(ctx, { orders, onDone, onWithout, whose });
     });
     return null;
   }
@@ -94,6 +94,11 @@ export function openPlanReview(ctx, { orders, onDone = null, onWithout = null, l
     return t(key2 ? 'rpr.title2' : 'rpr.title', { month });
   };
   const qty = (n) => displayNumber(n, lang);
+  // Whose POs are offered (1.86, lib/receipt-review.js scopePlan): Purchase orders' view (`whose`: { scope, covering,
+  // marks }, each read when needed); a plan asked for someone or a PO offers its POs whatever the view.
+  const scopeOpts = () => ({
+    scope: whose?.scope?.() || 'all', covering: whose?.covering?.() || [], marks: whose?.marks?.() || null, explicit: planExplicit(plan),
+  });
   let closed = false;
   let entering = false;
   let sendOpts = () => ({ send: false, blocked: false });
@@ -127,8 +132,10 @@ export function openPlanReview(ctx, { orders, onDone = null, onWithout = null, l
       return;
     }
     const keys = new Map();
+    // Other people's POs left out under Mine (1.86): not read.
+    const left = new Set(scopePlan(plan, { orders: listed, ...scopeOpts() }).others);
     for (const it of plan.items) {
-      if (it.status !== 'approved') continue;
+      if (it.status !== 'approved' || left.has(it)) continue;
       const key = poKey(it.company, it.poNumber);
       const order = listed.find((o) => poKey(o.company, o.number) === key && o.source === 'reception' && String(o.status) === '2');
       if (order && !keys.has(key)) keys.set(key, order);
@@ -175,7 +182,7 @@ export function openPlanReview(ctx, { orders, onDone = null, onWithout = null, l
     if (next.service !== plan.service || next.month !== plan.month) {
       // Another service's or month's plan (a file): its own review, opened anew.
       m.close();
-      openPlanReview(ctx, { orders, onDone, onWithout });
+      openPlanReview(ctx, { orders, onDone, onWithout, whose });
       return;
     }
     plan = next;
@@ -250,10 +257,12 @@ export function openPlanReview(ctx, { orders, onDone = null, onWithout = null, l
   // ----- step 1: the review
 
   function review() {
-    const r = buildReview(plan, { orders: listed, reads, today: todayIso(), names: planNames(ctx, planService) });
+    const r = buildReview(plan, { orders: listed, reads, today: todayIso(), names: planNames(ctx, planService), ...scopeOpts() });
     const state = new Map();
     for (const g of r.groups) {
-      for (const row of g.rows) state.set(row, { ticked: row.state === 'ready', value: row.value, text: row.value == null ? '' : qty(row.value), error: null, reason: DEFAULT_LOWER_REASON });
+      // Someone else's PO (1.86: a covered colleague's, anyone's): shown unticked, ticked only by the user.
+      const own = !g.whose || g.whose.kind === 'own';
+      for (const row of g.rows) state.set(row, { ticked: own && row.state === 'ready', value: row.value, text: row.value == null ? '' : qty(row.value), error: null, reason: DEFAULT_LOWER_REASON });
     }
     const showPeople = r.groups.some((g) => g.rows.some((row) => row.people.length));
     const totals = h('span', { class: 'rv-totals', 'data-testid': 'rv-totals', 'aria-live': 'polite' });
@@ -338,7 +347,11 @@ export function openPlanReview(ctx, { orders, onDone = null, onWithout = null, l
       r.counts.blocked ? chip('blocked', 'bad', 'x', tn('rpr.c.blocked', r.counts.blocked)) : null,
       r.counts.waiting ? chip('waiting', 'muted', 'clock', tn('rpr.c.waiting', r.counts.waiting)) : null,
       r.counts.attention ? chip('attention', 'muted', 'alert', tn('rpr.c.attention', r.counts.attention)) : null,
-      r.counts.notFound ? chip('notFound', 'muted', 'search', tn('rpr.c.notFound', r.counts.notFound)) : null);
+      r.counts.notFound ? chip('notFound', 'muted', 'search', tn('rpr.c.notFound', r.counts.notFound)) : null,
+      r.counts.notMine ? chip('not-mine', 'caution', 'users', tn('rpr.c.notMine', r.counts.notMine)) : null);
+    // Other people's POs shown (1.86): said once, above them; never ticked unless the user ticks them.
+    const notMineBanner = r.counts.notMine ? h('div', { class: 'banner caution', 'data-testid': 'rv-not-mine' }, icon('users'),
+      h('div', { class: 'grow' }, tn('rpr.notMineBanner', r.counts.notMine))) : null;
 
     const groups = r.groups.map((g) => groupBox(g));
     const notNow = notNowBox(r);
@@ -347,7 +360,7 @@ export function openPlanReview(ctx, { orders, onDone = null, onWithout = null, l
       h('div', { class: 'grow' }, t('rpr.refreshBanner')), refreshButton('rv-refresh')) : null;
     m.setContent(h('div', { class: 'rv', 'data-testid': 'rv-review' }, head, refreshBanner, reachSlot,
       h('div', { class: 'banner info', 'data-testid': 'rv-intro' }, icon('info'), h('div', { class: 'grow' }, t('rpr.intro', { service }))),
-      chips, ...groups,
+      chips, notMineBanner, ...groups,
       r.groups.length ? null : h('p', { class: 'muted', 'data-testid': 'rv-nothing' }, t('rpr.nothing')),
       notNow));
     m.setFooter([outboxNote, totals, without, cancel, go].filter(Boolean));
@@ -403,9 +416,13 @@ export function openPlanReview(ctx, { orders, onDone = null, onWithout = null, l
       }) : null;
       const lockNote = h('div', { class: 'banner warn rv-block-note', 'data-testid': 'rv-block-note', role: 'status', hidden: true });
       finalNotes.set(g, lockNote);
-      const box = h('section', { class: 'rv-po card', 'data-testid': 'rv-po', 'data-po': g.number, 'data-company': g.company, 'data-locked': 'false' },
+      const kind = g.whose?.kind || 'own';
+      const box = h('section', {
+        class: `rv-po card${kind !== 'own' ? ' not-mine' : ''}`, 'data-testid': 'rv-po', 'data-po': g.number, 'data-company': g.company, 'data-locked': 'false', 'data-whose': kind,
+      },
         h('div', { class: 'rv-po-head' }, h('label', { class: 'rv-check' }, all),
-          h('b', { class: 'mono' }, g.number), h('b', null, o?.description || ''),
+          h('b', { class: 'mono rv-po-no' }, g.number), h('b', null, o?.description || ''),
+          whoseTag(g),
           h('span', { class: 'muted' }, [o?.supplierName || o?.supplierCode, g.company].filter(Boolean).join(' · ')),
           h('span', { class: 'grow' }), h('span', { class: 'muted' }, amounts)),
         canLock ? h('div', { class: 'rv-block', 'data-testid': 'rv-block-option' },
@@ -523,9 +540,14 @@ export function openPlanReview(ctx, { orders, onDone = null, onWithout = null, l
         toast(t('rpr.notReady', { po: wrong.order.number }), 'bad', 8000);
         return;
       }
+      // Other people's POs ticked (1.86): said before anything is entered, each PO tagged whose it is.
+      const notMine = [...new Set(sel.map((x) => rowGroup.get(x.row)).filter((g) => g?.whose && g.whose.kind !== 'own'))];
       const list = h('span', null, t('rpr.confirmText', { date }),
-        h('ul', { class: 'rb-confirm', 'data-testid': 'rv-confirm-list' }, ...sel.map((x) => h('li', null,
-          h('b', null, t('tl.poNumber', { po: x.row.item.poNumber })), ` · ${x.row.line?.description || x.row.item.lineLabel || ''} · `,
+        notMine.length ? h('div', { class: 'banner caution rv-confirm-others', 'data-testid': 'rv-confirm-not-mine' }, icon('users'),
+          h('div', { class: 'grow' }, tn('rpr.confirmNotMine', notMine.length, { pos: notMine.map((g) => g.number).join(', ') }))) : null,
+        h('ul', { class: 'rb-confirm', 'data-testid': 'rv-confirm-list' }, ...sel.map((x) => h('li', { 'data-whose': rowGroup.get(x.row)?.whose?.kind || 'own' },
+          h('b', null, t('tl.poNumber', { po: x.row.item.poNumber })), ' ', rowGroup.get(x.row)?.whose?.kind !== 'own' ? whoseTag(rowGroup.get(x.row)) : null,
+          ` · ${x.row.line?.description || x.row.item.lineLabel || ''} · `,
           h('b', null, x.row.byAmount ? displayMoney(x.value, lang) : quantityText(x.row.unit, x.value, lang)), ` · ${date}`))));
       // POs locked after it (1.77.1): a red section and a box to tick for each, before anything is entered.
       const lockedOnes = receipts.filter((x) => x.final).map((x) => {
@@ -732,7 +754,7 @@ export function openPlanReview(ctx, { orders, onDone = null, onWithout = null, l
   }
 
   function notNowBox(r) {
-    if (!r.waiting.length && !r.attention.length && !r.notFound.length) return null;
+    if (!r.waiting.length && !r.attention.length && !r.notFound.length && !r.others.length) return null;
     const list = (items) => items.map((it) => `PO ${it.poNumber}${it.lineLabel ? ` · ${it.lineLabel}` : ''} (${it.quantity != null ? quantityText(it.unit, it.quantity, lang) : '—'})`).join(', ');
     return h('div', { class: 'rv-notnow', 'data-testid': 'rv-not-now' },
       h('h3', null, t('rpr.notNow')),
@@ -740,7 +762,19 @@ export function openPlanReview(ctx, { orders, onDone = null, onWithout = null, l
       r.attention.length ? h('p', { 'data-testid': 'rv-attention' }, icon('alert', { size: 14 }), h('b', null, t('rpr.attention')), ' ',
         r.attention.map((it) => `PO ${it.poNumber}: ${reasonText(it.reason)}`).join(' · ')) : null,
       r.notFound.length ? h('p', { 'data-testid': 'rv-not-found' }, icon('search', { size: 14 }), h('b', null, t('rpr.notFound')), ' ',
-        ...notFoundParts(ctx, r.notFound, (items) => [...new Set(items.map((it) => t('rpr.notFoundPo', { po: it.poNumber, company: it.company })))].join(', '))) : null);
+        ...notFoundParts(ctx, r.notFound, (items) => [...new Set(items.map((it) => t('rpr.notFoundPo', { po: it.poNumber, company: it.company })))].join(', '))) : null,
+      // Other people's POs, left out under Mine (1.86): counted, never read nor received from here.
+      r.others.length ? h('p', { 'data-testid': 'rv-others' }, icon('users', { size: 14 }), h('b', null, tn('rpr.others', r.others.length, { pos: r.counts.othersPos })), ' ', t('rpr.othersWhy')) : null);
+  }
+
+  // Whose a PO shown is when not the user's (1.86): "Covering · <name>" or "Not yours · <name>".
+  function whoseTag(g) {
+    const w = g?.whose;
+    if (!w || w.kind === 'own') return null;
+    const name = w.name || nameOfLogin(w.kind === 'covering' ? w.code : w.login) || w.login || '—';
+    const text = w.kind === 'covering' ? t('rpr.whose.covering', { name }) : t('rpr.whose.other', { name });
+    return h('span', { class: `whose-tag ${w.kind}`, 'data-testid': 'rv-whose', 'data-kind': w.kind, title: t(w.kind === 'covering' ? 'rpr.whose.coveringTip' : 'rpr.whose.otherTip', { name }) },
+      icon(w.kind === 'covering' ? 'users' : 'user', { size: 12 }), h('span', { class: 'nm' }, text));
   }
 
   // A reason's values as said: quantities in the user's format.
