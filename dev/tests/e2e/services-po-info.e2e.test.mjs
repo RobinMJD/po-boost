@@ -292,20 +292,21 @@ test('a receipt entered by hand on a PO of the kept plan: the plan read again, a
 });
 
 test('the PO page\'s Refresh (1.83) on a PO of the kept plan: the plan read again live (never If-None-Match); a PO outside it: not', async () => {
-  const plans = tracker.callsTo('/api/po-boost/receipt-plan').length;
+  // Live reads only: the plan's quiet reads after a receipt (its ETag first) may run meanwhile, the live one queued after.
+  const liveReads = () => tracker.callsTo('/api/po-boost/receipt-plan').filter((c) => c.headers['if-none-match'] === undefined).length;
+  const live = liveReads();
   const pd = await openPo('97701');
   await pd.getByTestId('po-refresh-btn').click();
-  await until(() => tracker.callsTo('/api/po-boost/receipt-plan').length > plans, { what: 'the kept plan read again', timeout: 30000 });
-  assert.equal(tracker.callsTo('/api/po-boost/receipt-plan').at(-1).headers['if-none-match'], undefined, 'read live');
+  await until(() => liveReads() > live, { what: 'the kept plan read again live', timeout: 30000 });
   await until(async () => (await pd.getByTestId('po-refresh-btn').getAttribute('aria-disabled')) !== 'true', { what: 'the refresh done', timeout: 30000 });
   assert.equal(await pd.getByTestId('po-refresh-failed').isVisible(), false);
   // 97702: no item of the plan on it.
-  const after = tracker.callsTo('/api/po-boost/receipt-plan').length;
+  const after = liveReads();
   const other = await openPo('97702');
   await other.getByTestId('po-refresh-btn').click();
   await until(async () => (await other.getByTestId('po-refresh-btn').getAttribute('aria-disabled')) !== 'true', { what: 'the refresh done', timeout: 30000 });
   await new Promise((r) => setTimeout(r, 500));
-  assert.equal(tracker.callsTo('/api/po-boost/receipt-plan').length, after);
+  assert.equal(liveReads(), after);
   assert.deepEqual(scriptErrors, []);
 });
 
