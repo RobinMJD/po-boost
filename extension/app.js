@@ -4,6 +4,7 @@ import { findFinanceEntry } from './lib/talentia/portal.js';
 import { createSignIn } from './lib/sign-in.js';
 import { createAuthTabs } from './lib/auth-tab.js';
 import { createMoneyMask } from './ui/money-mask.js';
+import { followPage as followSyncedPage } from './lib/profile-sync-page.js';
 import { VdocService, pruneKnown } from './lib/vdoc/service.js';
 import { withLastSeen } from './lib/lifecycle.js';
 import { marksOf, matchFingerprints, resolvePending, withDescriptions } from './lib/marks.js';
@@ -162,6 +163,8 @@ ctx.moneyMask = createMoneyMask({
     ctx.onMaskChange?.();
   },
 });
+// Sync between computers (1.85): this page's own choices (amounts hidden, the company chosen) synced too. Not the demo's.
+if (!DEMO) followSyncedPage({ store, mask: ctx.moneyMask });
 
 // The browser's data changed (another tab, what Talentia's lists said saved, a month marked, a lock): the page shown
 // reads it again once things settle, once for all the keys written together (1.64.1). `kind`: 'local' (drafts, sends,

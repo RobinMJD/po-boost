@@ -11,6 +11,7 @@ import { anywayHash } from './lib/service-popup.js';
 import {
   connectedServices, serviceAt, serviceById, wantsPage, originPattern, pageScriptOf, requestOf, REQUEST_KEY, BUSY_KEY, TABS_KEY, READY_KEY, READY_EVENT, RATES_KEY, MANIFESTS_KEY, OFF_KEY, offerLive, offerBeat, offOf,
 } from './lib/service-state.js';
+import { createProfileSync } from './lib/profile-sync-run.js';
 
 const APP_URL = chrome.runtime.getURL('app.html');
 const INSECURE = CONFIG.environment === 'development' || CONFIG.insecure === true;
@@ -401,6 +402,25 @@ async function fromExtension(msg) {
   return null;
 }
 
+// ---------- sync between computers (1.85, lib/profile-sync-run.js) ----------
+// Off until turned on in Settings & help, Data. Then once a day, as the browser starts when the last sync is more than a
+// day old, when another computer synced, and on "Sync now". Only through the browser's own sync (chrome.storage.sync).
+const profileSync = createProfileSync({ insecure: INSECURE });
+const PROFILE_SYNC_OPS = { on: () => profileSync.turnOn(), off: () => profileSync.turnOff(), now: () => profileSync.run('now'), status: () => profileSync.status(), remove: () => profileSync.removeCopy() };
+async function profileSyncAsked(msg) {
+  const op = PROFILE_SYNC_OPS[msg.op];
+  if (!op) return null;
+  const result = await op();
+  return { result, status: msg.op === 'status' ? result : await profileSync.status() };
+}
+chrome.runtime.onStartup.addListener(() => { profileSync.onStart().catch(() => {}); });
+chrome.alarms.onAlarm.addListener((alarm) => { profileSync.onAlarm(alarm.name).catch(() => {}); });
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === 'local') profileSync.onLocalChanged(changes);
+  else if (area === 'sync') profileSync.onSyncChanged(changes).catch(() => {});
+});
+profileSync.onStart().catch(() => {});
+
 // Every message checked: PO Boost's own id, then either a page script on an allowed service's tab (top frame) or one of
 // PO Boost's own pages; anything else is ignored. No other extension or site can send (externally_connectable: none).
 chrome.runtime.onMessage.addListener((msg, sender, respond) => {
@@ -408,6 +428,7 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
   const fromOwnPage = typeof sender.url === 'string' && sender.url.startsWith(EXT_URL);
   let work = null;
   if (fromOwnPage && ['svc-request', 'svc-result', 'svc-progress', 'svc-open', 'svc-follow'].includes(msg.kind)) work = fromExtension(msg);
+  else if (fromOwnPage && msg.kind === 'profile-sync') work = profileSyncAsked(msg);
   else if (!fromOwnPage && ['svc-ready', 'svc-hello', 'svc-offer'].includes(msg.kind) && sender.tab?.id > 0 && sender.frameId === 0 && typeof sender.url === 'string') work = fromPage(msg, sender);
   if (!work) return false;
   work.then((answer) => respond(answer ?? null), () => respond(null));

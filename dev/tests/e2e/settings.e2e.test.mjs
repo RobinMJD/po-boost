@@ -41,7 +41,7 @@ test('each setting in the tab of what it is about, each tab saying what it is fo
   const where = {
     you: ['general-card', 'demo-card'], org: ['conn-card', 'org-card', 'companies-card', 'services-card'], features: ['interface-card'],
     orders: ['lists-card', 'renew-card', 'tags-card'], receipts: ['receipts-card', 'icon-card', 'plan-card'], finance: ['finance-card'],
-    data: ['backup-card', 'reset-card'], help: ['settings-whats-new', 'shortcuts-card', 'diag-card', 'about-card'],
+    data: ['profile-sync-card', 'backup-card', 'reset-card'], help: ['settings-whats-new', 'shortcuts-card', 'diag-card', 'about-card'],
   };
   for (const id of TABS) {
     await app.getByTestId(`settings-tab-${id}`).click();
@@ -52,6 +52,10 @@ test('each setting in the tab of what it is about, each tab saying what it is fo
     assert.equal(await app.evaluate(() => location.hash), id === 'you' ? '#settings' : `#settings?tab=${id}`);
     await shot(`v174-settings-${id}`);
   }
+  // Sync between computers (1.85): not in the demo.
+  await app.getByTestId('settings-tab-data').click();
+  assert.equal(await app.getByTestId('profile-sync-on').isDisabled(), true);
+  await app.getByTestId('profile-sync-demo').waitFor();
   // Receipt plans: the demo's service gives them.
   await app.getByTestId('settings-tab-receipts').click();
   assert.equal(await app.getByTestId('plan-service').innerText(), 'From Demo consumption tracker');

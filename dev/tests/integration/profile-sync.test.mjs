@@ -1,0 +1,359 @@
+// Sync between computers (1.85): two browser profiles, each with its own local data, sharing one browser sync area
+// (a fake chrome.storage.sync with its limits). Made-up data.
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { createProfileSync } from '../../../extension/lib/profile-sync-run.js';
+import { SYNC_KEYS, LAYERS_KEY } from '../../../extension/lib/profile-sync-data.js';
+import { META_KEY, isSyncKey, itemBytes } from '../../../extension/lib/profile-sync.js';
+import { KEYS } from '../../../extension/lib/store.js';
+import { ORG_KEY } from '../../../extension/lib/org-config.js';
+import { composeOrg, newSource, parseOrgAddition } from '../../../extension/lib/org-merge.js';
+
+const PO = '999001|90001';
+const H = 3600000;
+
+function fakeSync({ quota = 102400 } = {}) {
+  const data = {};
+  const listeners = [];
+  return {
+    data,
+    listeners,
+    writes: 0,
+    async get() { return structuredClone(data); },
+    async set(items) {
+      const next = { ...data, ...structuredClone(items) };
+      if (Object.entries(next).reduce((n, [k, v]) => n + itemBytes(k, v), 0) > quota) throw new Error('QUOTA_BYTES quota exceeded');
+      this.writes += 1;
+      Object.assign(data, structuredClone(items));
+      for (const fn of listeners) fn(Object.fromEntries(Object.entries(items).map(([k, v]) => [k, { newValue: v }])));
+    },
+    async remove(keys) { for (const k of [keys].flat()) delete data[k]; },
+    async getBytesInUse() { return Object.entries(data).reduce((n, [k, v]) => n + itemBytes(k, v), 0); },
+  };
+}
+
+function fakeLocal(initial = {}) {
+  const data = structuredClone(initial);
+  return {
+    data,
+    async get(keys) { return structuredClone(Object.fromEntries([keys].flat().filter((k) => Object.hasOwn(data, k)).map((k) => [k, data[k]]))); },
+    async updateMany(keys, fn) {
+      const cur = structuredClone(Object.fromEntries(keys.filter((k) => Object.hasOwn(data, k)).map((k) => [k, data[k]])));
+      const changes = fn(cur) || {};
+      for (const [k, v] of Object.entries(changes)) if (keys.includes(k)) data[k] = structuredClone(v);
+      return changes;
+    },
+  };
+}
+
+function fakeAlarms() {
+  const set = {};
+  return { set, async get(n) { return set[n]; }, async create(n, o) { set[n] = o; }, async clear(n) { delete set[n]; } };
+}
+
+function computer(sync, initial, clock, name, limits) {
+  const local = fakeLocal(initial);
+  const alarms = fakeAlarms();
+  const ps = createProfileSync({ sync, local, alarms, locks: null, now: () => clock.t, deviceName: () => name, ...(limits ? { limits } : {}) });
+  return { local, alarms, ps };
+}
+
+const template = (id, description) => ({ id, name: `Template ${id}`, createdAt: 1, draft: { id: `t-${id}`, description, lines: [] } });
+
+describe('sync between two computers (1.85)', () => {
+  it('off by default: nothing read, nothing written', async () => {
+    const sync = fakeSync();
+    const clock = { t: Date.UTC(2026, 10, 2, 9) };
+    const a = computer(sync, { [KEYS.settings]: { lang: 'fr' } }, clock, 'Chrome · macOS');
+    assert.deepEqual(await a.ps.run('now'), { off: true });
+    assert.deepEqual(await a.ps.onStart(), null);
+    assert.deepEqual(sync.data, {});
+    assert.deepEqual(a.alarms.set, {});
+  });
+
+  it('brings one computer\'s settings and work to the other, combines both, and follows deletions', async () => {
+    const sync = fakeSync();
+    const clock = { t: Date.UTC(2026, 10, 2, 9) };
+    const a = computer(sync, {
+      [KEYS.settings]: { lang: 'fr', dense: true, covering: ['jdoe'] },
+      [KEYS.poNotes]: { [PO]: { text: 'Call ACME first', at: 1 } },
+      [KEYS.templates]: [template('a1', 'ACME licences')],
+      [KEYS.marks]: { tags: [{ id: 'tg1', name: 'Urgent', color: 'red' }], pos: { [PO]: { fav: true, tags: ['tg1'] } } },
+      [SYNC_KEYS.page]: { hideMoney: true, prefs: { 'orders.company': '999001', 'finance.company': null } },
+    }, clock, 'Chrome · macOS');
+    const b = computer(sync, { [KEYS.settings]: { lang: 'en', dense: false }, [SYNC_KEYS.page]: { hideMoney: false, prefs: { 'orders.company': ['999002'] } } }, clock, 'Edge · Windows');
+
+    await a.ps.turnOn();
+    assert.ok(sync.data[META_KEY], 'the copy is written');
+    assert.ok(a.alarms.set['profile-sync'], 'the daily alarm is set');
+    assert.ok(Object.keys(sync.data).every(isSyncKey));
+
+    clock.t += H;
+    const status = await b.ps.turnOn();
+    assert.equal(status.on, true);
+    assert.equal(status.lastSync.ok, true);
+    // A's values were synced first: they stay over what B had before it turned sync on; B's screen setting stays its own.
+    assert.equal(b.local.data[KEYS.settings].lang, 'fr');
+    assert.equal(b.local.data[KEYS.settings].dense, false);
+    assert.deepEqual(b.local.data[KEYS.settings].covering, ['jdoe']);
+    assert.equal(b.local.data[KEYS.poNotes][PO].text, 'Call ACME first');
+    assert.deepEqual(b.local.data[KEYS.templates].map((x) => x.id), ['a1']);
+    assert.equal(b.local.data[KEYS.marks].pos[PO].fav, true);
+    assert.equal(b.local.data[SYNC_KEYS.page].hideMoney, true);
+    // Company choices: both kept (B keeps a list).
+    assert.deepEqual([...b.local.data[SYNC_KEYS.page].prefs['orders.company']].sort(), ['999001', '999002']);
+
+    // Both change the same note before syncing again: both texts kept, on both.
+    clock.t += H;
+    a.local.data[KEYS.poNotes] = { [PO]: { text: 'Call ACME first. Asked for a quote.', at: clock.t } };
+    await a.ps.stampLocal();
+    clock.t += H;
+    b.local.data[KEYS.poNotes] = { [PO]: { text: 'Call ACME first. Waiting for the invoice.', at: clock.t } };
+    await b.ps.stampLocal();
+    await a.ps.run('now');
+    await b.ps.run('now');
+    await a.ps.run('now');
+    const noteA = a.local.data[KEYS.poNotes][PO].text;
+    assert.equal(noteA, b.local.data[KEYS.poNotes][PO].text);
+    assert.match(noteA, /Asked for a quote\.\n\n— Depuis Edge · Windows, le \d{4}-\d{2}-\d{2} —\nCall ACME first\. Waiting for the invoice\.$/);
+
+    // A template deleted on A goes from B too.
+    clock.t += H;
+    a.local.data[KEYS.templates] = [];
+    await a.ps.run('now');
+    await b.ps.run('now');
+    assert.deepEqual(b.local.data[KEYS.templates], []);
+    // Nothing else changed: the copy is not written again.
+    const writes = sync.writes;
+    await b.ps.run('now');
+    assert.equal(sync.writes, writes);
+  });
+
+  it('a draft sent on one computer is removed from the other; one that is not sent follows', async () => {
+    const sync = fakeSync();
+    const clock = { t: Date.UTC(2026, 10, 2, 9) };
+    const draft = { id: 'd1', description: 'ACME licences', lines: [] };
+    const a = computer(sync, { [KEYS.drafts]: { d1: draft, d2: { id: 'd2', description: 'ACME support', lines: [] } }, [KEYS.history]: [], [KEYS.activeDraft]: null }, clock, 'A');
+    const b = computer(sync, {}, clock, 'B');
+    await a.ps.turnOn();
+    clock.t += H;
+    await b.ps.turnOn();
+    assert.deepEqual(Object.keys(b.local.data[KEYS.drafts]).sort(), ['d1', 'd2']);
+    // A sends d1 (its history then names it); B edits it meanwhile.
+    clock.t += H;
+    a.local.data[KEYS.history] = [{ draftId: 'd1', number: '90001' }];
+    await a.ps.run('now');
+    clock.t += H;
+    b.local.data[KEYS.drafts].d1 = { ...draft, description: 'ACME licences, 3 more' };
+    await b.ps.run('now');
+    assert.deepEqual(Object.keys(b.local.data[KEYS.drafts]), ['d2']);
+    // Never written back where it was sent, and the history never touched.
+    await a.ps.run('now');
+    assert.deepEqual(a.local.data[KEYS.history], [{ draftId: 'd1', number: '90001' }]);
+    assert.ok(a.local.data[KEYS.drafts].d1, 'the sent draft stays as it was where it was sent');
+  });
+
+  it('the organization settings the user added on one computer are added on the other, never their Talentia', async () => {
+    const sync = fakeSync();
+    const clock = { t: Date.UTC(2026, 10, 2, 9) };
+    const raw = { format: 'po-boost-organization', version: 2, name: 'Example org', talentia: { url: 'https://acme.finance.talentiacloud.com', signInName: 'acme' }, receipts: { fiscalYearStart: 1, validationDay: 2 } };
+    const base = { source: newSource('file', { label: 'org.json' }), raw };
+    const mine = { source: newSource('manual', { role: 'added', id: 'add-1' }), raw: parseOrgAddition({ version: 2, receipts: { validationDay: 5 } }).raw };
+    const withMine = composeOrg([base, mine]);
+    const only = composeOrg([base]);
+    assert.ok(!withMine.problems && !only.problems);
+    const a = computer(sync, { [ORG_KEY]: withMine.settings, [LAYERS_KEY]: [base, mine] }, clock, 'A');
+    const b = computer(sync, { [ORG_KEY]: only.settings, [LAYERS_KEY]: [base] }, clock, 'B');
+    await a.ps.turnOn();
+    clock.t += H;
+    await b.ps.turnOn();
+    assert.equal(b.local.data[ORG_KEY].receipts.validationDay, 5);
+    assert.equal(b.local.data[LAYERS_KEY].length, 2);
+    assert.equal(b.local.data[ORG_KEY].talentia.url, raw.talentia.url);
+
+    // Another Talentia on a third computer: those settings are not its own, and stay in the copy for the others.
+    const otherRaw = { ...raw, talentia: { url: 'https://other.finance.talentiacloud.com', signInName: 'other' } };
+    const other = composeOrg([{ source: newSource('file', { label: 'o.json' }), raw: otherRaw }]);
+    const c = computer(sync, { [ORG_KEY]: other.settings, [LAYERS_KEY]: [{ source: newSource('file', { label: 'o.json' }), raw: otherRaw }] }, clock, 'C');
+    clock.t += H;
+    await c.ps.turnOn();
+    assert.equal(c.local.data[ORG_KEY].receipts.validationDay, 2);
+    clock.t += H;
+    a.local.data[KEYS.settings] = { lang: 'fr' };
+    await a.ps.run('now');
+    assert.equal(a.local.data[ORG_KEY].receipts.validationDay, 5);
+  });
+
+  it('a copy being written elsewhere is left for a minute; one of a newer PO Boost is never overwritten', async () => {
+    const sync = fakeSync();
+    const clock = { t: Date.UTC(2026, 10, 2, 9) };
+    const a = computer(sync, { [KEYS.settings]: { lang: 'fr' } }, clock, 'A');
+    await a.ps.turnOn();
+    const meta = sync.data[META_KEY];
+    sync.data[META_KEY] = { ...meta, sum: 'f'.repeat(64) };
+    clock.t += H;
+    const r = await a.ps.run('now');
+    assert.equal(r.error, 'damaged');
+    assert.ok(a.alarms.set['profile-sync-soon']);
+    // Still so after ten minutes: written again from this computer's data.
+    clock.t += 11 * 60000;
+    const again = await a.ps.run('now');
+    assert.equal(again.ok, true);
+    assert.equal(sync.data[META_KEY].sum !== 'f'.repeat(64), true);
+    sync.data[META_KEY] = { ...sync.data[META_KEY], v: 99 };
+    const writes = sync.writes;
+    assert.equal((await a.ps.run('now')).error, 'newer');
+    assert.equal(sync.writes, writes);
+  });
+
+  it('turned off: no alarm, no ledger; the copy deleted only when asked, and only PO Boost\'s', async () => {
+    const sync = fakeSync();
+    sync.data.otherExtension = { keep: 1 };
+    const clock = { t: Date.UTC(2026, 10, 2, 9) };
+    const a = computer(sync, { [KEYS.settings]: { lang: 'fr' } }, clock, 'A');
+    await a.ps.turnOn();
+    await a.ps.turnOff();
+    assert.deepEqual(a.alarms.set, {});
+    assert.equal(a.local.data[SYNC_KEYS.ledger], null);
+    assert.ok(sync.data[META_KEY]);
+    await a.ps.removeCopy();
+    assert.deepEqual(Object.keys(sync.data), ['otherExtension']);
+  });
+
+  it('a full sync space: the least needed parts left out, said; then an error, the data here untouched', async () => {
+    const clock = { t: Date.UTC(2026, 10, 2, 9) };
+    const noise = () => Array.from(crypto.getRandomValues(new Uint8Array(3000)), (x) => x.toString(36)).join('');
+    const drafts = Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`d${i}`, { id: `d${i}`, description: noise(), lines: [] }]));
+    const sync = fakeSync();
+    const a = computer(sync, { [KEYS.settings]: { lang: 'fr' }, [KEYS.drafts]: drafts }, clock, 'A');
+    const r = await a.ps.turnOn();
+    assert.equal(r.lastSync.ok, true);
+    assert.deepEqual(r.lastSync.leftOut, ['drafts']);
+    assert.ok(r.lastSync.bytes < 90000);
+    const tiny = fakeSync({ quota: 300 });
+    const b = computer(tiny, { [KEYS.settings]: { lang: 'fr' } }, clock, 'B');
+    const s = await b.ps.turnOn();
+    assert.equal(s.lastSync.ok, false);
+    assert.equal(b.local.data[KEYS.settings].lang, 'fr');
+  });
+
+  it('a draft sent elsewhere while open here goes once it is no longer the one open', async () => {
+    const sync = fakeSync();
+    const clock = { t: Date.UTC(2026, 10, 2, 9) };
+    const dD = { id: 'dD', description: 'ACME licences', lines: [] };
+    const dE = { id: 'dE', description: 'ACME support', lines: [] };
+    const b = computer(sync, { [KEYS.drafts]: { dD, dE }, [KEYS.history]: [], [KEYS.activeDraft]: 'dD' }, clock, 'B');
+    const a = computer(sync, { [KEYS.history]: [] }, clock, 'A');
+    await b.ps.turnOn();
+    clock.t += H;
+    await a.ps.turnOn();
+    assert.ok(a.local.data[KEYS.drafts].dD);
+    clock.t += H;
+    delete a.local.data[KEYS.drafts].dD;
+    a.local.data[KEYS.history] = [{ draftId: 'dD', number: '90001' }];
+    await a.ps.run('now');
+    clock.t += H;
+    await b.ps.run('now');
+    assert.ok(b.local.data[KEYS.drafts].dD, 'kept while it is open');
+    clock.t += H;
+    b.local.data[KEYS.activeDraft] = 'dE';
+    await b.ps.run('daily');
+    assert.deepEqual(Object.keys(b.local.data[KEYS.drafts]), ['dE']);
+    await a.ps.run('daily');
+    assert.equal(a.local.data[KEYS.drafts].dD, undefined);
+  });
+
+  it('what this computer\'s limits leave out is not deleted from the others', async () => {
+    const sync = fakeSync();
+    const clock = { t: Date.UTC(2026, 10, 2, 9) };
+    const six = (p) => Array.from({ length: 6 }, (_, i) => `${p}${i + 1}`);
+    const a = computer(sync, { [KEYS.settings]: { lang: 'en', covering: six('a') } }, clock, 'A');
+    const b = computer(sync, { [KEYS.settings]: { lang: 'en', covering: six('b') } }, clock, 'B');
+    await a.ps.turnOn();
+    clock.t += H;
+    await b.ps.turnOn();
+    for (let i = 0; i < 3; i += 1) {
+      clock.t += H;
+      await b.ps.run('daily');
+      await a.ps.run('daily');
+    }
+    for (const id of six('a')) assert.ok(a.local.data[KEYS.settings].covering.includes(id), id);
+    for (const id of six('b')) assert.ok(b.local.data[KEYS.settings].covering.includes(id), id);
+  });
+
+  it('a copy too big for both: written in turn at most once a day, not each time the other syncs', async () => {
+    const sync = fakeSync();
+    const clock = { t: Date.UTC(2026, 10, 2, 9) };
+    const noise = () => Array.from(crypto.getRandomValues(new Uint8Array(2000)), (x) => x.toString(36)[0]).join('');
+    const limits = { total: 102400, item: 8192, budget: 3000, chunk: 7000, margin: 0 };
+    const a = computer(sync, { [KEYS.templates]: [template('a1', noise())] }, clock, 'A', limits);
+    const b = computer(sync, { [KEYS.templates]: [template('b1', noise())] }, clock, 'B', limits);
+    await a.ps.turnOn();
+    clock.t += H;
+    const joined = await b.ps.turnOn();
+    assert.deepEqual(joined.lastSync.leftOut, ['templates']);
+    const writes = sync.writes;
+    for (let i = 0; i < 4; i += 1) {
+      clock.t += 60000;
+      await a.ps.run('soon');
+      await b.ps.run('soon');
+    }
+    assert.equal(sync.writes, writes);
+  });
+
+  it('a copy too big for one computer only: the other follows without writing it back', async () => {
+    const sync = fakeSync();
+    const clock = { t: Date.UTC(2026, 10, 2, 9) };
+    const noise = () => Array.from(crypto.getRandomValues(new Uint8Array(4000)), (x) => x.toString(36)[0]).join('');
+    const limits = { total: 102400, item: 8192, budget: 3000, chunk: 7000, margin: 0 };
+    const a = computer(sync, { [KEYS.templates]: [template('a1', noise())] }, clock, 'A', limits);
+    const b = computer(sync, { [KEYS.settings]: { lang: 'en' } }, clock, 'B', limits);
+    assert.deepEqual((await a.ps.turnOn()).lastSync.leftOut, ['templates']);
+    clock.t += H;
+    await b.ps.turnOn();
+    clock.t += 60000;
+    await a.ps.run('soon');
+    const writes = sync.writes;
+    for (let i = 0; i < 4; i += 1) {
+      clock.t += 60000;
+      await b.ps.run('soon');
+      await a.ps.run('soon');
+    }
+    assert.equal(sync.writes, writes);
+  });
+
+  it('a draft sent here while sync was off goes from the other computers once it is on again', async () => {
+    const sync = fakeSync();
+    const clock = { t: Date.UTC(2026, 10, 2, 9) };
+    const dD = { id: 'dD', description: 'ACME licences', lines: [] };
+    const b = computer(sync, { [KEYS.drafts]: { dD }, [KEYS.history]: [], [KEYS.activeDraft]: null }, clock, 'B');
+    const a = computer(sync, { [KEYS.history]: [], [KEYS.activeDraft]: null }, clock, 'A');
+    await b.ps.turnOn();
+    clock.t += H;
+    await a.ps.turnOn();
+    assert.ok(a.local.data[KEYS.drafts].dD);
+    await a.ps.turnOff();
+    delete a.local.data[KEYS.drafts].dD;
+    a.local.data[KEYS.history] = [{ draftId: 'dD', number: '90001' }];
+    clock.t += H;
+    await a.ps.turnOn();
+    for (let i = 0; i < 3; i += 1) {
+      clock.t += H;
+      await a.ps.run('daily');
+      await b.ps.run('daily');
+    }
+    assert.equal(b.local.data[KEYS.drafts].dD, undefined);
+    assert.equal(a.local.data[KEYS.drafts].dD, undefined);
+  });
+
+  it('a copy of a later format, whatever its shape, is never overwritten', async () => {
+    const sync = fakeSync();
+    const clock = { t: Date.UTC(2026, 10, 2, 9) };
+    sync.data[META_KEY] = { v: 2, n: 100, sum: 0 };
+    const a = computer(sync, { [KEYS.settings]: { lang: 'fr' } }, clock, 'A');
+    assert.equal((await a.ps.turnOn()).lastSync.error, 'newer');
+    clock.t += 11 * 60000;
+    assert.equal((await a.ps.run('now')).error, 'newer');
+    assert.equal(sync.writes, 0);
+  });
+});

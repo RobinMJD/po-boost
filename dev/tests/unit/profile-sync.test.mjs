@@ -1,0 +1,274 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  stamp, mergeCollection, dropExpired, compareVersions, encodeDoc, decodeDoc, fitDoc, staleKeys, emptyDoc, SyncCopyError,
+  META_KEY, chunkKey, DAY_MS, TOMB_DAYS, SYNC_FORMAT,
+} from '../../../extension/lib/profile-sync.js';
+import { collectionNamed, combineNotes, LEAVE_OUT, COLLECTIONS, DATA_KEYS, SYNC_KEYS } from '../../../extension/lib/profile-sync-data.js';
+import { KEYS } from '../../../extension/lib/store.js';
+import { exchangePage } from '../../../extension/lib/profile-sync-page.js';
+import { usePrefsStorage, PREFS_KEY } from '../../../extension/lib/prefs-memory.js';
+import { deviceNameOf, stateOf } from '../../../extension/lib/profile-sync-run.js';
+
+const T0 = Date.UTC(2026, 10, 2, 9, 0);
+const H = 3600000;
+const PO = '999001|90001';
+
+// One computer's collection: its ledger stamped as its values are, then merged with the synced copy's items.
+function side(device, col, values, ledger = undefined, t = T0) {
+  return stamp(ledger, { [col]: { items: values } }, { now: t, device }).ledger[col];
+}
+
+describe('profile sync: versions and stamping', () => {
+  it('stamps the values as sync is turned on (m), then each change and deletion as it happens', () => {
+    const first = stamp(undefined, { notes: { items: { [PO]: 'a' } } }, { now: T0, device: 'dA' });
+    assert.equal(first.stamped, 1);
+    assert.equal(first.ledger.notes[PO].m, 1);
+    const same = stamp(first.ledger, { notes: { items: { [PO]: 'a' } } }, { now: T0 + H, device: 'dA' });
+    assert.equal(same.stamped, 0);
+    const edited = stamp(first.ledger, { notes: { items: { [PO]: 'b' } } }, { now: T0 + H, device: 'dA' });
+    assert.equal(edited.ledger.notes[PO].m, undefined);
+    assert.equal(edited.ledger.notes[PO].t, T0 + H);
+    const gone = stamp(edited.ledger, { notes: { items: {} } }, { now: T0 + 2 * H, device: 'dA' });
+    assert.equal(gone.ledger.notes[PO].z, 1);
+  });
+
+  it('a real change beats one stamped as sync was turned on; between two of those, the older stays', () => {
+    assert.ok(compareVersions({ t: 1, d: 'a' }, { t: 9, d: 'b', m: 1 }) > 0);
+    assert.ok(compareVersions({ t: 1, d: 'a', m: 1 }, { t: 9, d: 'b', m: 1 }) > 0);
+    assert.ok(compareVersions({ t: 1, d: 'a' }, { t: 9, d: 'b' }) < 0);
+    assert.ok(compareVersions({ t: 1, d: 'a', z: 1, s: 1 }, { t: 9, d: 'b' }) > 0);
+  });
+});
+
+describe('profile sync: merging', () => {
+  it('the newest change wins, a deletion included, and only what changes here is applied', () => {
+    const remote = { [PO]: { t: T0 + 2 * H, d: 'dB', x: 'from B' }, '999001|90002': { t: T0 + 3 * H, d: 'dB', z: 1 } };
+    const ledger = side('dA', 'notes', { [PO]: 'from A', '999001|90002': 'old' });
+    const r = mergeCollection({ ledger, values: { [PO]: 'from A', '999001|90002': 'old' }, remote, rule: {}, device: 'dA' });
+    assert.deepEqual(r.apply, { [PO]: 'from B', '999001|90002': undefined });
+    assert.equal(r.items['999001|90002'].z, 1);
+  });
+
+  it('a value here that is newer stays, and is what the copy then holds', () => {
+    let ledger = side('dA', 'rates', { [PO]: 1.1 });
+    ledger = stamp({ rates: ledger }, { rates: { items: { [PO]: 1.2 } } }, { now: T0 + 5 * H, device: 'dA' }).ledger.rates;
+    const r = mergeCollection({ ledger, values: { [PO]: 1.2 }, remote: { [PO]: { t: T0 + H, d: 'dB', x: 1.3 } }, device: 'dA' });
+    assert.deepEqual(r.apply, {});
+    assert.equal(r.items[PO].x, 1.2);
+  });
+
+  it('a note changed on two computers since the last sync keeps both texts, with where and when the newer was written', () => {
+    const notes = collectionNamed('notes');
+    // Synced once: both agree on "start".
+    const base = mergeCollection({ ledger: side('dA', 'notes', { [PO]: 'start' }), values: { [PO]: 'start' }, remote: {}, device: 'dA' });
+    const ledgerA = stamp({ notes: base.ledger }, { notes: { items: { [PO]: 'start, A' } } }, { now: T0 + H, device: 'dA' }).ledger.notes;
+    const remote = { [PO]: { t: T0 + 2 * H, d: 'dB', x: 'start, B' } };
+    const env = { lang: 'en', deviceName: (id) => (id === 'dB' ? 'Edge · Windows' : 'Chrome · macOS') };
+    const r = mergeCollection({ ledger: ledgerA, values: { [PO]: 'start, A' }, remote, rule: notes, device: 'dA', env });
+    const text = r.apply[PO];
+    assert.match(text, /^start, A\n\n— From Edge · Windows, \d{4}-\d{2}-\d{2} —\nstart, B$/);
+    // The other computer then gets the same text: nothing more to combine.
+    const again = mergeCollection({ ledger: r.ledger, values: { [PO]: text }, remote: r.items, rule: notes, device: 'dA', env });
+    assert.deepEqual(again.apply, {});
+  });
+
+  it('an edit beats a deletion for notes, and a text holding the other is kept as it is', () => {
+    assert.equal(combineNotes({ z: 1, t: 2, d: 'a' }, { x: 'kept', t: 1, d: 'b' }), 'kept');
+    assert.equal(combineNotes({ x: 'abc and more', t: 1, d: 'a' }, { x: 'abc', t: 2, d: 'b' }), 'abc and more');
+    assert.match(combineNotes({ x: 'un', t: 1, d: 'a' }, { x: 'deux', t: 2, d: 'b' }, { lang: 'fr' }), /— Depuis un autre ordinateur, le \d{4}-\d{2}-\d{2} —/);
+  });
+
+  it('joining: what was synced first stays over what another computer had before it turned sync on', () => {
+    const ledgerB = side('dB', 'prefs', { lang: 'en' }, undefined, T0 + DAY_MS);
+    const remote = { lang: { t: T0, d: 'dA', m: 1, x: 'fr' } };
+    const r = mergeCollection({ ledger: ledgerB, values: { lang: 'en' }, remote, device: 'dB' });
+    assert.deepEqual(r.apply, { lang: 'fr' });
+  });
+
+  it('a draft sent on one computer never comes back, even edited later on another', () => {
+    const drafts = collectionNamed('drafts');
+    const draft = { id: 'd1', description: 'ACME licences', lines: [] };
+    const stored = { [KEYS.drafts]: { d1: draft }, [KEYS.history]: [{ draftId: 'd1' }] };
+    const read = drafts.read(stored);
+    assert.deepEqual(read.items, {});
+    assert.ok(read.sent.has('d1'));
+    const ledgerA = stamp({ drafts: { d1: { t: T0, d: 'dA', h: 'x', b: 'x' } } }, { drafts: read }, { now: T0 + H, device: 'dA' }).ledger.drafts;
+    assert.equal(ledgerA.d1.s, 1);
+    const sentItem = { ...ledgerA.d1 };
+    delete sentItem.h;
+    // B edited it after A sent it: still removed on B.
+    const ledgerB = side('dB', 'drafts', { d1: { ...draft, description: 'ACME licences, more' } }, { drafts: { d1: { t: T0, d: 'dA', h: 'y', b: 'y' } } }, T0 + 2 * H);
+    const r = mergeCollection({ ledger: ledgerB, values: { d1: { ...draft, description: 'ACME licences, more' } }, remote: { d1: sentItem }, rule: drafts, device: 'dB' });
+    assert.ok(Object.hasOwn(r.apply, 'd1') && r.apply.d1 === undefined);
+    // Written back: removed, unless it is the draft open there.
+    const next = { [KEYS.drafts]: { d1: draft }, [KEYS.history]: [], [KEYS.journals]: {}, [KEYS.activeDraft]: null };
+    drafts.write(next, { apply: r.apply });
+    assert.deepEqual(next[KEYS.drafts], {});
+    const open = { [KEYS.drafts]: { d1: draft }, [KEYS.history]: [], [KEYS.journals]: {}, [KEYS.activeDraft]: 'd1' };
+    drafts.write(open, { apply: r.apply });
+    assert.ok(open[KEYS.drafts].d1);
+  });
+
+  it('a draft whose send reached Talentia is never written, whatever the copy says', () => {
+    const drafts = collectionNamed('drafts');
+    const next = { [KEYS.drafts]: {}, [KEYS.history]: [], [KEYS.journals]: { d2: { phase: 'header_created' } }, [KEYS.activeDraft]: null };
+    drafts.write(next, { apply: { d2: { id: 'd2', description: 'ACME' } } });
+    assert.deepEqual(next[KEYS.drafts], {});
+  });
+
+  it('old tombstones are dropped after their time; a sent draft\'s are kept a year', () => {
+    const items = { a: { t: T0, d: 'x', z: 1 }, b: { t: T0, d: 'x', z: 1, s: 1 }, c: { t: T0, d: 'x', x: 1 } };
+    const later = dropExpired(items, T0 + (TOMB_DAYS + 1) * DAY_MS);
+    assert.deepEqual(Object.keys(later).sort(), ['b', 'c']);
+    assert.equal(dropExpired(items, T0 + DAY_MS), items);
+  });
+});
+
+describe('profile sync: company choices (one code, or a list from 1.84)', () => {
+  const page = collectionNamed('page');
+  const companies = collectionNamed('companies');
+  const both = (a, b) => {
+    const la = side('dA', 'page', page.read(a).items);
+    const ra = mergeCollection({ ledger: la, values: page.read(a).items, remote: {}, device: 'dA' });
+    const later = T0 + H;
+    const lb = stamp({ page: side('dB', 'page', { 'orders.company|*': 1 }) }, { page: { items: page.read(b).items } }, { now: later, device: 'dB' }).ledger.page;
+    return mergeCollection({ ledger: lb, values: page.read(b).items, remote: ra.items, device: 'dB' });
+  };
+
+  it('reads a single code and a list alike, and "all" as its own element', () => {
+    assert.deepEqual(Object.keys(page.read({ [SYNC_KEYS.page]: { prefs: { 'orders.company': '999001' } } }).items).filter((k) => k.startsWith('orders')), ['orders.company|999001']);
+    assert.deepEqual(Object.keys(page.read({ [SYNC_KEYS.page]: { prefs: { 'orders.company': ['999001', '999002'] } } }).items).filter((k) => k.startsWith('orders')), ['orders.company|999001', 'orders.company|999002']);
+    assert.deepEqual(Object.keys(page.read({ [SYNC_KEYS.page]: { prefs: {} } }).items).filter((k) => k.startsWith('orders')), ['orders.company|*']);
+  });
+
+  it('reads a choice kept by an earlier version or by an address as 1.84 does: "all", "A,B"', () => {
+    const codes = (v) => Object.keys(page.read({ [SYNC_KEYS.page]: { prefs: { 'orders.company': v } } }).items).filter((k) => k.startsWith('orders'));
+    assert.deepEqual(codes('all'), ['orders.company|*']);
+    assert.deepEqual(codes(''), ['orders.company|*']);
+    assert.deepEqual(codes(null), ['orders.company|*']);
+    assert.deepEqual(codes([]), ['orders.company|*']);
+    assert.deepEqual(codes('999002,999001'), ['orders.company|999001', 'orders.company|999002']);
+  });
+
+  it('combines the codes chosen on both computers, back as 1.84 keeps them: sorted, null for all', () => {
+    const r = both({ [SYNC_KEYS.page]: { prefs: { 'orders.company': '999002' } } }, { [SYNC_KEYS.page]: { prefs: { 'orders.company': ['999001'] } } });
+    const list = { [SYNC_KEYS.page]: { hideMoney: false, prefs: { 'orders.company': ['999001'] } } };
+    page.write(list, { items: r.items, apply: r.apply });
+    assert.deepEqual(list[SYNC_KEYS.page].prefs['orders.company'], ['999001', '999002']);
+    const one = { [SYNC_KEYS.page]: { hideMoney: false, prefs: { 'orders.company': '999001' } } };
+    page.write(one, { items: { ...r.items }, apply: { 'orders.company|999002': 1 } });
+    assert.deepEqual(one[SYNC_KEYS.page].prefs['orders.company'], ['999001', '999002']);
+    const all = { [SYNC_KEYS.page]: { hideMoney: false, prefs: { 'orders.company': ['999001'] } } };
+    page.write(all, { items: { 'orders.company|*': { v: 1, t: T0 + 3 * H, d: 'dA' } }, apply: { 'orders.company|*': 1 } });
+    assert.equal(all[SYNC_KEYS.page].prefs['orders.company'], null);
+  });
+
+  it('the page bridge: a single code kept by an earlier version goes out as a list, a synced list comes back as 1.84 keeps it', async () => {
+    const mem = new Map();
+    const storage = { getItem: (k) => (mem.has(k) ? mem.get(k) : null), setItem: (k, v) => mem.set(k, String(v)), removeItem: (k) => mem.delete(k) };
+    const data = { [SYNC_KEYS.state]: { on: true } };
+    const get = async (k, d) => (k in data ? structuredClone(data[k]) : d);
+    const update = async (k, fn, d) => { data[k] = fn(k in data ? data[k] : d); };
+    mem.set(PREFS_KEY, JSON.stringify({ 'orders.company': '999001', 'finance.company': 'all' }));
+    usePrefsStorage(storage);
+    try {
+      assert.equal(await exchangePage({ get, update, storage }), 'sent');
+      assert.deepEqual(data[SYNC_KEYS.page].prefs, { 'orders.company': ['999001'], 'finance.company': null });
+      data[SYNC_KEYS.page] = { hideMoney: false, prefs: { 'orders.company': ['999002', '999001'], 'finance.company': ['999003'] } };
+      assert.equal(await exchangePage({ get, update, storage }), 'applied');
+      const kept = JSON.parse(mem.get(PREFS_KEY));
+      assert.deepEqual(kept['orders.company'], ['999001', '999002']);
+      assert.deepEqual(kept['finance.company'], ['999003']);
+      assert.equal(await exchangePage({ get, update, storage }), '');
+    } finally {
+      usePrefsStorage(null);
+    }
+  });
+
+  it('"all" chosen after every code wins; "all" as sync was turned on does not', () => {
+    const items = { '999001': { t: T0, d: 'a', x: 1 }, '*': { t: T0 + H, d: 'b', x: 1 } };
+    const next = { [KEYS.settings]: { companies: ['999001'] } };
+    companies.write(next, { items, apply: { '*': 1 } });
+    assert.equal(next[KEYS.settings].companies, null);
+    const joined = { [KEYS.settings]: { companies: null } };
+    companies.write(joined, { items: { ...items, '*': { t: T0 + H, d: 'b', m: 1, x: 1 } }, apply: { '999001': 1 } });
+    assert.deepEqual(joined[KEYS.settings].companies, ['999001']);
+  });
+});
+
+describe('profile sync: the synced copy', () => {
+  const doc = (n = 3) => ({
+    ...emptyDoc(), at: T0, by: 'dA', devices: { dA: { name: 'Chrome · macOS', at: T0 } },
+    c: { notes: Object.fromEntries(Array.from({ length: n }, (_, i) => [`999001|${90000 + i}`, { t: T0, d: 'dA', x: `note ${i} ${'x'.repeat(i % 50)}` }])) },
+  });
+
+  it('is gzipped in parts with a checksum, and read back the same', async () => {
+    const d = doc(800);
+    const enc = await encodeDoc(d, { chunk: 1000 });
+    assert.ok(enc.meta.n > 1);
+    const { doc: back } = await decodeDoc(enc.items);
+    assert.deepEqual(back.c, d.c);
+  });
+
+  it('a part missing or not matching its checksum is damaged; a later format is never overwritten', async () => {
+    const enc = await encodeDoc(doc(800), { chunk: 1000 });
+    const missing = { ...enc.items };
+    delete missing[chunkKey(1)];
+    await assert.rejects(decodeDoc(missing), (e) => e instanceof SyncCopyError && e.code === 'damaged');
+    const changed = { ...enc.items, [chunkKey(0)]: `A${enc.items[chunkKey(0)].slice(1)}` };
+    await assert.rejects(decodeDoc(changed), (e) => e.code === 'damaged');
+    const newer = { ...enc.items, [META_KEY]: { ...enc.meta, v: SYNC_FORMAT + 1 } };
+    await assert.rejects(decodeDoc(newer), (e) => e.code === 'newer');
+    assert.deepEqual(await decodeDoc({}), { doc: null, meta: null });
+  });
+
+  it('leaves whole collections out, the least needed first, when it does not fit', async () => {
+    const big = { ...doc(5), c: { ...doc(5).c, drafts: { d1: { t: T0, d: 'dA', x: { blob: crypto.getRandomValues(new Uint8Array(6000)).join(',') } } } } };
+    const small = (await encodeDoc(doc(5))).bytes;
+    const fitted = await fitDoc(big, small + 500, LEAVE_OUT);
+    assert.deepEqual(fitted.leftOut, ['drafts']);
+    assert.ok(fitted.encoded.bytes <= small + 500);
+    await assert.rejects(fitDoc(big, 10, LEAVE_OUT), (e) => e.code === 'full');
+  });
+
+  it('removes the parts no longer used', async () => {
+    const before = { [META_KEY]: {}, [chunkKey(0)]: 'a', [chunkKey(1)]: 'b', other: 1 };
+    assert.deepEqual(staleKeys(before, { [META_KEY]: {}, [chunkKey(0)]: 'a' }), [chunkKey(1)]);
+  });
+});
+
+describe('profile sync: what is synced', () => {
+  it('never reads or writes what Talentia holds, nor what waits to be written to it', () => {
+    for (const k of [KEYS.listSnapshot, KEYS.listSnapshotFull, KEYS.exportCache, 'companionExportCache', 'listSnapshotFull', KEYS.people, KEYS.receipts, KEYS.ledger, KEYS.serviceOutbox, 'poLinkPending', 'poLinkCache', 'poOwnerCache', 'companyChoices']) {
+      assert.ok(!DATA_KEYS.includes(k), k);
+    }
+    assert.deepEqual([...LEAVE_OUT].sort(), COLLECTIONS.map((c) => c.name).filter((n) => n !== 'budgetLines').sort());
+  });
+
+  it('the preferences: the ones the user sets, never this screen\'s', () => {
+    const prefs = collectionNamed('prefs');
+    const { items } = prefs.read({ [KEYS.settings]: { lang: 'fr', dense: true, finance: { fyStart: 4 } } });
+    assert.deepEqual(items, { lang: 'fr', 'finance.fyStart': 4 });
+    const next = { [KEYS.settings]: { lang: 'fr', dense: true, finance: { fyStart: 4, other: 1 } } };
+    prefs.write(next, { apply: { lang: 'en', 'finance.fyStart': 7 } });
+    assert.deepEqual(next[KEYS.settings], { lang: 'en', dense: true, finance: { fyStart: 7, other: 1 } });
+  });
+
+  it('names a computer by its browser and system only', () => {
+    assert.equal(deviceNameOf('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/130.0 Safari/537.36 Edg/130.0'), 'Edge · Windows');
+    assert.equal(deviceNameOf('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/130.0 Safari/537.36'), 'Chrome · macOS');
+    assert.deepEqual(stateOf(undefined), { on: false, deviceId: '', lastSync: null });
+  });
+});
+
+describe('sync texts (1.85)', () => {
+  it('in their own keys, EN and FR alike, none taken from another screen', async () => {
+    const { PROFILE_SYNC_EN, PROFILE_SYNC_FR } = await import('../../../extension/lib/i18n-profile-sync.js');
+    const { _dictionaries } = await import('../../../extension/lib/i18n.js');
+    assert.deepEqual(Object.keys(PROFILE_SYNC_FR).sort(), Object.keys(PROFILE_SYNC_EN).sort());
+    assert.ok(Object.keys(PROFILE_SYNC_EN).every((k) => k.startsWith('psync.')));
+    assert.equal(_dictionaries.en['ps.title'], 'Summary · {name}');
+    assert.equal(_dictionaries.fr['ps.title'], 'Synthèse · {name}');
+  });
+});

@@ -4,7 +4,7 @@
 
 PO Boost is a Microsoft Edge extension for people who buy through Talentia Finance. It works through your own Talentia session and Talentia's own pages, with checks and shortcuts around them: the same work, just faster and nicer.
 
-Current version: **v1.84.0**
+Current version: **v1.85.0**
 
 ![PO Boost's purchase orders, by stage](store/assets/en/1-purchase-orders.png)
 
@@ -76,7 +76,7 @@ See [`docs/organization-settings.sample.json`](docs/organization-settings.sample
 
 - PO Boost has no server of its own and no analytics, tracking or advertising.
 - It talks only to the addresses in your organization settings, through your own session, and to the address of a settings file when you load one from a link.
-- What it keeps (drafts, templates, purchase orders sent, receipts entered, notes, follow-ups, colleagues' names, preferences) stays in your browser. Backups are encrypted with a password you choose.
+- What it keeps (drafts, templates, purchase orders sent, receipts entered, notes, follow-ups, colleagues' names, preferences) stays in your browser. Backups are encrypted with a password you choose. *Sync between my computers* (1.85, off by default) brings your own settings and work, never what Talentia holds, to your other computers through your browser's own sync: no server, no sign-in of its own.
 - It never sees a password. It reads Talentia's session cookies only to keep a one-way digest of them, so that a receipt page left open after a crash is closed in the right session.
 - Every write to Talentia (a purchase order, a receipt, a cancellation, a file, a shared note, an owner) happens only after you confirm it, and is checked on Talentia's own lists afterwards. A few reads change Talentia's state as its own pages do, without asking, and save nothing: checking whether a locked purchase order still is (or reading its lines when Talentia offers no view of it) opens its receipt page and leaves it at once (*Abandonner*); a receipt page left open by a crash is left at the next start; opening a purchase order's view (for its lines, its notes or its owner, also ahead of time and in a gentle background scan) makes Talentia keep its shared notes there. [SECURITY.md](SECURITY.md) says when, and why.
 - It opens only the two purchase order functions of Talentia and, for colleagues' names, its list of users (when your account may), keeping only each login and name. The `alarms` permission and the optional `notifications` permission (asked for only when you turn the reminder on) keep the counts on its toolbar icon current and show an optional reminder (off by default); nothing is sent anywhere.

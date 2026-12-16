@@ -1,6 +1,7 @@
 // English / French UI strings. Keys are grouped by screen.
 import { dateFormat, localeOf } from './format.js';
 import { BUDGETS_EN, BUDGETS_FR } from './i18n-budgets.js';
+import { PROFILE_SYNC_EN, PROFILE_SYNC_FR } from './i18n-profile-sync.js';
 
 const en = {
   'app.name': 'PO Boost',
@@ -1218,6 +1219,9 @@ const en = {
   'pl.copy': 'Copy diagnostics',
   'pl.copied': 'Diagnostics copied: counts only.',
   'df.partialTip': 'Read in part:',
+  'wn.1850.sync': '**Sync between my computers.** *Settings & help → Data & backups → Sync between my computers*: turn it on on each computer that should share your PO Boost data, through your browser\u2019s own sync (signed in, with sync on). It is off until you turn it on. It runs once a day, when the browser starts after a day without one, soon after another computer synced, and when you click **Sync now**; the card says when it last ran.',
+  'wn.1850.merge': '**Combined, not overwritten.** Each setting, note, draft, template, tag or budget line keeps its latest change, whichever computer made it. A note edited on both computers keeps both texts. A company filter keeps every company chosen on either computer. A draft sent to Talentia is never brought back. When the copy is too big, the card says what was left out.',
+  'wn.1850.private': '**Only what Talentia does not hold.** Purchase orders, receipts, people, budgets read from VDoc and everything waiting for Talentia stay on each computer: each computer reads them from Talentia itself. A sync never writes to Talentia. Turn it off, or delete the synced copy, from the same card.',
   'wn.1840.companies': '**Several companies in a filter.** The company filter of Purchase orders and of the Finance pages now has a checkbox for each company, **Only this one** beside each and **All companies** on top: tick any set of them. The filter says what is chosen plainly: one company by its code, two by theirs, more by their number (*3 companies*). What you tick counts once the list closes, so a long list is filtered once. An export of a page filtered on some companies names them in its file.',
   'wn.1840.kept': '**Your choice is kept.** A company filter you chose before (one company, or all of them) stays as it was. The Finance pages share one choice, the address of Purchase orders keeps it, and a reload too.',
   'wn.1830.topbar': '**The PO page\'s top bar.** The star, the tags (chips with **+**, folding into **+N** on a narrow window) and when the PO was last read from Talentia now sit at the top of its page, beside **✕**.',
@@ -5743,6 +5747,9 @@ const fr = {
   'pl.copy': 'Copier le diagnostic',
   'pl.copied': 'Diagnostic copié\u00a0: des chiffres seulement.',
   'df.partialTip': 'Lu en partie\u00a0:',
+  'wn.1850.sync': '**Synchroniser mes ordinateurs.** *Paramètres et aide → Données et sauvegardes → Synchroniser mes ordinateurs*\u00a0: activez-la sur chaque ordinateur qui doit partager vos données PO Boost, par la synchronisation de votre navigateur (connecté, synchronisation activée). Elle reste désactivée tant que vous ne l\u2019activez pas. Elle a lieu une fois par jour, au démarrage du navigateur après un jour sans, peu après la synchronisation d\u2019un autre ordinateur, et quand vous cliquez **Synchroniser maintenant**\u00a0; la carte dit quand elle a eu lieu.',
+  'wn.1850.merge': '**Combinées, pas écrasées.** Chaque paramètre, note, brouillon, modèle, étiquette ou ligne budgétaire garde sa dernière modification, quel que soit l\u2019ordinateur. Une note modifiée sur les deux ordinateurs garde les deux textes. Un filtre de société garde toutes les sociétés choisies sur l\u2019un ou l\u2019autre. Un brouillon envoyé dans Talentia ne revient jamais. Quand la copie est trop grande, la carte dit ce qui a été laissé de côté.',
+  'wn.1850.private': '**Seulement ce que Talentia n\u2019a pas.** Les commandes, réceptions, personnes, budgets lus dans VDoc et tout ce qui attend Talentia restent sur chaque ordinateur\u00a0: chacun les lit lui-même dans Talentia. Une synchronisation n\u2019écrit jamais dans Talentia. Désactivez-la, ou supprimez la copie synchronisée, depuis la même carte.',
   'wn.1840.companies': '**Plusieurs sociétés dans un filtre.** Le filtre de société des Commandes et des pages Finance a maintenant une case par société, **Seulement celle-ci** à côté de chacune et **Toutes les sociétés** en haut\u00a0: cochez celles que vous voulez. Le filtre dit simplement ce qui est choisi\u00a0: une société par son code, deux par les leurs, plus par leur nombre (*3 sociétés*). Ce que vous cochez compte une fois la liste fermée, pour qu’une longue liste ne soit filtrée qu’une fois. L’export d’une page filtrée sur certaines sociétés les nomme dans son fichier.',
   'wn.1840.kept': '**Votre choix est gardé.** Un filtre de société choisi avant (une société, ou toutes) reste tel quel. Les pages Finance partagent un même choix, l’adresse des Commandes le garde, et un rechargement aussi.',
   'wn.1830.topbar': '**La barre du haut de la page d’une commande.** L’étoile, les étiquettes (pastilles avec **+**, regroupées en **+N** dans une fenêtre étroite) et le moment de la dernière lecture dans Talentia sont maintenant en haut de sa page, à côté de **✕**.',
@@ -9055,6 +9062,8 @@ const fr = {
 // Budgets from VDoc's ledger (1.80): its texts kept in their own file.
 Object.assign(en, BUDGETS_EN);
 Object.assign(fr, BUDGETS_FR);
+Object.assign(en, PROFILE_SYNC_EN);
+Object.assign(fr, PROFILE_SYNC_FR);
 
 const dictionaries = { en, fr };
 let current = 'en';

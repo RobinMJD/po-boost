@@ -1,0 +1,81 @@
+// End-to-end test of the sync between computers (1.85, lib/profile-sync*.js, ui/profile-sync.js): off until turned on in
+// Settings & help, Data; turned on, this computer's copy written to the browser's own sync (chrome.storage.sync), only
+// PO Boost's keys; another computer's newer change brought here by "Sync now"; turned off, no more syncs, the copy kept;
+// deleted when asked. In the demo, not offered. Against the local Talentia mock (signed in), in Chrome for Testing.
+// Run: node --test --test-concurrency=1 tests/e2e/profile-sync.e2e.test.mjs   (from po-boost/dev).
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { startMockTalentia } from '../../mock-talentia/server.mjs';
+import { openPoBoost, until } from '../helpers/e2e.mjs';
+
+let mock;
+let app;
+let extId;
+let closeBrowser;
+const scriptErrors = [];
+const syncArea = () => app.evaluate(() => chrome.storage.sync.get(null));
+const settings = () => app.evaluate(async () => (await chrome.storage.local.get('settings')).settings || {});
+
+before(async () => {
+  mock = await startMockTalentia({ port: 0, autoSignedIn: true });
+  ({ app, extId, close: closeBrowser } = await openPoBoost({ name: 'profile-sync', build: { base: mock.url }, errors: scriptErrors }));
+  if (process.env.E2E_MOTION) await app.emulateMedia({ reducedMotion: 'no-preference' });
+  await app.getByTestId('welcome').waitFor({ timeout: 20000 });
+  await app.getByTestId('welcome-advanced').click();
+  await app.waitForFunction(() => document.querySelector('[data-testid="session-pill"]')?.dataset.status === 'connected', null, { timeout: 30000 });
+});
+
+after(async () => {
+  await closeBrowser?.();
+  await mock?.close();
+});
+
+test('off by default; turned on, synced; another computer\'s change brought by Sync now; off, then the copy deleted', async () => {
+  await app.goto(`chrome-extension://${extId}/app.html#settings?tab=data`);
+  const card = app.getByTestId('settings-data').getByTestId('profile-sync-card');
+  await card.waitFor();
+  const box = card.getByTestId('profile-sync-on');
+  await until(async () => !(await box.isDisabled()), { what: 'the switch ready' });
+  assert.equal(await box.isChecked(), false);
+  assert.match(await card.getByTestId('profile-sync-status').innerText(), /stays on this computer/);
+  assert.equal(await card.getByTestId('profile-sync-now').isVisible(), false);
+  assert.deepEqual(await syncArea(), {});
+
+  // Turned on: synced at once, the time as yyyy-MM-dd HH:mm; only PO Boost's keys in the browser's sync.
+  await box.check();
+  const status = card.getByTestId('profile-sync-status');
+  await until(async () => /Last sync \d{4}-\d{2}-\d{2} \d{2}:\d{2}/.test(await status.innerText()), { what: 'the first sync' });
+  await card.getByTestId('profile-sync-now').waitFor();
+  assert.match(await card.getByTestId('profile-sync-notes').innerText(), /shown to the others as "Chrome/);
+  const keys = Object.keys(await syncArea());
+  assert.ok(keys.includes('pbSync.meta'));
+  assert.ok(keys.every((k) => k.startsWith('pbSync.')), keys.join());
+
+  // Another computer: its newer separator in the copy. Sync now brings it here.
+  await app.evaluate(async () => {
+    const m = await import('./lib/profile-sync.js');
+    const { doc } = await m.decodeDoc(await chrome.storage.sync.get(null));
+    const t = Date.now() + 1000;
+    doc.c.prefs = { ...(doc.c.prefs || {}), csvSeparator: { t, d: 'dzzzzother', x: ';' } };
+    doc.devices.dzzzzother = { name: 'Edge · Windows', at: t };
+    Object.assign(doc, { at: t, by: 'dzzzzother' });
+    await chrome.storage.sync.set((await m.encodeDoc(doc)).items);
+  });
+  await card.getByTestId('profile-sync-now').click();
+  await until(async () => (await settings()).csvSeparator === ';', { what: 'the change brought here' });
+  await until(async () => /1 change from your other computers/.test(await status.innerText()), { what: 'the change said' });
+
+  // Turned off: the copy stays for the other computers; deleted when asked (turned on again to show the button).
+  await box.uncheck();
+  await until(async () => /stays on this computer/.test(await status.innerText()), { what: 'off' });
+  assert.ok((await syncArea())['pbSync.meta']);
+  assert.equal(await app.evaluate(async () => (await chrome.alarms.getAll()).filter((a) => a.name.startsWith('profile-sync')).length), 0);
+  await box.check();
+  await card.getByTestId('profile-sync-remove').waitFor();
+  await until(async () => /Last sync/.test(await status.innerText()), { what: 'synced again' });
+  await card.getByTestId('profile-sync-remove').click();
+  await app.getByRole('dialog').getByRole('button', { name: 'Delete the synced copy' }).click();
+  await until(async () => !(await syncArea())['pbSync.meta'], { what: 'the copy deleted' });
+  assert.equal((await settings()).csvSeparator, ';', 'the data here untouched');
+  assert.deepEqual(scriptErrors, []);
+});
