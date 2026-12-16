@@ -3899,7 +3899,9 @@ test('a long list (1.66): its first 100 rows drawn, more as it scrolls or all at
   await app.waitForFunction(() => document.querySelectorAll('[data-testid="talentia-table"] tbody tr[data-key]').length >= 200, null, { timeout: 10000 });
   assert.deepEqual(await auditUi(app), [], 'a long list');
   await shot(app, '15e-orders-long-list');
-  await app.getByTestId('orders-show-all').click();
+  // Then all at once: pressed in the page, as the list may draw its next rows (or the rest) under the pointer while it is
+  // still scrolled to its end on a slower machine.
+  await app.evaluate(() => document.querySelector('[data-testid="orders-show-all"]')?.click());
   await app.getByTestId('orders-more').waitFor({ state: 'detached' });
   assert.equal(await drawnRows(), 230);
   // Read ahead while the pointer rests on a row: its receipts ("Révision"), never its view (opening it moves the PO's
