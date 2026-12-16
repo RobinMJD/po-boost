@@ -5,15 +5,12 @@
 import { isoDay } from './days.js';
 import { roundMoney } from './format.js';
 import { TalentiaError, ErrorKind } from './talentia/http.js';
+import { lineCodes, lineRefOf } from './budget-ledger.js';
 
-// A budget code as written in a label: two to five capitals, two to five capitals, three to six digits, between dashes
-// ("ABC-GR-00094"). Generic: any organization writing its codes so is read; others are not.
-export const BUDGET_CODE_RE = /\b[A-Z]{2,5}-[A-Z]{2,5}-\d{3,6}\b/g;
-// The budget codes of a line: those its label names, else those of its PO's description; ", " between them.
-export function budgetCodes(lineLabel, poLabel) {
-  const of = (text) => [...new Set(String(text ?? '').match(BUDGET_CODE_RE) || [])];
-  const own = of(lineLabel);
-  return (own.length ? own : of(poLabel)).join(', ');
+// The budget line IDs of a line, ", " between them: only as the organization's `budgets.lineRef` says (`ref`:
+// lib/budget-ledger.js lineRefOf); without one, the line's *Référence externe* as it is. No code shape is assumed here.
+export function budgetCodes(line, poLabel, ref = lineRefOf(null)) {
+  return lineCodes({ reference: line?.reference, label: line?.description }, poLabel, ref).join(', ');
 }
 
 const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
@@ -33,10 +30,11 @@ export const lineColumns = (t) => [
   { header: t('xl.col.realisation'), type: 'date' }, { header: t('xl.col.budget'), type: 'text' }, { header: t('xl.col.note'), type: 'text' },
 ];
 
-// A line's cells (`line`: lib/talentia/service.js lineOfRow; `index`: its place, from 0; `poLabel`: its PO's description).
+// A line's cells (`line`: lib/talentia/service.js lineOfRow; `index`: its place, from 0; `poLabel`: its PO's description;
+// `ref`: the organization's budget line IDs, lib/budget-ledger.js lineRefOf).
 // What is left: its amount less what it received; in quantity, from that amount at its unit price (Talentia's own
 // quantity received can lag when receipts were entered by amount), else its quantity less Talentia's quantity received.
-export function lineCells(line, index, poLabel) {
+export function lineCells(line, index, poLabel, ref) {
   const quantity = num(line.quantity);
   const price = num(line.unitPrice);
   const amount = num(line.amount);
@@ -44,13 +42,13 @@ export function lineCells(line, index, poLabel) {
   const leftAmount = roundMoney(Math.max(0, amount - receivedAmount));
   const leftQty = quantity > 0 && price > 0 ? round3(Math.max(0, quantity - receivedAmount / price)) : round3(Math.max(0, quantity - num(line.receivedQuantity)));
   return [index + 1, String(line.id || ''), String(line.item || ''), String(line.description || ''), quantity, String(line.unit || ''), price, amount,
-    num(line.receivedQuantity), receivedAmount, leftQty, leftAmount, isoDay(line.realizationDate) || '', budgetCodes(line.description, poLabel), ''];
+    num(line.receivedQuantity), receivedAmount, leftQty, leftAmount, isoDay(line.realizationDate) || '', budgetCodes(line, poLabel, ref), ''];
 }
 
 // The table of lines: `head` a table of the POs (its columns, and a row per PO in `rows`' order: ui/po-columns.js
-// exportTable), `rows` the list's rows, `linesOf(row)` → { lines (null: none read), missing }. One row per line, the PO's
+// exportTable), `rows` the list's rows, `linesOf(row)` → { lines (null: none read), missing }, `ref` (lineRefOf). One row per line, the PO's
 // cells repeated; a PO without line rows keeps one, its line cells empty and its note saying why. `t`: the texts.
-export function linesTable({ name, head, rows, linesOf, t }) {
+export function linesTable({ name, head, rows, linesOf, t, ref }) {
   const empty = lineColumns(t).map(() => '');
   const out = [];
   rows.forEach((r, i) => {
@@ -62,7 +60,7 @@ export function linesTable({ name, head, rows, linesOf, t }) {
       out.push([...head.rows[i], ...note]);
       return;
     }
-    lines.forEach((l, k) => out.push([...head.rows[i], ...lineCells(l, k, r.o?.description)]));
+    lines.forEach((l, k) => out.push([...head.rows[i], ...lineCells(l, k, r.o?.description, ref)]));
   });
   return { name, columns: [...head.columns, ...lineColumns(t)], rows: out };
 }

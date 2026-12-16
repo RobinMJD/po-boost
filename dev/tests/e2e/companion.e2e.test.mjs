@@ -9,7 +9,7 @@ import { mkdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { startMockTalentia } from '../../mock-talentia/server.mjs';
 import { mockOrganization } from '../../mock-talentia/organization.mjs';
-import { openPoBoost, localDay, localMonth, until } from '../helpers/e2e.mjs';
+import { openPoBoost, localDay, localMonth, until, planGeneratedAt } from '../helpers/e2e.mjs';
 
 let mock;
 let app;
@@ -60,7 +60,7 @@ const orderOf = (po) => mock.state.orders.find((o) => o.raw.numeroEngagement ===
 function planFile() {
   const item = (ref, po, fields) => ({ ref, revision: 1, company: '100001', poNumber: po, lineId: po === '97105' ? '90009999' : lineOf(po), unit: 'day', ...fields });
   return {
-    schema: 'companion.receipt-plan', version: 1, month, generatedAt: `${today}T07:30:00Z`, closesOn: lastDay, futureField: 'ignored',
+    schema: 'companion.receipt-plan', version: 1, month, generatedAt: planGeneratedAt(), closesOn: lastDay, futureField: 'ignored',
     items: [
       item('rp_a', '97101', { status: 'approved', quantity: 6, lineReceivedAtPlan: 5, components: { approvedThisMonth: 6, carriedOver: 0, advanceUsed: 0 }, people: [{ ref: 'p_1', name: 'Jane ROE' }] }),
       item('rp_b', '97102', { status: 'approved', quantity: 3, lineReceivedAtPlan: 0 }),
@@ -147,7 +147,7 @@ test('a receipt plan imported: its review opens (ready, blocked, waiting, not fo
   // Its review opens at once (1.74), each line checked against Talentia.
   const review = app.getByTestId('review-dialog');
   await review.getByTestId('rv-review').waitFor({ timeout: 30000 });
-  assert.match(await review.getByTestId('rv-source').innerText(), /From Example tracker · receipt-plan\.json · plan of \d{4}-\d{2}-\d{2} 07:30/);
+  assert.match(await review.getByTestId('rv-source').innerText(), /From Example tracker · receipt-plan\.json · plan of \d{4}-\d{2}-\d{2} \d{2}:\d{2}/);
   assert.equal(await review.getByTestId('rv-chip-ready').innerText(), '1 line ready · 6 days');
   assert.equal(await review.getByTestId('rv-chip-blocked').innerText(), '1 line blocked');
   assert.equal(await review.getByTestId('rv-chip-waiting').innerText(), '1 waiting for approval');

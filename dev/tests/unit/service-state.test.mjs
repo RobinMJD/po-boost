@@ -40,7 +40,9 @@ describe('the outbox', () => {
     assert.equal(outboxOf(many, now).length, OUTBOX_LIMITS.entries);
     assert.equal(outboxOf([entry('old', { at: now - (OUTBOX_LIMITS.days + 1) * 864e5 })], now).length, 0);
     assert.equal(outboxOf([{ ref: 'rp_a', planned: 6, received: 5, at: now }], now).length, 0);
-    const out = withEntries([entry('a'), entry('b')], [entry('a', { status: 'sent' })], now);
+    // waitingOf keeps 90 days from the real clock: these entries are made now, so the test holds on any date.
+    const live = Date.now();
+    const out = withEntries([entry('a', { at: live }), entry('b', { at: live })], [entry('a', { status: 'sent', at: live })], live);
     assert.deepEqual(out.map((e) => [e.key, e.status]), [['b', 'waiting'], ['a', 'sent']]);
     assert.deepEqual(waitingOf(out, 'example-tracker').map((e) => e.key), ['b']);
     assert.deepEqual(waitingOf(out, 'other').map((e) => e.key), []);

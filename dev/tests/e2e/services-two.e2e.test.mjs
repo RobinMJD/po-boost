@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import { startMockTalentia } from '../../mock-talentia/server.mjs';
 import { mockOrganization } from '../../mock-talentia/organization.mjs';
 import { startMockTracker } from '../../mock-tracker/server.mjs';
-import { openPoBoost, localDay, localMonth, until } from '../helpers/e2e.mjs';
+import { openPoBoost, localDay, localMonth, until, planGeneratedAt } from '../helpers/e2e.mjs';
 
 let mock;
 let first;
@@ -34,7 +34,7 @@ const ORDERS = [
 ];
 const lineOf = (po) => String(mock.state.orders.find((o) => o.raw.numeroEngagement === po).lines[0].id);
 const plan = (po, quantity) => ({
-  schema: 'companion.receipt-plan', version: 1, month, generatedAt: `${today}T07:30:00Z`, closesOn: lastDay,
+  schema: 'companion.receipt-plan', version: 1, month, generatedAt: planGeneratedAt(), closesOn: lastDay,
   items: [{ ref: `rp_${po}`, revision: 1, status: 'approved', company: '100001', poNumber: po, lineId: lineOf(po), unit: 'day', quantity, lineReceivedAtPlan: 0 }],
 });
 const service = (id, name, tracker, supplier) => ({

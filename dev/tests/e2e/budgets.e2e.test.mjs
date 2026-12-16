@@ -257,3 +257,24 @@ test('a budget file imported (CSV, columns mapped): the budget, what is left, th
   assert.deepEqual(scriptErrors, []);
   assert.deepEqual(outside, [], 'nothing left the browser');
 });
+
+test('a ledger read in part is said, never cut in silence: VDoc\'s rows read of those it counted, the year\'s smallest POs left out (1.80.1)', async () => {
+  const page = app.getByTestId('budgets');
+  assert.equal(await page.getByTestId('bl-partial').count(), 0, 'all read: nothing said');
+  await app.evaluate(async (y) => {
+    const { get, set } = await import('./lib/store.js');
+    const ledger = await get('budgetLedger', null);
+    await set('budgetLedger', { ...ledger, partial: { read: 200000, total: 214500 }, years: { ...ledger.years, [y]: { ...ledger.years[y], cut: { pos: 12, amount: 340.5 } } } });
+  }, year);
+  await app.getByTestId('nav-orders').click();
+  await app.getByTestId('nav-budgets').click();
+  const notice = page.getByTestId('bl-partial');
+  await notice.waitFor({ timeout: 20000 });
+  const said = await notice.innerText();
+  assert.match(said, /Read in part\./);
+  assert.match(said, /VDoc counted 214,500 rows in the budget table; PO Boost read 200,000\./);
+  assert.match(said, new RegExp(`The 12 smallest POs of ${year} \\(€341 in all\\) are left out\\. The totals below are lower than VDoc’s\\.$`));
+  await shot('v1801-budgets-partial');
+  assert.deepEqual(scriptErrors, []);
+  assert.deepEqual(outside, [], 'nothing left the browser');
+});

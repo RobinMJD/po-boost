@@ -93,7 +93,7 @@ export function renderBudgets(ctx, root) {
     if (destroyed) return;
     readFullList(ctx);
     const v = view();
-    page.replaceChildren(...[head(v), progress(), ...(loaded ? body(v) : [h('div', { class: 'card empty' }, h('span', { class: 'spinner' }))])].filter(Boolean));
+    page.replaceChildren(...[head(v), progress(), partialNotice(), ...(loaded ? body(v) : [h('div', { class: 'card empty' }, h('span', { class: 'spinner' }))])].filter(Boolean));
   }
 
   // ---------------------------------------------------------------- the head
@@ -138,6 +138,17 @@ export function renderBudgets(ctx, root) {
         : t(`bl.step.${run.step}`);
     return h('div', { class: 'banner info bl-progress no-print', 'data-testid': 'bl-progress', role: 'status' }, h('span', { class: 'spinner' }), h('div', { class: 'grow' }, text),
       run.step === 'lines' && stopper ? h('button', { type: 'button', class: 'btn sm', 'data-testid': 'bl-stop', onclick: () => stopper.abort() }, t('cx.stop')) : null);
+  }
+
+  // VDoc's ledger read in part, or the year's smallest POs left out beyond what is kept: said, never in silence (1.80.1).
+  function partialNotice() {
+    const cut = year ? bl?.years?.[year]?.cut : null;
+    if (!bl?.partial && !cut) return null;
+    const said = [];
+    if (bl.partial) said.push(t('bl.partial', { read: bl.partial.read.toLocaleString(locale), total: bl.partial.total.toLocaleString(locale) }));
+    if (cut) said.push(t('bl.cut', { n: cut.pos.toLocaleString(locale), year, amount: money(cut.amount) }));
+    return h('div', { class: 'banner warn no-print', 'data-testid': 'bl-partial', role: 'status' }, icon('alert'),
+      h('div', { class: 'grow' }, h('strong', null, t('bl.partialTitle')), ' ', [...said, t('bl.partialLower')].join(' ')));
   }
 
   // ---------------------------------------------------------------- the body

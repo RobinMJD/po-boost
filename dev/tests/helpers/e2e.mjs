@@ -64,5 +64,8 @@ export async function until(check, { timeout = 20000, what = String(check) } = {
 
 const two = (n) => String(n).padStart(2, '0');
 // `d`'s day (YYYY-MM-DD) and month (YYYY-MM), in this computer's time zone, as PO Boost counts them.
+// When a test receipt plan was made: `minutes` before now, never in the future, whatever the time of day the tests run.
+export const planGeneratedAt = (minutes = 30) => `${new Date(Date.now() - minutes * 60e3).toISOString().slice(0, 19)}Z`;
+
 export const localDay = (d = new Date()) => `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
 export const localMonth = (d = new Date()) => localDay(d).slice(0, 7);

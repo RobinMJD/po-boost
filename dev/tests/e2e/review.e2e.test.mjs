@@ -10,7 +10,7 @@ import { mkdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { startMockTalentia } from '../../mock-talentia/server.mjs';
 import { mockOrganization } from '../../mock-talentia/organization.mjs';
-import { openPoBoost, localDay, localMonth, until } from '../helpers/e2e.mjs';
+import { openPoBoost, localDay, localMonth, until, planGeneratedAt } from '../helpers/e2e.mjs';
 
 let mock;
 let app;
@@ -52,7 +52,7 @@ const lineOf = (po, i = 0) => String(orderOf(po).lines[i].id);
 function planFile() {
   const item = (ref, po, fields) => ({ ref, revision: 1, company: '100001', poNumber: po, lineId: lineOf(po), unit: 'day', lineReceivedAtPlan: 0, ...fields });
   return {
-    schema: 'companion.receipt-plan', version: 1, month, generatedAt: `${today}T07:30:00Z`,
+    schema: 'companion.receipt-plan', version: 1, month, generatedAt: planGeneratedAt(),
     items: [
       item('rp_a', '97601', { status: 'approved', quantity: 6, lineReceivedAtPlan: 5, people: [{ ref: 'p_1', name: 'Alex MARTIN' }] }),
       item('rp_b', '97601', { status: 'approved', quantity: 4, lineId: lineOf('97601', 1), people: [{ ref: 'p_2', name: 'Sam LEE' }] }),

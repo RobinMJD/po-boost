@@ -10,7 +10,7 @@ import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { startMockTalentia } from '../../mock-talentia/server.mjs';
 import { mockOrganization } from '../../mock-talentia/organization.mjs';
-import { openPoBoost, localDay, localMonth, until } from '../helpers/e2e.mjs';
+import { openPoBoost, localDay, localMonth, until, planGeneratedAt } from '../helpers/e2e.mjs';
 
 let mock;
 let app;
@@ -50,7 +50,7 @@ const ORDERS = [
 const orderOf = (po) => mock.state.orders.find((o) => o.raw.numeroEngagement === po);
 const lineOf = (po) => String(orderOf(po).lines[0].id);
 const item = (ref, po, quantity, received) => ({ ref, revision: 1, status: 'approved', company: '100001', poNumber: po, lineId: lineOf(po), unit: 'day', quantity, lineReceivedAtPlan: received });
-const planFile = (items) => ({ schema: 'companion.receipt-plan', version: 1, month, generatedAt: `${today}T07:30:00Z`, closesOn: lastDay, items });
+const planFile = (items) => ({ schema: 'companion.receipt-plan', version: 1, month, generatedAt: planGeneratedAt(), closesOn: lastDay, items });
 const opened = (flag) => mock.state.requests.filter((r) => r.path.includes(flag)).length;
 const review = () => app.getByTestId('review-dialog');
 const group = (po) => review().locator(`[data-testid="rv-po"][data-po="${po}"]`);

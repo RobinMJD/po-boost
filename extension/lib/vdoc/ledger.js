@@ -20,7 +20,9 @@ export const PLUGIN_PATH = '/vdoc/easysite/workplace/plugin:sys.process/edit-doc
 export const CONSULTATION_COMMANDS = Object.freeze({ chart: 'Select BAR CHART', categories: 'Cumul par rubrique', ledger: 'Tableau Budget' });
 // A table's scope: VDoc's workflow container of the consultation (`uril://vdoc/workflowContainer/…`).
 export const SCOPE_RE = /^uril:\/\/vdoc\/workflowContainer\/[A-Za-z0-9._~:/-]{1,300}$/;
-export const LEDGER_LIMITS = Object.freeze({ rows: 20000, text: 200 });
+// `rows`: the ledger's rows read at most (1.80.1: as many as Talentia's lists, lib/talentia/engde.js LIST_MAX_ROWS); more
+// is never cut in silence (readConsultation `partial`).
+export const LEDGER_LIMITS = Object.freeze({ rows: 200000, text: 200 });
 
 const NAME_RE = /^(?!\.+$)[A-Za-z0-9._-]{1,80}$/;
 const APP_DOC_RE = /^\/vdoc\/easysite\/workplace\/applications\/([^/]+)\/([^/]+)\/edit-document\/(\d{1,15})$/;
@@ -135,7 +137,11 @@ export const docTypeOf = (label) => TYPE_OF[foldKey(label)] || 'other';
 const PERSONAL = new Set(['expense', 'payroll']);
 
 // The answer of a `sql` read: its rows (objects), or null when it is not one.
-export function sqlRowsOf(answer) {
+export const sqlRowsOf = (answer) => sqlTableOf(answer)?.rows ?? null;
+
+// The answer of a `sql` read: { rows (objects), total (the rows VDoc counted, `definition.numberOfRows`; else as many as
+// it gave) }, or null when it is not one.
+export function sqlTableOf(answer) {
   let value = answer;
   if (typeof answer === 'string') {
     try {
@@ -144,9 +150,14 @@ export function sqlRowsOf(answer) {
       return null;
     }
   }
-  if (Array.isArray(value)) return value.filter(isMap);
+  if (Array.isArray(value)) {
+    const rows = value.filter(isMap);
+    return { rows, total: rows.length };
+  }
   if (!isMap(value) || !Array.isArray(value.rows)) return null;
-  return value.rows.filter(isMap);
+  const rows = value.rows.filter(isMap);
+  const counted = Number(value.definition?.numberOfRows);
+  return { rows, total: Number.isSafeInteger(counted) && counted > rows.length ? counted : rows.length };
 }
 
 // The ledger's rows, as kept: { entity, year, costCenter, category, supplier, type, typeLabel, po, date, amount }. The
@@ -260,7 +271,7 @@ const statusOf = (err) => (err?.kind === ErrorKind.SIGNED_OUT ? 'signed_out'
 // address): its page, then its three tables, one after the other. `scope`, `commands`: the organization's (budgets.vdoc),
 // else the page's scope and the observed names. `onStep(step)`: 'page' | 'chart' | 'categories' | 'ledger'.
 // Resolves to { status: 'ok', path (where the page was: the document in its application, kept for the next reads), page, chart, categories, ledger (parseLedgerRows), rows (as
-// VDoc counted them) } or { status: 'disabled' | 'signed_out' | 'unavailable' | 'error', reason?, message, i18n }.
+// VDoc gave them), partial (null; or { read, total } when fewer ledger rows were read than VDoc counted, or than kept) } or { status: 'disabled' | 'signed_out' | 'unavailable' | 'error', reason?, message, i18n }.
 export async function readConsultation(vdoc, link, { scope = '', commands = {}, onStep = () => {} } = {}) {
   if (!vdoc?.enabled || !vdoc.http) return { status: 'disabled' };
   if (!link?.path || !link.docId) return { status: 'unavailable', reason: 'link' };
@@ -277,17 +288,20 @@ export async function readConsultation(vdoc, link, { scope = '', commands = {}, 
       onStep(step);
       const label = `VDoc ${names[step]}`;
       const res = await get(vdoc, SQL_PATH, { query: { scopeURI: scopeUri, commandId: names[step], additionalParameters: '' }, label, ajax: true, accept: 'json' });
-      const rows = sqlRowsOf(res.text);
-      if (!rows) {
+      const got = sqlTableOf(res.text);
+      if (!got) {
         throw new TalentiaError(ErrorKind.PROTOCOL, `VDoc did not answer "${names[step]}" with a table.`, { label, i18n: { key: 'bl.err.table', params: { name: names[step] } } });
       }
-      return rows;
+      return got;
     };
-    const chart = await table('chart');
-    const categories = await table('categories');
+    const chart = (await table('chart')).rows;
+    const categories = (await table('categories')).rows;
     const ledger = await table('ledger');
+    const read = Math.min(ledger.rows.length, LEDGER_LIMITS.rows);
+    const partial = ledger.total > read ? { read, total: ledger.total } : null;
     return {
-      status: 'ok', path: opened.at, page, scope: scopeUri, chart: parseChartRows(chart), categories: parseCategoryRows(categories), ledger: parseLedgerRows(ledger), rows: ledger.length,
+      status: 'ok', path: opened.at, page, scope: scopeUri, chart: parseChartRows(chart), categories: parseCategoryRows(categories), ledger: parseLedgerRows(ledger.rows),
+      rows: ledger.rows.length, partial,
     };
   } catch (err) {
     const status = statusOf(err);

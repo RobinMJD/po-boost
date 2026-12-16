@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import { startMockTalentia } from '../../mock-talentia/server.mjs';
 import { mockOrganization } from '../../mock-talentia/organization.mjs';
 import { startMockTracker } from '../../mock-tracker/server.mjs';
-import { openPoBoost, localDay, localMonth, until } from '../helpers/e2e.mjs';
+import { openPoBoost, localDay, localMonth, until, planGeneratedAt } from '../helpers/e2e.mjs';
 
 let mock;
 let tracker;
@@ -34,7 +34,8 @@ const ORDERS = [
     lines: [{ libelle: 'Analyst - days', quantite: 10, prixUnitaire: 900, fkUniteOeuvre: 'J', montantReceptionne: 3600, quantiteReceptionne: 4 }] }),
 ];
 const lineOf = (po) => String(mock.state.orders.find((o) => o.raw.numeroEngagement === po).lines[0].id);
-const plan = (items, at = '07:30') => ({ schema: 'companion.receipt-plan', version: 1, month, generatedAt: `${today}T${at}:00Z`, closesOn: lastDay, items });
+// `ago`: minutes before now (a plan made again is a later one).
+const plan = (items, ago = 240) => ({ schema: 'companion.receipt-plan', version: 1, month, generatedAt: planGeneratedAt(ago), closesOn: lastDay, items });
 const item = (ref, po, quantity, knew, revision = 1) => ({ ref, revision, status: 'approved', company: '100001', poNumber: po, lineId: lineOf(po), unit: 'day', quantity, lineReceivedAtPlan: knew });
 
 async function openTracker() {
@@ -101,7 +102,7 @@ test('a line changed since the plan: Refresh the plan reads it again and reviews
   assert.equal(await app.getByTestId('rv-cancel').innerText(), 'Close', 'nothing actionable (reporting unticked): Close');
   assert.equal(await app.getByTestId('rv-receive').isVisible(), false);
   // The tracker's plan made again since (it knew the 5 received): 3 more days, then 1 more after.
-  tracker.setPlan(plan([item('rf_1', '97721', 3, 5, 2)], '09:00'));
+  tracker.setPlan(plan([item('rf_1', '97721', 3, 5, 2)], 180));
   const reads = planReads();
   await reason.getByTestId('rv-refresh-line').click();
   await until(async () => JSON.stringify(await linesOf(review)) === JSON.stringify([['rf_1', 'ready']]), { what: 'the refreshed plan reviewed' });
@@ -113,13 +114,13 @@ test('a line changed since the plan: Refresh the plan reads it again and reviews
   assert.equal(await go.isEnabled(), true);
   assert.equal(await app.getByTestId('rv-cancel').innerText(), 'Cancel');
   // Talentia changes again, with the tracker's tab closed: Open Example tracker, then read by itself once it is there.
-  tracker.setPlan(plan([item('rf_1', '97721', 1, 2, 3)], '10:00'));
+  tracker.setPlan(plan([item('rf_1', '97721', 1, 2, 3)], 120));
   await app.getByTestId('rv-cancel').click();
   await review.waitFor({ state: 'detached' });
   const again = await openReview();
   assert.deepEqual(await linesOf(again), [['rf_1', 'blocked']]);
   await page.close();
-  tracker.setPlan(plan([item('rf_1', '97721', 1, 5, 4)], '11:00'));
+  tracker.setPlan(plan([item('rf_1', '97721', 1, 5, 4)], 60));
   await again.getByTestId('rv-refresh').click();
   const box = again.getByTestId('rv-refresh-reach-box');
   await box.getByTestId('svc-open-service').waitFor({ timeout: 20000 });

@@ -70,7 +70,7 @@ The settings in use remember their sources, in this browser only: `{ id, kind: f
 | Field | Meaning |
 |---|---|
 | `lineRef.pattern` | A regular expression (200 characters at most) that a whole *Référence externe* matches: `BL-00006`. A reference holding one (`see BL-00007`) gives it too. Without a pattern, any non-empty *Référence externe* is a budget line ID as it is (an item's name there would be one: set a pattern). |
-| `lineRef.searchLabels` | `true`: when a line's *Référence externe* has none, its label is searched, then its PO's description (without a pattern: codes shaped like `ABC-GR-00094`). `false` unless said. |
+| `lineRef.searchLabels` | `true`: when a line's *Référence externe* has none, its label is searched, then its PO's description, for the `pattern`'s IDs (only with a `pattern`: PO Boost assumes no shape of its own). `false` unless said. |
 | `vdoc.scope` | Only if your budget consultation's page does not say where VDoc keeps its tables: their scope, `uril://vdoc/workflowContainer/…`. |
 | `vdoc.ledger`, `vdoc.categories`, `vdoc.chart` | Only if your *Suivi budgétaire* names its tables otherwise: the year's ledger (*Tableau Budget*), the budget by category (*Cumul par rubrique*) and the cost centre's chart (*Select BAR CHART*). |
 

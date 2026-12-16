@@ -13,6 +13,7 @@ import { saveTables } from './exports.js';
 import { recall, remember } from '../lib/prefs-memory.js';
 import { collectOrderLines, linesTable, minutesLeft } from '../lib/po-lines-export.js';
 import { orderKey } from '../lib/po-key.js';
+import { lineRefOf } from '../lib/budget-ledger.js';
 
 // The POs only, or with their lines: the choice kept for the next export (lib/prefs-memory.js).
 export const LINES_PREF = 'export.ordersLines';
@@ -195,10 +196,11 @@ export function exportOrdersDialog(ctx, { stage, rows, name, env, selection = fa
     m.setDismissible(true);
     const save = async () => {
       const linesOf = (r) => got.lines.get(r.key || orderKey(r.o));
+      const ref = lineRefOf(ctx.config?.org || null);
       const sheetName = t(`or.stage.${stage}`);
       const tables = format === 'csv'
-        ? [linesTable({ name: sheetName, head: exportTable(sheetName, rows, cols, env), rows, linesOf, t })]
-        : [exportTable(sheetName, rows, cols, env), linesTable({ name: t('xl.sheet'), head: keyHead(), rows, linesOf, t })];
+        ? [linesTable({ name: sheetName, head: exportTable(sheetName, rows, cols, env), rows, linesOf, t, ref })]
+        : [exportTable(sheetName, rows, cols, env), linesTable({ name: t('xl.sheet'), head: keyHead(), rows, linesOf, t, ref })];
       try {
         await saveTables({ name: `${name} - ${t('xl.file')}`, format, settings: ctx.settings, tables });
         m.close();

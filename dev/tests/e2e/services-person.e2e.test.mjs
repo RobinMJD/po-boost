@@ -12,7 +12,7 @@ import path from 'node:path';
 import { startMockTalentia } from '../../mock-talentia/server.mjs';
 import { mockOrganization } from '../../mock-talentia/organization.mjs';
 import { startMockTracker } from '../../mock-tracker/server.mjs';
-import { openPoBoost, localDay, localMonth, until } from '../helpers/e2e.mjs';
+import { openPoBoost, localDay, localMonth, until, planGeneratedAt } from '../helpers/e2e.mjs';
 
 let mock;
 let tracker;
@@ -56,7 +56,7 @@ const ORDERS = [
     lines: [{ libelle: 'Consultant - days', quantite: 95, prixUnitaire: 850, fkUniteOeuvre: 'J', montantReceptionne: 48025, quantiteReceptionne: 56.5 }] })),
 ];
 const lineOf = (po) => String(mock.state.orders.find((o) => o.raw.numeroEngagement === po).lines[0].id);
-const planOf = (items) => ({ schema: 'companion.receipt-plan', version: 1, month, generatedAt: `${today}T07:30:00Z`, closesOn: lastDay, items });
+const planOf = (items) => ({ schema: 'companion.receipt-plan', version: 1, month, generatedAt: planGeneratedAt(), closesOn: lastDay, items });
 const fullPlan = () => planOf([
   { ref: 'rp_1', revision: 1, status: 'approved', company: '100001', poNumber: '97801', lineId: lineOf('97801'), lineNo: 1, unit: 'day', quantity: 16, validated: 16, received: 0, lineReceivedAtPlan: 0,
     shares: [{ personId: ALEX, quantity: 10, validated: 10, received: 0 }, { personId: SAM, quantity: 6, validated: 6, received: 0 }] },

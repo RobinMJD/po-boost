@@ -13,7 +13,6 @@
 //     user's own budget lines (lib/budgets.js).
 //   - The export for the user's budget workbook: one row per PO and budget line.
 // Pure functions: the reads are lib/vdoc/ledger.js's and lib/po-lines-export.js's.
-import { BUDGET_CODE_RE } from './po-lines-export.js';
 import { poKey } from './po-key.js';
 import { amountOf, dayOf } from './vdoc/ledger.js';
 import { isXlsx, readXlsxRows } from './xlsx-read.js';
@@ -21,7 +20,9 @@ import { isXlsx, readXlsxRows } from './xlsx-read.js';
 // Where it is kept (lib/store.js areas; not in its KEYS so that this stays apart): the ledger as summed, the consultation's
 // link, each PO's lines as Talentia gave them, the user's budget file.
 export const BUDGET_KEYS = Object.freeze({ ledger: 'budgetLedger', consultation: 'budgetConsultation', poLines: 'budgetPoLines', file: 'budgetFile' });
-export const BUDGET_LEDGER_LIMITS = Object.freeze({ years: 4, pos: 3000, poLines: 3000, fileLines: 2000, fileRows: 5000, fileCols: 60, fileBytes: 5 * 1024 * 1024, id: 60, label: 120 });
+// `pos`: the POs kept per fiscal year (1.80.1: 20,000; beyond, the smallest are left out, counted and said: `cut`);
+// `poLines`: the POs whose lines are kept, as many.
+export const BUDGET_LEDGER_LIMITS = Object.freeze({ years: 4, pos: 20000, poLines: 20000, fileLines: 2000, fileRows: 5000, fileCols: 60, fileBytes: 5 * 1024 * 1024, id: 60, label: 120 });
 // A PO's lines read again after this long (references seldom change): else what was read is used.
 export const PO_LINES_FRESH_MS = 30 * 864e5;
 // The PO lines read from Talentia at most per update (one at a time, about 4 s each).
@@ -88,14 +89,25 @@ export function summarizeLedger(rows) {
   return out;
 }
 
+// The read's `partial` ({ read, total }) as kept: null unless fewer rows were read than counted.
+const partialOf = (p) => (isMap(p) && num(p.total) > num(p.read) ? { read: num(p.read), total: num(p.total) } : null);
+// A year's POs left out (`cut`: { pos, amount }) as kept: null when none.
+const cutOf = (c) => (isMap(c) && num(c.pos) > 0 ? { pos: num(c.pos), amount: round(c.amount) } : null);
+
 // What is kept of a read (lib/vdoc/ledger.js readConsultation): the latest fiscal years summed, VDoc's totals by category
-// and the cost centre's, its title, when.
+// and the cost centre's, its title, when; whether VDoc's ledger was read in part (`partial`), and each year's POs left out
+// beyond BUDGET_LEDGER_LIMITS.pos (`cut`, the smallest: how many, how much), never in silence.
 export function ledgerForStore(read, now = Date.now()) {
   const years = summarizeLedger(read?.ledger);
   const kept = Object.keys(years).sort().reverse().slice(0, BUDGET_LEDGER_LIMITS.years);
+  const yearOf = (y) => {
+    const pos = years[y].pos;
+    const left = pos.slice(BUDGET_LEDGER_LIMITS.pos);
+    return { ...years[y], pos: pos.slice(0, BUDGET_LEDGER_LIMITS.pos), cut: cutOf({ pos: left.length, amount: left.reduce((a, p) => a + p.amount, 0) }) };
+  };
   return {
-    v: 1, at: now, title: text(read?.page?.title, 160), rows: Number(read?.rows) || 0,
-    years: Object.fromEntries(kept.map((y) => [y, { ...years[y], pos: years[y].pos.slice(0, BUDGET_LEDGER_LIMITS.pos) }])),
+    v: 1, at: now, title: text(read?.page?.title, 160), rows: Number(read?.rows) || 0, partial: partialOf(read?.partial),
+    years: Object.fromEntries(kept.map((y) => [y, yearOf(y)])),
     categories: (read?.categories || []).slice(0, 500), chart: (read?.chart || []).slice(0, 100),
   };
 }
@@ -115,11 +127,12 @@ export function storedLedger(value) {
       })),
       nonPo: Object.fromEntries(Object.entries(isMap(y.nonPo) ? y.nonPo : {}).map(([k, v]) => [text(k, 20), round(v)])),
       nonPoRows: num(y.nonPoRows), costCenters: Array.isArray(y.costCenters) ? y.costCenters.map((c) => text(c)).filter(Boolean) : [],
+      cut: cutOf(y.cut),
     };
   }
   const row = (r, fields) => Object.fromEntries(fields.map((f) => [f, typeof r?.[f] === 'number' ? round(r[f]) : text(r?.[f], 160)]));
   return {
-    at: num(value.at), title: text(value.title, 160), rows: num(value.rows), years,
+    at: num(value.at), title: text(value.title, 160), rows: num(value.rows), partial: partialOf(value.partial), years,
     categories: (Array.isArray(value.categories) ? value.categories : []).map((r) => row(r, ['year', 'category', 'budget', 'committed', 'toCommit'])),
     chart: (Array.isArray(value.chart) ? value.chart : []).map((r) => row(r, ['label', 'amount', 'kind'])),
   };
@@ -135,8 +148,8 @@ export function defaultYear(ledger, current) {
 
 // The organization's way of recognising a budget line ID (`budgets.lineRef`): `pattern` (a regular expression the whole
 // reference matches, as lib/org-config.js checked it) and `searchLabels` (an ID looked for in the line's label, then the PO's,
-// when the reference has none). `pattern` null: a non-empty reference is the ID as it is, and labels are searched for codes
-// shaped like budget codes (lib/po-lines-export.js BUDGET_CODE_RE).
+// when the reference has none). `pattern` null: a non-empty reference is the ID as it is, and labels are never searched (no
+// code shape is assumed: it is the organization's to say).
 export function lineRefOf(settings) {
   const raw = settings?.budgets?.lineRef;
   let pattern = null;
@@ -167,10 +180,7 @@ export function lineCodes(line, poLabel, ref) {
     const own = found(ref.search, line?.label);
     return own.length ? own : found(ref.search, poLabel);
   }
-  if (reference) return [reference.slice(0, BUDGET_LEDGER_LIMITS.id)];
-  if (!ref?.searchLabels) return [];
-  const own = found(BUDGET_CODE_RE, line?.label);
-  return own.length ? own : found(BUDGET_CODE_RE, poLabel);
+  return reference ? [reference.slice(0, BUDGET_LEDGER_LIMITS.id)] : [];
 }
 
 // How a PO is shared out between its budget lines: its lines' amounts (a line naming two IDs, half each; a line naming

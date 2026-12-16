@@ -89,7 +89,7 @@ describe('companion: snapshot and receipt plan against the mock', () => {
     const month = today.slice(0, 7);
     const lineId = mock.state.orders.find((o) => o.raw.numeroEngagement === '97001').lines[0].id;
     const { plan } = parsePlan({
-      schema: 'companion.receipt-plan', version: 1, month, generatedAt: `${today}T07:00:00Z`, closesOn: `${month}-${new Date(Number(month.slice(0, 4)), Number(month.slice(5)), 0).getDate()}`,
+      schema: 'companion.receipt-plan', version: 1, month, generatedAt: `${new Date(Date.now() - 30 * 60e3).toISOString().slice(0, 19)}Z`, closesOn: `${month}-${new Date(Number(month.slice(0, 4)), Number(month.slice(5)), 0).getDate()}`,
       items: [{ ref: 'rp_1', revision: 1, status: 'approved', company: '100001', poNumber: '97001', lineId, unit: 'day', quantity: 6, lineReceivedAtPlan: 5 }],
     }, { today });
     const order = service.orders.find((o) => o.number === '97001');

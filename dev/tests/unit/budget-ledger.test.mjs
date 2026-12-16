@@ -103,7 +103,7 @@ describe('budgets from VDoc: reading the tables', () => {
   });
 
   // VDoc as a fetch: its sign-in page when signed out, its own link a redirect to the document, the tables as JSON.
-  const fakeVdoc = ({ signedOut = false, scopeInPage = true } = {}) => {
+  const fakeVdoc = ({ signedOut = false, scopeInPage = true, counted = 0 } = {}) => {
     const asked = [];
     const fetchImpl = async (url, init) => {
       const u = new URL(url);
@@ -125,7 +125,7 @@ describe('budgets from VDoc: reading the tables', () => {
         const id = u.searchParams.get('commandId');
         const rows = id === 'Tableau Budget' ? VERIFIED : id === 'Cumul par rubrique' ? [{ 'Fiscal year': '2026', 'Budget category': ' 7) Fees', Budget: 200000, 'Committed/Actual': 150000, 'To be committed': 50000 }]
           : [{ xAxis: 'CC100', yAxis: 50000, zAxis: 1, zAxisName: 'To be committed' }];
-        return res(200, JSON.stringify({ rows, definition: { numberOfRows: rows.length } }), { 'content-type': 'text/json' });
+        return res(200, JSON.stringify({ rows, definition: { numberOfRows: id === 'Tableau Budget' && counted ? counted : rows.length } }), { 'content-type': 'text/json' });
       }
       return res(404, 'no');
     };
@@ -154,6 +154,16 @@ describe('budgets from VDoc: reading the tables', () => {
     // VDoc's link landing on another document: as signed out.
     const other = await readConsultation(vdoc, { path: '/vdoc/easysite/workplace/plugin:sys.process/edit-document/5', docId: '5' });
     assert.equal(other.status, 'signed_out');
+    assert.equal(got.partial, null, 'all read');
+  });
+
+  it('says when VDoc counted more ledger rows than it gave: read in part, kept and said (1.80.1)', async () => {
+    const { vdoc } = fakeVdoc({ counted: 250000 });
+    const got = await readConsultation(vdoc, { path: APP_DOC, docId: '880001' });
+    assert.deepEqual(got.partial, { read: VERIFIED.length, total: 250000 });
+    const back = storedLedger(JSON.parse(JSON.stringify(ledgerForStore(got))));
+    assert.deepEqual(back.partial, { read: VERIFIED.length, total: 250000 });
+    assert.equal(storedLedger(JSON.parse(JSON.stringify(ledgerForStore({ ledger: [] })))).partial, null);
   });
 
   it('says signed out (and tells VDoc\'s state), and says when no scope is known; the organization\'s scope and names win', async () => {
@@ -193,6 +203,16 @@ describe('budgets from VDoc: a PO\'s year amount', () => {
     assert.equal(defaultYear(back, 2026), '2026');
     assert.equal(defaultYear(back, 2027), '2026', 'the latest when the current one is not there');
     assert.equal(storedLedger({ v: 2 }), null);
+    assert.equal(back.years['2026'].cut, null, 'nothing left out');
+  });
+
+  it('keeps 20,000 POs a year at least, and counts and sums the smallest left out beyond (1.80.1)', () => {
+    const many = [];
+    for (let i = 0; i < 20003; i += 1) many.push({ year: '2026', entity: '999001', po: String(100000 + i), type: 'invoice', amount: 20003 - i, date: '2026-06-30' });
+    const kept = storedLedger(JSON.parse(JSON.stringify(ledgerForStore({ ledger: many }))));
+    assert.equal(kept.years['2026'].pos.length, 20000);
+    assert.deepEqual(kept.years['2026'].cut, { pos: 3, amount: 6 }, 'the three smallest: 3 + 2 + 1');
+    assert.equal(kept.years['2026'].pos.at(-1).amount, 4);
   });
 });
 
@@ -207,7 +227,8 @@ describe('budgets from VDoc: budget lines', () => {
     assert.deepEqual(lineCodes({ reference: 'Consulting', label: 'Analyst BL-00002' }, '', lineRefOf({ budgets: { lineRef: { pattern: '^BL-\\d{5}$' } } })), [], 'labels not searched');
     // Without a pattern: the reference as it is.
     assert.deepEqual(lineCodes({ reference: 'ANY-REF', label: '' }, '', lineRefOf(null)), ['ANY-REF']);
-    assert.deepEqual(lineCodes({ reference: '', label: 'ABC-GR-00094 run' }, '', lineRefOf({ budgets: { lineRef: { searchLabels: true } } })), ['ABC-GR-00094']);
+    // Without a pattern, labels are never searched: no code shape is assumed (1.80.1).
+    assert.deepEqual(lineCodes({ reference: '', label: 'ABC-GR-00094 run' }, '', lineRefOf({ budgets: { lineRef: { searchLabels: true } } })), []);
     assert.equal(lineRefOf({ budgets: { lineRef: { pattern: '(' } } }).pattern, null, 'a pattern that is not one: none');
   });
 
