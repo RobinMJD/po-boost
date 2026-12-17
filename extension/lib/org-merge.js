@@ -4,6 +4,8 @@
 //
 // The rules, in order of the layers (the base first, then each addition):
 //   - `name`, `revision`, `invoiceLinks` (1.81): replaced as a whole when the addition sets them;
+//   - `articleGuide` (1.88): replaced as a whole when the addition sets it: a mapping is one version its controllers
+//     publish, never rows of two versions mixed;
 //   - `talentia`, `vdoc`, `receipts`: field by field, only the fields the addition sets (`vdoc.labels`, 1.81, replaced as
 //     a whole);
 //   - `budgets` (1.80): field by field at its first level (`lineRef`, `vdoc`, each replaced as a whole);
@@ -20,7 +22,7 @@ import { companionAlias } from './services.js';
 
 // How many sources settings may be made of (the base and its additions).
 export const MAX_SOURCES = 10;
-const SECTIONS = ['name', 'revision', 'talentia', 'vdoc', 'receipts', 'companion', 'lineLists', 'services', 'budgets', 'invoiceLinks'];
+const SECTIONS = ['name', 'revision', 'talentia', 'vdoc', 'receipts', 'companion', 'lineLists', 'services', 'budgets', 'invoiceLinks', 'articleGuide'];
 const FIELD_SECTIONS = ['talentia', 'vdoc', 'receipts', 'companion', 'budgets'];
 const isMap = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
 const given = (v) => v !== undefined && v !== null;
@@ -52,8 +54,12 @@ export function parseOrgAddition(input) {
   if (raw.services != null && raw.version !== 2) return { problems: [{ key: 'org.err.servicesVersion', path: 'version' }] };
   if (raw.budgets != null && raw.version !== 2) return { problems: [{ key: 'org.err.budgetsVersion', path: 'version' }] };
   if (raw.invoiceLinks != null && raw.version !== 2) return { problems: [{ key: 'org.err.invoiceLinksVersion', path: 'version' }] };
+  if (raw.articleGuide != null && raw.version !== 2) return { problems: [{ key: 'org.err.articleGuideVersion', path: 'version' }] };
   const problems = [];
-  const kinds = { talentia: 'org.err.talentiaUrl', vdoc: 'org.err.vdoc', receipts: 'org.err.receipts', companion: 'org.err.companion', budgets: 'org.err.budgets' };
+  const kinds = {
+    talentia: 'org.err.talentiaUrl', vdoc: 'org.err.vdoc', receipts: 'org.err.receipts', companion: 'org.err.companion', budgets: 'org.err.budgets',
+    articleGuide: 'org.err.articleGuide',
+  };
   for (const [section, key] of Object.entries(kinds)) if (raw[section] != null && !isMap(raw[section])) problems.push({ key, path: section });
   if (raw.lineLists != null && !Array.isArray(raw.lineLists)) problems.push({ key: 'org.err.lists', path: 'lineLists' });
   if (raw.invoiceLinks != null && !Array.isArray(raw.invoiceLinks)) problems.push({ key: 'org.err.invoiceLinks', path: 'invoiceLinks', params: { max: 5 } });
@@ -74,7 +80,7 @@ export function mergeOrgRaw(base, added, { who = null, from = null } = {}) {
   const mark = (key) => { if (who) sources[key] = who; };
   out.format = ORG_FORMAT;
   out.version = Math.max(Number(base.version) || 1, Number(added.version) || 1);
-  for (const section of ['name', 'revision', 'invoiceLinks']) {
+  for (const section of ['name', 'revision', 'invoiceLinks', 'articleGuide']) {
     if (given(added[section])) { out[section] = structuredClone(added[section]); mark(section); }
   }
   for (const section of FIELD_SECTIONS) {
@@ -124,7 +130,7 @@ export function mergeOrgRaw(base, added, { who = null, from = null } = {}) {
 // What a base sets, as value sources: each section's fields, each list, each service, all `who`'s.
 function baseSources(raw, who) {
   const out = {};
-  for (const section of ['name', 'revision']) if (given(raw[section]) && raw[section] !== '') out[section] = who;
+  for (const section of ['name', 'revision', 'articleGuide']) if (given(raw[section]) && raw[section] !== '') out[section] = who;
   for (const section of FIELD_SECTIONS) if (isMap(raw[section])) for (const [f, v] of Object.entries(raw[section])) if (given(v)) out[`${section}.${f}`] = who;
   for (const l of Array.isArray(raw.lineLists) ? raw.lineLists : []) out[`lineLists.${listKey(l)}`] = who;
   for (const s of Array.isArray(raw.services) ? raw.services : []) if (s?.id) out[`services.${s.id}`] = who;
@@ -190,7 +196,8 @@ export function addLayer(layers, layer, { insecure = false } = {}) {
   return again.problems ? again : { settings: again.settings, layers: kept };
 }
 
-// The sources that set a section's values ('talentia', 'vdoc', 'receipts', 'companion', 'lineLists', 'name', 'revision')
+// The sources that set a section's values ('talentia', 'vdoc', 'receipts', 'companion', 'lineLists', 'name', 'revision',
+// 'articleGuide')
 // or a service's ('services.<id>'), in the order of the layers.
 export function sourcesOfSection(settings, section) {
   const vs = settings?.valueSources || {};

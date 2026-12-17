@@ -21,13 +21,34 @@ export const DEFAULT_LISTS = deepFreeze([
   { ...LIST, field: 'unit', items: D.UNITS.map((u) => [u.ukCode, u.libelleUniteOeuvre]) },
 ]);
 
+// The demo's article guide (format 2, 1.88, lib/org-config.js articleGuide): made-up budget headings and categories for
+// some of its articles, for its first company; the others have none, as in an organization's.
+export const DEMO_ARTICLE_GUIDE = deepFreeze({
+  title: 'Budget categories (demo)',
+  source: 'Controlling, demo mapping v1',
+  companies: [D.COMPANIES[0].ukCode],
+  articles: [
+    { article: 'TEST-CATEGORY', category: 'TEST-CAT-01', heading: '7.1 Fees, IT', description: 'Software development, IT consulting and support by external providers, billed by the day or by the project.' },
+    { article: 'HONO_AUDIT_ART', category: 'TEST-CAT-02', heading: '7.2 Fees, audit and legal', description: 'Statutory and internal audit fees.' },
+    { article: 'HONO_JUR_ART', category: 'TEST-CAT-02', heading: '7.2 Fees, audit and legal', description: 'Lawyers, notaries and legal advice.' },
+    { article: 'HONO_CONS_ART', category: 'TEST-CAT-03', heading: '7.3 Fees, consulting', description: 'Management and strategy consulting, not IT.' },
+    { article: 'TELECO_GEN_ART', category: 'TEST-CAT-10', heading: '4.1 Telecoms', description: 'Mobile and fixed lines, data links.' },
+    { article: 'IMMOIN_GEN_ART', category: 'TEST-CAT-20', heading: '2.1 IT equipment (capex)', description: 'Laptops, servers and network devices above the capitalisation threshold.' },
+    { article: 'FOURNI_GEN_ART', heading: '5.1 Office supplies' },
+    { article: 'TEST-ARTICLE', category: 'TEST-CAT-99', heading: '9.9 Test heading', description: 'A made-up article for tests.' },
+  ],
+});
+
 // `companion`: a companion service (format 2, 1.69), or none; `receipts`: the receipts' defaults (format 2, 1.69), or none;
 // `services`: the services (format 2, 1.74), or none; `revision`: the settings' revision, or none; `invoiceLinks`: the
-// invoice capture services (format 2, 1.81), the mock's made-up one unless none (null).
-export function mockOrganization(origin, { lineLists = DEFAULT_LISTS, companion = null, receipts = null, services = null, revision = null, invoiceLinks = DEMO_INVOICE_LINKS } = {}) {
+// invoice capture services (format 2, 1.81), the mock's made-up one unless none (null); `articleGuide` (1.88): an
+// article guide (DEMO_ARTICLE_GUIDE), or none.
+export function mockOrganization(origin, {
+  lineLists = DEFAULT_LISTS, companion = null, receipts = null, services = null, revision = null, invoiceLinks = DEMO_INVOICE_LINKS, articleGuide = null,
+} = {}) {
   return {
     format: 'po-boost-organization',
-    version: companion || receipts || services || revision != null || invoiceLinks ? 2 : 1,
+    version: companion || receipts || services || revision != null || invoiceLinks || articleGuide ? 2 : 1,
     ...(revision != null ? { revision } : {}),
     name: 'ACME (mock)',
     talentia: { url: origin, signInName: MOCK_SIGN_IN },
@@ -40,5 +61,6 @@ export function mockOrganization(origin, { lineLists = DEFAULT_LISTS, companion 
     ...(receipts ? { receipts } : {}),
     ...(services ? { services } : {}),
     ...(invoiceLinks ? { invoiceLinks: structuredClone(invoiceLinks) } : {}),
+    ...(articleGuide ? { articleGuide: structuredClone(articleGuide) } : {}),
   };
 }

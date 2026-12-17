@@ -301,6 +301,9 @@ test('guided creation: a start, then one step at a time saying what is left; the
   await app.waitForFunction(() => location.hash === '#new?step=lines');
   await app.getByTestId('wizard-left-order').waitFor();
   assert.equal(await app.getByTestId('wizard-step-order').locator('xpath=..').getAttribute('data-state'), 'todo');
+  // No article guide in the organization's file (1.88): no Budget categories, nothing under the item.
+  assert.equal(await app.getByTestId('ag-open').isVisible(), false);
+  assert.equal(await app.getByTestId('item-guide').isVisible(), false);
   assert.deepEqual(await auditUi(app), [], 'a step');
   await shot(app, '01c-step-lines');
   // Review & send first goes to what is missing, on its step.

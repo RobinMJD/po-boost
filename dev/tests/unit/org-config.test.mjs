@@ -221,3 +221,66 @@ describe('organization settings', () => {
     assert.ok(DEMO_INVOICE_LINKS.every((l) => l.hosts.every((h) => h.endsWith('.invalid'))));
   });
 });
+
+describe('the article guide (1.88)', () => {
+  const v2 = { version: 2, ...minimal };
+  const row = (article, extra = {}) => ({ article, heading: '7.1 Fees, IT', ...extra });
+  const guide = (extra = {}) => ({ title: 'Budget categories', source: 'Controlling, v1', companies: ['999001'], articles: [row('TEST-ARTICLE', { category: 'TEST-CAT-01', description: 'IT services.' })], ...extra });
+  const paths = (r) => (r.problems || []).map((p) => `${p.key} ${p.path}`);
+
+  it('is none unless said, and read as given: unknown names ignored, an empty or missing category and description kept empty', () => {
+    assert.equal(parseOrgSettings(v2).settings.articleGuide, undefined);
+    const { settings, problems } = parseOrgSettings({ ...v2, articleGuide: guide({ extra: 1, articles: [row(' TEST-ARTICLE ', { category: 'TEST-CAT-01', note: 'x' }), row('TEST-OTHER', { category: '' }), row('TEST-THIRD', { description: '' })] }) });
+    assert.equal(problems, undefined);
+    assert.deepEqual(settings.articleGuide, {
+      title: 'Budget categories', source: 'Controlling, v1', companies: ['999001'],
+      articles: [
+        { article: 'TEST-ARTICLE', category: 'TEST-CAT-01', heading: '7.1 Fees, IT', description: '' },
+        { article: 'TEST-OTHER', category: '', heading: '7.1 Fees, IT', description: '' },
+        { article: 'TEST-THIRD', category: '', heading: '7.1 Fees, IT', description: '' },
+      ],
+    });
+    const bare = parseOrgSettings({ ...v2, articleGuide: { articles: [row('TEST-ARTICLE')] } }).settings.articleGuide;
+    assert.deepEqual(bare, { title: '', source: '', companies: [], articles: [{ article: 'TEST-ARTICLE', category: '', heading: '7.1 Fees, IT', description: '' }] }, 'no companies: all');
+  });
+
+  it('is exported as given (empty values left out) and read again the same', () => {
+    const { settings } = parseOrgSettings({ ...v2, articleGuide: guide({ articles: [row('TEST-ARTICLE', { category: 'TEST-CAT-01', description: 'IT services.' }), row('TEST-OTHER')] }) });
+    const out = exportOrgSettings(settings);
+    assert.equal(out.version, 2);
+    assert.deepEqual(out.articleGuide.articles, [{ article: 'TEST-ARTICLE', category: 'TEST-CAT-01', heading: '7.1 Fees, IT', description: 'IT services.' }, { article: 'TEST-OTHER', heading: '7.1 Fees, IT' }]);
+    assert.deepEqual(parseOrgSettings(formatOrgSettings(out)).settings.articleGuide, settings.articleGuide);
+    const bare = exportOrgSettings(parseOrgSettings({ ...v2, articleGuide: { articles: [row('TEST-ARTICLE')] } }).settings).articleGuide;
+    assert.deepEqual(Object.keys(bare), ['articles'], 'no empty title, source or companies');
+  });
+
+  it('needs format 2', () => {
+    assert.deepEqual(paths(parseOrgSettings({ ...minimal, version: 1, articleGuide: guide() })), ['org.err.articleGuideVersion version']);
+    assert.deepEqual(paths(parseOrgSettings({ ...minimal, articleGuide: guide() })), ['org.err.articleGuideVersion version']);
+  });
+
+  it('refuses the file for any problem, saying where', () => {
+    const bad = (g) => paths(parseOrgSettings({ ...v2, articleGuide: g }));
+    assert.deepEqual(bad([]), ['org.err.articleGuide articleGuide']);
+    assert.deepEqual(bad('x'), ['org.err.articleGuide articleGuide']);
+    assert.deepEqual(bad(guide({ articles: [] })), ['org.err.articleGuideArticles articleGuide.articles']);
+    assert.deepEqual(bad(guide({ articles: undefined })), ['org.err.articleGuideArticles articleGuide.articles']);
+    assert.deepEqual(bad(guide({ articles: Array.from({ length: 2001 }, (_, i) => row(`A${i}`)) })), ['org.err.articleGuideArticles articleGuide.articles']);
+    assert.equal(parseOrgSettings({ ...v2, articleGuide: guide({ articles: Array.from({ length: 2000 }, (_, i) => row(`A${i}`)) }) }).settings.articleGuide.articles.length, 2000);
+    assert.deepEqual(bad(guide({ title: 'x'.repeat(81) })), ['org.err.articleGuideText articleGuide.title']);
+    assert.deepEqual(bad(guide({ source: 'x'.repeat(121) })), ['org.err.articleGuideText articleGuide.source']);
+    assert.deepEqual(bad(guide({ companies: '999001' })), ['org.err.articleGuideCompanies articleGuide.companies']);
+    assert.deepEqual(bad(guide({ companies: ['999 001'] })), ['org.err.articleGuideCompanies articleGuide.companies']);
+    assert.deepEqual(bad(guide({ companies: Array.from({ length: 201 }, (_, i) => `C${i}`) })), ['org.err.articleGuideCompanies articleGuide.companies']);
+    assert.deepEqual(bad(guide({ articles: [row('TEST-ARTICLE'), 'x'] })), ['org.err.articleGuideRow articleGuide.articles[1]']);
+    assert.deepEqual(bad(guide({ articles: [row('')] })), ['org.err.articleGuideArticle articleGuide.articles[0].article']);
+    assert.deepEqual(bad(guide({ articles: [row('BAD;CODE')] })), ['org.err.articleGuideArticle articleGuide.articles[0].article']);
+    assert.deepEqual(bad(guide({ articles: [row('TEST-ARTICLE'), row(' test-article ')] })), ['org.err.articleGuideDuplicate articleGuide.articles[1].article']);
+    assert.deepEqual(bad(guide({ articles: [row('TEST-ARTICLE', { heading: '' })] })), ['org.err.articleGuideHeading articleGuide.articles[0].heading']);
+    assert.deepEqual(bad(guide({ articles: [row('TEST-ARTICLE', { heading: 'x'.repeat(121) })] })), ['org.err.articleGuideHeading articleGuide.articles[0].heading']);
+    assert.deepEqual(bad(guide({ articles: [row('TEST-ARTICLE', { category: 'TEST CAT' })] })), ['org.err.articleGuideCategory articleGuide.articles[0].category']);
+    assert.deepEqual(bad(guide({ articles: [row('TEST-ARTICLE', { category: 'x'.repeat(21) })] })), ['org.err.articleGuideCategory articleGuide.articles[0].category']);
+    assert.deepEqual(bad(guide({ articles: [row('TEST-ARTICLE', { description: 'x'.repeat(501) })] })), ['org.err.articleGuideDescription articleGuide.articles[0].description']);
+    assert.equal(bad(guide({ articles: Array.from({ length: 50 }, () => row('')) })).length, 10, 'a few problems said, not every row');
+  });
+});

@@ -217,6 +217,7 @@ export function parseOrgSettings(input, { source = null, insecure = false } = {}
   if (raw.services != null && raw.version !== 2) return { problems: [{ key: 'org.err.servicesVersion', path: 'version' }] };
   if (raw.budgets != null && raw.version !== 2) return { problems: [{ key: 'org.err.budgetsVersion', path: 'version' }] };
   if (raw.invoiceLinks != null && raw.version !== 2) return { problems: [{ key: 'org.err.invoiceLinksVersion', path: 'version' }] };
+  if (raw.articleGuide != null && raw.version !== 2) return { problems: [{ key: 'org.err.articleGuideVersion', path: 'version' }] };
   const problems = [];
   const name = text(raw.name ?? '', 80);
   if (name == null) problems.push({ key: 'org.err.name', path: 'name' });
@@ -235,17 +236,19 @@ export function parseOrgSettings(input, { source = null, insecure = false } = {}
   const receipts = receiptsOf(raw.receipts, problems);
   const budgets = budgetsOf(raw.budgets, problems, vdoc);
   const invoiceLinks = invoiceLinksOf(raw.invoiceLinks, problems, [address?.origin, vdoc?.url]);
+  const articleGuide = articleGuideOf(raw.articleGuide, problems);
   const services = servicesFrom(raw.services, problems, {
     addressOf: (v) => addressOf(v, { insecure }), pathOf: apiBaseOf, scopeOf: scopeFrom, companion: raw.companion != null,
     forbidden: [address?.origin, vdoc?.url].filter(Boolean),
   });
   if (problems.length) return { problems };
-  const v2 = revision != null || !!companion || !!receipts || !!services || !!budgets || !!invoiceLinks;
+  const v2 = revision != null || !!companion || !!receipts || !!services || !!budgets || !!invoiceLinks || !!articleGuide;
   return {
     settings: {
       format: ORG_FORMAT, version: v2 ? 2 : 1, name: name || '', talentia: { url: address.origin, signInName }, vdoc, lineLists,
       ...(revision != null ? { revision } : {}), ...(companion ? { companion } : {}), ...(receipts ? { receipts } : {}), ...(services ? { services } : {}),
-      ...(budgets ? { budgets } : {}), ...(invoiceLinks ? { invoiceLinks } : {}), source: sourceOf(source),
+      ...(budgets ? { budgets } : {}), ...(invoiceLinks ? { invoiceLinks } : {}),
+      ...(articleGuide ? { articleGuide } : {}), source: sourceOf(source),
     },
   };
 }
@@ -372,6 +375,66 @@ function invoiceLinksOf(raw, problems, forbidden) {
     out.push({ name, hosts: [...new Set(hosts)], pathPrefix: `${base}/` });
   }
   return out.length ? out : null;
+}
+
+// ---------------------------------------------------------------- the article guide (format 2, 1.88)
+
+// The organization's mapping of Talentia's articles (a PO line's fkArticle) to its budget headings and categories, as its
+// controllers publish it to help pick a line's article: shown beside the articles (lib/article-guide.js), never sent.
+// `companies`: those it is for (none: all). Each article once (case and outer spaces aside); other names ignored.
+export const ARTICLE_GUIDE_LIMITS = Object.freeze({ articles: 2000, companies: 200, title: 80, source: 120, heading: 120, description: 500 });
+const GUIDE_CATEGORY_RE = /^[A-Za-z0-9._-]{1,20}$/;
+// The rows' problems said at most (a whole wrong file would say 2,000).
+const MAX_GUIDE_PROBLEMS = 10;
+
+function articleGuideOf(raw, problems) {
+  if (raw == null) return null;
+  const L = ARTICLE_GUIDE_LIMITS;
+  const before = problems.length;
+  let said = 0;
+  const fail = (key, path, params) => {
+    if (said < MAX_GUIDE_PROBLEMS) problems.push({ key, path: `articleGuide${path ? `.${path}` : ''}`, ...(params ? { params } : {}) });
+    said += 1;
+    return null;
+  };
+  if (typeof raw !== 'object' || Array.isArray(raw)) return fail('org.err.articleGuide', '');
+  const title = text(raw.title ?? '', L.title);
+  if (title == null) fail('org.err.articleGuideText', 'title', { max: L.title });
+  const source = text(raw.source ?? '', L.source);
+  if (source == null) fail('org.err.articleGuideText', 'source', { max: L.source });
+  let companies = [];
+  if (raw.companies != null) {
+    const list = raw.companies;
+    if (!Array.isArray(list) || list.length > L.companies || list.some((c) => typeof c !== 'string' || !SCOPE_CODE_RE.test(c.trim()))) {
+      fail('org.err.articleGuideCompanies', 'companies', { max: L.companies });
+    } else companies = [...new Set(list.map((c) => c.trim()))];
+  }
+  const rows = raw.articles;
+  if (!Array.isArray(rows) || !rows.length || rows.length > L.articles) {
+    fail('org.err.articleGuideArticles', 'articles', { max: L.articles });
+    return null;
+  }
+  const seen = new Set();
+  const articles = [];
+  for (const [i, row] of rows.entries()) {
+    const at = `articles[${i}]`;
+    if (!row || typeof row !== 'object' || Array.isArray(row)) { fail('org.err.articleGuideRow', at); continue; }
+    const article = text(row.article, 40);
+    const heading = text(row.heading, L.heading);
+    const category = text(row.category ?? '', 20);
+    const description = text(row.description ?? '', L.description);
+    let ok = true;
+    const bad = (key, path, params) => { fail(key, `${at}.${path}`, params); ok = false; };
+    if (!article || !CODE_RE.test(article)) bad('org.err.articleGuideArticle', 'article');
+    else if (seen.has(article.toUpperCase())) bad('org.err.articleGuideDuplicate', 'article', { article });
+    else seen.add(article.toUpperCase());
+    if (!heading) bad('org.err.articleGuideHeading', 'heading', { max: L.heading });
+    if (category == null || (category && !GUIDE_CATEGORY_RE.test(category))) bad('org.err.articleGuideCategory', 'category');
+    if (description == null) bad('org.err.articleGuideDescription', 'description', { max: L.description });
+    if (ok) articles.push({ article, category, heading, description });
+  }
+  if (problems.length > before || said) return null;
+  return { title, source, companies, articles };
 }
 
 // ---------------------------------------------------------------- the companion service (format 2, 1.69)
@@ -538,7 +601,8 @@ export const DEMO_SERVICES = Object.freeze([Object.freeze({
 
 // The settings file to give colleagues: what any browser needs, without where this one got it from.
 export function exportOrgSettings(settings) {
-  const v2 = settings.revision != null || !!settings.companion || !!settings.receipts || !!settings.services?.length || !!settings.budgets || !!settings.invoiceLinks?.length;
+  const v2 = settings.revision != null || !!settings.companion || !!settings.receipts || !!settings.services?.length || !!settings.budgets || !!settings.invoiceLinks?.length
+    || !!settings.articleGuide;
   const out = { format: ORG_FORMAT, version: v2 ? 2 : 1 };
   if (settings.revision != null) out.revision = settings.revision;
   if (settings.name) out.name = settings.name;
@@ -553,6 +617,13 @@ export function exportOrgSettings(settings) {
   if (settings.receipts) out.receipts = structuredClone(settings.receipts);
   if (settings.budgets) out.budgets = structuredClone(settings.budgets);
   if (settings.invoiceLinks?.length) out.invoiceLinks = settings.invoiceLinks.map((l) => ({ name: l.name, hosts: [...l.hosts], pathPrefix: l.pathPrefix }));
+  const g = settings.articleGuide;
+  if (g) {
+    out.articleGuide = {
+      ...(g.title ? { title: g.title } : {}), ...(g.source ? { source: g.source } : {}), ...(g.companies.length ? { companies: [...g.companies] } : {}),
+      articles: g.articles.map((a) => ({ article: a.article, ...(a.category ? { category: a.category } : {}), heading: a.heading, ...(a.description ? { description: a.description } : {}) })),
+    };
+  }
   const c = settings.companion;
   if (c) {
     out.companion = {

@@ -18,7 +18,7 @@ Nothing is used before step 3 is confirmed, and the browser is asked for the Tal
 
 | Part | Rule |
 |---|---|
-| `name`, `revision`, `invoiceLinks` (1.81) | Replaced as a whole when the added settings give them. |
+| `name`, `revision`, `invoiceLinks` (1.81), `articleGuide` (1.88) | Replaced as a whole when the added settings give them. An article guide is one published version: rows of two versions are never mixed, the latest source giving it wins. |
 | `talentia`, `vdoc`, `receipts` | Field by field: only the fields the added settings give replace those in use (`talentia.signInName` alone, say). `vdoc.labels` (1.81) is replaced as a whole. |
 | `budgets` (1.80) | Field by field at its first level: `lineRef`, `vdoc`, each replaced as a whole when given. |
 | `companion` | Field by field at its first level: `protocol`, `name`, `url`, `apiBase`, `auth`, `features`, `scope`, each replaced as a whole when given. |
@@ -167,3 +167,36 @@ Talentia holds an invoice's file as a link to the service the invoice was captur
 | `pathPrefix` | The path of its documents: a link opens only if it is `https://` on one of `hosts`, with no port, sign-in, query or fragment, and its path is `pathPrefix` followed by one document name (letters, digits, `. _ ~ + = -`). Never a path of Talentia's applications. |
 
 At most 5 services. Added on top, `invoiceLinks` replaces the list in use as a whole; any change of it is a sensitive change. *Settings & help → Organization* shows them (*Invoice links*), with the source they came from. PO Boost asks for no access to these sites: the link opens in a new tab, as a link would, and the service asks you to sign in if it needs to.
+
+## Article guide: budget categories of the articles (1.88)
+
+An organization's controlling team may publish which budget heading each Talentia article (a PO line's *Item*, `fkArticle`) is for, so that people choose the right article when they create a PO. The optional `articleGuide` section (format 2) holds it:
+
+```json
+{
+  "version": 2,
+  "articleGuide": {
+    "title": "Budget categories 2027",
+    "source": "Controlling, mapping v1",
+    "companies": ["999001"],
+    "articles": [
+      { "article": "TEST-ARTICLE", "category": "TEST-CAT-01", "heading": "7.1 Fees, IT", "description": "IT services by external providers." }
+    ]
+  }
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `title` | Optional, 80 characters at most: the guide's name, as *Budget categories* shows it. |
+| `source` | Optional, 120 characters at most: where it comes from (a team, a version). |
+| `companies` | Optional, 200 company codes at most: the companies it is for. None means all. |
+| `articles` | 1 to 2,000 rows, each: |
+| `articles[].article` | The Talentia article code (letters, digits and `_ . / : -`, as a list's item code). Once only: two rows of the same code (case and outer spaces aside) refuse the file. |
+| `articles[].heading` | The budget heading, 1 to 120 characters of plain text. |
+| `articles[].category` | Optional: the category's code, 1 to 20 letters, digits, `.`, `_` or `-`; empty or missing for none. |
+| `articles[].description` | Optional, 500 characters at most of plain text: what the heading covers. |
+
+Other keys are ignored. Anything else wrong refuses the file, saying where (`articleGuide.articles[3].heading`, say). The guide is kept apart from `lineLists`: the two meet by article code only when shown.
+
+For the companies it is for, a PO line's *Item* list shows each article's heading and category beside it (its description on hover and when the article is highlighted), and finds an article by its heading, category or description too; the chosen article's heading shows under it, its description one click away. *Budget categories* (beside the item, and in *Finance → Budgets*' header) lists every article by heading, searchable, with the guide's title and source. An article the guide does not name, a company it is not for, and settings without a guide look as before. *Settings & help → Organization* says what the guide is (its title, number of articles, source and companies). Added on top, `articleGuide` replaces the guide in use as a whole. It is organization data: *Sync between my computers* never carries it.

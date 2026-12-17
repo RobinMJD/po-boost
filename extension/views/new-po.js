@@ -17,6 +17,8 @@ import { isOn, hrefOf } from '../lib/features.js';
 import { createModeOf, STEPS, isStep, stepOfField, stepCounts, landingStep, nextStep, previousStep } from '../lib/wizard.js';
 import { reuseSources, useSource, startScreen, lastPurchaseFrom } from './new-po-start.js';
 import { fileSize, kindIcon } from '../ui/attachments.js';
+import { articleGuideFor, guideEntry, guideSearchText, guideLabels } from '../lib/article-guide.js';
+import { guideOption, guideNote, guideButton, openArticleGuide } from '../ui/article-guide.js';
 
 const HEADER_CHECKS = [
   ['company', 'f.company'], ['supplier', 'f.supplier'], ['description', 'f.description'], ['department', 'f.department'], ['nature', 'f.nature'],
@@ -58,6 +60,9 @@ export function renderNewPo(ctx, root) {
 
   const isConnected = () => service.state.status === 'connected';
   const locked = () => journal && UNSAFE_TO_RESEND.has(journal.phase);
+  // The organization's article guide (1.88) for the PO's company: each article's budget heading; none, nothing shown.
+  const articleGuide = () => articleGuideFor(ctx.config?.org, draft.company || service.company);
+  const openGuide = () => { const g = articleGuide(); if (g) openArticleGuide(g, { labels: guideLabels(ctx.config?.org) }); };
 
   // A view left (another page, another draft) never writes: a lookup answered late would put its draft back. Nor does
   // one whose draft is no longer the one being edited, before it is drawn again (Start over, a copy, a new PO from…).
@@ -411,6 +416,8 @@ export function renderNewPo(ctx, root) {
       testId: tid('item', i), leadingIcon: 'package', value: L().item, minChars: 0, allowCustomCode: allowCustom,
       loadAll: () => lineList(() => service.searchItems(draft.nature.code, L().category?.code, L().subcategory?.code, '')),
       recent: () => store.recentValues('item', L().subcategory?.code || ''),
+      searchText: (it) => guideSearchText(guideEntry(articleGuide(), it.code)),
+      decorate: (it, q) => guideOption(guideEntry(articleGuide(), it.code), q),
       onChange: (v) => {
         commit((d) => { d.lines[i].item = v; }, { touch: key('item') });
         if (v) store.rememberValue('item', v, L().subcategory?.code || '');
@@ -467,6 +474,10 @@ export function renderNewPo(ctx, root) {
     });
     const priceInput = numberInput({ value: L().unitPrice, testId: tid('unitPrice', i), fieldKey: key('unitPrice'), decimals: 2, affix: '€', onValue: (v) => commit((d) => { d.lines[i].unitPrice = v; }) });
     const totalEl = h('div', { class: 'input', style: { display: 'flex', alignItems: 'center', justifyContent: 'flex-end', fontWeight: '700', background: 'var(--surface-2)' }, 'data-testid': tid('line-total', i) });
+    // The chosen article's budget heading (1.88), and the guide to open.
+    const itemNote = h('div', { class: 'ag-slot', 'data-testid': tid('item-guide', i), hidden: true });
+    const guideBtn = guideButton(openGuide, { testId: tid('ag-open', i), cls: 'link-btn ag-link' });
+    let noteFor = null;
     const removeBtn = h('button', {
       type: 'button', class: 'btn ghost sm', 'data-testid': tid('remove-line', i), 'aria-label': t('np.removeLine', { n: i + 1 }), title: t('np.removeLine', { n: i + 1 }),
       onclick: () => removeLine(i),
@@ -477,7 +488,7 @@ export function renderNewPo(ctx, root) {
       h('div', { class: 'grid-2' },
         field(key('category'), { label: t('f.category'), tip: t('tip.category'), control: categoryCb.el }),
         field(key('subcategory'), { label: t('f.subcategory'), tip: t('tip.subcategory'), control: subcategoryCb.el }),
-        field(key('item'), { label: t('f.item'), tip: t('tip.item'), control: itemCb.el, cls: 'span-2' }),
+        field(key('item'), { label: t('f.item'), tip: t('tip.item'), control: h('div', { class: 'stack ag-item' }, itemCb.el, itemNote), action: guideBtn, cls: 'span-2' }),
         field(key('reference'), {
           label: t('f.reference'), tip: t('tip.reference', { year: currentYear() }), control: h('div', { class: 'stack', style: { gap: '6px' } }, refBox, yearErr),
           input: refInput, help: refHelp, action: h('span', { class: 'ref-state' }, refAuto, refReset), counter: refCounter, cls: 'span-2',
@@ -505,6 +516,14 @@ export function renderNewPo(ctx, root) {
         hint(subcategoryCb, 'f.subcategory.ph', needs || (!l.category ? 'f.needsCategory' : null));
         hint(itemCb, 'f.item.ph', needs || (!l.subcategory ? 'f.needsSubcategory' : null));
         totalEl.textContent = displayMoney(lineTotal(l.quantity, l.unitPrice), lang);
+        const g = articleGuide();
+        guideBtn.hidden = !g;
+        const entry = guideEntry(g, l.item?.code);
+        if (entry !== noteFor) {
+          noteFor = entry;
+          itemNote.replaceChildren(...[guideNote(entry, { testId: tid('ag-note', i) })].filter(Boolean));
+          itemNote.hidden = !entry;
+        }
         // The reference follows the item, the reason for several lines and the line's budget year; never what the user
         // is typing.
         const byYear = splitByYear(draft);

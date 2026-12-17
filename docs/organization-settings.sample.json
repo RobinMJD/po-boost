@@ -77,6 +77,15 @@
       "app": "budget-follow-up-0"
     }
   },
+  "articleGuide": {
+    "title": "Budget categories (example)",
+    "source": "Controlling, example mapping v1",
+    "companies": ["999001"],
+    "articles": [
+      { "article": "ITSERVICES", "category": "TEST-CAT-01", "heading": "7.1 Fees, IT", "description": "IT services by external providers." },
+      { "article": "TEST-ARTICLE", "heading": "9.9 Test heading" }
+    ]
+  },
   "invoiceLinks": [
     {
       "name": "Example invoices",

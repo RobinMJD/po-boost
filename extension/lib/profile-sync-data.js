@@ -441,7 +441,8 @@ const budgetFile = {
 // What the user added on top of their organization's settings themselves (a file or pasted text, never a link's nor a
 // service's: those are read again from where they came), field by field as lib/org-merge.js merges them: the receipts'
 // and budgets' fields, and starter lists by their key. Never Talentia's, VDoc's, the companion's or a service's
-// addresses, sign-in or scope. Kept for the Talentia they were set for (its address the items' prefix).
+// addresses, sign-in or scope. Kept for the Talentia they were set for (its address the items' prefix). Never the article
+// guide (1.88): the organization's own data, read from its file again, and too large for the browser's sync.
 const OWN_KINDS = new Set(['file', 'paste', 'manual']);
 const ORG_FIELD_SECTIONS = ['receipts', 'budgets'];
 const isOwnLayer = (l) => l?.source?.role === 'added' && OWN_KINDS.has(l.source.kind);

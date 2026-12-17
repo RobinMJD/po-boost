@@ -17,6 +17,8 @@ import { patternOf, reconcileOrigins } from '../lib/host-access.js';
 import { cappedText } from '../lib/talentia/http.js';
 import { dateFormat, localeOf, todayIso, displayNumber } from '../lib/format.js';
 import { dayOfMonthText } from '../lib/receipt-months.js';
+import { guideLabels } from '../lib/article-guide.js';
+import { guideButton, openArticleGuide } from '../ui/article-guide.js';
 import { serviceRows, sourceLabel, scopeView } from '../ui/services.js';
 export { sourceLabel };
 import { servicesOf, serviceName, serviceHost, serviceChanges, companionAlias } from '../lib/services.js';
@@ -391,6 +393,7 @@ export function openSetup({ first = false, current = null, candidate = null, can
       ...item('services', t('setup.s.services'), list.length ? list.map((x) => `${serviceName(x, lang)} (${serviceHost(x)})`).join(', ') : t('setup.s.none')),
       ...item('receipts', t('org.k.receipts'), s.receipts ? t('setup.s.receiptsSet', { n: Object.keys(s.receipts).length }) : t('setup.s.receiptsNone')),
       ...item('lists', t('org.k.lists'), s.lineLists.length ? listsText(s) : t('setup.s.none')),
+      ...(s.articleGuide ? item('article-guide', t('org.k.articleGuide'), articleGuideText(s.articleGuide)) : []),
       ...item('made', t('setup.s.sources'), sourcesBox(s, { ids: 'setup-s-' })));
   }
 
@@ -659,6 +662,9 @@ function fromChip(s, section) {
 }
 
 const VDOC_NAMES = VDOC_FIELDS.filter((f) => f !== 'url');
+// An article guide in a line (1.88): its title, how many articles, its source, its companies.
+const articleGuideText = (g) => [g.title, tn('ag.count', g.articles.length), g.source ? t('ag.source', { source: g.source }) : null,
+  g.companies.length ? t('ag.companies', { list: g.companies.join(', ') }) : t('ag.allCompanies')].filter(Boolean).join(' · ');
 const listsOf = (s) => JSON.stringify(exportOrgSettings(s).lineLists || []);
 
 // The organization settings as the rows of a .kv grid, for their review and Settings & help: every VDoc name and state
@@ -725,6 +731,13 @@ export function orgRows(s, { ids, before = null } = {}) {
     const text = (list) => (list || []).map((l) => t('org.v.invoiceLinks', { name: l.name, hosts: l.hosts.join(', '), path: l.pathPrefix })).join(' · ');
     const v = text(s.invoiceLinks);
     row(t('org.k.invoiceLinks'), v || '—', 'invoice-links', { changed: differs(v, text(before?.invoiceLinks)), sensitive: true, from: 'invoiceLinks' });
+  }
+  // The article guide (1.88): what it is, for which companies, and to read in full.
+  if (s.articleGuide || before?.articleGuide) {
+    const g = s.articleGuide;
+    const guideOf = (x) => JSON.stringify(x ? exportOrgSettings(x).articleGuide ?? null : null);
+    const v = g ? [articleGuideText(g), ' ', guideButton(() => openArticleGuide(g, { labels: guideLabels(s) }), { testId: `${ids}ag-open`, cls: 'link-btn ag-link' })] : '—';
+    row(t('org.k.articleGuide'), v, 'article-guide', { changed: !!before && guideOf(s) !== guideOf(before), from: 'articleGuide' });
   }
   rows.push(...companionRows(s, { ids, before }));
   // The services (1.74): what each may do, and what these settings change in them.

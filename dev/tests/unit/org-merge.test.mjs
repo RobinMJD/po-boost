@@ -177,3 +177,21 @@ describe('organization settings in layers (1.74)', () => {
     assert.deepEqual(stored.sources.map((s) => [s.kind, s.service || '']), [['file', ''], ['service', 'example-tracker']]);
   });
 });
+
+describe('the article guide added on top (1.88)', () => {
+  const g = (title, ...codes) => ({ title, articles: codes.map((article) => ({ article, heading: '7.1 Fees, IT' })) });
+  it('replaces the guide in use as a whole, its source said', () => {
+    const merged = composeOrg([baseLayer({ ...base, articleGuide: g('Old', 'TEST-A', 'TEST-B') }), added({ version: 2, articleGuide: g('New', 'TEST-C') })]).settings;
+    assert.equal(merged.articleGuide.title, 'New');
+    assert.deepEqual(merged.articleGuide.articles.map((a) => a.article), ['TEST-C'], 'no row of the earlier version kept');
+    assert.deepEqual(sourcesOfSection(merged, 'articleGuide').map((x) => x.role), ['added']);
+    const kept = composeOrg([baseLayer({ ...base, articleGuide: g('Old', 'TEST-A') }), added({ version: 2, name: 'Renamed' })]).settings;
+    assert.equal(kept.articleGuide.title, 'Old', 'kept when the addition does not give it');
+  });
+  it('is checked as the rest: format 2, an object, the result valid', () => {
+    assert.deepEqual(keys(parseOrgAddition({ version: 1, articleGuide: g('x', 'TEST-A') })), ['org.err.articleGuideVersion']);
+    assert.deepEqual(keys(parseOrgAddition({ version: 2, articleGuide: [] })), ['org.err.articleGuide']);
+    const r = composeOrg([baseLayer(), added({ version: 2, articleGuide: g('Dup', 'TEST-A', 'test-a') })]);
+    assert.deepEqual(keys(r), ['org.err.articleGuideDuplicate']);
+  });
+});

@@ -8,12 +8,12 @@ TEST:
 3. Purchase orders > All: company filter (999001-999003, "Only this one", "All companies").
 4. Open PO 90100: top bar (star, tags, Refresh) and its tabs.
 5. Active > "Receive this month": type a quantity, book, confirm.
-6. "New purchase order": guided steps give a demo number.
+6. "New purchase order": guided steps give a demo number; on a line, "Item" shows budget headings and "Budget categories" lists them.
 7. Finance > Budgets > "Update from VDoc": a picker lists 2 made-up consultations; "Use this consultation".
 8. Monitoring > Team: "Ask to receive" builds a message.
 9. Settings & help > Data & backups: "Sync between my computers", OFF by default, not in the demo.
 
-NEW IN 1.87.0: Budgets finds the user's own consultations in the VDoc app the organization names (step 7); VDoc and Talentia are only read (GET) for it. No new permission.
+NEW IN 1.88.0: an optional budget-category guide from the organization file, shown in the New PO item list and in "Budget categories" (steps 6 and 7, company 999001). Read-only, nothing sent. No new permission.
 
 DATA: No password or credential stored; "cookies" keeps only a SHA-256 digest of Talentia's session cookies to see if the session changed. No server of our own: data goes only to the organization's Talentia (and optional VDoc) addresses, never in the demo. chrome.storage.sync: only once the user turns sync on, only their own settings and work, never Talentia data.
 

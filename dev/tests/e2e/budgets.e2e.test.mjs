@@ -339,3 +339,23 @@ test('the consultation found (1.87): the only one used without asking; Change li
   assert.deepEqual(scriptErrors, []);
   assert.deepEqual(outside, [], 'nothing left the browser');
 });
+
+test('the organization\'s article guide (1.88): Budget categories in the page\'s head, by heading, searchable', async () => {
+  await app.getByTestId('nav-budgets').click();
+  const page = app.getByTestId('budgets');
+  await page.waitFor();
+  const open = page.getByTestId('bl-guide');
+  await open.click();
+  const dialog = app.getByTestId('ag-modal');
+  await dialog.waitFor();
+  assert.match(await dialog.innerText(), /Budget categories \(demo\)/);
+  assert.match(await dialog.getByTestId('ag-meta').innerText(), /Controlling, demo mapping v1/);
+  assert.equal(await dialog.getByTestId('ag-row').count(), 8);
+  await dialog.getByTestId('ag-search').fill('7.2');
+  await until(async () => (await dialog.getByTestId('ag-row').count()) === 2, { what: 'one heading\'s articles' });
+  assert.deepEqual(await auditUi(), []);
+  await dialog.getByTestId('modal-close').click();
+  await dialog.waitFor({ state: 'detached' });
+  assert.deepEqual(scriptErrors, []);
+  assert.deepEqual(outside, [], 'nothing left the browser');
+});

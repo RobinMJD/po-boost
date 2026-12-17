@@ -5,7 +5,7 @@ import { t } from '../lib/i18n.js';
 
 let uid = 0;
 
-function highlight(text, query) {
+export function highlight(text, query) {
   const s = String(text ?? '');
   const q = (query || '').trim();
   if (!q) return [s];
@@ -17,8 +17,21 @@ function highlight(text, query) {
 export function createCombobox(opts) {
   const {
     placeholder = '', minChars = 2, search, loadAll, recent, allowCustomCode, onChange,
-    leadingIcon = 'search', testId,
+    leadingIcon = 'search', testId, searchText = null, decorate = null,
   } = opts;
+  // (1.88) `searchText(item)`: more text an item is found by; `decorate(item, query)`: { el, title } drawn under its label
+  // (null: none), the option as before.
+  const haystack = (it) => `${it.code} ${it.label} ${searchText?.(it) || ''}`.toLowerCase();
+  // With more text to find an item by, every word of the query anywhere in it, accents aside ("fees it" finds "Fees, IT").
+  const fold = (v) => v.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const found = (it, ql) => {
+    if (!ql) return true;
+    const hay = haystack(it);
+    if (hay.includes(ql)) return true;
+    if (!searchText) return false;
+    const folded = fold(hay);
+    return fold(ql).split(/\s+/).filter(Boolean).every((w) => folded.includes(w));
+  };
   const id = `cb${++uid}`;
   let value = opts.value || null;
   let disabled = !!opts.disabled;
@@ -85,12 +98,14 @@ export function createCombobox(opts) {
     clear(pop);
     if (group) pop.append(h('div', { class: 'combo-group' }, group));
     list.forEach((it, i) => {
+      const deco = decorate?.(it, query) || null;
+      const label = h('span', { class: 'main-l' }, ...highlight(it.label, query));
       pop.append(h('div', {
-        class: 'combo-opt', role: 'option', id: `${id}-opt-${i}`, 'aria-selected': String(i === active),
-        'data-code': it.code,
+        class: `combo-opt${deco ? ' decorated' : ''}`, role: 'option', id: `${id}-opt-${i}`, 'aria-selected': String(i === active),
+        'data-code': it.code, title: deco?.title || null,
         onmousedown: (e) => e.preventDefault(),
         onclick: () => choose(it),
-      }, h('span', { class: 'main-l' }, ...highlight(it.label, query)), it.hint ? h('span', { class: 'muted mono' }, it.hint) : null,
+      }, deco ? h('span', { class: 'opt-text' }, label, deco.el) : label, it.hint ? h('span', { class: 'muted mono' }, it.hint) : null,
       h('span', { class: 'code' }, ...highlight(it.code, query))));
     });
     if (custom) {
@@ -127,7 +142,7 @@ export function createCombobox(opts) {
           if (my !== seq) return;
         }
         const ql = q.toLowerCase();
-        const list = (allCache.items || allCache).filter((it) => !ql || `${it.code} ${it.label}`.toLowerCase().includes(ql));
+        const list = (allCache.items || allCache).filter((it) => found(it, ql));
         if (allCache.unavailable && !list.length) return renderFallback(q);
         active = list.length ? 0 : -1;
         return renderItems(list.slice(0, 50), q);
@@ -161,7 +176,7 @@ export function createCombobox(opts) {
   async function renderFallback(q) {
     const rec = recent ? await recent() : [];
     const ql = q.toLowerCase();
-    const list = rec.filter((it) => !ql || `${it.code} ${it.label}`.toLowerCase().includes(ql));
+    const list = rec.filter((it) => found(it, ql));
     const custom = allowCustomCode && allowCustomCode() && q && /^[\w.-]{1,15}$/.test(q) && !list.some((i) => i.code.toUpperCase() === q.toUpperCase())
       ? { code: q.toUpperCase(), label: q.toUpperCase(), unverified: true } : null;
     active = list.length || custom ? 0 : -1;

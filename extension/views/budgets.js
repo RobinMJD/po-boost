@@ -28,6 +28,9 @@ import { readConsultation, readConsultations, consultationLinkOf, storedConsulta
 import { collectOrderLines } from '../lib/po-lines-export.js';
 import { vdocSettings } from '../lib/vdoc/settings.js';
 import { openPoDrill } from '../ui/po-drill.js';
+import { articleGuideForAny, guideLabels } from '../lib/article-guide.js';
+import { guideButton, openArticleGuide } from '../ui/article-guide.js';
+import { scopeCompanies } from '../lib/companies.js';
 import { displayMoney, displayDate, displayDateTime, parseUserNumber, todayIso, numberFormat, localeOf } from '../lib/format.js';
 import { exportButton } from '../ui/exports.js';
 import { reportTable } from '../lib/reports.js';
@@ -99,6 +102,12 @@ export function renderBudgets(ctx, root) {
 
   // ---------------------------------------------------------------- the head
 
+  // The organization's article guide (1.88), when it is for one of the user's companies: its budget headings to read.
+  function guideBtn() {
+    const guide = articleGuideForAny(org, [ctx.service?.company, ...scopeCompanies(ctx.scope?.() || '')].filter(Boolean));
+    return guide ? guideButton(() => openArticleGuide(guide, { labels: guideLabels(org) }), { testId: 'bl-guide', cls: 'btn' }) : null;
+  }
+
   function head(v) {
     const years = Object.keys(bl?.years || {}).sort().reverse();
     const yearPick = years.length > 1 ? h('select', {
@@ -129,7 +138,7 @@ export function renderBudgets(ctx, root) {
         h('div', { class: 'bl-titleline' }, h('h1', { 'data-testid': 'bl-title' }, year && bl ? t('bl.titleYear', { year }) : t('bd.title')), yearPick,
           scope ? h('span', { class: 'chip bl-scope', 'data-testid': 'bl-scope', title: scope }, scope) : null),
         h('p', null, t('bl.subtitle'), ' ', read, link)),
-      h('div', { class: 'head-actions no-print' }, importBtn, updateBtn, exportBtn));
+      h('div', { class: 'head-actions no-print' }, guideBtn(), importBtn, updateBtn, exportBtn));
   }
 
   function progress() {
