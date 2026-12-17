@@ -110,7 +110,8 @@
         "sendReceipts": "allow",
         "settingsRefresh": "deny",
         "pageHandoff": "allow",
-        "peopleNames": "deny"
+        "peopleNames": "deny",
+        "hierarchy": "deny"
       },
       "scope": {
         "companies": ["999001"],

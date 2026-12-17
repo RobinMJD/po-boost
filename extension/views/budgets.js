@@ -10,6 +10,9 @@
 //     category (VDoc's own figures), by supplier, all POs. Every heading explains itself on hover.
 //   - The user's own budget lines of 1.22 (alerts on Home, in the overview and at review) stay, in their own tab; the
 //     budgets VDoc showed on POs' pages are shown under By category.
+//   - Budget lines and projects (1.89): a companion service's tree of budget lines, projects, POs and PO lines in days
+//     (ui/service-hierarchy.js), in its own tab when a service offers it and the organization allows it, with or
+//     without VDoc's ledger. Tabs keep their place: one not offered is hidden, never moved.
 // What VDoc and Talentia say stays in this browser, never in backups; the budget file and the user's own lines are in
 // backups. Expense reports' and payroll's names are never kept. Nothing here writes to Talentia or VDoc.
 import { h, icon, keepFocus } from '../ui/dom.js';
@@ -38,8 +41,12 @@ import { isOn } from '../lib/features.js';
 import { ledgerOf } from '../lib/ledger.js';
 import { orderKey } from '../lib/po-key.js';
 import { readFullList } from '../ui/full-list.js';
+import { hierarchyServices, hierarchyPanel } from '../ui/service-hierarchy.js';
+import { poKey } from '../lib/po-key.js';
 
-const TABS = ['line', 'category', 'supplier', 'pos', 'mine'];
+const TABS = ['line', 'category', 'supplier', 'pos', 'hierarchy', 'mine'];
+// Without VDoc's ledger: the user's own lines, and the services' tree when one offers it.
+const BARE_TABS = ['hierarchy', 'mine'];
 const CHECKS = ['noLine', 'duplicates', 'over', 'noPo'];
 
 export function renderBudgets(ctx, root) {
@@ -70,6 +77,9 @@ export function renderBudgets(ctx, root) {
   let stopper = null;
   let seq = 0;
   let destroyed = false;
+  // The services offering their budget lines' tree (1.89): [] until known; its panel made when first shown, then kept.
+  let hyServices = [];
+  let hy = null;
   const page = h('div', { class: 'budgets bl-page', 'data-testid': 'budgets' });
   root.append(page);
 
@@ -164,8 +174,30 @@ export function renderBudgets(ctx, root) {
   // ---------------------------------------------------------------- the body
 
   function body(v) {
-    if (!bl) return [startCard(), panel(null)];
+    if (!bl) return hyServices.length ? [startCard(), tabsOf(null), panel(null)] : [startCard(), panel(null)];
     return [kpis(v), chips(v), tabsOf(v), panel(v)];
+  }
+
+  // The tabs shown, in TABS' order: none is ever moved, only hidden.
+  const shownTabs = () => TABS.filter((id) => (id === 'hierarchy' ? hyServices.length > 0 : bl || BARE_TABS.includes(id)));
+  const shownTab = () => {
+    const shown = shownTabs();
+    return shown.includes(tab) ? tab : bl ? 'line' : 'mine';
+  };
+
+  function hierarchyEl() {
+    if (!hy) {
+      hy = hierarchyPanel(hyServices, {
+        orderOf: (company, number) => {
+          const orders = listed();
+          if (company) return orders.get(poKey(company, number)) || null;
+          const same = [...orders.values()].filter((o) => String(o.number) === String(number));
+          return same.length === 1 ? same[0] : null;
+        },
+        openPo: async (order) => (await import('./po-details.js')).openPoDetails(ctx, order),
+      });
+    }
+    return hy.el;
   }
 
   function startCard() {
@@ -208,17 +240,21 @@ export function renderBudgets(ctx, root) {
   }
 
   function tabsOf(v) {
+    const on = shownTab();
     return h('div', { class: 'tabs bl-tabs', role: 'tablist', 'aria-label': t('bl.tabs') },
-      ...TABS.map((id) => h('button', {
-        type: 'button', role: 'tab', id: `bl-tab-${id}`, 'aria-selected': String(tab === id), 'aria-controls': 'bl-panel', 'data-testid': `bl-tab-${id}`, 'data-tip': t(`bl.tab.${id}Tip`),
+      ...shownTabs().map((id) => h('button', {
+        type: 'button', role: 'tab', id: `bl-tab-${id}`, 'aria-selected': String(on === id), 'aria-controls': 'bl-panel', 'data-testid': `bl-tab-${id}`, 'data-tip': t(`bl.tab.${id}Tip`),
         onclick: () => { tab = id; render(); },
-      }, t(`bl.tab.${id}`), id === 'line' ? h('span', { class: 'count' }, String(v.lines.filter((l) => l.id).length)) : null)));
+      }, t(`bl.tab.${id}`), id === 'line' && v ? h('span', { class: 'count' }, String(v.lines.filter((l) => l.id).length)) : null)));
   }
 
   function panel(v) {
+    const tab = shownTab();
+    const tabbed = !!v || hyServices.length > 0;
+    if (tab === 'hierarchy') return h('div', { id: 'bl-panel', role: 'tabpanel', 'aria-labelledby': 'bl-tab-hierarchy', class: 'bl-panel' }, hierarchyEl());
     const content = !v ? [linesCard(budgetLinesOf(stored)), vdocCard()] : tab === 'mine' ? [linesCard(budgetLinesOf(stored))] : tab === 'line' ? [byLine(v)] : tab === 'category' ? [byCategory(v), vdocCard()]
       : tab === 'supplier' ? [bySupplier(v)] : [allPos(v)];
-    return h('div', { id: 'bl-panel', role: v ? 'tabpanel' : null, 'aria-labelledby': v ? `bl-tab-${tab}` : null, class: 'bl-panel' }, ...content);
+    return h('div', { id: 'bl-panel', role: tabbed ? 'tabpanel' : null, 'aria-labelledby': tabbed ? `bl-tab-${tab}` : null, class: 'bl-panel' }, ...content);
   }
 
   // ---------------------------------------------------------------- by budget line
@@ -902,8 +938,16 @@ export function renderBudgets(ctx, root) {
     render();
   }
 
+  // The services offering their tree: asked once a page, as the organization's settings and their manifests say.
+  async function loadServices() {
+    const list = await hierarchyServices(ctx).catch(() => []);
+    if (destroyed || !list.length) return;
+    hyServices = list;
+    render();
+  }
+
   ctx.onLedgerChange = load;
-  ctx.onOrdersChange = render;
+  ctx.onOrdersChange = () => { render(); hy?.redraw(); };
   ctx.onSessionChange = render;
   // Another tab updated from VDoc or imported a budget file: read again.
   const stopWatching = store.onChange((changes) => {
@@ -919,9 +963,11 @@ export function renderBudgets(ctx, root) {
   ctx.vdoc?.addEventListener('change', onVdocChange);
   render();
   load();
+  loadServices();
   return {
     destroy() {
       destroyed = true;
+      hy?.dispose();
       stopper?.abort();
       stopWatching?.();
       ctx.vdoc?.removeEventListener('change', onVdocChange);

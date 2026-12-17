@@ -43,7 +43,7 @@
   const NONCE_RE = /^[A-Za-z0-9_-]{8,128}$/;
   const HEADER_RE = /^X-[A-Za-z0-9-]{1,60}$/;
   const SEGMENT_RE = /^[A-Za-z0-9_~-][A-Za-z0-9._~-]{0,99}$/;
-  const QUERY = { month: /^\d{4}-(0[1-9]|1[0-2])$/, personId: /^[A-Za-z0-9-]{1,64}$/, po: /^\d{1,12}$/, company: /^[A-Za-z0-9_-]{1,20}$/, line: /^\d{1,12}$/ };
+  const QUERY = { month: /^\d{4}-(0[1-9]|1[0-2])$/, personId: /^[A-Za-z0-9-]{1,64}$/, po: /^\d{1,12}$/, company: /^[A-Za-z0-9_-]{1,20}$/, line: /^\d{1,12}$/, fy: /^\d{4}$/ };
   // PO Boost's version (1.82), sent with every request: `X-Companion-Version`.
   const VERSION = (() => {
     try {
@@ -102,7 +102,7 @@
     if (more.length) return false;
     const parts = path.split('/').slice(1);
     if (parts.some((s, i) => !(s === '' && i === parts.length - 1) && (!SEGMENT_RE.test(s) || /^\.+$/.test(s)))) return false;
-    // The month, and (1.76) a plan's scope: a person, a PO, a PO line; each by its pattern, nothing else.
+    // The month, (1.76) a plan's scope: a person, a PO, a PO line, and (1.89) a year; each by its pattern, nothing else.
     if (search) for (const [k, v] of new URLSearchParams(search)) if (!Object.hasOwn(QUERY, k) || !QUERY[k].test(v)) return false;
     return true;
   };

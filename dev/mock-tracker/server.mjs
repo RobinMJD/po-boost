@@ -22,6 +22,9 @@
 // page button offering a snapshot of the page's PO or person only. Tracker 0.39.0: a PO's figures say how they were last
 // synced (`syncedAt`, `syncedBy`, `syncVia`; an applied snapshot syncs its POs), `X-Companion-Version` kept
 // (`companionVersion`). Tracker 0.39.1: the page takes `progress` (window.progressSeen, data-progress).
+// Tracker 0.47 (PO Boost 1.89): the budget lines' tree (`hierarchy`, scenario `hierarchy`: a body, or (fy) → a body or
+// null for 404; 400 `poboost.hierarchy-invalid` with `args.field` for a year that is not one), and a PO's figures with
+// its project and lines (given in scenario `poInfo`).
 // Usage: const t = await startMockTracker({ port: 0 }); … t.setPlan(plan); t.setScenario({ actAs: true }); await t.close();
 import http from 'node:http';
 import crypto from 'node:crypto';
@@ -50,7 +53,7 @@ export async function startMockTracker({ port = 0, host = '127.0.0.1', name = 'E
     snapshots: new Map(), // id → dto
     people: [], // { id, name } the user may receive for
     calls: [], // { method, path, headers, body }
-    scenario: { finalReceipt: true, autoReceipt: false, contextDelay: 0, filterInvalid: false, actAs: false, rateLimit: 60, ownWork: [], unknownPos: [], schemaInvalid: false, failPlanWindow: null, dropActions: [], refuseSameOrigin: false, relabel: null, moveReceipts: false, version: false, forbidden: false, badToken: false, notModified: false, poInfo: null, scopedSnapshot: false, nextClosesOn: null },
+    scenario: { finalReceipt: true, autoReceipt: false, contextDelay: 0, filterInvalid: false, actAs: false, rateLimit: 60, ownWork: [], unknownPos: [], schemaInvalid: false, failPlanWindow: null, dropActions: [], refuseSameOrigin: false, relabel: null, moveReceipts: false, version: false, forbidden: false, badToken: false, notModified: false, poInfo: null, scopedSnapshot: false, nextClosesOn: null, hierarchy: null },
     rate: [],
     settings,
   };
@@ -76,6 +79,10 @@ export async function startMockTracker({ port = 0, host = '127.0.0.1', name = 'E
       ...(state.scenario.poInfo ? [
         { id: 'poInfo', label: { en: 'Figures of this PO', fr: 'Chiffres de cette commande' }, kind: 'poInfo', endpoint: { method: 'GET', path: '/api/po-boost/po-info', query: ['po', 'company'] } },
         { id: 'openPo', label: { en: 'Open in the tracker', fr: 'Ouvrir dans le suivi' }, kind: 'openPage', endpoint: { method: 'GET', path: '/pos', query: { po: '{po}', company: '{company}' } } },
+      ] : []),
+      ...(state.scenario.hierarchy ? [
+        { id: 'hierarchy', label: { en: 'Budget lines and projects', fr: 'Lignes budgétaires et projets' }, kind: 'hierarchy',
+          endpoint: { method: 'GET', path: '/api/po-boost/hierarchy', query: ['budget', 'fy', 'project', 'po', 'company'] } },
       ] : []),
       { id: 'unknownKind', label: 'Something new', kind: 'somethingNew', endpoint: { method: 'GET', path: '/x' } },
     ];
@@ -278,6 +285,14 @@ button.ghost{background:#fff;color:#2456d8}#setup{display:none}#log{font-size:13
         if (!/^[A-Za-z0-9_-]{1,20}$/.test(company || '')) return problemArgs(res, 400, 'poboost.po-info-invalid', { field: 'company' });
         const info = state.scenario.poInfo?.[`${company}|${po}`];
         return info ? json(res, 200, info) : problem(res, 404, 'not-found');
+      }
+      if (p === '/api/po-boost/hierarchy' && req.method === 'GET' && state.scenario.hierarchy) {
+        const fy = url.searchParams.get('fy');
+        if (fy != null && !/^(20\d\d|2100)$/.test(fy)) return problemArgs(res, 400, 'poboost.hierarchy-invalid', { field: 'fy' });
+        const year = fy ? Number(fy) : new Date().getFullYear();
+        const h = state.scenario.hierarchy;
+        const body = typeof h === 'function' ? h(year) : h;
+        return body ? json(res, 200, body) : problem(res, 404, 'not-found');
       }
       if (p === '/api/po-boost/receipt-plan' && req.method === 'GET') {
         if (state.scenario.failPlanWindow) return problem(res, 400, state.scenario.failPlanWindow);

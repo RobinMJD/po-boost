@@ -595,7 +595,7 @@ export const DEMO_COMPANION = Object.freeze({
 export const DEMO_SERVICES = Object.freeze([Object.freeze({
   id: 'demo-tracker', name: Object.freeze({ en: 'Demo consumption tracker', fr: 'Suivi des consommations (démo)' }), origin: 'https://tracker.demo.invalid',
   manifest: '/po-boost/manifest.json', channel: 'companion/1', auth: 'session',
-  features: Object.freeze({ receivePlan: 'allow', sendSnapshot: 'allow', sendReceipts: 'allow', settingsRefresh: 'allow', pageHandoff: 'allow', peopleNames: 'allow' }),
+  features: Object.freeze({ receivePlan: 'allow', sendSnapshot: 'allow', sendReceipts: 'allow', settingsRefresh: 'allow', pageHandoff: 'allow', peopleNames: 'allow', hierarchy: 'allow' }),
   scope: Object.freeze({ companies: Object.freeze(['999001']), suppliers: Object.freeze(['SUP-TEST-4', 'SUP-TEST-2', 'SUP-TEST-3', 'SUP-TEST-1']) }),
 })]);
 

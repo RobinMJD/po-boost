@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import {
   pathOf, pageMessageOf, offerOf, rateCheck, helloAck, resultMessage, manifestOf, manifestChanges, actionPath, followPath, actionsAllowed, actionOf,
   requestOf, headersOf, answerProblem, answerTitle, canonicalLines, receiptKey, feedbackKey, receiptAck, snapshotReportOf, LIMITS,
-  poInfoOf, openPageUrl, poPageOf, takesScopedSnapshot, VERSION_HEADER,
+  poInfoOf, openPageUrl, poPageOf, takesScopedSnapshot, VERSION_HEADER, hierarchyPath, hierarchyOf, HIERARCHY_LIMITS,
 } from '../../../extension/lib/service-protocol.js';
 
 const ORIGIN = 'https://tracker.example.com';
@@ -306,5 +306,102 @@ describe('a PO\'s figures, its page and the version header (1.82)', () => {
     assert.equal(poInfoOf(answer, { po: '999001', origin: 'https://other.example.test' }).info.url, null);
     assert.equal(poInfoOf({ ...answer, url: 'http://tracker.example.test/x' }, { po: '999001' }).info.url, null);
     assert.equal(poInfoOf('not json', { po: '999001' }), null);
+  });
+});
+
+describe('budget lines and projects (1.89)', () => {
+  const raw = {
+    ...MANIFEST,
+    actions: [
+      { id: 'tree', label: 'Budget lines', kind: 'hierarchy', endpoint: { method: 'GET', path: '/api/po-boost/hierarchy', query: ['budget', 'fy', 'project', 'po', 'company', 'later'] } },
+      { id: 'treeNoYear', label: 'Budget lines', kind: 'hierarchy', endpoint: { path: '/api/tree' } },
+      { id: 'treeFixed', label: 'Budget lines', kind: 'hierarchy', endpoint: { path: '/api/tree2', query: { view: 'view' } } },
+      { id: 'treeBad', label: 'Budget lines', kind: 'hierarchy', endpoint: { path: '/api/tree3', query: { fy: '2026' } } },
+      { id: 'treePost', label: 'Budget lines', kind: 'hierarchy', endpoint: { method: 'POST', path: '/api/tree4' } },
+    ],
+  };
+  const { manifest } = manifestOf(raw);
+  it('reads the action: its year sent only when its endpoint lists it, nothing else ever sent', () => {
+    assert.deepEqual(manifest.actions.map((a) => a.id), ['tree', 'treeNoYear', 'treeFixed']);
+    assert.deepEqual(manifest.ignored.map((x) => x.id).sort(), ['treeBad', 'treePost']);
+    const tree = actionOf(manifest, 'hierarchy', (f) => f === 'hierarchy');
+    assert.equal(tree.id, 'tree');
+    assert.equal(actionOf(manifest, 'hierarchy', () => false), null, 'denied by default: the organization allows it');
+    assert.equal(hierarchyPath(tree, { fy: 2026 }), '/api/po-boost/hierarchy?fy=2026');
+    assert.equal(hierarchyPath(tree), '/api/po-boost/hierarchy');
+    assert.equal(hierarchyPath(tree, { fy: 1999 }), '/api/po-boost/hierarchy');
+    assert.equal(hierarchyPath(manifest.actions[1], { fy: 2026 }), '/api/tree');
+    assert.equal(hierarchyPath(manifest.actions.find((a) => a.kind === 'reviewPlan'), { fy: 2026 }), null);
+    assert.ok(requestOf({ method: 'GET', path: '/api/po-boost/hierarchy?fy=2026' }), 'the year passes the request checks');
+    assert.equal(requestOf({ method: 'GET', path: '/api/po-boost/hierarchy?fy=26' }), null);
+  });
+  it('reads the tree: known fields only, no names, unknown issues kept, a null code kept', () => {
+    const line = (number, extra = {}) => ({ number, from: '2026-01', to: '2026-12', unit: 'day', days: { ordered: 10, consumed: 4, validated: 3, received: null }, resourceCount: 1, issues: [], ...extra });
+    const answer = {
+      fiscalYear: 2026, extra: 'ignored',
+      budgetLines: [
+        {
+          code: 'BUD-TEST-1', fiscalYear: 2026, label: 'Test budget', days: { ordered: 20, consumed: 18.5, validated: 15, received: 12 }, resourceCount: 2, issues: ['nearOrdered', 'nearOrdered', 'later'],
+          people: [{ name: 'Test PERSON' }],
+          projects: [{
+            code: 'PRJ-TEST', label: 'Test project', kind: 'initiative', status: 'running', days: { ordered: 20, consumed: 18.5, validated: 15, received: 12 }, resourceCount: 2, issues: [],
+            orders: [
+              { number: '999001', company: 'CC-TEST', kind: 'timeAndMaterials', from: '2026-01', to: '2026-12', days: { ordered: 20 }, resourceCount: 2, issues: [], personName: 'Test PERSON',
+                orderLines: [line(1, { personName: 'Test PERSON' }), line('2'), line(3, { unit: 'eur' }), line('x')] },
+              { number: 'PO-X', company: 'CC-TEST', days: {}, orderLines: [] },
+              { number: 999002, company: 'a&b', days: {}, issues: ['noLine'] },
+            ],
+          }],
+        },
+        { code: null, label: 'To confirm', days: { ordered: 2, consumed: 1, validated: 0, received: 0 }, issues: ['budgetToConfirm'], projects: [{ code: null, label: 'No project', days: {}, orders: [] }] },
+        'not a node',
+      ],
+    };
+    const { tree } = hierarchyOf(answer);
+    assert.equal(tree.fiscalYear, 2026);
+    assert.equal(tree.cut, false);
+    assert.equal(tree.budgetLines.length, 2);
+    const [b, none] = tree.budgetLines;
+    assert.deepEqual(b.issues, ['nearOrdered', 'later']);
+    assert.equal('people' in b, false);
+    assert.deepEqual(b.days, { ordered: 20, consumed: 18.5, validated: 15, received: 12 });
+    const p = b.projects[0];
+    assert.deepEqual([p.code, p.label, p.kind, p.status], ['PRJ-TEST', 'Test project', 'initiative', 'running']);
+    assert.deepEqual(p.orders.map((o) => [o.number, o.company]), [['999001', 'CC-TEST'], ['999002', null]]);
+    const o = p.orders[0];
+    assert.equal('personName' in o, false);
+    assert.deepEqual(o.days, { ordered: 20, consumed: null, validated: null, received: null });
+    assert.deepEqual(o.orderLines.map((l) => [l.number, l.days.received, 'personName' in l]), [['1', null, false], ['2', null, false]]);
+    assert.deepEqual(p.orders[1].orderLines, []);
+    assert.deepEqual([none.code, none.issues, none.projects[0].code], [null, ['budgetToConfirm'], null]);
+    assert.ok(!JSON.stringify(tree).includes('Test PERSON'), 'never a name');
+    assert.equal(hierarchyOf(JSON.stringify(answer)).tree.budgetLines.length, 2);
+    assert.equal(hierarchyOf({ fiscalYear: 2026 }), null);
+    assert.equal(hierarchyOf('not json'), null);
+    assert.deepEqual(hierarchyOf({ budgetLines: [] }).tree, { fiscalYear: null, budgetLines: [], cut: false });
+  });
+  it('stops at its limit of nodes and says so', () => {
+    const many = { budgetLines: Array.from({ length: HIERARCHY_LIMITS.nodes + 5 }, (_, i) => ({ code: `BUD-TEST-${i}`, days: {} })) };
+    const { tree } = hierarchyOf(many);
+    assert.equal(tree.budgetLines.length, HIERARCHY_LIMITS.nodes);
+    assert.equal(tree.cut, true);
+  });
+  it('reads a PO\'s project and its lines\' budget lines when given; an older answer has none', () => {
+    const base = { po: '999001', company: 'CC-TEST', unit: 'day', ordered: 20, validated: 10, received: 5, toReceive: 5, rows: [] };
+    assert.deepEqual(poInfoOf(base, { po: '999001' }).info.lines, []);
+    assert.equal(poInfoOf(base, { po: '999001' }).info.project, null);
+    const { info } = poInfoOf({
+      ...base, project: { code: 'PRJ-TEST', name: 'Test project', kind: 'project', owner: 'Test PERSON' },
+      lines: [
+        { number: 1, from: '2026-01', to: '2026-06', budgetLine: { code: 'BUD-TEST-1', fiscalYear: 2026 }, project: { code: 'PRJ-TEST-2', name: 'Other test project', kind: 'initiative' } },
+        { number: '2', from: '2026-07', to: '13/2026' },
+        { number: 'x' },
+      ],
+    }, { po: '999001' });
+    assert.deepEqual(info.project, { code: 'PRJ-TEST', name: 'Test project', kind: 'project' });
+    assert.deepEqual(info.lines, [
+      { number: '1', from: '2026-01', to: '2026-06', budgetLine: { code: 'BUD-TEST-1', fiscalYear: 2026 }, project: { code: 'PRJ-TEST-2', name: 'Other test project', kind: 'initiative' } },
+      { number: '2', from: '2026-07', to: null, budgetLine: null, project: null },
+    ]);
   });
 });

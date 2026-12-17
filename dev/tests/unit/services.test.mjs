@@ -27,6 +27,9 @@ describe('services in the organization settings (1.74)', () => {
     const [s] = settings.services;
     assert.deepEqual([s.id, s.name.fr, s.origin, s.manifest, serviceUsable(s)], ['example-tracker', 'Suivi exemple', 'https://tracker.example.com', '/api/po-boost/v1/manifest', true]);
     assert.deepEqual([featureOf(s, 'receivePlan'), featureOf(s, 'sendReceipts')], ['allow', 'deny']);
+    // 1.89: the budget lines' tree is denied unless named; allowed when it is.
+    assert.equal(featureOf(s, 'hierarchy'), 'deny');
+    assert.equal(featureOf(settingsWith([service({ features: { hierarchy: 'allow' } })]).settings.services[0], 'hierarchy'), 'allow');
     assert.deepEqual(orgOrigins(settings), ['https://acme.finance.talentiacloud.com'], 'nothing asked for the service in 1.74');
     const exported = exportOrgSettings(settings);
     assert.deepEqual(exported.services, [service()]);

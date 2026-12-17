@@ -15,10 +15,11 @@ export const CHANNEL_VERSION = 1;
 export const PROTOCOLS = Object.freeze([1]);
 export const LIMITS = Object.freeze({ message: 64 * 1024, manifest: 64 * 1024, plan: 2 * 1024 * 1024, body: 2 * 1024 * 1024, offersPerMinute: 5, actions: 12, postHeaders: 10 });
 // Each kind's method, fixed: a manifest declaring another one has that action refused.
-export const KINDS = Object.freeze({ reviewPlan: 'GET', sendReceipts: 'POST', sendSnapshot: 'POST', refreshSettings: 'GET', openPage: 'GET', poInfo: 'GET' });
+export const KINDS = Object.freeze({ reviewPlan: 'GET', sendReceipts: 'POST', sendSnapshot: 'POST', refreshSettings: 'GET', openPage: 'GET', poInfo: 'GET', hierarchy: 'GET' });
 // The settings' feature each kind needs (lib/services.js); openPage is always allowed (same-origin paths only). A PO's
-// figures (`poInfo`, 1.82: data only, read on PO Boost's PO page) go with the receipt plan's ceiling, `receivePlan`.
-export const FEATURE_OF = Object.freeze({ reviewPlan: 'receivePlan', sendReceipts: 'sendReceipts', sendSnapshot: 'sendSnapshot', refreshSettings: 'settingsRefresh', openPage: null, poInfo: 'receivePlan' });
+// figures (`poInfo`, 1.82: data only, read on PO Boost's PO page) go with the receipt plan's ceiling, `receivePlan`; the
+// budget IDs' tree (`hierarchy`, 1.89: data only, read on the Budgets page) has its own, `hierarchy`.
+export const FEATURE_OF = Object.freeze({ reviewPlan: 'receivePlan', sendReceipts: 'sendReceipts', sendSnapshot: 'sendSnapshot', refreshSettings: 'settingsRefresh', openPage: null, poInfo: 'receivePlan', hierarchy: 'hierarchy' });
 // What a page may offer: an action PO Boost then reviews with the user.
 export const OFFER_ACTIONS = Object.freeze(['reviewPlan', 'refreshSettings', 'sendSnapshot']);
 // The only query parameter PO Boost fills (an endpoint's `query` names it with the placeholder `yyyy-MM`); an `openPage`
@@ -33,7 +34,12 @@ export const QUERY_PARAMS = Object.freeze({
 // The scope parameters, in the order they are sent: a person; or a PO, with its company or one of its lines (Talentia's
 // line id), never both (the tracker's filters).
 export const SCOPE_PARAMS = Object.freeze(['personId', 'po', 'company', 'line']);
+// The filters a `hierarchy` endpoint may list (1.89), all optional. PO Boost fills only the year (`fy`, a calendar year)
+// and reads the whole tree of that year; a listed filter it does not know is left out, never sent.
+export const HIERARCHY_PARAMS = Object.freeze(['fy', 'budget', 'project', 'po', 'company']);
+export const FY_RANGE = Object.freeze([2000, 2100]);
 const COMPANY_RE = /^[A-Za-z0-9_-]{1,20}$/;
+const FY_RE = /^(20\d\d|2100)$/;
 const FIXED_KEY_RE = /^[a-z][A-Za-z0-9_]{0,19}$/;
 const FIXED_VALUE_RE = /^[A-Za-z0-9_-]{1,40}$/;
 // The header every request carries.
@@ -79,7 +85,9 @@ export function pathOf(value, { query = null, fixed = null } = {}) {
   if (more.length) return null;
   const parts = path.split('/').slice(1);
   if (parts.some((p, i) => !(p === '' && i === parts.length - 1) && (!SEGMENT_RE.test(p) || /^\.+$/.test(p)))) return null;
-  const okParam = (k, x) => (QUERY_PARAMS[k] ? QUERY_PARAMS[k].test(x) : !!fixed && FIXED_KEY_RE.test(k) && FIXED_VALUE_RE.test(x) && fixed[k] === x);
+  // 1.89: a `hierarchy` read's year (`fy`) too.
+  const okParam = (k, x) => (QUERY_PARAMS[k] ? QUERY_PARAMS[k].test(x)
+    : (!!fixed && FIXED_KEY_RE.test(k) && FIXED_VALUE_RE.test(x) && fixed[k] === x) || (k === 'fy' && FY_RE.test(x)));
   if (search != null && search !== '') {
     const params = new URLSearchParams(search);
     for (const [k, x] of params) if (!okParam(k, x)) return null;
@@ -321,7 +329,13 @@ export function manifestOf(raw) {
     // A PO's figures (1.82) take its number and company, both.
     const takes = (k) => k === 'month' || a.kind === 'reviewPlan' || (a.kind === 'poInfo' && (k === 'po' || k === 'company'));
     let queryOk = !!q;
-    if (Array.isArray(q)) {
+    if (a.kind === 'hierarchy') {
+      // Its filters, all optional (1.89): those PO Boost knows kept, another plain name left out; anything else refused.
+      for (const [k, x] of Array.isArray(q) ? q.map((n) => [n, n]) : Object.entries(q || {})) {
+        if (typeof k !== 'string' || !FIXED_KEY_RE.test(k) || x !== k) queryOk = false;
+        else if (HIERARCHY_PARAMS.includes(k) && !params.includes(k)) params.push(k);
+      }
+    } else if (Array.isArray(q)) {
       for (const k of q) {
         if (typeof k === 'string' && Object.hasOwn(QUERY_PARAMS, k) && takes(k) && !params.includes(k)) params.push(k);
         else queryOk = false;
@@ -483,6 +497,14 @@ export function poInfoOf(raw, { po = null, company = null, origin = null } = {})
     const u = typeof raw.url === 'string' && raw.url.length <= 300 ? new URL(raw.url) : null;
     if (u && u.protocol === 'https:' && (!origin || u.origin === origin)) url = u.href;
   } catch { url = null; }
+  // The PO's project and its lines' budget IDs (tracker 0.47): codes and labels only, never a person's name.
+  const project = projectOf(raw.project);
+  const lines = [];
+  for (const l of Array.isArray(raw.lines) ? raw.lines.slice(0, 200) : []) {
+    const number = lineNumberOf(l?.number);
+    if (!isMap(l) || number == null) continue;
+    lines.push({ number, from: monthOf(l.from), to: monthOf(l.to), budgetLine: budgetRefOf(l.budgetLine), project: projectOf(l.project) });
+  }
   const stamp = typeof raw.syncedAt === 'string' && raw.syncedAt.length <= 40 && !Number.isNaN(Date.parse(raw.syncedAt)) ? new Date(raw.syncedAt).toISOString() : null;
   return {
     info: {
@@ -496,8 +518,91 @@ export function poInfoOf(raw, { po = null, company = null, origin = null } = {})
       rows, notes, url,
       title: plain(raw.title, 120), submitted: days(raw.submitted), remaining: days(raw.remaining),
       syncedAt: stamp, syncedBy: plain(raw.syncedBy, 80), stale: raw.stale === true,
+      project, lines,
     },
   };
+}
+
+// ---------------------------------------------------------------- the budget IDs' tree (1.89, tracker 0.47)
+
+const CODE_MAX = 60;
+const monthOf = (v) => (typeof v === 'string' && QUERY_PARAMS.month.test(v) ? v : null);
+const lineNumberOf = (v) => {
+  const s = typeof v === 'number' && Number.isInteger(v) ? String(v) : typeof v === 'string' ? v : '';
+  return /^\d{1,12}$/.test(s) ? s : null;
+};
+const yearOf = (v) => (Number.isInteger(v) && v >= FY_RANGE[0] && v <= FY_RANGE[1] ? v : null);
+const countOf = (v) => (Number.isInteger(v) && v >= 0 && v <= 1e6 ? v : null);
+// A project or initiative: { code, name, kind } (`kind` as given: `project`, `initiative`, another one shown as is).
+function projectOf(raw) {
+  if (!isMap(raw)) return null;
+  const code = plain(raw.code, CODE_MAX);
+  const name = plain(raw.name ?? raw.label, 200);
+  if (!code && !name) return null;
+  return { code, name, kind: plain(raw.kind, 40) };
+}
+// A budget ID a line goes to: { code, fiscalYear }, or null (to confirm).
+function budgetRefOf(raw) {
+  const code = isMap(raw) ? plain(raw.code, CODE_MAX) : null;
+  return code ? { code, fiscalYear: yearOf(raw.fiscalYear) } : null;
+}
+const issuesOf = (v) => [...new Set((Array.isArray(v) ? v : []).map((x) => plain(x, 40)).filter(Boolean))].slice(0, 10);
+const daysOf = (v) => {
+  const d = isMap(v) ? v : {};
+  return { ordered: days(d.ordered), consumed: days(d.consumed), validated: days(d.validated), received: days(d.received) };
+};
+// The fixed vocabularies PO Boost says in its own words; another value is shown as given.
+export const HIERARCHY_ISSUES = Object.freeze(['budgetToConfirm', 'noLine', 'nearOrdered']);
+export const PROJECT_KINDS = Object.freeze(['project', 'initiative']);
+export const PROJECT_STATUSES = Object.freeze(['planned', 'running', 'closed']);
+export const HIERARCHY_LIMITS = Object.freeze({ nodes: 20000, body: 2 * 1024 * 1024 });
+
+// The path of a `hierarchy` action for a year: `fy` only when its endpoint lists it (a calendar year, 2000–2100); no
+// other filter is ever sent. null when the path is not one PO Boost sends to.
+export function hierarchyPath(action, { fy = null } = {}) {
+  if (action?.kind !== 'hierarchy') return null;
+  const base = pathOf(action.path);
+  if (!base || base.includes('?')) return null;
+  const year = yearOf(fy);
+  return year != null && action.query?.includes('fy') ? `${base}?fy=${year}` : base;
+}
+
+// The budget IDs' tree (`hierarchy`, tracker 0.47): budget line → project or initiative → PO → PO line, days only. Each
+// node checked, its known fields only (no names, no presence: whatever else the service adds is left out); at most
+// HIERARCHY_LIMITS.nodes nodes. { tree: { fiscalYear, budgetLines, cut } }, or null when it is not one.
+export function hierarchyOf(raw) {
+  if (typeof raw === 'string') {
+    if (raw.length > HIERARCHY_LIMITS.body) return null;
+    try { raw = JSON.parse(raw); } catch { return null; }
+  }
+  if (!isMap(raw) || !Array.isArray(raw.budgetLines)) return null;
+  let left = HIERARCHY_LIMITS.nodes;
+  let cut = false;
+  const take = (list) => {
+    const out = [];
+    for (const x of Array.isArray(list) ? list : []) {
+      if (left <= 0) { cut = true; break; }
+      if (!isMap(x)) continue;
+      left -= 1;
+      out.push(x);
+    }
+    return out;
+  };
+  const common = (x) => ({ days: daysOf(x.days), resourceCount: countOf(x.resourceCount), issues: issuesOf(x.issues) });
+  const budgetLines = take(raw.budgetLines).map((b) => ({
+    code: plain(b.code, CODE_MAX), fiscalYear: yearOf(b.fiscalYear), label: plain(b.label, 200), ...common(b),
+    projects: take(b.projects).map((p) => ({
+      code: plain(p.code, CODE_MAX), label: plain(p.label ?? p.name, 200), kind: plain(p.kind, 40), status: plain(p.status, 40), ...common(p),
+      orders: take(p.orders).filter((o) => QUERY_PARAMS.po.test(String(o.number ?? ''))).map((o) => ({
+        number: String(o.number), company: COMPANY_RE.test(String(o.company ?? '')) ? String(o.company) : null, kind: plain(o.kind, 40),
+        from: monthOf(o.from), to: monthOf(o.to), ...common(o),
+        orderLines: take(o.orderLines).filter((l) => lineNumberOf(l.number) != null && (l.unit == null || l.unit === 'day')).map((l) => ({
+          number: lineNumberOf(l.number), from: monthOf(l.from), to: monthOf(l.to), ...common(l),
+        })),
+      })),
+    })),
+  }));
+  return { tree: { fiscalYear: yearOf(raw.fiscalYear), budgetLines, cut } };
 }
 
 // ---------------------------------------------------------------- requests through the service's tab

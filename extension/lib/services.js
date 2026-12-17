@@ -5,7 +5,7 @@
 // any: a service's receipt plan comes as a file, and its results wait in this browser (1.75 adds the service's tab).
 
 // What a service may do, each `deny` unless the settings allow it (the ceiling: a service never switches on more).
-export const SERVICE_FEATURES = Object.freeze(['receivePlan', 'sendSnapshot', 'sendReceipts', 'settingsRefresh', 'pageHandoff', 'peopleNames']);
+export const SERVICE_FEATURES = Object.freeze(['receivePlan', 'sendSnapshot', 'sendReceipts', 'settingsRefresh', 'pageHandoff', 'peopleNames', 'hierarchy']);
 // The channel and sign-in this PO Boost speaks: another one names a service it cannot use (said so, kept).
 export const SERVICE_CHANNEL = 'companion/1';
 export const SERVICE_AUTH = 'session';

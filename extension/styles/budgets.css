@@ -77,6 +77,34 @@
 @media (max-width: 800px) { .bl-map { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .bl-import-preview p { margin: 0 0 8px; font-weight: 600; }
 
+/* Budget lines and projects from a service (1.89, ui/service-hierarchy.js) */
+.hy-wrap { display: grid; gap: 16px; }
+.hy-head { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 12px; margin-bottom: 12px; }
+.hy-head h3 { display: flex; align-items: center; gap: 6px; margin: 0 0 4px; }
+.hy-head .help { margin: 0; }
+.hy-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.hy-controls .input { width: auto; }
+.hy-search { min-width: 220px; }
+.hy-kpis { margin-bottom: 12px; }
+.hy-table td { vertical-align: middle; }
+.hy-name { min-width: 300px; }
+.hy-indent { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.hy-l1 .hy-indent { padding-left: 22px; }
+.hy-l2 .hy-indent { padding-left: 44px; }
+.hy-l3 .hy-indent { padding-left: 66px; }
+.hy-l0 td { font-weight: 600; background: var(--surface-2); }
+.hy-l0 .hy-label { font-weight: 500; }
+.hy-l3 td { color: var(--text-2); font-size: 12.5px; }
+.hy-code { font-family: var(--mono); font-size: 12.5px; }
+.hy-label { color: var(--text-2); }
+.hy-months { font-size: 12px; color: var(--muted); }
+.hy-issues { white-space: nowrap; }
+.hy .chip.warn { background: var(--warning-50); color: var(--warning); border-color: color-mix(in srgb, var(--warning) 25%, transparent); }
+.hy .chip.bad { background: var(--danger-50); color: var(--danger); border-color: color-mix(in srgb, var(--danger) 25%, transparent); }
+.hy .chip.info { background: var(--primary-50, var(--surface-2)); color: var(--primary); }
+.hy .chip { font-size: 11.5px; padding: 1px 7px; }
+.hy .warn-text { color: var(--warning); }
+
 @media print {
   .bl-po-row td { background: none; }
 }

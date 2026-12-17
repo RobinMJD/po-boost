@@ -78,7 +78,7 @@ A format 2 file may list the services the organization works with in `services` 
 | `manifest` | A path on that same site, as `apiBase` above: the service's description PO Boost reads through its tab (1.75, [below](#the-manifest)). |
 | `channel` | `companion/1`. Another channel is kept and shown, and the service is said unusable by this version. |
 | `auth` | `session`: the service's own signed-in session in its tab (no token in PO Boost). Anything else is kept and shown, and the service is said unusable. |
-| `features` | `receivePlan` (its receipt plan: a file, or read through its tab), `sendSnapshot` (*Export for companion*: a file, or sent through its tab, checked first), `sendReceipts` (the review's results, sent through its tab), `settingsRefresh` (new settings read through its tab, reviewed), `pageHandoff` (its page's **Send to PO Boost** buttons), `peopleNames` (people's names in its plan shown). Each `allow` or `deny`; unknown names are ignored. The features are a ceiling: the service's manifest can offer less, never more. |
+| `features` | `receivePlan` (its receipt plan: a file, or read through its tab), `sendSnapshot` (*Export for companion*: a file, or sent through its tab, checked first), `sendReceipts` (the review's results, sent through its tab), `settingsRefresh` (new settings read through its tab, reviewed), `pageHandoff` (its page's **Send to PO Boost** buttons), `peopleNames` (people's names in its plan shown), `hierarchy` (1.89: its [budget lines and projects](#hierarchy), read on *Finance → Budgets*). Each `allow` or `deny`; unknown names are ignored. The features are a ceiling: the service's manifest can offer less, never more. |
 | `scope` | As the companion's: `companies` (none listed: all the user's companies) and `suppliers` (none listed: nothing shared). Shown as *All your companies* / *N companies*, and *No supplier: nothing shared* / *N suppliers*, their codes on hover. |
 
 A `companion` block (1.69) is still read and shown as a service of id `companion`, exchanging files only: `fileExchange` allows `receivePlan` and `sendSnapshot`, `peopleNames` allows `peopleNames`. When both exist, the receipt plan and the snapshot go with the first service of `services` that allows them, then the companion.
@@ -228,7 +228,7 @@ Each reply carries a fresh `id`. An offer needs its feature allowed (`reviewPlan
 }
 ```
 
-- `revision` is required (an integer); a revision lower than the one confirmed is refused. Kinds: `reviewPlan` (GET), `sendReceipts` (POST), `sendSnapshot` (POST), `refreshSettings` (GET), `openPage` (navigation), `poInfo` (GET, 1.82, [below](#poinfo)). PO Boost uses each kind's fixed method: an action declaring another is left out, as are an unknown kind, a path that is not a plain same-origin one, or a query other than `month` (`openPage`: fixed plain values). At most 12 actions; labels 60 characters, `en`/`fr` or one text.
+- `revision` is required (an integer); a revision lower than the one confirmed is refused. Kinds: `reviewPlan` (GET), `sendReceipts` (POST), `sendSnapshot` (POST), `refreshSettings` (GET), `openPage` (navigation), `poInfo` (GET, 1.82, [below](#poinfo)), `hierarchy` (GET, 1.89, [below](#hierarchy)). PO Boost uses each kind's fixed method: an action declaring another is left out, as are an unknown kind, a path that is not a plain same-origin one, or a query other than `month` (`openPage`: fixed plain values). At most 12 actions; labels 60 characters, `en`/`fr` or one text.
 - The actions offered are capped by the settings' `features`.
 - **Reviewed before use.** The first manifest, and every new revision changing anything visible (an action added or removed, a label, an endpoint, the antiforgery check, `postHeaders`, the provider), is shown before and after: **Apply** / **Keep current**. New actions, endpoints, the antiforgery check and `postHeaders` are marked sensitive, in red. Until applied, the last confirmed one stays in use. The confirmed manifest is kept in `chrome.storage.local`, per service.
 - `features` (tracker 0.33.0, PO Boost 1.77): optional, a list of short tokens (`^[a-zA-Z][a-zA-Z0-9]{0,39}$`, 32 at most, others left out); unknown ones are ignored. `finalReceipt`: the service takes `final` on acknowledgments. `autoReceipt` (tracker 0.34.0, PO Boost 1.79): the service takes snapshots of export schema 1.3 and the feedback `auto_receipt` (below). `scopedSnapshot` (PO Boost 1.82): the service takes export schema 1.4 and [scoped sends](#sendsnapshot). Not shown in the options' review (it decides no address).
@@ -290,6 +290,23 @@ The service's tab goes to the action's path (its fixed parameters). Nothing is r
 
 Shown as *From {service}*: its figures in days, its deadline, its rows and notes **as the service gives them**, in its user's language (`lang`: `en` or `fr`; a row named *Others* or *Autres* is the service's own, shown as it is). A row `overPo` (tracker 0.36.3: validated days beyond what the PO can still take) is said (*2 days are beyond what this PO can still take. They can’t be received on it: they need a new PO or a new line.*), its days to receive shown `—`: **never offered to receive**. Then what the manifest offers: **Receive these days** (the service's receipt plan for that PO, reviewed in PO Boost), **Refresh from Talentia** when `stale` is `true` and the service takes [scoped sends](#sendsnapshot), **Open in {service}** (`openPo`, else the answer's `url` on the service's origin). `404`: *{service} doesn’t follow PO {po}, or it isn’t among the POs you see there.*; `400 poboost.po-info-invalid` (`args.field`) or an answer not about that PO: *{service} answered, but not in a form PO Boost can read.* Days only; nothing is sent from this panel.
 
+**The PO's project and lines** (1.89). The answer may also carry the PO's `project` (`{ "code", "name", "kind" }`, `kind` `project` or `initiative`) and its `lines` (200 at most): `{ "number", "from", "to", "budgetLine": { "code", "fiscalYear" } | null, "project" }`, `from` and `to` as `yyyy-MM`. Shown under the figures: *This PO pays for* its project, then *Its lines*, each with its months, its budget line and year, or *To confirm* when it has none, and its project when it differs from the PO's. Both optional: an answer without them shows as before. Codes and labels only; a field PO Boost does not know is ignored.
+
+### hierarchy
+
+(1.89) `GET {path}[?fy=yyyy]` through the service's tab, when the user opens *Finance → Budgets → Budget lines and projects*, for each service whose confirmed manifest declares a `hierarchy` action and whose `features.hierarchy` is `allow` (denied unless the settings allow it); never kept. The endpoint's `query` may list `fy`, `budget`, `project`, `po` and `company`: PO Boost sends only `fy` (the year chosen, when listed) and filters on its side; another name is skipped. Its answer, at most 2 MB and 20,000 nodes (beyond: *Too large to show in full*, said, never cut in silence):
+
+```json
+{ "fiscalYear": 2026,
+  "budgetLines": [{ "code": "BUD-TEST-1", "fiscalYear": 2026, "label": "Test budget line",
+    "days": { "ordered": 25, "consumed": 23, "validated": 20, "received": 18 }, "resourceCount": 2, "issues": [],
+    "projects": [{ "code": "PRJ-TEST", "label": "Test project", "kind": "project", "status": "running", "days": { … }, "resourceCount": 2, "issues": [],
+      "orders": [{ "number": "97701", "company": "999001", "from": "2026-01", "to": "2026-12", "days": { … }, "resourceCount": 2, "issues": ["nearOrdered"],
+        "orderLines": [{ "number": 1, "from": "2026-01", "to": "2026-06", "unit": "day", "days": { … }, "resourceCount": 1, "issues": [] }] }] }] }] }
+```
+
+A budget line or project `code` may be `null` (*Budget line to confirm*, *No project yet*); `received` may be `null` (shown `—`); `issues` known to PO Boost are said in its words (`budgetToConfirm`, `noLine`, `nearOrdered`), another one is shown as given. Only these fields are read: no name, no presence, whatever else the service adds is left out. Shown as a tree (budget line → project or initiative → PO → PO line), in days, with its totals, a filter and the year; a PO Talentia lists opens on its page. `404`: *{service} has no purchasing data for you.*; `400 poboost.hierarchy-invalid` (`field`): the service's refusal, said; an answer not in this form: *{service} answered, but not in a form PO Boost can read.* Nothing is sent from this view.
+
 ### After a receipt (1.82)
 
 - **The plan kept is read again**, quietly (its `ETag`), after any receipt (a review's, or one entered by hand), when it was read live from a service: what was received leaves it.
@@ -331,6 +348,7 @@ It writes nothing: each action opens PO Boost on its review, where the user chec
 | `400 poboost.final-invalid` | {service} refused the final receipt's details. |
 | `400 plan.filter-invalid` | This page's link isn't valid for receiving: reload the page. |
 | `400 poboost.po-info-invalid` (`field`) | {service} answered, but not in a form PO Boost can read. |
+| `400 poboost.hierarchy-invalid` (`field`) | {service} refused the request from PO Boost (version or setup): update PO Boost or ask the service's administrators. |
 | `429` | Too many requests to {service}: wait a minute. |
 | No tab, or no answer | Open {service} and sign in, then try again. |
 

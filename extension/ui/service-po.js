@@ -4,7 +4,8 @@
 // never kept. Rows beyond what the PO can still take (`overPo`) are said, never offered to receive. It offers what the
 // service's manifest offers: Open in {service} (`openPage` with `{po}`/`{company}`), Receive these days (its receipt plan
 // for this PO, reviewed in PO Boost), and Refresh from Talentia (a snapshot of this PO only, `scopedSnapshot`) when the
-// service says its figures may be outdated. Nothing is sent from here: each opens PO Boost's own review.
+// service says its figures may be outdated. Nothing is sent from here: each opens PO Boost's own review. From 1.89 it also
+// shows the PO's project and its lines' budget lines when the service gives them (tracker 0.47), codes and labels only.
 import { h, icon } from './dom.js';
 import { t, tn, getLanguage } from '../lib/i18n.js';
 import { displayNumber } from '../lib/format.js';
@@ -133,6 +134,23 @@ export function servicePoPanel(ctx, order, { onReceive = null, onRefresh = null 
         h('td', { class: 'num' }, r.status === 'overPo' ? '—' : q(r.toReceive)),
         h('td', null, h('span', { class: `chip ${TONES[r.status] || 'muted'}`, 'data-testid': 'svc-po-row-status' }, statusText(r.status),
           r.status === 'overPo' && r.over ? ` · ${d(r.over)}` : '')))))) : null;
+    // The PO's project and its lines' budget lines (1.89, tracker 0.47): codes and labels only, when the service gives them.
+    const kindChip = (pr) => (pr?.kind ? h('span', { class: `chip ${pr.kind === 'initiative' ? 'info' : 'muted'}`, 'data-testid': 'svc-po-project-kind', 'data-kind': pr.kind },
+      ['project', 'initiative'].includes(pr.kind) ? t(`spo.${pr.kind}`) : pr.kind) : null);
+    const projectText = (pr) => [pr.code, pr.name].filter(Boolean).join(' · ');
+    const project = info.project ? h('div', { class: 'svc-po-project', 'data-testid': 'svc-po-project', 'data-code': info.project.code || '' },
+      icon('target', { size: 13 }), h('span', { class: 'muted' }, t('spo.projectOf')), kindChip(info.project), h('b', null, projectText(info.project))) : null;
+    const sameProject = (pr) => !pr || (info.project && pr.code === info.project.code && pr.name === info.project.name);
+    const lines = info.lines.length ? h('div', { class: 'svc-po-lines-wrap' }, h('div', { class: 'svc-po-sub' }, t('spo.lines')),
+      h('table', { class: 'table compact svc-po-lines', 'data-testid': 'svc-po-lines' },
+        h('thead', null, h('tr', null, ...['spo.l.line', 'spo.l.period', 'spo.l.budget', 'spo.l.project'].map((k) => h('th', { scope: 'col' }, t(k))))),
+        h('tbody', null, ...info.lines.map((l) => h('tr', { 'data-testid': 'svc-po-line-row', 'data-line': l.number, 'data-budget': l.budgetLine?.code || '' },
+          h('td', null, t('spo.l.lineN', { n: l.number })),
+          h('td', null, l.from || l.to ? `${l.from || '…'} – ${l.to || '…'}` : '—'),
+          h('td', null, l.budgetLine ? h('b', null, l.budgetLine.code, l.budgetLine.fiscalYear ? h('span', { class: 'muted' }, ` · ${l.budgetLine.fiscalYear}`) : null)
+            : h('span', { class: 'chip warn', 'data-testid': 'svc-po-line-to-confirm', 'data-tip': t('spo.l.toConfirmTip', { service: name }) }, t('spo.l.toConfirm'))),
+          h('td', null, l.project && !sameProject(l.project) ? [kindChip(l.project), ' ', projectText(l.project)]
+            : info.project ? h('span', { class: 'muted' }, projectText(info.project)) : '—')))))) : null;
     // The service's own lines (its language), except the one giving its address: the button opens it.
     const notes = info.notes.filter((n) => !info.url || !n.includes(info.url));
     const notesEl = notes.length ? h('ul', { class: 'svc-po-notes', 'data-testid': 'svc-po-notes', lang: info.lang }, ...notes.map((n) => h('li', null, n))) : null;
@@ -146,7 +164,7 @@ export function servicePoPanel(ctx, order, { onReceive = null, onRefresh = null 
       url ? h('button', {
         type: 'button', class: 'btn sm ghost', 'data-testid': 'svc-po-open', onclick: () => openExternal(url),
       }, icon('external', { size: 14 }), page ? page.label[lang] || page.label.en : t('svc.openSite', { service: name })) : null);
-    box.replaceChildren(head(stale), synced, facts, deadline, over, rows, notesEl, actions);
+    box.replaceChildren(...[head(stale), synced, facts, deadline, project, lines, over, rows, notesEl, actions].filter(Boolean));
   }
 
   return { el, reload, dispose: () => stops.forEach((s) => s()) };
