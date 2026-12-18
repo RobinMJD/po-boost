@@ -23,7 +23,7 @@ import { serviceRows, sourceLabel, scopeView } from '../ui/services.js';
 export { sourceLabel };
 import { servicesOf, serviceName, serviceHost, serviceChanges, companionAlias } from '../lib/services.js';
 import {
-  parseOrgAddition, composeOrg, addLayer, layersOf, newSource, linkSources, sensitiveOrgChanges, sameSettings, sourcesOfSection,
+  parseOrgAddition, composeOrg, addLayer, layersOf, newSource, linkSources, sensitiveOrgChanges, sameSettings, sourcesOfSection, followMovedServices,
 } from '../lib/org-merge.js';
 import { connectedServices, wantsPage } from '../lib/service-state.js';
 import { viaTab } from '../lib/service-client.js';
@@ -56,8 +56,22 @@ export function openSetup({ first = false, current = null, candidate = null, can
   let action = canAdd ? 'add' : 'replace';
   let branch = 'org';
   let how = 'file';
-  let pending = candidate;
-  let pendingLayers = candidateLayers;
+  // The settings links that follow a service to its new site (1.89.1, lib/org-merge.js followMovedServices), said in the review.
+  let moved = [];
+  // Settings to review, made of `layers`: with the links on the former site of a service that moved read from its new one.
+  function pend(settings, layers) {
+    moved = [];
+    if (settings && !settings.demo && layers && current && !current.demo) {
+      const follow = followMovedServices(layers, current, settings);
+      const again = follow.moved.length ? composeOrg(follow.layers, { insecure: INSECURE }) : null;
+      if (again?.settings) {
+        moved = follow.moved;
+        return [again.settings, follow.layers];
+      }
+    }
+    return [settings, layers];
+  }
+  let [pending, pendingLayers] = pend(candidate, candidateLayers);
   let problems = [];
   let busy = false;
   let manual = null;
@@ -137,7 +151,7 @@ export function openSetup({ first = false, current = null, candidate = null, can
 
   function go(to) {
     problems = [];
-    if (to !== 'review') { pending = null; pendingLayers = null; }
+    if (to !== 'review') { pending = null; pendingLayers = null; moved = []; }
     step = to;
     draw();
     if (to !== 'review') letGo();
@@ -224,6 +238,7 @@ export function openSetup({ first = false, current = null, candidate = null, can
     busy = false;
     if (!pending) return show([{ key: 'org.err.read' }]);
     pendingLayers = null;
+    moved = [];
     problems = [];
     step = 'review';
     draw();
@@ -287,8 +302,7 @@ export function openSetup({ first = false, current = null, candidate = null, can
     }
     if (result.problems) return show(result.problems);
     problems = [];
-    pending = result.settings;
-    pendingLayers = result.layers;
+    [pending, pendingLayers] = pend(result.settings, result.layers);
     step = 'review';
     draw();
     return undefined;
@@ -366,6 +380,9 @@ export function openSetup({ first = false, current = null, candidate = null, can
       before && !changing ? h('div', { class: 'banner info', 'data-testid': 'setup-same' }, icon('info'), h('span', { class: 'grow' }, t('setup.same'))) : null,
       sensitive.length ? h('div', { class: 'banner bad', role: 'alert', 'data-testid': 'setup-sensitive' }, icon('alert'),
         h('span', { class: 'grow' }, tn('setup.sensitive', sensitive.length))) : null,
+      moved.length ? h('div', { class: 'banner info', role: 'status', 'data-testid': 'setup-moved' }, icon('info'),
+        h('ul', { class: 'grow' }, ...moved.map((x) => h('li', { 'data-testid': 'setup-moved-link' },
+          t('setup.movedLink', { service: movedName(s, x.service), from: x.from, to: x.to }))))) : null,
       h('details', { class: 'setup-details', 'data-testid': 'setup-details', open: changing || null },
         h('summary', null, t(changing ? 'setup.details.changes' : 'setup.details')), h('div', { class: 'kv' }, ...rows)),
       ...warnings.map((w) => h('div', { class: 'banner warn', 'data-testid': 'setup-warning' }, icon('alert'), h('div', { class: 'grow' }, w))),
@@ -376,6 +393,8 @@ export function openSetup({ first = false, current = null, candidate = null, can
         current && !first ? h('button', { type: 'button', class: 'btn', 'data-testid': 'setup-keep', disabled: busy, onclick: () => m.close() }, t('setup.keep')) : null,
         h('button', { type: 'button', class: 'btn primary', 'data-testid': 'setup-use', disabled: busy, onclick: use }, icon('check', { size: 16 }), primary)));
   }
+
+  const movedName = (s, id) => { const x = servicesOf(s).find((y) => y.id === id); return x ? serviceName(x, getLanguage()) : id; };
 
   // What will be used, in a few lines: the organization, Talentia, VDoc, the services, the receipts' defaults, the lists.
   function summary(s) {

@@ -4,7 +4,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseOrgSettings, exportOrgSettings, storedOrgSettings } from '../../../extension/lib/org-config.js';
 import {
-  parseOrgAddition, mergeOrgRaw, composeOrg, addLayer, layersOf, newSource, listKey, sourcesOfSection, linkSources, readableSources, sensitiveOrgChanges, sameSettings, MAX_SOURCES,
+  parseOrgAddition, mergeOrgRaw, composeOrg, addLayer, layersOf, newSource, listKey, sourcesOfSection, linkSources, readableSources, sensitiveOrgChanges, sameSettings, MAX_SOURCES, followMovedServices,
 } from '../../../extension/lib/org-merge.js';
 
 const base = {
@@ -193,5 +193,33 @@ describe('the article guide added on top (1.88)', () => {
     assert.deepEqual(keys(parseOrgAddition({ version: 2, articleGuide: [] })), ['org.err.articleGuide']);
     const r = composeOrg([baseLayer(), added({ version: 2, articleGuide: g('Dup', 'TEST-A', 'test-a') })]);
     assert.deepEqual(keys(r), ['org.err.articleGuideDuplicate']);
+  });
+});
+
+describe('a service moved to another site (1.89.1)', () => {
+  const at = (origin, name = 'Example tracker') => ({ ...base, services: [{ ...base.services[0], origin, name: { en: name, fr: name } }] });
+  const settings = (raw) => parseOrgSettings(raw).settings;
+  const link = (url, role = 'added', id = 'add-1') => ({ source: newSource('link', { label: new URL(url).host, url, role, id }), raw: { format: 'po-boost-organization', version: 2, revision: 4 } });
+  const before = settings(at('https://tracker.example.com'));
+  const after = settings(at('https://new-tracker.example.com', 'New tracker'));
+
+  it('moves the links on its former site to the same path on its new one, their label with them; leaves the others', () => {
+    const layers = [baseLayer(), link('https://tracker.example.com/po-boost/organization.json?v=1'), link('https://intranet.example.com/po-boost.json', 'added', 'add-2'),
+      { source: newSource('service', { url: '/po-boost/organization.json', service: 'example-tracker', role: 'added', id: 'add-3' }), raw: {} }];
+    const r = followMovedServices(layers, before, after);
+    assert.deepEqual(r.moved, [{ service: 'example-tracker', from: 'https://tracker.example.com/po-boost/organization.json?v=1', to: 'https://new-tracker.example.com/po-boost/organization.json?v=1' }]);
+    assert.equal(r.layers[1].source.url, 'https://new-tracker.example.com/po-boost/organization.json?v=1');
+    assert.equal(r.layers[1].source.label, 'new-tracker.example.com');
+    assert.equal(r.layers[1].source.id, 'add-1');
+    assert.equal(r.layers[2], layers[2]);
+    assert.equal(r.layers[3], layers[3], 'a service\'s own source: read through its tab, by its id');
+  });
+
+  it('moves nothing when no service moved, or when its former site is still used by the settings', () => {
+    const layers = [baseLayer(), link('https://tracker.example.com/po-boost/organization.json')];
+    assert.deepEqual(followMovedServices(layers, before, before), { layers, moved: [] });
+    const stillUsed = settings({ ...at('https://new-tracker.example.com'), services: [{ ...base.services[0], origin: 'https://new-tracker.example.com' }, { ...service('other'), origin: 'https://tracker.example.com' }] });
+    assert.deepEqual(followMovedServices(layers, before, stillUsed).moved, []);
+    assert.deepEqual(followMovedServices(layers, before, settings({ ...base, services: [] })).moved, [], 'a service removed is not moved');
   });
 });

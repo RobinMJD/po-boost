@@ -18,7 +18,7 @@
 import {
   ORG_FORMAT, ORG_VERSION, MAX_ORG_BYTES, parseOrgSettings, exportOrgSettings, SOURCE_KINDS, sourceRecordOf,
 } from './org-config.js';
-import { companionAlias } from './services.js';
+import { companionAlias, servicesOf } from './services.js';
 
 // How many sources settings may be made of (the base and its additions).
 export const MAX_SOURCES = 10;
@@ -194,6 +194,35 @@ export function addLayer(layers, layer, { insecure = false } = {}) {
   if (kept.length === list.length) return { settings: result.settings, layers: list };
   const again = composeOrg(kept, { insecure });
   return again.problems ? again : { settings: again.settings, layers: kept };
+}
+
+// A service that moved to another site (1.89.1): the same `id` in `before` and `after`, another origin. The settings links
+// (`layers`' sources of kind link) on its former site then read the same path on its new site, as the organization's
+// settings now place that service there; never a link whose former site `after` still uses (Talentia, VDoc, the companion
+// or another service). Resolves to { layers, moved: [{ service, from, to }] } (`layers` as they were when none moved).
+export function followMovedServices(layers, before, after) {
+  const now = new Map(servicesOf(after).map((s) => [s.id, originKey(s.origin)]));
+  const used = new Set([after?.talentia?.url, after?.vdoc?.url, after?.companion?.url, ...servicesOf(after).map((s) => s.origin)].map(originKey).filter(Boolean));
+  const moves = new Map();
+  for (const s of servicesOf(before)) {
+    const from = originKey(s.origin);
+    const to = now.get(s.id);
+    if (from && to && from !== to && !used.has(from) && !moves.has(from)) moves.set(from, { service: s.id, to });
+  }
+  const moved = [];
+  if (!moves.size) return { layers, moved };
+  const next = (layers || []).map((l) => {
+    if (l?.source?.kind !== 'link' || !l.source.url) return l;
+    let url;
+    try { url = new URL(l.source.url); } catch { return l; }
+    const move = moves.get(url.origin.toLowerCase());
+    if (!move) return l;
+    const target = new URL(`${url.pathname}${url.search}`, move.to);
+    const label = l.source.label === url.host ? target.host : l.source.label;
+    moved.push({ service: move.service, from: url.toString(), to: target.toString() });
+    return { ...l, source: { ...l.source, url: target.toString(), label } };
+  });
+  return moved.length ? { layers: next, moved } : { layers, moved };
 }
 
 // The sources that set a section's values ('talentia', 'vdoc', 'receipts', 'companion', 'lineLists', 'name', 'revision',

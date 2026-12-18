@@ -87,6 +87,14 @@ A `companion` block (1.69) is still read and shown as a service of id `companion
 
 *Settings & help → Organization → Services* shows each service and each value with its source: *Built-in* (PO Boost's default, e.g. a feature not given: `deny`) or *Organization settings (rev N)*; its connection (1.75) shows *Not allowed yet* (**Allow PO Boost on {host}**), *Allowed · Open {service} and sign in*, or *Connected: signed in as {name}* with *Options from {service} (rev N)*. New settings (file, link or **paste**, replacing those in use or added on top of them: [settings in layers](organization-settings.md#settings-in-layers)) show, before they are used, what changes in the services: added, removed, `origin`, features, scope; changes of `origin`, `auth` or `scope` are marked sensitive, in red.
 
+**A service that moves to a new site (1.89.1).** A service keeps its `id` and gives its new address in `origin` (and in the companion's `url` when it has that legacy alias); its paths (`manifest`, `apiBase`, each action's endpoint) stay as they are. The new settings come through its `refreshSettings` action, *Check for updates* or a file. Their review shows the new `origin` as sensitive and any new name. Once applied:
+
+- a settings **link** on the service's old site (a link's origin equal to the old `origin`, no longer used by Talentia, VDoc, the companion or another service) is read from the new site from then on, same path and query; the review lists it (*{service} moved to another site: the settings link … will be read from …*);
+- the browser is asked once for the new site (**Allow PO Boost on {host}**, or **Later**: then *Settings & help → Services* and the popup offer it), the old site's permission is let go and the page script registered for the new site only;
+- what PO Boost keeps for the service by its `id` stays: its confirmed manifest, its results waiting to be sent, what is turned off. A manifest at the new site with a lower `revision` than the one confirmed is refused (`svc.m.older`): keep it the same or higher. A different `provider` name is shown once for review.
+
+Serving the new settings at the old site for a while (its settings path, its sign-in page) lets users who have not refreshed yet get them from there; one who never does must add the settings again (file, link or paste) once the old site is gone.
+
 ## Receipt plan (companion → PO Boost)
 
 *Purchase orders → Active → Import receipt plan* reads a JSON file of at most 2 MB and 5,000 items. Unknown fields are ignored; anything else not as below refuses the whole file, saying where.
