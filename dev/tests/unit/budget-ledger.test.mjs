@@ -313,6 +313,32 @@ describe('budgets from VDoc: budget lines', () => {
     assert.equal(lineRefOf({ budgets: { lineRef: { pattern: '(' } } }).pattern, null, 'a pattern that is not one: none');
   });
 
+  it('takes the ID out of a reference that holds more than it, unless the pattern matches the reference whole (1.90.1)', () => {
+    const lookaround = '(?<![A-Za-z0-9])[A-Z]{2,4}[-_](GR|HQ)[-_]\\d{5}(?!\\d)';
+    const words = '\\b[A-Z]{2,4}[-_](GR|HQ)[-_]\\d{5}\\b';
+    const { settings } = parseOrgSettings({ format: 'po-boost-organization', version: 2, talentia: { url: 'https://finance.example.test', signInName: 'acme' }, budgets: { lineRef: { pattern: lookaround } } });
+    const around = lineRefOf(settings);
+    assert.equal(around.source, lookaround, 'a lookbehind pattern accepted by the organization settings');
+    const codes = (reference, r = around, label = '') => lineCodes({ reference, label }, '', r);
+    assert.deepEqual(codes('XX-GR-99901 Some text'), ['XX-GR-99901']);
+    assert.deepEqual(codes('XX_GR_99901_Some text'), ['XX_GR_99901']);
+    assert.deepEqual(codes('TEST_HQ_99902'), ['TEST_HQ_99902'], 'the whole reference: as it is');
+    assert.deepEqual(codes('XX-GR-99901 / TEST_HQ_99902'), ['XX-GR-99901', 'TEST_HQ_99902']);
+    assert.deepEqual(codes('XX-GR-999011'), [], 'never part of a longer number');
+    assert.deepEqual(codes('XX-GR-999011 Some text'), []);
+    const w = lineRefOf({ budgets: { lineRef: { pattern: words } } });
+    assert.deepEqual(codes('XX-GR-99901 Some text', w), ['XX-GR-99901']);
+    assert.deepEqual(codes('Re: TEST-HQ-99902, Q4', w), ['TEST-HQ-99902']);
+    assert.deepEqual(codes('XX-GR-999011', w), []);
+    const anchored = lineRefOf({ budgets: { lineRef: { pattern: '^XX-GR-\\d{5}$' } } });
+    assert.deepEqual(codes('XX-GR-99901', anchored), ['XX-GR-99901']);
+    assert.deepEqual(codes('XX-GR-99901_Some text', anchored), ['XX-GR-99901']);
+    assert.deepEqual(codes('XX-GR-999011', anchored), []);
+    // A budget file's ID column: cells the pattern matches whole, not a label naming one.
+    const table = tableOf(parseCsv('Note,Key,Value\nXX-GR-99901 Some text,XX-GR-99901,100\nTEST_HQ_99902 Other,TEST_HQ_99902,200'));
+    assert.deepEqual(guessMapping(table, around), { line: 1, amount: 2, label: 0 });
+  });
+
   it('shares a PO between its budget lines in proportion to its lines\' amounts, marked split', () => {
     const got = budgetSharesOf([
       { reference: 'BL-00006', amount: 6000, received: 1000 }, { reference: 'BL-00002', amount: 3000, received: 3000 }, { reference: '', label: 'Travel', amount: 1000 },

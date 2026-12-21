@@ -290,12 +290,14 @@ function receiptsOf(raw, problems) {
 
 // ---------------------------------------------------------------- budgets (format 2, 1.80)
 
-// How the organization's budget line IDs are written (`lineRef`, lib/budget-ledger.js): `pattern`, a regular expression a
-// whole *Référence externe* matches (200 characters at most), and `searchLabels`, an ID looked for in the lines' and the
-// PO's labels when the reference has none. Where VDoc's budget consultation reads its tables (`vdoc`, to be set only when
-// its page does not say it): `scope` (uril://vdoc/workflowContainer/…) and the tables' names (`ledger`, `categories`,
-// `chart`). (1.87) `vdoc.app`: VDoc's budget application (as `vdoc.ordersApp` is named, never the same), whose index lists
-// each user's own consultations: found there, never asked for. Each optional; other names ignored. Null when none is given.
+// How the organization's budget line IDs are written (`lineRef`, lib/budget-ledger.js): `pattern`, a regular expression
+// (200 characters at most) either anchored to a whole *Référence externe* or searching for an ID inside one (1.90.1: only a
+// whole match keeps the reference as it is; otherwise the matched IDs are taken from it), and `searchLabels`, an ID looked
+// for in the lines' and the PO's labels when the reference has none. Where VDoc's budget consultation reads its tables
+// (`vdoc`, to be set only when its page does not say it): `scope` (uril://vdoc/workflowContainer/…) and the tables' names
+// (`ledger`, `categories`, `chart`). (1.87) `vdoc.app`: VDoc's budget application (as `vdoc.ordersApp` is named, never the
+// same), whose index lists each user's own consultations: found there, never asked for. Each optional; other names
+// ignored. Null when none is given.
 const BUDGET_SCOPE_RE = /^uril:\/\/vdoc\/workflowContainer\/[A-Za-z0-9._~:/-]{1,300}$/;
 export const BUDGET_TABLES = Object.freeze(['ledger', 'categories', 'chart']);
 function budgetsOf(raw, problems, orgVdoc = null) {

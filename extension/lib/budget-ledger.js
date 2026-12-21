@@ -147,25 +147,30 @@ export function defaultYear(ledger, current) {
 
 // ---------------------------------------------------------------- budget line IDs on PO lines
 
-// The organization's way of recognising a budget line ID (`budgets.lineRef`): `pattern` (a regular expression the whole
-// reference matches, as lib/org-config.js checked it) and `searchLabels` (an ID looked for in the line's label, then the PO's,
-// when the reference has none). `pattern` null: a non-empty reference is the ID as it is, and labels are never searched (no
-// code shape is assumed: it is the organization's to say).
+// The organization's way of recognising a budget line ID (`budgets.lineRef`): `pattern` (a regular expression, as
+// lib/org-config.js checked it: anchored, `^BL-\d{5}$`, or a search pattern, `(?<![A-Z])BL-\d{5}(?!\d)`) and `searchLabels`
+// (an ID looked for in the line's label, then the PO's, when the reference has none). Either way, a reference is the ID as
+// it is only when the pattern matches it whole (`whole`); otherwise the IDs are the parts of it the pattern matches
+// (`search`), never the reference around them (1.90.1). `pattern` null: a non-empty reference is the ID as it is, and labels
+// are never searched (no code shape is assumed: it is the organization's to say).
 export function lineRefOf(settings) {
   const raw = settings?.budgets?.lineRef;
   let pattern = null;
+  let whole = null;
   let search = null;
   if (typeof raw?.pattern === 'string' && raw.pattern && !riskyPattern(raw.pattern)) {
     try {
       pattern = new RegExp(raw.pattern);
+      whole = new RegExp(`^(?:${raw.pattern})$`);
       const body = raw.pattern.replace(/^\^/, '').replace(/(?<!\\)\$$/, '');
       search = new RegExp(`(?<![A-Za-z0-9])(?:${body})(?![A-Za-z0-9])`, 'g');
     } catch {
       pattern = null;
+      whole = null;
       search = null;
     }
   }
-  return { pattern, search, searchLabels: raw?.searchLabels === true, source: pattern ? raw.pattern : '' };
+  return { pattern, whole, search, searchLabels: raw?.searchLabels === true, source: pattern ? raw.pattern : '' };
 }
 
 const found = (re, value) => [...new Set((String(value ?? '').slice(0, 400).match(re) || []).map((s) => s.trim()).filter(Boolean))];
@@ -174,7 +179,7 @@ const found = (re, value) => [...new Set((String(value ?? '').slice(0, 400).matc
 export function lineCodes(line, poLabel, ref) {
   const reference = text(line?.reference, BUDGET_LEDGER_LIMITS.id * 4);
   if (ref?.pattern) {
-    if (reference && reference.length <= BUDGET_LEDGER_LIMITS.id && ref.pattern.test(reference)) return [reference];
+    if (reference && reference.length <= BUDGET_LEDGER_LIMITS.id && ref.whole?.test(reference)) return [reference];
     const inside = reference ? found(ref.search, reference) : [];
     if (inside.length) return inside;
     if (!ref.searchLabels) return [];
@@ -471,8 +476,8 @@ export async function readBudgetFile(bytes) {
   return tableOf(rows);
 }
 
-// Which columns hold the budget line IDs, the amounts and the labels, as far as the names and the cells say: IDs matching
-// `ref` (lineRefOf) or named so; amounts numbers; labels text. Each null when none fits.
+// Which columns hold the budget line IDs, the amounts and the labels, as far as the names and the cells say: IDs cells
+// `ref` (lineRefOf) matches whole, or named so; amounts numbers; labels text. Each null when none fits.
 export function guessMapping(table, ref = lineRefOf(null)) {
   const names = table.headers.map(fold);
   const cells = (i) => table.rows.map((r) => r[i]).filter((v) => v !== '').slice(0, 200);
@@ -487,7 +492,7 @@ export function guessMapping(table, ref = lineRefOf(null)) {
     return best ? best.i : null;
   };
   const all = table.headers.map((_, i) => i);
-  const isId = (v) => (ref.pattern ? ref.pattern.test(v) : /^[A-Za-z0-9][A-Za-z0-9._/-]{1,59}$/.test(v) && /\d/.test(v));
+  const isId = (v) => (ref.pattern ? Boolean(ref.whole?.test(v)) : /^[A-Za-z0-9][A-Za-z0-9._/-]{1,59}$/.test(v) && /\d/.test(v));
   const line = pick(all, /\b(budget ?line|ligne( budgetaire)?|line|code|id|ref(erence)?)\b/, isId, []);
   const amount = pick(all, /\b(amount|montant|budget|total|eur)\b/, (v) => amountOf(v) != null, [line].filter((x) => x != null));
   const label = pick(all, /\b(label|libelle|description|intitule|name|nom|designation)\b/, (v) => amountOf(v) == null && /[A-Za-z]/.test(v), [line, amount].filter((x) => x != null));
