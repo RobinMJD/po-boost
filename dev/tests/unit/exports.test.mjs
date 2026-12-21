@@ -4,7 +4,8 @@ import { zip, crc32 } from '../../../extension/lib/zip.js';
 import { unzip } from '../helpers/unzip.mjs';
 import { buildXlsx, excelDate, columnName, sheetNames, xmlText } from '../../../extension/lib/xlsx.js';
 import { buildCsv, csvFormatOf, guardFormula } from '../../../extension/lib/csv.js';
-import { reportTable, summaryTable, poTables } from '../../../extension/lib/reports.js';
+import { reportTable, summaryTable, poTables, poSheetOf, linesHeadOf, LINES_REPORTS, REPORTS } from '../../../extension/lib/reports.js';
+import { linesTable } from '../../../extension/lib/po-lines-export.js';
 import { poTable } from '../../../extension/lib/po-text.js';
 import { factsOf, totalsOf, yearOverYear, dormantList } from '../../../extension/lib/insights.js';
 import { closingPack, closingMonthOf, receiptsIn, missingIn, accrualsIn, receivedAt } from '../../../extension/lib/closing.js';
@@ -176,6 +177,37 @@ describe('reports', () => {
     assert.deepEqual(months.rows, [['NORTHWIND IT', 'F1', 2, '', 10500, 10500], ['CONTOSO', 'F2', 1, 6000, '', 6000]], 'approved POs only; a month without any left empty');
     assert.deepEqual(months.total, ['Total', '', 3, 6000, 10500, 16500], 'the 3 approved POs');
     assert.equal(reportTable('pos', options).rows.length, 4);
+  });
+
+  it('a report whose rows are POs has its POs in its rows\' order, for their lines; one adding POs up has none (1.91)', () => {
+    const dormant = dormantList([fact('21', { approvedOn: '2026-05-04', amount: 4000, lastReceipt: '2026-06-30' }), ...facts], { today: '2027-01-15', months: 3 });
+    const all = { ...options, dormant, facts: [...facts, fact('5', { status: '8', date: '2026-10-01' }),
+      fact('31', { date: '2026-01-10', approvedOn: '2026-01-15', status: '3', received: 1000, lastReceipt: '2026-02-14' })] };
+    assert.deepEqual(LINES_REPORTS, ['pos', 'open', 'notInvoiced', 'approval', 'dormant', 'leadTimes']);
+    for (const id of REPORTS.filter((x) => x !== 'budgets')) {
+      const table = reportTable(id, all);
+      const sheet = poSheetOf(id, table);
+      if (!LINES_REPORTS.includes(id)) {
+        assert.equal(sheet, null, `${id}: no lines`);
+        continue;
+      }
+      assert.ok(sheet.rows.length > 0, id);
+      assert.deepEqual(sheet.rows.map((r) => r[0]), sheet.poFacts.map((f) => f.number), `${id}: each row its PO`);
+    }
+    assert.equal(poSheetOf('leadTimes', reportTable('leadTimes', all)).id, 'leadTimesPos', 'lead times: its sheet of POs, not its groups');
+    assert.deepEqual(reportTable('approval', all).poFacts.map((f) => f.number), ['5', '3'], 'oldest first, as its rows');
+
+    const sheet = poSheetOf('open', reportTable('open', all));
+    const rows = sheet.poFacts.map((f) => ({ key: f.key, o: { company: f.company, number: f.number, description: f.description } }));
+    const got = { [sheet.poFacts[0].key]: { lines: [{ id: 'L1', item: 'ITEM-TEST', description: 'Cables', quantity: 2, unit: 'U', unitPrice: 10, amount: 20 },
+      { id: 'L2', item: 'ITEM-TEST', description: 'Plugs', quantity: 1, unit: 'U', unitPrice: 5, amount: 5 }] } };
+    const lines = linesTable({ name: 'Lines', head: linesHeadOf(sheet.poFacts), rows, linesOf: (r) => got[r.key] || { lines: null, missing: 'notListed' }, t });
+    assert.deepEqual(lines.columns.slice(0, 6).map((c) => c.header), ['PO', 'Company', 'Description', 'Supplier', 'State', 'PO date']);
+    assert.deepEqual(lines.rows.map((r) => [r[0], r[1], r[6], r[9], r.at(-1)]),
+      [['1', '999001', 1, 'Cables', ''], ['1', '999001', 2, 'Plugs', ''], ['2', '999001', '', '', t('xl.missing.notListed')]], 'one row per line; a PO not read says why');
+    const csv = linesTable({ name: sheet.name, head: sheet, rows, linesOf: (r) => got[r.key] || { lines: null, missing: 'notListed' }, t });
+    assert.deepEqual(csv.columns.slice(0, sheet.columns.length), sheet.columns, 'CSV: the report\'s columns, then the lines\'');
+    assert.equal(csv.rows.length, 3);
   });
 
   it('year over year by supplier, dormant commitments and lead times (1.66)', () => {

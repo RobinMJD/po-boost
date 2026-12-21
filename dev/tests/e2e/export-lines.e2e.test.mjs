@@ -152,3 +152,85 @@ test('Stop: what was read can be saved, the POs not read marked; or nothing', as
   await dialog.getByTestId('xc-cancel').click();
   assert.deepEqual(scriptErrors, []);
 });
+
+// 1.91: Finance → Reports. A report whose rows are POs asks, as Purchase orders' export does, whether to add each PO's
+// lines (the same choice, remembered together); one adding POs up (suppliers, months, budget lines) saves at once.
+test('Reports: a report of POs exports them with their lines; one adding POs up does not offer it (1.91)', async () => {
+  const dialog = app.getByTestId('rp-export-dialog');
+  const page = app.getByTestId('reports');
+  const from = mock.state.requests.length;
+  await app.getByTestId('nav-reports').click();
+  await page.getByTestId('rp-scope-all').click();
+  await until(async () => Number(await page.getByTestId('rp-open').getAttribute('data-count')) === 3);
+  await shot('r1-reports-cards-en');
+
+  // PO only (remembered from Purchase orders): the report as before, nothing read.
+  await page.getByTestId('rp-open-xlsx').click();
+  await dialog.waitFor();
+  assert.match(await dialog.getByTestId('rp-xl-lead').innerText(), /^3 POs, as the report holds them\.$/);
+  assert.equal(await dialog.getByTestId('xc-what-po').isChecked(), true);
+  const reads = mock.state.requests.length;
+  const plain = await download(() => dialog.getByTestId('rp-xl-go').click());
+  assert.match(plain.suggestedFilename(), /^PO Boost - Open commitments_\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}\.xlsx$/);
+  assert.deepEqual(sheetsOf(await filesOf(plain)), ['Open commitments']);
+  assert.equal(mock.state.requests.slice(reads).some((r) => r.path.includes('ligneEng/read')), false, 'PO only reads nothing');
+  await dialog.waitFor({ state: 'detached' });
+
+  // PO with lines: a Lines sheet after the report's, each line with its PO.
+  await app.evaluate(() => window.__poBoost.service.details.clear());
+  await page.getByTestId('rp-open-xlsx').click();
+  await dialog.getByTestId('xc-what-lines').check();
+  await shot('r2-report-export-choice-en');
+  const withLines = await download(() => dialog.getByTestId('rp-xl-go').click());
+  assert.match(withLines.suggestedFilename(), /^PO Boost - Open commitments - with lines_\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}\.xlsx$/);
+  const files = await filesOf(withLines);
+  assert.deepEqual(sheetsOf(files), ['Open commitments', 'Lines']);
+  assert.equal(mock.state.requests.slice(reads).filter((r) => r.path.includes('ligneEng/read')).length > 0, true, 'the lines read from Talentia');
+  const [head, ...rows] = rowsOf(files['xl/worksheets/sheet2.xml']);
+  assert.deepEqual(head.slice(0, 9), ['PO', 'Company', 'Description', 'Supplier', 'State', 'PO date', 'Line', 'Line id', 'Item']);
+  assert.deepEqual(rows.map((r) => [r[0], r[1], r[6], r[9]]).sort((a, b) => `${a[0]}${a[2]}`.localeCompare(`${b[0]}${b[2]}`)), [
+    ['97301', '999001', '1', 'Data engineer'], ['97301', '999001', '2', 'DEF-GR-00002 - Architect'], ['97302', '999001', '1', '=Licences'], ['97303', '999001', '1', 'Support - months'],
+  ]);
+
+  // CSV, the choice remembered: the report's columns, then one row per line.
+  await page.getByTestId('rp-pos-csv').click();
+  assert.equal(await dialog.getByTestId('xc-what-lines').isChecked(), true, 'remembered');
+  const csv = await download(() => dialog.getByTestId('rp-xl-go').click());
+  assert.match(csv.suggestedFilename(), /^PO Boost - POs - with lines_.*\.csv$/);
+  const lines = (await readFile(await csv.path(), 'utf8')).replace(/^\uFEFF/, '').trim().split('\r\n');
+  assert.equal(lines.length, 1 + 4);
+  assert.match(lines[0], /^PO,Description,Supplier code,Supplier,.*,Line,Line id,Item,Line label,/);
+  assert.ok(lines.some((l) => l.includes("'=Licences")), 'a formula written as text');
+
+  // A report adding POs up: no choice, saved at once.
+  const months = await download(() => page.getByTestId('rp-supplierMonths-xlsx').click());
+  assert.match(months.suggestedFilename(), /Spend by supplier/);
+  assert.equal(await dialog.count(), 0, 'no lines offered');
+  assert.equal(await page.getByTestId('rp-yoy-csv').count(), 1);
+
+  const writes = mock.state.requests.slice(from).filter((r) => /table(ENRDE)?\.action|createEntete|receptionAnnulation|ligneEng\/updates/.test(r.path));
+  assert.deepEqual(writes.map((r) => r.path), [], 'only reads');
+  assert.deepEqual(scriptErrors, []);
+});
+
+test('Reports in French: the cards and the export choice (1.91)', async () => {
+  const dialog = app.getByTestId('rp-export-dialog');
+  const page = app.getByTestId('reports');
+  await app.getByTestId('lang-fr').click();
+  try {
+    await page.getByTestId('rp-open').waitFor();
+    await shot('r1-reports-cards-fr');
+    await page.getByTestId('rp-open-xlsx').click();
+    await dialog.waitFor();
+    assert.match(await dialog.getByTestId('rp-xl-lead').innerText(), /^3\u00a0commandes, comme le rapport les contient\.$/);
+    assert.equal(await dialog.getByTestId('xc-what-lines').isChecked(), true);
+    assert.match(await dialog.innerText(), /Commandes avec leurs lignes/);
+    await shot('r2-report-export-choice-fr');
+    await dialog.getByTestId('xc-what-po').check();
+    await dialog.getByTestId('rp-xl-cancel').click();
+    await dialog.waitFor({ state: 'detached' });
+  } finally {
+    await app.getByTestId('lang-en').click();
+  }
+  assert.deepEqual(scriptErrors, []);
+});

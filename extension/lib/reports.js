@@ -11,6 +11,10 @@ import { manualReceiptOf } from './auto-receipt.js';
 // 1.66: year over year by supplier, dormant commitments, lead times and the year-end forecast.
 export const REPORTS = Object.freeze(['pos', 'open', 'notInvoiced', 'approval', 'supplierMonths', 'yoy', 'dormant', 'leadTimes', 'forecast', 'budgets']);
 
+// The reports whose rows are POs (1.91): their export may hold each PO's lines too (ui/po-export.js). Lead times: its
+// sheet of POs; the others add POs up (suppliers, months, budget lines) and hold no lines.
+export const LINES_REPORTS = Object.freeze(['pos', 'open', 'notInvoiced', 'approval', 'dormant', 'leadTimes']);
+
 export const col = (key, type = 'text') => ({ header: t(`rp.col.${key}`), type });
 const round = (n) => Math.round(n * 100) / 100;
 export const sumOf = (rows, i) => round(rows.reduce((n, r) => n + (Number(r[i]) || 0), 0));
@@ -109,7 +113,8 @@ function reportOf(id, { facts = [], budgetFacts = [], months = [], lines = [], f
       col('monthsIdle', 'int'), col('ordered', 'money'), col('received', 'money'), col('toReceive', 'money'), col('blocked')];
     const rows = (dormant?.items || []).map(({ fact: f, months: idle }) => [f.number, f.description, f.supplier, f.requester, f.department, day(f.approvedOn),
       day(f.lastReceipt), idle, f.amount, f.received, f.toReceive, f.blocked ? t('rp.yes') : '']);
-    return { ...base, columns, rows, total: totalRow(columns, rows), count: rows.length, amount: sumOf(rows, 10), months: dormant?.months ?? null };
+    return { ...base, columns, rows, total: totalRow(columns, rows), count: rows.length, amount: sumOf(rows, 10), months: dormant?.months ?? null,
+      poFacts: (dormant?.items || []).map((i) => i.fact) };
   }
   if (id === 'leadTimes') {
     // One row for all POs, then one per department, supplier and requester (most POs first); each PO on a sheet of its own.
@@ -122,14 +127,15 @@ function reportOf(id, { facts = [], budgetFacts = [], months = [], lines = [], f
       ...LEAD_GROUPS.flatMap((by) => leadTimes(facts, { by }).groups.map((g) => [t(`ana.g.${by}`), g.label, g.count, ...cells(g)]))];
     const detailColumns = [col('po'), col('description'), col('supplier'), col('department'), col('requester'), col('date', 'date'), col('approvedOn', 'date'),
       col('firstReceipt', 'date'), col('ended'), col('endedOn', 'date'), ...kinds.map((what) => ({ header: t('rp.col.ltDays', { what }), type: 'int' }))];
-    const detail = [...all.pos].sort((a, b) => newestFirst(a.fact, b.fact)).map(({ fact: f, ...spans }) => {
+    const sorted = [...all.pos].sort((a, b) => newestFirst(a.fact, b.fact));
+    const detail = sorted.map(({ fact: f, ...spans }) => {
       const end = endOf(f);
       return [f.number, f.description, f.supplier, f.department, f.requester, day(f.date), day(f.approvedOn), day(f.firstReceipt),
         end.how ? t(`rp.ended.${end.how}`) : '', day(end.on), ...LEAD_KINDS.map((k) => spans[k] ?? '')];
     });
     return {
       ...base, columns, rows, count: all.count, amount: null,
-      more: [{ id: 'leadTimesPos', name: t('rp.leadTimes.posSheet'), columns: detailColumns, rows: detail }],
+      more: [{ id: 'leadTimesPos', name: t('rp.leadTimes.posSheet'), columns: detailColumns, rows: detail, poFacts: sorted.map((p) => p.fact) }],
     };
   }
   if (id === 'pos') {
@@ -139,7 +145,7 @@ function reportOf(id, { facts = [], budgetFacts = [], months = [], lines = [], f
     const list = [...facts].sort(newestFirst);
     const rows = list.map((f) => [f.number, f.description, f.supplierCode, f.supplier, f.department, f.costCenter, f.project, f.nature, f.requester, day(f.date),
       stateText(f.state), f.amount, f.received, f.toReceive, f.released, f.approval, f.invoiced, f.notInvoiced, day(f.lastReceipt), f.lastReceiptBy]);
-    return { ...base, columns, rows, total: totalRow(columns, rows), count: rows.length, amount: sumOf(rows, 11) };
+    return { ...base, columns, rows, total: totalRow(columns, rows), count: rows.length, amount: sumOf(rows, 11), poFacts: list };
   }
   if (id === 'open') {
     const columns = [col('po'), col('description'), col('supplier'), col('department'), col('costCenter'), col('project'), col('requester'), col('date', 'date'),
@@ -150,7 +156,7 @@ function reportOf(id, { facts = [], budgetFacts = [], months = [], lines = [], f
       f.received, f.toReceive, f.amount > 0 ? f.received / f.amount : '', day(f.lastReceipt), f.lastReceiptBy, f.blocked ? t('rp.yes') : '']);
     const total = totalRow(columns, rows);
     total[12] = total[9] > 0 ? total[10] / total[9] : '';
-    return { ...base, columns, rows, total, count: rows.length, amount: sumOf(rows, 11) };
+    return { ...base, columns, rows, total, count: rows.length, amount: sumOf(rows, 11), poFacts: list };
   }
   if (id === 'notInvoiced') {
     const columns = [col('po'), col('description'), col('supplierCode'), col('supplier'), col('department'), col('costCenter'), col('date', 'date'),
@@ -158,14 +164,14 @@ function reportOf(id, { facts = [], budgetFacts = [], months = [], lines = [], f
     const list = facts.filter((f) => f.notInvoiced > 0).sort((a, b) => b.notInvoiced - a.notInvoiced || newestFirst(a, b));
     const rows = list.map((f) => [f.number, f.description, f.supplierCode, f.supplier, f.department, f.costCenter, day(f.date), f.amount, f.received, f.invoiced,
       f.notInvoiced, day(f.lastReceipt)]);
-    return { ...base, columns, rows, total: totalRow(columns, rows), count: rows.length, amount: sumOf(rows, 10) };
+    return { ...base, columns, rows, total: totalRow(columns, rows), count: rows.length, amount: sumOf(rows, 10), poFacts: list };
   }
   if (id === 'approval') {
     const columns = [col('po'), col('description'), col('supplier'), col('department'), col('costCenter'), col('requester'), col('date', 'date'),
       col('waiting', 'int'), col('amount', 'money')];
     const list = facts.filter((f) => f.state === 'approval').sort((a, b) => String(a.date).localeCompare(String(b.date)));
     const rows = list.map((f) => [f.number, f.description, f.supplier, f.department, f.costCenter, f.requester, day(f.date), days(day(f.date), today), f.amount]);
-    return { ...base, columns, rows, total: totalRow(columns, rows), count: rows.length, amount: sumOf(rows, 8) };
+    return { ...base, columns, rows, total: totalRow(columns, rows), count: rows.length, amount: sumOf(rows, 8), poFacts: list };
   }
   if (id === 'supplierMonths') {
     const p = pivot(facts, { by: 'supplier', split: 'month', measure: 'ordered', months, fyStart });
@@ -185,6 +191,19 @@ function reportOf(id, { facts = [], budgetFacts = [], months = [], lines = [], f
     return { ...base, columns, rows, total: totalRow(columns, rows), count: rows.length, amount: sumOf(rows, 3), alerts: uses.filter((u) => u.level !== 'ok').length };
   }
   throw new Error(`Unknown report ${id}`);
+}
+
+// A report's sheet of POs (1.91), its rows those of `poFacts` in the same order: the report's own table, lead times' second
+// sheet; null for a report that adds POs up.
+export const poSheetOf = (id, table) => (!LINES_REPORTS.includes(id) ? null : id === 'leadTimes' ? table?.more?.[0] || null : table);
+
+// The PO's columns the sheet of lines repeats for a report's POs (1.91): its number, company, description, supplier, state
+// and date.
+export function linesHeadOf(facts) {
+  return {
+    columns: [col('po'), col('company'), col('description'), col('supplier'), col('state'), col('date', 'date')],
+    rows: facts.map((f) => [f.number, f.company, f.description, f.supplier, stateText(f.state), day(f.date)]),
+  };
 }
 
 export const fyName = (first, fyStart) => (fyStart === 1 ? String(first) : `${first}/${String(first + 1).slice(2)}`);

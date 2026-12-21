@@ -3,7 +3,8 @@
 // choice is kept per stage at once (settings.exportColumns, lib/stages.js; in backups with the interface), so the next
 // export of the stage opens on it. 1.69: the POs only (as before), or the POs with their lines (lib/po-lines-export.js:
 // each PO's lines read from Talentia, one at a time; Excel: a sheet of lines beside the POs'; CSV: one row per line),
-// remembered.
+// remembered. 1.91: the same choice for the reports whose rows are POs (reportExportDialog), the machinery shared
+// (linesChoice, exportWithLines).
 import { h, icon, keepFocus } from './dom.js';
 import { openModal, toast, busyClick } from './components.js';
 import { t, tn, getLanguage } from '../lib/i18n.js';
@@ -13,7 +14,8 @@ import { COLUMNS, exportTable } from './po-columns.js';
 import { saveTables } from './exports.js';
 import { recall, remember } from '../lib/prefs-memory.js';
 import { collectOrderLines, linesTable, minutesLeft, linesToRead, MANY_LINE_READS } from '../lib/po-lines-export.js';
-import { orderKey } from '../lib/po-key.js';
+import { orderKey, poKey } from '../lib/po-key.js';
+import { linesHeadOf } from '../lib/reports.js';
 import { lineRefOf } from '../lib/budget-ledger.js';
 
 // The POs only, or with their lines: the choice kept for the next export (lib/prefs-memory.js).
@@ -43,7 +45,7 @@ export function exportOrdersDialog(ctx, { stage, rows, name, env, selection = fa
   const label = (id) => t(COLUMNS[id].label);
   const names = (list) => list.map(label).join(', ');
   const columns = () => (use === 'chosen' ? ids : shown);
-  let withLines = recall(LINES_PREF, 'po') === 'lines';
+  let withLines = false;
 
   // Kept at once, with the settings as stored now (another tab may have changed one).
   const save = () => ctx.saveSettings((s) => ({ exportColumns: withExportColumns(s, stage, { ids, use }).exportColumns ?? null }))
@@ -58,33 +60,10 @@ export function exportOrdersDialog(ctx, { stage, rows, name, env, selection = fa
     return { el, input, text };
   };
   const options = { shown: option('shown', 'eye', t('xc.shown')), chosen: option('chosen', 'columns', t('xc.chosen')) };
-  // The POs only, or with their lines (1.69).
-  const what = (value, iconName, title, text) => {
-    const input = h('input', {
-      type: 'radio', name: 'xc-what', value, 'data-testid': `xc-what-${value}`,
-      onchange: () => {
-        withLines = value === 'lines';
-        remember(LINES_PREF, value);
-        draw();
-      },
-    });
-    const el = h('label', { class: 'view-opt', 'data-what': value }, input, h('span', { class: 'view-icon' }, icon(iconName, { size: 18 })),
-      h('span', { class: 'opt-text' }, h('b', null, title), h('span', null, text)));
-    return { el, input };
-  };
-  const whats = {
-    po: what('po', 'file', t('xl.po'), t('xl.poText')),
-    lines: what('lines', 'list', t('xl.lines'), t('xl.linesText')),
-  };
   options.shown.text.textContent = t('xc.shownText', { names: names(shown) });
-  // Many POs whose lines Talentia must give (1.81): how long that may take, said before it starts.
+  // The POs only, or with their lines (1.69); how long reading them may take said first (1.81).
   const lineItems = () => rows.map((r) => ({ key: r.key || orderKey(r.o), order: r.o, readable: readable(ctx, r) }));
-  const toRead = linesToRead(ctx.service, lineItems());
-  const long = h('div', { class: 'banner warn', 'data-testid': 'xl-long', hidden: true }, icon('clock'),
-    h('div', { class: 'grow' }, (() => {
-      const min = minutesLeft(toRead);
-      return t('xl.long', { n: displayNumber(toRead, getLanguage()), time: min >= 120 ? t('xl.longHours', { n: Math.round(min / 60) }) : t('xl.longMinutes', { n: min }) });
-    })()));
+  const what = linesChoice(ctx, lineItems(), (on) => { withLines = on; });
 
   const list = h('ol', { class: 'cols-list xc-list', 'data-testid': 'xc-list', 'aria-label': t('xc.chosen') });
   const count = h('span', { class: 'xc-count', 'data-testid': 'xc-count' });
@@ -112,11 +91,6 @@ export function exportOrdersDialog(ctx, { stage, rows, name, env, selection = fa
       o.input.checked = use === value;
       o.el.classList.toggle('on', use === value);
     }
-    for (const [value, o] of Object.entries(whats)) {
-      o.input.checked = (value === 'lines') === withLines;
-      o.el.classList.toggle('on', o.input.checked);
-    }
-    long.hidden = !withLines || toRead < MANY_LINE_READS;
     options.chosen.text.textContent = picked && ids.length ? names(ids) : t('xc.chosenNew');
     picker.hidden = use !== 'chosen';
     count.textContent = tn('xc.count', ids.length);
@@ -176,62 +150,16 @@ export function exportOrdersDialog(ctx, { stage, rows, name, env, selection = fa
 
   // ----- with lines (1.69): each PO's lines, kept ones reused, the others read one at a time; Stop keeps what was read.
   const ctrl = new AbortController();
-  async function runWithLines(format, cols) {
-    const items = lineItems();
-    const bar = h('progress', { max: '1', value: '0', 'data-testid': 'xl-progress', 'aria-label': t('xl.reading') });
-    const step = h('div', { class: 'muted', 'data-testid': 'xl-step' }, t('cx.starting'));
-    const eta = h('div', { class: 'muted', 'data-testid': 'xl-eta' });
-    const stop = h('button', { type: 'button', class: 'btn', 'data-testid': 'xl-stop', onclick: () => ctrl.abort() }, t('cx.stop'));
-    m.setDismissible(false);
-    m.setContent(h('div', { class: 'cx-body', 'data-testid': 'xl-reading' }, h('p', null, t('xl.reading')), bar, step, eta));
-    m.setFooter([stop]);
-    let got;
-    try {
-      got = await collectOrderLines({
-        service: ctx.service, items, busy: () => !!ctx.sending || ctx.attaching > 0, signal: ctrl.signal,
-        onProgress: ({ done, toRead, spent, order }) => {
-          bar.max = String(Math.max(1, toRead));
-          bar.value = String(done);
-          step.textContent = order ? t('xl.step', { done: done + 1, total: toRead, po: order.number }) : t('cx.making');
-          const left = toRead - done;
-          const min = minutesLeft(left, { done, spent });
-          eta.textContent = !order || !left ? '' : min <= 1 ? t('xl.etaShort') : t('xl.eta', { n: min });
-        },
-      });
-    } catch (err) {
-      m.setDismissible(true);
-      m.setContent(h('div', { class: 'banner bad', 'data-testid': 'xl-failed' }, icon('alert'), h('div', { class: 'grow' }, t('ex.failed', { error: err?.message || String(err) }))));
-      m.setFooter([h('button', { type: 'button', class: 'btn primary', 'data-testid': 'xl-close', onclick: () => m.close() }, t('g.done'))]);
-      return;
-    }
-    m.setDismissible(true);
-    const save = async () => {
-      const linesOf = (r) => got.lines.get(r.key || orderKey(r.o));
-      const ref = lineRefOf(ctx.config?.org || null);
+  const runWithLines = (format, cols) => exportWithLines(ctx, m, {
+    items: lineItems(), signal: ctrl.signal, name, companies, format,
+    tables: (linesOf, ref) => {
       const sheetName = t(`or.stage.${stage}`);
-      const tables = format === 'csv'
-        ? [linesTable({ name: sheetName, head: exportTable(sheetName, rows, cols, env), rows, linesOf, t, ref })]
-        : [exportTable(sheetName, rows, cols, env), linesTable({ name: t('xl.sheet'), head: keyHead(), rows, linesOf, t, ref })];
-      try {
-        await saveTables({ name: `${name} - ${t('xl.file')}`, companies, format, settings: ctx.settings, tables });
-        m.close();
-      } catch (err) {
-        toast(t('ex.failed', { error: err?.message || String(err) }), 'bad', 6000);
-      }
-    };
-    if (!got.stopped) {
-      await save();
-      return;
-    }
-    // Stopped: what was read can still be saved, the POs not read marked.
-    const missing = [...got.lines.values()].filter((x) => x.missing === 'stopped' || x.missing === 'signedOut').length;
-    m.setContent(h('div', { class: 'banner warn', 'data-testid': 'xl-stopped' }, icon('alert'),
-      h('div', { class: 'grow' }, tn('xl.stopped', missing))));
-    m.setFooter([
-      h('button', { type: 'button', class: 'btn ghost', 'data-testid': 'xl-discard', onclick: () => m.close() }, t('g.cancel')),
-      h('button', { type: 'button', class: 'btn primary', 'data-testid': 'xl-save-partial', onclick: busyClick(save) }, icon('download', { size: 14 }), t('xl.savePartial')),
-    ]);
-  }
+      const of = (r) => linesOf(r.key || orderKey(r.o));
+      return format === 'csv'
+        ? [linesTable({ name: sheetName, head: exportTable(sheetName, rows, cols, env), rows, linesOf: of, t, ref })]
+        : [exportTable(sheetName, rows, cols, env), linesTable({ name: t('xl.sheet'), head: keyHead(), rows, linesOf: of, t, ref })];
+    },
+  });
 
   // The PO's key columns, with its company after its number, for the sheet of lines.
   function keyHead() {
@@ -247,11 +175,171 @@ export function exportOrdersDialog(ctx, { stage, rows, name, env, selection = fa
     title: selection ? t('xc.titleSelection') : t('xc.title', { stage: t(`or.stage.${stage}`) }), testId: 'orders-export-dialog', onClose: () => ctrl.abort(),
     content: h('div', null,
       h('p', { class: 'help', style: { marginTop: 0 }, 'data-testid': 'xc-lead' }, selection ? tn('xc.leadSelection', rows.length) : tn('xc.lead', rows.length)),
-      h('fieldset', { class: 'xc-use xc-what' }, h('legend', { class: 'sr-only' }, t('xl.what')), h('div', { class: 'view-opts' }, whats.po.el, whats.lines.el)),
-      long,
+      ...what.els,
       h('fieldset', { class: 'xc-use' }, h('legend', { class: 'sr-only' }, t('xc.columns')), h('div', { class: 'view-opts' }, options.shown.el, options.chosen.el)),
       picker),
     footer: [hint, h('button', { type: 'button', class: 'btn ghost', 'data-testid': 'xc-cancel', onclick: () => m.close() }, t('g.cancel')), csvBtn, xlsxBtn],
+  });
+  return m;
+}
+
+// The POs only, or with their lines (1.69), as a pair of options, remembered (LINES_PREF); with lines and many POs to read
+// from Talentia (1.81), how long that may take is said first. `items`: as collectOrderLines takes them. `onChange(on)`:
+// called at once with the choice remembered, then on each change. Returns { els, withLines() }. Shared with the reports'
+// exports (views/reports.js, 1.91).
+export function linesChoice(ctx, items, onChange = () => {}) {
+  let on = recall(LINES_PREF, 'po') === 'lines';
+  const toRead = linesToRead(ctx.service, items);
+  const long = h('div', { class: 'banner warn', 'data-testid': 'xl-long', hidden: true }, icon('clock'),
+    h('div', { class: 'grow' }, (() => {
+      const min = minutesLeft(toRead);
+      return t('xl.long', { n: displayNumber(toRead, getLanguage()), time: min >= 120 ? t('xl.longHours', { n: Math.round(min / 60) }) : t('xl.longMinutes', { n: min }) });
+    })()));
+  const what = (value, iconName, title, text) => {
+    const input = h('input', {
+      type: 'radio', name: 'xc-what', value, 'data-testid': `xc-what-${value}`,
+      onchange: () => {
+        on = value === 'lines';
+        remember(LINES_PREF, value);
+        draw();
+        onChange(on);
+      },
+    });
+    const el = h('label', { class: 'view-opt', 'data-what': value }, input, h('span', { class: 'view-icon' }, icon(iconName, { size: 18 })),
+      h('span', { class: 'opt-text' }, h('b', null, title), h('span', null, text)));
+    return { el, input };
+  };
+  const whats = {
+    po: what('po', 'file', t('xl.po'), t('xl.poText')),
+    lines: what('lines', 'list', t('xl.lines'), t('xl.linesText')),
+  };
+  function draw() {
+    for (const [value, o] of Object.entries(whats)) {
+      o.input.checked = (value === 'lines') === on;
+      o.el.classList.toggle('on', o.input.checked);
+    }
+    long.hidden = !on || toRead < MANY_LINE_READS;
+  }
+  draw();
+  onChange(on);
+  return {
+    els: [h('fieldset', { class: 'xc-use xc-what' }, h('legend', { class: 'sr-only' }, t('xl.what')), h('div', { class: 'view-opts' }, whats.po.el, whats.lines.el)), long],
+    withLines: () => on,
+  };
+}
+
+// Saves with each PO's lines (1.69), in modal `m`: `items` [{ key, order, readable }] (as collectOrderLines takes them),
+// those kept reused, the others read from Talentia one at a time, a progress bar and how long is left shown, Stop
+// (`signal`) keeping what was read to save or not. Never a write to Talentia, nothing read again by itself. `tables(linesOf,
+// ref)`: the file's tables (linesOf(key): { lines, missing }); saved as "`name` - with lines". Shared with the reports'
+// exports (views/reports.js, 1.91).
+export async function exportWithLines(ctx, m, { items, signal, name, companies = [], format, tables }) {
+  const stopper = new AbortController();
+  const stopNow = () => stopper.abort();
+  if (signal?.aborted) stopNow();
+  signal?.addEventListener('abort', stopNow);
+  const bar = h('progress', { max: '1', value: '0', 'data-testid': 'xl-progress', 'aria-label': t('xl.reading') });
+  const step = h('div', { class: 'muted', 'data-testid': 'xl-step' }, t('cx.starting'));
+  const eta = h('div', { class: 'muted', 'data-testid': 'xl-eta' });
+  const stop = h('button', { type: 'button', class: 'btn', 'data-testid': 'xl-stop', onclick: stopNow }, t('cx.stop'));
+  m.setDismissible(false);
+  m.setContent(h('div', { class: 'cx-body', 'data-testid': 'xl-reading' }, h('p', null, t('xl.reading')), bar, step, eta));
+  m.setFooter([stop]);
+  let got;
+  try {
+    got = await collectOrderLines({
+      service: ctx.service, items, busy: () => !!ctx.sending || ctx.attaching > 0, signal: stopper.signal,
+      onProgress: ({ done, toRead, spent, order }) => {
+        bar.max = String(Math.max(1, toRead));
+        bar.value = String(done);
+        step.textContent = order ? t('xl.step', { done: done + 1, total: toRead, po: order.number }) : t('cx.making');
+        const left = toRead - done;
+        const min = minutesLeft(left, { done, spent });
+        eta.textContent = !order || !left ? '' : min <= 1 ? t('xl.etaShort') : t('xl.eta', { n: min });
+      },
+    });
+  } catch (err) {
+    m.setDismissible(true);
+    m.setContent(h('div', { class: 'banner bad', 'data-testid': 'xl-failed' }, icon('alert'), h('div', { class: 'grow' }, t('ex.failed', { error: err?.message || String(err) }))));
+    m.setFooter([h('button', { type: 'button', class: 'btn primary', 'data-testid': 'xl-close', onclick: () => m.close() }, t('g.done'))]);
+    return;
+  } finally {
+    signal?.removeEventListener('abort', stopNow);
+  }
+  m.setDismissible(true);
+  const save = async () => {
+    const ref = lineRefOf(ctx.config?.org || null);
+    try {
+      await saveTables({ name: `${name} - ${t('xl.file')}`, companies, format, settings: ctx.settings, tables: tables((key) => got.lines.get(key), ref) });
+      m.close();
+    } catch (err) {
+      toast(t('ex.failed', { error: err?.message || String(err) }), 'bad', 6000);
+    }
+  };
+  if (!got.stopped) {
+    await save();
+    return;
+  }
+  // Stopped: what was read can still be saved, the POs not read marked.
+  const missing = [...got.lines.values()].filter((x) => x.missing === 'stopped' || x.missing === 'signedOut').length;
+  m.setContent(h('div', { class: 'banner warn', 'data-testid': 'xl-stopped' }, icon('alert'),
+    h('div', { class: 'grow' }, tn('xl.stopped', missing))));
+  m.setFooter([
+    h('button', { type: 'button', class: 'btn ghost', 'data-testid': 'xl-discard', onclick: () => m.close() }, t('g.cancel')),
+    h('button', { type: 'button', class: 'btn primary', 'data-testid': 'xl-save-partial', onclick: busyClick(save) }, icon('download', { size: 14 }), t('xl.savePartial')),
+  ]);
+}
+
+// A report's POs (Finance → Reports, 1.91) exported as `format` ('xlsx' | 'csv'), only them or with their lines, as the
+// Purchase orders export offers it (same choice, remembered together). `title`: the report's; `name`: the file's; `tables`:
+// what the report saves without lines; `sheet`: its sheet of POs (lib/reports.js poSheetOf), its rows those of
+// `sheet.poFacts`. With lines: Excel adds the sheet of lines after the report's sheets; CSV holds the sheet of POs, a
+// row per line. A PO is read only when Talentia's lists hold it now (else its lines are said not listed).
+export function reportExportDialog(ctx, { title, name, format, tables, sheet, companies = [], note = '' }) {
+  const facts = sheet.poFacts;
+  const service = ctx.service;
+  const orders = new Map([...(service.orders || []), ...(service.closedOrders?.orders || [])].map((o) => [orderKey(o), o]));
+  const orderOf = (f) => orders.get(f.key || poKey(f.company, f.number))
+    || [...orders.values()].find((o) => !o.company && String(o.number) === String(f.number)) || null;
+  const rows = facts.map((f) => {
+    const o = orderOf(f);
+    return { key: f.key || poKey(f.company, f.number), o: o || { company: f.company, number: f.number, description: f.description }, readable: service.state.status === 'connected' && !!o?.id };
+  });
+  const items = rows.map((r) => ({ key: r.key, order: r.o, readable: r.readable }));
+  const what = linesChoice(ctx, items);
+  const ctrl = new AbortController();
+  async function run() {
+    if (what.withLines()) {
+      await exportWithLines(ctx, m, {
+        items, signal: ctrl.signal, name, companies, format,
+        tables: (linesOf, ref) => {
+          const of = (r) => linesOf(r.key);
+          return format === 'csv'
+            ? [linesTable({ name: sheet.name, head: sheet, rows, linesOf: of, t, ref })]
+            : [...tables, linesTable({ name: t('xl.sheet'), head: linesHeadOf(facts), rows, linesOf: of, t, ref })];
+        },
+      });
+      return;
+    }
+    try {
+      await saveTables({ name, companies, format, settings: ctx.settings, tables });
+      m.close();
+    } catch (err) {
+      toast(t('ex.failed', { error: err?.message || String(err) }), 'bad', 6000);
+    }
+  }
+  const csv = format === 'csv';
+  const m = openModal({
+    title: t('rp.xl.title', { report: title }), testId: 'rp-export-dialog', onClose: () => ctrl.abort(),
+    content: h('div', null,
+      h('p', { class: 'help', style: { marginTop: 0 }, 'data-testid': 'rp-xl-lead' }, tn('rp.xl.lead', facts.length)),
+      ...what.els,
+      note ? h('p', { class: 'help', 'data-testid': 'rp-xl-note' }, note) : null),
+    footer: [
+      h('button', { type: 'button', class: 'btn ghost', 'data-testid': 'rp-xl-cancel', onclick: () => m.close() }, t('g.cancel')),
+      h('button', { type: 'button', class: 'btn primary', 'data-testid': 'rp-xl-go', onclick: busyClick(run) },
+        icon(csv ? 'file' : 'download', { size: 14 }), t(csv ? 'ex.csv' : 'ex.xlsx')),
+    ],
   });
   return m;
 }

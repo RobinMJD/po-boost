@@ -12,7 +12,8 @@ import { t, tn, getLanguage, errorText } from '../lib/i18n.js';
 import * as store from '../lib/store.js';
 import { insights, financeOf, isPeriod, SCOPES, STATE_FILTERS } from '../lib/insights.js';
 import { budgetLinesOf } from '../lib/budgets.js';
-import { REPORTS, reportTable, summaryTable } from '../lib/reports.js';
+import { REPORTS, reportTable, summaryTable, poSheetOf } from '../lib/reports.js';
+import { reportExportDialog } from '../ui/po-export.js';
 import { saveTables } from '../ui/exports.js';
 import { displayDate, displayDateTime, todayIso, numberFormat, localeOf } from '../lib/format.js';
 import { hrefOf, isOn } from '../lib/features.js';
@@ -201,7 +202,14 @@ export function renderReports(ctx, root) {
   function card(id, table, target = false) {
     // Lead times: its POs (its rows are groups), on a sheet of their own in Excel; the CSV file holds the groups.
     const count = id === 'leadTimes' ? table.count : table.rows.length;
-    const save = (format) => busyClick(() => saveTables({ name: t(`rp.${id}.file`), tables: format === 'csv' ? [table] : sheetsOf(table), companies: ctx.financePicks?.() || [], format, settings: ctx.settings }));
+    // A report whose rows are POs (1.91): its export asks first whether to add each PO's lines, as Purchase orders' does.
+    const sheet = poSheetOf(id, table);
+    const save = (format) => busyClick(() => {
+      const opts = { name: t(`rp.${id}.file`), tables: format === 'csv' ? [table] : sheetsOf(table), companies: ctx.financePicks?.() || [], format };
+      if (!sheet?.poFacts?.length) return saveTables({ ...opts, settings: ctx.settings });
+      reportExportDialog(ctx, { ...opts, title: t(`rp.${id}.title`), sheet, note: id === 'leadTimes' && format === 'csv' ? t('rp.xl.leadTimesCsv') : '' });
+      return null;
+    });
     const pct = (share) => numberFormat(localeOf(lang), { style: 'percent', maximumFractionDigits: 0, signDisplay: 'exceptZero' }).format(share).replace('-', '\u2212');
     const meta = [tn(`rp.n.${NOUNS[id] || 'pos'}`, count), count && table.amount != null ? whole.format(table.amount) : null,
       id === 'yoy' && count && table.change != null ? pct(table.change) : null,

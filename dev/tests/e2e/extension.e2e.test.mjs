@@ -1416,6 +1416,13 @@ const jsonFile = (name, data) => ({ name, mimeType: 'application/json', buffer: 
 
 // The downloads `act` starts: once the first one came (10 s at most), and `settle` ms more where a second one must not
 // come (a double click).
+// (1.91) A report of POs asks PO only or PO with lines before it saves: PO only, as before.
+async function poOnly(page, button) {
+  await button.click();
+  const dialog = page.getByTestId('rp-export-dialog');
+  await dialog.getByTestId('xc-what-po').check();
+  await dialog.getByTestId('rp-xl-go').click();
+}
 async function downloadsOf(page, act, { settle = 0 } = {}) {
   const seen = [];
   const onDownload = (d) => seen.push(d);
@@ -4914,14 +4921,14 @@ test('reports: each report as Excel or CSV from the POs Talentia listed, the fin
   assert.deepEqual(await auditUi(app), [], 'Reports');
   await shot(app, '87-reports');
   // A report as Excel: one sheet, well-formed, its figures as numbers.
-  const [open] = await downloadsOf(app, () => page.getByTestId('rp-open-xlsx').click());
+  const [open] = await downloadsOf(app, () => poOnly(app, page.getByTestId('rp-open-xlsx')));
   assert.match(open.suggestedFilename(), /^PO Boost - Open commitments_\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}\.xlsx$/);
   const openFiles = await workbook(open);
   assert.deepEqual(await xmlErrors(openFiles), []);
   assert.deepEqual(sheetsOf(openFiles), ['Open commitments']);
   assert.match(openFiles['xl/worksheets/sheet1.xml'], /<t>96801<\/t>[\s\S]*<v>10000<\/v><\/c><c r="K\d" s="4"><v>4000<\/v><\/c><c r="L\d" s="4"><v>6000<\/v><\/c><c r="M\d" s="10"><v>0.4<\/v>/);
   // As CSV: English conventions, and the formula guarded.
-  const [csv] = await downloadsOf(app, () => page.getByTestId('rp-open-csv').click());
+  const [csv] = await downloadsOf(app, () => poOnly(app, page.getByTestId('rp-open-csv')));
   assert.match(csv.suggestedFilename(), /^PO Boost - Open commitments_\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}\.csv$/);
   const text = await readFile(await csv.path(), 'utf8');
   assert.ok(text.startsWith('\uFEFFPO,Description,Supplier,Department,'), text.slice(0, 60));

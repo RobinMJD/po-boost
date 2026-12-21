@@ -78,6 +78,13 @@ async function auditUi() {
   });
 }
 
+// (1.91) A report of POs asks PO only or PO with lines before it saves: PO only, as before.
+async function poOnly(page, button) {
+  await button.click();
+  const dialog = page.getByTestId('rp-export-dialog');
+  await dialog.getByTestId('xc-what-po').check();
+  await dialog.getByTestId('rp-xl-go').click();
+}
 async function download(act) {
   const [file] = await Promise.all([app.waitForEvent('download'), act()]);
   return file;
@@ -247,10 +254,10 @@ test('Finance overview: dormant commitments, whatever their date, after the mont
   assert.equal(await report.getByTestId('rp-meta').innerText(), '1 PO · €7,000');
   await app.evaluate(() => document.querySelectorAll('.toast').forEach((el) => el.remove()));
   await shot('rp-dormant');
-  const xlsx = await workbook(await download(() => report.getByTestId('rp-dormant-xlsx').click()));
+  const xlsx = await workbook(await download(() => poOnly(app, report.getByTestId('rp-dormant-xlsx'))));
   assert.deepEqual(sheetsOf(xlsx), ['Dormant commitments']);
   assert.match(xlsx['xl/worksheets/sheet1.xml'], /<t>Months without receipt<\/t>[\s\S]*<t>97121<\/t>[\s\S]*<t>ADATUM CONSULTING<\/t>[\s\S]*<v>9000<\/v><\/c><c r="J2" s="4"><v>2000<\/v><\/c><c r="K2" s="4"><v>7000<\/v>/);
-  const csv = await download(() => report.getByTestId('rp-dormant-csv').click());
+  const csv = await download(() => poOnly(app, report.getByTestId('rp-dormant-csv')));
   assert.match(csv.suggestedFilename(), /^PO Boost - Dormant commitments_\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}\.csv$/);
   const text = await readFile(await csv.path(), 'utf8');
   assert.ok(text.startsWith('\uFEFFPO,Description,Supplier,Requester,Department,Approved on,Last receipt,Months without receipt,Ordered,Received,Still to receive,Blocked\r\n'), text.slice(0, 140));
@@ -267,7 +274,7 @@ test('Finance overview: dormant commitments, whatever their date, after the mont
   await page.getByTestId('rp-period').selectOption('all');
   await waitUntil(() => document.querySelector('[data-testid="rp-yoy-xlsx"]')?.disabled === true);
   assert.equal(await page.getByTestId('rp-leadTimes').getByTestId('rp-meta').innerText(), '7 POs');
-  const lead = await workbook(await download(() => page.getByTestId('rp-leadTimes-xlsx').click()));
+  const lead = await workbook(await download(() => poOnly(app, page.getByTestId('rp-leadTimes-xlsx'))));
   assert.deepEqual(sheetsOf(lead), ['Lead times', 'Lead times by PO']);
   assert.match(lead['xl/worksheets/sheet1.xml'], /<t>All POs<\/t>[\s\S]*?<v>7<\/v>/);
   assert.match(lead['xl/worksheets/sheet2.xml'], /<t>97111<\/t>[\s\S]*<t>Received in full<\/t>/);
