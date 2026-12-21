@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import {
   pathOf, pageMessageOf, offerOf, rateCheck, helloAck, resultMessage, manifestOf, manifestChanges, actionPath, followPath, actionsAllowed, actionOf,
   requestOf, headersOf, answerProblem, answerTitle, canonicalLines, receiptKey, feedbackKey, receiptAck, snapshotReportOf, LIMITS,
-  poInfoOf, openPageUrl, poPageOf, takesScopedSnapshot, VERSION_HEADER, hierarchyPath, hierarchyOf, HIERARCHY_LIMITS,
+  poInfoOf, openPageUrl, poPageOf, takesScopedSnapshot, VERSION_HEADER, hierarchyPath, hierarchyOf, HIERARCHY_LIMITS, closedPeriodOf,
 } from '../../../extension/lib/service-protocol.js';
 
 const ORIGIN = 'https://tracker.example.com';
@@ -185,6 +185,31 @@ describe('the service\'s answers', () => {
     assert.equal(p(429).key, 'svc.err.rate');
     assert.deepEqual(p(500), { key: 'svc.err.other', params: { status: 500 } });
     assert.equal(answerTitle({ json: { title: 'Plain\u202e text' } }), 'Plain text');
+  });
+});
+
+describe('a closed month received anyway (1.90)', () => {
+  const refusal = (code, args) => ({ status: 400, json: { status: 400, code, title: code, args } });
+  const closed = { month: '2026-12', closesOn: '2026-12-16', reason: 'closed', overridable: true, closedOn: '2026-12-16' };
+  it('offers to go on only for a closed month the service lets the user override', () => {
+    assert.deepEqual(closedPeriodOf(refusal('plan.closed', closed)), { month: '2026-12', closedOn: '2026-12-16' });
+    assert.equal(closedPeriodOf(refusal('plan.closed', { ...closed, overridable: false })), null);
+    assert.equal(closedPeriodOf(refusal('plan.closed', { ...closed, overridable: 'true' })), null, 'true only');
+    assert.equal(closedPeriodOf(refusal('plan.closed', { month: '2026-12', closesOn: '2026-12-16' })), null, 'an older service: no fields, no way around it');
+    assert.equal(closedPeriodOf(refusal('plan.closed', {})), null);
+    assert.equal(closedPeriodOf(refusal('plan.closed', { ...closed, closedOn: '16/12/2026' })), null);
+    assert.equal(closedPeriodOf(refusal('plan.future-month', { month: '2027-01', reason: 'notOpen', overridable: false })), null);
+    assert.equal(closedPeriodOf(refusal('plan.future-month', { month: '2027-01', reason: 'closed', overridable: true, closedOn: '2027-01-16' })), null, 'never a month not open yet');
+    assert.equal(closedPeriodOf({ ...refusal('plan.closed', closed), status: 403 }), null);
+    assert.equal(answerProblem(refusal('plan.closed', closed)).key, 'svc.err.planWindow', 'said as before');
+  });
+  it('asks the plan with acknowledgeClosedPeriod=true when told to, with any scope', () => {
+    const action = { path: '/api/po-boost/receipt-plan', query: ['month', 'personId', 'po', 'company', 'line'] };
+    assert.equal(actionPath(action, { month: '2026-12' }), '/api/po-boost/receipt-plan?month=2026-12');
+    assert.equal(actionPath(action, { month: '2026-12', acknowledgeClosedPeriod: true }), '/api/po-boost/receipt-plan?month=2026-12&acknowledgeClosedPeriod=true');
+    assert.equal(actionPath(action, { month: '2026-12', scope: { po: '999001', company: 'CC-TEST' }, acknowledgeClosedPeriod: true }),
+      '/api/po-boost/receipt-plan?month=2026-12&po=999001&company=CC-TEST&acknowledgeClosedPeriod=true');
+    assert.equal(pathOf('/api/po-boost/receipt-plan?month=2026-12&acknowledgeClosedPeriod=false'), null, 'true only');
   });
 });
 

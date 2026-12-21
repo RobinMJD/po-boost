@@ -20,7 +20,7 @@ import {
 } from '../lib/receipt-review.js';
 import { allows } from '../lib/services.js';
 import { serviceById } from '../lib/service-state.js';
-import { afterReview, resultSummary, reportResult, offerStep, problemText, planKey, reachBox, sendEntries, readPlanLive } from './service-actions.js';
+import { afterReview, resultSummary, reportResult, offerStep, problemText, planKey, reachBox, sendEntries, readPlanLive, forgetClosedPeriod } from './service-actions.js';
 import { reachProblem, confirmedManifest } from '../lib/service-client.js';
 import { sameScope, takesAutoReceipt } from '../lib/service-protocol.js';
 import { askReasonOf } from '../lib/org-config.js';
@@ -111,20 +111,25 @@ export function openPlanReview(ctx, { orders, onDone = null, onWithout = null, l
   const tell = (status, summary = '') => { if (!told && live?.request) { told = true; reportResult(live.request, status, summary); } };
   // What PO Boost does for the offer that opened this review (1.82: reading, the review, sending), until it is told.
   const step = (name, done = null, total = null) => { if (!told && live?.request) offerStep(live.request, name, done, total); };
-  const m = openModal({ title: titleOf(), size: 'xl', testId: 'review-dialog', help: guideLink('review', { dialog: true }), onClose: () => { closed = true; current = null; reachNow?.dispose(); tell('cancelled'); } });
+  const m = openModal({ title: titleOf(), size: 'xl', testId: 'review-dialog', help: guideLink('review', { dialog: true }), onClose: () => { closed = true; current = null; reachNow?.dispose(); tell('cancelled'); forgetClosedPeriod(ctx).catch(() => {}); } });
   current = m;
   const makeHead = () => h('div', { class: 'rv-head' },
     h('div', { class: 'grow' }, h('p', { class: 'rv-lead', 'data-testid': 'rv-lead' }, t('rpr.lead'))),
     h('div', { class: 'rv-source', 'data-testid': 'rv-source' },
       h('div', null, t('rpr.from', { service, file: plan.name || '—', at: String(plan.generatedAt).replace('T', ' ').slice(0, 16) })),
-      h('div', null, t('rpr.by', { month, day: plan.closesOn && plan.closesOn < plan.endsOn ? plan.closesOn : plan.endsOn }))));
+      plan.override?.closedPeriod ? null : h('div', null, t('rpr.by', { month, day: plan.closesOn && plan.closesOn < plan.endsOn ? plan.closesOn : plan.endsOn }))));
   let head = makeHead();
+  // A month its service says is closed, received anyway (1.90, "Continue anyway"): said at every step, reviewing and
+  // sending; Talentia may still refuse the receipts (said as it does, never sent again).
+  const closedWarning = () => (plan.override?.closedPeriod
+    ? h('div', { class: 'banner warn', role: 'note', 'data-testid': 'rv-closed-warning' }, icon('alert'), h('div', { class: 'grow' }, t('svc.closed.warning', { date: plan.override.closedOn })))
+    : null);
 
   // ----- reading: each PO of an approved item, one at a time (its lines from Talentia's view: nothing locked)
   const reads = new Map();
   let listed = orders?.() || [];
   const reading = h('div', { class: 'rd-opening', 'data-testid': 'rv-reading', role: 'status' }, h('span', { class: 'spinner sm' }), h('span'));
-  m.setContent(h('div', { class: 'rv' }, head, reading));
+  m.setContent(h('div', { class: 'rv' }, head, closedWarning(), reading));
   m.setFooter([h('button', { type: 'button', class: 'btn', 'data-testid': 'rv-cancel', onclick: () => m.close() }, t('g.cancel'))]);
   async function readAll() {
     if (ctx.service.state.status !== 'connected') {
@@ -191,7 +196,7 @@ export function openPlanReview(ctx, { orders, onDone = null, onWithout = null, l
     reachSlot.replaceChildren();
     head = makeHead();
     m.setTitle(titleOf());
-    m.setContent(h('div', { class: 'rv' }, head, reading));
+    m.setContent(h('div', { class: 'rv' }, head, closedWarning(), reading));
     m.setFooter([h('button', { type: 'button', class: 'btn', 'data-testid': 'rv-cancel', onclick: () => m.close() }, t('g.cancel'))]);
     toast(t('rpr.refreshed'), 'ok', 4000);
     readAll();
@@ -358,7 +363,7 @@ export function openPlanReview(ctx, { orders, onDone = null, onWithout = null, l
     // No line ready (1.79.1): the plan read again in place, one click away.
     const refreshBanner = r.counts.ready === 0 && r.groups.length ? h('div', { class: 'banner warn', 'data-testid': 'rv-refresh-banner' }, icon('alert'),
       h('div', { class: 'grow' }, t('rpr.refreshBanner')), refreshButton('rv-refresh')) : null;
-    m.setContent(h('div', { class: 'rv', 'data-testid': 'rv-review' }, head, refreshBanner, reachSlot,
+    m.setContent(h('div', { class: 'rv', 'data-testid': 'rv-review' }, head, closedWarning(), refreshBanner, reachSlot,
       h('div', { class: 'banner info', 'data-testid': 'rv-intro' }, icon('info'), h('div', { class: 'grow' }, t('rpr.intro', { service }))),
       chips, notMineBanner, ...groups,
       r.groups.length ? null : h('p', { class: 'muted', 'data-testid': 'rv-nothing' }, t('rpr.nothing')),
@@ -542,7 +547,7 @@ export function openPlanReview(ctx, { orders, onDone = null, onWithout = null, l
       }
       // Other people's POs ticked (1.86): said before anything is entered, each PO tagged whose it is.
       const notMine = [...new Set(sel.map((x) => rowGroup.get(x.row)).filter((g) => g?.whose && g.whose.kind !== 'own'))];
-      const list = h('span', null, t('rpr.confirmText', { date }),
+      const list = h('span', null, t('rpr.confirmText', { date }), closedWarning(),
         notMine.length ? h('div', { class: 'banner caution rv-confirm-others', 'data-testid': 'rv-confirm-not-mine' }, icon('users'),
           h('div', { class: 'grow' }, tn('rpr.confirmNotMine', notMine.length, { pos: notMine.map((g) => g.number).join(', ') }))) : null,
         h('ul', { class: 'rb-confirm', 'data-testid': 'rv-confirm-list' }, ...sel.map((x) => h('li', { 'data-whose': rowGroup.get(x.row)?.whose?.kind || 'own' },
@@ -582,7 +587,7 @@ export function openPlanReview(ctx, { orders, onDone = null, onWithout = null, l
     const draw = () => table.replaceChildren(...results.map((x) => resultRow(x)));
     const status = h('div', { class: 'rd-opening', 'data-testid': 'rv-entering', role: 'status' }, h('span', { class: 'spinner sm' }), h('span'));
     m.setContent(h('div', { class: 'rv', 'data-testid': 'rv-progress' },
-      h('p', { class: 'rv-lead' }, t('rpr.lead2')), status,
+      h('p', { class: 'rv-lead' }, t('rpr.lead2')), closedWarning(), status,
       h('div', { class: 'table-wrap' }, h('table', { class: 'table rv-results' },
         h('thead', null, h('tr', null, h('th', null, t('rpr.col.po')), h('th', null, t('rpr.col.line')), h('th', { class: 'num' }, t('rpr.col.days')), h('th', null, t('rpr.col.result')))),
         table))));

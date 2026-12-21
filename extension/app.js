@@ -1202,6 +1202,8 @@ for (const type of ['dragover', 'drop']) {
   // The demo's sample receipt plan (1.69), for its companion: once per demo, for this month's POs.
   if (DEMO?.plan && (await store.get(store.KEYS.companionPlan, undefined)) === undefined) await store.set(store.KEYS.companionPlan, DEMO.plan).catch(() => {});
   ctx.companionPlan = await store.get(store.KEYS.companionPlan, null);
+  // A closed month received anyway (1.90) is for its own review only, never a later load's.
+  if (ctx.companionPlan?.override) ctx.companionPlan = null;
   const keptChoices = await store.get(store.KEYS.companyChoices, null);
   ctx.keptCompanyChoices = keptChoices?.origin === CONFIG.baseUrl && Array.isArray(keptChoices.list) ? keptChoices.list : [];
   await ctx.ownership.load().catch(() => {});

@@ -175,6 +175,16 @@ describe('receipt plan', () => {
     assert.deepEqual(keys(parsePlan(planOf('2026-11', []), { today: '2026-12-01' })), ['cpl.err.over']);
     assert.deepEqual(keys(parsePlan(planOf('2027-01', []), { today: '2026-12-20' })), ['cpl.err.later']);
     assert.deepEqual(keys(parsePlan(planOf('2026-12', []), { today: '2026-12-20' })), ['cpl.err.over'], 'after its due day');
+    // A closed month received anyway (1.90): this month's only, until its last day, its close date kept.
+    const anyway = parsePlan(planOf('2026-12', [approved()], { closesOn: '2026-12-16' }), { today: '2026-12-20', closedPeriod: { closedOn: '2026-12-16' } }).plan;
+    assert.deepEqual(anyway.override, { closedPeriod: true, closedOn: '2026-12-16' });
+    assert.equal(anyway.endsOn, '2026-12-31');
+    assert.equal(inPlanMonth(anyway, '2026-12-20'), true);
+    assert.equal(activePlan(anyway, '2026-12-31'), anyway);
+    assert.equal(activePlan(anyway, '2027-01-01'), null);
+    assert.equal(parsePlan(planOf('2026-12', []), { today: '2026-12-11' }).plan.override, undefined);
+    assert.deepEqual(keys(parsePlan(planOf('2026-11', []), { today: '2026-12-01', closedPeriod: { closedOn: '2026-11-16' } })), ['cpl.err.over'], 'never a past month');
+    assert.deepEqual(keys(parsePlan(planOf('2027-01', []), { today: '2026-12-20', closedPeriod: { closedOn: '2026-12-16' } })), ['cpl.err.later']);
     // Deleted from the browser's storage at start once over.
     const data = { [KEYS.companionPlan]: plan };
     const area = { get: async (k) => Object.fromEntries([k].flat().filter((x) => x in data).map((x) => [x, data[x]])), set: async (v) => Object.assign(data, v) };

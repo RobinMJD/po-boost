@@ -25,6 +25,11 @@
 // Tracker 0.47 (PO Boost 1.89): the budget lines' tree (`hierarchy`, scenario `hierarchy`: a body, or (fy) → a body or
 // null for 404; 400 `poboost.hierarchy-invalid` with `args.field` for a year that is not one), and a PO's figures with
 // its project and lines (given in scenario `poInfo`).
+// Tracker 0.49 (PO Boost 1.90): a closed month received anyway (scenario `closedPeriod`: { closedOn, overridable = true,
+// legacy = false }): the plan's month refused (400 plan.closed, `args.reason` closed, `overridable`, `closedOn`; legacy:
+// none of them) unless asked with acknowledgeClosedPeriod=true and overridable: then the plan with `override` and a
+// `warning`, under the same ETag as without the flag; receipts answered with `override`. A month not open yet:
+// plan.future-month with `reason` notOpen, never overridable.
 // Usage: const t = await startMockTracker({ port: 0 }); … t.setPlan(plan); t.setScenario({ actAs: true }); await t.close();
 import http from 'node:http';
 import crypto from 'node:crypto';
@@ -53,7 +58,7 @@ export async function startMockTracker({ port = 0, host = '127.0.0.1', name = 'E
     snapshots: new Map(), // id → dto
     people: [], // { id, name } the user may receive for
     calls: [], // { method, path, headers, body }
-    scenario: { finalReceipt: true, autoReceipt: false, contextDelay: 0, filterInvalid: false, actAs: false, rateLimit: 60, ownWork: [], unknownPos: [], schemaInvalid: false, failPlanWindow: null, dropActions: [], refuseSameOrigin: false, relabel: null, moveReceipts: false, version: false, forbidden: false, badToken: false, notModified: false, poInfo: null, scopedSnapshot: false, nextClosesOn: null, hierarchy: null },
+    scenario: { finalReceipt: true, autoReceipt: false, contextDelay: 0, filterInvalid: false, actAs: false, rateLimit: 60, ownWork: [], unknownPos: [], schemaInvalid: false, failPlanWindow: null, dropActions: [], refuseSameOrigin: false, relabel: null, moveReceipts: false, version: false, forbidden: false, badToken: false, notModified: false, poInfo: null, scopedSnapshot: false, nextClosesOn: null, hierarchy: null, closedPeriod: null },
     rate: [],
     settings,
   };
@@ -306,8 +311,19 @@ button.ghost{background:#fff;color:#2456d8}#setup{display:none}#log{font-size:13
         const line = url.searchParams.get('line');
         const month = url.searchParams.get('month');
         // The plan of the month asked (the offer's), never another.
-        if (month && month > state.plan.month) return problem(res, 400, 'plan.future-month');
+        if (month && month > state.plan.month) return problemArgs(res, 400, 'plan.future-month', { month, reason: 'notOpen', overridable: false });
         if (month && month < state.plan.month) return problem(res, 400, 'plan.closed');
+        // 0.49: the plan's month closed (`closedPeriod`); received anyway only when asked so and allowed.
+        const closedPeriod = state.scenario.closedPeriod;
+        const acknowledged = url.searchParams.get('acknowledgeClosedPeriod') === 'true';
+        const overridable = closedPeriod?.overridable !== false;
+        if (closedPeriod && (!acknowledged || !overridable || closedPeriod.legacy)) {
+          const m = month || state.plan.month;
+          return json(res, 400, {
+            status: 400, title: 'The receipts of this month are closed.', code: 'plan.closed', traceId: crypto.randomUUID(),
+            args: closedPeriod.legacy ? { month: m, closesOn: closedPeriod.closedOn } : { month: m, closesOn: closedPeriod.closedOn, reason: 'closed', overridable, closedOn: closedPeriod.closedOn },
+          });
+        }
         // One filter: a person; or a PO, with its company or one of its lines. Anything else: 400 plan.filter-invalid.
         if (state.scenario.filterInvalid || (personId && (po || company || line)) || ((company || line) && !po) || (company && line)) return problem(res, 400, 'plan.filter-invalid');
         const strip = (it) => { const { shares, lineNo, ...rest } = it; return rest; };
@@ -332,6 +348,10 @@ button.ghost{background:#fff;color:#2456d8}#setup{display:none}#log{font-size:13
         if (req.headers['if-none-match'] === etag) { res.writeHead(304, { ETag: etag }); return res.end(); }
         // The last one served (the tests compare it with what PO Boost sends next).
         state.planEtag = etag;
+        if (closedPeriod && acknowledged) {
+          const on = closedPeriod.closedOn;
+          return json(res, 200, { ...body, override: { closedPeriod: true, closedOn: on }, warning: { en: `Example warning (closed on ${on}).`, fr: `Exemple d’avertissement (clos le ${on}).` } }, { ETag: etag });
+        }
         return json(res, 200, body, { ETag: etag });
       }
       if ((p === '/api/po-boost/receipts' || p === '/api/po-boost/v2/receipts') && req.method === 'POST') {
@@ -370,6 +390,7 @@ button.ghost{background:#fff;color:#2456d8}#setup{display:none}#log{font-size:13
         const answer = {
           receiptId: msg.outcome === 'received' ? crypto.randomUUID() : null, lineBalances: msg.lines.map((l) => ({ lineId: l.lineId, receivedDays: l.quantity || 0, plannedLeftDays: 0 })),
           ...(shut ? { final: true, poClosedInTalentia: { on: shut.on, receiptNo: shut.receiptNo, talentiaUser: shut.talentiaUser } } : {}),
+          ...(state.scenario.closedPeriod && state.scenario.closedPeriod.overridable !== false ? { override: { closedPeriod: true, closedOn: state.scenario.closedPeriod.closedOn } } : {}),
         };
         state.receipts.set(key, { content, answer, msg });
         return json(res, 201, answer);

@@ -4,7 +4,8 @@
 // explanation from the field itself (aria-describedby), so this tooltip is hidden from them. Optional `data-tip-title`
 // and `data-tip-foot` add a heading and a closing line (text too); `data-tip-meta` a quieter line, `data-tip-advice` what
 // to do, set apart (1.61); `data-tip-tone` the colour of the state it explains (lifecycle tones); `data-tip-kind` a look
-// (`note`: a user's text with its line breaks and indents as written; `rich`: a state explained in parts).
+// (`note`: a user's text with its line breaks and indents as written; `rich`: a state explained in parts); `data-tip-delay`
+// (1.90) its own wait in ms before showing, for a button whose explanation should not get in the way of a quick click.
 import { h } from './dom.js';
 
 const DELAY = 300;
@@ -77,7 +78,8 @@ export function hideTooltip() {
 function later(target) {
   clearTimeout(timer);
   // From one name to the next, the tooltip follows at once.
-  timer = setTimeout(() => show(target), current ? 0 : DELAY);
+  const own = Number(target.getAttribute('data-tip-delay'));
+  timer = setTimeout(() => show(target), current ? 0 : Number.isFinite(own) && own > 0 ? Math.min(own, 5000) : DELAY);
 }
 
 // The element with an explanation under the pointer: the nearest one with `data-tip`, unless an element with its own

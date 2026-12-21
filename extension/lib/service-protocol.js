@@ -30,6 +30,8 @@ export const QUERY_PARAMS = Object.freeze({
   personId: /^[A-Za-z0-9-]{1,64}$/, po: /^\d{1,12}$/, line: /^\d{1,12}$/,
   // A PO's company (1.76.1): the same number may exist in two companies.
   company: /^[A-Za-z0-9_-]{1,20}$/,
+  // The plan of a closed month asked anyway (1.90, "Continue anyway").
+  acknowledgeClosedPeriod: /^true$/,
 });
 // The scope parameters, in the order they are sent: a person; or a PO, with its company or one of its lines (Talentia's
 // line id), never both (the tracker's filters).
@@ -406,8 +408,9 @@ export function manifestChanges(before, after) {
 // The path of an action's endpoint for a request: its month filled when it takes one, its fixed parameters (openPage),
 // and (1.76) the scope's parameters its endpoint lists, only those: null when the scope needs one it does not list (a
 // person's plan read as the whole list would be another plan). A PO's company (1.76.1) is sent when listed, and left
-// out otherwise (it only tells two POs of one number apart).
-export function actionPath(action, { month = null, scope = null } = {}) {
+// out otherwise (it only tells two POs of one number apart). `acknowledgeClosedPeriod` (1.90): the user chose to receive
+// in a month the service says is closed ("Continue anyway"); sent with the plan's request only.
+export function actionPath(action, { month = null, scope = null, acknowledgeClosedPeriod = false } = {}) {
   // An `openPage` with placeholders (1.82): only with its PO (openPageUrl).
   if (action?.fills) return null;
   const query = {};
@@ -420,6 +423,7 @@ export function actionPath(action, { month = null, scope = null } = {}) {
     }
     query[k] = String(scope[k]);
   }
+  if (acknowledgeClosedPeriod) query.acknowledgeClosedPeriod = 'true';
   return pathOf(action.path, { fixed: action.fixed || null, query: Object.keys(query).length ? query : null });
 }
 // A snapshot's follow-up path (`apply`, `discard`) for the dry run's id (a plain id only).
@@ -689,6 +693,18 @@ export function answerProblem(answer) {
   if (status === 403) return { key: 'svc.err.refused', code };
   if (status === 400) return { key: 'svc.err.refused', code };
   return { key: 'svc.err.other', params: { status } };
+}
+// A plan refused because its month is closed, and the service letting this user go on anyway (1.90): { month, closedOn },
+// else null. Only a 400 plan.closed whose args say reason "closed", overridable true and a closedOn date; an older
+// service (no such fields), a month not open yet or overridable false: null (no way around it).
+export function closedPeriodOf(answer) {
+  if (answer?.status !== 400 || String(answer.json?.code ?? '').trim() !== 'plan.closed') return null;
+  const args = isMap(answer.json?.args) ? answer.json.args : null;
+  if (!args || args.reason !== 'closed' || args.overridable !== true) return null;
+  const closedOn = String(args.closedOn ?? '');
+  const month = String(args.month ?? '');
+  if (!/^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(closedOn) || !/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return null;
+  return { month, closedOn };
 }
 // The service's own title of a problem (shown only as secondary, plain text).
 export const answerTitle = (answer) => plain(answer?.json?.title ?? '', 200) || '';

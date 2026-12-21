@@ -112,8 +112,9 @@ function itemOf(raw, i, problems) {
 
 // A plan file (`input`: its text, or the parsed object) checked strictly: { plan } (what is kept) or { problems } (i18n
 // keys, with where). `today` (YYYY-MM-DD): a plan is taken only during its own month, until planEndOf. Unknown fields are
-// ignored. `name`: the file's name, said with it.
-export function parsePlan(input, { today, settings = {}, name = '', now = Date.now() } = {}) {
+// ignored. `name`: the file's name, said with it. `closedPeriod` ({ closedOn }, 1.90): the user chose to receive anyway in
+// this month its service says is closed ("Continue anyway"): taken until the month's end, marked (withClosedPeriod).
+export function parsePlan(input, { today, settings = {}, name = '', now = Date.now(), closedPeriod = null } = {}) {
   let raw = input;
   if (typeof input === 'string') {
     if (new TextEncoder().encode(input).length > PLAN_LIMITS.bytes) return { problems: [{ key: 'cpl.err.tooLarge' }] };
@@ -154,11 +155,18 @@ export function parsePlan(input, { today, settings = {}, name = '', now = Date.n
   const closesOn = raw.closesOn ?? null;
   const endsOn = planEndOf(raw.month, closesOn, settings);
   const month = String(today || '').slice(0, 7);
-  if (raw.month < month || String(today) > endsOn) return { problems: [{ key: 'cpl.err.over', params: { month: raw.month } }] };
+  const over = !!closedPeriod && raw.month === month;
+  if (raw.month < month || (String(today) > endsOn && !over)) return { problems: [{ key: 'cpl.err.over', params: { month: raw.month } }] };
   if (raw.month > month) return { problems: [{ key: 'cpl.err.later', params: { month: raw.month } }] };
-  return {
-    plan: { month: raw.month, generatedAt: raw.generatedAt, closesOn, endsOn, importedAt: now, name: text(name, 120) || '', items },
-  };
+  const plan = { month: raw.month, generatedAt: raw.generatedAt, closesOn, endsOn, importedAt: now, name: text(name, 120) || '', items };
+  return { plan: over ? withClosedPeriod(plan, closedPeriod) : plan };
+}
+
+// A plan of a month its service says is closed, received anyway (1.90, the user's "Continue anyway"): until the month's
+// last day, its close date kept to warn with (`override`). Never kept in this browser (ui/service-actions.js).
+export function withClosedPeriod(plan, { closedOn }) {
+  if (!plan || !validDay(closedOn)) return plan;
+  return { ...plan, endsOn: monthEnd(plan.month), override: { closedPeriod: true, closedOn } };
 }
 
 // The plan kept in this browser, while it is in use on `today`: its month, until its end (planEndOf); else null (and it
@@ -172,7 +180,8 @@ export function activePlan(stored, today) {
 export const compactPlan = (stored, today) => (stored == null || activePlan(stored, today) ? stored : null);
 
 // The latest day a receipt of the plan may be dated: its month's last, or its closing day if earlier.
-export const planLastDay = (plan) => (plan.closesOn && plan.closesOn < monthEnd(plan.month) ? plan.closesOn : monthEnd(plan.month));
+// A closed month received anyway (1.90): its last day.
+export const planLastDay = (plan) => (!plan.override?.closedPeriod && plan.closesOn && plan.closesOn < monthEnd(plan.month) ? plan.closesOn : monthEnd(plan.month));
 // Whether a receipt dated `iso` belongs to the plan's month: within it, never after its closing day.
 export const inPlanMonth = (plan, iso) => !!plan && String(iso).slice(0, 7) === plan.month && String(iso) <= planLastDay(plan);
 

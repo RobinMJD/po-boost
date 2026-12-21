@@ -11,7 +11,7 @@ import { todayIso, displayNumber } from '../lib/format.js';
 import { allows, serviceName, serviceHost } from '../lib/services.js';
 import {
   LIMITS, actionOf, actionPath, followPath, snapshotReportOf, answerTitle, actionsAllowed, scopeKey, sameScope,
-  ackForSend, takesAutoReceipt, takesScopedSnapshot, AUTO_RECEIPT_OUTCOME,
+  ackForSend, takesAutoReceipt, takesScopedSnapshot, AUTO_RECEIPT_OUTCOME, closedPeriodOf,
 } from '../lib/service-protocol.js';
 import {
   REQUEST_KEY, OFFER_BEAT_MS, OFFER_CAP_MS, serviceById, connectedServices, requestOf, outboxOf, withEntries, waitingOf, outboxCounts, acksOf,
@@ -20,7 +20,7 @@ import {
   viaTab, readManifest, confirmManifest, confirmedManifest, serviceTabs, siteAllowed, allowSite, disconnectSite, reachProblem, openService, reloadService, onServiceReady,
 } from '../lib/service-client.js';
 import { wantsPage } from '../lib/service-state.js';
-import { parsePlan, manualResultsOf } from '../lib/companion-plan.js';
+import { parsePlan, manualResultsOf, withClosedPeriod } from '../lib/companion-plan.js';
 import { parseOrgAddition, addLayer, sameSettings, newSource, layersOf } from '../lib/org-merge.js';
 import { monthName } from './companion.js';
 import { exportDialog } from './export-job.js';
@@ -280,7 +280,9 @@ export function manifestReview(service, read) {
 
 // ---------------------------------------------------------------- the receipt plan, read live
 
-async function livePlan(ctx, service, req) {
+// `closedPeriod` ({ month, closedOn }, 1.90): the user chose "Continue anyway" on a month the service says is closed; the
+// plan is asked with acknowledgeClosedPeriod=true, for this review only (keepPlan).
+async function livePlan(ctx, service, req, { closedPeriod = null } = {}) {
   const got = await ensureManifest(ctx, service, { tabId: req.tabId });
   if (!got.manifest) {
     if (got.problem && failDialog(service, got.problem, got.answer, { again: () => runRequest(ctx, req), req })) return undefined;
@@ -294,7 +296,7 @@ async function livePlan(ctx, service, req) {
   const month = req.month || got.manifest.openMonth || todayIso().slice(0, 7);
   // Its scope (1.76): a person, a PO, a PO line, or the whole list; only with the parameters the service's endpoint lists.
   const scope = req.scope || {};
-  const path = actionPath(action, { month, scope });
+  const path = actionPath(action, { month, scope, acknowledgeClosedPeriod: !!closedPeriod });
   if (!path) {
     toast(t('svc.notOffered', { service: nameOf(service) }), 'bad', 8000);
     return reportResult(req, 'failed', '');
@@ -309,12 +311,24 @@ async function livePlan(ctx, service, req) {
     if (!answer.problem && answer.status === 304) answer = { ...answer, problem: { key: 'svc.err.planMissing' } };
   }
   if (answer.problem) {
+    // A month closed that the service lets this user receive in anyway (1.90): Continue anyway offered, for this month's
+    // receipts only (they are dated today); a month not open yet, or not overridable, as before.
+    const closed = closedPeriod ? null : closedPeriodOf(answer);
+    if (closed && closed.month === month && month === todayIso().slice(0, 7)) {
+      closedDialog(service, answer, closed, { req, go: () => livePlan(ctx, service, req, { closedPeriod: closed }).catch(() => reportResult(req, 'failed', '')) });
+      return undefined;
+    }
     if (failDialog(service, answer.problem, answer, { again: () => runRequest(ctx, req), req })) return undefined;
     return reportResult(req, 'failed', '');
   }
+  if (answer.status === 304 && closedPeriod) {
+    // The plan kept is the month's (the ETag is the same with the flag): received anyway too, its warning from the
+    // refusal's close date (a 304 has no `override`).
+    await keepPlan(ctx, withClosedPeriod(ctx.companionPlan, closedPeriod));
+  }
   if (answer.status !== 304) {
     const at = new Date().toTimeString().slice(0, 5);
-    const read = parsePlan(answer.text || '', { today: todayIso(), settings: ctx.settings, name: t('svc.planSource', { time: at }) });
+    const read = parsePlan(answer.text || '', { today: todayIso(), settings: ctx.settings, name: t('svc.planSource', { time: at }), closedPeriod: overrideOf(answer, closedPeriod) });
     if (read.problems) {
       toast(`${t('cpl.err.title')} ${read.problems.slice(0, 3).map((x) => t(x.key, { ...(x.params || {}), month: x.params?.month ? monthName(x.params.month) : '' })).join(' ')}`, 'bad', 12000);
       return reportResult(req, 'failed', '');
@@ -327,10 +341,8 @@ async function livePlan(ctx, service, req) {
     read.plan.live = true;
     if (scope.personId && req.label) read.plan.scopeLabel = req.label;
     ctx.planEtags = {};
-    ctx.companionPlan = read.plan;
     if (answer.etag) ctx.planEtags[service.id] = { month, scope: scopeKey(scope), etag: answer.etag, plan: planKey(read.plan) };
-    await store.set(store.KEYS.companionPlan, read.plan);
-    ctx.planEvents?.dispatchEvent(new Event('change'));
+    await keepPlan(ctx, read.plan);
   }
   // Purchase orders → Active opens the review once its lists are read (views/orders.js).
   ctx.pendingReview = { service, scope, tabId: answer.tabId, request: req, manifest: got.manifest };
@@ -346,19 +358,17 @@ export async function readPlanLive(ctx, service, plan, { tabId = null } = {}) {
   const got = await ensureManifest(ctx, service, { tabId });
   if (!got.manifest) return { problem: got.problem || { key: 'svc.err.noTab' }, answer: got.answer };
   const action = actionOf(got.manifest, 'reviewPlan', allowedOf(service));
-  const path = action ? actionPath(action, { month: plan.month, scope: plan.scope || {} }) : null;
+  const path = action ? actionPath(action, { month: plan.month, scope: plan.scope || {}, acknowledgeClosedPeriod: !!plan.override?.closedPeriod }) : null;
   if (!path) return { problem: { key: 'svc.notOffered' } };
   const answer = await viaTab(service, { method: 'GET', path, max: LIMITS.plan }, { tabId: got.tabId ?? tabId });
   if (answer.problem) return { problem: answer.problem, answer };
-  const read = parsePlan(answer.text || '', { today: todayIso(), settings: ctx.settings, name: t('svc.planSource', { time: new Date().toTimeString().slice(0, 5) }) });
+  const read = parsePlan(answer.text || '', { today: todayIso(), settings: ctx.settings, name: t('svc.planSource', { time: new Date().toTimeString().slice(0, 5) }), closedPeriod: overrideOf(answer, plan.override) });
   if (read.problems) return { problem: { key: read.problems[0].key, params: read.problems[0].params || {} } };
   Object.assign(read.plan, { service: service.id, scope: plan.scope || {}, live: true });
   if (plan.scopeLabel) read.plan.scopeLabel = plan.scopeLabel;
   ctx.planEtags = {};
   if (answer.etag) ctx.planEtags[service.id] = { month: plan.month, scope: scopeKey(plan.scope || {}), etag: answer.etag, plan: planKey(read.plan) };
-  ctx.companionPlan = read.plan;
-  await store.set(store.KEYS.companionPlan, read.plan);
-  ctx.planEvents?.dispatchEvent(new Event('change'));
+  await keepPlan(ctx, read.plan);
   return { plan: read.plan };
 }
 
@@ -402,7 +412,7 @@ async function refreshOnce(ctx, { fresh = false } = {}) {
   const kept = await confirmedManifest(service).catch(() => null);
   const action = kept ? actionOf(kept.manifest, 'reviewPlan', allowedOf(service)) : null;
   const scope = plan.scope || {};
-  const path = action ? actionPath(action, { month: plan.month, scope }) : null;
+  const path = action ? actionPath(action, { month: plan.month, scope, acknowledgeClosedPeriod: !!plan.override?.closedPeriod }) : null;
   if (!path) return false;
   const asked = planKey(plan);
   const etag = fresh ? null : planEtagOf(ctx, service, plan.month, scope);
@@ -410,14 +420,12 @@ async function refreshOnce(ctx, { fresh = false } = {}) {
   const missed = (text) => t('pd.refresh.plan', { service: nameOf(service), error: text });
   if (answer.problem) return missed(problemText(service, answer.problem, answer));
   if (answer.status === 304 || planKey(ctx.companionPlan) !== asked) return false;
-  const read = parsePlan(answer.text || '', { today: todayIso(), settings: ctx.settings, name: t('svc.planSource', { time: new Date().toTimeString().slice(0, 5) }) });
+  const read = parsePlan(answer.text || '', { today: todayIso(), settings: ctx.settings, name: t('svc.planSource', { time: new Date().toTimeString().slice(0, 5) }), closedPeriod: overrideOf(answer, plan.override) });
   if (read.problems) return missed(t(read.problems[0].key, read.problems[0].params || {}));
   Object.assign(read.plan, { service: service.id, scope, live: true, ...(plan.scopeLabel ? { scopeLabel: plan.scopeLabel } : {}) });
   ctx.planEtags = {};
-  ctx.companionPlan = read.plan;
   if (answer.etag) ctx.planEtags[service.id] = { month: plan.month, scope: scopeKey(scope), etag: answer.etag, plan: planKey(read.plan) };
-  await store.set(store.KEYS.companionPlan, read.plan).catch(() => {});
-  ctx.planEvents?.dispatchEvent(new Event('change'));
+  await keepPlan(ctx, read.plan).catch(() => {});
   return true;
 }
 
@@ -445,6 +453,32 @@ export function offerTell(ctx, order, r) {
     },
   });
   return true;
+}
+
+// The plan in use from now on (ctx), kept in this browser too; a closed month received anyway (1.90) never is: it is for
+// the review where the user chose "Continue anyway" only (forgetClosedPeriod), never another tab's nor a later load's.
+async function keepPlan(ctx, plan) {
+  ctx.companionPlan = plan;
+  if (!plan?.override) await store.set(store.KEYS.companionPlan, plan);
+  ctx.planEvents?.dispatchEvent(new Event('change'));
+}
+// That plan forgotten once its review is closed (1.90): the plan kept in this browser (if any) back in use, and the next
+// review asks the service again, as usual.
+export async function forgetClosedPeriod(ctx) {
+  if (!ctx.companionPlan?.override) return;
+  const kept = await store.get(store.KEYS.companionPlan, null).catch(() => null);
+  if (!ctx.companionPlan?.override) return;
+  ctx.companionPlan = kept?.override ? null : kept;
+  ctx.planEtags = {};
+  ctx.planEvents?.dispatchEvent(new Event('change'));
+}
+// The close date a plan received anyway is warned with (1.90): the one the user saw on the refusal (`chosen`), else the
+// answer's own `override` (its `warning` text is never shown: PO Boost says it in its own words); null when not chosen.
+function overrideOf(answer, chosen) {
+  if (!chosen?.closedOn && !chosen?.closedPeriod) return null;
+  const said = answer?.json?.override;
+  const on = chosen.closedOn || (said?.closedPeriod === true ? said.closedOn : null);
+  return on ? { closedOn: String(on) } : null;
 }
 
 // A plan kept, as one key: its service, its scope (1.76), when it was taken and made (one plan from another).
@@ -483,6 +517,36 @@ function failDialog(service, problem, answer, { again = null, req = null } = {})
     h('button', { type: 'button', class: 'btn primary', 'data-testid': 'svc-fail-close', onclick: () => m.close() }, t('g.close')),
   ]);
   return false;
+}
+
+// A plan refused because its month is closed, the service letting the user go on anyway (1.90): its message, and
+// "Continue anyway" beside Close (its popup says what it does); the warning before going on. Closed: the request failed.
+function closedDialog(service, answer, closed, { req, go }) {
+  let going = false;
+  const m = openModal({ title: nameOf(service), size: 'sm', testId: 'svc-fail', onClose: () => { if (!going) reportResult(req, 'failed', ''); } });
+  m.setContent(h('div', null, problemBox(service, answer.problem, answer)));
+  const warn = () => h('div', { class: 'banner warn', role: 'alert', 'data-testid': 'svc-closed-warning' }, icon('alert'),
+    h('div', { class: 'grow' }, t('svc.closed.warning', { date: closed.closedOn })));
+  const proceed = h('button', {
+    type: 'button', class: 'btn primary', 'data-testid': 'svc-continue-anyway',
+    'data-tip': t('svc.closed.tip', { date: closed.closedOn }), 'data-tip-title': t('svc.closed.continue'), 'data-tip-tone': 'warn', 'data-tip-delay': '2000',
+    onclick: () => {
+      // The warning first, then on as usual.
+      m.setContent(h('div', null, problemBox(service, answer.problem, answer), warn()));
+      m.setFooter([
+        h('button', { type: 'button', class: 'btn', 'data-testid': 'svc-fail-close', onclick: () => m.close() }, t('g.cancel')),
+        h('button', {
+          type: 'button', class: 'btn primary', 'data-testid': 'svc-closed-go',
+          onclick: () => { going = true; m.close(); go(); },
+        }, t('svc.closed.go')),
+      ]);
+      m.el.querySelector('[data-testid="svc-closed-go"]')?.focus();
+    },
+  }, t('svc.closed.continue'));
+  m.setFooter([
+    h('button', { type: 'button', class: 'btn', 'data-testid': 'svc-fail-close', onclick: () => m.close() }, t('g.close')),
+    proceed,
+  ]);
 }
 
 // The review's service part (ui/receipt-review.js): the results Talentia confirmed, as acknowledgments, queued; sent at

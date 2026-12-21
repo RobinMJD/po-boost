@@ -43,7 +43,7 @@
   const NONCE_RE = /^[A-Za-z0-9_-]{8,128}$/;
   const HEADER_RE = /^X-[A-Za-z0-9-]{1,60}$/;
   const SEGMENT_RE = /^[A-Za-z0-9_~-][A-Za-z0-9._~-]{0,99}$/;
-  const QUERY = { month: /^\d{4}-(0[1-9]|1[0-2])$/, personId: /^[A-Za-z0-9-]{1,64}$/, po: /^\d{1,12}$/, company: /^[A-Za-z0-9_-]{1,20}$/, line: /^\d{1,12}$/, fy: /^\d{4}$/ };
+  const QUERY = { month: /^\d{4}-(0[1-9]|1[0-2])$/, personId: /^[A-Za-z0-9-]{1,64}$/, po: /^\d{1,12}$/, company: /^[A-Za-z0-9_-]{1,20}$/, line: /^\d{1,12}$/, fy: /^\d{4}$/, acknowledgeClosedPeriod: /^true$/ };
   // PO Boost's version (1.82), sent with every request: `X-Companion-Version`.
   const VERSION = (() => {
     try {
