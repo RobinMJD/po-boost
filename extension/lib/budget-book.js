@@ -272,7 +272,7 @@ function slicesOf(engine, f) {
   if (received) {
     const said = lines.map((l) => Math.max(0, num(l.received)));
     const saidSum = said.reduce((a, c) => a + c, 0);
-    if (saidSum > received) slices.forEach((s, i) => { s.received = received * (said[i] / saidSum); });
+    if (saidSum > received) slices.forEach((s, i) => { s.received = received * (saidSum > 0 ? said[i] / saidSum : s.weight); });
     else {
       slices.forEach((s, i) => { s.received = said[i]; });
       let more = received - saidSum;

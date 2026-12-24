@@ -120,6 +120,11 @@ describe('budget lines: which PO is on which', () => {
     assert.deepEqual(partsFor(e, fact(1)), [{ id: 'BL-1', share: 0.75, fy: null }, { id: 'BL-2', share: 0.25, fy: null }]);
   });
 
+  it('a negative received amount (a credit) with no line saying any is shared by the lines\' amounts', () => {
+    const lines = [L('BL-1', 5000), L('BL-2', 5000)];
+    assert.deepEqual(shares(engineOf(lines, { poLines: { [k(1)]: read(['BL-1', 750], ['BL-2', 250]) } }), fact(1, { received: -100 })).map((x) => x[4]), [-75, -25]);
+  });
+
   it('names the IDs no line has, by the organization\'s pattern only', () => {
     const poLines = { [k(1)]: read(['BL-00007 run', 1000]) };
     assert.deepEqual(allocate(engineOf([L('BL-00001', 1)], { poLines }), fact(1)).unknown, []);
