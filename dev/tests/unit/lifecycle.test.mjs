@@ -5,7 +5,7 @@ import { samePerson } from '../../../extension/lib/vdoc/service.js';
 import { setVdocSettings } from '../../../extension/lib/vdoc/settings.js';
 import { mockOrganization } from '../../mock-talentia/organization.mjs';
 import { periodKey } from '../../../extension/lib/pace.js';
-import { lifeOf } from '../../../extension/ui/lifecycle.js';
+import { lifeOf, progressRank } from '../../../extension/ui/lifecycle.js';
 
 // VDoc's stage names are the organization's (lib/vdoc/settings.js): the mock's.
 before(() => setVdocSettings(mockOrganization('https://vdoc.example.test').vdoc));
@@ -242,6 +242,12 @@ describe('this month\'s receipt of an approved PO', () => {
     assert.equal(lifeOf({ settings: {} }, { order: approved() }).month === 'notStarted', false);
     assert.equal(lifeOf({ settings: {}, periods }, { order: approved() }).month, 'notStarted');
     assert.ok(!lifeOf({ settings: {}, periods }, {}).month, 'no PO: nothing to look up');
+  });
+
+  it('sorts by status with a missing receipt among the most urgent, and nothing left without a rank (1.93.1)', () => {
+    const ranks = ['missing', 'late', 'notRequired', 'auto', 'complete'].map((month) => progressRank({ month, phase: 'receipt' }));
+    assert.deepEqual([...ranks].sort((a, b) => a - b), ranks);
+    assert.equal(progressRank({ month: 'something new' }), progressRank(null));
   });
 
   it('leaves the PO\'s own state while it is not approved, or while sending it to the supplier comes next', () => {

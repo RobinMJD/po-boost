@@ -130,7 +130,8 @@ export function renderNewPo(ctx, root) {
     el.addEventListener('input', () => onValue(el.value.trim() === '' ? null : parseUserNumber(el.value, lang)));
     el.addEventListener('blur', () => {
       const v = el.value.trim() === '' ? null : parseUserNumber(el.value, lang);
-      if (v != null && !Number.isNaN(v)) show(v);
+      // More decimals than allowed: left as typed, beside the message saying so (1.93.1).
+      if (v != null && !Number.isNaN(v) && Math.abs(v * 10 ** decimals - Math.round(v * 10 ** decimals)) < 1e-6) show(v);
       touched.add(fieldKey);
       refresh();
     });
@@ -365,10 +366,13 @@ export function renderNewPo(ctx, root) {
   const requesterInput = h('input', { class: 'input', id: 'f-requester', readOnly: true, tabIndex: -1, 'data-testid': 'requester' });
   const poDateInput = h('input', { class: 'input', id: 'f-poDate', readOnly: true, tabIndex: -1, 'data-testid': 'poDate' });
 
+  // The nature the lines' codes were filled under, kept while the nature is cleared (1.93.1).
+  let filledNature = draft.nature?.code || null;
   async function onNatureChosen(v, { silent } = {}) {
-    const prev = silent ? lineState.nature : draft.nature?.code;
     if (!silent) commit((d) => { d.nature = v; }, { touch: 'nature' });
     if (!v) return;
+    const prev = filledNature;
+    filledNature = v.code;
     store.rememberValue('nature', v, draft.department?.code || '');
     if (prev && prev !== v.code && draft.lines.some((l) => l.category || l.subcategory || l.item)) {
       commit((d) => { d.lines.forEach((l) => Object.assign(l, { category: null, subcategory: null, item: null })); });

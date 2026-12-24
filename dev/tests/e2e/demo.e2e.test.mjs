@@ -166,6 +166,20 @@ test('the demo: made-up purchase orders from the built-in copy of Talentia and V
   await shot('94-demo-created');
   await app.keyboard.press('Escape');
 
+  // A price with more decimals than Talentia takes stays as typed (1.93.1), never shown rounded beside its message.
+  await app.getByTestId('nav-new').click();
+  await pick('supplier', 'north', 'SUP-TEST-1');
+  await pick('department', 'entity', 'TEST-ENTITY');
+  await app.getByTestId('unitPrice').fill('12.345');
+  await app.getByTestId('unitPrice').blur();
+  assert.equal(await app.getByTestId('unitPrice').inputValue(), '12.345');
+  // Codes filled under a nature do not follow another one, even when the nature is cleared first (1.93.1).
+  await pick('nature', '', 'AUTRE');
+  await pick('category', '', 'HONORAIRE');
+  await app.getByTestId('nature').getByRole('button', { name: 'Change' }).click();
+  await pick('nature', '', 'LOYER');
+  assert.equal(await app.evaluate(() => window.__poBoost.draft.lines[0].category), null);
+
   // Settings: the demo, and the way to the organization's own settings.
   await app.goto(`chrome-extension://${extId}/app.html#settings?tab=org`);
   const card = app.getByTestId('org-card');

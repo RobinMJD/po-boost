@@ -261,7 +261,8 @@ export function attachmentsBlock(ctx, order, { session = null, onBusy = () => {}
   // Fetches an attachment from Talentia (reads only), then shows or saves it; what went wrong is said.
   async function fetchFile(a, how) {
     if (fetching || busy || disposed) return;
-    fetching = { id: a.id, how };
+    let done;
+    fetching = { id: a.id, how, done: new Promise((resolve) => { done = resolve; }) };
     render();
     say(t('att.fetching'));
     try {
@@ -276,6 +277,7 @@ export function attachmentsBlock(ctx, order, { session = null, onBusy = () => {}
       say(text);
     } finally {
       fetching = null;
+      done();
       render();
     }
   }
@@ -458,7 +460,7 @@ export function attachmentsBlock(ctx, order, { session = null, onBusy = () => {}
   // One batch at a time; each file is sent, then looked for in Talentia's list. `resend`: the user's word to send again
   // files sent before that Talentia has not listed. `confirmed`: the user already agreed to share these files.
   async function add(files, { resend = false, confirmed = resend } = {}) {
-    if (!files.length || busy || reading || disposed || fetching || phase !== 'ready') return;
+    if (!files.length || busy || reading || disposed || phase !== 'ready') return;
     if (unsettled()) {
       toast(t('att.checkFirst'), 'bad', 6000);
       return;
@@ -467,6 +469,13 @@ export function attachmentsBlock(ctx, order, { session = null, onBusy = () => {}
     if (!confirmed) {
       if (await confirmShare(files)) await add(files, { resend, confirmed: true });
       return;
+    }
+    // A file being fetched from Talentia ends first: the files chosen meanwhile are then sent, never dropped (1.93.1).
+    if (fetching) {
+      hold();
+      while (fetching) await fetching.done;
+      release();
+      if (disposed || busy || reading || phase !== 'ready') return;
     }
     busy = true;
     // Files another tab sent meanwhile and could not confirm come first.

@@ -140,8 +140,8 @@ export const phaseText = (life) => (life.title.count != null ? tn(life.title.key
 // Where a PO is, as an order for sorting a list by progress: from what needs checking, through entry and approval, to
 // this month's receipt (late, due, received, not started) and fully received; sends Talentia does not list last.
 const PHASE_RANKS = Object.freeze({ attention: 0, refused: 1, entry: 2, approval: 3, email: 4, approved: 5, receipt: 5, partial: 5, done: 10 });
-const MONTH_RANKS = Object.freeze({ blocked: 5, late: 6, due: 7, received: 8, notStarted: 9, complete: 10 });
-export const progressRank = (life) => (life?.month ? MONTH_RANKS[life.month] : PHASE_RANKS[life?.phase] ?? 11);
+const MONTH_RANKS = Object.freeze({ missing: 5, blocked: 5, late: 6, due: 7, notRequired: 8, received: 8, auto: 8, notStarted: 9, complete: 10 });
+export const progressRank = (life) => (life?.month ? MONTH_RANKS[life.month] : PHASE_RANKS[life?.phase]) ?? 11;
 
 export function phaseChip(life) {
   // Received automatically by Talentia (1.78): said beside how it stands, explained on hover.
