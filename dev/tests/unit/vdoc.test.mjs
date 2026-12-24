@@ -1,6 +1,7 @@
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseVdocOrderList, parseVdocDocument, parseVdocTasks, isVdocSignInPage, vdocNumber } from '../../../extension/lib/vdoc/parse.js';
+import { overBudget } from '../../../extension/ui/approval.js';
 import { samePerson, waitingFromDocument, isFinalVdocState, pruneKnown } from '../../../extension/lib/vdoc/service.js';
 import { createVdocConnect } from '../../../extension/lib/vdoc/connect.js';
 import { renderVdocList, renderVdocOtherPage, renderVdocDocument, renderVdocTasks, renderVdocSignedOut, VDOC_USER, DIRECT_REPORT } from '../../mock-talentia/vdoc.mjs';
@@ -27,6 +28,16 @@ function order(po, status, vdoc, extra = {}) {
     },
   };
 }
+
+describe('VDoc budget figures (1.93.1)', () => {
+  it('warns only when a budget is exceeded, not when it is used to the full', () => {
+    assert.equal(overBudget({ usedPct: 100, available: 0 }), false);
+    assert.equal(overBudget({ usedPct: 100, available: 40 }), false);
+    assert.equal(overBudget({ usedPct: 101, available: -5 }), true);
+    assert.equal(overBudget({ usedPct: 101, available: null }), true);
+    assert.equal(overBudget({ usedPct: null, available: null }), false);
+  });
+});
 
 describe('VDoc signed out and tasks (2026-11-27 capture)', () => {
   it('recognises VDoc\'s answer to a signed-out browser, and only that', () => {

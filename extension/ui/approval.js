@@ -43,12 +43,15 @@ export function renderVdocBanner(ctx, el, { poNumbers }) {
       again)));
 }
 
+// Exceeded: nothing left below zero; without that figure, more than 100 % used (a budget used to the full is not over).
+export const overBudget = (b) => (b.available != null ? b.available < 0 : (b.usedPct ?? 0) > 100);
+
 function budgetTable(rows, lang, testId) {
   return h('div', { class: 'table-scroll' }, h('table', { class: 'table compact', 'data-testid': testId },
     h('thead', null, h('tr', null, h('th', null, ''), h('th', { class: 'num' }, t('vd.budget')), h('th', { class: 'num' }, t('vd.committed')),
       h('th', { class: 'num' }, t('vd.used')), h('th', { class: 'num' }, t('vd.available')))),
     h('tbody', null, ...rows.map((b) => {
-      const over = (b.usedPct ?? 0) >= 100 || (b.available ?? 0) < 0;
+      const over = overBudget(b);
       return h('tr', { class: over ? 'over' : null },
         h('td', null, b.name),
         h('td', { class: 'num' }, b.budget == null ? '—' : displayMoney(b.budget, lang)),
@@ -64,7 +67,7 @@ export function budgetView(doc) {
   const lang = getLanguage();
   const budgets = [...(doc?.budget?.global || []), ...(doc?.budget?.categories || [])];
   if (!budgets.length) return null;
-  const over = budgets.filter((b) => (b.usedPct ?? 0) >= 100 || (b.available ?? 0) < 0);
+  const over = budgets.filter(overBudget);
   return h('div', { class: 'vd-body', 'data-testid': 'po-budget' },
     over.length ? h('div', { class: 'banner warn', style: { marginBottom: 0 }, 'data-testid': 'po-approval-over-budget' }, icon('alert'),
       h('div', { class: 'grow' }, ...over.map((b) => h('div', null, t('vd.overBudget', { name: b.name, pct: b.usedPct ?? '—', amount: displayMoney(Math.abs(b.available ?? 0), lang) }))))) : null,

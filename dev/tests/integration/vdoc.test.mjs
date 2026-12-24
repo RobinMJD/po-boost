@@ -86,6 +86,21 @@ describe('VdocService', () => {
     assert.deepEqual([fresh.vdoc.approval('96001').state, fresh.vdoc.approval('96001').source], ['Mail Commande envoyé', 'known']);
   });
 
+  it('reads the unlisted POs in turn and keeps what it read before (1.93.1)', async () => {
+    const pos = Array.from({ length: 15 }, (_, i) => String(95101 + i));
+    // 95100 alone is in VDoc's first category, the one its list shows.
+    mock.setScenario({ orders: ['95100', ...pos].map((po) => ({ numeroEngagement: po, statusEngagement: '8' })) });
+    for (const po of pos) find(po).vdoc = { state: 'Validation Niveau 2 en attente', step: 'Validation Niveau 2', circuit: ['Jane ROE', 'Max POE'], waitingFor: ['Max POE'] };
+    const { vdoc } = makeService(memoryKnown(Object.fromEntries(pos.map((po) => [po, { docId: find(po).docId, state: '', at: Date.now() }]))));
+    const known = () => pos.filter((po) => vdoc.approval(po)).length;
+    await vdoc.refresh({ poNumbers: pos });
+    assert.equal(known(), 12);
+    const from = mock.state.requests.length;
+    await vdoc.refresh({ poNumbers: pos, force: true });
+    assert.equal(docReads(from), 12);
+    assert.equal(known(), 15);
+  });
+
   it('reads again only for new POs, an old read or Refresh; concurrent asks share one read', async () => {
     const { vdoc } = makeService();
     let from = mock.state.requests.length;

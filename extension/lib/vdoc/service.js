@@ -175,13 +175,15 @@ export class VdocService extends EventTarget {
         if (po && this.asked.has(po) && !rows.has(po) && known[po]?.docId !== task.docId) remember(po, { ...known[po], docId: task.docId, state: '', at: Date.now() });
       }
       // Pages to read, in the order last asked: listed POs whose row changed (their step and approval circuit), and
-      // POs VDoc does not list now (it lists one state at a time). Never a PO already sent to its supplier.
+      // POs VDoc does not list now (it lists one state at a time). Never a PO already sent to its supplier. The least
+      // recently read first (1.93.1): beyond MAX_DOCUMENTS, the others have their turn at the next read.
       const docs = [...new Set([...this.lastAsked, ...this.asked])].filter((po) => {
         const k = known[po];
         if (!/^\d+$/.test(String(k?.docId ?? '')) || isFinalVdocState(rows.get(po)?.state ?? k.state)) return false;
         return !rows.has(po) || k.rowKey !== rowKey(rows.get(po)) || !Array.isArray(k.approvers);
-      });
+      }).sort((a, b) => (Number(known[a].docAt) || 0) - (Number(known[b].docAt) || 0));
       for (const po of docs.slice(0, MAX_DOCUMENTS)) {
+        remember(po, { ...known[po], docAt: Date.now() });
         const doc = await this.readDocument(known[po].docId).catch((err) => {
           if (err?.kind === ErrorKind.SIGNED_OUT) throw err;
           return null;
@@ -197,6 +199,11 @@ export class VdocService extends EventTarget {
         }
       }
       const taskOf = new Map((tasks || []).map((t) => [t.docId, t]));
+      // A page read before stays while it is not read again, unless the task it was read with is done.
+      for (const [po, prev] of this.approvals) {
+        if (!next.has(po) && prev.source === 'document' && this.asked.has(po) && !isFinalVdocState(known[po]?.state)
+          && (!prev.task || !tasks || taskOf.has(String(prev.docId)))) next.set(po, prev);
+      }
       for (const [po, entry] of next) next.set(po, withTask(entry, taskOf.get(String(entry.docId)), user));
       // A final PO that is not listed shows its last known state.
       for (const po of this.asked) {
@@ -299,6 +306,7 @@ export function pruneKnown(known) {
       const entry = { docId: String(v.docId), state: text(v.state, 200) || '', at: Number(v.at) };
       if (typeof v.step === 'string') entry.step = text(v.step, 200);
       if (typeof v.rowKey === 'string') entry.rowKey = text(v.rowKey, 600);
+      if (Number(v.docAt) > 0) entry.docAt = Number(v.docAt);
       if (Array.isArray(v.approvers)) {
         entry.approvers = v.approvers.filter((a) => Number.isInteger(Number(a?.level)) && typeof a?.name === 'string')
           .slice(0, 8).map((a) => ({ level: Number(a.level), name: a.name.slice(0, 120) }));
