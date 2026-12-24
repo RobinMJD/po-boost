@@ -138,7 +138,7 @@ export function renderTeam(ctx, root) {
     if (destroyed) return;
     const all = local ? teamEntries(ctx, local, { scope }) : [];
     const depts = [...new Set(all.map((e) => String(e.order.department || '')).filter(Boolean))].sort();
-    if (dept && !depts.includes(dept) && connected() && !coming()) dept = '';
+    if (local && dept && !depts.includes(dept) && connected() && !coming()) dept = '';
     const entries = dept ? all.filter((e) => String(e.order.department || '') === dept) : all;
     asked = askVdocFor(ctx, entries, asked);
     page.replaceChildren(head(entries), toolbar(depts), ...status(), ...(local && connected() ? panel(entries) : []));

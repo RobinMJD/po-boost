@@ -7,6 +7,7 @@ import { t, tn, getLanguage } from '../lib/i18n.js';
 import { hrefOf } from '../lib/features.js';
 import { stageOf } from '../lib/stages.js';
 import { userKey } from '../lib/cover.js';
+import { sameUser } from '../lib/owner.js';
 import { boardOf, approvalsOf, closingOf, personKey, nameKey, leftOf } from '../lib/team.js';
 import { followupOf, lastChase } from '../lib/followups.js';
 import { noteOf } from '../lib/po-notes.js';
@@ -37,7 +38,7 @@ export function renderPerson(ctx, root) {
   const connected = () => service.state.status === 'connected';
 
   // Theirs: the POs they own (lib/owner.js); the approvals waiting for them: VDoc's name for them, or their code.
-  const isThem = (owner) => !!login && personKey(owner) === login;
+  const isThem = (owner) => !!login && sameUser(personKey(owner), login);
   const waitsForThem = (names, name) => (names || []).some((n) => (name && nameKey(n) === nameKey(name)) || (login && userKey(n) === login));
 
   function draw() {

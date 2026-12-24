@@ -163,6 +163,13 @@ test('month-end board: the month being closed and its deadline, each person\'s r
   await app.getByTestId('team-dept').selectOption('IT_INFRA');
   await waitUntil(() => document.querySelector('[data-testid="team-kpi-todo"]')?.dataset.count === '1');
   assert.deepEqual(await rows('team-people'), ['bdurand']);
+  // Kept when coming back to the page (1.93.1).
+  await app.evaluate(() => { location.hash = '#home'; });
+  await app.getByTestId('team').waitFor({ state: 'detached' });
+  await app.evaluate(() => { location.hash = '#team'; });
+  await app.getByTestId('team-people').waitFor();
+  assert.equal(await app.getByTestId('team-dept').inputValue(), 'IT_INFRA');
+  assert.deepEqual(await rows('team-people'), ['bdurand']);
   await app.getByTestId('team-dept').selectOption('');
   await waitUntil(() => document.querySelector('[data-testid="team-kpi-todo"]')?.dataset.count === '4');
   assert.deepEqual(await auditUi(), [], 'month-end board');

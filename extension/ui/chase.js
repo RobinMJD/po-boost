@@ -10,7 +10,7 @@ import { t, tn, getLanguage } from '../lib/i18n.js';
 import { chaseMessage, mailtoOf, CHASE_FIELDS, defaultFields, fieldsOf } from '../lib/chase.js';
 import { recall, remember, forget } from '../lib/prefs-memory.js';
 import { isoDay } from '../lib/days.js';
-import { leftOf, boardKind, closingOf, waitingSince, nameKey, personKey } from '../lib/team.js';
+import { leftOf, boardKind, closingOf, waitingSince, nameKey, personKey, personKeys } from '../lib/team.js';
 import { addDays } from '../lib/followups.js';
 import { ownerOf, ownersOf } from '../lib/owner.js';
 import { validationDayOf } from '../lib/receipt-months.js';
@@ -56,10 +56,13 @@ const itemOf = (o, extra = {}) => {
 export function receiveGroups(ctx, entries) {
   const closing = closingOf(todayIso(), { receiptDue: receiptDueOf(ctx.settings), validationDay: validationDayOf(ctx.settings) });
   const groups = new Map();
-  for (const { order, life } of entries) {
-    const owner = namedOwner(ownerOf(order, ownersOf(ctx)));
-    const key = personKey(owner);
+  const owned = entries.map((e) => ({ ...e, owner: namedOwner(ownerOf(e.order, ownersOf(ctx))) }));
+  const keyOf = personKeys(owned.map((e) => e.owner));
+  for (const { order, life, owner } of owned) {
+    const key = keyOf(owner);
     const g = groups.get(key) || { person: { login: owner.login, name: owner.name || owner.login }, orders: [], items: [], deadline: closing.dueBy };
+    // Said with their whole code and name.
+    if (personKey(owner) === key && String(g.person.login || '').length < String(owner.login || '').length) g.person = { login: owner.login, name: owner.name || owner.login };
     g.orders.push(order);
     g.items.push(itemOf(order));
     if (life?.month === 'missing' && closing.prev) g.deadline = closing.prev.safe;

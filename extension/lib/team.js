@@ -11,6 +11,7 @@ import { addMonths, monthStatus, ymOf, receiptDueDay, daysLeftUntil, validationD
 import { isoDay } from './days.js';
 import { stageOf } from './stages.js';
 import { userKey } from './cover.js';
+import { sameUser } from './owner.js';
 
 export const TEAM_TABS = Object.freeze(['month', 'approvals', 'calendar']);
 // Months the calendar shows at most (lib/receipt-months.js keeps as many).
@@ -22,6 +23,18 @@ export const leftOf = (order) => Math.max(0, cents((Number(order?.amount) || 0) 
 
 // A person as the board keys them: their code (lower case), '' for nobody known.
 export const personKey = (owner) => userKey(owner?.login);
+
+// The same keys for `owners` (1.93.1): a code Talentia cut to 10 characters is the one whole code it begins, when there
+// is one (lib/owner.js sameUser).
+export function personKeys(owners) {
+  const keys = [...new Set(owners.map(personKey).filter(Boolean))];
+  const whole = new Map();
+  for (const short of keys) {
+    const longer = keys.filter((k) => k !== short && k.startsWith(short) && sameUser(k, short));
+    if (longer.length === 1) whole.set(short, longer[0]);
+  }
+  return (owner) => whole.get(personKey(owner)) || personKey(owner);
+}
 
 const blankCounts = () => ({ pos: 0, due: 0, late: 0, missing: 0, done: 0, notRequired: 0, notStarted: 0, blocked: 0, todo: 0, toReceive: 0 });
 
@@ -57,11 +70,17 @@ export function boardOf(entries) {
   const people = new Map();
   const departments = new Map();
   const totals = blankCounts();
+  const keyOf = personKeys((entries || []).map((e) => e?.owner));
   for (const e of entries || []) {
     const kind = boardKind(e?.life);
     if (!kind) continue;
-    const key = personKey(e.owner);
+    const key = keyOf(e.owner);
     const p = people.get(key) || { key, login: String(e.owner?.login || ''), name: String(e.owner?.name || e.owner?.login || ''), departments: new Set(), orders: [], ...blankCounts() };
+    // Said with their whole code and name.
+    if (personKey(e.owner) === key && p.login.length < String(e.owner?.login || '').length) {
+      p.login = String(e.owner.login);
+      p.name = String(e.owner.name || e.owner.login);
+    }
     const code = String(e.order?.department || '');
     p.departments.add(code);
     p.orders.push({ ...e, kind });

@@ -60,6 +60,18 @@ describe('Team: the month-end board', () => {
     assert.equal(boardOf([entry(po('95010', { approved: '2026-10-10' }), '2026-12-02')]).totals.missing, 0, 'finance validated it');
   });
 
+  it('keeps one row for a person whose code Talentia cut to 10 characters on some POs (1.93.1)', () => {
+    const day = '2026-11-20';
+    const cut = entry(po('95011', { requester: 'CHRISTOPHE' }), day);
+    const whole = { ...entry(po('95012'), day), owner: { login: 'christophe.martin', name: 'Christophe MARTIN' } };
+    const { people, departments } = boardOf([cut, whole]);
+    assert.deepEqual(people.map((p) => [p.login, p.name, p.pos]), [['christophe.martin', 'Christophe MARTIN', 2]]);
+    assert.equal(departments[0].people, 1);
+    // Two whole codes it could be: left as it is.
+    const other = { ...entry(po('95013'), day), owner: { login: 'christophe.durand', name: 'Christophe DURAND' } };
+    assert.equal(boardOf([cut, whole, other]).people.length, 3);
+  });
+
   it('says the month being closed: its deadline (the fiscal year\'s earlier day in its last month), the days left, last month while it is open', () => {
     assert.deepEqual(closingOf('2026-11-20'), { month: '2026-11', dueBy: '2026-11-30', daysLeft: 11, prev: null });
     assert.equal(closingOf('2026-12-09').dueBy, '2026-12-15', 'December closes on the 15th (fiscal year from January)');
