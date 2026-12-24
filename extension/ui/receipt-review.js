@@ -619,8 +619,6 @@ export function openPlanReview(ctx, { orders, onDone = null, onWithout = null, l
       },
     });
     entering = false;
-    ctx.sending = false;
-    m.setDismissible(true);
     status.remove();
     // The lines confirmed by the user and by Talentia, for the service (1.75): days only, sent when the user kept it
     // ticked (else waiting in the outbox).
@@ -633,6 +631,9 @@ export function openPlanReview(ctx, { orders, onDone = null, onWithout = null, l
       sent = await afterReview(ctx, { service: svc, tabId: live?.tabId ?? null, results, date, send: opts.send, blocked: opts.blocked }).catch(() => null);
       status.remove();
     }
+    // Only now (1.93.1): closing or leaving before the results are kept would lose them for the service.
+    ctx.sending = false;
+    m.setDismissible(true);
     const counts = summaryCounts({
       received: results.filter((x) => x.outcome === 'received').length,
       days: results.filter((x) => x.outcome === 'received' && x.row.unit === 'day').reduce((s, x) => s + (Number(x.value) || 0), 0),

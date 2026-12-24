@@ -444,7 +444,9 @@ export function offerTell(ctx, order, r) {
     action: {
       testId: 'svc-tell', label: t('svc.tell.button', { service: name }),
       run: async () => {
-        const out = await afterReview(ctx, { service, results, date: r.day, send: true });
+        // The leave warning until it is kept (1.93.1); counted apart from ctx.sending, which another receipt may use.
+        ctx.telling = (ctx.telling || 0) + 1;
+        const out = await afterReview(ctx, { service, results, date: r.day, send: true }).finally(() => { ctx.telling--; });
         if (out.sent > 0 && !out.stop && !out.problems) toast(t('svc.tell.done', { service: name }), 'ok', 6000);
         else if (!out.entries?.length) toast(t('svc.tell.noNumber', { po: order.number }), 'bad', 10000);
         else if (out.stop) toast(`${problemText(service, out.stop, out.answer)} ${t('svc.tell.kept', { service: name })}`, 'bad', 12000);

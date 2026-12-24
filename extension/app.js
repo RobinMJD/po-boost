@@ -1097,7 +1097,7 @@ document.addEventListener('visibilitychange', () => {
 
 window.addEventListener('beforeunload', (e) => {
   // A PO or files being sent: leaving would lose what Talentia did with them; an export being read (1.82), what it read.
-  if (ctx.sending || ctx.attaching > 0 || ctx.exporting) {
+  if (ctx.sending || ctx.telling > 0 || ctx.attaching > 0 || ctx.exporting) {
     e.preventDefault();
     e.returnValue = '';
   }

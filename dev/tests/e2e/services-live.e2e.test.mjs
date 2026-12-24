@@ -218,8 +218,17 @@ test('the page\'s handshake, then an offer: the plan read live, reviewed, receiv
   await page.evaluate(() => window.mockOffer('reviewPlan'));
   await page.waitForFunction(() => document.body.dataset.result === 'failed:busy');
   // Received: the results sent through the tab.
+  let sendNow;
+  tracker.setScenario({ holdReceipts: new Promise((resolve) => { sendNow = resolve; }) });
   await review.getByTestId('rv-receive').click();
   await app.getByTestId('confirm-ok').click();
+  // Closed while the results are being sent (1.93.1): not closable until the service is told.
+  await review.getByTestId('rv-entering').getByText(/Example tracker/).waitFor({ timeout: 60000 });
+  await app.keyboard.press('Escape');
+  assert.equal(await review.isVisible(), true);
+  assert.equal(await resultOf(), 'failed:busy', 'not told "cancelled"');
+  sendNow();
+  tracker.setScenario({ holdReceipts: null });
   await review.getByTestId('rv-done').waitFor({ timeout: 60000 });
   await review.getByTestId('rv-sent').waitFor({ timeout: 20000 });
   assert.equal(await review.getByTestId('rv-sent').getAttribute('data-state'), 'sent');

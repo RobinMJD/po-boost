@@ -360,6 +360,7 @@ button.ghost{background:#fff;color:#2456d8}#setup{display:none}#log{font-size:13
         if (!msg || msg.schema !== 'companion.receipt' || msg.version !== 1 || typeof msg.verified !== 'boolean' || !Array.isArray(msg.lines) || state.scenario.schemaInvalid) return problem(res, 400, 'poboost.schema-invalid');
         if (state.scenario.ownWork.includes(msg.poNumber)) return problem(res, 403, 'poboost.own-work');
         if (state.scenario.unknownPos.includes(msg.poNumber)) return problem(res, 404, 'poboost.po-unknown');
+        await state.scenario.holdReceipts;
         const key = req.headers['idempotency-key'] || `${msg.company}:${msg.poNumber}`;
         const content = JSON.stringify(msg);
         const kept = state.receipts.get(key);
