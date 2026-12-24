@@ -30,6 +30,11 @@ function snapshot(draft) {
   return structuredClone(draft);
 }
 
+function linkSent(ctx, from, company, number) {
+  if (!from || !number) return;
+  ctx.links?.link(from, { company: String(company || ''), number: String(number) }).catch((err) => toast(errorText(err), 'bad', 8000));
+}
+
 // Everything PO Boost knows was sent, for duplicate checks: the history, plus send records of other drafts that reached
 // Talentia but have no history entry yet (a tab closed during the send).
 export async function sendRecords(exceptDraftId) {
@@ -430,7 +435,9 @@ export function openReview(ctx, draft, { onFinished, onUseAgain }) {
     modal.setDismissible(false);
     const snap = snapshot(draft);
     const fp = fingerprint(draft);
-    await journal.update({ phase: Phase.PREPARING, attemptAt: Date.now(), fingerprint: fp, draft: snap, poNumber: null, error: null, reason: null });
+    // The link chosen (1.70), kept with the send record: made whichever way the new PO's number is learnt (1.93.1).
+    const link = state.link === true && linkFrom ? linkFrom : null;
+    await journal.update({ phase: Phase.PREPARING, attemptAt: Date.now(), fingerprint: fp, draft: snap, link, poNumber: null, error: null, reason: null });
     renderProgress();
     // Under the send lock, on the lists read just before writing: a similar PO that appeared since the review opened,
     // or lists read only partly without the user's word, stop the send before anything is written.
@@ -461,9 +468,7 @@ export function openReview(ctx, draft, { onFinished, onUseAgain }) {
       await addHistory(entry);
       state.sentRecord = entry;
       // Linked to the PO it was made from, as the user said (1.70): waits in this browser until each can hold the text.
-      if (state.link === true && linkFrom && res.poNumber) {
-        ctx.links?.link(linkFrom, { company: String(draft.company || ''), number: String(res.poNumber) }).catch((err) => toast(errorText(err), 'bad', 8000));
-      }
+      linkSent(ctx, link, draft.company, res.poNumber);
       if (!res.reason) {
         await ctx.deleteDraft(draft.id);
         await ctx.startNewDraft();
@@ -482,6 +487,7 @@ export function openReview(ctx, draft, { onFinished, onUseAgain }) {
         state.finished = 'failed';
         showNothingCreated(err, j?.phase === Phase.REJECTED);
       } else {
+        linkSent(ctx, link, draft.company, j.poNumber || err.poNumber);
         await addHistory({
           id: 'h_' + Date.now().toString(36), draftId: draft.id, poNumber: j.poNumber || err.poNumber || null, sentAt: Date.now(),
           draft: snap, fingerprint: fp, amount: total, status: null, statusLabel: '', phase: Phase.NEEDS_ATTENTION, reason: j.reason || 'after_header',
@@ -774,8 +780,16 @@ export async function checkJournalStatus(ctx, draft) {
   }
   try {
     const company = j.company || j.draft?.company || draft.company;
-    const { orders } = await service.freshOrders(company);
+    const { orders, complete, receptionOk } = await service.freshOrders(company);
     let order = findCreatedOrder(orders, j);
+    let allRead = complete && receptionOk !== false;
+    // Received in full or closed since: in neither list, only in Talentia's "Tous" (1.93.1).
+    if (!order && j.poNumber && service.state.receptions !== false) {
+      let lists = [await service.readModeList('all', [company])];
+      if (!lists[0].ok && lists[0].error?.kind === ErrorKind.PROTOCOL) lists = [await service.readModeList('received', [company]), await service.readModeList('closed', [company])];
+      order = findCreatedOrder(lists.flatMap((l) => l.orders), j);
+      allRead = allRead && lists.every((l) => l.ok && l.complete);
+    }
     const candidates = order ? [] : createdOrderCandidates(orders, j);
     if (candidates.length) {
       // Same supplier and description is no proof: the user tells which, if any, this send created.
@@ -787,17 +801,28 @@ export async function checkJournalStatus(ctx, draft) {
       }
       await journal.update({ poNumber: order.number, confirmedBy: 'user', confirmedAt: Date.now() });
     }
+    // A send already confirmed stays confirmed (1.93.1): its PO is only brought up to date.
+    const sent = j.phase === Phase.DONE;
     if (!order) {
+      if (!allRead) {
+        toast(t('res.listsNotRead'), 'bad', 9000);
+        return j;
+      }
+      if (sent) {
+        toast(t('or.notFound', { po: j.poNumber || '—' }), 'info', 9000);
+        return j;
+      }
       const updated = await journal.update({ phase: Phase.NEEDS_ATTENTION, reason: j.reason || 'not_found', checkedAt: Date.now() });
       toast(t('res.notFoundKeepLocked'), 'bad', 9000);
       return updated;
     }
-    const verdict = assessOrder(order, expectedCentsOf(j), { company, requester: j.requester });
+    const verdict = sent ? { phase: Phase.DONE, reason: null } : assessOrder(order, expectedCentsOf(j), { company, requester: j.requester });
     const updated = await journal.update({
       poNumber: order.number, status: order.status, statusLabel: order.statusLabel, amount: order.amount, verifiedAt: Date.now(),
       phase: verdict.phase, reason: verdict.reason,
     });
     await patchHistory(draft.id, { poNumber: order.number, status: order.status, statusLabel: order.statusLabel, amount: order.amount, phase: updated.phase, reason: updated.reason });
+    linkSent(ctx, j.link, company, order.number);
     toast(t('g.poStatus', { po: order.number, status: order.statusLabel || order.status }), verdict.phase === Phase.DONE ? 'ok' : 'info', 6000);
     return updated;
   } catch (err) {
