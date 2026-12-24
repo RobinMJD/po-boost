@@ -141,7 +141,6 @@ export function renderOrders(ctx, root) {
     type: 'button', role: 'tab', 'data-testid': `stage-${id}`, 'data-stage': id, title: t(`or.stageHelp.${id}`),
     onclick: () => { if (stage !== id) setStage(id); },
   }, icon({ drafts: 'edit', approval: 'clock', active: 'truck', closed: 'checkCircle', all: 'list' }[id], { size: 14 }), t(`or.stage.${id}`))]));
-  tabsEl.append(...tabButtons.values());
   const toolbar = h('div', { class: 'toolbar or-toolbar', 'data-testid': 'orders-toolbar' });
   const filterBar = h('div');
   const marksBar = h('div');
@@ -1077,6 +1076,7 @@ export function renderOrders(ctx, root) {
       const shown = lists();
       return kept.some((r) => r.kind === 'order') ? shown.keptAt : shown.closed?.at ?? null;
     };
+    if (!tabsEl.firstChild) tabsEl.append(...tabButtons.values());
     for (const id of STAGES) {
       const n = count(id);
       const wait = waits[id] ? dataWait(waits[id], { testId: `stage-wait-${id}` }) : null;
