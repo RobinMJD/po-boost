@@ -11,6 +11,7 @@ import { monthsOfOrder, validationDayOf, alertDaysOf, yearEndDayOf } from '../li
 import { financeOf } from '../lib/insights.js';
 import { stageOf, closedLife } from '../lib/stages.js';
 import { lockMark } from './receipt-lock.js';
+import { savedPeriodOf } from './pace.js';
 import { nameOfLogin } from './people.js';
 
 const dates = (opts) => dateFormat(localeOf(getLanguage()), opts);
@@ -44,7 +45,8 @@ export function lifeOf(ctx, { order = null, sent = null, history = null, compare
   const status = !vdoc || !order || (order.mine === false && !approval) ? 'disabled' : vdoc.state.status;
   return poLifecycle({
     order, sent, approval, history, compared, vdoc: status, isMe: (name) => !!vdoc?.isMe(name),
-    today: todayIso(), period: isOn(ctx.settings, 'pace') ? period : false,
+    // The period the user set counts wherever the caller does not say it (ctx.periods, as app.js keeps them).
+    today: todayIso(), period: isOn(ctx.settings, 'pace') ? period || (order ? savedPeriodOf(ctx.periods, order) : null) : false,
     months: order ? monthsOfOrder(ctx.receiptMonths, order) : null, validationDay: validationDayOf(ctx.settings), alertDays: alertDaysOf(ctx.settings),
     receiptDue: receiptDueOf(ctx.settings),
   });

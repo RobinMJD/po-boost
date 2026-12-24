@@ -4,6 +4,8 @@ import { poLifecycle, approvalLevels, parseWhen, vdocStage, matchSentRecords, wi
 import { samePerson } from '../../../extension/lib/vdoc/service.js';
 import { setVdocSettings } from '../../../extension/lib/vdoc/settings.js';
 import { mockOrganization } from '../../mock-talentia/organization.mjs';
+import { periodKey } from '../../../extension/lib/pace.js';
+import { lifeOf } from '../../../extension/ui/lifecycle.js';
 
 // VDoc's stage names are the organization's (lib/vdoc/settings.js): the mock's.
 before(() => setVdocSettings(mockOrganization('https://vdoc.example.test').vdoc));
@@ -233,6 +235,13 @@ describe('this month\'s receipt of an approved PO', () => {
     assert.equal(at(approved({ description: 'Run Q4 2026' })).month, 'due');
     assert.equal(at(approved({ description: 'Run Q1 2027' }), { period: false }).month, 'due', 'no period: due');
     assert.equal(at(approved(), { period: { start: '2026-12-01', end: '2027-03-31' } }).month, 'notStarted', 'the user\'s own period first');
+  });
+
+  it('counts the period the user set on the PO where the caller passes none (1.93.1)', () => {
+    const periods = { [periodKey(approved())]: { start: '2099-01-01', end: '2099-12-31', at: 1 } };
+    assert.equal(lifeOf({ settings: {} }, { order: approved() }).month === 'notStarted', false);
+    assert.equal(lifeOf({ settings: {}, periods }, { order: approved() }).month, 'notStarted');
+    assert.ok(!lifeOf({ settings: {}, periods }, {}).month, 'no PO: nothing to look up');
   });
 
   it('leaves the PO\'s own state while it is not approved, or while sending it to the supplier comes next', () => {

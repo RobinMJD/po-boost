@@ -1135,6 +1135,7 @@ store.onChange((changes) => {
     ctx.receiptMonths = receiptMonthsOf(changes[store.KEYS.receiptMonths].newValue);
     dataChanged('local', [store.KEYS.receiptMonths]);
   }
+  if (changes[store.KEYS.periods]) ctx.periods = changes[store.KEYS.periods].newValue || {};
   if (changes[store.KEYS.poUnits]) ctx.poUnits = unitsMapOf(changes[store.KEYS.poUnits].newValue);
   if (changes[store.KEYS.poRates]) ctx.poRates = ratesMapOf(changes[store.KEYS.poRates].newValue);
   if (changes[store.KEYS.people]) peopleChanged(changes[store.KEYS.people].newValue);
@@ -1196,6 +1197,7 @@ for (const type of ['dragover', 'drop']) {
   store.compact().catch(() => {});
   ctx.settings = await store.get(store.KEYS.settings, { lang: navigator.language?.startsWith('fr') ? 'fr' : 'en' });
   ctx.receiptMonths = receiptMonthsOf(await store.get(store.KEYS.receiptMonths, null));
+  ctx.periods = await store.get(store.KEYS.periods, {});
   ctx.receiptLocks = locksOf(await store.get(store.KEYS.receiptLocks, {}));
   ctx.poUnits = unitsMapOf(await store.get(store.KEYS.poUnits, {}));
   ctx.poRates = ratesMapOf(await store.get(store.KEYS.poRates, {}));
