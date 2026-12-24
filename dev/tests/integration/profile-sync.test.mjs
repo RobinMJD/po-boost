@@ -263,6 +263,42 @@ describe('sync between two computers (1.85)', () => {
     assert.equal(a.local.data[KEYS.drafts].dD, undefined);
   });
 
+  it('a draft open here that another computer changed or deleted: its old text here never wins back (1.93.1)', async () => {
+    const sync = fakeSync();
+    const clock = { t: Date.UTC(2026, 10, 2, 9) };
+    const dD = { id: 'dD', description: 'ACME licences', lines: [] };
+    const b = computer(sync, { [KEYS.drafts]: { dD }, [KEYS.history]: [], [KEYS.activeDraft]: 'dD' }, clock, 'B');
+    const a = computer(sync, { [KEYS.history]: [], [KEYS.activeDraft]: null }, clock, 'A');
+    await b.ps.turnOn();
+    clock.t += H;
+    await a.ps.turnOn();
+    clock.t += H;
+    a.local.data[KEYS.drafts] = { dD: { ...dD, description: 'ACME licences, newer' } };
+    await a.ps.run('now');
+    for (let i = 0; i < 2; i += 1) {
+      clock.t += H;
+      await b.ps.run('daily');
+      await a.ps.run('daily');
+    }
+    assert.equal(b.local.data[KEYS.drafts].dD.description, 'ACME licences', 'the open draft stays as it is');
+    assert.equal(a.local.data[KEYS.drafts].dD.description, 'ACME licences, newer');
+
+    clock.t += H;
+    a.local.data[KEYS.drafts] = {};
+    await a.ps.run('now');
+    for (let i = 0; i < 2; i += 1) {
+      clock.t += H;
+      await b.ps.run('daily');
+      await a.ps.run('daily');
+    }
+    assert.ok(b.local.data[KEYS.drafts].dD, 'kept while it is open');
+    assert.equal(a.local.data[KEYS.drafts].dD, undefined, 'and not brought back where it was deleted');
+    clock.t += H;
+    b.local.data[KEYS.activeDraft] = null;
+    await b.ps.run('daily');
+    assert.equal(b.local.data[KEYS.drafts].dD, undefined);
+  });
+
   it('what this computer\'s limits leave out is not deleted from the others', async () => {
     const sync = fakeSync();
     const clock = { t: Date.UTC(2026, 10, 2, 9) };

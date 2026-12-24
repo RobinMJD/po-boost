@@ -387,18 +387,21 @@ const drafts = {
     }
     return { items, sent };
   },
+  // Returns the keys left as they are because open here: not recorded as taken (profile-sync-run.js).
   write(next, { apply }) {
     const sent = sentDraftIds(next);
     const active = next[KEYS.activeDraft];
     const cur = mapOf(next[KEYS.drafts]);
     const map = { ...cur };
+    const kept = [];
     for (const [id, v] of Object.entries(apply)) {
-      if (v === undefined) { if (id !== active) delete map[id]; continue; }
+      if (v === undefined) { if (id !== active) delete map[id]; else kept.push(id); continue; }
       if (sent.has(id) || !isMap(v) || v.id !== id) continue;
-      if (id === active && own(cur, id)) continue;
+      if (id === active && own(cur, id)) { kept.push(id); continue; }
       map[id] = v;
     }
     if (!sameJson(map, cur)) next[KEYS.drafts] = map;
+    return kept;
   },
 };
 

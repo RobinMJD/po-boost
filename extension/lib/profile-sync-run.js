@@ -206,8 +206,16 @@ export function createProfileSync({
           const apply = applies[c.name];
           if (!apply || !Object.keys(apply).length) continue;
           try {
-            c.write(next, { items: merged[c.name], apply, env });
+            const kept = c.write(next, { items: merged[c.name], apply, env }) || [];
             got[c.name] = Object.keys(apply).length;
+            // Not written here (open): its ledger entry stays as before, or this computer's old value would be dated as
+            // a change at the next sync and win. A draft sent elsewhere keeps its lasting tombstone.
+            for (const key of kept) {
+              if (merged[c.name][key]?.s) continue;
+              const e = stamped[c.name]?.[key];
+              if (e) ledger[c.name][key] = e;
+              else delete ledger[c.name][key];
+            }
           } catch { reports.push({ col: c.name, why: 'write' }); }
         }
         const changes = { [SYNC_KEYS.ledger]: ledger };
