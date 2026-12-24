@@ -192,6 +192,26 @@ describe('sync between two computers (1.85)', () => {
     assert.equal(d.local.data[ORG_KEY].receipts?.validationDay, 5);
   });
 
+  it('tags of the same name on two computers: one keeps it, the other is renamed once, the same on both', async () => {
+    const sync = fakeSync();
+    const clock = { t: Date.UTC(2026, 10, 2, 9) };
+    const marks = (id) => ({ tags: [{ id, name: 'Urgent', color: 'red' }], pos: { [PO]: { fav: false, tags: [id] } } });
+    const a = computer(sync, { [KEYS.marks]: marks('tg2') }, clock, 'A');
+    const b = computer(sync, { [KEYS.marks]: marks('tg1') }, clock, 'B');
+    await a.ps.turnOn();
+    clock.t += H;
+    await b.ps.turnOn();
+    for (let i = 0; i < 4; i += 1) {
+      clock.t += H;
+      await a.ps.run('daily');
+      clock.t += H;
+      await b.ps.run('daily');
+    }
+    for (const c of [a, b]) {
+      assert.deepEqual(Object.fromEntries(c.local.data[KEYS.marks].tags.map((tg) => [tg.id, tg.name])), { tg1: 'Urgent', tg2: 'Urgent 2' });
+    }
+  });
+
   it('a copy being written elsewhere is left for a minute; one of a newer PO Boost is never overwritten', async () => {
     const sync = fakeSync();
     const clock = { t: Date.UTC(2026, 10, 2, 9) };

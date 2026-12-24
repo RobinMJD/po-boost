@@ -55,6 +55,19 @@ function resolveSet(items, prefix = '') {
   return { all: false, codes: codes.map(([k]) => k.slice(prefix.length)) };
 }
 
+// "All" chosen after some codes: those codes are gone, or they would come back once "All" is left.
+function settleAll(items, prefixes) {
+  const out = { ...items };
+  for (const prefix of prefixes) {
+    const star = items[`${prefix}*`];
+    if (!star || star.z || !resolveSet(items, prefix).all) continue;
+    for (const [k, it] of Object.entries(items)) {
+      if (k.startsWith(prefix) && k !== `${prefix}*` && !it.z && it.t < star.t) out[k] = { t: star.t, d: star.d, z: 1 };
+    }
+  }
+  return out;
+}
+
 // A company choice (a list of codes from 1.84, or one code / '' / 'all' / null as earlier versions kept it): as elements,
 // '*' for all.
 function companyItems(value, prefix) {
@@ -322,14 +335,21 @@ const marks = {
     const tags = [];
     const order = [...cur.tags.map((tg) => tg.id)];
     for (const [k] of live) if (k.startsWith('tg|') && !order.includes(k.slice(3))) order.push(k.slice(3));
-    for (const id of order) {
+    // Of two tags of one name, the same one keeps it on every computer (the smaller id), or each renames the other's.
+    const names = new Map();
+    const taken = (n) => [...names.values()].some((x) => x.toLocaleLowerCase() === n.toLocaleLowerCase());
+    for (const id of [...order].sort()) {
       const it = items[`tg|${id}`];
       if (!it || it.z || !isTagId(id) || !isMap(it.x)) continue;
       let name = cleanTagName(it.x.name);
       if (!name) continue;
-      const taken = (n) => tags.some((tg) => tg.name.toLocaleLowerCase() === n.toLocaleLowerCase());
       for (let n = 2; taken(name) && n < 100; n += 1) name = `${cleanTagName(it.x.name).slice(0, MARK_LIMITS.tagName - String(n).length - 1)} ${n}`;
-      tags.push({ id, name, color: TAG_COLORS.includes(it.x.color) ? it.x.color : TAG_COLORS[0] });
+      names.set(id, name);
+    }
+    for (const id of order) {
+      const name = names.get(id);
+      const color = name && items[`tg|${id}`].x.color;
+      if (name) tags.push({ id, name, color: TAG_COLORS.includes(color) ? color : TAG_COLORS[0] });
     }
     const pos = {};
     const entry = (key) => {
