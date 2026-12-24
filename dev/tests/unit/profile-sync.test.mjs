@@ -77,6 +77,11 @@ describe('profile sync: merging', () => {
     assert.equal(combineNotes({ z: 1, t: 2, d: 'a' }, { x: 'kept', t: 1, d: 'b' }), 'kept');
     assert.equal(combineNotes({ x: 'abc and more', t: 1, d: 'a' }, { x: 'abc', t: 2, d: 'b' }), 'abc and more');
     assert.match(combineNotes({ x: 'un', t: 1, d: 'a' }, { x: 'deux', t: 2, d: 'b' }, { lang: 'fr' }), /— Depuis un autre ordinateur, le \d{4}-\d{2}-\d{2} —/);
+    // Too long together: the newer text whole, the older one cut where marked.
+    const long = combineNotes({ x: 'a'.repeat(4000), t: 1, d: 'a' }, { x: 'b'.repeat(4000), t: 2, d: 'b' });
+    assert.equal(long.length, 5000);
+    assert.match(long, /^a+ \[…\]\n\n— /);
+    assert.ok(long.endsWith(`\n${'b'.repeat(4000)}`));
   });
 
   it('joining: what was synced first stays over what another computer had before it turned sync on', () => {

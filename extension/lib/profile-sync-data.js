@@ -5,7 +5,7 @@
 // Only what Talentia does not hold: the user's preferences, their organization layer and their own work. Never Talentia's
 // lists, lines, people or caches, receipts, sends, journals or anything waiting to be written to Talentia.
 import { KEYS } from './store.js';
-import { notesMapOf, cleanNote, MAX_NOTES } from './po-notes.js';
+import { notesMapOf, cleanNote, MAX_NOTES, MAX_NOTE } from './po-notes.js';
 import { followupsOf, MAX_CHASES, MAX_FOLLOWUPS } from './followups.js';
 import { localOwnersOf, ownerRecord, MAX_LOCAL_OWNERS } from './owner.js';
 import { ratesMapOf, validRate, MAX_RATES } from './po-rates.js';
@@ -232,6 +232,7 @@ const SEPARATOR = {
   fr: (device, day) => `— Depuis ${device}, le ${day} —`,
 };
 const OTHER_COMPUTER = { en: 'another computer', fr: 'un autre ordinateur' };
+const CUT = ' […]';
 
 // Both computers changed a PO's note since the last sync: an edit beats a deletion; a text that holds the other is kept;
 // otherwise both, the older first, then a line saying where and when the newer was written.
@@ -245,7 +246,11 @@ export function combineNotes(l, r, env = {}) {
   const [older, newer] = compareVersions({ t: l.t, d: l.d }, { t: r.t, d: r.d }) <= 0 ? [l, r] : [r, l];
   const lang = env.lang === 'fr' ? 'fr' : 'en';
   const device = env.deviceName?.(newer.d) || OTHER_COMPUTER[lang];
-  return cleanNote(`${older.x}\n\n${SEPARATOR[lang](device, dayOf(newer.t))}\n${newer.x}`);
+  const rest = `\n\n${SEPARATOR[lang](device, dayOf(newer.t))}\n${newer.x}`;
+  let first = String(older.x);
+  // Too long to keep both whole: the newer one is, the older one is cut where marked.
+  if (first.length + rest.length > MAX_NOTE) first = `${first.slice(0, Math.max(0, MAX_NOTE - rest.length - CUT.length))}${CUT}`;
+  return cleanNote(`${first}${rest}`);
 }
 
 // Both changed a PO's follow-up: every chase kept, the next check and its note the newer's.
