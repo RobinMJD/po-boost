@@ -5,10 +5,11 @@
 //     chosen) and, for a kind, its control: `${testId}-month` (a month field), `${testId}-quarter` (a select of quarters),
 //     `${testId}-from` and `${testId}-to` (days). onChange gets a period value, once it is a whole one.
 //   periodName(value, …): how a period is said; periodFileName(value, …): in a file's name.
-import { h } from './dom.js';
+import { h, commitWhenWhole } from './dom.js';
+import { toast } from './components.js';
 import { t, getLanguage } from '../lib/i18n.js';
 import {
-  PERIODS, PERIOD_KINDS, periodOf, periodRange, monthPeriod, quarterPeriod, rangePeriod, fiscalYear, fiscalQuarter,
+  PERIODS, PERIOD_KINDS, periodOf, isPeriod, periodRange, monthPeriod, quarterPeriod, rangePeriod, fiscalYear, fiscalQuarter,
 } from '../lib/insights.js';
 import { displayDate, dateFormat, localeOf, todayIso, isValidIso } from '../lib/format.js';
 
@@ -61,10 +62,13 @@ export function periodPicker({ value, onChange, fyStart = 1, today = todayIso(),
   select.value = kind;
   const extra = [];
   if (p.kind === 'month') {
-    extra.push(h('input', {
+    const month = h('input', {
       type: 'month', class: 'input pp-extra', id: `${testId}-month`, 'data-testid': `${testId}-month`, 'aria-label': t('pp.month'), value: p.ym, min: '2000-01', max: '2099-12',
-      onchange: (e) => { if (/^\d{4}-\d{2}$/.test(e.target.value)) onChange(monthPeriod(e.target.value)); },
-    }));
+    });
+    commitWhenWhole(month, () => {
+      if (month.value !== p.ym && isPeriod(monthPeriod(month.value))) onChange(monthPeriod(month.value));
+    });
+    extra.push(month);
   } else if (p.kind === 'quarter') {
     const current = fiscalYear(today, fyStart).first;
     const quarters = [];
@@ -80,13 +84,18 @@ export function periodPicker({ value, onChange, fyStart = 1, today = todayIso(),
     let from = null;
     let to = null;
     const apply = () => {
-      const ok = isValidIso(from.value) && isValidIso(to.value) && from.value <= to.value;
+      const ordered = isValidIso(from.value) && isValidIso(to.value) && from.value <= to.value;
+      const ok = ordered && isPeriod(rangePeriod(from.value, to.value));
+      const why = ok ? '' : t(ordered ? 'pp.limits' : 'pp.order');
       for (const el of [from, to]) el.setAttribute('aria-invalid', String(!ok));
-      to.title = ok ? '' : t('pp.order');
+      to.title = why;
+      if (from.value === p.from && to.value === p.to) return;
       if (ok) onChange(rangePeriod(from.value, to.value));
+      else if (ordered) toast(why, 'warn', 6000);
     };
-    from = h('input', { type: 'date', class: 'input pp-extra', id: `${testId}-from`, 'data-testid': `${testId}-from`, 'aria-label': t('pp.from'), value: p.from, onchange: apply });
-    to = h('input', { type: 'date', class: 'input pp-extra', id: `${testId}-to`, 'data-testid': `${testId}-to`, 'aria-label': t('pp.to'), value: p.to, onchange: apply });
+    from = h('input', { type: 'date', class: 'input pp-extra', id: `${testId}-from`, 'data-testid': `${testId}-from`, 'aria-label': t('pp.from'), value: p.from });
+    to = h('input', { type: 'date', class: 'input pp-extra', id: `${testId}-to`, 'data-testid': `${testId}-to`, 'aria-label': t('pp.to'), value: p.to });
+    for (const el of [from, to]) commitWhenWhole(el, apply, () => [from, to]);
     extra.push(from, h('span', { class: 'pp-dash', 'aria-hidden': 'true' }, '–'), to);
   }
   return h('span', { class: 'pp', 'data-testid': `${testId}-picker`, 'data-kind': kind }, select, ...extra);

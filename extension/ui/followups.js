@@ -3,7 +3,7 @@
 //                  "Ask to receive / approve"; and, for an approved PO, its receipt calendar (ui/receipt-calendar.js)
 //   followupsCard  Home: the POs whose next check is today or past ("To check again today"), each opened, put off three
 //                  days or done
-import { h, icon } from './dom.js';
+import { h, icon, keepFocus, commitWhenWhole } from './dom.js';
 import { busyClick, toast } from './components.js';
 import { t, tn, getLanguage } from '../lib/i18n.js';
 import * as store from '../lib/store.js';
@@ -97,9 +97,13 @@ export function followupBlock(ctx, order) {
     const choices = chaseChoices(ctx, [{ order, life }]);
     const input = h('input', {
       type: 'date', class: 'input fu-date', id: dateId, value: entry?.next || '', min: todayIso(), 'data-testid': 'fu-next-input',
-      onchange: (e) => save((v) => withNext(v, order, isDay(e.target.value) ? e.target.value : null)),
     });
-    el.replaceChildren(
+    commitWhenWhole(input, () => {
+      const next = input.value;
+      if (next === (entry?.next || '') || (next && !(isDay(next) && next >= '2000'))) return;
+      save((v) => withNext(v, order, next || null));
+    });
+    keepFocus(el, () => el.replaceChildren(
       h('div', { class: 'fu-row' },
         h('span', { class: 'fu-title' }, icon('clock', { size: 14 }), h('b', null, t('fu.title'))),
         h('span', { class: 'fu-last', 'data-testid': 'fu-last', title: entry?.chases?.length > 1 ? entry.chases.map(chaseText).join('\n') : null },
@@ -123,7 +127,7 @@ export function followupBlock(ctx, order) {
             type: 'button', class: 'btn sm ghost', 'data-testid': 'fu-clear', title: t('fu.clearTip'),
             onclick: busyClick(() => save((v) => withoutFollowup(v, order))),
           }, icon('trash', { size: 13 }), t('fu.clear')) : null)),
-      calendar);
+      calendar));
   }
   draw();
   loadFollowups().then(draw).catch(() => {});

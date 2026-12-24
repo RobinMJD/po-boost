@@ -7,6 +7,7 @@ import {
 } from '../../../extension/lib/followups.js';
 import { buildBackup, planImport, applyImport } from '../../../extension/lib/backup.js';
 import { KEYS } from '../../../extension/lib/store.js';
+import { commitWhenWhole } from '../../../extension/ui/dom.js';
 
 const A = { company: '999001', number: '95401' };
 const B = { company: '999001', number: '95402' };
@@ -81,5 +82,24 @@ describe('follow-ups', () => {
     assert.equal(followupOf(updates[KEYS.followups], A).next, '2026-12-12');
     assert.equal(lastChase(followupOf(updates[KEYS.followups], B)).to.login, 'bdurand', 'the one here kept');
     assert.throws(() => planImport({ ...file, poFollowups: [{ company: '999001', number: 'x' }] }, {}, { unlocked: true }), /damaged/);
+  });
+
+  it('reads a typed date once whole, on Enter or once left; a date picked at once (1.93.1)', () => {
+    const [from, to] = [new EventTarget(), new EventTarget()];
+    let commits = 0;
+    for (const el of [from, to]) commitWhenWhole(el, () => { commits += 1; }, () => [from, to]);
+    const fire = (el, type, props = {}) => el.dispatchEvent(Object.assign(new Event(type), props));
+    fire(from, 'keydown', { key: '2' });
+    fire(from, 'change');
+    fire(from, 'blur', { relatedTarget: to });
+    assert.equal(commits, 0, 'typing, then on to the other day of the range');
+    fire(to, 'blur', { relatedTarget: null });
+    assert.equal(commits, 1, 'left');
+    fire(to, 'keydown', { key: '1' });
+    fire(to, 'keydown', { key: 'Enter' });
+    assert.equal(commits, 2, 'Enter');
+    fire(to, 'pointerdown');
+    fire(to, 'change');
+    assert.equal(commits, 3, 'picked');
   });
 });

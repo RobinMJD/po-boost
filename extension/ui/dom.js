@@ -85,6 +85,33 @@ export function debounce(fn, ms) {
   return wrapped;
 }
 
+// A date or month field read once whole (1.93.1: each key typed saved it and drew it again under the cursor): a date
+// picked applies at once; typed, on Enter or once left for anything outside `group()`, after the click that left it.
+// `commit()` reads the fields and does nothing when they did not change.
+let pointerDown = false;
+globalThis.document?.addEventListener('pointerdown', () => { pointerDown = true; }, true);
+for (const type of ['pointerup', 'pointercancel']) globalThis.document?.addEventListener(type, () => { pointerDown = false; }, true);
+
+export function commitWhenWhole(input, commit, group = () => [input]) {
+  let typing = false;
+  const run = () => {
+    typing = false;
+    commit();
+  };
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') run();
+    else if (!['Tab', 'Shift', 'Escape'].includes(e.key)) typing = true;
+  });
+  input.addEventListener('pointerdown', () => { typing = false; });
+  input.addEventListener('change', () => { if (!typing) run(); });
+  input.addEventListener('blur', (e) => {
+    if (group().includes(e.relatedTarget)) return;
+    if (pointerDown) document.addEventListener('pointerup', () => setTimeout(run), { once: true, capture: true });
+    else run();
+  });
+  return input;
+}
+
 const PATHS = {
   plus: '<path d="M12 5v14M5 12h14"/>',
   minus: '<path d="M5 12h14"/>',
