@@ -13,7 +13,7 @@ TEST:
 8. Monitoring > Team: "Ask to receive" builds a message.
 9. Settings & help > Data & backups: "Sync between my computers", OFF by default, not in the demo.
 
-NEW IN 1.93.1: Finance > Budgets holds the user's own budget lines (typed or from a CSV/Excel file) and linked POs, kept in the browser. Purchase orders: advanced filters. Fixes to totals, sends, sync and lists. No new permission.
+NEW IN 1.94.0: a downloaded update is offered in the open page (onUpdateAvailable, requestUpdateCheck, reload), not in the demo. Budget imports: Excel/CSV templates; CSV separator and encoding detected or chosen. No new permission.
 
 DATA: No password stored; "cookies" keeps only a SHA-256 digest of Talentia's session cookies to detect a new session. No server of our own: data goes only to the organization's Talentia (and optional VDoc) addresses, never in the demo. chrome.storage.sync: only if the user turns sync on, only their own settings and work.
 
