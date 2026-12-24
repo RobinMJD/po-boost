@@ -82,6 +82,10 @@ describe('profile sync: merging', () => {
     assert.equal(long.length, 5000);
     assert.match(long, /^a+ \[…\]\n\n— /);
     assert.ok(long.endsWith(`\n${'b'.repeat(4000)}`));
+    // No room for any of the older one: the newer note alone, never cut.
+    for (const n of [4960, 5000]) {
+      assert.equal(combineNotes({ x: 'a'.repeat(4000), t: 1, d: 'a' }, { x: 'b'.repeat(n), t: 2, d: 'b' }), 'b'.repeat(n));
+    }
   });
 
   it('joining: what was synced first stays over what another computer had before it turned sync on', () => {

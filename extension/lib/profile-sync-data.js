@@ -248,8 +248,12 @@ export function combineNotes(l, r, env = {}) {
   const device = env.deviceName?.(newer.d) || OTHER_COMPUTER[lang];
   const rest = `\n\n${SEPARATOR[lang](device, dayOf(newer.t))}\n${newer.x}`;
   let first = String(older.x);
-  // Too long to keep both whole: the newer one is, the older one is cut where marked.
-  if (first.length + rest.length > MAX_NOTE) first = `${first.slice(0, Math.max(0, MAX_NOTE - rest.length - CUT.length))}${CUT}`;
+  // Too long to keep both whole: the newer one is, the older one is cut where marked, or left out with no room for it.
+  if (first.length + rest.length > MAX_NOTE) {
+    const room = MAX_NOTE - rest.length - CUT.length;
+    if (room <= 0) return cleanNote(String(newer.x));
+    first = `${first.slice(0, room)}${CUT}`;
+  }
   return cleanNote(`${first}${rest}`);
 }
 
