@@ -3644,6 +3644,8 @@ test('notes on a PO: written on its page (Ctrl+Enter saves) and kept as written;
     await dialog.waitFor({ state: 'detached', timeout: 20000 });
   });
   assert.ok(!('poNotes' in (await backupOf(without)).backup), 'left out when unticked');
+  // A follow-up of this PO travels with the notes, and the import writes it (1.93.1: it was left out of the write).
+  await app.evaluate(() => chrome.storage.local.set({ poFollowups: { '999001|97320': { chases: [], next: '2031-01-15', at: Date.now() } } }));
   const [download] = await exportBackup(app);
   const { locked, backup } = await backupOf(download);
   assert.deepEqual(backup.poNotes.map((n) => [n.company, n.number, n.text]), [['999001', '97320', text]]);
@@ -3660,6 +3662,7 @@ test('notes on a PO: written on its page (Ctrl+Enter saves) and kept as written;
   await notes.getByTestId('po-note-empty').waitFor();
   await closeDialogs(app);
   await row.getByTestId('po-note-flag').waitFor({ state: 'detached' });
+  await app.evaluate(() => chrome.storage.local.remove('poFollowups'));
   await openSettings(app, 'data');
   await importBackup(app, download.suggestedFilename(), locked);
   const dialog = app.getByTestId('import-dialog');
@@ -3673,6 +3676,8 @@ test('notes on a PO: written on its page (Ctrl+Enter saves) and kept as written;
   }
   await dialog.getByTestId('import-go').click();
   await dialog.waitFor({ state: 'detached' });
+  assert.equal(await app.evaluate(async () => (await chrome.storage.local.get('poFollowups')).poFollowups?.['999001|97320']?.next), '2031-01-15', 'the follow-up is back');
+  await app.evaluate(() => chrome.storage.local.remove('poFollowups'));
   await app.getByTestId('nav-orders').click();
   await row.getByTestId('po-note-flag').waitFor();
   await app.evaluate(() => chrome.storage.local.remove('poNotes'));

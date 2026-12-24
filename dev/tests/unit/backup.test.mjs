@@ -649,12 +649,14 @@ describe('store.updateMany', () => {
       },
     };
     try {
-      const written = await updateMany(['c', 'a', 'b'], (cur) => ({ a: [...cur.a, 2], b: cur.b, c: 'changed', d: 'not asked' }));
+      const written = await updateMany(['c', 'a', 'b'], (cur) => ({ a: [...cur.a, 2], b: cur.b, c: 'changed' }));
       assert.deepEqual(writes, [['a', 'c']]);
       assert.deepEqual(written, { a: [1, 2], c: 'changed' });
-      assert.ok(!('d' in data), 'only the keys it was given');
       await updateMany(['a'], (cur) => ({ a: cur.a }));
       assert.equal(writes.length, 1, 'nothing changed, nothing written');
+      // A key not asked for would be dropped: an error instead, nothing written (1.93.1).
+      await assert.rejects(updateMany(['a'], () => ({ a: 'x', d: 'not asked' })), /not asked for: d/);
+      assert.equal(writes.length, 1);
     } finally {
       delete globalThis.chrome;
     }

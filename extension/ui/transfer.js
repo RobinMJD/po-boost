@@ -16,7 +16,7 @@ import { BOOK_KEYS } from '../lib/budget-book.js';
 // back).
 const IMPORT_KEYS = [
   store.KEYS.templates, store.KEYS.drafts, store.KEYS.history, store.KEYS.periods, store.KEYS.marks, store.KEYS.receiptMonths, store.KEYS.recent,
-  store.KEYS.poNotes, store.KEYS.settings, store.KEYS.journals, store.KEYS.owners,
+  store.KEYS.poNotes, store.KEYS.followups, store.KEYS.settings, store.KEYS.journals, store.KEYS.owners,
   // The budget lines and the POs linked to them (1.93).
   BOOK_KEYS.book, BOOK_KEYS.links,
 ];

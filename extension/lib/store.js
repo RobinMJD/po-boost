@@ -244,7 +244,7 @@ export function update(key, fn, fallback) {
 // Read-modify-write of several keys together, under the lock of each (taken in a fixed order, and no other caller
 // holds two of them, so callers never wait on each other), saved in one storage call: all of it is written or none.
 // `fn(values)` gets the current value of every key and returns those to change; a key it returns unchanged (same
-// object) is not written. Resolves to the values written.
+// object) is not written; a key not asked for is an error (nothing is written). Resolves to the values written.
 export function updateMany(keys, fn) {
   const locked = [...new Set(keys)].sort();
   const run = () => guarded(async () => {
@@ -253,6 +253,8 @@ export function updateMany(keys, fn) {
     const current = await area().get(locked.filter((key) => key !== KEYS.ledger));
     if (ledger && ledger.value !== undefined) current[KEYS.ledger] = ledger.value;
     const next = fn(current) || {};
+    const stray = Object.keys(next).filter((key) => !locked.includes(key));
+    if (stray.length) throw new Error(`updateMany: keys not asked for: ${stray.join(', ')}`);
     const changes = {};
     for (const key of locked) if (Object.prototype.hasOwnProperty.call(next, key) && next[key] !== current[key]) changes[key] = next[key];
     const others = Object.fromEntries(Object.entries(changes).filter(([key]) => key !== KEYS.ledger));
