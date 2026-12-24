@@ -222,7 +222,7 @@ export function openPlanReview(ctx, { orders, onDone = null, onWithout = null, l
           if (next) applyPlan(next);
         },
       });
-      return h('span', { class: 'rv-refresh' }, input, h('button', { type: 'button', class: 'btn sm', 'data-testid': testId, 'data-kind': 'file', onclick: () => input.click() },
+      return h('span', { class: 'rv-refresh' }, input, h('button', { type: 'button', class: 'btn sm', 'data-testid': testId, 'data-kind': 'file', title: t('cpl.importTip', { name: planServiceName(ctx) }), onclick: () => input.click() },
         icon('upload', { size: 14 }), t('rpr.refreshFile')));
     }
     return h('button', {

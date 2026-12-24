@@ -138,6 +138,9 @@
 .bb-imp-cc-tools .input { max-width: 260px; }
 .bb-warn { color: var(--warning); }
 .bb-check > summary { cursor: pointer; font-weight: 600; font-size: 13.5px; padding: 4px 0; }
+.bb-tpl-list { max-height: 300px; overflow: auto; border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.bb-tpl-list tbody th { text-align: left; white-space: nowrap; text-transform: none; letter-spacing: 0; font-size: 13px; color: var(--text); }
+.bb-tpl-get { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .bb-check-list { max-height: 260px; overflow: auto; border: 1px solid var(--border); border-radius: var(--radius-sm); }
 .bb-check-list td.num, .bb-check-list th.num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
 

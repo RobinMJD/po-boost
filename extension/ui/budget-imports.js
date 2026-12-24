@@ -9,13 +9,40 @@ import { BOOK_KEYS, BOOK_LIMITS, bookOf, linksOf, withLinks } from '../lib/budge
 import {
   FILE_LIMITS, readBudgetRows, headerIndexOf, tableFrom, guessLineMapping, guessLinkMapping, valuesIn, planLines, planLinks,
 } from '../lib/budget-import.js';
+import { IMPORT_COLUMNS, templateColumns, templateCsv, templateXlsx } from '../lib/budget-templates.js';
+import { csvFormatOf } from '../lib/csv.js';
+import { XLSX_TYPE } from '../lib/xlsx.js';
+import { downloadBlob } from './exports.js';
 import { budgetFormats, budgetYears, lineWords, percentText } from './budget-line.js';
 
 const LISTED = 200;
 
-// The dialog both imports share. `fields`: [{ id, optional }]; `guess(table)`; `extra(table, mapping, redraw)` → an element or
-// null under the columns; `check(table, mapping)` → { el, count, save() }.
-function importDialog({ testId, title, text, fields, guess, extra = () => null, check, saveKey, note }) {
+// What the file must contain (each column, needed or not, an example) and the empty templates to start from, Excel or CSV.
+function templateHelp(ctx, kind) {
+  const columns = templateColumns(kind, t);
+  const save = (ext, build) => busyClick(async () => {
+    const name = `${t(`bb.tpl.file.${kind}`)}.${ext}`;
+    downloadBlob(name, await build());
+    toast(t('ex.saved', { name }));
+  });
+  const button = (ext, onclick) => h('button', { type: 'button', class: 'btn sm', 'data-testid': `bb-tpl-${ext}`, onclick }, icon('download', { size: 14 }), t(`bb.tpl.${ext}`));
+  const about = h('details', { class: 'bb-check', open: true, 'data-testid': 'bb-tpl-columns' }, h('summary', null, t('bb.tpl.title')),
+    h('div', { class: 'table-wrap bb-tpl-list' }, h('table', { class: 'table compact' },
+      h('thead', null, h('tr', null, ...['column', 'need', 'about', 'example'].map((x) => h('th', null, t(`bb.tpl.col.${x}`))))),
+      h('tbody', null, ...columns.map((c) => h('tr', { 'data-column': c.id }, h('th', { scope: 'row' }, c.header), h('td', null, t(c.required ? 'bb.tpl.required' : 'bb.tpl.optional')), h('td', null, c.about), h('td', null, c.example)))))),
+    h('p', { class: 'help' }, t(`bb.tpl.${kind}.note`)));
+  const el = h('div', { class: 'stack bb-tpl', 'data-testid': 'bb-tpl' }, about,
+    h('div', { class: 'bb-tpl-get' }, h('span', { class: 'help' }, t('bb.tpl.start')),
+      button('xlsx', save('xlsx', async () => new Blob([await templateXlsx(kind, t)], { type: XLSX_TYPE }))),
+      button('csv', save('csv', () => new Blob([templateCsv(kind, t, csvFormatOf(getLanguage(), ctx.settings.csvSeparator))], { type: 'text/csv;charset=utf-8' })))));
+  return { el, fold: () => { about.open = false; } };
+}
+
+// The dialog both imports share. `kind`: 'lines' or 'links' (its template). `guess(table)`; `extra(table, mapping, redraw)`
+// → an element or null under the columns; `check(table, mapping)` → { el, count, save() }.
+function importDialog(ctx, { kind, testId, title, text, guess, extra = () => null, check, saveKey, note }) {
+  const fields = IMPORT_COLUMNS[kind].map((c) => ({ id: c.id, optional: !c.required }));
+  const template = templateHelp(ctx, kind);
   let bytes = null;
   let name = '';
   let file = null;
@@ -48,6 +75,9 @@ function importDialog({ testId, title, text, fields, guess, extra = () => null, 
     plan = null;
     clear(result);
     save.disabled = true;
+    save.lastElementChild.textContent = t('bb.imp.save');
+    // Headings only: an unfilled template.
+    if (!table.rows.length) return result.append(h('p', { class: 'help bb-warn', 'data-testid': 'bb-import-empty' }, icon('alert', { size: 14 }), ' ', t('bb.imp.empty')));
     const missing = fields.filter((f) => !f.optional && mapping[f.id] == null);
     if (missing.length) return result.append(h('p', { class: 'help', 'data-testid': 'bb-import-missing' }, t('bb.imp.choose', { list: missing.map((f) => t(`bb.map.${f.id}`)).join(', ') })));
     plan = check(table, mapping);
@@ -71,11 +101,18 @@ function importDialog({ testId, title, text, fields, guess, extra = () => null, 
       h('select', { class: 'input', id: `bb-map-${id}`, 'data-testid': `bb-map-${id}`, onchange: (e) => onChange(e.target.value) },
         ...options.map(([v, words]) => h('option', { value: v, selected: v === value }, words))));
     const columns = table.headers.map((x, i) => [String(i), x]);
+    const sheetSelect = file.sheets.length > 1 ? select('sheet', String(file.sheet), file.sheets.map((x, i) => [String(i), x]), (v) => read(Number(v)), t('bb.imp.sheet')) : null;
+    const headerSelect = select('header', String(header), file.rows.slice(0, FILE_LIMITS.headerRows).map((r, i) => [String(i), t('bb.imp.headerRow', { n: r.n, text: r.cells.filter(Boolean).slice(0, 3).join(' · ').slice(0, 60) })]),
+      (v) => { header = Number(v); useTable(); }, t('bb.imp.header'));
+    if (!table.rows.length) {
+      // Nothing to map: only the choices that could lead to rows (another sheet, another row of headings).
+      clear(area).append(h('div', { class: 'bl-map' }, sheetSelect, file.rows.length > 1 ? headerSelect : null), result);
+      clear(extraBox);
+      recheck();
+      return;
+    }
     clear(area).append(
-      h('div', { class: 'bl-map' },
-        file.sheets.length > 1 ? select('sheet', String(file.sheet), file.sheets.map((x, i) => [String(i), x]), (v) => read(Number(v)), t('bb.imp.sheet')) : null,
-        select('header', String(header), file.rows.slice(0, FILE_LIMITS.headerRows).map((r, i) => [String(i), t('bb.imp.headerRow', { n: r.n, text: r.cells.filter(Boolean).slice(0, 3).join(' · ').slice(0, 60) })]),
-          (v) => { header = Number(v); useTable(); }, t('bb.imp.header'))),
+      h('div', { class: 'bl-map' }, sheetSelect, headerSelect),
       h('p', { class: 'help' }, t('bb.imp.mapHelp')),
       h('div', { class: 'bl-map' }, ...fields.map((f) => select(f.id, mapping[f.id] == null ? '' : String(mapping[f.id]), [['', t(f.optional ? 'bb.imp.noColumn' : 'bb.imp.pickColumn')], ...columns], (v) => {
         mapping = { ...mapping, [f.id]: v === '' ? null : Number(v) };
@@ -101,6 +138,7 @@ function importDialog({ testId, title, text, fields, guess, extra = () => null, 
       return;
     }
     header = headerIndexOf(file.rows);
+    template.fold();
     useTable();
   }
   const input = h('input', {
@@ -121,7 +159,7 @@ function importDialog({ testId, title, text, fields, guess, extra = () => null, 
   });
   const m = openModal({
     title, testId, size: 'xl',
-    content: h('div', { class: 'stack bb-dialog' }, h('p', null, text), h('div', { class: 'field' }, h('label', { for: 'bb-import-file' }, t('bb.imp.file')), input), problem, area, h('p', { class: 'help' }, note)),
+    content: h('div', { class: 'stack bb-dialog' }, h('p', null, text), template.el, h('div', { class: 'field' }, h('label', { for: 'bb-import-file' }, t('bb.imp.file')), input), problem, area, h('p', { class: 'help' }, note)),
     footer: [h('button', { type: 'button', class: 'btn', 'data-testid': 'bb-import-cancel', onclick: () => m.close() }, t('g.cancel')), save],
   });
   return m;
@@ -147,9 +185,8 @@ export function importBudgetLines(ctx, { onDone = null } = {}) {
   let costCenters = null;
   let column;
   const amount = (v) => (v == null ? '—' : money(v));
-  return importDialog({
-    testId: 'bb-import-lines', title: t('bb.imp.linesTitle'), text: t('bb.imp.linesText'), note: t('bb.imp.local'), saveKey: 'bb.imp.saveLines',
-    fields: [{ id: 'id' }, { id: 'name', optional: true }, { id: 'costCenter', optional: true }, { id: 'budget', optional: true }, { id: 'forecast', optional: true }, { id: 'year', optional: true }],
+  return importDialog(ctx, {
+    kind: 'lines', testId: 'bb-import-lines', title: t('bb.imp.linesTitle'), text: t('bb.imp.linesText'), note: t('bb.imp.local'), saveKey: 'bb.imp.saveLines',
     guess: (table) => guessLineMapping(table, ctx.budgets.ref),
     extra: (table, mapping, recheck) => {
       const yearField = h('div', { class: 'field bb-imp-year' }, h('label', { for: 'bb-imp-fy' }, t(mapping.year == null ? 'bb.imp.fy' : 'bb.imp.fyEmpty')),
@@ -222,9 +259,8 @@ export function importBudgetLinks(ctx, { ledger, onDone = null } = {}) {
   let create = true;
   const partsWords = (parts) => parts.map((p) => [p.id, p.share < 0.9995 ? percentText(p.share) : '', p.fy ? fyName(p.fy) : ''].filter(Boolean).join(' ')).join(' + ');
   const poWords = (key) => { const i = key.lastIndexOf('|'); return t('bb.poOf', { n: key.slice(i + 1), company: key.slice(0, i) }); };
-  return importDialog({
-    testId: 'bb-import-links', title: t('bb.imp.linksTitle'), text: t('bb.imp.linksText'), note: t('bb.imp.local'), saveKey: 'bb.imp.saveLinks',
-    fields: [{ id: 'id' }, { id: 'po' }, { id: 'company', optional: true }, { id: 'share', optional: true }, { id: 'year', optional: true }],
+  return importDialog(ctx, {
+    kind: 'links', testId: 'bb-import-links', title: t('bb.imp.linksTitle'), text: t('bb.imp.linksText'), note: t('bb.imp.local'), saveKey: 'bb.imp.saveLinks',
     guess: (table) => guessLinkMapping(table, ctx.budgets.ref),
     extra: (table, mapping, recheck) => h('label', { class: 'pref-check' }, h('input', { type: 'checkbox', checked: create, 'data-testid': 'bb-imp-create', onchange: (e) => { create = e.target.checked; recheck(); } }),
       h('span', null, h('b', null, t('bb.imp.create')), h('span', { class: 'help' }, t('bb.imp.createHelp')))),

@@ -56,6 +56,19 @@ async function auditUi() {
   });
 }
 
+// The empty templates offered before a file is chosen: what each is called, and its bytes.
+async function templates(dialog) {
+  const out = {};
+  for (const ext of ['xlsx', 'csv']) {
+    const waiting = app.waitForEvent('download');
+    await dialog.getByTestId(`bb-tpl-${ext}`).click();
+    const download = await waiting;
+    out[ext] = { name: download.suggestedFilename(), bytes: await readFile(await download.path()) };
+  }
+  return out;
+}
+const columnIds = (dialog) => dialog.getByTestId('bb-tpl-columns').locator('tr[data-column]').evaluateAll((rows) => rows.map((tr) => tr.dataset.column));
+
 // A CSV file's rows, as PO Boost saves it (a BOM, the language's separator, quoted cells).
 function csvRows(text) {
   const s = text.replace(/^\ufeff/, '');
@@ -223,9 +236,22 @@ test('a budget file imported: its headings and columns found, some cost centres 
   await id('bb-import').click();
   await id('bb-import-lines').click();
   const dialog = app.locator('.modal[data-testid="bb-import-lines"], [role="dialog"][data-testid="bb-import-lines"]');
-  await dialog.getByTestId('bb-import-file').setInputFiles(file);
+  // Before a file: what it must contain, and both templates; the empty one is said empty, a filled one needs no choice.
+  assert.deepEqual(await columnIds(dialog), ['id', 'name', 'costCenter', 'year', 'budget', 'forecast']);
+  assert.deepEqual(await auditUi(), [], 'the import of lines before a file');
+  await shot('v194-import-lines-template');
+  const tpl = await templates(dialog);
+  assert.deepEqual([tpl.xlsx.name, tpl.csv.name], ['PO Boost - budget lines template.xlsx', 'PO Boost - budget lines template.csv']);
+  await dialog.getByTestId('bb-import-file').setInputFiles({ name: tpl.xlsx.name, mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: tpl.xlsx.bytes });
+  await dialog.getByTestId('bb-import-empty').waitFor();
+  assert.equal(await dialog.getByTestId('bb-import-save').isDisabled(), true);
+  await dialog.getByTestId('bb-import-file').setInputFiles({ name: tpl.csv.name, mimeType: 'text/csv', buffer: Buffer.concat([tpl.csv.bytes, Buffer.from(`BL-00077,Made up,CC-TEST-1,${year},500,600\r\n`)]) });
   await dialog.getByTestId('bb-import-counts').waitFor();
-  assert.deepEqual(await counts(), { added: 3, changed: 1, skipped: 1, same: 1, kept: 5 });
+  assert.equal((await counts()).added, 1);
+  assert.equal(await dialog.getByTestId('bb-import-missing').isVisible(), false);
+  await dialog.getByTestId('bb-import-file').setInputFiles(file);
+  await until(async () => (await counts()).added === 3, { what: 'the other file read' });
+
   assert.match(await dialog.getByTestId('bb-check-skipped').innerText(), /1 row skipped/);
   await dialog.getByTestId('bb-imp-ccs').click();
   await dialog.locator('[data-testid="bb-imp-cc"][value="CC-TEST-3"]').uncheck();
@@ -258,9 +284,18 @@ test('a list of budget IDs and PO numbers imported: the links made, unknown line
   assert.equal(await id('bb-import').getAttribute('aria-expanded'), 'true');
   await id('bb-import-links').click();
   const dialog = app.locator('.modal[data-testid="bb-import-links"], [role="dialog"][data-testid="bb-import-links"]');
-  await dialog.getByTestId('bb-import-file').setInputFiles(file);
+  assert.deepEqual(await columnIds(dialog), ['id', 'company', 'po', 'share', 'year']);
+  await shot('v194-import-links-template');
+  const tpl = await templates(dialog);
+  assert.deepEqual([tpl.xlsx.name, tpl.csv.name], ['PO Boost - budget links template.xlsx', 'PO Boost - budget links template.csv']);
+  await dialog.getByTestId('bb-import-file').setInputFiles({ name: tpl.csv.name, mimeType: 'text/csv', buffer: tpl.csv.bytes });
+  await dialog.getByTestId('bb-import-empty').waitFor();
+  await dialog.getByTestId('bb-import-file').setInputFiles({ name: tpl.csv.name, mimeType: 'text/csv', buffer: Buffer.concat([tpl.csv.bytes, Buffer.from('BL-00006,,95984,100,\r\n')]) });
   await dialog.getByTestId('bb-import-counts').waitFor();
-  assert.deepEqual(await counts(), { linked: 3, created: 1, skipped: 2 }, 'a line for the unknown ID; no such PO, no ID: skipped');
+  assert.deepEqual(await counts(), { linked: 1 });
+  await dialog.getByTestId('bb-import-file').setInputFiles(file);
+  await until(async () => (await counts()).linked === 3, { what: 'the other file read' });
+
   await dialog.getByTestId('bb-imp-create').uncheck();
   await until(async () => (await counts()).created === undefined, { what: 'no line created' });
   assert.deepEqual(await counts(), { linked: 2, skipped: 3 });

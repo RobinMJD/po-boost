@@ -684,6 +684,7 @@ export function renderSettings(ctx, root) {
     h('div', { class: 'bk-actions' },
       exportBtn,
       h('button', { type: 'button', class: 'btn', 'data-testid': 'data-import', onclick: chooser.open }, icon('upload', { size: 16 }), t('st.import'))),
+    h('p', { class: 'help st-note', 'data-testid': 'data-import-help' }, icon('info', { size: 14 }), h('span', null, t('st.importHelp'))),
     chooser.input);
   // Deleting PO Boost's data: its own card, apart (1.74).
   const resetCard = card('reset-card', 'trash', t('st.resetTitle'), t('st.resetText'),

@@ -6,6 +6,9 @@ import {
 import { withLinks } from '../../../extension/lib/budget-book.js';
 import { lineRefOf } from '../../../extension/lib/budget-ledger.js';
 import { buildXlsx } from '../../../extension/lib/xlsx.js';
+import { IMPORT_COLUMNS, templateColumns, templateCsv, templateXlsx } from '../../../extension/lib/budget-templates.js';
+import { csvFormatOf } from '../../../extension/lib/csv.js';
+import { _dictionaries } from '../../../extension/lib/i18n.js';
 
 const bytes = (s) => new TextEncoder().encode(s);
 const tableOf = (csv) => tableFrom(parseCsvRows(csv).rows);
@@ -97,7 +100,56 @@ describe('budget files: what importing lines would change', () => {
   });
 });
 
+describe('budget files: the empty templates to start from', () => {
+  const tFor = (lang) => (key) => _dictionaries[lang][key];
+  const data = {
+    lines: { id: 'BL-00001', name: 'Run', costCenter: 'CC-TEST', year: '2026', budget: '12000', forecast: '12500' },
+    links: { id: 'BL-00001', company: '999001', po: '90001', share: '50', year: '2026' },
+  };
+  const guess = { lines: guessLineMapping, links: guessLinkMapping };
+  const csvCell = (v, sep) => (v.includes(sep) || v.includes('"') ? `"${v.replace(/"/g, '""')}"` : v);
+
+  // What the user does: opens the template, types their rows under its headings, saves.
+  async function filled(kind, lang, ext) {
+    const t = tFor(lang);
+    const columns = templateColumns(kind, t);
+    const row = columns.map((c) => data[kind][c.id]);
+    if (ext === 'csv') {
+      const format = csvFormatOf(lang);
+      return bytes(`${templateCsv(kind, t, format)}${row.map((v) => csvCell(v, format.separator)).join(format.separator)}\r\n`);
+    }
+    const template = await readBudgetRows(await templateXlsx(kind, t));
+    return buildXlsx([{ name: template.sheets[0], columns: template.rows[0].cells.map((header) => ({ header, type: 'text' })), rows: [row] }]);
+  }
+
+  it('every column of a filled template is found by itself, in both formats and both languages', async () => {
+    for (const kind of ['lines', 'links']) for (const lang of ['en', 'fr']) for (const ext of ['csv', 'xlsx']) {
+      const file = await readBudgetRows(await filled(kind, lang, ext));
+      const table = tableFrom(file.rows, headerIndexOf(file.rows));
+      const mapping = guess[kind](table);
+      const read = Object.fromEntries(IMPORT_COLUMNS[kind].map((c) => [c.id, table.rows[0].cells[mapping[c.id]]]));
+      assert.deepEqual(read, data[kind], `${kind} ${lang} ${ext}`);
+      assert.deepEqual(table.headers, templateColumns(kind, tFor(lang)).map((c) => c.header));
+    }
+  });
+
+  it('an empty template has no rows, and no example can be imported by accident', async () => {
+    for (const kind of ['lines', 'links']) for (const lang of ['en', 'fr']) {
+      const t = tFor(lang);
+      for (const source of [bytes(templateCsv(kind, t, csvFormatOf(lang))), await templateXlsx(kind, t)]) {
+        const file = await readBudgetRows(source);
+        assert.deepEqual(tableFrom(file.rows, headerIndexOf(file.rows)).rows, []);
+      }
+      // "How to fill it", should it be picked in the dialog.
+      const how = await readBudgetRows(await templateXlsx(kind, t), { sheet: 1 });
+      const mapping = guess[kind](tableFrom(how.rows, headerIndexOf(how.rows)));
+      assert.ok(IMPORT_COLUMNS[kind].some((c) => c.required && mapping[c.id] == null), `${kind} ${lang} ${JSON.stringify(mapping)}`);
+    }
+  });
+});
+
 describe('budget files: thousands or decimals', () => {
+
   const amounts = (...cells) => {
     const plan = planLines(tableOf(['ID;Budget', ...cells.map((c, i) => `BL-${i};${c}`)].join('\n')), { id: 0, name: null, costCenter: null, budget: 1, forecast: null, year: null }, { fy: 2026 });
     return [plan.added.map((x) => x.line.years[2026].budget), plan.unsure?.value ?? null];

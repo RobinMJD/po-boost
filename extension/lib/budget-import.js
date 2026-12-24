@@ -9,6 +9,7 @@ import { isXlsx, readXlsxSheet } from './xlsx-read.js';
 import { amountOf, lineRefOf } from './budget-ledger.js';
 import { BOOK_LIMITS, bookOf, bookLineOf, linksOf, partsOf, idKey, cleanText } from './budget-book.js';
 import { isPoKey, poKey } from './po-key.js';
+import { templateMapping } from './budget-templates.js';
 
 export const FILE_LIMITS = Object.freeze({ rows: 25000, cols: 200, bytes: 10 * 1024 * 1024, headerRows: 20 });
 
@@ -179,8 +180,11 @@ const ID_NAMES = /\b(budget ?(line )?(id|code|ref(erence)?|number|no|n)|id budge
 const FORECAST_NAMES = /\b(forecast|fcst|fc|rf ?\d*|reforecast|landing|latest estimate|prevision(s|nel)?|atterrissage|reprevision)\b/;
 const YEAR_NAMES = /\b(fiscal year|year|fy|exercice|annee)\b/;
 
-// The columns of a file of budget lines, as far as their names and cells say; each null when none fits.
+// The columns of a file of budget lines: a filled template's by its headings, else as far as their names and cells say; each
+// null when none fits.
 export function guessLineMapping(table, ref = lineRefOf(null)) {
+  const template = templateMapping(table, 'lines');
+  if (template) return template;
   const pick = picker(table);
   const byPattern = ref.pattern ? pick(/$^/, (v) => Boolean(ref.whole?.test(v)), { names: false, min: 0.5 }) : null;
   const id = byPattern ?? pick(ID_NAMES, looksId, { min: 1.3, not: /\b(cost|cout|supplier|fournisseur|company|societe|project|projet|po|commande)\b/ }) ?? null;
@@ -194,6 +198,8 @@ export function guessLineMapping(table, ref = lineRefOf(null)) {
 
 // The columns of a file of budget IDs and POs.
 export function guessLinkMapping(table, ref = lineRefOf(null)) {
+  const template = templateMapping(table, 'links');
+  if (template) return template;
   const pick = picker(table);
   const po = pick(/\b(po( number| no| n)?|purchase order( number)?|order( number)?|n(o|umero)? (de )?(commande|bc|da)|commande|bon de commande|bc)\b/, (v) => poNumberIn(v) != null, { min: 1.5 });
   const byPattern = ref.pattern ? pick(/$^/, (v) => Boolean(ref.whole?.test(v)), { names: false, min: 0.5 }) : null;
