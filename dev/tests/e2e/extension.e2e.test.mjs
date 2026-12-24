@@ -979,6 +979,7 @@ test('a purchase order with two lines: add a line, review both and send', async 
   const ticks = mock.state.requests.filter((r) => r.path.includes('manageAttachment/checkboxSelect.jsp')).map((r) => /checked=(\w+)/.exec(r.body)?.[1]);
   assert.deepEqual(ticks, ['true', 'false', 'true', 'false']);
   assert.equal(mock.state.requests.filter((r) => r.path.includes('attachment/upload')).length, uploadsBefore, 'nothing written');
+  assert.deepEqual(await auditUi(app), [], 'attachments to open');
   // A file chosen while another is being fetched is kept (1.93.1): asked about, then sent once the fetch ended. Here it
   // is one the PO holds already, so nothing is written.
   const letGo = mock.hold((r) => r.path.includes('attachment/download/multiple/selection'));
