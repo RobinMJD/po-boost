@@ -314,7 +314,7 @@ export async function importFromFile(ctx, file, { scope = 'all' } = {}) {
     toast(t('im.noTemplates'), 'info', 7000);
     return null;
   }
-  if (!inFile.templates && !inFile.drafts && !inFile.sent && !inFile.marks && !inFile.notes && !inFile.followups && !inFile.owners && !inFile.recent && !plan.language && !plan.startPage && !plan.interface) {
+  if (!inFile.templates && !inFile.drafts && !inFile.sent && !inFile.marks && !inFile.budgets && !inFile.notes && !inFile.followups && !inFile.owners && !inFile.recent && !plan.language && !plan.startPage && !plan.interface) {
     toast(t('im.empty'), 'info', 7000);
     return null;
   }
@@ -380,12 +380,13 @@ function importDialog(ctx, plan, { fileName }) {
     };
     const selected = () => choice.templates.size + (choice.drafts ? plan.drafts.add.length : 0) + (choice.sent ? plan.sent.kept : 0)
       + (choice.marks && plan.marks ? plan.marks.items.length + plan.marks.tags.length : 0)
+      + (choice.budgets && plan.budgets?.any ? 1 : 0)
       + (choice.notes && plan.notes ? plan.notes.add.length : 0)
       + (choice.followups && plan.followups ? plan.followups.add.length : 0)
       + (choice.owners && plan.owners ? plan.owners.add.length : 0)
       + (choice.recent ? plan.recent.count : 0) + (choice.language && plan.language ? 1 : 0) + (choice.startPage && plan.startPage ? 1 : 0)
       + (choice.interface && plan.interface ? 1 : 0);
-    const anything = addable.length || plan.drafts.add.length || plan.sent.kept || plan.marks || plan.notes?.add.length || plan.followups?.add.length || plan.owners?.add.length
+    const anything = addable.length || plan.drafts.add.length || plan.sent.kept || plan.marks || plan.budgets?.any || plan.notes?.add.length || plan.followups?.add.length || plan.owners?.add.length
       || plan.recent.count || plan.language
       || plan.startPage || plan.interface;
     let result = null;

@@ -1626,6 +1626,17 @@ test('a backup holds only what PO Boost keeps in this browser, and importing it 
   await shot(app, '31-import-nothing');
   await dialog.getByTestId('import-close').click();
   await dialog.waitFor({ state: 'detached' });
+  // All else here already: budgets the file holds and this browser lacks are still offered.
+  await app.evaluate(async () => chrome.storage.local.set({ budgetBook: { v: 1, lines: [{ id: 'BL-00001', name: 'ACME run', costCenter: 'CC-TEST', years: { 2026: { budget: 1000 } } }] } }));
+  const [withBudget] = await exportBackup(app);
+  const { locked: budgetLocked } = await backupOf(withBudget);
+  await app.evaluate(() => chrome.storage.local.remove('budgetBook'));
+  await importBackup(app, withBudget.suggestedFilename(), budgetLocked);
+  await dialog.getByTestId('import-budgets-box').waitFor();
+  await dialog.getByTestId('import-go').click();
+  await dialog.waitFor({ state: 'detached' });
+  assert.deepEqual((await storage(app, ['budgetBook'])).budgetBook.lines.map((l) => l.id), ['BL-00001']);
+  await app.evaluate(() => chrome.storage.local.remove('budgetBook'));
 });
 
 test('a backup is always protected by a password: nothing in it can be read, and only that password opens it', async () => {
