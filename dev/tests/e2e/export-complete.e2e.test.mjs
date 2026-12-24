@@ -158,7 +158,7 @@ test('Reports: Excel and CSV hold every PO the report counts, everyone\'s over a
   await page.getByTestId('rp-scope-all').click();
   await page.getByTestId('rp-period').selectOption('all');
   await page.locator('[data-testid="rp-pos"][data-count="390"]').waitFor();
-  for (const [id, n] of [['pos', 390], ['open', 117], ['notInvoiced', 39], ['approval', 39]]) {
+  for (const [id, n] of [['pos', 390], ['open', 117], ['notInvoiced', 156], ['approval', 39]]) {
     assert.equal(Number(await page.getByTestId(`rp-${id}`).getAttribute('data-count')), n, id);
     for (const format of ['xlsx', 'csv']) {
       await page.getByTestId(`rp-${id}-${format}`).click();
