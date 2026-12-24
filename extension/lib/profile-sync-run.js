@@ -9,6 +9,7 @@ import {
   SyncCopyError, SYNC_FORMAT, SYNC_LIMITS, DAY_MS,
 } from './profile-sync.js';
 import { COLLECTIONS, LEAVE_OUT, SYNC_KEYS, DATA_KEYS } from './profile-sync-data.js';
+import { BUDGET_KEYS } from './budget-ledger.js';
 
 export const SYNC_ALARM = 'profile-sync';
 export const SOON_ALARM = 'profile-sync-soon';
@@ -25,7 +26,7 @@ const DEVICE_REFRESH_MS = 20 * 3600 * 1000;
 
 const isMap = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
 // Read to know which drafts were sent, never written by a sync.
-const READ_ONLY = new Set([store.KEYS.history, store.KEYS.journals, store.KEYS.activeDraft]);
+const READ_ONLY = new Set([store.KEYS.history, store.KEYS.journals, store.KEYS.activeDraft, store.KEYS.budgets, BUDGET_KEYS.file]);
 
 // A computer's name as others show it: its browser and system, never anything of the user.
 export function deviceNameOf(ua = globalThis.navigator?.userAgent || '') {

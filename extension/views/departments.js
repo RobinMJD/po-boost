@@ -6,7 +6,7 @@
 //   this month   its receipts as Home counts them (due, done, not required, missing): signed in only;
 //   approvals    its POs awaiting approval, and how long the oldest has waited since its date;
 //   dormant      its dormant commitments (Settings & help > Finance says after how long);
-//   budgets      the budget lines naming it (Budgets).
+//   budgets      the budget lines naming it or holding its POs, this fiscal year (Budgets).
 // Each figure opens its POs (ui/entity-drill.js). A department's page adds its top suppliers, its people (each PO's
 // owner, lib/owner.js) and its POs. It only reads, and works signed out from the ledger (this month's receipts apart).
 import { financeCompanyFilter } from '../ui/companies.js';
@@ -17,7 +17,6 @@ import * as store from '../lib/store.js';
 import { financeOf, periodRange, PERIODS } from '../lib/insights.js';
 import { fullListAt } from '../lib/ledger.js';
 import { entityFacts, departmentScorecards, departmentDetail, scorecardTable, posTable, RECEIPT_STATES } from '../lib/entities.js';
-import { budgetLinesOf } from '../lib/budgets.js';
 import { matchSentRecords } from '../lib/lifecycle.js';
 import { orderKey } from '../lib/po-key.js';
 import { ownerOf, ownersOf } from '../lib/owner.js';
@@ -25,6 +24,7 @@ import { nameOfLogin } from '../ui/people.js';
 import { fyName } from '../lib/reports.js';
 import { todayIso } from '../lib/format.js';
 import { hrefOf, isOn } from '../lib/features.js';
+import { lineWords, everyCompanyNote } from '../ui/budget-line.js';
 import { lifeOf } from '../ui/lifecycle.js';
 import { createSorter } from '../ui/sort.js';
 import { exportButton } from '../ui/exports.js';
@@ -33,6 +33,8 @@ import { entityLink } from '../ui/entity-link.js';
 import { openPoDrill } from '../ui/po-drill.js';
 import { amounts, keptScope, scopeSwitch, figure, poTable } from '../ui/entity-parts.js';
 
+// The budget lines said under a department, at most.
+const BUDGETS_SHOWN = 3;
 const PACE_TONES = Object.freeze({ onTrack: 'ok', behind: 'warn', ahead: 'bad', none: 'muted' });
 const RECEIPT_TONES = Object.freeze({ due: 'warn', received: 'ok', notRequired: 'muted', missing: 'bad' });
 
@@ -42,7 +44,7 @@ function departmentData(ctx, redraw) {
   const kept = (key, list, fallback) => (list.includes(sessionStorage.getItem(key)) ? sessionStorage.getItem(key) : fallback);
   const state = {
     scope: keptScope(ctx, 'entity.scope'), period: kept('departments.period', PERIODS, 'fy'),
-    stored: null, periods: {}, history: [], budgets: null, loaded: false,
+    stored: null, periods: {}, history: [], loaded: false,
   };
   let seq = 0;
   const company = () => ctx.financeCompany();
@@ -59,18 +61,17 @@ function departmentData(ctx, redraw) {
     const prefs = financeOf(ctx.settings);
     return {
       period: state.period, today: todayIso(), fyStart: prefs.fyStart, periods: state.periods, months: months(), dormantMonths: prefs.dormantMonths,
-      lines: isOn(ctx.settings, 'budgets') ? budgetLinesOf(state.budgets) : [], budgetFacts: entityFacts(state.stored, { company: company(), scope: 'all' }),
-      alertPct: prefs.alertPct,
+      budgets: ctx.budgets.active && state.stored ? ctx.budgets.view(state.stored).lines : [],
     };
   }
   const facts = () => entityFacts(state.stored, { company: company(), scope: state.scope });
 
   async function load() {
     const my = ++seq;
-    const [ledger, periods, history, budgets] = await Promise.all([store.get(store.KEYS.ledger, null), store.get(store.KEYS.periods, {}),
-      store.get(store.KEYS.history, []), store.get(store.KEYS.budgets, null)]);
+    const [ledger, periods, history] = await Promise.all([store.get(store.KEYS.ledger, null), store.get(store.KEYS.periods, {}),
+      store.get(store.KEYS.history, [])]);
     if (my !== seq) return;
-    Object.assign(state, { stored: ledger, periods: periods || {}, history: Array.isArray(history) ? history : [], budgets, loaded: true });
+    Object.assign(state, { stored: ledger, periods: periods || {}, history: Array.isArray(history) ? history : [], loaded: true });
     redraw();
   }
   return { state, company, connected, months, options, facts, load };
@@ -211,7 +212,8 @@ export function renderDepartments(ctx, root) {
         h('div', { class: 'empty-actions' }, h('a', { class: 'btn sm', href: hrefOf('orders') }, icon('list', { size: 14 }), t('nav.orders'))))];
     }
     if (!rows.length) return [h('div', { class: 'card empty', 'data-testid': 'dep-none' }, icon('search', { size: 32 }), h('div', null, t(`ov.none.${data.state.scope}`)))];
-    return [h('section', { class: 'card ana-card' }, h('p', { class: 'help', 'data-testid': 'dep-summary' }, tn('ent.dep.count', rows.length)), table(rows)),
+    return [h('section', { class: 'card ana-card' }, h('p', { class: 'help', 'data-testid': 'dep-summary' }, tn('ent.dep.count', rows.length)),
+      rows.some((r) => r.budgets.length) ? everyCompanyNote(ctx) : null, table(rows)),
       h('p', { class: 'rp-note muted', 'data-testid': 'dep-notes' }, icon('info', { size: 14 }),
         h('span', null, data.connected() ? t('ent.dep.monthNote') : t('ent.dep.monthSignedOut')), ' ', fullListNote(ctx, fullListAt(data.state.stored, data.company())))];
   }
@@ -249,9 +251,9 @@ export function renderDepartments(ctx, root) {
       h('td', { class: 'num', 'data-testid': 'dep-dormant', 'data-count': String(r.dormant.count) }, r.dormant.count
         ? btn('dep-open-dormant', t('ent.openOf', { what: t('ov.dm.title'), name: fig.name(r) }), fig.dormant(r), tn('ov.k.pos', r.dormant.count)) : none(),
       r.dormant.count ? h('span', { class: 'sub' }, a.big(r.dormant.amount)) : null),
-      h('td', { 'data-testid': 'dep-budgets' }, r.budgets.length ? h('span', { class: 'ent-budgets' }, ...r.budgets.map((u) => h('a', {
-        class: `ent-budget ${u.level}`, href: hrefOf('budgets'), title: t('ent.budgetTip', { name: u.line.name, used: a.full(u.used), amount: a.full(u.line.amount) }),
-      }, `${u.line.name} ${a.pct(u.share)}`))) : none()));
+      h('td', { 'data-testid': 'dep-budgets' }, r.budgets.length ? h('span', { class: 'ent-budgets' }, ...r.budgets.slice(0, BUDGETS_SHOWN).map((u) => h('a', {
+        class: `ent-budget ${u.level}`, href: hrefOf('budgets'), title: t('ent.budgetTip', { name: lineWords(u.line), used: a.full(u.received), amount: a.full(u.base) }),
+      }, `${u.line.name || u.line.id} ${a.pct(u.share)}`)), r.budgets.length > BUDGETS_SHOWN ? h('span', { class: 'sub' }, `+${r.budgets.length - BUDGETS_SHOWN}`) : null) : none()));
     return h('div', { class: 'table-scroll' }, h('table', { class: 'table compact ent-table dep-table', 'data-testid': 'dep-table' },
       h('caption', { class: 'sr-only' }, t('ent.dep.title')),
       h('thead', null, h('tr', null, sorter.th('department', t('ana.g.department')), sorter.th('count', t('rp.col.pos'), { class: 'num' }),
@@ -328,7 +330,7 @@ export function renderDepartment(ctx, root) {
         h('div', { class: 'empty-actions' }, h('a', { class: 'btn sm', href: hrefOf('departments') }, icon('grid', { size: 14 }), t('ent.dep.all'))))];
     }
     const pos = [...new Set([...d.period, ...d.facts.filter((f) => f.state !== 'completed')])];
-    return [kpis(d), h('div', { class: 'ov-grid ov-grid-2' }, suppliers(d), people(d)),
+    return [kpis(d), ...[d.budgets.length ? everyCompanyNote(ctx) : null].filter(Boolean), h('div', { class: 'ov-grid ov-grid-2' }, suppliers(d), people(d)),
       h('section', { class: 'card ov-card', 'data-testid': 'dpt-pos', 'data-count': String(pos.length) },
         h('div', { class: 'ov-card-head' }, h('h3', null, icon('list'), tn('ent.dpt.pos', pos.length))),
         h('p', { class: 'help' }, t('ent.dpt.posHelp')),
@@ -358,7 +360,7 @@ export function renderDepartment(ctx, root) {
         sub: d.dormant.count ? t('ent.dpt.dormantSub', { amount: a.big(d.dormant.amount) }) : t('ent.dpt.dormantNone', { n: d.dormant.months }),
         testId: 'dpt-kpi-dormant', openLabel: open, data: { value: String(d.dormant.count) }, onOpen: d.dormant.count ? fig.dormant(d) : null }),
       d.budgets.length ? figure({ id: 'budgets', iconName: 'target', value: a.pct(Math.max(...d.budgets.map((u) => u.share))), label: t('nav.budgets'),
-        sub: d.budgets.map((u) => `${u.line.name} ${a.pct(u.share)}`).join(' · '), tone: d.budgets.some((u) => u.level === 'over') ? 'bad' : d.budgets.some((u) => u.level === 'alert') ? 'warn' : 'ok',
+        sub: `${d.budgets.slice(0, BUDGETS_SHOWN).map((u) => `${u.line.name || u.line.id} ${a.pct(u.share)}`).join(' · ')}${d.budgets.length > BUDGETS_SHOWN ? ` · +${d.budgets.length - BUDGETS_SHOWN}` : ''}`, tone: d.budgets.some((u) => u.level === 'over') ? 'bad' : d.budgets.some((u) => u.level === 'alert') ? 'warn' : 'ok',
         testId: 'dpt-kpi-budgets' }) : null);
   }
 

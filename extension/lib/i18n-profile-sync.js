@@ -5,12 +5,12 @@
 const COLS_EN = {
   prefs: 'your preferences', cover: 'the colleagues you cover for', companies: 'the companies listed', page: 'hidden amounts and company filters',
   notes: 'PO notes', followups: 'follow-ups', owners: 'PO owners you set', rates: 'exchange rates you set', periods: 'service periods', renew: 'renewals hidden',
-  marks: 'favorites and tags', templates: 'templates', drafts: 'drafts', budgetLines: 'budget lines', budgetFile: 'your budget file', org: 'your own organization settings',
+  marks: 'favorites and tags', templates: 'templates', drafts: 'drafts', budgetBook: 'budget lines', budgetLinks: 'the POs linked to budget lines', org: 'your own organization settings',
 };
 const COLS_FR = {
   prefs: 'vos préférences', cover: 'les collègues que vous remplacez', companies: 'les sociétés affichées', page: 'les montants masqués et les filtres de société',
   notes: 'les notes des commandes', followups: 'les relances', owners: 'les responsables de commande choisis', rates: 'les taux de change saisis', periods: 'les périodes de service', renew: 'les renouvellements masqués',
-  marks: 'les favoris et étiquettes', templates: 'les modèles', drafts: 'les brouillons', budgetLines: 'les lignes budgétaires', budgetFile: 'votre fichier de budget', org: 'vos propres paramètres d’organisation',
+  marks: 'les favoris et étiquettes', templates: 'les modèles', drafts: 'les brouillons', budgetBook: 'les lignes budgétaires', budgetLinks: 'les commandes rattachées aux lignes budgétaires', org: 'vos propres paramètres d’organisation',
 };
 const cols = (prefix, map) => Object.fromEntries(Object.entries(map).map(([k, v]) => [`${prefix}${k}`, v]));
 

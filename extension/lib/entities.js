@@ -8,7 +8,6 @@ import {
   factsOf, fiscalYear, periodRange, totalsOf, groupBy, leadTimes, dormantList, PARTS, FINANCE_DEFAULTS,
 } from './insights.js';
 import { poPeriod, receivedPace, periodKey, ON_PACE } from './pace.js';
-import { budgetUse } from './budgets.js';
 import { daysBetween, todayIso } from './format.js';
 import { knownName } from './people.js';
 
@@ -119,8 +118,9 @@ function paceSum(items) {
 //              not known, signed out): count and POs per RECEIPT_STATES;
 //   approvals  its POs awaiting approval: count, amount, the oldest one's days since its date;
 //   dormant    its dormant commitments (lib/insights.js dormantList);
-//   budgets    the budget lines naming it (lib/budgets.js budgetUse over `budgetFacts`, everyone's POs).
-function scorecard(key, all, { range, today, periods, months, dormantMonths, lines, budgetFacts, fyStart, alertPct }) {
+//   budgets    the budget lines whose rule names it, or that hold a PO of it, with an amount this fiscal year (`budgets`:
+//              lib/budget-book.js bookView's lines, everyone's POs), the most used first.
+function scorecard(key, all, { range, today, periods, months, dormantMonths, budgets }) {
   const period = all.filter((f) => inRange(f.date, range)).sort(newestFirst);
   const paced = [];
   const receipts = Object.fromEntries(RECEIPT_STATES.map((s) => [s, []]));
@@ -145,14 +145,15 @@ function scorecard(key, all, { range, today, periods, months, dormantMonths, lin
     receipts: { known: !!months, ...Object.fromEntries(RECEIPT_STATES.map((s) => [s, receipts[s].length])), pos: receipts },
     approvals: { count: waiting.length, amount: round(waiting.reduce((s, w) => s + w.fact.amount, 0)), oldest: waiting[0]?.days ?? null, items: waiting },
     dormant,
-    budgets: key ? (lines || []).filter((l) => l.dim === 'department' && l.values.includes(key)).map((l) => budgetUse(l, budgetFacts || all, { fyStart, today, alertPct })) : [],
+    budgets: !key ? [] : budgets.filter((u) => u.base > 0 && ((u.line.rule?.dim === 'department' && u.line.rule.values.includes(key)) || u.pos.some((p) => p.fact.department === key)))
+      .sort((a, b) => b.share - a.share),
   };
 }
 
 // The department scorecards of `facts` (every PO counted, whatever its date): one per department with POs in the period
 // (`period`: lib/insights.js PERIODS) or something under way (an open PO, an approval waiting), the largest ordered first.
 export function departmentScorecards(facts, { period = 'fy', today = todayIso(), fyStart = FINANCE_DEFAULTS.fyStart, periods = {}, months = null,
-  dormantMonths = FINANCE_DEFAULTS.dormantMonths, lines = [], budgetFacts = null, alertPct = 90 } = {}) {
+  dormantMonths = FINANCE_DEFAULTS.dormantMonths, budgets = [] } = {}) {
   const range = periodRange(period, today, fyStart);
   const groups = new Map();
   for (const f of facts) {
@@ -160,7 +161,7 @@ export function departmentScorecards(facts, { period = 'fy', today = todayIso(),
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(f);
   }
-  const options = { range, today, periods, months, dormantMonths, lines, budgetFacts, fyStart, alertPct };
+  const options = { range, today, periods, months, dormantMonths, budgets };
   const rows = [...groups.entries()].map(([key, all]) => scorecard(key, all, options))
     .filter((r) => r.count || r.facts.some((f) => f.state === 'open' || f.state === 'approval' || f.state === 'entry'))
     .sort((a, b) => b.totals.ordered - a.totals.ordered || b.count - a.count || a.key.localeCompare(b.key));

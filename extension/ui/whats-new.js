@@ -10,8 +10,9 @@ export function whatsNewSection(version, { testId, heading = 'h2' } = {}) {
   const [latest, ...earlier] = whatsNew(version);
   if (!latest) return null;
   const sub = heading === 'h2' ? 'h3' : 'h4';
-  // Their **bold** parts (each entry's title, the names of buttons) in bold, as text nodes: never as HTML (1.66).
-  const rich = (text) => String(text).split(/\*\*(.+?)\*\*/g).map((part, i) => (i % 2 ? h('strong', null, part) : part)).filter((part) => part !== '');
+  // Their **bold** parts (each entry's title, the names of buttons) and *italic* ones, as text nodes: never as HTML (1.66).
+  const rich = (text) => String(text).split(/\*\*(.+?)\*\*/g).flatMap((part, i) => (i % 2 ? [h('strong', null, part)]
+    : part.split(/\*(.+?)\*/g).map((bit, j) => (j % 2 ? h('em', null, bit) : bit)))).filter((part) => part !== '');
   // An entry that links to a page (1.78: the Guide).
   const link = (key) => (LINKS[key] ? [' ', h('a', { href: LINKS[key].href, 'data-testid': 'wn-link' }, t(LINKS[key].label))] : []);
   const list = (entry) => h('ul', { class: 'wn-list' }, ...entry.items.map((key) => h('li', null, icon('check', { size: 14, cls: 'ok' }), h('span', null, ...rich(t(key)), ...link(key)))));

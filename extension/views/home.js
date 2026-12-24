@@ -9,10 +9,10 @@ import { isEmptyDraft } from '../lib/model.js';
 import { matchSentRecords, showOf } from '../lib/lifecycle.js';
 import { lifeOf, receiptDueOf, monthName, dayMonth } from '../ui/lifecycle.js';
 import { whatsNewSection } from '../ui/whats-new.js';
-import { todayIso, dateFormat, numberFormat, localeOf, displayMoney } from '../lib/format.js';
+import { todayIso, dateFormat, localeOf, displayMoney } from '../lib/format.js';
 import { addMonths, validationDate, validationDayOf, receiptDueDay, dayBefore } from '../lib/receipt-months.js';
-import { insights, financeOf } from '../lib/insights.js';
-import { budgetLinesOf, budgetAlerts } from '../lib/budgets.js';
+import { financeOf } from '../lib/insights.js';
+import { watchWords } from '../ui/budget-line.js';
 import { stageOf } from '../lib/stages.js';
 import { renewalsOf } from '../ui/renew.js';
 import { coveringOf, ownOrCovered, withCovering } from '../lib/cover.js';
@@ -84,18 +84,15 @@ export function renderHome(ctx, root) {
     h('span', { class: 'tile-sub' }, sub));
   }
 
-  // Budget lines at the alert level or over (Budgets, an optional feature): how many, the most used first.
+  // Budget lines at the alert level or over, or with more ordered than they have (Budgets, an optional feature): how many,
+  // the most used first.
   function budgetTile() {
-    if (!isOn(ctx.settings, 'budgets') || !local.budgets) return null;
-    const prefs = financeOf(ctx.settings);
-    const today = todayIso();
-    const facts = insights(local.ledger, { today, scope: 'all', period: 'all', fyStart: prefs.fyStart, company: ctx.scope() }).facts;
-    const alerts = budgetAlerts(budgetLinesOf(local.budgets), facts, { fyStart: prefs.fyStart, today, alertPct: prefs.alertPct });
+    if (!local.ledger) return null;
+    const alerts = ctx.budgets.alerts(local.ledger);
     if (!alerts.length) return null;
-    const pct = numberFormat(localeOf(getLanguage()), { style: 'percent', maximumFractionDigits: 0 }).format(alerts[0].share);
     return tile({
       id: 'budgets', iconName: 'target', count: alerts.length, label: tn('hm.budgets', alerts.length), href: hrefOf('budgets'),
-      sub: t('hm.budgetsSub', { name: alerts[0].line.name, pct }), tone: alerts.some((a) => a.level === 'over') ? 'bad' : 'warn',
+      sub: watchWords(ctx, alerts[0]), tone: alerts.some((a) => a.level === 'over') ? 'bad' : 'warn',
     });
   }
 
@@ -333,15 +330,14 @@ export function renderHome(ctx, root) {
 
   async function load() {
     const my = ++seq;
-    const budgetsOn = isOn(ctx.settings, 'budgets');
     // The ledger also for a user who monitors: the dormant commitments (1.66).
-    const ledgerOn = budgetsOn || (monitors(role) && (isOn(ctx.settings, 'reports') || isOn(ctx.settings, 'overview')));
-    const [drafts, history, ledger, budgets, periods, marks] = await Promise.all([store.get(store.KEYS.drafts, {}), store.get(store.KEYS.history, []),
-      ledgerOn ? store.get(store.KEYS.ledger, null) : null, budgetsOn ? store.get(store.KEYS.budgets, null) : null, store.get(store.KEYS.periods, {}),
+    const ledgerOn = ctx.budgets.active || (monitors(role) && (isOn(ctx.settings, 'reports') || isOn(ctx.settings, 'overview')));
+    const [drafts, history, ledger, periods, marks] = await Promise.all([store.get(store.KEYS.drafts, {}), store.get(store.KEYS.history, []),
+      ledgerOn ? store.get(store.KEYS.ledger, null) : null, store.get(store.KEYS.periods, {}),
       store.get(store.KEYS.marks, null)]);
     if (my !== seq || destroyed) return;
     local = {
-      drafts: drafts && typeof drafts === 'object' ? drafts : {}, history: Array.isArray(history) ? history : [], ledger, budgets, periods: periods && typeof periods === 'object' ? periods : {},
+      drafts: drafts && typeof drafts === 'object' ? drafts : {}, history: Array.isArray(history) ? history : [], ledger, periods: periods && typeof periods === 'object' ? periods : {},
       marks: marksOf(marks),
     };
     render();

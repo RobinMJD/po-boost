@@ -306,7 +306,7 @@ Shown as *From {service}*: its figures in days, its deadline, its rows and notes
 
 ### hierarchy
 
-(1.89) `GET {path}[?fy=yyyy]` through the service's tab, when the user opens *Finance → Budgets → Budget lines and projects*, for each service whose confirmed manifest declares a `hierarchy` action and whose `features.hierarchy` is `allow` (denied unless the settings allow it); never kept. The endpoint's `query` may list `fy`, `budget`, `project`, `po` and `company`: PO Boost sends only `fy` (the year chosen, when listed) and filters on its side; another name is skipped. Its answer, at most 2 MB and 20,000 nodes (beyond: *Too large to show in full*, said, never cut in silence):
+(1.89) `GET {path}[?fy=yyyy]` through the service's tab, when the user opens *Finance → Budgets → By project* (*Budget lines and projects* before 1.93), for each service whose confirmed manifest declares a `hierarchy` action and whose `features.hierarchy` is `allow` (denied unless the settings allow it); never kept. The endpoint's `query` may list `fy`, `budget`, `project`, `po` and `company`: PO Boost sends only `fy` (the year chosen, when listed) and filters on its side; another name is skipped. Its answer, at most 2 MB and 20,000 nodes (beyond: *Too large to show in full*, said, never cut in silence):
 
 ```json
 { "fiscalYear": 2026,

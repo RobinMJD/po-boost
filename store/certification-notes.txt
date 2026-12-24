@@ -9,11 +9,11 @@ TEST:
 4. Open PO 90100: top bar (star, tags, Refresh) and its tabs.
 5. Active > "Receive this month": type a quantity, book, confirm.
 6. "New purchase order": guided steps give a demo number.
-7. Finance > Budgets: "Budget categories" (header): the guide by heading, searchable. "Update from VDoc" lists 2 made-up consultations.
+7. Finance > Budgets: made-up budget lines, each with its POs; "To link" links others. "Budget categories" (header): the guide by heading.
 8. Monitoring > Team: "Ask to receive" builds a message.
 9. Settings & help > Data & backups: "Sync between my computers", OFF by default, not in the demo.
 
-NEW IN 1.89.0: read-only "Budget lines and projects" (Finance > Budgets) and a PO's project and lines, from a service the organization allows. Not in the demo (step 7 as before). Days only, no names. No new permission.
+NEW IN 1.93.0: Finance > Budgets holds the user's own budget lines, typed or imported from a CSV/Excel file, and the POs linked to them. Kept in the browser. No new permission.
 
 DATA: No password stored; "cookies" keeps only a SHA-256 digest of Talentia's session cookies to detect a new session. No server of our own: data goes only to the organization's Talentia (and optional VDoc) addresses, never in the demo. chrome.storage.sync: only if the user turns sync on, only their own settings and work.
 

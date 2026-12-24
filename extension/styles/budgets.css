@@ -1,11 +1,9 @@
-/* Budgets from VDoc's ledger (1.80, views/budgets.js): the header, its figures, the checks as chips, and the tables by
-   budget line, category, supplier and PO. Colours from the theme's variables only: light and dark alike. */
+/* Budget lines (1.93, views/budgets.js, ui/budget-*.js): the header, its figures, the checks as chips, the tables of
+   lines and of POs to link, and the dialogs. Colours from the theme's variables only: light and dark alike. */
 
 .bl-head .grow { flex: 1; min-width: 320px; }
 .bl-titleline { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
-.bl-year { width: auto; min-width: 96px; padding-top: 4px; padding-bottom: 4px; }
-.bl-scope { max-width: 420px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.bl-consultation .link-btn { font-size: inherit; }
+.bl-year { width: auto; }
 .bl-head .head-actions .btn.primary { white-space: nowrap; }
 .bl-progress { align-items: center; }
 
@@ -15,8 +13,8 @@
 .bl-start .help { margin-top: 6px; color: var(--muted); }
 .bl-start-icon { flex: none; width: 48px; height: 48px; border-radius: 12px; display: grid; place-items: center; background: var(--primary-50); color: var(--primary); }
 
-.kpis.bl-kpis { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-@media (max-width: 1100px) { .kpis.bl-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.kpis.bl-kpis { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+@media (max-width: 1100px) { .kpis.bl-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 @media (max-width: 600px) { .kpis.bl-kpis { grid-template-columns: minmax(0, 1fr); } }
 .bl-kpi { grid-template-columns: 1fr; row-gap: 4px; cursor: help; }
 .bl-kpi .tile-label { font-size: 11.5px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); }
@@ -45,37 +43,103 @@
 .bl-table tfoot td { font-weight: 700; background: var(--surface-2); border-top: 1px solid var(--border-strong); }
 .bl-line-row td { background: var(--surface); }
 .table tr.bl-line-row.over td { background: var(--danger-50); }
-.bl-line-row.none .bl-line-cell b { color: var(--warning); }
-.bl-line-row.none td.bad { color: var(--warning); }
-.bl-line-cell { white-space: nowrap; }
-.bl-table[data-testid="bl-lines-table"] td:nth-child(2) { min-width: 190px; }
+.bl-line-cell { min-width: 220px; }
+.bl-line-cell b { white-space: nowrap; }
+.bl-line-cell .sub { padding-left: 26px; }
 .bl-po-cell { min-width: 140px; }
 .bl-toggle { border: 0; background: none; padding: 2px; margin-right: 4px; color: var(--muted); cursor: pointer; border-radius: 6px; vertical-align: middle; }
 .bl-toggle:hover { color: var(--text); background: var(--surface-3); }
 .bl-toggle:focus-visible { outline: none; box-shadow: var(--focus); }
-.bl-toggle-gap { display: inline-block; width: 22px; }
+.bl-toggle-gap { display: inline-block; width: 24px; }
 .bl-po-row td { background: var(--surface-2); font-size: 13px; }
 .bl-po-row td:first-child { padding-left: 34px; }
-.bl-po-row.dup td:first-child { box-shadow: inset 3px 0 0 var(--warning); }
 .bl-po-cell .link-btn { font-weight: 600; }
 .bl-tag { padding: 1px 8px; font-size: 11px; margin: 2px 2px 2px 0; }
 .bl-tag.split { background: var(--primary-50); color: var(--primary); border-color: var(--primary-100); }
 .bl-tag.warn { background: var(--warning-50); color: var(--warning); border-color: color-mix(in srgb, var(--warning) 35%, transparent); }
+.bl-tag.ok { background: var(--success-50); color: var(--success); border-color: color-mix(in srgb, var(--success) 25%, transparent); }
+.bl-tag.bad { background: var(--danger-50); color: var(--danger); border-color: color-mix(in srgb, var(--danger) 30%, transparent); }
 .bl-tag[data-tip] { cursor: help; }
 .bl-po-state { font-size: 12px; color: var(--text-2); text-align: right; max-width: 180px; }
 .bl-left-wrap { display: inline-flex; align-items: center; gap: 10px; justify-content: flex-end; }
-.bl-bar { min-width: 64px; }
+.bl-bar { width: 116px; min-width: 116px; }
 .bl-bar .bd-track { height: 6px; }
 .bl-foot { padding: 10px 16px 14px; margin: 0; font-size: 12.5px; color: var(--muted); }
 .bl-noline { color: var(--warning); font-weight: 600; cursor: help; }
-.bl-card-actions { display: flex; gap: 8px; align-items: center; }
-.bl-steps { margin: 0; padding-left: 20px; color: var(--text-2); }
-.bl-steps li { margin: 2px 0; }
-/* The user's consultations to choose from (1.87): a long list scrolls inside the dialog. */
-.bl-picks { max-height: min(50vh, 420px); overflow-y: auto; padding: 4px; margin: -4px; }
 .bl-map { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
 @media (max-width: 800px) { .bl-map { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-.bl-import-preview p { margin: 0 0 8px; font-weight: 600; }
+
+.bb-start-actions { display: flex; flex-direction: column; gap: 8px; flex: none; }
+.bb-start-actions .btn { justify-content: center; }
+@media (max-width: 900px) { .bl-start { flex-wrap: wrap; } }
+.bb-toolbar { padding: 12px 16px; margin: 0; flex-wrap: wrap; border-bottom: 1px solid var(--border); }
+.bb-toolbar .help { margin: 0; font-size: 13px; color: var(--muted); }
+.bb-toolbar .btn.primary { margin-left: auto; }
+.bb-toolbar .check { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; cursor: pointer; }
+.bb-table td { vertical-align: top; }
+.bb-table td.actions { text-align: right; white-space: nowrap; width: 1%; }
+.bb-table .bl-toggle { vertical-align: -3px; }
+/* A warning below the amount, not beside it: the amounts stay in line. */
+.bb-table td.num > .bl-tag { display: table; margin: 2px 0 0 auto; }
+.bb-quiet { color: var(--muted); }
+.bb-more { padding: 12px; text-align: center; border-top: 1px solid var(--border); }
+
+/* A line's editor: its amounts by year, then the POs it takes by itself. */
+.bb-years th, .bb-years td { padding: 6px 8px; }
+.bb-years td:first-child { width: 1%; white-space: nowrap; font-weight: 600; }
+.bb-years .input { width: 100%; text-align: right; font-variant-numeric: tabular-nums; }
+.bb-year-more { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 6px; }
+.bb-rule { border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 10px 12px; }
+.bb-rule > summary { cursor: pointer; font-weight: 600; font-size: 13.5px; }
+.bb-rule[open] > summary { margin-bottom: 8px; }
+.bb-rule .bd-values { margin-top: 8px; }
+
+/* Linking POs: one row for each part, its line, share and year. */
+.bb-parts { display: grid; gap: 12px; }
+.bb-part { display: grid; grid-template-columns: minmax(0, 1fr) 170px 160px 32px; gap: 10px; align-items: start; }
+.bb-part + .bb-part { border-top: 1px solid var(--border); padding-top: 12px; }
+.bb-part-x { margin-top: 24px; padding: 0 8px; }
+.bb-share { display: flex; align-items: center; gap: 8px; }
+.bb-share .input { width: 74px; flex: none; text-align: right; }
+.bb-part-amount { font-size: 12.5px; white-space: nowrap; }
+/* The choices push the rest down: over it, the dialog would cut them. */
+.bb-part .combo-pop { position: static; margin-top: 6px; max-height: 260px; }
+.bb-parts-sum { margin: 0; font-size: 13px; color: var(--text-2); }
+.bb-parts-sum.bad { color: var(--danger); font-weight: 600; }
+.bb-link-more { display: flex; gap: 8px; flex-wrap: wrap; }
+.bb-link-what { margin: 0; }
+@media (max-width: 700px) { .bb-part { grid-template-columns: 1fr 1fr; } .bb-part-line { grid-column: 1 / -1; } .bb-part-x { margin-top: 0; } }
+
+/* The PO page's budget line, and the new PO's. */
+.pd-overview { display: grid; gap: 16px; }
+.bb-block { padding: 14px 16px; }
+.bb-block-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.bb-block-head h3 { margin: 0; font-size: 14px; display: flex; align-items: center; gap: 4px; }
+.bb-block > p { margin: 6px 0 0; }
+.bb-entries { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 8px; }
+.bb-entry-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13.5px; }
+.bb-entries .sub { font-size: 12.5px; color: var(--text-2); font-variant-numeric: tabular-nums; margin-top: 2px; }
+.bb-entries .over .sub { color: var(--danger); }
+.np-budget[hidden] { display: none; }
+
+/* The dialogs' own text. */
+.bb-dialog > p, .bb-import-area p { margin: 0; }
+.bb-dialog > .help, .bb-import-area > .help, .bb-rule > .help { margin: 0; font-size: 12.5px; color: var(--muted); }
+.bb-rule > .help { margin-bottom: 8px; }
+.bb-dialog input[type="file"] { padding: 6px 8px; height: auto; }
+.bb-dialog input[type="file"]::file-selector-button {
+  margin-right: 10px; padding: 5px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2); color: var(--text); font: inherit; font-weight: 600; cursor: pointer;
+}
+
+/* The imports: the columns, then the check before saving. */
+.bb-import-area:empty { display: none; }
+.bb-imp-year { max-width: 260px; }
+.bb-imp-cc-tools { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; }
+.bb-imp-cc-tools .input { max-width: 260px; }
+.bb-warn { color: var(--warning); }
+.bb-check > summary { cursor: pointer; font-weight: 600; font-size: 13.5px; padding: 4px 0; }
+.bb-check-list { max-height: 260px; overflow: auto; border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.bb-check-list td.num, .bb-check-list th.num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
 
 /* Budget lines and projects from a service (1.89, ui/service-hierarchy.js) */
 .hy-wrap { display: grid; gap: 16px; }

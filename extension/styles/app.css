@@ -1529,14 +1529,7 @@ a.hb-label:hover { color: var(--primary); text-decoration: underline; }
 .rm-month.current { font-weight: 650; color: var(--text); border-color: color-mix(in srgb, var(--lc) 45%, var(--border)); }
 .rm-help { margin: 6px 0 0; font-size: 11.5px; }
 
-/* Budgets (1.22): budget lines and VDoc's budgets, a used bar green, orange from the alert level, red past 100 %. */
-.bd-table td { vertical-align: top; }
-.bd-table .sub { display: block; }
-.bd-table td.num { white-space: nowrap; }
-.bd-table td.bad { color: var(--danger); font-weight: 600; }
-.bd-table tr[data-level="alert"] td:first-child { box-shadow: inset 3px 0 0 var(--warning); }
-.bd-table tr[data-level="over"] td:first-child { box-shadow: inset 3px 0 0 var(--danger); }
-.bd-table td.actions { white-space: nowrap; text-align: right; }
+/* Budgets (1.22): how much of a budget line is received, a bar green, orange from the alert level, red past 100 %. */
 .bd-used { --bd: var(--success); display: flex; align-items: center; gap: 8px; min-width: 140px; }
 .bd-used.alert { --bd: var(--warning); }
 .bd-used.over { --bd: var(--danger); }
@@ -2421,8 +2414,6 @@ button.ov-lead-stat:not(:disabled):hover { border-color: var(--primary); }
 .ov-fc-table td[data-tip] { cursor: help; }
 .help-tip { display: inline-flex; color: var(--muted); cursor: help; border-radius: 50%; }
 .help-tip:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
-.bd-forecast { white-space: nowrap; cursor: help; }
-.bd-forecast .sub { display: block; font-size: 11.5px; color: var(--muted); }
 .rp-closing { grid-column: 1 / -1; margin-bottom: 16px; }
 .rp-closing-row { align-items: center; }
 .rp-closing-row .input { width: auto; padding-top: 5px; padding-bottom: 5px; }

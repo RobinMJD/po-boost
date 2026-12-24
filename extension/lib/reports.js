@@ -1,9 +1,10 @@
 // Reports (1.23), without UI: the tables views/reports.js and the export buttons save as Excel (lib/xlsx.js) or CSV
 // (lib/csv.js). They come from what PO Boost already keeps: the POs Talentia's lists showed (lib/insights.js facts), the
-// budget lines (lib/budgets.js), or a PO and its lines as Talentia gave them. Nothing is read here.
+// budget lines with what POs do to them (lib/budget-book.js bookView), or a PO and its lines as Talentia gave them. Nothing is read here.
 import { t, getLanguage } from './i18n.js';
 import { pivot, leadTimes, endOf, changeOf, LEAD_KINDS, LEAD_GROUPS } from './insights.js';
-import { budgetUse, budgetForecast, departmentForecast } from './budgets.js';
+import { departmentForecast } from './budgets.js';
+import { ruleAmounts } from './budget-book.js';
 import { dateFormat, localeOf } from './format.js';
 import { knownName } from './people.js';
 import { manualReceiptOf } from './auto-receipt.js';
@@ -36,8 +37,8 @@ const shortDay = (iso, lang) => (iso ? dateFormat(localeOf(lang), { day: 'numeri
   .format(new Date(Number(iso.slice(0, 4)), Number(iso.slice(5, 7)) - 1, Number(iso.slice(8, 10)))) : '');
 const spanText = (r, lang) => t('rp.spanOf', { from: shortDay(r.from, lang), to: shortDay(r.to, lang) });
 
-// One report. `facts`: the POs of the period and scope chosen; `budgetFacts`: everyone's, whatever their date (a budget
-// line keeps to its own fiscal year); `months`: the period's ('yyyy-mm'). 1.66: `compare`, the period against the same
+// One report. `facts`: the POs of the period and scope chosen; `budgets`: the budget lines with their POs, one lib/budget-book.js
+// bookView per fiscal year the period touches (everyone's POs); `lines`: all of them; `months`: the period's ('yyyy-mm'). 1.66: `compare`, the period against the same
 // span a year before (lib/insights.js yearOverYear; null: none, for 'All'); `dormant`, the dormant commitments (dormantList);
 // `yearFacts`: the POs of the scope chosen this fiscal year, whatever their state (the departments' forecast).
 // Returns a table, with `count` and `amount` (what the report adds up to) for its card; `more`: its other sheets; `drill`:
@@ -48,7 +49,7 @@ export function reportTable(id, options = {}) {
 }
 
 // The POs behind a report, and the amount its drill-down shows of each.
-function drillOf(id, table, { facts = [], budgetFacts = [], lines = [], fyStart = 1, today, alertPct = 90, compare = null, dormant = null, yearFacts = [] }) {
+function drillOf(id, table, { facts = [], budgets = [], fyStart = 1, today, alertPct = 90, compare = null, dormant = null, yearFacts = [] }) {
   if (id === 'pos') return { facts, measure: 'total' };
   if (id === 'open') return { facts: facts.filter((f) => f.state === 'open'), measure: 'toReceive' };
   if (id === 'notInvoiced') return { facts: facts.filter((f) => f.notInvoiced > 0), measure: 'notInvoiced' };
@@ -67,30 +68,26 @@ function drillOf(id, table, { facts = [], budgetFacts = [], lines = [], fyStart 
   }
   if (id === 'leadTimes') return { facts: leadTimes(facts).pos.map((p) => p.fact), measure: 'total' };
   if (id === 'forecast') {
-    const seen = new Set([...departmentForecast(yearFacts, { fyStart, today, lines, alertPct }).flatMap((d) => d.facts),
-      ...lines.flatMap((l) => { const u = budgetUse(l, budgetFacts, { fyStart, today, alertPct }); return [...u.approved, ...(l.pending ? u.awaiting : [])]; })]);
-    return { facts: [...seen], measure: 'committed' };
+    return { facts: [...new Set([...departmentForecast(yearFacts, { fyStart, today, alertPct }).flatMap((d) => d.facts), ...budgetFactsOf(budgets)])], measure: 'committed' };
   }
-  if (id === 'budgets') {
-    const seen = new Set(lines.flatMap((l) => { const u = budgetUse(l, budgetFacts, { fyStart, today, alertPct }); return [...u.approved, ...(l.pending ? u.awaiting : [])]; }));
-    return { facts: [...seen], measure: 'committed' };
-  }
+  if (id === 'budgets') return { facts: budgetFactsOf(budgets), measure: 'committed' };
   return { facts: table.facts || [], measure: 'total' };
 }
 
-function reportOf(id, { facts = [], budgetFacts = [], months = [], lines = [], fyStart = 1, alertPct = 90, today, lang = getLanguage(),
-  compare = null, dormant = null, yearFacts = [] } = {}) {
+function reportOf(id, { facts = [], budgets = [], lines = [], months = [], fyStart = 1, alertPct = 90, today, lang = getLanguage(),
+  compare = null, dormant = null, yearFacts = [], everyCompany = false } = {}) {
   const base = { id, name: t(`rp.${id}.sheet`) };
   if (id === 'forecast') {
-    // Each budget line, then each department this fiscal year: the year-end projection at the current pace (lib/budgets.js
+    // Each budget line with an amount, then each department this fiscal year: the year-end projection at the current pace (lib/budgets.js
     // projection), against the budget when there is one.
     const columns = [col('kind'), col('name'), col('fy'), col('budget', 'money'), col('committed', 'money'), col('received', 'money'), col('pace', 'money'),
       col('beyond', 'money'), col('projection', 'money'), col('projectedShare', 'percent'), col('risk')];
     const riskText = (r) => (r ? t(`rp.risk.${r}`) : '');
-    const byLine = lines.map((l) => budgetForecast(l, budgetFacts, { fyStart, today, alertPct })).sort((a, b) => b.line.fy - a.line.fy || b.projectedShare - a.projectedShare);
-    const byDept = departmentForecast(yearFacts, { fyStart, today, lines, alertPct });
+    const byLine = budgets.flatMap((v) => v.lines).filter((u) => u.base > 0).map((u) => ({ ...u, projectedShare: u.projection / u.base }))
+      .sort((a, b) => b.fy - a.fy || b.projectedShare - a.projectedShare);
+    const byDept = departmentForecast(yearFacts, { fyStart, today, lines: ruleAmounts(lines), alertPct });
     const rows = [
-      ...byLine.map((u) => [t('rp.kind.line'), u.line.name, fyName(u.line.fy, fyStart), u.line.amount, u.used, u.received, u.pace, u.beyond, u.projection, u.projectedShare, riskText(u.risk)]),
+      ...byLine.map((u) => [t(everyCompany ? 'rp.kind.lineAll' : 'rp.kind.line'), lineName(u.line), fyName(u.fy, fyStart), u.base, u.engaged, u.received, u.pace, u.beyond, u.projection, u.projectedShare, riskText(u.risk)]),
       ...byDept.map((d) => [t('rp.kind.department'), d.key || t('ov.unknown'), fyName(d.year.first, fyStart), d.budget ?? '', d.committed, d.received, d.pace, d.beyond,
         d.projection, d.budget ? d.projection / d.budget : '', riskText(d.risk)]),
     ];
@@ -182,14 +179,7 @@ function reportOf(id, { facts = [], budgetFacts = [], months = [], lines = [], f
     const total = [t('rp.total'), '', approved(facts), ...p.columns.map((m) => p.totals.cells[m]), p.totals.total];
     return { ...base, columns, rows, total, count: rows.length, amount: p.totals.total };
   }
-  if (id === 'budgets') {
-    const columns = [col('budgetLine'), col('fy'), col('covers'), col('budget', 'money'), col('committed', 'money'), col('approval', 'money'),
-      col('remaining', 'money'), col('used', 'percent'), col('yearGone', 'percent'), col('level')];
-    const uses = lines.map((l) => budgetUse(l, budgetFacts, { fyStart, today, alertPct })).sort((a, b) => b.line.fy - a.line.fy || b.share - a.share);
-    const rows = uses.map((u) => [u.line.name, fyName(u.line.fy, fyStart), coversText(u.line, budgetFacts), u.line.amount, u.ordered, u.line.pending ? u.pending : '',
-      u.remaining, u.share, u.year.timeShare, t(`rp.level.${u.level}`)]);
-    return { ...base, columns, rows, total: totalRow(columns, rows), count: rows.length, amount: sumOf(rows, 3), alerts: uses.filter((u) => u.level !== 'ok').length };
-  }
+  if (id === 'budgets') return { ...base, ...budgetReport(budgets, { fyStart, everyCompany }) };
   throw new Error(`Unknown report ${id}`);
 }
 
@@ -208,19 +198,43 @@ export function linesHeadOf(facts) {
 
 export const fyName = (first, fyStart) => (fyStart === 1 ? String(first) : `${first}/${String(first + 1).slice(2)}`);
 
-function coversText(line, facts) {
-  if (line.dim === 'all') return t('bd.scope.all');
-  const name = (code) => (line.dim === 'supplier' ? facts.find((f) => f.supplierCode === code)?.supplier || code : code);
-  return t('bd.scopeOf', { dim: t(`ana.g.${line.dim}`), list: line.values.map(name).join(', ') });
+const lineName = (line) => [line.id, line.name].filter(Boolean).join(' - ');
+const budgetFactsOf = (views) => [...new Set(views.flatMap((v) => v.lines.flatMap((u) => u.pos.map((p) => p.fact))))];
+
+// The budget lines of one or several fiscal years (1.93; `views`: lib/budget-book.js bookView of each): what each has, what
+// is ordered and received on it and what is left. Its other sheets: each PO on each line (a PO on several: one row each,
+// its share said), then the POs on none. `everyCompany`: said in its sheet's name, for a page that picks companies.
+export function budgetReport(views, { fyStart = 1, everyCompany = false } = {}) {
+  const columns = [col('budgetId'), col('name'), col('costCenter'), col('fy'), col('budget', 'money'), col('forecast', 'money'), col('ordered', 'money'), col('approval', 'money'),
+    col('received', 'money'), col('left', 'money'), col('receivedShare', 'percent'), col('orderedOver', 'money'), col('yearGone', 'percent'), col('level')];
+  const uses = [...views].sort((a, b) => b.fy - a.fy).flatMap((v) => v.lines.map((u) => ({ ...u, year: v.year })));
+  const rows = uses.map((u) => [u.line.id, u.line.name, u.line.costCenter, fyName(u.fy, fyStart), u.budget ?? '', u.forecast ?? '', u.ordered, u.awaiting, u.received,
+    u.left ?? '', u.share ?? '', u.orderedOver || '', u.year.timeShare, u.level === 'none' ? '' : t(`rp.level.${u.level}`)]);
+  const poColumns = [col('budgetId'), col('name'), col('fy'), col('po'), col('company'), col('description'), col('supplier'), col('costCenter'), col('date', 'date'), col('state'),
+    col('budgetHow'), col('budgetShare', 'percent'), col('ordered', 'money'), col('approval', 'money'), col('received', 'money'), col('assumed', 'money')];
+  const poRow = (line, f, e, how) => [line?.id || '', line?.name || '', fyName(e.fy, fyStart), f.number, f.company, f.description, f.supplier, f.costCenter, day(f.date), stateText(f.state),
+    how, e.share, e.ordered, e.approval, e.received, e.assumed || ''];
+  const linked = uses.flatMap((u) => [...u.pos].sort((a, b) => newestFirst(a.fact, b.fact)).map((p) => poRow(u.line, p.fact, p.entry, t(`bb.how.${p.entry.how}`))));
+  const toLink = views.flatMap((v) => [...v.toLink].sort((a, b) => newestFirst(a.fact, b.fact)).map((x) => poRow(null, x.fact, x.entry, '')));
+  const without = [col('budgetId'), col('name'), col('budgetHow')].map((c) => poColumns.findIndex((x) => x.header === c.header));
+  const cut = (row) => row.filter((_, i) => !without.includes(i));
+  return {
+    id: 'budgets', name: t(everyCompany ? 'rp.budgets.sheetAll' : 'rp.budgets.sheet'), columns, rows, total: totalRow(columns, rows), count: rows.length,
+    amount: Math.round(uses.reduce((n, u) => n + (u.base || 0), 0) * 100) / 100, alerts: uses.filter((u) => u.level === 'over' || u.level === 'alert' || u.orderedOver).length,
+    more: [
+      { id: 'budgetPos', name: t('rp.budgets.posSheet'), columns: poColumns, rows: linked, total: totalRow(poColumns, linked) },
+      { id: 'budgetToLink', name: t('rp.budgets.toLinkSheet'), columns: cut(poColumns), rows: toLink.map(cut), total: totalRow(cut(poColumns), toLink.map(cut)) },
+    ],
+  };
 }
 
 // The first sheet of a finance pack: what it covers, then the period's figures.
-export function summaryTable({ totals, periodText, scopeText, madeAt, coverageText = '' }) {
+export function summaryTable({ totals, periodText, scopeText, madeAt, coverageText = '', budgetsText = '' }) {
   const columns = [col('figure'), col('amount', 'money'), col('pos', 'int')];
   const c = totals.count;
   const rows = [
     [t('rp.sum.period'), periodText, ''], [t('rp.sum.scope'), scopeText, ''], [t('rp.sum.made'), madeAt, ''],
-    ...(coverageText ? [[t('rp.sum.coverage'), coverageText, '']] : []), ['', '', ''],
+    ...(coverageText ? [[t('rp.sum.coverage'), coverageText, '']] : []), ...(budgetsText ? [[t('nav.budgets'), budgetsText, '']] : []), ['', '', ''],
     [t('rp.col.ordered'), totals.ordered, c.open + c.completed], [t('rp.col.received'), totals.received, ''], [t('rp.col.toReceive'), totals.toReceive, c.open],
     [t('rp.col.released'), totals.released, ''], [t('rp.col.approval'), totals.approval, c.approval], [t('rp.col.entry'), totals.entry, c.entry],
     [t('rp.col.invoiced'), totals.invoiced, ''], [t('rp.col.notInvoiced'), totals.notInvoiced, ''],

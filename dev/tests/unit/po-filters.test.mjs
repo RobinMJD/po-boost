@@ -2,7 +2,7 @@
 // as kept (checked, one per field, never too long for the settings' sync).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { STAGE_COLUMNS } from '../../../extension/lib/stages.js';
+import { STAGE_COLUMNS, showBudgetColumn } from '../../../extension/lib/stages.js';
 import { FIELD_KINDS, FILTER_LIMITS, opsOf, filterFields, stagesOfField, cleanFilter, cleanFilters, filterTest, tooLong, valuesOf } from '../../../extension/lib/po-filters.js';
 import { viewState, sameViewState } from '../../../extension/lib/saved-views.js';
 import { t } from '../../../extension/lib/i18n.js';
@@ -21,10 +21,13 @@ const kept = (filters, stage = 'all') => {
 };
 
 test('every column of the list can be filtered on, on the tabs that have it', () => {
+  assert.ok(!filterFields('all').includes('budgetLine'), 'without a budget line: not offered');
+  showBudgetColumn(true);
   for (const [stage, columns] of Object.entries(STAGE_COLUMNS)) assert.deepEqual(filterFields(stage), columns.filter((id) => id in FIELD_KINDS), stage);
   assert.deepEqual([...new Set(Object.values(STAGE_COLUMNS).flat())].filter((id) => !FIELD_KINDS[id]), []);
   for (const id of Object.keys(FIELD_KINDS)) assert.ok(stagesOfField(id).length && opsOf(id).length, id);
   for (const op of new Set(Object.keys(FIELD_KINDS).flatMap(opsOf))) assert.notEqual(t(`af.op.${op}`), `af.op.${op}`);
+  showBudgetColumn(false);
 });
 
 test('text: contains or not, whatever the case; several PO numbers at once', () => {

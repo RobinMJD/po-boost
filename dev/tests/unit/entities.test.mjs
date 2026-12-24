@@ -62,9 +62,12 @@ describe('supplier page', () => {
 });
 
 describe('department scorecards', () => {
-  const lines = [{ id: 'b1', name: 'Finance 2026', fy: 2026, amount: 1000, dim: 'department', values: ['FINANCE'], pending: false }];
+  // A budget line of a department (its rule) and one with a PO of it (1.93); one of neither, one without an amount: not said.
+  const use = (name, share, extra = {}) => ({ line: { id: name, name, rule: null }, base: 1000, share, level: 'ok', pos: [], ...extra });
+  const budgets = [use('Finance PO', 0.4, { pos: [{ fact: { department: 'FINANCE' } }] }), use('Finance 2026', 0.9, { line: { id: 'b1', name: 'Finance 2026', rule: { dim: 'department', values: ['FINANCE'] } }, level: 'alert' }),
+    use('Legal', 0.5, { pos: [{ fact: { department: 'LEGAL' } }] }), use('No amount', null, { base: null, pos: [{ fact: { department: 'FINANCE' } }] })];
   const months = new Map([['999001|1', 'due'], ['999001|2', 'received'], ['999001|5', 'missing']]);
-  const options = { today: TODAY, fyStart: 1, periods: PERIODS, months, lines, alertPct: 90 };
+  const options = { today: TODAY, fyStart: 1, periods: PERIODS, months, budgets };
 
   it('scores each department of the period: ordered, received against time, this month\'s receipts, approvals, dormant, budgets', () => {
     const { rows } = departmentScorecards(entityFacts(STORED), options);
@@ -80,7 +83,7 @@ describe('department scorecards', () => {
     assert.equal(it.dormant.count, 0);
     assert.deepEqual([fin.count, fin.totals.ordered, fin.receipts.due, fin.receipts.missing], [1, 900, 1, 1], 'missing is due too');
     assert.deepEqual([fin.dormant.count, fin.dormant.amount], [1, 900]);
-    assert.deepEqual(fin.budgets.map((u) => [u.line.name, u.used, u.level]), [['Finance 2026', 900, 'alert']]);
+    assert.deepEqual(fin.budgets.map((u) => [u.line.name, u.level]), [['Finance 2026', 'alert'], ['Finance PO', 'ok']]);
     assert.deepEqual(it.budgets, []);
     assert.equal(fin.pace.status, 'none', 'no period known for its open PO');
   });

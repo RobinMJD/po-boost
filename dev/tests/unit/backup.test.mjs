@@ -86,7 +86,7 @@ describe('export', () => {
     const { file, skipped } = buildBackup(stored, { appVersion: '1.6.0', language: 'en', now: NOW, marks: marks.section });
     const text = toJsonText(file);
     assert.equal(skipped, 0);
-    assert.deepEqual(Object.keys(file), ['format', 'formatVersion', 'exportedAt', 'exportedWith', 'templates', 'drafts', 'sentPurchaseOrders', 'poMarks', 'budgetLines', 'recentValues', 'preferences']);
+    assert.deepEqual(Object.keys(file), ['format', 'formatVersion', 'exportedAt', 'exportedWith', 'templates', 'drafts', 'sentPurchaseOrders', 'poMarks', 'recentValues', 'preferences']);
     assert.deepEqual(file.poMarks.tags, [{ id: 'g_a', name: 'Morgan', color: 'violet' }]);
     assert.deepEqual(file.poMarks.items.map((x) => [Object.keys(x).sort().join(','), /^[0-9a-f]{64}$/.test(x.ref)]).sort(),
       [['favorite,ref,setAt,tags', true], ['period,ref,setAt', true]], 'favorites, tags and periods by fingerprint only');
@@ -165,10 +165,33 @@ describe('import', () => {
     assert.deepEqual(h0.lastSeen, { status: '2', statusLabel: 'Workflow externe', amount: 19440, received: 0, at: NOW - 3600000 });
     assert.deepEqual(updates.recentValues, { supplier: [{ code: 'SUP-TEST-1', label: 'SUP-TEST-1' }], unit: [{ code: 'J', label: 'J' }] });
     assert.deepEqual(added, {
-      templates: [t0.id], drafts: 1, sent: 1, marks: 0, marksLater: 0, marksNoRoom: 0, marksLeftOut: 0, tags: 0, tagsLeftOut: 0, budgets: 0, notes: 0, followups: 0, owners: 0, recent: 2,
+      templates: [t0.id], drafts: 1, sent: 1, marks: 0, marksLater: 0, marksNoRoom: 0, marksLeftOut: 0, tags: 0, tagsLeftOut: 0, budgets: 0, budgetLinks: 0, notes: 0, followups: 0, owners: 0, recent: 2,
       language: null, startPage: null, interface: null,
     });
     assert.ok(!('settings' in updates), 'the language is left as it is unless ticked');
+  });
+
+  it('budget lines and the POs linked to them come back; an older backup\'s own lines and budget file become lines (1.93)', () => {
+    const stored = {
+      budgetBook: { v: 1, lines: [{ id: 'BL-1', name: 'Run', costCenter: 'CC-TEST', years: { 2026: { budget: 1000, forecast: 1200 } } }] },
+      budgetLinks: { v: 1, pos: { '999001|1': { parts: [{ id: 'BL-1', share: 0.5, fy: 2026 }], at: NOW } } },
+    };
+    const { file } = buildBackup(stored, { now: NOW });
+    const plan = planImport(roundTrip(file), {}, { now: NOW, unlocked: true });
+    const { updates, added } = applyImport(plan, { ...everything(plan), budgets: true }, {}, { now: NOW });
+    assert.deepEqual([added.budgets, added.budgetLinks], [1, 1]);
+    assert.deepEqual([updates.budgetBook.lines[0].name, updates.budgetBook.lines[0].years[2026]], ['Run', { budget: 1000, forecast: 1200 }]);
+    assert.deepEqual(updates.budgetLinks.pos['999001|1'].parts, [{ id: 'BL-1', share: 0.5, fy: 2026 }]);
+    const here = { budgetBook: { v: 1, lines: [{ id: 'bl_1', name: 'Mine', years: { 2026: { budget: 5 } } }] }, budgetLinks: { v: 1, pos: { '999001|1': { parts: [{ id: 'OTHER', share: 1 }], at: 1 } } } };
+    const again = applyImport(planImport(roundTrip(file), here, { now: NOW, unlocked: true }), { templates: new Set(), budgets: true }, here, { now: NOW });
+    assert.deepEqual([again.updates.budgetBook.lines[0].name, again.updates.budgetBook.lines[0].years[2026]], ['Mine', { budget: 5, forecast: 1200 }], 'completed, never replaced');
+    assert.ok(!again.updates.budgetLinks, 'a link made here stays');
+
+    const older = { ...roundTrip(file), budgetLines: [{ id: 'b_1', name: 'Digital', fy: 2026, amount: 900, dim: 'costCenter', values: ['CC-TEST'], pending: true }], budgetFile: { name: 'b.csv', year: '2026', lines: [{ id: 'BL-9', label: 'Old file', amount: 50 }] } };
+    delete older.budgetBook;
+    delete older.budgetLinks;
+    const old = planImport(older, {}, { now: NOW, unlocked: true });
+    assert.deepEqual(old.budgets.lines.map((l) => [l.id, l.years[2026].budget, l.rule?.dim ?? null]), [['Digital', 900, 'costCenter'], ['BL-9', 50, null]]);
   });
 
   it('keeps why the PO has several lines, their budget years and their own names; the item\'s name is worked out again', () => {

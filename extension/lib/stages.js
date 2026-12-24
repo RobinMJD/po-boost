@@ -219,8 +219,9 @@ export function closedLife(e) {
 
 // The columns each stage can show (in the order offered), those it shows until the user chooses (settings.columns), and
 // those always shown: the PO, its description, and where it stands at that stage (its actions hang there).
-// 'owner' (1.66): the PO's owner (lib/owner.js ownerOf), its requester when none is set.
-const COMMON = ['company', 'currency', 'amountInCurrency', 'owner', 'supplierCode', 'createdBy', 'requester', 'department', 'costCenter', 'project', 'nature', 'manualReceipt'];
+// 'owner' (1.66): the PO's owner (lib/owner.js ownerOf), its requester when none is set. 'budgetLine' (1.93): the user's
+// budget lines the PO is on, offered while they have some (offeredColumns).
+const COMMON = ['company', 'currency', 'amountInCurrency', 'owner', 'supplierCode', 'createdBy', 'requester', 'department', 'costCenter', 'project', 'nature', 'budgetLine', 'manualReceipt'];
 export const STAGE_COLUMNS = Object.freeze({
   approval: Object.freeze(['number', 'description', 'supplier', 'amount', 'date', 'approval', 'waiting', 'approver', 'realizationDate', ...COMMON]),
   active: Object.freeze(['number', 'description', 'supplier', 'amount', 'received', 'month', 'remaining', 'invoiced', 'lastReceipt', 'lastReceiptBy', 'date',
@@ -255,10 +256,17 @@ function cleanColumns(stage, ids) {
 let severalCompanies = false;
 export const showCompanyColumn = (on) => { severalCompanies = !!on; };
 
+// Whether the user has budget lines (1.93, ui/budgets-state.js): the lists then offer the PO's. A column or an export kept
+// with it stays as chosen, and shows again with them.
+let budgetColumn = false;
+export const showBudgetColumn = (on) => { budgetColumn = !!on; };
+const offered = (id) => id !== 'budgetLine' || budgetColumn;
+export const offeredColumns = (stage) => STAGE_COLUMNS[stage].filter(offered);
+
 // The columns stage `stage` shows (settings.columns, else its default ones: with the company while several are listed).
 export function columnsOf(settings, stage) {
   const saved = settings?.columns?.[stage];
-  if (Array.isArray(saved)) return cleanColumns(stage, saved);
+  if (Array.isArray(saved)) return cleanColumns(stage, saved).filter(offered);
   const ids = [...DEFAULT_COLUMNS[stage]];
   if (severalCompanies) ids.splice(2, 0, 'company');
   return ids;

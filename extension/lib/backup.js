@@ -29,8 +29,10 @@ import { savedViewsSetting } from './saved-views.js';
 import { columnsSetting, exportColumnsSetting } from './stages.js';
 import { readMarksSection, mapTags, mergeMarks, addPending, marksOf, newSalt, FINGERPRINT } from './marks.js';
 import { receiptMonthsOf } from './receipt-months.js';
-import { budgetLinesOf, budgetLinesForFile, readBudgetLines, planBudgetLines } from './budgets.js';
-import { BUDGET_KEYS, budgetFileForBackup, readBudgetFileBackup, planBudgetFile } from './budget-ledger.js';
+import { readBudgetLines } from './budgets.js';
+import { readBudgetFileBackup } from './budget-ledger.js';
+import { BOOK_KEYS, bookForFile, linksForFile, readBook, readLinks, linesFromOld, addMissingLines, addMissingLinks, bookOf, linksOf, idKey } from './budget-book.js';
+import { financeOf, fiscalYear } from './insights.js';
 import { notesMapOf, compactPoNotes, MAX_NOTES, MAX_NOTE } from './po-notes.js';
 import { followupsOf, followupsForFile, readFollowups, compactFollowups, MAX_FOLLOWUPS } from './followups.js';
 import { localOwnersOf, ownersForFile, readOwnersSection, MAX_LOCAL_OWNERS } from './owner.js';
@@ -287,10 +289,10 @@ export function buildBackup(stored, { appVersion = '', language = 'en', now = Da
     drafts: readable(drafts, (x, w) => readDraft(x, w, now), 'drafts', check),
     sentPurchaseOrders: readable(sends, (x, w) => readSent(x, w, now), 'sent', check),
     poMarks: marks || { hash: FINGERPRINT, salt: newSalt(), tags: [], items: [] },
-    // The user's budget lines (Budgets): names, fiscal years, amounts and the codes they cover; no PO.
-    budgetLines: budgetLinesForFile(stored[KEYS.budgets]),
-    // The user's budget file (1.80, Budgets → Import my budget file…): budget line IDs, labels and amounts.
-    ...(budgetFileForBackup(stored[BUDGET_KEYS.file]) ? { budgetFile: budgetFileForBackup(stored[BUDGET_KEYS.file]) } : {}),
+    // The user's budget lines (1.93, Budgets): IDs, names, cost centres, amounts by fiscal year; and the POs linked to them by
+    // hand. Backups before 1.93 have `budgetLines` and `budgetFile` instead: still read.
+    ...(bookOf(stored[BOOK_KEYS.book]).lines.length ? { budgetBook: bookForFile(stored[BOOK_KEYS.book]) } : {}),
+    ...(Object.keys(linksOf(stored[BOOK_KEYS.links]).pos).length ? { budgetLinks: linksForFile(stored[BOOK_KEYS.links]) } : {}),
     ...(notes && Object.keys(notesMapOf(stored[KEYS.poNotes])).length ? { poNotes: notesForFile(stored[KEYS.poNotes]) } : {}),
     ...(followups && Object.keys(followupsOf(stored[KEYS.followups])).length ? { poFollowups: followupsForFile(stored[KEYS.followups]) } : {}),
     ...(Object.keys(localOwnersOf(stored[KEYS.owners])).length ? { poOwners: ownersForFile(stored[KEYS.owners]) } : {}),
@@ -587,7 +589,7 @@ function readCurrent(file, now) {
     exportedWith: about(file.exportedWith),
     templates: list(file.templates, 'templates', MAX.templates).map((x, i) => readTemplate(x, { part: 'templates', index: i + 1 }, now, { company: backup })),
   };
-  if (!backup) return { ...head, drafts: [], sent: [], marks: null, budgets: [], budgetFile: null, notes: [], followups: [], owners: [], recent: {}, language: null, startPage: null, interface: null };
+  if (!backup) return { ...head, drafts: [], sent: [], marks: null, budgets: [], budgetFile: null, budgetBook: [], budgetLinks: {}, notes: [], followups: [], owners: [], recent: {}, language: null, startPage: null, interface: null };
   return {
     ...head,
     drafts: list(file.drafts, 'drafts', MAX.drafts).map((x, i) => readDraft(x, { part: 'drafts', index: i + 1 }, now)),
@@ -595,6 +597,8 @@ function readCurrent(file, now) {
     marks: readMarksSection(file.poMarks, { fail, readDate: (v, where) => readDate(v, where, now) }),
     budgets: readBudgetLines(file.budgetLines, { fail }),
     budgetFile: readBudgetFileBackup(file.budgetFile, { fail }),
+    budgetBook: readBook(file.budgetBook, { fail }),
+    budgetLinks: readLinks(file.budgetLinks, { fail }),
     notes: readNotes(file.poNotes, now),
     followups: readFollowups(file.poFollowups, { fail, readDate: (v, where) => readDate(v, where, now) }),
     owners: readOwnersSection(file.poOwners, { fail, readDate: (v, where) => readDate(v, where, now) }),
@@ -669,6 +673,21 @@ function planTemplates(fileTemplates, current) {
   });
 }
 
+// The budget lines and links a file adds (`data` null: none): { lines, links } as read, and how many are new, completed,
+// already here, or beyond what is kept.
+function planBudgets(data, current, now) {
+  const { fyStart } = financeOf(current[KEYS.settings]);
+  const fy = fiscalYear(todayIso(new Date(now)), fyStart).first;
+  const own = data?.budgetBook || [];
+  const have = new Set(own.map((l) => idKey(l.id)));
+  const older = data ? linesFromOld({ lines: data.budgets, file: data.budgetFile, fy }).filter((l) => !have.has(idKey(l.id))) : [];
+  const lines = [...own, ...older];
+  const links = data?.budgetLinks || {};
+  const a = addMissingLines(current[BOOK_KEYS.book], lines, now);
+  const b = addMissingLinks(current[BOOK_KEYS.links], links, now);
+  return { lines, links, added: a.added, filled: a.filled, present: a.present, full: a.full, linksAdded: b.added, linksPresent: b.present, any: a.added + a.filled + b.added > 0 };
+}
+
 // What importing `file` would add to this browser (`current`: store.getAll()), for the import dialog to show.
 // `scope`: 'all' (Settings) or 'templates' (the Templates page takes the templates of any PO Boost file).
 // `language`: the one PO Boost shows now. `unlocked`: `file` is the backup a protected file held (see readExport).
@@ -679,7 +698,7 @@ export function planImport(file, current = {}, { scope = 'all', language = null,
     inFile: {
       templates: data.templates.length, drafts: data.drafts.length, sent: data.sent.length,
       marks: data.marks ? data.marks.items.length + data.marks.tags.length : 0,
-      budgets: data.budgets.length + (data.budgetFile ? data.budgetFile.lines.length : 0),
+      budgets: data.budgetBook.length + data.budgets.length + (data.budgetFile ? data.budgetFile.lines.length : 0) + Object.keys(data.budgetLinks).length,
       notes: data.notes.length,
       followups: data.followups.length,
       owners: data.owners.length,
@@ -693,10 +712,9 @@ export function planImport(file, current = {}, { scope = 'all', language = null,
     // matched once Talentia shows them.
     marks: scope !== 'templates' && data.marks && (data.marks.items.length || data.marks.tags.length)
       ? { tags: data.marks.tags, items: data.marks.items, matches: [] } : null,
-    // Budget lines: those of a name and fiscal year this browser does not have yet.
-    budgets: scope !== 'templates' ? planBudgetLines(data.budgets, current[KEYS.budgets]) : { add: [], present: 0, full: 0 },
-    // The budget file (1.80): added when this browser has none, never replacing one.
-    budgetFile: scope !== 'templates' ? planBudgetFile(data.budgetFile, current[BUDGET_KEYS.file]) : planBudgetFile(null),
+    // Budget lines (1.93): those of an ID this browser does not have, and what its own lack (a name, a year's amount); then the
+    // POs linked by hand that are not here. An older backup's lines and file are read as lines.
+    budgets: scope !== 'templates' ? planBudgets(data, current, now) : planBudgets(null, current, now),
     // Notes on POs (1.55): those of a PO with no note here are added; a note here is never replaced (`differ`: the file's
     // says something else, kept as it is here).
     notes: { add: [], present: 0, differ: 0 },
@@ -795,7 +813,7 @@ export function applyImport(plan, choice, current, { now = Date.now(), newId = r
   // for room (MARK_LIMITS.pos followed), `marksLeftOut` found no room at all, `tagsLeftOut` neither (MARK_LIMITS.tags).
   const added = {
     templates: [], drafts: 0, sent: 0, marks: 0, marksLater: 0, marksNoRoom: 0, marksLeftOut: 0, tags: 0, tagsLeftOut: 0,
-    budgets: 0, notes: 0, followups: 0, owners: 0, recent: 0, language: null, startPage: null, interface: null,
+    budgets: 0, budgetLinks: 0, notes: 0, followups: 0, owners: 0, recent: 0, language: null, startPage: null, interface: null,
   };
 
   const chosen = plan.templates.filter((x) => x.status === 'new' && choice.templates?.has(x.key));
@@ -880,15 +898,13 @@ export function applyImport(plan, choice, current, { now = Date.now(), newId = r
     }
   }
 
-  if (choice.budgets && plan.budgets?.add.length) {
-    const cur = budgetLinesOf(current[KEYS.budgets]);
-    const fresh = plan.budgets.add.map((l) => ({ ...l, id: newId('b'), at: now }));
-    updates[KEYS.budgets] = { v: 1, lines: [...cur, ...fresh] };
-    added.budgets = fresh.length;
-  }
-  if (choice.budgets && plan.budgetFile?.add && !current[BUDGET_KEYS.file]) {
-    updates[BUDGET_KEYS.file] = { v: 1, ...plan.budgetFile.add, at: now };
-    added.budgets += plan.budgetFile.add.lines.length;
+  if (choice.budgets && plan.budgets?.any) {
+    const lines = addMissingLines(current[BOOK_KEYS.book], plan.budgets.lines, now);
+    const links = addMissingLinks(current[BOOK_KEYS.links], plan.budgets.links, now);
+    if (lines.added || lines.filled) updates[BOOK_KEYS.book] = lines.book;
+    if (links.added) updates[BOOK_KEYS.links] = links.links;
+    added.budgets = lines.added + lines.filled;
+    added.budgetLinks = links.added;
   }
 
   if (choice.notes && plan.notes?.add.length) {

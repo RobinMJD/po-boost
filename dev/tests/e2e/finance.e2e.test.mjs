@@ -480,22 +480,9 @@ test('month-end closing pack: one Excel file for the month being closed, or anot
 
 test('forecast: each department and budget line at year end at the current pace, at risk past the alert level, in the finance pack', async () => {
   // A budget line for IT_INFRA, well below what it already commits.
-  await app.evaluate((fy) => chrome.storage.local.set({ budgetLines: { v: 1, lines: [
-    { id: 'b_infra', name: 'Infrastructure', fy, amount: 2000, dim: 'department', values: ['IT_INFRA'], pending: true, at: 1 },
+  await app.evaluate((fy) => chrome.storage.local.set({ budgetBook: { v: 1, lines: [
+    { id: 'Infrastructure', name: '', costCenter: '', years: { [fy]: { budget: 2000, forecast: null } }, rule: { dim: 'department', values: ['IT_INFRA'] }, pending: true, at: 1 },
   ] } }), now.getFullYear());
-  await app.getByTestId('nav-budgets').click();
-  const line = app.getByTestId('bd-line');
-  await line.waitFor({ timeout: 20000 });
-  const forecast = line.getByTestId('bd-forecast');
-  assert.equal(await forecast.getAttribute('data-risk'), 'over');
-  assert.equal(await forecast.getByTestId('bd-forecast-risk').innerText(), 'Over budget');
-  assert.match(await forecast.getAttribute('data-tip'), /^Received €[\d,.]+ ÷ \d+% of the year \(gone: \d+%\) = €[\d,.]+, plus €[\d,.]+ committed beyond that: €[\d,.]+ at year end, for a budget of €2,000\.00$/);
-  await line.getByTestId('bd-committed-open').click();
-  await drillOf().waitFor();
-  assert.ok((await drillRows()).includes('97102'));
-  await closeDrill();
-  assert.deepEqual(await auditUi(), [], 'budgets forecast');
-  await shot('bd-forecast');
   // The overview: each department, against the lines naming it alone.
   await app.getByTestId('nav-overview').click();
   const card = app.getByTestId('ov-forecast');
@@ -516,7 +503,7 @@ test('forecast: each department and budget line at year end at the current pace,
   assert.equal(await report.getByTestId('rp-meta').innerText(), '3 rows · 2 at risk', 'the line, and IT_INFRA it names alone');
   const pack = await workbook(await download(() => app.getByTestId('rp-pack').click()));
   assert.ok(sheetsOf(pack).includes('Year-end forecast'));
-  await app.evaluate(() => chrome.storage.local.remove('budgetLines'));
+  await app.evaluate(() => chrome.storage.local.remove('budgetBook'));
   assert.deepEqual(scriptErrors, []);
 });
 

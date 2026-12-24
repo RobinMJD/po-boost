@@ -30,7 +30,9 @@ import {
 import { readUserDirectory } from './lib/talentia/users.js';
 import { setPeople, peopleEvents } from './ui/people.js';
 import { renewHiddenMapOf, withRenewHidden } from './lib/renew.js';
-import { recordVdocBudgets } from './lib/budgets.js';
+import { createBudgets } from './ui/budgets-state.js';
+import { BOOK_KEYS } from './lib/budget-book.js';
+import { BUDGET_KEYS } from './lib/budget-ledger.js';
 import { todayIso } from './lib/format.js';
 import { GROUPS, pageOn, pageOf, isPage, isOn, menuPages, menuIdOf, hrefOf, hasChosenView, sameInterface } from './lib/features.js';
 import { openWelcome } from './ui/welcome.js';
@@ -437,6 +439,7 @@ function applySettings(next) {
   const before = ctx.settings;
   ctx.settings = { ...ctx.settings, ...(next && typeof next === 'object' ? next : {}) };
   applyFlags();
+  ctx.budgets.sync();
   if (welcome?.open && hasChosenView(ctx.settings)) welcome.close();
   // Saved views changed (here or in another tab): the menu's pinned ones follow (1.66).
   if (JSON.stringify(before.savedViews ?? null) !== JSON.stringify(ctx.settings.savedViews ?? null)) renderNav();
@@ -659,8 +662,6 @@ ctx.vdoc = new VdocService({
     get: () => store.get(store.KEYS.vdocDocs, {}),
     merge: (updates) => store.update(store.KEYS.vdocDocs, (all) => pruneKnown({ ...all, ...updates }), {}),
   },
-  // Each PO page VDoc shows has its budgets: kept as last seen, for the Budgets page.
-  onDocument: (doc) => store.update(store.KEYS.vdocBudgets, (v) => recordVdocBudgets(v, doc) || v, null).catch(() => {}),
 });
 // How old what PO Boost shows is, in the top bar, with a Refresh of each source (1.66, ui/freshness.js).
 ctx.freshness = createFreshness(ctx);
@@ -787,10 +788,14 @@ ctx.ownerEvents.addEventListener('change', debounce(() => {
 const scanOwners = () => { if (!ctx.service.receptionLoading) whenShown('owners', () => ctx.ownership.scan()); };
 ctx.service.addEventListener('orders', scanOwners);
 ctx.service.addEventListener('closed', scanOwners);
+// The user's budget lines (1.93, ui/budgets-state.js): the pages they show on follow them.
+ctx.budgets = createBudgets(ctx, store);
+ctx.budgets.addEventListener('change', () => dataChanged('ledger', ctx.budgets.keys));
 store.onChange((changes) => {
   if (store.isReset(changes)) return;
   ctx.ownership.follow(changes);
   ctx.links.follow(changes);
+  ctx.budgets.follow(changes);
 });
 
 // Talentia's POs received in full and closed POs, read (1.52): the pages showing them follow. The ledger keeps what those
@@ -1124,7 +1129,7 @@ store.onChange((changes) => {
   }
   if (changes[store.KEYS.journals]) ctx.onJournalChange?.();
   const written = (keys) => keys.filter((key) => changes[key]);
-  const ledgerKeys = written([store.KEYS.ledger, store.KEYS.vdocBudgets, store.KEYS.budgets]);
+  const ledgerKeys = written([store.KEYS.ledger]);
   if (ledgerKeys.length) dataChanged('ledger', ledgerKeys);
   if (changes[store.KEYS.receiptMonths]) {
     ctx.receiptMonths = receiptMonthsOf(changes[store.KEYS.receiptMonths].newValue);
@@ -1208,6 +1213,11 @@ for (const type of ['dragover', 'drop']) {
   ctx.keptCompanyChoices = keptChoices?.origin === CONFIG.baseUrl && Array.isArray(keptChoices.list) ? keptChoices.list : [];
   await ctx.ownership.load().catch(() => {});
   await ctx.links.load().catch(() => {});
+  // The demo's budget lines (1.93), once per demo.
+  if (DEMO?.budgets && (await store.get(BOOK_KEYS.book, undefined)) === undefined) {
+    await Promise.all([[BOOK_KEYS.book, DEMO.budgets.book], [BOOK_KEYS.links, DEMO.budgets.links], [BUDGET_KEYS.poLines, DEMO.budgets.poLines]].map(([k, v]) => store.set(k, v))).catch(() => {});
+  }
+  await ctx.budgets.load().catch(() => {});
   // The lists as last read, shown at once until read again (1.66).
   await installLastLists(ctx, { origin: CONFIG.baseUrl }).catch(() => {});
   followCompanies();

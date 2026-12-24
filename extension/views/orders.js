@@ -1556,7 +1556,7 @@ export function renderOrders(ctx, root) {
   let ordersTimer = null;
   // What this page shows of the browser's data (kept, or held by app.js), and when it last began reading it.
   const READS = new Set([store.KEYS.history, store.KEYS.drafts, store.KEYS.journals, store.KEYS.periods, store.KEYS.marks, store.KEYS.ledger,
-    store.KEYS.receiptMonths, store.KEYS.receiptLocks, store.KEYS.people]);
+    store.KEYS.receiptMonths, store.KEYS.receiptLocks, store.KEYS.people, ...ctx.budgets.keys]);
   ctx.onSessionChange = () => renderAll();
   ctx.onOrdersChange = () => {
     if (loading) return;

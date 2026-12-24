@@ -14,9 +14,6 @@ export { vdocDocumentPath, isFinalVdocState, isMailVdocStage };
 export const VDOC_SIGN_IN = '/vdoc/navigation/openid-connect-auth';
 const VDOC_PLUGIN = '/vdoc/easysite/workplace/plugin:sys.process/edit-document/';
 const MAX_DOCUMENTS = 12;
-// Budgets › Update from VDoc (1.44): order pages read at most, one after the other, a short pause between two.
-export const MAX_BUDGET_PAGES = 60;
-const BUDGET_PAUSE_MS = 150;
 const KEEP_MS = 180 * 24 * 3600 * 1000;
 // A listed PO's document is remembered again when its document or state changed, or once a day (1.64.1): not every read.
 const RECALL_MS = 24 * 3600 * 1000;
@@ -65,10 +62,8 @@ const statusOf = (err) => (err?.kind === ErrorKind.SIGNED_OUT ? 'signed_out'
 export class VdocService extends EventTarget {
   // known: { get(): Promise<{ [poNumber]: { docId, state, at } }>, merge(updates) } remembers each PO's VDoc document
   // (merge only writes the given POs, see pruneKnown).
-  // `onDocument(doc)`: called with each order page read (its budget figures are kept: lib/budgets.js).
-  constructor({ baseUrl, fetchImpl, log, known, onDocument = null } = {}) {
+  constructor({ baseUrl, fetchImpl, log, known } = {}) {
     super();
-    this.onDocument = onDocument;
     this.enabled = !!baseUrl && !!vdocSettings();
     this.http = this.enabled ? createTransport({ baseUrl, fetchImpl, log, name: 'VDoc' }) : null;
     this.origin = baseUrl ? new URL(baseUrl).origin : '';
@@ -80,7 +75,6 @@ export class VdocService extends EventTarget {
     this.pending = new Set();
     this.loading = null;
     this.readAt = 0;
-    this.keeping = Promise.resolve();
   }
 
   approval(poNumber) {
@@ -247,62 +241,7 @@ export class VdocService extends EventTarget {
 
   async readDocument(docId) {
     if (!/^\d+$/.test(String(docId ?? ''))) return null;
-    const doc = parseVdocDocument(await this.page(vdocDocumentPath(docId), null, 'VDoc order page'));
-    if (doc?.ok) {
-      try {
-        const kept = this.onDocument?.(doc);
-        this.keeping = Promise.all([this.keeping, kept]).catch(() => {});
-      } catch { /* what is kept never stops a read */ }
-    }
-    return doc;
-  }
-
-  // Every budget VDoc can show (1.44, Budgets › Update from VDoc): the order pages of the POs VDoc lists and of those
-  // PO Boost knows the page of, one per `groupOf(poNumber)` (POs of one company, year, cost centre, project and nature
-  // show the same budgets; null: a group of its own), the newest PO of each, at most `max` pages. Each page read keeps its budgets
-  // (`onDocument`). `onProgress({ done, total })`. Returns { status, read, failed, total, left } (`left`: groups beyond
-  // `max`), with `status` VDoc's when it could not be read.
-  async readBudgets({ groupOf = () => null, onProgress = () => {}, max = MAX_BUDGET_PAGES, pauseMs = BUDGET_PAUSE_MS } = {}) {
-    const out = (status, extra = {}) => ({ status, read: 0, failed: 0, total: 0, left: 0, ...extra });
-    if (!this.enabled) return out('disabled');
-    const st = await this.refresh({ force: true });
-    if (st.status !== 'ok') return out(st.status);
-    const docs = new Map();
-    const docOf = (po, docId) => { if (/^\d+$/.test(po) && /^\d+$/.test(String(docId ?? ''))) docs.set(po, String(docId)); };
-    for (const [po, k] of Object.entries(await this.known.get().catch(() => ({})))) docOf(po, k?.docId);
-    for (const [po, entry] of this.approvals) docOf(po, entry?.docId);
-    const groups = new Set();
-    const picked = [];
-    for (const po of [...docs.keys()].sort((a, b) => Number(b) - Number(a))) {
-      const g = groupOf(po);
-      const key = g ? `g:${g}` : `po:${po}`;
-      if (groups.has(key)) continue;
-      groups.add(key);
-      picked.push(po);
-    }
-    const list = picked.slice(0, max);
-    const left = picked.length - list.length;
-    let read = 0;
-    let failed = 0;
-    onProgress({ done: 0, total: list.length });
-    for (const po of list) {
-      try {
-        const doc = await this.readDocument(docs.get(po));
-        if (doc?.ok) read += 1;
-        else failed += 1;
-      } catch (err) {
-        if (err?.kind === ErrorKind.SIGNED_OUT) {
-          this.changed({ status: 'signed_out', message: err.message, i18n: err.i18n || null, at: Date.now() });
-          await this.keeping;
-          return out('signed_out', { read, failed, total: list.length, left });
-        }
-        failed += 1;
-      }
-      onProgress({ done: read + failed, total: list.length });
-      if (pauseMs && read + failed < list.length) await new Promise((resolve) => setTimeout(resolve, pauseMs));
-    }
-    await this.keeping;
-    return out('ok', { read, failed, total: list.length, left });
+    return parseVdocDocument(await this.page(vdocDocumentPath(docId), null, 'VDoc order page'));
   }
 
   // Everything VDoc shows for one PO (PO details):

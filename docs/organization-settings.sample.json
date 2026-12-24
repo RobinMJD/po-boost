@@ -72,9 +72,6 @@
     "lineRef": {
       "pattern": "^BL-\\d{5}$",
       "searchLabels": true
-    },
-    "vdoc": {
-      "app": "budget-follow-up-0"
     }
   },
   "articleGuide": {

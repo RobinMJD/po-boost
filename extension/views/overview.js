@@ -18,7 +18,9 @@ import { columnChart, barList, ring, legend } from '../ui/charts.js';
 import { displayMoney, displayDate, displayDateTime, todayIso, numberFormat, dateFormat, localeOf } from '../lib/format.js';
 import { hrefOf, isOn } from '../lib/features.js';
 import { openPoDetails } from './po-details.js';
-import { budgetLinesOf, budgetAlerts, departmentForecast } from '../lib/budgets.js';
+import { departmentForecast } from '../lib/budgets.js';
+import { ruleAmounts } from '../lib/budget-book.js';
+import { watchWords, everyCompanyNote } from '../ui/budget-line.js';
 import { periodPicker, periodName } from '../ui/period-picker.js';
 import { openPoDrill } from '../ui/po-drill.js';
 import { entityLink, entityHref, entityOn } from '../ui/entity-link.js';
@@ -67,7 +69,6 @@ export function renderOverview(ctx, root) {
   const CHOICES = ['overview.scope', 'overview.period', 'overview.dim', 'overview.state', 'overview.compare', 'overview.leadBy'];
   let stored = null;
   let periods = {};
-  let budgets = null;
   let loaded = false;
   let seq = 0;
   let destroyed = false;
@@ -127,7 +128,7 @@ export function renderOverview(ctx, root) {
     const print = h('button', { type: 'button', class: 'btn', 'data-testid': 'ov-print', title: t('ov.printTip'), onclick: () => window.print() }, icon('printer', { size: 16 }), t('ov.print'));
     return h('div', { class: 'page-head' }, h('div', null, h('h1', null, t('ov.title'), ' ', guideLink('overview')), h('p', null, t('ov.subtitle'))),
       h('div', { class: 'head-actions no-print' }, refresh,
-        isOn(ctx.settings, 'reports') ? exportButton(ctx, { testId: 'ov-export', csv: false, companies: ctx.financePicks, confirm: () => confirmMissing(financeMissing(ctx, stored)), build: () => financePack(ctx, { ledger: stored, budgets, scope, period, state }) }) : null,
+        isOn(ctx.settings, 'reports') ? exportButton(ctx, { testId: 'ov-export', csv: false, companies: ctx.financePicks, confirm: () => confirmMissing(financeMissing(ctx, stored, { budgets: true })), build: () => financePack(ctx, { ledger: stored, scope, period, state }) }) : null,
         print));
   }
 
@@ -218,17 +219,13 @@ export function renderOverview(ctx, root) {
     return out;
   }
 
-  // Budget lines at the alert level or over (Budgets): said first, with the way to them.
+  // Budget lines at the alert level or over, or with more ordered than they have (Budgets): said first, with the way to them.
   function budgetBanner() {
-    if (!isOn(ctx.settings, 'budgets') || !budgets) return null;
-    const prefs = financeOf(ctx.settings);
-    const today = todayIso();
-    const all = insights(stored, { today, scope: 'all', period: 'all', fyStart: prefs.fyStart, company: ctx.financeCompany() }).facts;
-    const alerts = budgetAlerts(budgetLinesOf(budgets), all, { fyStart: prefs.fyStart, today, alertPct: prefs.alertPct });
+    const alerts = ctx.budgets.alerts(stored);
     if (!alerts.length) return null;
-    const list = alerts.slice(0, 3).map((a) => `${a.line.name} (${pct(a.share)})`).join(', ');
+    const list = `${alerts.slice(0, 3).map((u) => watchWords(ctx, u)).join(', ')}${alerts.length > 3 ? '…' : ''}`;
     return h('a', { class: `banner ${alerts.some((a) => a.level === 'over') ? 'bad' : 'warn'} ov-budgets no-print`, href: hrefOf('budgets'), 'data-testid': 'ov-budgets' },
-      icon('target'), h('div', { class: 'grow' }, tn('ov.budgets', alerts.length, { list, pct: pct(prefs.alertPct / 100) })), icon('arrowRight', { size: 16 }));
+      icon('target'), h('div', { class: 'grow' }, tn('ov.budgets', alerts.length, { list }), everyCompanyNote(ctx)), icon('arrowRight', { size: 16 }));
   }
 
   // 1.66: the name of what the period is compared with, and a figure's change since (its amount then on hover, and for
@@ -468,13 +465,13 @@ export function renderOverview(ctx, root) {
   }
 
   // Forecast (1.66): each department's year-end projection this fiscal year at the current pace (lib/budgets.js
-  // projection), against the budget lines naming it alone (Budgets on); at risk from the alert level. Of the scope shown,
+  // projection), against the budget lines whose rule names it alone (Budgets on); at risk from the alert level. Of the scope shown,
   // whatever the period; its POs open from its name.
   function forecastCard() {
     const prefs = financeOf(ctx.settings);
     const today = todayIso();
     const facts = insights(stored, { today, scope, period: 'fy', fyStart: prefs.fyStart, company: ctx.financeCompany(), also: financeAlso(ctx, scope) }).facts;
-    const lines = isOn(ctx.settings, 'budgets') ? budgetLinesOf(budgets) : [];
+    const lines = ctx.budgets.active ? ruleAmounts(ctx.budgets.book.lines) : [];
     const list = departmentForecast(facts, { fyStart: prefs.fyStart, today, lines, alertPct: prefs.alertPct });
     if (!list.length) return null;
     const year = list[0].year;
@@ -499,6 +496,7 @@ export function renderOverview(ctx, root) {
           h('td', { class: 'num', 'data-tip': method(d) }, big(d.projection), h('span', { class: 'sr-only' }, ` (${method(d)})`),
             d.risk && d.risk !== 'ok' ? h('span', { class: `ov-fc-risk ${d.risk}`, 'data-testid': 'ov-forecast-risk' }, t(`ov.fc.risk.${d.risk}`)) : null),
           h('td', { class: 'num' }, d.budget ? big(d.budget) : '—'))))),
+      rows.some((d) => d.budget) ? everyCompanyNote(ctx) : null,
       list.length > rows.length ? h('div', { class: 'help' }, tn('ov.more', list.length - rows.length)) : null);
   }
 
@@ -518,10 +516,9 @@ export function renderOverview(ctx, root) {
 
   async function load() {
     const my = ++seq;
-    const [ledger, saved, lines] = await Promise.all([store.get(store.KEYS.ledger, null), store.get(store.KEYS.periods, {}), store.get(store.KEYS.budgets, null)]);
+    const [ledger, saved] = await Promise.all([store.get(store.KEYS.ledger, null), store.get(store.KEYS.periods, {})]);
     if (my !== seq || destroyed) return;
     stored = ledger;
-    budgets = lines;
     periods = saved || {};
     loaded = true;
     render();

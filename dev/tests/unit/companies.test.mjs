@@ -5,7 +5,7 @@ import {
   companyPicks, migratedPicks, migrateCompanyFilters, picksIn, pickedScope, togglePick, pickTest,
 } from '../../../extension/lib/companies.js';
 import { usePrefsStorage, recall, remember, PREFS_KEY } from '../../../extension/lib/prefs-memory.js';
-import { recordOrders, fullListAt, ledgerOf } from '../../../extension/lib/ledger.js';
+import { recordOrders, fullListAt, fullListOfAll, ledgerOf } from '../../../extension/lib/ledger.js';
 import { fullListDue } from '../../../extension/lib/list-snapshot.js';
 import { stillListed } from '../../../extension/lib/po-key.js';
 import { columnsOf, showCompanyColumn } from '../../../extension/lib/stages.js';
@@ -71,6 +71,9 @@ describe('the companies a user may list (1.71)', () => {
     assert.equal(fullListAt(full, '999001,999003'), null, 'one of them never read in full');
     full = recordOrders(full, [], { company: '999003', complete: true, lists: 'closed', now: NOW + 5000 });
     assert.equal(fullListAt(full, '999001,999003'), NOW, 'the oldest of theirs');
+    assert.equal(fullListOfAll(full, '999001,999003'), NOW, 'every company: those read here and those of the POs kept');
+    const known = recordOrders(full, [po('999005', 9)], { now: NOW + 5500 });
+    assert.equal(fullListOfAll(known, '999001,999003'), null, 'a PO is known of a company never read in full');
     assert.equal(fullListDue({ company: '999001,999003', ledger: full, now: NOW + 6000 }), null);
     assert.equal(fullListDue({ company: '999001,999004', ledger: full, now: NOW + 6000 }), 'never');
   });

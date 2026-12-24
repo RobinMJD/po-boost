@@ -9,7 +9,7 @@ import { h, icon, keepFocus } from './dom.js';
 import { openModal, toast, busyClick } from './components.js';
 import { t, tn, getLanguage } from '../lib/i18n.js';
 import { displayNumber } from '../lib/format.js';
-import { STAGE_COLUMNS, columnsOf, exportColumnsOf, withExportColumns } from '../lib/stages.js';
+import { offeredColumns, columnsOf, exportColumnsOf, withExportColumns } from '../lib/stages.js';
 import { COLUMNS, exportTable } from './po-columns.js';
 import { saveTables } from './exports.js';
 import { recall, remember } from '../lib/prefs-memory.js';
@@ -42,7 +42,10 @@ export function exportOrdersDialog(ctx, { stage, rows, name, env, selection = fa
   const saved = exportColumnsOf(ctx.settings, stage);
   let use = saved.use;
   // Nothing chosen yet: the picker starts from the columns shown.
-  let ids = saved.ids || [...listed];
+  // A column kept but not offered now (the budget line, without any, 1.93): kept aside, and saved with the others.
+  const offered = new Set(offeredColumns(stage));
+  const aside = (saved.ids || []).filter((id) => !offered.has(id));
+  let ids = saved.ids?.filter((id) => offered.has(id)) || [...listed];
   let picked = !!saved.ids;
   const label = (id) => t(COLUMNS[id].label);
   const names = (list) => list.map(label).join(', ');
@@ -50,7 +53,7 @@ export function exportOrdersDialog(ctx, { stage, rows, name, env, selection = fa
   let withLines = false;
 
   // Kept at once, with the settings as stored now (another tab may have changed one).
-  const save = () => ctx.saveSettings((s) => ({ exportColumns: withExportColumns(s, stage, { ids, use }).exportColumns ?? null }))
+  const save = () => ctx.saveSettings((s) => ({ exportColumns: withExportColumns(s, stage, { ids: [...ids, ...aside], use }).exportColumns ?? null }))
     .catch((err) => toast(t('ex.failed', { error: err?.message || String(err) }), 'bad', 6000));
 
   const option = (value, iconName, title) => {
@@ -96,7 +99,7 @@ export function exportOrdersDialog(ctx, { stage, rows, name, env, selection = fa
     options.chosen.text.textContent = picked && ids.length ? names(ids) : t('xc.chosenNew');
     picker.hidden = use !== 'chosen';
     count.textContent = tn('xc.count', ids.length);
-    const rest = STAGE_COLUMNS[stage].filter((id) => !ids.includes(id));
+    const rest = offeredColumns(stage).filter((id) => !ids.includes(id));
     keepFocus(list, () => list.replaceChildren(...[...ids, ...rest].map((id) => {
       const i = ids.indexOf(id);
       const on = i >= 0;

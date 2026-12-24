@@ -5,20 +5,21 @@
 // year by supplier, dormant commitments, lead times, the year-end forecast; `#reports?report=dormant` (the overview's way
 // here) shows that one; any period (ui/period-picker.js); each report's POs open (ui/po-drill.js); the month-end closing
 // pack (lib/closing.js), for a month of its own.
-import { financeCompanyFilter, financeCompany, picksLong, manyCompanies } from '../ui/companies.js';
+import { financeCompanyFilter, financeCompany, financePicks, picksLong, manyCompanies } from '../ui/companies.js';
 import { h, icon, keepFocus } from '../ui/dom.js';
 import { busyClick, toast } from '../ui/components.js';
 import { t, tn, getLanguage, errorText } from '../lib/i18n.js';
 import * as store from '../lib/store.js';
-import { fullListAt } from '../lib/ledger.js';
-import { insights, financeOf, isPeriod, SCOPES, STATE_FILTERS } from '../lib/insights.js';
-import { budgetLinesOf } from '../lib/budgets.js';
+import { yearsInBook } from '../lib/budget-book.js';
+import { everyCompanyNote } from '../ui/budget-line.js';
+import { fullListAt, fullListOfAll } from '../lib/ledger.js';
+import { insights, financeOf, fiscalYear, isPeriod, SCOPES, STATE_FILTERS } from '../lib/insights.js';
 import { REPORTS, reportTable, summaryTable, poSheetOf } from '../lib/reports.js';
 import { reportExportDialog } from '../ui/po-export.js';
 import { missingReasons, confirmMissing } from '../ui/export-scope.js';
 import { saveTables } from '../ui/exports.js';
 import { displayDate, displayDateTime, todayIso, numberFormat, localeOf } from '../lib/format.js';
-import { hrefOf, isOn } from '../lib/features.js';
+import { hrefOf } from '../lib/features.js';
 import { followFullList, fullListNote, fullListStatus, stateSelect, stateLabel } from '../ui/full-list.js';
 import { remember, recall, remembers, forgetPrefix } from '../lib/prefs-memory.js';
 import { periodPicker, periodName, periodFileName } from '../ui/period-picker.js';
@@ -34,22 +35,32 @@ const ICONS = Object.freeze({
 });
 const NOUNS = Object.freeze({ supplierMonths: 'suppliers', yoy: 'suppliers', forecast: 'rows', budgets: 'lines' });
 
-// What the reports of `scope`, `period` and `state` (the POs of one state, or 'all') hold (`ledger`, `budgets`: as stored).
-// Shared with the Finance overview's Export. Budget lines count every PO, whatever the state chosen; dormant commitments
+// The fiscal years a period touches ('All': those budget lines have amounts in, and this one), the latest first.
+function budgetYearsOf(ctx, range) {
+  const { fyStart } = financeOf(ctx.settings);
+  if (!range?.from || !range?.to) return [...new Set([...yearsInBook(ctx.budgets.book).map(Number), ctx.budgets.year()])].sort((a, b) => b - a);
+  const [first, last] = [range.from, range.to].map((d) => fiscalYear(d, fyStart).first);
+  return Array.from({ length: last - first + 1 }, (_, i) => last - i);
+}
+
+// What the reports of `scope`, `period` and `state` (the POs of one state, or 'all') hold (`ledger`: as stored).
+// Shared with the Finance overview's Export. Budget lines (1.93, ctx.budgets) count every PO, whatever the state and the
+// companies chosen (said in the files when some are: `everyCompany`), in the fiscal years
+// the period touches; dormant commitments
 // (1.66), whatever their date; the forecast, this fiscal year's POs of the scope. `packed`: the reports the finance pack
 // holds (year over year: not for 'All').
-export function reportsData(ctx, { ledger, budgets, scope, period, state = 'all' }) {
+export function reportsData(ctx, { ledger, scope, period, state = 'all' }) {
   const prefs = financeOf(ctx.settings);
   const today = todayIso();
   const company = ctx.financeCompany();
   const also = financeAlso(ctx, scope);
   const data = insights(ledger, { today, scope, period, fyStart: prefs.fyStart, company, state, compare: true, dormantMonths: prefs.dormantMonths, also });
-  const lines = isOn(ctx.settings, 'budgets') ? budgetLinesOf(budgets) : [];
-  const budgetFacts = lines.length ? insights(ledger, { today, scope: 'all', period: 'all', fyStart: prefs.fyStart, company }).facts : [];
+  const lines = ctx.budgets.active ? ctx.budgets.book.lines : [];
+  const budgets = lines.length ? budgetYearsOf(ctx, data.range).map((fy) => ctx.budgets.view(ledger, { fy })) : [];
   const yearFacts = insights(ledger, { today, scope, period: 'fy', fyStart: prefs.fyStart, company, also }).facts;
   const options = {
-    facts: data.facts, budgetFacts, months: data.months.map((m) => m.month), lines, fyStart: prefs.fyStart, alertPct: prefs.alertPct, today,
-    compare: data.compare, dormant: data.dormant, yearFacts,
+    facts: data.facts, budgets, lines, months: data.months.map((m) => m.month), fyStart: prefs.fyStart, alertPct: prefs.alertPct, today,
+    compare: data.compare, dormant: data.dormant, yearFacts, everyCompany: financePicks(ctx).length > 0,
   };
   const ids = REPORTS.filter((id) => id !== 'budgets' || lines.length);
   return { data, tables: Object.fromEntries(ids.map((id) => [id, reportTable(id, options)])), ids, packed: ids.filter((id) => id !== 'yoy' || data.compare) };
@@ -59,9 +70,9 @@ export function reportsData(ctx, { ledger, budgets, scope, period, state = 'all'
 const sheetsOf = (table) => [table, ...(table.more || [])];
 
 // Every report in one workbook, its summary first.
-export function financePack(ctx, { ledger, budgets, scope, period, state = 'all' }) {
+export function financePack(ctx, { ledger, scope, period, state = 'all' }) {
   const lang = getLanguage();
-  const { data, tables, packed } = reportsData(ctx, { ledger, budgets, scope, period, state });
+  const { data, tables, packed } = reportsData(ctx, { ledger, scope, period, state });
   const r = data.range;
   const fyStart = financeOf(ctx.settings).fyStart;
   const named = periodName(period, { fyStart, lang });
@@ -71,14 +82,17 @@ export function financePack(ctx, { ledger, budgets, scope, period, state = 'all'
   const summary = summaryTable({
     totals: data.totals, periodText, madeAt: displayDateTime(Date.now(), lang),
     scopeText: state === 'all' ? scopeLabel(ctx, scope, t(`rp.scope.${scope}`)) : t('rp.scopeState', { scope: scopeLabel(ctx, scope, t(`rp.scope.${scope}`)), state: stateLabel(state) }),
+    budgetsText: packed.includes('budgets') && financePicks(ctx).length ? t('bb.everyCompany') : '',
     coverageText: !since ? '' : c.full ? tn('rp.sum.coverageFull', c.pos, { since, at: displayDateTime(c.full, lang) }) : tn('rp.sum.coverageText', c.pos, { since }),
   });
   const name = t('rp.pack.file', { period: periodFileName(period, { fyStart, lang }) });
   return { name, title: name, tables: [summary, ...packed.flatMap((id) => sheetsOf(tables[id]))] };
 }
 
-// Why POs may be missing from what the Finance pages save (1.92): [] when nothing is known to be. `ledger`: as stored.
-export function financeMissing(ctx, ledger) {
+// Why POs may be missing from what the Finance pages save (1.92): [] when nothing is known to be. `ledger`: as stored;
+// `budgets`: budget lines are in it, which count every company (1.93).
+export function financeMissing(ctx, ledger, { budgets = false } = {}) {
+  if (budgets && ctx.budgets.active) return missingReasons(ctx, { full: fullListOfAll(ledger, ctx.scope?.() || '') });
   const company = financeCompany(ctx);
   return missingReasons(ctx, { full: fullListAt(ledger, company), company });
 }
@@ -111,7 +125,6 @@ export function renderReports(ctx, root) {
   // The month-end closing pack's month (1.66): the month being closed unless chosen.
   let closingMonth = null;
   let ledger = null;
-  let budgets = null;
   let receiptMonths = null;
   let periods = {};
   let loaded = false;
@@ -127,7 +140,7 @@ export function renderReports(ctx, root) {
   function draw() {
     if (destroyed) return;
     fullList();
-    const got = loaded ? reportsData(ctx, { ledger, budgets, scope, period, state }) : null;
+    const got = loaded ? reportsData(ctx, { ledger, scope, period, state }) : null;
     page.replaceChildren(head(got), toolbar(got),
       ...(!loaded ? [h('div', { class: 'card empty' }, h('span', { class: 'spinner' }))]
         : !got.data.coverage.pos ? [companionCard(), empty()].filter(Boolean)
@@ -156,7 +169,7 @@ export function renderReports(ctx, root) {
     const pack = h('button', {
       type: 'button', class: 'btn primary', 'data-testid': 'rp-pack', title: t('rp.pack.tip'), disabled: !got?.data.facts.length && !got?.data.dormant.count,
       onclick: busyClick(async () => {
-        if (await confirmed()) await saveTables({ ...financePack(ctx, { ledger, budgets, scope, period, state }), companies: ctx.financePicks?.() || [], format: 'xlsx', settings: ctx.settings });
+        if (await confirmed({ budgets: true })) await saveTables({ ...financePack(ctx, { ledger, scope, period, state }), companies: ctx.financePicks?.() || [], format: 'xlsx', settings: ctx.settings });
       }),
     }, icon('download', { size: 16 }), t('rp.pack'));
     return h('div', { class: 'page-head' }, h('div', null, h('h1', null, t('rp.title')), h('p', null, t('rp.subtitle'))),
@@ -209,7 +222,7 @@ export function renderReports(ctx, root) {
   }
 
   // Before a file saved without a dialog: what may be missing said, saved only if the user still wants it (1.92).
-  const confirmed = () => confirmMissing(financeMissing(ctx, ledger));
+  const confirmed = (options) => confirmMissing(financeMissing(ctx, ledger, options));
 
   // What limits report `id`, in words (1.92). Dormant commitments count every date.
   const filterWords = (id) => [
@@ -225,9 +238,13 @@ export function renderReports(ctx, root) {
     const count = id === 'leadTimes' ? table.count : table.rows.length;
     // A report whose rows are POs (1.91): its export asks first whether to add each PO's lines, as Purchase orders' does.
     const sheet = poSheetOf(id, table);
+    const onLines = id === 'budgets' || id === 'forecast';
+    // Budgets counts every company: its file isn't named after those picked.
+    const picks = ctx.financePicks?.() || [];
+    const every = id === 'budgets' && picks.length > 0;
     const save = (format) => busyClick(() => {
-      const opts = { name: t(`rp.${id}.file`), tables: format === 'csv' ? [table] : sheetsOf(table), companies: ctx.financePicks?.() || [], format };
-      if (!sheet?.poFacts?.length) return confirmed().then((ok) => (ok ? saveTables({ ...opts, settings: ctx.settings }) : null));
+      const opts = { name: every ? `${t(`rp.${id}.file`)} - ${t('co.all')}` : t(`rp.${id}.file`), tables: format === 'csv' ? [table] : sheetsOf(table), companies: every ? [] : picks, format };
+      if (!sheet?.poFacts?.length) return confirmed({ budgets: onLines }).then((ok) => (ok ? saveTables({ ...opts, settings: ctx.settings }) : null));
       reportExportDialog(ctx, {
         ...opts, title: t(`rp.${id}.title`), sheet, note: id === 'leadTimes' && format === 'csv' ? t('rp.xl.leadTimesCsv') : '',
         filters: filterWords(id), missing: financeMissing(ctx, ledger),
@@ -237,21 +254,21 @@ export function renderReports(ctx, root) {
     const pct = (share) => numberFormat(localeOf(lang), { style: 'percent', maximumFractionDigits: 0, signDisplay: 'exceptZero' }).format(share).replace('-', '\u2212');
     const meta = [tn(`rp.n.${NOUNS[id] || 'pos'}`, count), count && table.amount != null ? whole.format(table.amount) : null,
       id === 'yoy' && count && table.change != null ? pct(table.change) : null,
-      (id === 'budgets' || id === 'forecast') && table.alerts ? tn(id === 'forecast' ? 'rp.n.atRisk' : 'rp.n.alerts', table.alerts) : null].filter(Boolean).join(' · ');
+      onLines && table.alerts ? tn(id === 'forecast' ? 'rp.n.atRisk' : 'rp.n.alerts', table.alerts) : null].filter(Boolean).join(' · ');
     // Its POs (1.66), searched, sorted and exported there.
     const pos = table.drill?.facts || [];
     const view = h('button', {
       type: 'button', class: 'btn sm ghost', 'data-testid': `rp-${id}-view`, disabled: !pos.length, title: pos.length ? null : t('rp.emptyTip'),
       onclick: () => openPoDrill(ctx, {
         title: t(`rp.${id}.title`), facts: pos, measure: table.drill.measure, columns: table.drill.columns || [],
-        note: [periodName(period, { fyStart: financeOf(ctx.settings).fyStart }), t(`rp.scope.${scope}`)].join(' · '), ledger, exportName: t(`rp.${id}.file`), confirm: confirmed,
+        note: [periodName(period, { fyStart: financeOf(ctx.settings).fyStart }), t(`rp.scope.${scope}`)].join(' · '), ledger, exportName: t(`rp.${id}.file`), confirm: () => confirmed({ budgets: onLines }),
       }),
     }, icon('eye', { size: 14 }), t('rp.view'));
     // Year over year: none for "All" (no year before), said instead.
     const why = id === 'yoy' && !table.compare ? t('rp.yoy.none') : count ? null : t('rp.emptyTip');
     return h('section', { class: 'card rp-card', 'data-testid': `rp-${id}`, 'data-count': String(count), tabindex: target ? '-1' : null },
       h('div', { class: 'rp-head' }, h('span', { class: 'cap-icon' }, icon(ICONS[id])), h('h3', null, t(`rp.${id}.title`))),
-      h('p', { class: 'help' }, t(`rp.${id}.text`, { n: table.months ?? '' })),
+      h('p', { class: 'help' }, t(`rp.${id}.text`, { n: table.months ?? '' })), onLines ? everyCompanyNote(ctx) : null,
       h('div', { class: 'rp-meta', 'data-testid': 'rp-meta' }, id === 'yoy' && !table.compare ? t('rp.yoy.none') : meta),
       h('div', { class: 'rp-actions' },
         h('button', { type: 'button', class: 'btn sm', 'data-testid': `rp-${id}-xlsx`, disabled: !count, title: why, onclick: save('xlsx') },
@@ -298,7 +315,7 @@ export function renderReports(ctx, root) {
           onclick: () => {
             const pack = build();
             const facts = [...new Set(pack.tables.flatMap((tb) => tb.facts || []))];
-            openPoDrill(ctx, { title: t('rp.closing.title'), facts, note: periodName(`m:${month}`, { lang }), ledger, exportName: file, measure: drillMeasure('total'), confirm: confirmed });
+            openPoDrill(ctx, { title: t('rp.closing.title'), facts, note: periodName(`m:${month}`, { lang }), ledger, exportName: file, measure: drillMeasure('total'), confirm: () => confirmed() });
           },
         }, icon('eye', { size: 14 }), t('rp.view'))),
       h('p', { class: 'help rp-closing-note' }, t('rp.closing.note')));
@@ -328,10 +345,9 @@ export function renderReports(ctx, root) {
 
   async function load() {
     const my = ++seq;
-    const [l, b, rm, p] = await Promise.all([store.get(store.KEYS.ledger, null), store.get(store.KEYS.budgets, null),
-      store.get(store.KEYS.receiptMonths, null), store.get(store.KEYS.periods, {})]);
+    const [l, rm, p] = await Promise.all([store.get(store.KEYS.ledger, null), store.get(store.KEYS.receiptMonths, null), store.get(store.KEYS.periods, {})]);
     if (my !== seq || destroyed) return;
-    [ledger, budgets, receiptMonths, periods, loaded] = [l, b, rm, p || {}, true];
+    [ledger, receiptMonths, periods, loaded] = [l, rm, p || {}, true];
     render();
   }
 

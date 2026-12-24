@@ -14,6 +14,7 @@ import { phaseText } from './lifecycle.js';
 import { todayIso, dateFormat, localeOf } from '../lib/format.js';
 import { receivable } from './receipt.js';
 import { openOwnerDialog } from './owner.js';
+import { openBudgetLink, linkItemOf } from './budget-link.js';
 import { chaseChoices, openChase } from './chase.js';
 
 // Months a receipt can be marked not required for (lib/receipt-months.js), as the ⋮ menu offers it.
@@ -107,6 +108,8 @@ export function bulkBar(ctx, rows, { marks, managedMarks = null, on, exportRows 
   }
   // Their owner (1.66): one dialog for all of them.
   if (ctx.ownership && orders.length) parts.push(btn('bulk-owner', 'userCheck', t('ow.bulk'), () => { openOwnerDialog(ctx, orders); }, { title: t('ow.bulkTip') }));
+  // The budget line they go on (1.93, Budgets).
+  if (ctx.budgets?.active && orders.length) parts.push(btn('bulk-budget', 'target', t('bb.bulk'), () => openBudgetLink(ctx, orders.map((o) => linkItemOf(ctx, o))), { title: t('bb.bulkTip') }));
   if (exportRows) parts.push(btn('bulk-export', 'download', t('bk.export'), () => exportRows(rows)));
 
   // Each tag, ticked when every ticked PO has it: a click gives it to all of them, or takes it off all of them.

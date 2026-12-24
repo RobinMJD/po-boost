@@ -332,7 +332,6 @@ test('at its new site: its options, Check for updates, a plan received and its r
   // The budget lines' tree, read at the new site.
   await app.getByTestId('nav-budgets').click();
   const budgets = app.getByTestId('budgets');
-  await budgets.getByTestId('bl-tab-hierarchy').click({ timeout: 20000 });
   const hy = budgets.getByTestId('hy');
   await until(async () => (await hy.getAttribute('data-state')) === 'ok', { what: 'the tree read', timeout: 20000 });
   assert.match(await hy.innerText(), /From New tracker/);

@@ -17,7 +17,7 @@ export function highlight(text, query) {
 export function createCombobox(opts) {
   const {
     placeholder = '', minChars = 2, search, loadAll, recent, allowCustomCode, onChange,
-    leadingIcon = 'search', testId, searchText = null, decorate = null,
+    leadingIcon = 'search', testId, searchText = null, decorate = null, label = null,
   } = opts;
   // (1.88) `searchText(item)`: more text an item is found by; `decorate(item, query)`: { el, title } drawn under its label
   // (null: none), the option as before.
@@ -44,7 +44,7 @@ export function createCombobox(opts) {
 
   const input = h('input', {
     type: 'text', id: `${id}-input`, role: 'combobox', autocomplete: 'off', spellcheck: 'false',
-    'aria-autocomplete': 'list', 'aria-expanded': 'false', 'aria-controls': `${id}-list`, placeholder,
+    'aria-autocomplete': 'list', 'aria-expanded': 'false', 'aria-controls': `${id}-list`, 'aria-label': label, placeholder,
     'data-testid': testId ? `${testId}-input` : null,
   });
   const status = h('span', { class: 'combo-status' });
@@ -220,6 +220,12 @@ export function createCombobox(opts) {
     if (e.key === 'ArrowDown') { e.preventDefault(); if (!open) setOpen(true); moveActive(1); }
     else if (e.key === 'ArrowUp') { e.preventDefault(); moveActive(-1); }
     else if (e.key === 'Enter') {
+      // Typed faster than the list follows: search now, never pick from the list of the text before.
+      if (open && input.value !== lastQuery) {
+        debounced.cancel();
+        runQuery(input.value);
+        if (!loadAll || !allCache) return e.preventDefault();
+      }
       if (open && active >= 0 && items[active]) { e.preventDefault(); choose(items[active]); }
     } else if (e.key === 'Escape') {
       setOpen(false);

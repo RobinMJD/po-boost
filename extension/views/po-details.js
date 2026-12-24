@@ -12,6 +12,7 @@ import * as store from '../lib/store.js';
 import { lifeOf, lifecycleTimeline, phaseChip, phaseText, poBoostTag, whenText, vdocActionUrl, noteText } from '../ui/lifecycle.js';
 import { monthBox } from '../ui/receipt-months.js';
 import { budgetView } from '../ui/approval.js';
+import { budgetLineBlock } from '../ui/budget-link.js';
 import { paceCard, lineMeter } from '../ui/pace.js';
 import { markEditor, managedSwitch } from '../ui/marks.js';
 import { attachmentsBlock } from '../ui/attachments.js';
@@ -135,6 +136,7 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
   let refreshing = false;
   // The page drawn (what Refresh waits for is known from then on).
   let barReady = false;
+  let budgetLine = null;
   const onWriting = () => { if (modal.open) drawRefreshBtn(); };
 
   const onVdocChange = () => {
@@ -143,6 +145,7 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
     if (vdoc?.status === 'signed_out' && ctx.vdoc.state.status === 'ok') loadVdoc();
     else renderProgress();
   };
+  const onBudgets = () => { if (modal.open) budgetLine?.refresh(); };
   const modal = openModal({
     title: po ? t('pd.title', { po }) : t('pd.titleRecord'), testId: 'po-details', size: 'xl', headExtra: topBar,
     onClose: () => {
@@ -150,6 +153,7 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
       ctx.service.removeEventListener?.('writing', onWriting);
       topFit?.disconnect();
       ctx.vdoc?.removeEventListener('change', onVdocChange);
+      ctx.budgets?.removeEventListener('change', onBudgets);
       ctx.lockEvents?.removeEventListener('change', onLocks);
       ctx.clock?.removeEventListener('tick', onClock);
       receiptsBox?.dispose();
@@ -466,7 +470,9 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
       cancelOn = read.cancelOffered ?? null;
       setCount('lines', lines.length);
       renderLines();
+      ctx.budgets?.keepLines(order, lines).catch(() => {});
     }
+    budgetLine?.refresh();
     if (paceBox) {
       const old = paceBox;
       paceBox = makePace();
@@ -519,6 +525,8 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
   const progressBody = h('div');
   const progress = h('section', { class: 'pd-progress', 'data-testid': 'po-approval', 'data-status': vdoc ? 'loading' : 'none' },
     h('h4', null, t('pd.progress')), vdocBox, progressBody);
+  // VDoc's budget: while the PO is in approval only (1.93).
+  const vdocBudget = stage === 'approval';
   const budgetBox = h('div', { class: 'review-block', hidden: true, 'data-testid': 'po-budget-block' });
   const linesBox = h('div', { 'data-testid': 'po-lines' }, skeleton(3));
   // Drawn once the tabs exist (1.62).
@@ -740,7 +748,7 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
     vdoc = { status: 'loading', found: false };
     // Its budget comes from VDoc: where it will show, a small turning icon until VDoc answers (1.49).
     budgetBox.replaceChildren(h('h4', null, t('pd.budget')), h('div', { class: 'muted pd-wait-row' }, dataWait(t('pd.budgetReading'), { testId: 'po-budget-wait' }), h('span', null, t('pd.budgetReading'))));
-    budgetBox.hidden = false;
+    budgetBox.hidden = !vdocBudget;
     fitOverview();
     renderProgress();
     const res = await ctx.vdoc.details(order.number).catch((err) => ({ status: 'error', found: false, message: err?.message || String(err), i18n: err?.i18n || null }));
@@ -748,7 +756,7 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
     vdoc = res;
     const budget = res.found ? budgetView(res.doc) : null;
     budgetBox.replaceChildren(h('h4', null, t('pd.budget')), ...(budget ? [budget] : []));
-    budgetBox.hidden = !budget;
+    budgetBox.hidden = !budget || !vdocBudget;
     fitOverview();
     renderProgress();
   }
@@ -855,8 +863,11 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
   // One column when there is nothing beside the progress (no budget from VDoc while in approval).
   fitOverview = () => overview.classList.toggle('single', !overviewSide || overviewSide.hidden);
   fitOverview();
+  // The budget line it is on (1.93, Budgets).
+  budgetLine = order && ctx.budgets ? budgetLineBlock(ctx, order) : null;
+  ctx.budgets?.addEventListener('change', onBudgets);
   const sections = {
-    overview,
+    overview: h('div', { class: 'pd-overview' }, overview, budgetLine?.el),
     receipts: receiptsBox ? h('div', { class: 'review-block', 'data-testid': 'po-receipts-block' }, receiptsBox.el) : null,
     lines: h('div', { class: 'review-block' }, linesBox),
     notes: notesBox?.el || null,
@@ -865,7 +876,7 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
     followup: listed && !closedListed ? followupBlock(ctx, order) : null,
     links: linksBox?.el || null,
     files: attachBox ? h('div', { class: 'review-block', id: `pd-attachments-${key.replace(/[^A-Za-z0-9_-]/g, '-')}`, 'data-testid': 'po-attachments-block' }, attachBox.el) : null,
-    details: h('div', { class: 'pd-details' }, headerBlock(), stage === 'approval' ? null : budgetBox, stage === 'record' ? null : sentBlock()),
+    details: h('div', { class: 'pd-details' }, headerBlock(), stage === 'record' ? null : sentBlock()),
   };
   const TAB_ICONS = { overview: 'activity', receipts: 'truck', followup: 'send', lines: 'list', notes: 'fileText', links: 'layers', files: 'paperclip', details: 'info' };
   // One order whatever the stage (1.83, lib/tab-order.js): a stage leaves out the tabs it does not use, never moves one.
@@ -1046,6 +1057,7 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
       ctx.rememberUnits?.(order, read);
       setCount('lines', read.length);
       renderLines();
+      ctx.budgets?.keepLines(order, read).catch(() => {});
       receiptsBox?.render();
       // The finally above ran first (it was attached first): draw the facts again, now with the lines.
       if (factsLife) renderFacts(factsLife);

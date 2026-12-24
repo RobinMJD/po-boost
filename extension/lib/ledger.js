@@ -11,7 +11,7 @@
 import { noManualReceipt } from './auto-receipt.js';
 import { poKey } from './po-key.js';
 import { isoDay } from './days.js';
-import { inScope, scopeCompanies } from './companies.js';
+import { inScope, scopeCompanies, scopeKey } from './companies.js';
 
 // `max`: as many as the lists kept hold (lib/list-snapshot.js MAX_ORDERS).
 export const LEDGER_RETENTION = Object.freeze({ days: 1096, max: 200000 });
@@ -139,6 +139,13 @@ export function fullListAt(stored, company = '') {
   }
   const times = scopeCompanies(company).map((c) => Number(full[c]));
   return times.length && times.every(valid) ? Math.min(...times) : null;
+}
+
+// The same for every company at once: those of `scope` and those of the POs kept (what budget lines count, 1.93). The
+// oldest of theirs, null when one never was.
+export function fullListOfAll(stored, scope = '') {
+  const { pos } = upgraded(stored);
+  return fullListAt(stored, scopeKey([...scopeCompanies(scope), ...Object.values(isMap(pos) ? pos : {}).map((e) => e?.company)]));
 }
 
 // The retention above (at start). Returns `stored` itself when nothing goes and nothing is to be said of it.

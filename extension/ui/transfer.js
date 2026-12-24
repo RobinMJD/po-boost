@@ -10,15 +10,15 @@ import { planImport, applyImport, ImportError, ExportError, MAX_FILE_BYTES, toJs
 import { matchFingerprints, mapTags, marksOf } from '../lib/marks.js';
 import { isProtected, readProtected, protectBackup, unprotectBackup, passwordProblem, PASSWORD_MAX } from '../lib/protect.js';
 import { interfaceOf } from '../lib/features.js';
-import { BUDGET_KEYS } from '../lib/budget-ledger.js';
+import { BOOK_KEYS } from '../lib/budget-book.js';
 
 // Read and written in one go by an import, language included (journals only read: drafts with a send record never come
 // back).
 const IMPORT_KEYS = [
-  store.KEYS.templates, store.KEYS.drafts, store.KEYS.history, store.KEYS.periods, store.KEYS.marks, store.KEYS.receiptMonths, store.KEYS.budgets, store.KEYS.recent,
+  store.KEYS.templates, store.KEYS.drafts, store.KEYS.history, store.KEYS.periods, store.KEYS.marks, store.KEYS.receiptMonths, store.KEYS.recent,
   store.KEYS.poNotes, store.KEYS.settings, store.KEYS.journals, store.KEYS.owners,
-  // The budget file (1.80, lib/budget-ledger.js).
-  BUDGET_KEYS.file,
+  // The budget lines and the POs linked to them (1.93).
+  BOOK_KEYS.book, BOOK_KEYS.links,
 ];
 
 export const downloadJson = (fileName, file) => downloadBlob(fileName, new Blob([toJsonText(file)], { type: 'application/json' }));
@@ -244,7 +244,7 @@ export function fileChooser({ testId, onFile }) {
   return { input, open };
 }
 
-const PART_NAMES = { templates: 'im.part.templates', drafts: 'im.part.drafts', sent: 'im.part.sent', marks: 'im.part.marks', notes: 'im.part.notes', followups: 'im.part.followups', owners: 'im.part.owners', recent: 'im.where.recent', preferences: 'im.where.preferences', file: 'im.where.file' };
+const PART_NAMES = { templates: 'im.part.templates', drafts: 'im.part.drafts', sent: 'im.part.sent', marks: 'im.part.marks', notes: 'im.part.notes', followups: 'im.part.followups', owners: 'im.part.owners', budgets: 'im.part.budgets', budgetBook: 'im.part.budgets', budgetLinks: 'im.part.budgets', recent: 'im.where.recent', preferences: 'im.where.preferences', file: 'im.where.file' };
 
 export function importErrorText(err) {
   if (!(err instanceof ImportError)) return t('im.err.read');
@@ -330,6 +330,7 @@ function summary(added, language) {
     added.marksLater ? tn('im.marksLater', added.marksLater) : null,
     added.tags ? tn('im.tagsNew', added.tags) : null,
     added.budgets ? tn('im.what.budgets', added.budgets) : null,
+    added.budgetLinks ? tn('im.what.budgetLinks', added.budgetLinks) : null,
     added.notes ? tn('im.what.notes', added.notes) : null,
     added.followups ? tn('im.what.followups', added.followups) : null,
     added.owners ? tn('im.what.owners', added.owners) : null,
@@ -368,7 +369,7 @@ function importDialog(ctx, plan, { fileName }) {
       drafts: plan.drafts.add.length > 0,
       sent: plan.sent.kept > 0,
       marks: !!plan.marks,
-      budgets: plan.budgets?.add.length > 0 || !!plan.budgetFile?.add,
+      budgets: !!plan.budgets?.any,
       notes: plan.notes?.add.length > 0,
       followups: plan.followups?.add.length > 0,
       owners: plan.owners?.add.length > 0,
@@ -477,9 +478,9 @@ function importDialog(ctx, plan, { fileName }) {
           notes: [t('im.marksNote'), marks.tagsFull ? tn('im.tagsFull', marks.tagsFull) : null],
         }) : null,
         plan.inFile.budgets ? part({
-          id: 'budgets', title: t('im.part.budgets'), can: budgets.add.length > 0 || !!plan.budgetFile?.add, checked: choice.budgets, onToggle: (v) => { choice.budgets = v; },
-          numbers: [budgets.add.length ? t('im.toAdd', { n: budgets.add.length }) : null, budgets.present ? tn('im.present', budgets.present) : null,
-            plan.budgetFile?.add ? tn('bl.imp.inBackup', plan.budgetFile.add.lines.length) : plan.budgetFile?.present ? t('bl.imp.inBackupPresent') : null],
+          id: 'budgets', title: t('im.part.budgets'), can: budgets.any, checked: choice.budgets, onToggle: (v) => { choice.budgets = v; },
+          numbers: [budgets.added ? t('im.toAdd', { n: budgets.added }) : null, budgets.filled ? tn('im.budgetsFilled', budgets.filled) : null, budgets.present ? tn('im.present', budgets.present) : null,
+            budgets.linksAdded ? tn('im.budgetLinks', budgets.linksAdded) : null, budgets.linksPresent ? tn('im.budgetLinksPresent', budgets.linksPresent) : null],
           notes: [budgets.full ? tn('im.budgetsFull', budgets.full) : null],
         }) : null,
         plan.inFile.notes ? part({

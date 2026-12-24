@@ -23,10 +23,8 @@ function loadFixtures() {
 export async function demoOrganization() {
   await loadFixtures();
   const { mockOrganization, DEMO_ARTICLE_GUIDE } = await import('./organization.js');
-  const { BUDGET_DEMO } = await import('./vdoc-budget.js');
-  // How the demo's budget line IDs are written on its PO lines (1.80, budgets.lineRef); its budget application (1.87); its
-  // article guide (1.88).
-  return { ...mockOrganization(DEMO_ORIGIN, { articleGuide: DEMO_ARTICLE_GUIDE }), version: 2, budgets: { lineRef: { pattern: '^BL-\\d{5}$', searchLabels: true }, vdoc: { app: BUDGET_DEMO.app } } };
+  // How the demo's budget line IDs are written on its PO lines (1.80, budgets.lineRef); its article guide (1.88).
+  return { ...mockOrganization(DEMO_ORIGIN, { articleGuide: DEMO_ARTICLE_GUIDE }), version: 2, budgets: { lineRef: { pattern: '^BL-\\d{5}$', searchLabels: true } } };
 }
 
 const LATENCY_MS = 60;
@@ -40,8 +38,10 @@ export async function startDemo({ origin = DEMO_ORIGIN } = {}) {
   const { COMPANIES } = await import('./data.js');
   // Two of them with an owner text (1.66), signed for the demo's company.
   const orders = await withDemoLinks(await withDemoOwners(demoOrders(), { company: COMPANIES[0].ukCode }), { company: COMPANIES[0].ukCode });
-  // Budget line IDs on their lines, and a PO ordered twice (1.80, lib/demo/vdoc-budget.js).
-  (await import('./vdoc-budget.js')).withDemoBudgetLines(orders);
+  // Budget line IDs on their lines, and a PO ordered twice (1.80); the user's budget lines (1.93).
+  const { withDemoBudgetLines, demoBudgets } = await import('./budget-lines.js');
+  withDemoBudgetLines(orders);
+  const budgets = demoBudgets(orders, { company: COMPANIES[0].ukCode });
   // No log of the requests: the demo never reads it (1.64.1).
   // Three companies the user may use (1.71): PO Boost lists them all.
   const state = createState({ autoSignedIn: true, latencyMs: LATENCY_MS, vdoc: 'ok', orders, companyChoices: COMPANIES.slice(0, 3).map((c) => c.ukCode) }, { log: false });
@@ -115,5 +115,5 @@ export async function startDemo({ origin = DEMO_ORIGIN } = {}) {
   const plan = parsePlan(demoPlan(state.orders), { today: todayIso(), name: 'demo-receipt-plan.json' }).plan || null;
   // Its service's (1.75.2: a plan names the service it came from).
   if (plan) plan.service = (await import('../org-config.js')).DEMO_SERVICES[0].id;
-  return { fetch: demoFetch, addresses: [origin, 'https://invoices.demo.invalid', 'https://companion.demo.invalid', 'https://tracker.demo.invalid'], state, pageStorage, plan };
+  return { fetch: demoFetch, addresses: [origin, 'https://invoices.demo.invalid', 'https://companion.demo.invalid', 'https://tracker.demo.invalid'], state, pageStorage, plan, budgets };
 }

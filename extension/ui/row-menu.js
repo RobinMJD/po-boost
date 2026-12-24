@@ -100,12 +100,15 @@ function openMenu(of) {
 
 // After a list is drawn again in `root`: a menu open on one of its rows stays open, the same element (what the user is
 // about to click stays where it is), on that row's ⋮ drawn again (the row found by its data-key or data-draft), its
-// actions those of the row as drawn now; closed when the row is no longer shown (1.64.1).
+// actions those of the row as drawn now; closed when the row is no longer shown (1.64.1). A page's own menu, its button
+// in no row (Budgets' Import and Export, 1.93), is found by the button's id.
 export function followRowMenu(root) {
   if (!current || current.of.btn.isConnected) return;
   const row = current.of.btn.closest('[data-key], [data-draft]');
   const [attr, value] = row?.dataset.key != null ? ['data-key', row.dataset.key] : ['data-draft', row?.dataset.draft];
-  const btn = value == null ? null : root.querySelector(`[${attr}="${CSS.escape(value)}"] [data-testid="${CSS.escape(current.of.testId)}"]`);
+  const own = current.of.btn.id;
+  const btn = value != null ? root.querySelector(`[${attr}="${CSS.escape(value)}"] [data-testid="${CSS.escape(current.of.testId)}"]`)
+    : own ? root.querySelector(`#${CSS.escape(own)}`) : null;
   const of = btn && menus.get(btn);
   if (!of) {
     closeMenu();

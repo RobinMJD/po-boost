@@ -9,11 +9,11 @@
 //     any kind              op empty | notEmpty
 // A field a row does not hold (a send not found in Talentia's lists, an old PO kept in short) counts as empty: only
 // "empty", "none of" and "does not contain" show it.
-import { STAGE_COLUMNS } from './stages.js';
+import { STAGE_COLUMNS, offeredColumns } from './stages.js';
 
 export const FIELD_KINDS = Object.freeze({
   number: 'text', description: 'text',
-  supplier: 'pick', supplierCode: 'pick', company: 'pick', currency: 'pick', department: 'pick', costCenter: 'pick', project: 'pick', nature: 'pick', manualReceipt: 'pick',
+  supplier: 'pick', supplierCode: 'pick', company: 'pick', currency: 'pick', department: 'pick', costCenter: 'pick', project: 'pick', nature: 'pick', budgetLine: 'pick', manualReceipt: 'pick',
   owner: 'person', createdBy: 'person', requester: 'person', lastReceiptBy: 'person', approver: 'person',
   approval: 'state', month: 'state', closed: 'state', status: 'state',
   amount: 'number', received: 'number', remaining: 'number', invoiced: 'number', amountInCurrency: 'number', waiting: 'number',
@@ -28,8 +28,8 @@ const OPS = Object.freeze({
   date: ['between', 'empty', 'notEmpty'],
 });
 export const opsOf = (field) => (field === 'manualReceipt' ? ['in', 'empty', 'notEmpty'] : OPS[FIELD_KINDS[field]] || []);
-// The fields stage `stage` can be filtered on: those it can show.
-export const filterFields = (stage) => (STAGE_COLUMNS[stage] || []).filter((id) => FIELD_KINDS[id]);
+// The fields stage `stage` can be filtered on: those it can show now (the budget line: while the user has some, 1.93).
+export const filterFields = (stage) => (STAGE_COLUMNS[stage] ? offeredColumns(stage) : []).filter((id) => FIELD_KINDS[id]);
 export const appliesTo = (filter, stage) => filterFields(stage).includes(filter?.field);
 // The stages a field can be filtered on.
 export const stagesOfField = (field) => Object.keys(STAGE_COLUMNS).filter((id) => STAGE_COLUMNS[id].includes(field));

@@ -5,7 +5,7 @@ import { t, tn, getLanguage, errorText } from '../lib/i18n.js';
 import { refOf } from '../lib/po-links.js';
 import { continuationOf } from '../lib/continuation.js';
 import { draftTotal, fingerprint, findPossibleDuplicates, cloneAsNewDraft, draftSignature, lineReference, ownReference } from '../lib/model.js';
-import { displayMoney, displayNumber, displayDate, lineTotal, todayIso, numberFormat, localeOf } from '../lib/format.js';
+import { displayMoney, displayNumber, displayDate, lineTotal, todayIso } from '../lib/format.js';
 import * as store from '../lib/store.js';
 import {
   submitPurchaseOrder, Phase, UNSAFE_TO_RESEND, assessOrder, findCreatedOrder, createdOrderCandidates, expectedCentsOf, supplierAddressText,
@@ -14,9 +14,7 @@ import { ErrorKind, TalentiaError } from '../lib/talentia/http.js';
 import { lifeOf, lifecycleTimeline } from '../ui/lifecycle.js';
 import { openPoDetails, kv } from './po-details.js';
 import { attachmentsBlock, fileSize, shownName } from '../ui/attachments.js';
-import { isOn } from '../lib/features.js';
-import { insights, financeOf } from '../lib/insights.js';
-import { budgetLinesOf, budgetImpact } from '../lib/budgets.js';
+import { budgetFormats, lineWords } from '../ui/budget-line.js';
 
 const STEPS = ['prepare', 'check', 'header', 'line', 'validate', 'verify'];
 
@@ -700,31 +698,36 @@ export function openReview(ctx, draft, { onFinished, onUseAgain }) {
     ]);
   }
 
-  // Budget lines this PO would bring to the alert level or over (Budgets, an optional feature): said, never blocking.
+  // The budget lines this PO goes on (Budgets, an optional feature), and what is ordered on each with it: said when it comes
+  // near what the line has, or over it, never blocking.
   async function checkBudgets() {
-    if (!isOn(ctx.settings, 'budgets')) return;
-    const [ledger, stored] = await Promise.all([store.get(store.KEYS.ledger, null), store.get(store.KEYS.budgets, null)]);
-    const lines = budgetLinesOf(stored);
-    if (!lines.length) return;
-    const prefs = financeOf(ctx.settings);
-    const today = todayIso();
-    const facts = insights(ledger, { today, scope: 'all', period: 'all', fyStart: prefs.fyStart, company: draft.company || '' }).facts;
+    await ctx.budgets.ready;
+    if (!ctx.budgets.active) return;
+    const ledger = await store.get(store.KEYS.ledger, null);
     // Cost centre and project: Talentia's axes 0 and 1 (a draft saved before 1.22 has them in that order, without `axis`).
     const axes = state.facts.department?.axes || draft.department?.axes || [];
     const axis = (n) => (axes.some((a) => a.axis != null) ? axes.find((a) => a.axis === n) : axes[n])?.code;
-    state.budget = budgetImpact(lines, facts, {
-      supplier: draft.supplier?.code, department: draft.department?.code, costCenter: axis(0), project: axis(1), nature: draft.nature?.code,
-      amount: total, date: today,
-    }, { fyStart: prefs.fyStart, today, alertPct: prefs.alertPct });
-    if (state.budget.length && state.view === 'review') renderReview();
+    const today = todayIso();
+    state.budget = ctx.budgets.impact(ledger, {
+      po: {
+        supplierCode: draft.supplier?.code || '', supplier: draft.supplier?.label || '', department: draft.department?.code || '', costCenter: axis(0) || '', project: axis(1) || '',
+        nature: draft.nature?.code || '', date: today, description: draft.description || '',
+      },
+      parts: draft.lines.map((l, i) => ({ reference: lineReference(l, draft, itemLabel(i)), label: l.description || '', amount: lineTotal(l.quantity, l.unitPrice), date: draft.realizationDate || today })),
+    });
+    if (state.view === 'review') renderReview();
   }
 
   function renderBudgetCheck() {
-    if (!state.budget?.length) return null;
-    const pct = (share) => numberFormat(localeOf(lang), { style: 'percent', maximumFractionDigits: 0 }).format(share);
-    return h('div', { class: `banner ${state.budget.some((b) => b.level === 'over') ? 'bad' : 'warn'}`, style: { marginBottom: 0 }, 'data-testid': 'budget-impact' }, icon('target'),
-      h('div', { class: 'grow' }, ...state.budget.map((b) => h('div', null,
-        t('rv.budget', { name: b.line.name, pct: pct(b.share), used: displayMoney(b.after, lang), amount: displayMoney(b.line.amount, lang) })))));
+    const lines = state.budget?.lines || [];
+    if (!lines.length) return null;
+    const { money, pct, fyName } = budgetFormats(ctx);
+    const watch = lines.filter((b) => b.level === 'over' || b.level === 'alert');
+    const said = (b) => h('div', { 'data-testid': 'budget-impact-line', 'data-level': b.level },
+      b.base > 0 ? t(b.level === 'over' ? 'rv.budgetOver' : 'rv.budget', { name: lineWords(b.line), fy: fyName(b.fy), pct: pct(b.share), used: money(b.after), amount: money(b.base), over: money(b.over) })
+        : t('rv.budgetNone', { name: lineWords(b.line), fy: fyName(b.fy) }));
+    return h('div', { class: `banner ${watch.some((b) => b.level === 'over') ? 'bad' : watch.length ? 'warn' : 'info'}`, style: { marginBottom: 0 }, 'data-testid': 'budget-impact' }, icon('target'),
+      h('div', { class: 'grow' }, ...lines.map(said)));
   }
 
   renderReview();

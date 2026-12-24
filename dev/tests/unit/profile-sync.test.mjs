@@ -243,7 +243,7 @@ describe('profile sync: what is synced', () => {
     for (const k of [KEYS.listSnapshot, KEYS.listSnapshotFull, KEYS.exportCache, 'companionExportCache', 'listSnapshotFull', KEYS.people, KEYS.receipts, KEYS.ledger, KEYS.serviceOutbox, 'poLinkPending', 'poLinkCache', 'poOwnerCache', 'companyChoices']) {
       assert.ok(!DATA_KEYS.includes(k), k);
     }
-    assert.deepEqual([...LEAVE_OUT].sort(), COLLECTIONS.map((c) => c.name).filter((n) => n !== 'budgetLines').sort());
+    assert.deepEqual([...LEAVE_OUT].sort(), COLLECTIONS.map((c) => c.name).sort());
   });
 
   it('the preferences: the ones the user sets, never this screen\'s', () => {
@@ -253,6 +253,28 @@ describe('profile sync: what is synced', () => {
     const next = { [KEYS.settings]: { lang: 'fr', dense: true, finance: { fyStart: 4, other: 1 } } };
     prefs.write(next, { apply: { lang: 'en', 'finance.fyStart': 7 } });
     assert.deepEqual(next[KEYS.settings], { lang: 'en', dense: true, finance: { fyStart: 7, other: 1 } });
+  });
+
+  it('the budget lines and the POs linked to them, one item each: what one computer adds does not touch the others\' (1.93)', () => {
+    const [book, links] = ['budgetBook', 'budgetLinks'].map(collectionNamed);
+    const stored = { budgetBook: { v: 1, lines: [{ id: 'BL-1', years: { 2026: { budget: 5 } }, at: 9 }, { id: 'BL-2' }], converted: { lines: 7 } }, budgetLinks: { v: 1, pos: { '999001|1': { parts: [{ id: 'BL-1', share: 1 }], at: 9 } } } };
+    const { items } = book.read(stored);
+    assert.deepEqual(Object.keys(items), ['bl-1', 'bl-2']);
+    assert.ok(!('at' in items['bl-1']), 'when it was last changed here is not a change to send');
+    const next = structuredClone(stored);
+    book.write(next, { apply: { 'bl-2': undefined, 'bl-3': { id: 'BL-3', name: 'New' }, other: { id: 'BL-4' } }, env: { now: 10 } });
+    assert.deepEqual(next.budgetBook.lines.map((l) => l.id), ['BL-1', 'BL-3']);
+    assert.equal(next.budgetBook.converted.lines, 7, 'what this computer converted stays its own');
+    links.write(next, { apply: { '999001|1': undefined, '999001|2': [{ id: 'BL-3', share: 0.5, fy: 2027 }], bad: [{ id: 'BL-3', share: 1 }] }, env: { now: 10 } });
+    assert.deepEqual(links.read(next).items, { '999001|2': [{ id: 'BL-3', share: 0.5, fy: 2027 }] });
+  });
+
+  it('budget lines an earlier version kept are not synced before a page has taken them in (1.93)', () => {
+    const book = collectionNamed('budgetBook');
+    const old = { [KEYS.budgets]: { v: 1, lines: [{ id: 'x', name: 'Run', fy: 2026, amount: 1000, dim: 'all', values: [] }] } };
+    assert.equal(book.read(old), null);
+    assert.deepEqual(Object.keys(book.read({ ...old, budgetBook: { v: 1, lines: [{ id: 'Run' }], converted: { lines: 7 } } }).items), ['run']);
+    assert.deepEqual(book.read({}).items, {});
   });
 
   it('names a computer by its browser and system only', () => {

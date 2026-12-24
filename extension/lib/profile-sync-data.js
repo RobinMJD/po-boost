@@ -11,8 +11,8 @@ import { localOwnersOf, ownerRecord, MAX_LOCAL_OWNERS } from './owner.js';
 import { ratesMapOf, validRate, MAX_RATES } from './po-rates.js';
 import { renewHiddenMapOf, MAX_RENEW_HIDDEN } from './renew.js';
 import { marksOf, cleanTagName, isTagId, TAG_COLORS, MARK_LIMITS } from './marks.js';
-import { budgetLinesOf, budgetLineOf, BUDGET_LIMITS } from './budgets.js';
-import { BUDGET_KEYS, storedBudgetFile, budgetFileOf } from './budget-ledger.js';
+import { BOOK_KEYS, BOOK_LIMITS, bookOf, bookLineOf, linksOf, partsOf, idKey, convertedBook } from './budget-book.js';
+import { BUDGET_KEYS } from './budget-ledger.js';
 import { coveringOf, userKey, MAX_COVERING } from './cover.js';
 import { companiesSetting, companyPicks } from './companies.js';
 import { checkPeriod } from './pace.js';
@@ -402,37 +402,44 @@ const drafts = {
   },
 };
 
-const budgetLines = {
-  name: 'budgetLines',
-  keys: [KEYS.budgets],
+// The budget lines (1.93, lib/budget-book.js), one item each; and the links made by hand, one per PO. Links are the first left
+// out when the copy is full, then the lines: said on the page (`psync.leftOut`), and a backup file moves them.
+const budgetBook = {
+  name: 'budgetBook',
+  keys: [BOOK_KEYS.book, KEYS.budgets, BUDGET_KEYS.file],
   read(stored) {
-    return { items: Object.fromEntries(budgetLinesOf(stored[KEYS.budgets]).map(({ at: _at, ...l }) => [l.id, l])) };
+    // What an earlier version kept is not taken in yet (a page does it at start): left as it is until then, or those lines
+    // would count as a change made that day, newer than another computer's.
+    if (convertedBook(stored[BOOK_KEYS.book], { oldLines: stored[KEYS.budgets], oldFile: stored[BUDGET_KEYS.file], fy: 2000 })) return null;
+    return { items: Object.fromEntries(bookOf(stored[BOOK_KEYS.book]).lines.map(({ at: _at, ...l }) => [idKey(l.id), l])) };
   },
   write(next, { apply, env }) {
     if (!Object.keys(apply).length) return;
-    const cur = budgetLinesOf(next[KEYS.budgets]);
-    const byId = new Map(cur.map((l) => [l.id, l]));
+    const book = bookOf(next[BOOK_KEYS.book]);
+    const byId = new Map(book.lines.map((l) => [idKey(l.id), l]));
     for (const [id, v] of Object.entries(apply)) {
       if (v === undefined) { byId.delete(id); continue; }
-      const line = budgetLineOf({ ...v, id, at: byId.get(id)?.at || env.now });
-      if (line && line.id === id) byId.set(id, line);
+      const line = bookLineOf({ ...mapOf(v), at: env.now });
+      if (line && idKey(line.id) === id) byId.set(id, line);
     }
-    next[KEYS.budgets] = { v: 1, lines: [...byId.values()].slice(0, BUDGET_LIMITS.lines) };
+    next[BOOK_KEYS.book] = { ...book, lines: [...byId.values()].slice(0, BOOK_LIMITS.lines) };
   },
 };
-
-// The budget IDs file imported (its lines only): one item.
-const budgetFile = {
-  name: 'budgetFile',
-  keys: [BUDGET_KEYS.file],
+const budgetLinks = {
+  name: 'budgetLinks',
+  keys: [BOOK_KEYS.links],
   read(stored) {
-    const f = storedBudgetFile(stored[BUDGET_KEYS.file]);
-    return { items: f ? { file: { name: f.name, year: f.year, lines: f.lines } } : {} };
+    return { items: Object.fromEntries(Object.entries(linksOf(stored[BOOK_KEYS.links]).pos).map(([key, l]) => [key, l.parts])) };
   },
   write(next, { apply, env }) {
-    if (!own(apply, 'file')) return;
-    const v = apply.file;
-    next[BUDGET_KEYS.file] = v === undefined ? null : budgetFileOf({ ...mapOf(v), at: env.now });
+    const pos = { ...linksOf(next[BOOK_KEYS.links]).pos };
+    for (const [key, v] of Object.entries(apply)) {
+      const parts = v === undefined ? [] : partsOf(v);
+      if (parts.length && isPoKey(key)) pos[key] = { parts, at: env.now };
+      else delete pos[key];
+    }
+    const kept = Object.entries(pos).sort((a, b) => (Number(b[1].at) || 0) - (Number(a[1].at) || 0)).slice(0, BOOK_LIMITS.links);
+    next[BOOK_KEYS.links] = { v: 1, pos: Object.fromEntries(kept) };
   },
 };
 
@@ -525,8 +532,8 @@ const org = {
 
 // In the order written; `LEAVE_OUT` the order they are left out of the synced copy when it is full (the least needed
 // first). Each collection is a category the user will be able to keep on this computer only (1.86).
-export const COLLECTIONS = Object.freeze([prefs, cover, companies, page, notes, followups, owners, rates, periods, renew, marks, templates, drafts, budgetLines, budgetFile, org]);
-export const LEAVE_OUT = Object.freeze(['drafts', 'budgetFile', 'templates', 'org', 'followups', 'periods', 'rates', 'owners', 'marks', 'renew', 'notes', 'page', 'companies', 'cover', 'prefs']);
+export const COLLECTIONS = Object.freeze([prefs, cover, companies, page, notes, followups, owners, rates, periods, renew, marks, templates, drafts, budgetBook, budgetLinks, org]);
+export const LEAVE_OUT = Object.freeze(['drafts', 'budgetLinks', 'budgetBook', 'templates', 'org', 'followups', 'periods', 'rates', 'owners', 'marks', 'renew', 'notes', 'page', 'companies', 'cover', 'prefs']);
 export const collectionNamed = (name) => COLLECTIONS.find((c) => c.name === name) || null;
 // Every storage key read or written.
 export const DATA_KEYS = Object.freeze([...new Set(COLLECTIONS.flatMap((c) => c.keys))]);

@@ -150,27 +150,6 @@ describe('VdocService', () => {
     assert.ok(!mock.state.requests.slice(from).some((r) => r.path.includes('openid-connect')), 'never VDoc\'s sign-in');
   });
 
-  it('budgets: one page per cost centre, project and nature, the newest PO of each, VDoc\'s list and known pages; GETs only', async () => {
-    const known = memoryKnown({ 96002: { docId: find('96002').docId, state: 'Mail commande envoyé', at: Date.now() } });
-    const seen = [];
-    const vdoc = new VdocService({ baseUrl: mock.url, fetchImpl: createCookieFetch().fetch, known, onDocument: async (doc) => { seen.push(doc.poNumber); } });
-    const progress = [];
-    const from = mock.state.requests.length;
-    const groupOf = (po) => ({ 96001: 'CC-TEST-1|PRJ-TEST|N1', 96004: 'CC-TEST-1|PRJ-TEST|N1' })[po] || null;
-    const res = await vdoc.readBudgets({ groupOf, onProgress: (p) => progress.push(p), pauseMs: 0 });
-    assert.deepEqual(res, { status: 'ok', read: 2, failed: 0, total: 2, left: 0 });
-    assert.deepEqual(seen, ['96004', '96002'], '96001 shows the same budgets as 96004, the newer one');
-    assert.deepEqual(progress, [{ done: 0, total: 2 }, { done: 1, total: 2 }, { done: 2, total: 2 }]);
-    assert.ok(vdocRequests(from).every((r) => r.method === 'GET'));
-    assert.equal(docReads(from), 2);
-    const capped = await vdoc.readBudgets({ groupOf, max: 1, pauseMs: 0 });
-    assert.deepEqual([capped.read, capped.left], [1, 1]);
-    mock.expire('vdoc');
-    const at = mock.state.requests.length;
-    assert.equal((await vdoc.readBudgets({ groupOf, pauseMs: 0 })).status, 'signed_out');
-    assert.equal(docReads(at), 0, 'signed out: no page read');
-  });
-
   it('VDoc\'s own sign-in (Microsoft) ends on the order list, signed in', async () => {
     const { vdoc } = makeService();
     await vdoc.refresh({ poNumbers: ['96001'] });

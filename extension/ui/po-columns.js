@@ -13,13 +13,14 @@ import { attachmentFlag } from './attachments.js';
 import { orderMeter } from './pace.js';
 import { lifecycleCell, approvalCell, monthCell, closedCell, poBoostTag, progressRank, phaseText, whoText } from './lifecycle.js';
 
-import { STAGE_COLUMNS, FIXED_COLUMNS, columnsOf, withColumns } from '../lib/stages.js';
+import { offeredColumns, FIXED_COLUMNS, columnsOf, withColumns } from '../lib/stages.js';
 import { noteFlag } from './po-notes.js';
 import { entityLink } from './entity-link.js';
 import { ownerCell, otherCreator, creatorOf } from './owner.js';
 import { ownerOf, ownersOf, ownerLabel, sameUser } from '../lib/owner.js';
 import { personEl, nameOfLogin, knownName, namedOwner } from './people.js';
 import { companyText } from './companies.js';
+import { budgetIdsOf, budgetNameOf } from './budgets-state.js';
 
 const day = (v) => String(v || '').slice(0, 10);
 // What a PO in another currency amounts to in it (1.71), or null.
@@ -202,6 +203,16 @@ export const COLUMNS = Object.freeze({
   costCenter: text((r) => r.o.raw?.fkAxe0, 'or.col.costCenter'),
   project: text((r) => r.o.raw?.fkAxe1, 'or.col.project'),
   nature: text((r) => r.o.nature, 'or.col.nature'),
+  // The user's budget lines it is on (1.93, ui/budgets-state.js): their IDs, named on hover (and below when it is one).
+  budgetLine: {
+    ...text((r) => budgetIdsOf(r.o).join(', '), 'or.col.budgetLine'),
+    cell: (r) => {
+      const ids = budgetIdsOf(r.o);
+      const named = ids.map((id) => (budgetNameOf(id) ? t('bb.idName', { id, name: budgetNameOf(id) }) : id)).join('\n');
+      return h('td', { 'data-testid': 'po-budget-line', title: named || null }, ids.length ? ids.join(', ') : muted(),
+        ids.length === 1 && budgetNameOf(ids[0]) ? h('div', { class: 'sub' }, budgetNameOf(ids[0])) : null);
+    },
+  },
   // Whether Talentia has it received by hand (1.78): Yes, No (received automatically on the invoice), blank when unknown.
   manualReceipt: text((r) => { const m = manualReceiptOf(r.o); return m == null ? '' : t(m ? 'rp.yes' : 'rp.no'); }, 'or.col.manualReceipt'),
   // Its owner (1.66): as set (Talentia's text, or this browser's), else its requester, quieter. Sorted by the owner its
@@ -258,7 +269,7 @@ export function columnsDialog(ctx, stage, onChange) {
     save(next);
   };
   function draw() {
-    const hidden = STAGE_COLUMNS[stage].filter((id) => !ids.includes(id));
+    const hidden = offeredColumns(stage).filter((id) => !ids.includes(id));
     keepFocus(list, () => list.replaceChildren(...[...ids, ...hidden].map((id) => {
       const shown = ids.includes(id);
       const always = fixed.includes(id);

@@ -3,7 +3,6 @@ import { LEDGER_KEY } from './receipt-ledger.js';
 import { MARKS_KEY } from './talentia/session-mark.js';
 import { compactLedger } from './ledger.js';
 import { compactReceiptMonths } from './receipt-months.js';
-import { compactVdocBudgets } from './budgets.js';
 import { compactPoUnits } from './po-units.js';
 import { compactPoRates } from './po-rates.js';
 import { compactPoNotes } from './po-notes.js';
@@ -125,9 +124,8 @@ export const KEYS = Object.freeze({
   poNotes: 'poNotes',
   // Renewals the user hid or postponed (1.63, lib/renew.js renewHiddenMapOf).
   renewHidden: 'renewHidden',
-  // The budgets VDoc showed on POs' pages, as last seen (lib/budgets.js). Never in backups.
-  vdocBudgets: 'vdocBudgets',
-  // The user's budget lines (lib/budgets.js). In backups.
+  // The budget lines of versions before 1.93 (lib/budgets.js), taken in by lib/budget-book.js and left as they were. In
+  // backups as the lines of lib/budget-book.js.
   budgets: 'budgetLines',
   // "company|PO number" → the user's follow-up of a PO: chased when, to whom, next check (1.66, lib/followups.js). In
   // backups with the notes on POs.
@@ -227,6 +225,9 @@ export function set(key, value) {
   if (key === KEYS.ledger) return withLock(`po-boost-store-${key}`, () => guarded(async () => (await writeLedger(value, await readLedger()), value)));
   return guarded(() => write(key, value));
 }
+
+// Removes keys nothing reads any more.
+export const forget = (keys) => guarded(() => area().remove(keys));
 
 // Read-modify-write, one at a time per key across all PO Boost tabs: a write never overwrites another tab's.
 // `fn` returning the value it was given (same object) writes nothing.
@@ -429,7 +430,7 @@ function snapshotsOf(current, now) {
 }
 
 function compactAll(now) {
-  const keys = [KEYS.journals, KEYS.periods, KEYS.attachmentChecks, KEYS.ledger, KEYS.receiptMonths, KEYS.vdocBudgets, KEYS.poUnits, KEYS.poRates, KEYS.poNotes,
+  const keys = [KEYS.journals, KEYS.periods, KEYS.attachmentChecks, KEYS.ledger, KEYS.receiptMonths, KEYS.poUnits, KEYS.poRates, KEYS.poNotes,
     KEYS.lineLists, KEYS.followups, KEYS.ownerCache, KEYS.listSnapshot, KEYS.listSnapshotFull, KEYS.people, KEYS.companionPlan, KEYS.linkCache, KEYS.serviceOutbox, KEYS.exportCache];
   return updateMany(keys, (current) => ({
     ...snapshotsOf(current, now),
@@ -438,7 +439,6 @@ function compactAll(now) {
     [KEYS.attachmentChecks]: compactChecks(current[KEYS.attachmentChecks], now),
     [KEYS.ledger]: compactLedger(current[KEYS.ledger], now),
     [KEYS.receiptMonths]: compactReceiptMonths(current[KEYS.receiptMonths], todayIso(new Date(now))),
-    [KEYS.vdocBudgets]: compactVdocBudgets(current[KEYS.vdocBudgets], now),
     [KEYS.poUnits]: compactPoUnits(current[KEYS.poUnits]),
     [KEYS.poRates]: compactPoRates(current[KEYS.poRates]),
     [KEYS.poNotes]: compactPoNotes(current[KEYS.poNotes]),

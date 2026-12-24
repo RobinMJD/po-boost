@@ -1599,7 +1599,7 @@ test('a backup holds only what PO Boost keeps in this browser, and importing it 
   assert.match(download.suggestedFilename(), new RegExp(`^(PO Boost backup|Sauvegarde PO Boost)_${localDay()}_\\d{2}-\\d{2}-\\d{2}\\.json$`));
   const { locked, backup } = await backupOf(download);
   assert.deepEqual(Object.keys(locked), ['format', 'formatVersion', 'protected'], 'always protected');
-  assert.deepEqual(Object.keys(backup), ['format', 'formatVersion', 'exportedAt', 'exportedWith', 'templates', 'drafts', 'sentPurchaseOrders', 'poMarks', 'budgetLines', 'recentValues', 'preferences']);
+  assert.deepEqual(Object.keys(backup), ['format', 'formatVersion', 'exportedAt', 'exportedWith', 'templates', 'drafts', 'sentPurchaseOrders', 'poMarks', 'recentValues', 'preferences']);
   assert.match(backup.exportedWith, /^PO Boost \d+\.\d+\.\d+$/);
   const stored = await storage(app, null);
   assert.ok(stored.lineLists && stored.journals, 'this browser does hold Talentia line lists and send records');
@@ -4726,7 +4726,7 @@ test('receipt months: received, to receive, last month missing, not required; ma
   await app.getByTestId('pref-validation-day').selectOption('1');
 });
 
-test('budgets: a budget line followed against the POs, with an alert on Home, in the overview and at review; VDoc\'s budgets kept from a PO\'s page; it only reads', async () => {
+test('budgets: an earlier version\'s own line converted on start, measured on what is received, with its rule; the alert on Home, in the overview and at review; it only reads', async () => {
   await closeDialogs(app);
   await app.bringToFront();
   await waitStatus(app, 'connected', 30000);
@@ -4735,61 +4735,48 @@ test('budgets: a budget line followed against the POs, with an alert on Home, in
     numeroEngagement: n, libelle: `Budget ${n}`, statusEngagement: '2', dateEngagement: today, fkFournisseur: 'SUP-TEST-1', raisonSocialeTiers: 'NORTHWIND IT',
     fkCodeService: 'TEST-ENTITY', fkAxe0: 'CC-TEST', fkAxe1: 'PRJ-TEST', montantReception: 0, montantFacture: '0', ...extra,
   });
-  await forgetLedger(app);
-  await app.evaluate(() => chrome.storage.local.remove(['budgetLines', 'vdocBudgets']));
   await mock.setScenario({ orders: [
-    po('96701', { montantEngage: 7000 }),
+    po('96701', { montantEngage: 9500, montantReception: 8460 }),
     po('96702', { montantEngage: 1500, statusEngagement: '8' }),
     po('96703', { montantEngage: 5000, fkAxe0: 'CC-TEST-99' }),
     // The first PO sent with PO Boost, still being entered here (no budget counts it): the review below starts from it.
     po('95962', { montantEngage: 19440, statusEngagement: '0' }),
   ] });
+  await forgetLedger(app);
+  // As 1.92 and before kept them: lines matched by a rule, and an imported budget.
+  await app.evaluate(async (fy) => {
+    await chrome.storage.local.remove(['budgetBook', 'budgetLinks', 'budgetPoLines']);
+    await chrome.storage.local.set({
+      budgetLines: { v: 1, lines: [{ id: 'b_digital', name: 'Digital services', fy, amount: 9000, dim: 'costCenter', values: ['CC-TEST'], pending: true, at: 1 }] },
+      budgetFile: { v: 1, name: 'budget.csv', at: 1, year: fy, lines: [{ id: 'BL-00006', label: 'Data platform', amount: 36000 }] },
+    });
+  }, Number(today.slice(0, 4)));
+  await app.reload();
+  await waitStatus(app, 'connected', 30000);
   const from = mock.state.requests.length;
   await app.getByTestId('nav-orders').click();
   await app.getByTestId('stage-all').click();
   await app.getByTestId('orders-refresh').click();
-  const table = app.getByTestId('talentia-table');
-  await table.locator('tr[data-po="96703"]').waitFor({ timeout: 20000 });
-  // VDoc's budgets: kept as a PO's page shows them, most used first.
-  await table.locator('tr[data-po="96702"]').getByTestId('po-open').click();
-  await waitApproval(app, 'ok');
-  await closeDialogs(app);
+  await app.getByTestId('talentia-table').locator('tr[data-po="96703"]').waitFor({ timeout: 20000 });
   await app.getByTestId('nav-budgets').click();
   const page = app.getByTestId('budgets');
-  await page.getByTestId('bd-none').waitFor({ timeout: 20000 });
-  await page.getByTestId('bd-vdoc-row').first().waitFor();
-  assert.deepEqual(await page.getByTestId('bd-vdoc-row').evaluateAll((rows) => rows.map((r) => [r.querySelector('b').textContent, r.querySelector('.bd-pct')?.textContent])),
-    [['7) Honoraires', '46%'], ['CC-TEST-1 / PRJ-TEST', '24%']]);
-  assert.match(await page.getByTestId('bd-vdoc-row').first().innerText(), /on PO 96702/);
-
-  // A line: checked before it is saved; the cost centres Talentia's lists showed, to choose from.
-  await page.getByTestId('bd-new').click();
-  const editor = app.getByTestId('bd-editor');
-  await editor.getByTestId('bd-save').click();
-  assert.equal(await editor.getByTestId('bd-problem').innerText(), 'Give the line a name.');
-  await editor.getByTestId('bd-name').fill('Digital services');
-  await editor.getByTestId('bd-amount').fill('9,000');
-  await editor.getByTestId('bd-dim').selectOption('costCenter');
-  await editor.getByTestId('bd-save').click();
-  assert.equal(await editor.getByTestId('bd-problem').innerText(), 'Tick at least one.');
-  assert.deepEqual((await editor.getByTestId('bd-value').evaluateAll((els) => els.map((e) => e.value))).sort(), ['CC-TEST', 'CC-TEST-99']);
-  assert.equal(await editor.getByTestId('bd-pending').isChecked(), true, 'POs awaiting approval count unless unticked');
-  assert.deepEqual(await auditUi(app), [], 'budget line editor');
-  await editor.locator('[data-testid="bd-value"][value="CC-TEST"]').check();
-  await editor.getByTestId('bd-save').click();
-  await editor.waitFor({ state: 'detached' });
-  // 7,000 approved and 1,500 awaiting approval of 9,000: 94 %, past the 90 % alert.
-  const row = page.getByTestId('bd-line');
-  await row.waitFor();
-  assert.equal(await row.getAttribute('data-level'), 'alert');
-  assert.match(await row.innerText(), /Digital services\s+Cost centre: CC-TEST\s+POs awaiting approval count[\s\S]*€9,000\s+€7,000\s+€1,500\s+€500\s+94%/);
+  const row = page.locator('[data-testid="bb-row"][data-key="Digital services"]');
+  await row.waitFor({ timeout: 20000 });
+  assert.deepEqual(await page.getByTestId('bb-row').evaluateAll((els) => els.map((e) => e.querySelector('b').innerText)), ['Digital services', 'BL-00006'], 'both converted, the most used first');
+  assert.match(await page.getByTestId('bb-notice').innerText(), /measured on what is received; before, on what was ordered/);
+  // 8,460 received of 9,000: 94 %, past the 90 % alert; the PO awaiting approval is ordered too.
+  await waitUntil(app, () => document.querySelector('[data-testid="bb-row"][data-level="alert"]')?.dataset.left === '540');
+  assert.match(await row.innerText(), /€9,000[\s\S]*€9,500[\s\S]*\+ €1,500 awaiting approval[\s\S]*€2,000 over[\s\S]*€8,460[\s\S]*€540/);
   assert.deepEqual(await auditUi(app), [], 'Budgets');
   await shot(app, '86-budgets');
+  await page.getByTestId('bb-notice-ok').click();
+  await page.getByTestId('bb-notice').waitFor({ state: 'detached' });
+  assert.equal((await storage(app, 'budgetLines')).budgetLines.lines.length, 1, 'the earlier version\'s own copy left as it was');
   // The alert level is the user's (Settings & help → Finance).
   await openSettings(app, 'finance');
   await app.getByTestId('pref-alert').selectOption('95');
   await app.getByTestId('nav-budgets').click();
-  await waitUntil(app, () => document.querySelector('[data-testid="bd-line"]')?.dataset.level === 'ok');
+  await waitUntil(app, () => document.querySelector('[data-testid="bb-row"][data-key="Digital services"]')?.dataset.level === 'ok');
   await openSettings(app, 'finance');
   await app.getByTestId('pref-alert').selectOption('90');
   // Home and the overview say so, each leading to Budgets.
@@ -4797,88 +4784,36 @@ test('budgets: a budget line followed against the POs, with an alert on Home, in
   const tile = app.getByTestId('home-tile-budgets');
   await tile.waitFor({ timeout: 20000 });
   assert.equal(await tile.getAttribute('data-count'), '1');
-  assert.match(await tile.innerText(), /1\s+Budget line to watch\s+Digital services: 94% used/);
+  assert.match(await tile.innerText(), /1\s+Budget line to watch\s+Digital services: 94% received/);
   await app.getByTestId('nav-overview').click();
   const banner = app.getByTestId('ov-budgets');
   await banner.waitFor({ timeout: 20000 });
-  assert.match(await banner.innerText(), /^1 budget line at 90% or more: Digital services \(94%\)/);
+  assert.match(await banner.innerText(), /^1 budget line to watch: Digital services: 94% received/);
   await banner.click();
-  await page.getByTestId('bd-line').waitFor();
+  await row.waitFor();
 
   const readsUntil = mock.state.requests.length;
-  // Reviewing a PO on that cost centre: what it would bring the line to, without stopping the send.
+  // Reviewing a PO on that cost centre: what would then be ordered on the line, without stopping the send.
   const review = await draftFromSentPo();
   await review.click();
   const modal = app.getByTestId('review-modal');
   const impact = modal.getByTestId('budget-impact');
   await impact.waitFor({ timeout: 20000 });
-  assert.match(await impact.innerText(), /^With this PO, budget line Digital services reaches \d+%: €[\d,.]+ of €9,000\.00\.$/);
-  assert.equal(await impact.evaluate((el) => el.classList.contains('bad')), true, 'over its amount');
+  assert.match(await impact.innerText(), /^With this PO, €[\d,.]+ is ordered on budget line Digital services in \d{4}: €[\d,.]+ more than its €9,000\./);
   await closeDialogs(app);
 
-  // Deleted after a confirmation; the feature off hides the page and the Home tile.
-  await app.getByTestId('nav-budgets').click();
-  await page.getByTestId('bd-delete').click();
-  await app.getByTestId('confirm-ok').click();
-  await page.getByTestId('bd-none').waitFor();
+  // The feature off hides the page and the Home tile.
   await openSettings(app, 'features');
   await app.getByTestId('feature-budgets').uncheck();
   await app.getByTestId('nav-budgets').waitFor({ state: 'detached' });
+  await app.getByTestId('nav-home').click();
+  await waitUntil(app, () => !document.querySelector('[data-testid="home-tile-budgets"]'));
+  await openSettings(app, 'features');
   await app.getByTestId('feature-budgets').check();
   await app.getByTestId('nav-budgets').waitFor();
   const writes = mock.state.requests.slice(from, readsUntil).filter((r) => /table(ENRDE)?\.action|createEntete|receptionAnnulation|ligneEng\/updates/.test(r.path));
   assert.deepEqual(writes.map((r) => r.path), [], 'budgets only read');
-});
-
-test('budgets: Update from VDoc signs in to VDoc in the "PO Boost" tab group (Microsoft asking: the tab comes forward), then reads the user\'s budget consultation and the POs\' lines', async () => {
-  await closeDialogs(app);
-  await app.bringToFront();
-  await waitStatus(app, 'connected', 30000);
-  const today = localDay();
-  const po = (n, extra = {}) => ({
-    numeroEngagement: n, libelle: `VDoc budget ${n}`, statusEngagement: '2', dateEngagement: today, fkFournisseur: 'SUP-TEST-1', raisonSocialeTiers: 'NORTHWIND IT',
-    fkCodeService: 'TEST-ENTITY', fkAxe0: 'CC-TEST', fkAxe1: 'PRJ-TEST', fkNature: 'N1', montantEngage: 1000, montantReception: 0, montantFacture: '0', ...extra,
-  });
-  // The consultation's link as Budgets keeps it once asked (1.80; its prompt: tests/e2e/budgets.e2e.test.mjs).
-  await app.evaluate(async () => {
-    await chrome.storage.local.remove(['budgetLedger', 'budgetPoLines']);
-    await chrome.storage.local.set({ budgetConsultation: { path: '/vdoc/easysite/workplace/plugin:sys.process/edit-document/880001', title: '', at: 0 } });
-  });
-  await mock.setScenario({ vdoc: 'ok', vdocSso: 'refused', orders: [po('96811', { lines: [{ referenceExterne: 'BL-00006', montantHT: 1000 }] }), po('96812'), po('96813')] });
-  await app.getByTestId('nav-orders').click();
-  await app.getByTestId('stage-all').click();
-  await app.getByTestId('orders-refresh').click();
-  await app.getByTestId('talentia-table').locator('tr[data-po="96813"]').waitFor({ timeout: 20000 });
-  mock.expire('vdoc');
-  const from = mock.state.requests.length;
-  await app.getByTestId('nav-budgets').click();
-  const page = app.getByTestId('budgets');
-  const update = page.getByTestId('bl-start');
-  await update.waitFor({ timeout: 20000 });
-  assert.match(await page.getByTestId('bl-update').getAttribute('data-tip'), /Opens your budget consultation in VDoc and reads its three tables/);
-  const opened = context.waitForEvent('page');
-  await update.click();
-  // VDoc signed out: its sign-in in the group, in the background; Microsoft asks something, so the tab comes forward.
-  const tab = await opened;
-  await app.locator('[data-testid="vdoc-signin"][data-state="shown"]').waitFor({ timeout: 20000 });
-  assert.match(await app.getByTestId('vdoc-signin').innerText(), /Finish signing in to VDoc in its tab/);
-  assert.deepEqual(await authGroup(app), { tabs: 1, title: 'PO Boost', collapsed: false, poBoostActive: false });
-  await page.getByTestId('bl-progress').getByText(/Connecting to VDoc/).waitFor();
-  const closed = tab.waitForEvent('close', { timeout: 30000 });
-  await tab.locator('#idp-continue').click();
-  await closed;
-  await waitUntil(app, async () => (await chrome.tabs.getCurrent()).active);
-  const said = app.locator('.toast', { hasText: /Read from VDoc|VDoc is not connected|did not answer|Sign in to Talentia/ }).first();
-  await said.waitFor({ timeout: 90000 });
-  assert.match(await said.innerText(), new RegExp(`^Read from VDoc: \\d+ POs? in ${today.slice(0, 4)}\\.`));
-  assert.equal(await app.getByTestId('vdoc-signin').count(), 0);
-  assert.ok((await page.getByTestId('bl-line').evaluateAll((rows) => rows.map((r) => r.dataset.id))).includes('BL-00006'), 'PO 96811\'s line names it');
-  // VDoc read with GET only: the consultation, then its three tables.
-  const reads = mock.state.requests.slice(from).filter((r) => r.path.startsWith('/vdoc/navigation/sql') || r.path.includes('edit-document/880001'));
-  assert.ok(reads.length >= 4 && reads.every((r) => r.method === 'GET'), reads.map((r) => `${r.method} ${r.path}`).join());
-  assert.deepEqual(await auditUi(app), [], 'Budgets from VDoc');
-  await app.evaluate(() => chrome.storage.local.remove(['budgetLedger', 'budgetPoLines', 'budgetConsultation']));
-  await mock.setScenario({ vdocSso: 'silent' });
+  await app.evaluate(() => chrome.storage.local.remove(['budgetBook', 'budgetLines', 'budgetFile', 'budgetPoLines']));
 });
 
 test('reports: each report as Excel or CSV from the POs Talentia listed, the finance pack in one workbook, a PO with its lines and the list as shown; it only reads', async () => {

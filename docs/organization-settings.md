@@ -58,14 +58,13 @@ The settings in use remember their sources, in this browser only: `{ id, kind: f
 
 ## Budgets: budget line IDs on PO lines (1.80)
 
-*Budgets* (views/budgets.js) groups the POs VDoc's ledger counts by the **budget line ID** written on their lines in Talentia (*Référence externe*, `referenceExterne`). The optional `budgets` section (format 2) tells PO Boost how the organization writes those IDs:
+*Budgets* (views/budgets.js) links POs to the user's budget lines by the **budget line ID** written on their lines in Talentia (*Référence externe*, `referenceExterne`). The IDs of the user's own lines are found first, whatever the organization's settings. The optional `budgets` section (format 2) tells PO Boost how the organization writes those IDs, for the ones the user does not have yet and for the *Lines* of the exports:
 
 ```json
 {
   "version": 2,
   "budgets": {
-    "lineRef": { "pattern": "^BL-\\d{5}$", "searchLabels": true },
-    "vdoc": { "app": "budget-follow-up-0" }
+    "lineRef": { "pattern": "^BL-\\d{5}$", "searchLabels": true }
   }
 }
 ```
@@ -74,11 +73,9 @@ The settings in use remember their sources, in this browser only: `{ id, kind: f
 |---|---|
 | `lineRef.pattern` | A regular expression (200 characters at most) for a budget line ID: anchored to a whole *Référence externe* (`^BL-\\d{5}$`), or a search pattern (`(?<![A-Za-z0-9])BL-\\d{5}(?!\\d)`). A reference the pattern matches whole is the ID as it is: `BL-00006`. Otherwise the IDs are the parts of the reference it matches (`see BL-00007`, `BL-00007_Q4` give `BL-00007`), never the text around them (1.90.1); a match is never part of a longer code (`BL-000071` gives none). Without a pattern, any non-empty *Référence externe* is a budget line ID as it is (an item's name there would be one: set a pattern). |
 | `lineRef.searchLabels` | `true`: when a line's *Référence externe* has none, its label is searched, then its PO's description, for the `pattern`'s IDs (only with a `pattern`: PO Boost assumes no shape of its own). `false` unless said. |
-| `vdoc.app` (1.87) | Your VDoc budget application's name, as in its address (`…/vdoc/easysite/workplace/applications/budget-follow-up-0/index`): letters, digits, `.`, `_`, `-`, 80 at most, never the purchase order application (`vdoc.ordersApp`). With it, users are not asked for their consultation's link: **Update from VDoc** reads that application's list of the user's saved consultations (one GET, on VDoc's own address), uses the only one there, or lets the user choose among several by title; none listed, or the list not read, the link is asked for, saying why. One value serves everyone: each user's consultations are their own. |
-| `vdoc.scope` | Only if your budget consultation's page does not say where VDoc keeps its tables: their scope, `uril://vdoc/workflowContainer/…`. |
-| `vdoc.ledger`, `vdoc.categories`, `vdoc.chart` | Only if your *Suivi budgétaire* names its tables otherwise: the year's ledger (*Tableau Budget*), the budget by category (*Cumul par rubrique*) and the cost centre's chart (*Select BAR CHART*). |
+| `vdoc` (`app`, `scope`, `ledger`, `categories`, `chart`) | No longer used since 1.93, which does not read VDoc's budget follow-up any more. Settings that have it still load, and it is still checked. |
 
-Each field is optional and checked (a pattern that is not a regular expression, a scope that is not VDoc's, a section without `"version": 2`: refused, saying why). Added on top, `lineRef` and `vdoc` each replace the ones in use as a whole. *Settings & help → Organization* shows them (*Budgets*: the pattern, whether labels are searched, the budget application, the scope and tables when set), with the source they came from. Nothing in them is ever sent: they only say how to read what Talentia and VDoc show the user.
+Each field is optional and checked (a pattern that is not a regular expression, a scope that is not VDoc's, a section without `"version": 2`: refused, saying why). Added on top, `lineRef` and `vdoc` each replace the ones in use as a whole. *Settings & help → Organization* shows them (*Budgets*: the pattern, whether labels are searched), with the source they came from. Nothing in them is ever sent: they only say how to read what Talentia shows the user.
 
 ## VDoc labels: how its pages are read (1.81)
 
@@ -144,8 +141,6 @@ Each value is a text of 120 characters at most, never empty; a key PO Boost does
 | `budget.committed` | Committed |
 | `budget.used` | used |
 | `budget.available` | Available |
-
-The budget consultation's tables have their own names (`budgets.vdoc.ledger`, `categories`, `chart`, above), by default *Tableau Budget*, *Cumul par rubrique* and *Select BAR CHART*.
 
 ## Invoices: the service their files open in (1.81)
 

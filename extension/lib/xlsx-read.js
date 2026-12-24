@@ -1,5 +1,5 @@
-// Reading the first sheet of an Excel workbook (.xlsx, Office Open XML), without any library (1.80: the user's budget file):
-// its cells as text, row by row, as Excel shows them (shared strings, inline strings, numbers as written). Formulas give
+// Reading a sheet of an Excel workbook (.xlsx, Office Open XML), without any library (1.80: the user's budget file; 1.93: any
+// of its sheets, and each row's own number): its cells as text, row by row, as Excel shows them (shared strings, inline strings, numbers as written). Formulas give
 // their last computed value; dates stay numbers (a budget file needs IDs, labels and amounts). Read from the archive's own
 // entries (lib/zip.js, each checked and bounded): anything not understood is refused, never guessed.
 import { isZip, unzipEntries, zipEntryBytes } from './zip.js';
@@ -21,8 +21,9 @@ export function columnIndex(ref) {
 
 export const isXlsx = (bytes) => bytes instanceof Uint8Array && isZip(bytes);
 
-// The first sheet's rows ([[text]]), at most `maxRows` rows of `maxCols` cells. Throws when the file is not a workbook.
-export async function readXlsxRows(bytes, { maxRows = 5000, maxCols = 60 } = {}) {
+// One sheet (`sheet`: from 0) of a workbook: { sheets: [name], sheet, rows: [{ n, cells: [text] }] }, `n` being the row's number
+// in Excel; at most `maxRows` rows of `maxCols` cells (`more`: rows left out). Throws when the file is not a workbook.
+export async function readXlsxSheet(bytes, { sheet = 0, maxRows = 5000, maxCols = 60 } = {}) {
   const entries = new Map(unzipEntries(bytes).map((e) => [e.name.replace(/^\/+/, ''), e]));
   const read = async (name) => {
     const e = entries.get(name);
@@ -30,24 +31,30 @@ export async function readXlsxRows(bytes, { maxRows = 5000, maxCols = 60 } = {})
   };
   const workbook = await read('xl/workbook.xml');
   if (!workbook) throw new Error('not an Excel workbook');
-  const firstSheet = /<sheet\b[^>]*\br:id="([^"]+)"/.exec(workbook) || /<sheet\b[^>]*\bid="([^"]+)"/.exec(workbook);
+  const listed = [...workbook.matchAll(/<sheet\b([^>]*)\/?>/g)].map((m) => ({
+    name: decode(/\bname="([^"]*)"/.exec(m[1])?.[1] || ''), id: (/\br:id="([^"]+)"/.exec(m[1]) || /\bid="([^"]+)"/.exec(m[1]))?.[1],
+  }));
+  const index = Math.min(Math.max(0, Math.trunc(sheet) || 0), Math.max(0, listed.length - 1));
   const rels = (await read('xl/_rels/workbook.xml.rels')) || '';
   let target = 'worksheets/sheet1.xml';
-  if (firstSheet) {
+  if (listed[index]?.id) {
     for (const m of rels.matchAll(/<Relationship\b([^>]*)\/?>/g)) {
       const id = /\bId="([^"]+)"/.exec(m[1])?.[1];
       const to = /\bTarget="([^"]+)"/.exec(m[1])?.[1];
-      if (id === firstSheet[1] && to) target = to;
+      if (id === listed[index].id && to) target = to;
     }
   }
   const path = target.startsWith('/') ? target.slice(1) : `xl/${target.replace(/^\.\//, '')}`;
   if (/(^|\/)\.\.(\/|$)/.test(path)) throw new Error('not an Excel workbook');
-  const sheet = await read(path);
-  if (!sheet) throw new Error('not an Excel workbook');
-  const shared = [...((await read('xl/sharedStrings.xml')) || '').matchAll(/<si>([\s\S]*?)<\/si>/g)].map((m) => itemText(m[1]));
+  const xml = await read(path);
+  if (!xml) throw new Error('not an Excel workbook');
+  const shared = [...((await read('xl/sharedStrings.xml')) || '').matchAll(/<si\s*\/>|<si>([\s\S]*?)<\/si>/g)].map((m) => itemText(m[1] || ''));
   const rows = [];
-  for (const r of sheet.matchAll(/<row\b([^>]*)>([\s\S]*?)<\/row>|<row\b[^>]*\/>/g)) {
-    if (rows.length >= maxRows) break;
+  let n = 0;
+  let more = false;
+  for (const r of xml.matchAll(/<row\b([^>]*?)(?:\/>|>([\s\S]*?)<\/row>)/g)) {
+    if (rows.length >= maxRows) { more = true; break; }
+    n = Number(/\br="(\d+)"/.exec(r[1])?.[1]) || n + 1;
     const cells = [];
     let next = 0;
     for (const c of String(r[2] || '').matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
@@ -67,7 +74,10 @@ export async function readXlsxRows(bytes, { maxRows = 5000, maxCols = 60 } = {})
       while (cells.length < col) cells.push('');
       cells[col] = value.trim();
     }
-    rows.push(cells);
+    rows.push({ n, cells });
   }
-  return rows;
+  return { sheets: listed.map((s) => s.name), sheet: index, rows, more };
 }
+
+// The first sheet's rows ([[text]]), at most `maxRows` rows of `maxCols` cells. Throws when the file is not a workbook.
+export const readXlsxRows = async (bytes, options = {}) => (await readXlsxSheet(bytes, { ...options, sheet: 0 })).rows.map((r) => r.cells);

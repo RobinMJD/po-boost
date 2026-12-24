@@ -5,6 +5,7 @@ import { unzip } from '../helpers/unzip.mjs';
 import { buildXlsx, excelDate, columnName, sheetNames, xmlText } from '../../../extension/lib/xlsx.js';
 import { buildCsv, csvFormatOf, guardFormula } from '../../../extension/lib/csv.js';
 import { reportTable, summaryTable, poTables, poSheetOf, linesHeadOf, LINES_REPORTS, REPORTS } from '../../../extension/lib/reports.js';
+import { bookEngine, bookView } from '../../../extension/lib/budget-book.js';
 import { linesTable } from '../../../extension/lib/po-lines-export.js';
 import { poTable } from '../../../extension/lib/po-text.js';
 import { factsOf, totalsOf, yearOverYear, dormantList } from '../../../extension/lib/insights.js';
@@ -208,6 +209,20 @@ describe('reports', () => {
     const csv = linesTable({ name: sheet.name, head: sheet, rows, linesOf: (r) => got[r.key] || { lines: null, missing: 'notListed' }, t });
     assert.deepEqual(csv.columns.slice(0, sheet.columns.length), sheet.columns, 'CSV: the report\'s columns, then the lines\'');
     assert.equal(csv.rows.length, 3);
+  });
+
+  it('budget lines: a row per line and year, the POs of each and those of none, their totals the same (1.93)', () => {
+    const engine = bookEngine({ book: { v: 1, lines: [{ id: 'BL-1', name: 'Run', costCenter: 'CC-TEST', years: { 2026: { budget: 9000, forecast: 12000 } } }, { id: 'BL-2', years: { 2026: { budget: 5000 } } }] },
+      links: { v: 1, pos: { [facts[0].key]: { parts: [{ id: 'BL-1', share: 0.5 }, { id: 'BL-2', share: 0.5 }], at: 1 } } } });
+    const table = reportTable('budgets', { ...options, budgets: [bookView(engine, facts, { fy: 2026, today: options.today })] });
+    const at = (name) => table.columns.findIndex((c) => c.header === t(`rp.col.${name}`));
+    assert.deepEqual(table.rows.map((r) => [r[0], r[at('budget')], r[at('forecast')], r[at('ordered')], r[at('received')], r[at('left')], r[at('orderedOver')]]),
+      [['BL-1', 9000, 12000, 5000, 2000, 10000, ''], ['BL-2', 5000, '', 5000, 2000, 3000, '']]);
+    const [pos, toLink] = table.more;
+    const sum = (x, name) => x.rows.reduce((n, r) => n + (r[x.columns.findIndex((c) => c.header === t(`rp.col.${name}`))] || 0), 0);
+    assert.deepEqual([pos.rows.map((r) => [r[0], r[3]]), sum(pos, 'ordered'), sum(pos, 'received')], [[['BL-1', '1'], ['BL-2', '1']], 10000, 4000]);
+    assert.deepEqual(toLink.rows.map((r) => r[1]).sort(), ['2', '3', '4']);
+    for (const x of [table, pos, toLink]) for (const r of x.rows) assert.equal(r.length, x.columns.length, x.name);
   });
 
   it('year over year by supplier, dormant commitments and lead times (1.66)', () => {

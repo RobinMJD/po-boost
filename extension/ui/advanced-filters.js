@@ -7,6 +7,7 @@ import { displayDate, displayNumber, parseUserNumber } from '../lib/format.js';
 import { FIELD_KINDS, opsOf, filterFields, appliesTo, stagesOfField, cleanFilter, cleanFilters, tooLong, valuesOf, valueKey } from '../lib/po-filters.js';
 import { ownerOf, ownersOf } from '../lib/owner.js';
 import { manualReceiptOf } from '../lib/auto-receipt.js';
+import { budgetIdsOf, budgetNameOf } from './budgets-state.js';
 import { COLUMNS } from './po-columns.js';
 import { companyText } from './companies.js';
 import { nameOfLogin } from './people.js';
@@ -45,6 +46,10 @@ export function fieldReader(ctx) {
       const m = manualReceiptOf(r.o);
       return { v: m == null ? '' : m ? 'yes' : 'no' };
     }
+    if (field === 'budgetLine') {
+      const ids = budgetIdsOf(r.o);
+      return { v: ids, words: ids.map((id) => budgetNameOf(id)).join(' ') };
+    }
     const v = COLUMNS[field].export.value(r);
     if (kind === 'person') return { v: v || '', words: v ? nameOfLogin(v) : '' };
     if (field === 'supplierCode') return { v: v || '', words: r.o.supplierName || '' };
@@ -60,6 +65,7 @@ function valueText(ctx, field, value) {
   if (kind === 'person') return nameOfLogin(value) || value;
   if (field === 'manualReceipt') return t(value === 'yes' ? 'rp.yes' : 'rp.no');
   if (field === 'company') return companyText(ctx, value) || value;
+  if (field === 'budgetLine') return budgetNameOf(value) ? t('bb.idName', { id: value, name: budgetNameOf(value) }) : value;
   return value;
 }
 
@@ -95,7 +101,7 @@ export function advancedChips(ctx, { filters, stage, onEdit, onRemove, onClear }
     return h('span', { class: `af-chip${on ? '' : ' off'}`, 'data-testid': 'af-chip', 'data-field': f.field, 'data-on': on ? '1' : '0' },
       h('button', {
         type: 'button', class: 'af-chip-edit', 'data-testid': `af-edit-${f.field}`, 'aria-haspopup': 'dialog',
-        title: on ? t('af.editTip', { filter: t('cp.line', { label: fieldLabel(f.field), value: filterText(ctx, f, { max: 40 }) }) }) : t('af.offTip', { stages: stageNames(f.field) }),
+        title: on ? t('af.editTip', { filter: t('cp.line', { label: fieldLabel(f.field), value: filterText(ctx, f, { max: 40 }) }) }) : f.field === 'budgetLine' ? t('bb.filterOff') : t('af.offTip', { stages: stageNames(f.field) }),
         onclick: () => onEdit(f.field),
       }, h('span', null, said)),
       h('button', { type: 'button', class: 'af-chip-x', 'data-testid': `af-remove-${f.field}`, title: t('af.remove', { filter: words }), 'aria-label': t('af.remove', { filter: words }), onclick: () => onRemove(f.field) }, icon('x', { size: 13 })));

@@ -77,8 +77,6 @@
 //   vdoc                 VDoc (/vdoc/, see vdoc.mjs): 'ok' (default) | 'down' (HTTP 503) | 'other_page' (the order list URL
 //                        answers another VDoc page, "Mes tâches à traiter")
 //   vdocCategory         the state category VDoc's order list shows (as if picked in VDoc; 'Tous' = all); null = the first
-//   budgetConsultations  how many consultations the budget application's index lists (1.87): 2 (default), 1, 0, or
-//                        'broken' (a page that is not the list)
 //   vdocSso              VDoc's sign-in at Microsoft (/__idp/authorize): 'silent' (default, as observed on a company device)
 //                        signs in without a page; 'refused' shows a sign-in page, which goes on once submitted
 //   orders[].vdoc        a PO's VDoc record over the one its Talentia status gives (8 → waiting for approval, 2 → mail sent):
@@ -102,7 +100,6 @@ import { crc32 } from '../zip.js';
 import { zonedMidnight, zonedDay } from '../days.js';
 import { VDOC, vdocRecord, renderVdocList, renderVdocTasks, renderVdocOtherPage, renderVdocDocument, renderVdocSignedOut, renderIdpSignIn, pdfKey, MOCK_PDF, documentPath } from './vdoc.js';
 import { MOCK_SIGN_IN } from './organization.js';
-import { answerBudget } from './vdoc-budget.js';
 import { talentiaNameOf, DEMO_PEOPLE, demoUserRows } from './people.js';
 
 const APP = '/talentiafinance';
@@ -207,7 +204,6 @@ export const DEFAULT_SCENARIO = Object.freeze({
   validerKeepsMode: false,
   vdoc: 'ok',
   vdocCategory: null,
-  budgetConsultations: 2,
   vdocSso: 'silent',
   // The user lookup of the criteria pages (1.66, Inferred): null (every user, as asked), 'refused' (HTTP 500), 'empty' (no
   // user) or 'paged' (pageSize 0 gives the first few only; asked page by page, all of them).
@@ -743,9 +739,6 @@ function vdoc(ctx) {
   // Signed out of VDoc: its sign-in page, on any page (observed: HTTP 200, no redirect).
   if (!ctx.session?.vdoc) return html(ctx, 200, renderVdocSignedOut());
   if (ctx.req.method !== 'GET') return notFound(ctx);
-  // The user's budget consultation in *Suivi budgétaire* and the tables it reads (1.80, lib/demo/vdoc-budget.js).
-  const budget = answerBudget({ path: ctx.path, query: ctx.query, orders: state.orders, consultationCount: state.scenario.budgetConsultations });
-  if (budget) return budget.redirect ? redirect(ctx, 302, budget.redirect) : send(ctx, budget.status, budget.body, budget.type);
   if (ctx.path === '/vdoc/ping') return json(ctx, []);
   if (ctx.path === '/vdoc/navigation' && ctx.query.get('Controller') === 'DownloadDBFile') {
     const order = state.orders.find((o) => pdfKey(o) === ctx.query.get('key'));

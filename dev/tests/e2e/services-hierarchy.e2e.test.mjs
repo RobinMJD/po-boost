@@ -130,7 +130,7 @@ async function openBudgets() {
   await app.getByTestId('nav-orders').click();
   await app.getByTestId('nav-budgets').click();
   const budgets = app.getByTestId('budgets');
-  await budgets.getByTestId('bl-empty').waitFor({ timeout: 20000 });
+  await budgets.getByTestId('bb-start').waitFor({ timeout: 20000 });
   return budgets;
 }
 const tabs = (budgets) => budgets.locator('[role="tablist"] [role="tab"]').evaluateAll((els) => els.map((e) => [e.dataset.testid, e.getAttribute('aria-selected')]));
@@ -163,16 +163,21 @@ after(async () => {
   await mock?.close();
 });
 
-test('Budgets without VDoc\'s ledger: a "Budget lines and projects" tab before the user\'s own lines; its tree read for this year, in days, never a name', async () => {
-  const budgets = await openBudgets();
-  await until(async () => (await tabs(budgets)).length === 2, { what: 'the tabs shown', timeout: 20000 });
-  assert.deepEqual(await tabs(budgets), [['bl-tab-hierarchy', 'false'], ['bl-tab-mine', 'true']], 'the user\'s own lines first shown, as before');
-  assert.equal(await budgets.getByTestId('bd-lines').count(), 1);
+const LINE = { id: 'BL-00006', name: 'Data platform', costCenter: '', years: {}, rule: null, pending: true, at: 1 };
+
+test('Budgets with no line yet: the service\'s "Budget lines and projects" alone; with lines, its tab after theirs; its tree read for this year, in days, never a name', async () => {
   const before = hierarchyCalls().length;
-  await budgets.getByTestId('bl-tab-hierarchy').click();
+  const budgets = await openBudgets();
   const box = budgets.getByTestId('hy');
   await until(async () => (await box.getAttribute('data-state')) === 'ok', { what: 'the tree read', timeout: 20000 });
-  assert.deepEqual(await tabs(budgets), [['bl-tab-hierarchy', 'true'], ['bl-tab-mine', 'false']], 'tabs never moved');
+  assert.deepEqual(await tabs(budgets), [], 'nothing to switch to');
+  await app.evaluate((line) => chrome.storage.local.set({ budgetBook: { v: 1, lines: [line] } }), LINE);
+  await until(async () => (await tabs(budgets)).length === 3, { what: 'the tabs shown', timeout: 20000 });
+  assert.deepEqual(await tabs(budgets), [['bl-tab-lines', 'true'], ['bl-tab-toLink', 'false'], ['bl-tab-hierarchy', 'false']], 'the user\'s own lines first');
+  assert.equal(await budgets.getByTestId('bb-lines').count(), 1);
+  await budgets.getByTestId('bl-tab-hierarchy').click();
+  await until(async () => (await box.getAttribute('data-state')) === 'ok', { what: 'the tree shown', timeout: 20000 });
+  assert.deepEqual(await tabs(budgets), [['bl-tab-lines', 'false'], ['bl-tab-toLink', 'false'], ['bl-tab-hierarchy', 'true']], 'tabs never moved');
   assert.equal(hierarchyCalls().length, before + 1);
   const call = hierarchyCalls().at(-1);
   assert.equal(call.path, `/api/po-boost/hierarchy?fy=${YEAR}`, 'the year only: no other filter sent');
@@ -198,12 +203,12 @@ test('Budgets without VDoc\'s ledger: a "Budget lines and projects" tab before t
   assert.equal((await box.locator('[data-testid="hy-row"][data-po="97702"] td').nth(4).innerText()).trim(), '—');
   assert.equal(/Alex TEST/.test(await box.innerText()), false, 'never a name');
   await shot('v189-budgets-hierarchy', budgets);
+  await app.evaluate(() => chrome.storage.local.remove('budgetBook'));
   assert.deepEqual(scriptErrors, []);
 });
 
 test('its search shows what matches with where it sits; another year is read anew; a PO Talentia lists opens on its page', async () => {
   const budgets = await openBudgets();
-  await budgets.getByTestId('bl-tab-hierarchy').click();
   const box = budgets.getByTestId('hy');
   await until(async () => (await box.getAttribute('data-state')) === 'ok', { what: 'the tree read', timeout: 20000 });
   await box.getByTestId('hy-search').fill('97702');
@@ -245,7 +250,7 @@ test('"From Example tracker" on a PO page: the project it pays for and each line
   assert.deepEqual(scriptErrors, []);
 });
 
-test('a tracker without them (older): no tab, the Budgets page as before; a PO\'s figures without project or lines; no error', async () => {
+test('a tracker without them (older): nothing of it in Budgets; a PO\'s figures without project or lines; no error', async () => {
   await closeModals();
   const { project, lines, ...older } = PO_INFO();
   tracker.setScenario({ hierarchy: null, poInfo: { [`${CO}|97701`]: older } });
@@ -260,8 +265,8 @@ test('a tracker without them (older): no tab, the Budgets page as before; a PO\'
   const calls = hierarchyCalls().length;
   const budgets = await openBudgets();
   await new Promise((r) => setTimeout(r, 1500));
-  assert.equal(await budgets.locator('[role="tablist"]').count(), 0, 'no tabs without VDoc\'s ledger, as before');
-  assert.equal(await budgets.getByTestId('bd-lines').count(), 1);
+  assert.equal(await budgets.locator('[role="tablist"]').count(), 0, 'no tabs');
+  assert.equal(await budgets.getByTestId('hy').count(), 0);
   assert.equal(hierarchyCalls().length, calls, 'never asked');
   assert.deepEqual(scriptErrors, []);
 });

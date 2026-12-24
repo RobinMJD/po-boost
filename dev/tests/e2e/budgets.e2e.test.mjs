@@ -1,9 +1,9 @@
-// End-to-end test of Budgets from VDoc's ledger (1.80), in the demo: the consultation's link asked for once, Update from
-// VDoc (the consultation's page and its three tables, then the POs' lines from Talentia), the table by budget line and a
-// line's POs, the export for the user's budget workbook, the checks' chips, and a budget file imported. Nothing leaves
-// the browser. Run: node --test --test-concurrency=1 tests/e2e/budgets.e2e.test.mjs (from po-boost/dev); screenshots go
-// to $E2E_SHOTS.
-import { test, before, after } from 'node:test';
+// End-to-end test of Budgets (1.93), in the demo: budget lines with what is ordered, received and left, their POs and those
+// to link; a line created, changed, deleted; a PO linked from its page (split over two lines) and several from the list;
+// both imports with their check, an undo and the exports read back; and the places that follow (PO list, filter, New PO and
+// its review, Home, the overview, Reports), all gone once no line is left. Nothing leaves the browser.
+// Run: node --test --test-concurrency=1 tests/e2e/budgets.e2e.test.mjs (from po-boost/dev); screenshots go to $E2E_SHOTS.
+import { test, before, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -22,10 +22,21 @@ const shot = async (name) => {
   await app.screenshot({ path: path.join(shots, `${name}.png`) });
 };
 const year = String(new Date().getFullYear());
-const DEMO = 'https://talentia.demo.invalid';
 const waitUntil = (fn, arg, options) => until(() => app.evaluate(fn, arg), { what: String(fn), ...options });
-const ids = (locator) => locator.evaluateAll((rows) => rows.map((r) => r.dataset.id));
-const toastText = (text) => app.locator('.toasts .toast', { hasText: text });
+const id = (name) => app.getByTestId(name);
+const goTo = async (page) => { await app.getByTestId(`nav-${page}`).click(); };
+const row = (key) => id('budgets').locator(`[data-testid="bb-row"][data-key="${key}"]`);
+const kpi = async (name) => Number(await id(`bl-kpi-${name}`).getAttribute('data-value'));
+// A line's figures as shown: budget, forecast, ordered, received, left (its first line), without spaces.
+const figures = (key) => row(key).evaluate((tr) => [...tr.querySelectorAll('td')].slice(2, 7).map((td) => td.innerText.trim().split(/\n/)[0].replace(/\s+/g, ' ')));
+const poRow = (n) => app.locator(`tr[data-po="${n}"]`);
+const counts = () => id('bb-import-counts').locator('[data-count]:not([hidden])').evaluateAll((els) => Object.fromEntries(els.map((e) => e.dataset.count.split(':')).map(([k, n]) => [k, Number(n)])));
+const csvFile = (name, text) => ({ name, mimeType: 'text/csv', buffer: Buffer.from(text) });
+async function saved(click) {
+  const waiting = app.waitForEvent('download');
+  await click();
+  return readFile(await (await waiting).path());
+}
 
 async function auditUi() {
   return app.evaluate(() => {
@@ -38,7 +49,7 @@ async function auditUi() {
     const all = [...document.querySelectorAll('[id]')].map((e) => e.id);
     for (const id of new Set(all.filter((x, i) => all.indexOf(x) !== i))) problems.push(`duplicate id: ${id}`);
     for (const el of document.querySelectorAll('input, select')) {
-      if (el.type === 'hidden' || el.closest('.sr-only')) continue;
+      if (el.type === 'hidden' || el.hidden || el.closest('.sr-only')) continue;
       if (!(el.labels?.length || el.getAttribute('aria-label') || el.getAttribute('aria-labelledby'))) problems.push(`no label: ${show(el)}`);
     }
     return problems;
@@ -82,280 +93,299 @@ after(async () => {
   await closeBrowser?.();
 });
 
-test('the consultation: the user\'s own listed from the organization\'s budget application (1.87), else its link pasted and checked (VDoc\'s address, a document, not a PO); then Update from VDoc reads it and the POs\' lines', async () => {
-  await app.getByTestId('nav-budgets').click();
-  const page = app.getByTestId('budgets');
-  await page.getByTestId('bl-empty').waitFor({ timeout: 20000 });
-  assert.equal(await page.getByTestId('bd-lines').count(), 1, 'the user\'s own budget lines stay, below');
-  await page.getByTestId('bl-start').click();
-  // The organization names its budget application: the user's consultations in it, newest first, to choose from.
-  const picker = app.getByTestId('bl-pick-dialog');
-  await picker.waitFor({ timeout: 20000 });
-  assert.match(await picker.innerText(), /VDoc lists 2 budget consultations of yours\./);
-  assert.deepEqual(await picker.locator('input[name="bl-pick"]').evaluateAll((els) => els.map((e) => [e.value, e.checked])), [['880001', true], ['880002', false]]);
-  assert.match(await picker.locator('label', { has: app.getByTestId('bl-pick-880002') }).innerText(), /Suivi budgétaire CC-TEST-1 \(ancien\)\s+Created \d{2} \w{3} \d{4}/);
-  assert.equal(await picker.getByTestId('bl-pick-more').count(), 0, 'all listed');
-  assert.deepEqual(await auditUi(), [], 'the consultations\' dialog');
-  await shot('v187-budgets-pick');
-  // Its link pasted instead.
-  await picker.getByTestId('bl-pick-paste').click();
-  await picker.waitFor({ state: 'detached' });
-  const dialog = app.getByTestId('bl-link-dialog');
-  await dialog.waitFor();
-  assert.equal(await dialog.getByTestId('bl-link-reason').count(), 0, 'asked for: no reason said');
-  assert.equal(await dialog.getByTestId('bl-link-input').getAttribute('placeholder'), 'https://…/vdoc/easysite/workplace/…/edit-document/…', 'no address of an organization');
-  const input = dialog.getByTestId('bl-link-input');
-  const problem = dialog.getByTestId('bl-link-problem');
-  await input.fill('https://vdoc.elsewhere.example/vdoc/easysite/workplace/plugin:sys.process/edit-document/880001');
-  await dialog.getByTestId('bl-link-save').click();
-  assert.equal(await problem.innerText(), 'This link is not on your organization\'s VDoc.');
-  await input.fill(`${DEMO}/vdoc/easysite/workplace/applications/purchase-orders-1/PurchaseProcess/edit-document/5`);
-  await dialog.getByTestId('bl-link-save').click();
-  assert.match(await problem.innerText(), /This is a PO's page/);
-  await input.fill(`${DEMO}/vdoc/easysite/workplace/applications/budget-follow-up-0/index`);
-  await dialog.getByTestId('bl-link-save').click();
-  assert.match(await problem.innerText(), /This is not a VDoc document/);
-  assert.deepEqual(await auditUi(), [], 'the link\'s dialog');
-  await shot('v179-budgets-link');
-  await dialog.getByTestId('bl-link-use-demo').click();
-  await dialog.getByTestId('bl-link-save').click();
+// A test that failed with a dialog open doesn't stop the next ones.
+afterEach(async () => {
+  for (let n = 0; n < 4 && await app.locator('.modal-backdrop').count(); n += 1) await app.keyboard.press('Escape');
+});
+
+test('each budget line with its budget or latest forecast, what is ordered, received and left; its POs; those to link', async () => {
+  await goTo('budgets');
+  await row('BL-00002').waitFor({ timeout: 20000 });
+  assert.equal(await id('bb-year').inputValue(), year);
+  // The PO whose lines go to two budget lines is split once its lines are read.
+  await until(async () => (await kpi('ordered')) === 180440, { what: 'the POs and their lines read', timeout: 60000 });
+  assert.deepEqual([await kpi('base'), await kpi('received'), await kpi('left'), await kpi('unlinked')], [163000, 117500, 45500, 132850]);
+  assert.deepEqual(await figures('BL-00002'), ['€60,000', '€66,000', '€47,400', '€37,900', '€28,100'], 'what is left: the forecast less what is received');
+  assert.deepEqual(await figures('BL-00006'), ['€36,000', '—', '€35,640', '€23,400', '€12,600'], 'no forecast: the budget');
+  assert.deepEqual([await row('BL-00019').getAttribute('data-level'), await row('BL-00011').getAttribute('data-level'), await row('BL-00002').getAttribute('data-level')], ['over', 'alert', 'ok']);
+  assert.equal(await row('BL-00011').getByTestId('bb-ordered-over').innerText(), '€19,900 over', 'more ordered than its amount, said apart from what is left');
+  assert.deepEqual((await figures('BL-00031')).slice(0, 2), ['—', '—'], 'a line needs no amount');
+  await row('BL-00019').getByTestId('bb-toggle').click();
+  const pos = id('bb-po');
+  assert.deepEqual(await pos.evaluateAll((els) => els.map((e) => e.dataset.po)), ['95970', '95977']);
+  assert.match(await pos.nth(1).innerText(), /By reference\s+75% of the PO/);
+  assert.deepEqual(await auditUi(), [], 'Budgets');
+  await shot('v193-budgets');
+  // A chip keeps its lines only.
+  await id('bl-chips').locator('[data-check="over"]').click();
+  await until(async () => (await id('bb-row').count()) === 1, { what: 'the line over its budget alone' });
+  await id('bl-chip-clear').click();
+  // What no line has, the largest first shown with what to link it with.
+  await id('bl-tab-toLink').click();
+  await id('bb-link-row').first().waitFor();
+  assert.deepEqual((await id('bb-link-row').evaluateAll((els) => els.map((e) => e.dataset.po))).sort(), ['95929', '95980', '95983', '95984', '96410', '96415']);
+  assert.deepEqual(await auditUi(), [], 'POs to link');
+  await shot('v193-budgets-to-link');
+  await id('bl-tab-lines').click();
+  assert.deepEqual(scriptErrors, []);
+});
+
+test('a line needs its ID alone; one already there is said; changed, then deleted, each undone', async () => {
+  await id('bb-new').click();
+  const editor = id('bb-editor');
+  await editor.getByTestId('bb-save').click();
+  await editor.getByTestId('bb-problem').waitFor();
+  await editor.getByTestId('bb-id').fill('bl_00002');
+  await editor.getByTestId('bb-save').click();
+  // "-", "_" and capitals make no difference.
+  await until(async () => /BL-00002/.test(await editor.getByTestId('bb-problem').innerText()), { what: 'the ID already there said' });
+  await editor.getByTestId('bb-id').fill('BL-00050');
+  assert.deepEqual(await auditUi(), [], 'the line editor');
+  await editor.getByTestId('bb-save').click();
+  await editor.waitFor({ state: 'detached' });
+  await row('BL-00050').waitFor();
+  await row('BL-00050').getByTestId('bb-row-menu').click();
+  await id('bb-row-menu-edit').click();
+  await editor.getByTestId('bb-name').fill('Test benches');
+  await editor.getByTestId(`bb-budget-${year}`).fill('1,500.50');
+  await shot('v193-budgets-line');
+  await editor.getByTestId('bb-save').click();
+  await editor.waitFor({ state: 'detached' });
+  await until(async () => (await kpi('base')) === 164500.5, { what: 'its budget counted' });
+  await row('BL-00050').getByTestId('bb-row-menu').click();
+  await id('bb-row-menu-delete').click();
+  await id('confirm-ok').click();
+  await row('BL-00050').waitFor({ state: 'detached' });
+  await id('bb-undo').click();
+  await row('BL-00050').waitFor();
+  assert.equal(await kpi('base'), 164500.5);
+  assert.deepEqual(scriptErrors, []);
+});
+
+test('a PO linked from its page, split over two lines, by hand over its reference; several from the list; the column and the advanced filter follow', async () => {
+  await goTo('orders');
+  await id('stage-all').click();
+  await poRow('90100').getByTestId('po-open').click({ timeout: 30000 });
+  const block = id('po-details').getByTestId('po-budget-own');
+  await block.getByTestId('po-budget-entry').first().waitFor({ timeout: 20000 });
+  assert.match(await block.innerText(), /BL-00006[\s\S]*By reference[\s\S]*€12,600 left of €36,000 \(budget\)/);
+  await block.scrollIntoViewIfNeeded();
+  await shot('v193-po-budget');
+  await block.getByTestId('po-budget-link').click();
+  const dialog = id('bb-link');
+  await dialog.getByTestId('bb-part-add').click();
+  await dialog.getByTestId('bb-part-1-input').fill('00023');
+  await app.keyboard.press('Enter');
+  await dialog.getByTestId('bb-share-0').fill('60');
+  await dialog.getByTestId('bb-share-1').fill('50'); // 110%: refused
+  await dialog.getByTestId('bb-link-save').click();
+  await dialog.getByTestId('bb-link-problem').waitFor();
+  await dialog.getByTestId('bb-share-1').fill('40');
+  assert.deepEqual(await auditUi(), [], 'the link dialog');
+  await shot('v193-po-link');
+  await dialog.getByTestId('bb-link-save').click();
   await dialog.waitFor({ state: 'detached' });
-  // VDoc's tables, then the POs' lines from Talentia, one at a time.
-  await page.getByTestId('bl-progress').waitFor();
-  await toastText(`Read from VDoc: 17 POs in ${year}.`).waitFor({ timeout: 120000 });
-  assert.equal(await page.getByTestId('bl-progress').count(), 0);
-  const stored = await app.evaluate(async () => {
-    const { get } = await import('./lib/store.js');
-    return { link: await get('budgetConsultation', null), ledger: JSON.stringify(await get('budgetLedger', null)) };
-  });
-  assert.equal(stored.link.path, '/vdoc/easysite/workplace/applications/budget-follow-up-0/BudgetProcess/edit-document/880001', 'where VDoc\'s own link led: read directly next time');
-  assert.equal(stored.link.title, 'Mon suivi budgétaire CC-TEST-1');
-  assert.doesNotMatch(stored.ledger, /DOE John|ROE Jane|POE Max|Note de frais|Paie /, 'no expense report\'s or payroll\'s name, no description kept');
-  assert.match(await page.getByTestId('bl-consultation').innerText(), /Your consultation: Mon suivi budgétaire CC-TEST-1\./);
-  assert.equal(await page.getByTestId('bl-title').innerText(), `Budgets · ${year}`);
-  assert.equal(await page.getByTestId('bl-year').inputValue(), year, 'a ledger of two fiscal years: the current one first');
-  assert.match(await page.getByTestId('bl-scope').innerText(), /^CC-TEST-1 - MOCK COST CENTER/);
-  assert.deepEqual(scriptErrors, []);
-  assert.deepEqual(outside, [], 'nothing left the browser');
-});
-
-test('by budget line: each line\'s year amount, a line opened to its POs (a split PO, last year\'s PO), "No budget line" last; the export\'s rows', async () => {
-  const page = app.getByTestId('budgets');
-  const lines = page.getByTestId('bl-line');
-  assert.deepEqual(await ids(lines), ['BL-00002', 'BL-00019', 'BL-00011', 'BL-00006', '']);
-  const amount = async (id) => Number(await page.locator(`[data-testid="bl-line"][data-id="${id}"]`).getAttribute('data-amount'));
-  // 95983 9,800 + 95987 9,500 + 95946 14,500 + 95942 23,400; 95970 40,000 + 95977's 75 % (13,500) + 95874's last invoice 3,600.
-  assert.deepEqual([await amount('BL-00002'), await amount('BL-00019'), await amount('BL-00006'), await amount('BL-00011')], [57200, 57100, 35640, 43900]);
-  assert.equal(Number(await page.getByTestId('bl-kpi-amount').getAttribute('data-value')), 254940);
-  assert.equal(Number(await page.getByTestId('bl-kpi-nonpo').getAttribute('data-value')), 10177);
-  assert.match(await page.getByTestId('bl-kpi-nonpo').innerText(), /payroll, prepaid charges, expense reports/);
-  assert.equal(await page.getByTestId('bl-kpi-budget').getAttribute('data-value'), '', 'no budget file yet');
-  await page.locator('[data-testid="bl-line"][data-id="BL-00019"] [data-testid="bl-toggle"]').click();
-  const pos = page.locator('[data-testid="bl-po"][data-line="BL-00019"]');
-  await pos.first().waitFor();
-  assert.deepEqual(await pos.evaluateAll((rows) => rows.map((r) => [r.dataset.po, Number(r.dataset.amount), r.dataset.split || ''])),
-    [['95970', 40000, ''], ['95977', 13500, 'true'], ['95874', 3600, '']]);
-  assert.match(await pos.nth(1).innerText(), /PO 95977\s+FABRIKAM\s*split · 75%/);
-  assert.match(await pos.nth(2).innerText(), new RegExp(`PO 95874\\s+FABRIKAM\\s*${Number(year) - 1} PO`));
-  assert.match(await pos.nth(0).getByTestId('bl-po-state').innerText(), /^ordered €40,000 · received €30,000$/);
-  assert.match(await page.getByRole('columnheader', { name: 'Accrued' }).getAttribute('data-tip'), /Received but not invoiced yet/);
-  assert.deepEqual(await auditUi(), [], 'by budget line');
-  await shot('v179-budgets-expanded');
-  await page.locator('[data-testid="bl-line"][data-id="BL-00019"] [data-testid="bl-toggle"]').click();
-  await shot('v179-budgets-line');
-
-  // The export: one row per PO and budget line (95977 twice, split), the "No budget line" ones last; the year amounts add up.
-  await page.getByTestId('bl-export').click();
-  await app.getByTestId('bl-export-csv').waitFor();
-  await shot('v179-budgets-export');
-  const [download] = await Promise.all([app.waitForEvent('download'), app.getByTestId('bl-export-csv').click()]);
-  assert.equal(download.suggestedFilename().startsWith(`PO Boost - Budget ${year}`), true, download.suggestedFilename());
-  const [headers, ...rows] = csvRows(await readFile(await download.path(), 'utf8'));
-  assert.deepEqual(headers, ['Budget line', 'PO', 'Company', 'Supplier', 'PO description', 'Cost centre / project', 'Budget category', 'Year amount', 'Paid / invoiced', 'Accrued',
-    'Still committed', 'Ordered', 'Received', 'Period', 'Split']);
-  assert.equal(rows.length, 18, '17 POs, one of them on two budget lines');
-  const split = rows.filter((r) => r[1] === '95977');
-  assert.deepEqual(split.map((r) => [r[0], r[7], r[11], r[12], r[14]]), [['BL-00011', '4500.00', '4500.00', '0.00', 'Split: 25%'], ['BL-00019', '13500.00', '13500.00', '4500.00', 'Split: 75%']]);
-  const north = rows.find((r) => r[1] === '90100');
-  assert.deepEqual(north.slice(0, 13), ['BL-00006', '90100', '999001', 'NORTHWIND IT', 'PRJ-01001 - Data Engineer - A. MARTIN', 'CC-TEST-1 - MOCK COST CENTER/PRJ-TEST - Projet par défaut',
-    '7) Honoraires', '19440.00', '7200.00', '0.00', '12240.00', '19440.00', '7200.00']);
-  assert.match(north[13], new RegExp(`^\\d{4}-\\d{2}-\\d{2} – `));
-  assert.deepEqual(rows.slice(-4).map((r) => [r[0], r[1]]).sort(), [['No budget line', '95700'], ['No budget line', '95929'], ['No budget line', '96410'], ['No budget line', '96410']]);
-  assert.equal(rows.reduce((n, r) => n + Number(r[7]), 0).toFixed(2), '254940.00');
-});
-
-test('the checks\' chips filter: POs on no budget line (and why), possible duplicates (a PO ordered twice, a PO under two companies); the other views', async () => {
-  const page = app.getByTestId('budgets');
-  const chip = (c) => page.locator(`[data-testid="bl-chip"][data-check="${c}"]`);
-  assert.deepEqual(await page.getByTestId('bl-chip').evaluateAll((els) => els.map((e) => [e.dataset.check, e.dataset.count])), [['noLine', '4'], ['duplicates', '2']],
-    'over budget and no PO need a budget file');
-  assert.equal(await chip('noLine').innerText(), '4 POs without a budget line');
-  await chip('noLine').click();
-  assert.equal(await chip('noLine').getAttribute('aria-pressed'), 'true');
-  assert.deepEqual(await ids(page.getByTestId('bl-line')), ['']);
-  const none = page.locator('[data-testid="bl-po"]');
-  assert.deepEqual((await none.evaluateAll((rows) => rows.map((r) => `${r.dataset.key} ${r.dataset.note}`))).sort(),
-    ['999001|95700 notListed', '999001|95929 noRef', '999001|96410 notListed', '999002|96410 noRef']);
-  assert.match(await page.locator('[data-testid="bl-po"][data-key="999001|95700"]').innerText(), /not in your Talentia lists: its lines could not be read/);
-  await chip('duplicates').click();
-  assert.deepEqual(await ids(page.getByTestId('bl-line')), ['BL-00002', '']);
-  assert.deepEqual((await page.locator('[data-testid="bl-po"]').evaluateAll((rows) => rows.map((r) => r.dataset.key))).sort(),
-    ['999001|95983', '999001|95987', '999001|96410', '999002|96410']);
-  assert.match(await page.locator('[data-testid="bl-po"][data-key="999001|95987"] [data-testid="bl-duplicate"]').getAttribute('data-tip'),
-    /Same supplier, budget line and period as PO 95983, for a similar amount\./);
-  assert.match(await page.locator('[data-testid="bl-po"][data-key="999002|96410"] [data-testid="bl-duplicate"]').getAttribute('data-tip'), /PO 96410 is also counted under company 999001\./);
-  await shot('v179-budgets-checks');
-  // All POs, filtered the same.
-  await page.getByTestId('bl-tab-pos').click();
-  assert.equal(await page.getByTestId('bl-allpo').count(), 4);
-  await page.getByTestId('bl-chip-clear').click();
-  assert.equal(await page.getByTestId('bl-allpo').count(), 17);
-  // By category: VDoc's own figures; by supplier.
-  await page.getByTestId('bl-tab-category').click();
-  assert.deepEqual(await page.getByTestId('bl-category').evaluateAll((rows) => rows.map((r) => r.dataset.category)),
-    ['1) Personnel', '6) Licences', '7) Honoraires', '8) Déplacements', '9) Entretien et Maintenance']);
-  await page.getByTestId('bl-tab-supplier').click();
-  assert.equal(await page.getByTestId('bl-supplier').first().getAttribute('data-supplier'), 'FABRIKAM');
-  // A fiscal year of its own: last year's.
-  await page.getByTestId('bl-year').selectOption(String(Number(year) - 1));
-  await page.getByTestId('bl-tab-line').click();
-  assert.equal(await page.getByTestId('bl-title').innerText(), `Budgets · ${Number(year) - 1}`);
-  assert.equal(Number(await page.locator('[data-testid="bl-line"][data-id="BL-00019"]').getAttribute('data-amount')), 32400, 'last year\'s part of 95874');
-  await page.getByTestId('bl-year').selectOption(year);
-  assert.deepEqual(await auditUi(), [], 'checks and views');
-});
-
-test('a budget file imported (CSV, columns mapped): the budget, what is left, the lines over budget and those with no PO', async () => {
-  const page = app.getByTestId('budgets');
-  await page.getByTestId('bl-import').click();
-  const dialog = app.getByTestId('bl-import-dialog');
-  await dialog.waitFor();
-  const csv = '\ufeffLibellé;Ligne budgétaire;Montant 2026\r\nSecurity services;BL-00002;70 000\r\nRun and maintenance;BL-00019;"60 000,00"\r\nData consultants;BL-00006;45000\r\n'
-    + 'Licences;BL-00011;30000\r\nTraining;BL-00030;8000\r\nTotal;;213000\r\n';
-  await dialog.getByTestId('bl-file-input').setInputFiles([{ name: 'budget.csv', mimeType: 'text/csv', buffer: Buffer.from(csv) }]);
-  await dialog.getByTestId('bl-import-preview').waitFor();
-  assert.equal(await dialog.getByTestId('bl-map-line').inputValue(), '1', 'guessed: the IDs\' column');
-  assert.equal(await dialog.getByTestId('bl-map-amount').inputValue(), '2');
-  assert.equal(await dialog.getByTestId('bl-map-label').inputValue(), '0');
-  assert.equal(await dialog.getByTestId('bl-map-year').inputValue(), year);
-  assert.equal(await dialog.getByTestId('bl-import-count').innerText(), '5 budget lines, €213,000 in all. 1 row without an ID or an amount left out.');
-  assert.deepEqual(await auditUi(), [], 'the budget file\'s dialog');
-  await shot('v179-budgets-import-dialog');
-  await dialog.getByTestId('bl-import-save').click();
+  await until(async () => (await block.getByTestId('po-budget-entry').count()) === 2, { what: 'both lines on the page' });
+  assert.match(await block.innerText(), /By hand/);
+  await app.keyboard.press('Escape');
+  await id('po-details').waitFor({ state: 'detached' });
+  // The list's column says so; several at once.
+  await id('orders-columns').click();
+  await id('col-budgetLine').check();
+  await id('columns-done').click();
+  await until(async () => /BL-00006, BL-00023/.test(await poRow('90100').getByTestId('po-budget-line').innerText()), { what: 'the column' });
+  for (const n of ['95929', '96410']) await poRow(n).locator('input[type="checkbox"]').first().check();
+  await id('bulk-budget').click();
+  await dialog.getByTestId('bb-part-0-input').fill('00031');
+  await app.keyboard.press('Enter');
+  await dialog.getByTestId('bb-link-save').click();
   await dialog.waitFor({ state: 'detached' });
-  await toastText('Budget file budget.csv in use: 5 budget lines.').waitFor();
-  await waitUntil(() => document.querySelector('[data-testid="bl-kpi-budget"]')?.dataset.value === '213000');
-  assert.equal(Number(await page.getByTestId('bl-kpi-left').getAttribute('data-value')), 213000 - 254940);
-  assert.match(await page.getByTestId('bl-kpi-left').innerText(), /1 line over budget/);
-  const line = (id) => page.locator(`[data-testid="bl-line"][data-id="${id}"]`);
-  assert.equal(await line('BL-00011').getAttribute('data-over'), 'true');
-  assert.equal(Number(await line('BL-00011').getAttribute('data-left')), 30000 - 43900);
-  assert.equal(Number(await line('BL-00019').getAttribute('data-left')), 2900);
-  assert.match(await line('BL-00019').innerText(), /BL-00019\s+Run and maintenance/);
-  assert.equal(await line('BL-00030').getAttribute('data-amount'), '0');
-  const chip = (c) => page.locator(`[data-testid="bl-chip"][data-check="${c}"]`);
-  assert.equal(await chip('over').innerText(), '1 budget line over budget');
-  assert.equal(await chip('noPo').innerText(), '1 budget line with no PO');
-  await chip('over').click();
-  assert.deepEqual(await ids(page.getByTestId('bl-line')), ['BL-00011']);
-  await chip('noPo').click();
-  assert.deepEqual(await ids(page.getByTestId('bl-line')), ['BL-00030']);
-  await page.getByTestId('bl-chip-clear').click();
-  await shot('v179-budgets-import');
-  // Kept in this browser, in the backup file too (not VDoc's figures).
-  const kept = await app.evaluate(async () => {
-    const { get } = await import('./lib/store.js');
-    return get('budgetFile', null);
-  });
-  assert.deepEqual(kept.lines.map((l) => l.id), ['BL-00002', 'BL-00019', 'BL-00006', 'BL-00011', 'BL-00030']);
+  await until(async () => /BL-00031/.test(await poRow('96410').getByTestId('po-budget-line').innerText()), { what: 'both POs linked' });
+  await shot('v193-orders-column');
+  await id('orders-advanced').click();
+  await app.locator('[data-testid="af-block"][data-field=""] [data-testid="af-field"]').selectOption('budgetLine');
+  const block31 = app.locator('[data-testid="af-block"][data-field="budgetLine"]');
+  await block31.locator('.af-value', { hasText: 'BL-00031' }).locator('input').check();
+  await id('af-apply').click();
+  await until(async () => (await app.locator('tr[data-po]').count()) === 2, { what: 'the POs of that line alone' });
+  await id('af-remove-budgetLine').click();
+  // Budgets: the split and the links counted.
+  await goTo('budgets');
+  await until(async () => (await figures('BL-00023'))[2] === '€7,776', { what: '40% of the PO on the other line' });
+  assert.equal((await figures('BL-00031'))[2], '€34,800');
   assert.deepEqual(scriptErrors, []);
-  assert.deepEqual(outside, [], 'nothing left the browser');
 });
 
-test('a ledger read in part is said, never cut in silence: VDoc\'s rows read of those it counted, the year\'s smallest POs left out (1.80.1)', async () => {
-  const page = app.getByTestId('budgets');
-  assert.equal(await page.getByTestId('bl-partial').count(), 0, 'all read: nothing said');
-  await app.evaluate(async (y) => {
-    const { get, set } = await import('./lib/store.js');
-    const ledger = await get('budgetLedger', null);
-    await set('budgetLedger', { ...ledger, partial: { read: 200000, total: 214500 }, years: { ...ledger.years, [y]: { ...ledger.years[y], cut: { pos: 12, amount: 340.5 } } } });
-  }, year);
-  await app.getByTestId('nav-orders').click();
-  await app.getByTestId('nav-budgets').click();
-  const notice = page.getByTestId('bl-partial');
-  await notice.waitFor({ timeout: 20000 });
-  const said = await notice.innerText();
-  assert.match(said, /Read in part\./);
-  assert.match(said, /VDoc counted 214,500 rows in the budget table; PO Boost read 200,000\./);
-  assert.match(said, new RegExp(`The 12 smallest POs of ${year} \\(€341 in all\\) are left out\\. The totals below are lower than VDoc’s\\.$`));
-  await shot('v1801-budgets-partial');
+test('a budget file imported: its headings and columns found, some cost centres kept, what is new, changed or skipped said before saving; undone; the exported lines read back unchanged', async () => {
+  const file = csvFile('budget.csv', ['Budget file;;;;;', `Budget ID;Label;Cost center;Budget ${year};Forecast ${year};Comment`,
+    'BL-00002;Security audits and tests;CC-TEST-1;60000;70000;', 'BL_00006;Data platform - external staff;CC-TEST-1;36000;;', 'BL-00041;Endpoint protection;CC-TEST-1;12 500,50;13000;',
+    'BL-00042;Awareness;CC-TEST-2;4000;;', ';No ID row;CC-TEST-2;900;;', 'BL-00043;Other team;CC-TEST-3;800;;'].join('\r\n'));
+  await id('bb-import').click();
+  await id('bb-import-lines').click();
+  const dialog = app.locator('.modal[data-testid="bb-import-lines"], [role="dialog"][data-testid="bb-import-lines"]');
+  await dialog.getByTestId('bb-import-file').setInputFiles(file);
+  await dialog.getByTestId('bb-import-counts').waitFor();
+  assert.deepEqual(await counts(), { added: 3, changed: 1, skipped: 1, same: 1, kept: 5 });
+  assert.match(await dialog.getByTestId('bb-check-skipped').innerText(), /1 row skipped/);
+  await dialog.getByTestId('bb-imp-ccs').click();
+  await dialog.locator('[data-testid="bb-imp-cc"][value="CC-TEST-3"]').uncheck();
+  await until(async () => (await counts()).added === 2, { what: 'its cost centre left out' });
+  assert.deepEqual(await auditUi(), [], 'the import of lines');
+  await shot('v193-import-lines');
+  await dialog.getByTestId('bb-import-save').click();
+  await dialog.waitFor({ state: 'detached' });
+  await row('BL-00041').waitFor();
+  assert.deepEqual((await figures('BL-00041')).slice(0, 2), ['€12,501', '€13,000']);
+  assert.equal((await figures('BL-00002'))[1], '€70,000');
+  assert.equal(await row('BL-00043').count(), 0);
+  // The export read back changes nothing.
+  await id('bb-export').click();
+  const lines = await saved(async () => { await id('bb-export-lines').click(); });
+  await id('bb-import').click();
+  await id('bb-import-lines').click();
+  await dialog.getByTestId('bb-import-file').setInputFiles({ name: 'lines.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: lines });
+  await dialog.getByTestId('bb-import-counts').waitFor();
+  assert.deepEqual(Object.keys(await counts()), ['same'], 'every line as it is');
+  await dialog.getByTestId('bb-import-cancel').click();
   assert.deepEqual(scriptErrors, []);
-  assert.deepEqual(outside, [], 'nothing left the browser');
 });
 
-test('the consultation found (1.87): the only one used without asking; Change link offers the user\'s, another read; none, or a list not read, said before its link is asked for', async () => {
-  const page = app.getByTestId('budgets');
-  const scenario = (patch) => app.evaluate((p) => Object.assign(window.__poBoost.demoScenario, p), patch);
-  const kept = () => app.evaluate(async () => (await (await import('./lib/store.js')).get('budgetConsultation', null))?.path || null);
-  const forget = async () => {
-    await app.evaluate(async () => (await import('./lib/store.js')).set('budgetConsultation', null));
-    await app.getByTestId('nav-orders').click();
-    await app.getByTestId('nav-budgets').click();
-    await page.getByTestId('bl-update').waitFor({ timeout: 20000 });
-    assert.equal(await page.getByTestId('bl-consultation').count(), 0);
+test('a list of budget IDs and PO numbers imported: the links made, unknown lines and POs said, undone in one click', async () => {
+  const file = csvFile('links.csv', ['Budget ID;PO number;Share', 'BL-00006;95984;60%', 'BL-00011;95984;40%', 'BL-00006;95980;', 'BL-00099;95983;', 'BL-00006;12345678;', ';96415;'].join('\r\n'));
+  await id('bb-import').click();
+  // The page drawn again meanwhile (a list read in the background): the menu stays open.
+  await app.evaluate(() => window.__poBoost.onOrdersChange());
+  assert.equal(await id('bb-import').getAttribute('aria-expanded'), 'true');
+  await id('bb-import-links').click();
+  const dialog = app.locator('.modal[data-testid="bb-import-links"], [role="dialog"][data-testid="bb-import-links"]');
+  await dialog.getByTestId('bb-import-file').setInputFiles(file);
+  await dialog.getByTestId('bb-import-counts').waitFor();
+  assert.deepEqual(await counts(), { linked: 3, created: 1, skipped: 2 }, 'a line for the unknown ID; no such PO, no ID: skipped');
+  await dialog.getByTestId('bb-imp-create').uncheck();
+  await until(async () => (await counts()).created === undefined, { what: 'no line created' });
+  assert.deepEqual(await counts(), { linked: 2, skipped: 3 });
+  assert.deepEqual(await auditUi(), [], 'the import of links');
+  await shot('v193-import-links');
+  await dialog.getByTestId('bb-import-save').click();
+  await dialog.waitFor({ state: 'detached' });
+  const awaiting = await kpi('unlinked');
+  await id('bl-tab-toLink').click();
+  await until(async () => (await poRow('95984').count()) === 0, { what: 'PO 95984 linked' });
+  await id('bb-undo').click();
+  await until(async () => (await kpi('unlinked')) === awaiting + 64000 + 21850, { what: 'both links undone' });
+  await id('bl-tab-lines').click();
+  assert.deepEqual(scriptErrors, []);
+});
+
+test('Reports: the budget lines, their POs and those to link, as the page counts them; the line on Home and in the overview', async () => {
+  await goTo('reports');
+  await id('rp-budgets').waitFor({ timeout: 20000 });
+  await id('rp-scope-all').click();
+  const csv = csvRows((await saved(() => id('rp-budgets-csv').click())).toString('utf8'));
+  assert.deepEqual(csv[0].slice(0, 10), ['Budget ID', 'Name', 'Cost centre', 'Fiscal year', 'Budget', 'Forecast', 'Ordered', 'Awaiting approval', 'Received', 'Left']);
+  const over = csv.find((r) => r[0] === 'BL-00019');
+  assert.deepEqual([over[4], over[5], over[6], over[8], over[9], over[13]], ['30000.00', '32000.00', '53500.00', '34500.00', '-2500.00', 'Over budget']);
+  await id('rp-budgets').scrollIntoViewIfNeeded();
+  await shot('v193-reports');
+  await goTo('home');
+  const tile = id('home-tile-budgets');
+  await tile.waitFor({ timeout: 20000 });
+  assert.match(await tile.innerText(), /Budget lines to watch[\s\S]*Run and maintenance: 108% received/);
+  await goTo('overview');
+  await id('ov-budgets').waitFor({ timeout: 20000 });
+  assert.match(await id('ov-budgets').innerText(), /budget lines to watch: Run and maintenance: 108% received/);
+  assert.deepEqual(scriptErrors, []);
+});
+
+test('a new PO: the line picked goes in the external reference, before the item\'s name; the review says what it brings the line to', async () => {
+  await goTo('orders');
+  await poRow('95977').getByTestId('po-open').click({ timeout: 30000 });
+  await id('po-details').getByText('New PO from this one').click();
+  await id('lines-split-year').click({ timeout: 20000 });
+  await id('budget-line-input').fill('00019');
+  await app.keyboard.press('Enter');
+  await until(async () => /^BL-00019 - ./.test(await id('reference').inputValue()), { what: 'its ID in the reference' });
+  await id('reference').fill('BL_00011 - Something else');
+  await until(async () => /Software licences/.test(await id('budget-box').innerText()), { what: 'an ID typed in the reference: its line shown' });
+  await id('reference').fill('BL-00019 - Support');
+  await shot('v193-new-po');
+  await id('review-button').click();
+  const impact = id('review-modal').getByTestId('budget-impact');
+  await impact.waitFor({ timeout: 20000 });
+  assert.match(await impact.innerText(), new RegExp(`^With this PO, €67,000 is ordered on budget line BL-00019 · Run and maintenance in ${year}: €35,000 more than its €32,000\\.`));
+  // In one go: the review is drawn again as each of its checks answers.
+  await impact.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+  await shot('v193-review');
+  await app.keyboard.press('Escape');
+  assert.deepEqual(scriptErrors, []);
+});
+
+// BL-00011 holds POs of two companies (999001 and 999003).
+test('a company picked in the Finance filter: a budget line has the same figures on every page, and the pages with that filter say so', async () => {
+  const seen = async () => {
+    await goTo('budgets');
+    await row('BL-00011').waitFor({ timeout: 20000 });
+    const page = { line: await figures('BL-00011'), kpis: [await kpi('ordered'), await kpi('received'), await kpi('left'), await kpi('unlinked')] };
+    await goTo('orders');
+    await poRow('95977').getByTestId('po-open').click({ timeout: 30000 });
+    const entry = id('po-details').locator('[data-testid="po-budget-entry"][data-id="BL-00011"]');
+    await until(async () => /left|over/.test(await entry.innerText()), { what: 'what is left, on the PO page' });
+    page.po = await entry.innerText();
+    await id('po-details').getByText('New PO from this one').click();
+    await id('lines-split-year').click({ timeout: 20000 });
+    await id('reference').fill('BL-00011 - Support');
+    await id('review-button').click();
+    const impact = id('review-modal').getByTestId('budget-impact');
+    await impact.waitFor({ timeout: 20000 });
+    page.review = await impact.innerText();
+    await app.keyboard.press('Escape');
+    await goTo('reports');
+    await id('rp-budgets').waitFor({ timeout: 20000 });
+    page.report = (await saved(() => id('rp-budgets-csv').click())).toString('utf8');
+    return page;
   };
-  // Change link: the user's consultations, the one in use chosen; another one read at once.
-  await page.getByTestId('bl-change-link').click();
-  const picker = app.getByTestId('bl-pick-dialog');
-  await picker.waitFor({ timeout: 20000 });
-  assert.equal(await picker.getByTestId('bl-pick-880001').isChecked(), true, 'the one in use');
-  await picker.getByTestId('bl-pick-880002').check();
-  await picker.getByTestId('bl-pick-use').click();
-  await picker.waitFor({ state: 'detached' });
-  await toastText(`Read from VDoc: 17 POs in ${year}.`).last().waitFor({ timeout: 120000 });
-  await until(async () => /Suivi budgétaire CC-TEST-1 \(ancien\)/.test(await page.getByTestId('bl-consultation').innerText()), { what: 'the other consultation' });
-  assert.equal(await kept(), '/vdoc/easysite/workplace/applications/budget-follow-up-0/BudgetProcess/edit-document/880002');
-  // The only one listed: used and kept, nothing asked.
-  await scenario({ budgetConsultations: 1 });
-  await forget();
-  await page.getByTestId('bl-update').click();
-  await until(async () => (await kept()) === '/vdoc/easysite/workplace/applications/budget-follow-up-0/BudgetProcess/edit-document/880001', { what: 'the only consultation kept', timeout: 120000 });
-  await until(async () => (await page.getByTestId('bl-progress').count()) === 0, { what: 'read', timeout: 120000 });
-  assert.equal(await app.getByTestId('bl-pick-dialog').count(), 0);
-  assert.equal(await app.getByTestId('bl-link-dialog').count(), 0);
-  // None listed, then a page that is not the list: said, then its link asked for.
-  for (const [count, said] of [[0, /PO Boost found no budget consultation of yours in VDoc\./], ['broken', /PO Boost could not read your budget consultations from VDoc\./]]) {
-    await scenario({ budgetConsultations: count });
-    await forget();
-    await page.getByTestId('bl-update').click();
-    const dialog = app.getByTestId('bl-link-dialog');
-    await dialog.waitFor({ timeout: 20000 });
-    assert.match(await dialog.getByTestId('bl-link-reason').innerText(), said);
-    if (count === 0) assert.deepEqual(await auditUi(), [], 'the link\'s dialog, with its reason');
-    await dialog.getByTestId('bl-link-cancel').click();
-    await dialog.waitFor({ state: 'detached' });
-  }
-  await scenario({ budgetConsultations: 2 });
+  const pick = async (choice) => {
+    await goTo('overview');
+    await id('ov-company').click({ timeout: 20000 });
+    await id(`ov-company-${choice}`).click();
+  };
+  const all = await seen();
+  assert.equal(await id('rp-budgets').getByTestId('bb-every-company').count(), 0, 'no company picked: nothing to say');
+  await pick('only-999001');
+  await until(async () => (await id('ov-company').getAttribute('data-value')) === '999001');
+  assert.match(await id('ov-budgets').innerText(), /Budget lines cover all companies/);
+  assert.deepEqual(await seen(), all);
+  assert.match(await id('rp-budgets').innerText(), /Budget lines cover all companies/);
+  const waiting = app.waitForEvent('download');
+  await id('rp-budgets-csv').click();
+  assert.match((await waiting).suggestedFilename(), /Budgets - All companies/, 'its file is not named after the company picked');
+  await shot('v193-reports-company');
+  await pick('all');
   assert.deepEqual(scriptErrors, []);
-  assert.deepEqual(outside, [], 'nothing left the browser');
 });
 
-test('the organization\'s article guide (1.88): Budget categories in the page\'s head, by heading, searchable', async () => {
-  await app.getByTestId('nav-budgets').click();
-  const page = app.getByTestId('budgets');
-  await page.waitFor();
-  const open = page.getByTestId('bl-guide');
-  await open.click();
-  const dialog = app.getByTestId('ag-modal');
-  await dialog.waitFor();
-  assert.match(await dialog.innerText(), /Budget categories \(demo\)/);
-  assert.match(await dialog.getByTestId('ag-meta').innerText(), /Controlling, demo mapping v1/);
-  assert.equal(await dialog.getByTestId('ag-row').count(), 8);
-  await dialog.getByTestId('ag-search').fill('7.2');
-  await until(async () => (await dialog.getByTestId('ag-row').count()) === 2, { what: 'one heading\'s articles' });
-  assert.deepEqual(await auditUi(), []);
-  await dialog.getByTestId('modal-close').click();
-  await dialog.waitFor({ state: 'detached' });
+test('no line left: the start, and nothing about budget lines anywhere else', async () => {
+  await goTo('budgets');
+  await id('bb-row').first().waitFor({ timeout: 20000 });
+  for (let n = await id('bb-row').count(); n; n -= 1) {
+    await id('bb-row-menu').first().click();
+    await id('bb-row-menu-delete').click();
+    await id('confirm-ok').click();
+    await until(async () => (await id('bb-row').count()) === n - 1, { what: `${n - 1} lines left` });
+  }
+  await id('bb-start').waitFor();
+  assert.deepEqual(await auditUi(), [], 'the start');
+  await shot('v193-budgets-start');
+  await goTo('orders');
+  await poRow('90100').waitFor({ timeout: 20000 });
+  assert.equal(await app.getByTestId('po-budget-line').count(), 0, 'no column');
+  await poRow('90100').getByTestId('po-open').click();
+  await id('po-details').getByTestId('po-lines-table').waitFor({ state: 'attached', timeout: 20000 });
+  assert.equal(await id('po-details').getByTestId('po-budget-own').isVisible(), false);
+  await app.keyboard.press('Escape');
+  await goTo('reports');
+  await id('rp-pos').waitFor({ timeout: 20000 });
+  assert.equal(await id('rp-budgets').count(), 0);
+  assert.deepEqual(outside.filter((url) => !url.startsWith('data:') && !url.startsWith('blob:')), [], 'nothing left the browser');
   assert.deepEqual(scriptErrors, []);
-  assert.deepEqual(outside, [], 'nothing left the browser');
 });

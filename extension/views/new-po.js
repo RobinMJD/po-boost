@@ -5,9 +5,10 @@ import { toast, confirmDialog, promptDialog, attachMenu, menuItem, busyClick } f
 import { t, tn, relativeTime, getLanguage, errorText } from '../lib/i18n.js';
 import {
   validateDraft, blockingIssues, draftTotal, cloneAsNewDraft, newLine, isEmptyDraft, LIMITS, lineReference, ownReference, referencePrefix,
-  splitByYear, withBudgetYears, currentYear,
+  splitByYear, withBudgetYears, currentYear, nameRoom,
 } from '../lib/model.js';
 import { parseUserNumber, lineTotal, displayMoney, displayNumber, displayDate, displayDateTime, todayIso, numberFormat, localeOf } from '../lib/format.js';
+import { knownIdsIn, referenceWithLine } from '../lib/budget-book.js';
 import * as store from '../lib/store.js';
 import { UNSAFE_TO_RESEND, Phase } from '../lib/talentia/service.js';
 import { openReview, checkJournalStatus } from './review.js';
@@ -17,6 +18,7 @@ import { isOn, hrefOf } from '../lib/features.js';
 import { createModeOf, STEPS, isStep, stepOfField, stepCounts, landingStep, nextStep, previousStep } from '../lib/wizard.js';
 import { reuseSources, useSource, startScreen, lastPurchaseFrom } from './new-po-start.js';
 import { fileSize, kindIcon } from '../ui/attachments.js';
+import { budgetLinePicker, lineValue } from '../ui/budget-link.js';
 import { articleGuideFor, guideEntry, guideSearchText, guideLabels } from '../lib/article-guide.js';
 import { guideOption, guideNote, guideButton, openArticleGuide } from '../ui/article-guide.js';
 
@@ -443,6 +445,17 @@ export function renderNewPo(ctx, root) {
       commit((d) => { d.lines[i].reference = typed.trim() && typed.trim() !== autoName() ? typed : null; });
     });
     refInput.addEventListener('blur', () => { touched.add(key('reference')); refresh(); });
+    // The budget line's ID in the reference (1.93, Budgets), where PO Boost finds it once the PO is created: before the name
+    // written there, or in place of the ID it already held. Emptied, the ID leaves with it.
+    const budgetCb = budgetLinePicker(ctx, {
+      testId: tid('budget-line', i),
+      onChange: (line) => {
+        const next = referenceWithLine(ownReference(L()) || autoName(), ctx.budgets.engine.byKey, line).slice(0, Math.max(line?.id.length || 0, nameRoom(L(), draft))).trim();
+        commit((d) => { d.lines[i].reference = next && next !== autoName() ? next : null; }, { touch: key('reference') });
+      },
+    });
+    const budgetBox = h('div', { class: 'field np-budget span-2', 'data-testid': tid('budget-box', i), hidden: true }, h('span', { class: 'label' }, t('bb.np.label')), budgetCb.el, h('div', { class: 'help' }, t('bb.np.help')));
+    let budgetShown = '';
     const refBox = h('div', { class: 'ref-box' }, yearSelect, yearDash, refInput);
     const refHelp = h('span', { 'data-testid': tid('reference-help', i) });
     const yearErr = h('div', { class: 'error', hidden: true });
@@ -493,6 +506,7 @@ export function renderNewPo(ctx, root) {
           label: t('f.reference'), tip: t('tip.reference', { year: currentYear() }), control: h('div', { class: 'stack', style: { gap: '6px' } }, refBox, yearErr),
           input: refInput, help: refHelp, action: h('span', { class: 'ref-state' }, refAuto, refReset), counter: refCounter, cls: 'span-2',
         }),
+        budgetBox,
         field(key('description'), { label: t('f.lineDescription'), tip: t('tip.lineDescription'), control: descInput, action: copyDescBtn, counter: counterFor(descInput, LIMITS.lineDescription), cls: 'span-2' }),
         field(key('quantity'), { label: t('f.quantity'), tip: t('tip.quantity'), control: qtyInput }),
         field(key('unit'), { label: t('f.unit'), tip: t('tip.unit'), control: unitCb.el }),
@@ -544,6 +558,13 @@ export function renderNewPo(ctx, root) {
         yearSelect.disabled = !!locked();
         const own = !!ownReference(l);
         if (document.activeElement !== refInput) refInput.value = ownReference(l) ?? autoName();
+        budgetBox.hidden = !ctx.budgets.active;
+        if (ctx.budgets.active) {
+          const line = knownIdsIn(ownReference(l) || autoName(), ctx.budgets.engine.byKey)[0];
+          const shown = line ? `${line.id}\u0001${line.name}` : '';
+          if (shown !== budgetShown) { budgetShown = shown; budgetCb.setValue(line ? lineValue(line) : null); }
+          budgetCb.setDisabled(locked());
+        }
         refAuto.hidden = own || !refInput.value;
         refReset.hidden = !own;
         const full = referencePrefix(l, draft).length + refInput.value.trim().length;
