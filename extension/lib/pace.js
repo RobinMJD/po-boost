@@ -89,6 +89,9 @@ const ORDINAL = '(?:\\s*(?:er|re|e|eme|nd|st|rd|th))?\\s*';
 const DAY = '(\\d{1,2})(?:er|st|nd|rd|th)?';
 // What a rule read is replaced with: no later rule reads it again, nor reaches across it.
 const READ = '\u0000';
+// Items of a list sharing one year ("Oct, Nov and Dec 2026", "Q1+Q2+Q3 2026").
+const LIST_SEP = '\\s*(?:,(?:\\s*(?:and(?![a-z])|et(?![a-z])|&))?|\\+|/|&|-|and(?![a-z])|et(?![a-z]))\\s*';
+const MONTH_ITEM = MONTH.replace('(', '(?:');
 
 const yearOf = (s) => {
   const n = Number(String(s).replace(/\D/g, ''));
@@ -111,6 +114,25 @@ const days = (d1, m1, y1, d2, m2, y2) => {
   return [day(d1, m1, start), day(d2, m2, end)];
 };
 
+// A list ("Nov, Dec, Jan 2027") as [first year, first, last year, last]; null for two items without a comma (a range).
+// Items out of order ("Q3, Q1") are all in the year written.
+const listed = (list, items, y, inYear) => {
+  if (items.length < 3 && !list.includes(',')) return null;
+  const run = items.every((v, i) => !i || v === (items[i - 1] % inYear) + 1);
+  const a = run ? items[0] : Math.min(...items);
+  const b = run ? items.at(-1) : Math.max(...items);
+  return [wrap(a, b, y), a, y, b];
+};
+const listRule = (item, year, numberOf, inYear, rangeOf) => [
+  new RegExp(`${B}(${item}(?:${LIST_SEP}${item})+)${SEP}${year}${END}`, 'gd'),
+  (m) => {
+    const items = m[1].match(new RegExp(item, 'g')).map(numberOf);
+    const found = listed(m[1], items, yearOf(m[2]), inYear);
+    return found && rangeOf(...found);
+  },
+  [null, 'y1'],
+];
+
 // Most precise first: once a rule reads part of the text, the next ones neither read it again nor reach across it.
 // A rule without a range reads a single day, so that no later rule takes its month or year for a period. Each rule's
 // third entry names what its groups hold, in order: d day, m month as a number, M month by its name, q quarter, h half,
@@ -122,6 +144,9 @@ const RULES = [
     (m) => days(m[1], monthOf(m[2]), m[3], m[4], monthOf(m[5]), m[6]), ['d0', 'M0', 'y0', 'd1', 'M1', 'y1']],
   [new RegExp(`${B}${MONTH}\\s*${DAY}(?:,?\\s*(20\\d{2}))?${TO_DATE}${MONTH}\\s*${DAY},?\\s*(20\\d{2})${END}`, 'gd'),
     (m) => days(m[2], monthOf(m[1]), m[3], m[5], monthOf(m[4]), m[6]), ['M0', 'd0', 'y0', 'M1', 'd1', 'y1']],
+  listRule(MONTH_ITEM, MONTH_YEAR, (s) => monthOf(s.replace('.', '')), 12, months),
+  listRule('[qt][1-4](?![a-z0-9])', YEAR, (s) => Number(s[1]), 4, (y1, a, y2, b) => [quarter(y1, a)[0], quarter(y2, b)[1]]),
+  listRule('[sh][12](?![a-z0-9])', YEAR, (s) => Number(s[1]), 2, (y1, a, y2, b) => [half(y1, a)[0], half(y2, b)[1]]),
   [new RegExp(`${B}${MONTH}${SEP}${MONTH_YEAR}${TO}${MONTH}${SEP}${MONTH_YEAR}${END}`, 'gd'),
     (m) => months(yearOf(m[2]), monthOf(m[1]), yearOf(m[4]), monthOf(m[3])), ['M0', 'y0', 'M1', 'y1']],
   [new RegExp(`${B}${MONTH}${TO}${MONTH}${SEP}${MONTH_YEAR}${END}`, 'gd'), (m) => {
@@ -220,7 +245,7 @@ function readParts(source, year) {
       if (!plausible(range)) continue;
       spans.push(span);
       // Where each group is in `source`.
-      const groups = roles.map((role, i) => (m.indices[i + 1] ? { role, at: map[m.indices[i + 1][0]], end: map[m.indices[i + 1][1]] } : null)).filter(Boolean);
+      const groups = roles.map((role, i) => (role && m.indices[i + 1] ? { role, at: map[m.indices[i + 1][0]], end: map[m.indices[i + 1][1]] } : null)).filter(Boolean);
       found.push({ ...span, range, groups });
     }
     for (const f of spans) rest = rest.slice(0, f.at) + READ.repeat(f.end - f.at) + rest.slice(f.end);

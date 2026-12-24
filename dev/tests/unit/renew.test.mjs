@@ -36,6 +36,13 @@ describe('a description renewed', () => {
     assert.equal(again('Data Engineer Novembre 2026', { start: '2026-11-01', end: '2026-11-30' }), 'Data Engineer Décembre 2026');
   });
 
+  test('keeps a list it cannot write anew; "Sept" is English too (1.93.1)', () => {
+    const list = renewText('Run Q1, Q2 2026', nextPeriod({ start: '2026-01-01', end: '2026-06-30' }).shift, { year: 2026 });
+    assert.deepEqual(list, { text: 'Run Q1, Q2 2026', named: true, changed: false });
+    assert.equal(again('Run Q1+Q2+Q3+Q4 2026', { start: '2026-01-01', end: '2026-12-31' }), 'Run Q1+Q2+Q3+Q4 2027', 'a whole year: only the year moves');
+    assert.equal(again('Run Sept-Dec 2026', { start: '2026-09-01', end: '2026-12-31' }, { lang: 'fr' }), 'Run Jan-Apr 2027');
+  });
+
   test('is left as it was when the new period cannot be written alike, or none is named', () => {
     const mixed = renewText('Q4 2026 + Jan 2027', nextPeriod({ start: '2026-10-01', end: '2027-01-31' }).shift, { year: 2026 });
     assert.deepEqual(mixed, { text: 'Q4 2026 + Jan 2027', named: true, changed: false }, 'a quarter moved by four months is no quarter');

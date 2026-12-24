@@ -80,6 +80,8 @@ function formsOf(word) {
       if (name && !(lang === 'fr' && !accented && fold(name) !== name.toLowerCase())) out.push({ lang, form });
     }
   }
+  // "Sept" is English too, though English months are written "Sep".
+  if (w === 'sept') out.push({ lang: 'en', form: 'short' });
   return out;
 }
 const langOf = (word) => {

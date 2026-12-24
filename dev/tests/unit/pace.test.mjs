@@ -32,6 +32,18 @@ describe('the period a description names', () => {
     assert.equal(periodFromText('Q3 2026 + Q1 2027', { year: 2026 }).label, 'Q3 2026 + Q1 2027');
   });
 
+  it('reads a list sharing one year whole (1.93.1: its last one or two items were read alone)', () => {
+    assert.deepEqual(range('Run Oct, Nov, Dec 2026'), Q4);
+    assert.deepEqual(range('Run Oct, Nov and Dec 2026'), Q4);
+    assert.deepEqual(range('Jan, Feb, Mar 2026'), ['2026-01-01', '2026-03-31']);
+    assert.deepEqual(range('Nov, Dec, Jan 2027'), ['2026-11-01', '2027-01-31']);
+    assert.deepEqual(range('Q1, Q2 2026'), ['2026-01-01', '2026-06-30']);
+    assert.deepEqual(range('Q1+Q2+Q3 2026'), ['2026-01-01', '2026-09-30']);
+    assert.deepEqual(range('Q3, Q1 2026'), ['2026-01-01', '2026-09-30'], 'out of order: all in the year written');
+    assert.deepEqual(range('H1, H2 2026'), ['2026-01-01', '2026-12-31']);
+    assert.deepEqual(periodFromText('Run Q1, Q2 2026 - Cloud', { year: 2026 }).label, 'Q1, Q2 2026');
+  });
+
   it('reads dates and numbered months; a year alone is the whole year', () => {
     assert.deepEqual(range('du 01/10/2026 au 31/12/2026'), Q4);
     assert.deepEqual(range('01.10.26-31.12.26'), Q4);
