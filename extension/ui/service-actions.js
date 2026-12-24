@@ -806,7 +806,8 @@ async function sendSnapshot(ctx, service, req) {
         }
       };
       m.setTitle(t('svc.snap.title', { service: nameOf(service) }));
-      // Closed: the dry run discarded, nothing applied.
+      // Closed: the dry run discarded, nothing applied. One still on its way is discarded as it arrives.
+      let closed = false;
       const discard = async () => {
         if (!dryRun?.id) return;
         const path = followPath(action, 'discard', dryRun.id);
@@ -817,6 +818,7 @@ async function sendSnapshot(ctx, service, req) {
       };
       const close = m.close.bind(m);
       m.close = () => {
+        closed = true;
         reach?.dispose();
         if (dryRun) discard();
         end('cancelled');
@@ -828,21 +830,33 @@ async function sendSnapshot(ctx, service, req) {
         h('p', { 'data-testid': 'svc-snap-counts' }, h('b', null, counts)),
         doc.scope?.pos?.length ? h('p', { 'data-testid': 'svc-snap-scope' }, t('svc.snap.scope', { pos: doc.scope.pos.map((x) => `${x.po} (${x.company})`).join(', ') })) : null,
         h('p', { class: 'help' }, t('svc.snap.fields'))));
-      const post = () => sending(() => viaTab(service, {
-        method: 'POST', path: action.path, max: LIMITS.body, body: { file: { name: 'companion-snapshot.json', text } },
-        post: { antiforgery: got.manifest.antiforgery, headers: got.manifest.postHeaders },
-      }, { tabId: got.tabId }));
+      // While it is sent, only Cancel closes the dialog (not Escape, ✕ or a click outside).
+      const post = async () => {
+        m.setDismissible(false);
+        const answer = await sending(() => viaTab(service, {
+          method: 'POST', path: action.path, max: LIMITS.body, body: { file: { name: 'companion-snapshot.json', text } },
+          post: { antiforgery: got.manifest.antiforgery, headers: got.manifest.postHeaders },
+        }, { tabId: got.tabId }));
+        m.setDismissible(true);
+        if (closed && !answer.problem) {
+          dryRun = snapshotReportOf(answer.json);
+          await discard();
+        }
+        return answer;
+      };
       let reach = null;
       const sendBtn = h('button', {
         type: 'button', class: 'btn primary', 'data-testid': 'svc-snap-send',
         onclick: busyClick(async () => {
           const answer = await post();
+          if (closed) return;
           // Its tab not reached (1.77.1): waited for, then sent by itself.
           if (reachProblem(answer.problem)) {
             reach?.dispose();
             reach = reachBox(service, answer.problem, {
               retry: async () => {
                 const again = await post();
+                if (closed) return null;
                 if (again.problem) return again.problem;
                 dryRun = snapshotReportOf(again.json);
                 setTimeout(() => showDryRun(), 600);
@@ -894,13 +908,27 @@ async function sendSnapshot(ctx, service, req) {
             type: 'button', class: 'btn primary', 'data-testid': 'svc-snap-apply',
             onclick: busyClick(async () => {
               const path = followPath(action, 'apply', r.id);
+              // Nothing closes the dialog nor discards it while it is applied.
+              const pending = dryRun;
+              dryRun = null;
+              m.setDismissible(false);
+              const discardBtn = m.el.querySelector('[data-testid="svc-snap-discard"]');
+              if (discardBtn) discardBtn.disabled = true;
               const answer = path ? await sending(() => viaTab(service, { method: 'POST', path, max: LIMITS.body, post: { antiforgery: got.manifest.antiforgery, headers: got.manifest.postHeaders } }, { tabId: got.tabId }))
                 : { problem: { key: 'svc.err.refusedLocal' } };
+              m.setDismissible(true);
+              if (discardBtn) discardBtn.disabled = false;
               if (answer.problem) {
                 m.setContent(h('div', null, problemBox(service, answer.problem, answer), reportBox(r, 'svc-snap-report')));
+                // Maybe applied: neither applied again nor discarded from here.
+                if (answer.problem.key === 'svc.err.unknown') {
+                  m.setFooter([h('button', { type: 'button', class: 'btn primary', 'data-testid': 'svc-snap-close', onclick: () => close() }, t('g.close'))]);
+                  end('failed');
+                  return;
+                }
+                dryRun = pending;
                 return;
               }
-              dryRun = null;
               const applied = snapshotReportOf(answer.json) || r;
               const summary = t('svc.snap.summary', { pos: applied.counts.posCreated + applied.counts.posUpdated, receipts: applied.counts.receiptsAdded + applied.counts.receiptsUpdated });
               m.setContent(h('div', { class: 'svc-snap' },

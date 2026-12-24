@@ -415,6 +415,7 @@ button.ghost{background:#fff;color:#2456d8}#setup{display:none}#log{font-size:13
         const dto = dryRun(id, text, schemaVersion);
         state.snapshotDocs.set(id, doc);
         state.snapshots.set(id, dto);
+        await state.scenario.holdSnapshot;
         return json(res, 200, dto);
       }
       const follow = /^\/api\/talentia\/snapshots\/([0-9a-f-]+)\/(apply|discard)$/.exec(p);

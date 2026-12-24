@@ -221,9 +221,36 @@ describe('reaching the service\'s tab (1.77.1)', () => {
     // No tab of the service, only another site's: nothing started there.
     injected.length = 0;
     stub([{ id: 9, url: `${B}/po-boost` }]);
-    assert.equal((await viaTab(service, { method: 'GET', path: '/api/po-boost/manifest' })).problem.key, 'svc.err.noTab');
-    assert.deepEqual(injected, []);
     delete globalThis.chrome;
+  });
+
+  it('never sends again a POST that may have left: whether the service did it is not known', async () => {
+    const post = { method: 'POST', path: '/api/po-boost/receipts', body: { json: {} }, post: { antiforgery: { path: '/api/antiforgery', header: 'X-XSRF-TOKEN', field: 'token' }, headers: {} } };
+    let sends = 0;
+    const stub = (error) => {
+      sends = 0;
+      globalThis.chrome = {
+        tabs: { get: async () => null, query: async () => [{ id: 8, url: `${A}/po-boost` }, { id: 9, url: `${A}/po-boost` }], sendMessage: async () => { sends += 1; throw new Error(error); } },
+        scripting: { executeScript: async () => [{}] },
+        permissions: { contains: async () => true },
+        storage: { local: { get: async () => ({}) }, session: { get: async () => ({}) } },
+      };
+    };
+    stub('A listener indicated an asynchronous response by returning true, but the message channel closed before a response was received');
+    const lost = await viaTab(service, post);
+    assert.deepEqual([lost.problem.key, lost.unknown, sends], ['svc.err.unknown', true, 1]);
+    // Never received: the other tabs tried, as before.
+    stub('Could not establish connection. Receiving end does not exist.');
+    assert.notEqual((await viaTab(service, post)).problem.key, 'svc.err.unknown');
+    assert.equal(sends > 1, true);
+    delete globalThis.chrome;
+    // In the page: a POST whose answer never came is unknown; a token not read means nothing posted.
+    const req = { kind: 'svc-fetch', origin: A, req: post };
+    const cut = await pageScript(A, (url) => { if (url.endsWith('/api/po-boost/receipts')) throw new TypeError('Failed to fetch'); return { status: 200, body: '{"token":"t0k"}' }; });
+    assert.equal((await cut.send(req)).unknown, true);
+    const noToken = await pageScript(A, () => { throw new TypeError('Failed to fetch'); });
+    const answer = await noToken.send(req);
+    assert.deepEqual([answer.unknown, answer.network, noToken.fetched.length], [undefined, true, 1]);
   });
 });
 

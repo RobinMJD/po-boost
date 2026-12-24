@@ -661,6 +661,7 @@ export function headersOf(req, token = null, version = null) {
 // parameters. 401, a redirect (to a sign-in page) or no tab: sign in; the service refusing PO Boost's requests; acting as
 // someone; too many requests; the receipt answers.
 export function answerProblem(answer) {
+  if (answer?.unknown) return { key: 'svc.err.unknown' };
   if (!answer || answer.noTab || answer.network) return { key: 'svc.err.noTab' };
   const code = String(answer.json?.code ?? answer.json?.error ?? answer.json?.type ?? '').trim();
   const status = answer.status;

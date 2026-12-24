@@ -391,6 +391,25 @@ test('a Talentia export: what will be sent, a dry run, its summary, applied; the
   await dialog.getByTestId('svc-snap-report').waitFor();
   await dialog.getByTestId('modal-close').click();
   await until(() => [...tracker.state.snapshots.values()].at(-1).status === 'Discarded');
+  // While it is sent, Escape leaves it open; cancelled then, its dry run is discarded as it arrives.
+  let release;
+  tracker.state.scenario.holdSnapshot = new Promise((resolve) => { release = resolve; });
+  try {
+    dialog = await run();
+    const before = tracker.state.snapshots.size;
+    await dialog.getByTestId('svc-snap-send').click();
+    await until(() => tracker.state.snapshots.size > before);
+    await app.keyboard.press('Escape');
+    assert.equal(await dialog.getByTestId('modal-close').isDisabled(), true);
+    await dialog.getByTestId('svc-snap-cancel').click();
+    await dialog.waitFor({ state: 'detached' });
+  } finally {
+    delete tracker.state.scenario.holdSnapshot;
+    release();
+    // Its offer out of the service's five a minute: given back for the tests after it.
+    await inApp(async () => chrome.storage.session.remove('svcRates'));
+  }
+  await until(() => [...tracker.state.snapshots.values()].at(-1).status === 'Discarded');
   assert.deepEqual(scriptErrors, []);
 });
 

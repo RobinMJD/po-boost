@@ -159,10 +159,16 @@
         body.append('files', new Blob([req.body.file.text], { type: 'application/json' }), req.body.file.name);
       }
     }
-    const res = await fetch(sameOriginUrl(req.path), { method: req.method, credentials: 'same-origin', redirect: 'manual', cache: 'no-store', headers, body });
-    if (res.type === 'opaqueredirect' || res.redirected || !fromOrigin(res)) return { status: 0, redirected: true };
-    const text = res.status === 204 || res.status === 304 ? '' : await readText(res, max);
-    return { status: res.status, etag: res.headers.get('etag') || null, contentType: res.headers.get('content-type') || '', text };
+    try {
+      const res = await fetch(sameOriginUrl(req.path), { method: req.method, credentials: 'same-origin', redirect: 'manual', cache: 'no-store', headers, body });
+      if (res.type === 'opaqueredirect' || res.redirected || !fromOrigin(res)) return { status: 0, redirected: true };
+      const text = res.status === 204 || res.status === 304 ? '' : await readText(res, max);
+      return { status: res.status, etag: res.headers.get('etag') || null, contentType: res.headers.get('content-type') || '', text };
+    } catch (err) {
+      // A POST that left: whether the service did it is not known.
+      if (req.method === 'POST' && !['refused', 'large'].includes(err?.message)) return { status: 0, unknown: true };
+      throw err;
+    }
   }
 
   chrome.runtime.onMessage.addListener((msg, sender, respond) => {

@@ -119,10 +119,15 @@ export async function restartIn(tab, service, { ms = 3000 } = {}) {
   return false;
 }
 
+// The errors that prove a message never reached a page script: nobody listens there, or the tab is gone. Any other one
+// (the channel closed before an answer: the page reloaded, navigated or closed) may come after it was received.
+const neverSent = (err) => /receiving end does not exist|no tab with id/i.test(String(err?.message || err));
+
 // One request through a tab of the service (`tabId`, else its tabs in turn, the one ready last first):
-// { status, etag, json, text, redirected, noTab, unreachable, network, problem } (problem: lib/service-protocol.js
+// { status, etag, json, text, redirected, noTab, unreachable, network, unknown, problem } (problem: lib/service-protocol.js
 // answerProblem). No tab of the service: `noTab`. Tabs, but PO Boost's page script answers in none, even started again
-// there once (1.77.1): `unreachable` (reloading the tab helps).
+// there once (1.77.1): `unreachable` (reloading the tab helps). A POST is sent again only when it never left; when it may
+// have, `unknown`: whether the service did it is not known.
 export async function viaTab(service, req, { tabId = null } = {}) {
   const checked = requestOf(req);
   if (!checked) return { status: 0, refused: true, problem: { key: 'svc.err.refusedLocal' } };
@@ -136,17 +141,19 @@ export async function viaTab(service, req, { tabId = null } = {}) {
   const docs = await documentsOf(service);
   // Sent for the service's origin, which the page script checks (1.75.2: the tab may navigate meanwhile), and to the
   // document known there when the browser said it (gone if the tab navigated: then the origin check alone).
+  const post = checked.method === 'POST';
+  const failed = (err) => (post && !neverSent(err) ? { lost: true } : null);
   const send = async (tab) => {
     const msg = { kind: 'svc-fetch', origin: service.origin, req: checked };
     const doc = docs[tab.id]?.documentId || null;
     try {
       return await globalThis.chrome.tabs.sendMessage(tab.id, msg, { frameId: 0, ...(doc ? { documentId: doc } : {}) });
-    } catch {
-      if (!doc) return null;
+    } catch (err) {
+      if (!doc || failed(err)) return failed(err);
       try {
         return await globalThis.chrome.tabs.sendMessage(tab.id, msg, { frameId: 0 });
-      } catch {
-        return null;
+      } catch (again) {
+        return failed(again);
       }
     }
   };
@@ -155,6 +162,7 @@ export async function viaTab(service, req, { tabId = null } = {}) {
       // Its page script started again where it does not answer (once per tab, after every tab was tried as it is).
       if (pass === 'restarted' && ((await answers(tab, service)) || !(await restartIn(tab, service)))) continue;
       const answer = await send(tab);
+      if (answer?.lost) return { status: 0, unknown: true, tabId: tab.id, problem: { key: 'svc.err.unknown' } };
       if (!answer || typeof answer !== 'object') continue;
       // The page script says its origin: an answer from any other is not the service's.
       if (!answerFrom(answer, service.origin)) return { status: 0, refused: true, tabId: tab.id, problem: { key: 'svc.err.otherSite' } };
