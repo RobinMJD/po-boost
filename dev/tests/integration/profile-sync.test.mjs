@@ -212,6 +212,34 @@ describe('sync between two computers (1.85)', () => {
     }
   });
 
+  it('a company left out by "All" does not come back when some companies are picked again', async () => {
+    const sync = fakeSync();
+    const clock = { t: Date.UTC(2026, 10, 2, 9) };
+    const page = () => ({ hideMoney: false, prefs: { 'orders.company': ['999001'], 'finance.company': null } });
+    const a = computer(sync, { [KEYS.settings]: { companies: ['999001'] }, [SYNC_KEYS.page]: page() }, clock, 'A');
+    const b = computer(sync, { [KEYS.settings]: { companies: ['999001'] }, [SYNC_KEYS.page]: page() }, clock, 'B');
+    await a.ps.turnOn();
+    clock.t += H;
+    await b.ps.turnOn();
+    const choose = async (c, value) => {
+      clock.t += H;
+      c.local.data[KEYS.settings] = { ...c.local.data[KEYS.settings], companies: value };
+      c.local.data[SYNC_KEYS.page] = { ...page(), prefs: { 'orders.company': value, 'finance.company': null } };
+      await c.ps.stampLocal();
+    };
+    await choose(a, ['999001', '999002']);
+    await choose(b, null);
+    await b.ps.run('now');
+    await a.ps.run('now');
+    await choose(b, ['999001']);
+    await b.ps.run('now');
+    await a.ps.run('now');
+    for (const c of [a, b]) {
+      assert.deepEqual(c.local.data[KEYS.settings].companies, ['999001']);
+      assert.deepEqual(c.local.data[SYNC_KEYS.page].prefs['orders.company'], ['999001']);
+    }
+  });
+
   it('a copy being written elsewhere is left for a minute; one of a newer PO Boost is never overwritten', async () => {
     const sync = fakeSync();
     const clock = { t: Date.UTC(2026, 10, 2, 9) };

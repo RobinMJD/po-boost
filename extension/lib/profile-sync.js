@@ -130,6 +130,7 @@ export function stamp(ledger, local, { now = Date.now(), device }) {
 
 // One collection: this computer's ledger and values with the synced copy's items. `rule.combine(local, remote, env)`
 // (optional): when both sides changed since the last sync, the value to keep (or undefined: the newest wins).
+// `rule.settle(items)` (optional): the items as agreed, tidied before they are kept.
 // `written`: when this computer's last write found in the copy was made; a later one never got there.
 // Returns { items (the collection as synced now), apply ({ key: value | undefined (deleted) }: what changes here), ledger }.
 export function mergeCollection({ ledger = {}, values = {}, remote = {}, rule = {}, device, env = {}, written = Infinity }) {
@@ -172,13 +173,14 @@ export function mergeCollection({ ledger = {}, values = {}, remote = {}, rule = 
     if (out?.z && out.s && own(values, key) && values[key] !== undefined && !own(apply, key)) apply[key] = undefined;
     if (out) items[key] = out;
   }
+  const settled = typeof rule.settle === 'function' ? rule.settle(items) : items;
   const nextLedger = {};
-  for (const [key, item] of Object.entries(items)) {
+  for (const [key, item] of Object.entries(settled)) {
     const h = itemHash(item);
     const toWrite = env.now && itemHash(isMap(remote?.[key]) ? remote[key] : null) !== h;
     nextLedger[key] = { ...versionOf(item), h, ...agreedOf({ b: h, ...(toWrite ? { w: env.now, p: bases[key] } : {}) }) };
   }
-  return { items, apply, ledger: nextLedger };
+  return { items: settled, apply, ledger: nextLedger };
 }
 
 // Tombstones older than they are kept, dropped (from a collection's items or ledger entries).

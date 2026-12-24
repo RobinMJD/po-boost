@@ -150,6 +150,7 @@ const cover = {
 const companies = {
   name: 'companies',
   keys: [KEYS.settings],
+  settle: (items) => settleAll(items, ['']),
   read(stored) {
     return { items: companyItems(companiesSetting(mapOf(stored[KEYS.settings]).companies) || '', '') };
   },
@@ -169,6 +170,7 @@ export const PAGE_PREFS = Object.freeze(['orders.company', 'finance.company']);
 const page = {
   name: 'page',
   keys: [SYNC_KEYS.page],
+  settle: (items) => settleAll(items, PAGE_PREFS.map((k) => `${k}|`)),
   read(stored) {
     const p = stored[SYNC_KEYS.page];
     if (!isMap(p)) return null;
