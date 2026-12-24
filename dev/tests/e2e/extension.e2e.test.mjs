@@ -420,8 +420,10 @@ test('review shows a possible duplicate and sends after explicit confirmations',
 test('sent PO is listed in Talentia\'s list, tagged PO Boost, and can be reused with duplicate protection', async () => {
   await app.getByTestId('nav-orders').click();
   assert.equal(await app.getByTestId('stage-active').getAttribute('aria-selected'), 'true', 'active POs first');
+  const approvalTab = await app.getByTestId('stage-approval').elementHandle();
   await app.getByTestId('stage-approval').click();
   await app.waitForFunction(() => location.hash === '#orders?stage=approval');
+  assert.equal(await approvalTab.evaluate((b) => b.isConnected && b.getAttribute('aria-selected')), 'true', 'the tabs stay across repaints: a click is not lost');
   const row = app.getByTestId('talentia-table').locator('tr[data-po="95962"]');
   await row.waitFor({ timeout: 30000 });
   await row.getByTestId('poboost-tag').waitFor();

@@ -136,6 +136,12 @@ export function renderOrders(ctx, root) {
   let barSig = '';
 
   const tabsEl = h('div', { class: 'tabs stage-tabs', role: 'tablist', 'aria-label': t('or.stages') });
+  // The tabs are kept and updated in place: a click is lost when its button is replaced between press and release.
+  const tabButtons = new Map(STAGES.map((id) => [id, h('button', {
+    type: 'button', role: 'tab', 'data-testid': `stage-${id}`, 'data-stage': id, title: t(`or.stageHelp.${id}`),
+    onclick: () => { if (stage !== id) setStage(id); },
+  }, icon({ drafts: 'edit', approval: 'clock', active: 'truck', closed: 'checkCircle', all: 'list' }[id], { size: 14 }), t(`or.stage.${id}`))]));
+  tabsEl.append(...tabButtons.values());
   const toolbar = h('div', { class: 'toolbar or-toolbar', 'data-testid': 'orders-toolbar' });
   const filterBar = h('div');
   const marksBar = h('div');
@@ -1071,17 +1077,19 @@ export function renderOrders(ctx, root) {
       const shown = lists();
       return kept.some((r) => r.kind === 'order') ? shown.keptAt : shown.closed?.at ?? null;
     };
-    tabsEl.replaceChildren(...STAGES.map((id) => {
+    for (const id of STAGES) {
       const n = count(id);
       const wait = waits[id] ? dataWait(waits[id], { testId: `stage-wait-${id}` }) : null;
       const old = n == null ? null : staleAt(id);
-      return h('button', {
-        type: 'button', role: 'tab', 'aria-selected': String(stage === id), 'data-testid': `stage-${id}`, 'data-stage': id, title: t(`or.stageHelp.${id}`),
-        onclick: () => { if (stage !== id) setStage(id); },
-      }, icon({ drafts: 'edit', approval: 'clock', active: 'truck', closed: 'checkCircle', all: 'list' }[id], { size: 14 }), t(`or.stage.${id}`),
-      n == null ? (wait ? h('span', { class: 'count wait' }, wait) : null)
-        : h('span', { class: `count${old ? ' stale' : ''}`, 'data-stale': old ? '1' : null, 'data-tip': old ? t('ls.countAsOf', { when: asOfTime(old) }) : null }, String(n), wait));
-    }));
+      const tab = tabButtons.get(id);
+      tab.setAttribute('aria-selected', String(stage === id));
+      const next = n == null ? (wait ? h('span', { class: 'count wait' }, wait) : null)
+        : h('span', { class: `count${old ? ' stale' : ''}`, 'data-stale': old ? '1' : null, 'data-tip': old ? t('ls.countAsOf', { when: asOfTime(old) }) : null }, String(n), wait);
+      const shown = tab.querySelector(':scope > .count');
+      if (!next) shown?.remove();
+      else if (!shown) tab.append(next);
+      else if (!shown.isEqualNode(next)) shown.replaceWith(next);
+    }
     drawRefresh();
     fitHead();
   }
