@@ -28,7 +28,14 @@ const goTo = async (page) => { await app.getByTestId(`nav-${page}`).click(); };
 const row = (key) => id('budgets').locator(`[data-testid="bb-row"][data-key="${key}"]`);
 const kpi = async (name) => Number(await id(`bl-kpi-${name}`).getAttribute('data-value'));
 // A line's figures as shown: budget, forecast, ordered, received, left (its first line), without spaces.
-const figures = (key) => row(key).evaluate((tr) => [...tr.querySelectorAll('td')].slice(2, 7).map((td) => td.innerText.trim().split(/\n/)[0].replace(/\s+/g, ' ')));
+// Read in one go from a row on screen: innerText of a row a repaint has just replaced loses its line breaks.
+const figures = async (key) => {
+  let read = null;
+  await until(async () => (read = await row(key).evaluate((tr) => (tr.isConnected && tr.checkVisibility()
+    ? [...tr.querySelectorAll('td')].slice(2, 7).map((td) => td.innerText.trim().split(/\n/)[0].replace(/\s+/g, ' '))
+    : null))), { what: `the figures of ${key} on screen` });
+  return read;
+};
 const poRow = (n) => app.locator(`tr[data-po="${n}"]`);
 const counts = () => id('bb-import-counts').locator('[data-count]:not([hidden])').evaluateAll((els) => Object.fromEntries(els.map((e) => e.dataset.count.split(':')).map(([k, n]) => [k, Number(n)])));
 const csvFile = (name, text) => ({ name, mimeType: 'text/csv', buffer: Buffer.from(text) });
