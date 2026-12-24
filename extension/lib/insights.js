@@ -88,7 +88,9 @@ export function factsOf(e) {
     approval: state === 'approval' ? amount : 0,
     entry: state === 'entry' ? amount : 0,
     invoiced: approved ? round(num(e.invoiced)) : 0,
-    notInvoiced: state === 'open' ? round(Math.max(0, seen - num(e.invoiced))) : 0,
+    // Received in full too. Not a closed PO (nothing more can be invoiced on it), nor one Talentia no longer lists (its
+    // invoiced amount is old).
+    notInvoiced: approved && !e.goneAt && !e.closed && e.listedAs !== 'closed' ? round(Math.max(0, seen - num(e.invoiced))) : 0,
     assumed, assumedAmount: assumed ? round(amount - seen) : 0,
     blocked: e.blocked === true, lastReceipt: e.lastReceipt || '', lastReceiptBy: e.lastReceiptBy || '',
     // The first receipt PO Boost knows of (1.66, lib/ledger.js); kept before it was: the last one.
@@ -269,6 +271,8 @@ export function watchList(facts, { today, periods = {} } = {}) {
       if (days != null && days >= WATCH.approvalDays) lists.approval.push({ fact: f, amount: f.amount, days });
       continue;
     }
+    const quiet = since(f.lastReceipt);
+    if (f.notInvoiced > 0 && quiet != null && quiet >= WATCH.invoiceDays) lists.invoice.push({ fact: f, amount: f.notInvoiced, days: quiet });
     if (f.state !== 'open') continue;
     const month = f.auto ? 'auto' : receiptMonth(f, periods, today);
     const approvedDays = since(f.approvedOn || f.date);
@@ -278,8 +282,6 @@ export function watchList(facts, { today, periods = {} } = {}) {
       lists.stale.push({ fact: f, amount: f.toReceive, days: approvedDays });
     }
     else if (month === 'due') lists.due.push({ fact: f, amount: f.toReceive, days: null });
-    const quiet = since(f.lastReceipt);
-    if (f.notInvoiced > 0 && quiet != null && quiet >= WATCH.invoiceDays) lists.invoice.push({ fact: f, amount: f.notInvoiced, days: quiet });
   }
   return WATCH_KINDS.map((kind) => {
     const items = lists[kind].sort((a, b) => (b.days ?? 0) - (a.days ?? 0) || b.amount - a.amount);

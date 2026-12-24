@@ -333,10 +333,10 @@ describe('month-end closing pack (1.66)', () => {
     const rows = (name) => pack.tables.find((tb) => tb.name === name).rows;
     assert.deepEqual(rows('Approved').map((r) => [r[0], r[7]]), [['5', '2026-10-05']]);
     assert.deepEqual(rows('Closed').map((r) => [r[0], r[5], r[8]]), [['6', '2026-10-12', 500]]);
-    assert.deepEqual(rows('Received not invoiced').map((r) => [r[0], r[9]]), [['1', 6000], ['9', 300], ['8', 100]],
-      'last received by the month\'s end (not 3), still open as in Received, not invoiced (not 7)');
+    assert.deepEqual(rows('Received not invoiced').map((r) => [r[0], r[9]]), [['1', 6000], ['7', 1500], ['9', 300], ['8', 100]],
+      'last received by the month\'s end (not 3); 7 received in full too, 6 closed not');
     assert.deepEqual(rows('Dormant commitments').map((r) => [r[0], r[7]]), [['4', 4], ['8', 4]], 'as of the month\'s end');
-    assert.deepEqual(rows('Summary').slice(4, 11).map((r) => [r[1], r[2]]), [[1, 4000], [4, 6600], [1, 800], [1, 500], [3, 6400], [2, 1800], [7, 5109.53]]);
+    assert.deepEqual(rows('Summary').slice(4, 11).map((r) => [r[1], r[2]]), [[1, 4000], [4, 6600], [1, 800], [1, 500], [4, 7900], [2, 1800], [7, 5109.53]]);
     assert.deepEqual(pack.tables[2].facts.map((f) => f.number), ['2', '3', '5', '9']);
   });
 });

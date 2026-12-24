@@ -186,6 +186,23 @@ describe('Finance insights', () => {
     assert.deepEqual([all.coverage.full, insights(stored, { today: TODAY, company: '999002' }).coverage.full], [NOW + DAY, null]);
   });
 
+  it('received, not invoiced: POs received in full count too, not closed ones nor those Talentia no longer lists', () => {
+    let stored = recordOrders(null, [po(1, { received: 600, invoiced: 100 }), po(2, { received: 250 })], { company: '999001', now: NOW });
+    // 2 leaves the usual lists partly received (assumed received in full): its invoiced amount is old.
+    stored = recordOrders(stored, [po(1, { received: 600, invoiced: 100 })], { company: '999001', complete: true, now: NOW + DAY });
+    const received = { dateReception: '2026-10-01' };
+    const full = [po(3, { status: '3', received: 1000, source: 'received' }, received), po(4, { received: 700, invoiced: 500, source: 'closed' }, { isSolde: 'true', ...received }),
+      po(5, { status: '3', received: 1000, invoiced: 1000, source: 'received' }, received), po(6, { status: '3', received: 1000, source: 'received' }, received)];
+    stored = recordOrders(stored, full, { company: '999001', complete: true, now: NOW + DAY, lists: 'closed' });
+    // 6 leaves those lists: old too.
+    stored = recordOrders(stored, full.slice(0, 3), { company: '999001', complete: true, now: NOW + 2 * DAY, lists: 'closed' });
+    const f = factsByNumber(stored);
+    assert.deepEqual(['1', '2', '3', '4', '5', '6'].map((n) => f[n].notInvoiced), [500, 0, 1000, 0, 0, 0], '4 closed: nothing more can be invoiced on it');
+    const data = insights(stored, { today: TODAY, scope: 'all' });
+    assert.equal(data.totals.notInvoiced, 1500);
+    assert.deepEqual(data.watch.find((w) => w.kind === 'invoice').items.map((i) => i.fact.number), ['3']);
+  });
+
   it('fiscal years starting in any month, the previous one, and the last 12 months', () => {
     assert.deepEqual(fiscalYear('2026-11-27', 1), { from: '2026-01-01', to: '2026-12-31', first: 2026, last: 2026 });
     assert.deepEqual(fiscalYear('2026-11-27', 4), { from: '2026-04-01', to: '2027-03-31', first: 2026, last: 2027 });
