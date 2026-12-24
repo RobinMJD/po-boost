@@ -165,8 +165,8 @@
       const text = res.status === 204 || res.status === 304 ? '' : await readText(res, max);
       return { status: res.status, etag: res.headers.get('etag') || null, contentType: res.headers.get('content-type') || '', text };
     } catch (err) {
-      // A POST that left: whether the service did it is not known.
-      if (req.method === 'POST' && !['refused', 'large'].includes(err?.message)) return { status: 0, unknown: true };
+      // A POST that left: whether the service did it is not known (an answer too large to read did arrive).
+      if (req.method === 'POST' && err?.message !== 'refused') return { status: 0, unknown: true };
       throw err;
     }
   }

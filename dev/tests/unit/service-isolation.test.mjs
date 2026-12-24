@@ -221,6 +221,8 @@ describe('reaching the service\'s tab (1.77.1)', () => {
     // No tab of the service, only another site's: nothing started there.
     injected.length = 0;
     stub([{ id: 9, url: `${B}/po-boost` }]);
+    assert.equal((await viaTab(service, { method: 'GET', path: '/api/po-boost/manifest' })).problem.key, 'svc.err.noTab');
+    assert.deepEqual(injected, []);
     delete globalThis.chrome;
   });
 
@@ -248,6 +250,8 @@ describe('reaching the service\'s tab (1.77.1)', () => {
     const req = { kind: 'svc-fetch', origin: A, req: post };
     const cut = await pageScript(A, (url) => { if (url.endsWith('/api/po-boost/receipts')) throw new TypeError('Failed to fetch'); return { status: 200, body: '{"token":"t0k"}' }; });
     assert.equal((await cut.send(req)).unknown, true);
+    const huge = await pageScript(A, (url) => ({ status: 200, body: url.endsWith('/api/po-boost/receipts') ? 'x'.repeat(70 * 1024) : '{"token":"t0k"}' }));
+    assert.equal((await huge.send(req)).unknown, true, 'an answer too large to read did arrive');
     const noToken = await pageScript(A, () => { throw new TypeError('Failed to fetch'); });
     const answer = await noToken.send(req);
     assert.deepEqual([answer.unknown, answer.network, noToken.fetched.length], [undefined, true, 1]);
