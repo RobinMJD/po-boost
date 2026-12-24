@@ -57,7 +57,10 @@ import { sessionMarkOf, withSessionMark, MARKS_KEY } from './lib/talentia/sessio
 import { setDemoAddresses, demoAddress } from './lib/demo/guard.js';
 import { watchIconBadge } from './ui/icon-badge.js';
 import { createFreshness } from './ui/freshness.js';
-import { mountExportChip } from './ui/export-job.js';
+import { mountExportChip, exportWaiting } from './ui/export-job.js';
+import { answerUpdateAsks, watchForUpdate } from './ui/update-prompt.js';
+import { unsavedNotes } from './ui/po-notes.js';
+import { unsavedSharedNotes } from './ui/shared-notes.js';
 import { isLocal } from './ui/install-mark.js';
 import { RELOAD_REOPEN } from './lib/install.js';
 import { createOwnership } from './lib/talentia/owners.js';
@@ -1191,6 +1194,19 @@ for (const type of ['dragover', 'drop']) {
     e.dataTransfer.dropEffect = 'none';
   });
 }
+// The update popup (1.94, ui/update-prompt.js): what this tab says before PO Boost reloads.
+answerUpdateAsks({
+  busy: () => !!ctx.sending || ctx.attaching > 0 || ctx.telling > 0 || !!ctx.exporting || ctx.service.receiptWindows.size > 0,
+  unsaved: () => [
+    ...unsavedNotes(ctx),
+    ...unsavedSharedNotes(),
+    // Files chosen in New purchase order, attached only once it is created.
+    ...([...ctx.pendingFiles.values()].some((list) => list.length) ? [{ kind: 'files' }] : []),
+    ...(exportWaiting() ? [{ kind: 'document' }] : []),
+  ],
+  save: async () => { await persistDraft.flush(); },
+});
+
 (async function boot() {
   // The data this tab reads from now on: a reset elsewhere is then seen (showDataReset), and stale writes refused.
   await store.adoptGeneration();
@@ -1234,6 +1250,8 @@ for (const type of ['dragover', 'drop']) {
   if (!hasChosenView(ctx.settings)) welcome = openWelcome(ctx);
   // A service's page that offered something, or the toolbar's popup (1.75, ui/service-actions.js): its request, for this tab.
   watchServiceRequests(ctx).catch(() => {});
+  // A newer version downloaded: offered in a popup (1.94).
+  watchForUpdate({ demo: !!DEMO }).catch(() => {});
   await ctx.connect();
 })();
 

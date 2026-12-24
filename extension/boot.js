@@ -5,4 +5,8 @@ import { markInstall } from './ui/install-mark.js';
 
 await markInstall();
 if (ORG) await import('./app.js');
-else (await import('./views/setup.js')).renderSetup();
+else {
+  (await import('./views/setup.js')).renderSetup();
+  // A PO Boost tab still setting up says it has a dialog open before another one updates (ui/update-prompt.js).
+  (await import('./ui/update-prompt.js')).answerUpdateAsks();
+}

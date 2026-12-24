@@ -11,6 +11,11 @@ import { sharedNotes } from './shared-notes.js';
 
 const drafts = new Map();
 
+// The notes typed and not saved yet in this tab: asked before PO Boost reloads (ui/update-prompt.js).
+export const unsavedNotes = (ctx) => [...drafts]
+  .filter(([key, text]) => cleanNote(text) !== (ctx.poNotes?.[key]?.text || ''))
+  .map(([key]) => ({ kind: 'note', po: key.split('|')[1] }));
+
 // `order`: { company, number } at least.
 export function poNotes(ctx, order, { onCount = null } = {}) {
   const key = noteKey(order);

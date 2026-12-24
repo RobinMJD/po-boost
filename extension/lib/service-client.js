@@ -123,12 +123,25 @@ export async function restartIn(tab, service, { ms = 3000 } = {}) {
 // (the channel closed before an answer: the page reloaded, navigated or closed) may come after it was received.
 const neverSent = (err) => /receiving end does not exist|no tab with id/i.test(String(err?.message || err));
 
+// POSTs to a service on their way: PO Boost doesn't reload for an update meanwhile (ui/update-prompt.js).
+let posting = 0;
+export const postsInFlight = () => posting;
+export async function viaTab(service, req, options = {}) {
+  const post = req?.method === 'POST';
+  if (post) posting += 1;
+  try {
+    return await requestViaTab(service, req, options);
+  } finally {
+    if (post) posting -= 1;
+  }
+}
+
 // One request through a tab of the service (`tabId`, else its tabs in turn, the one ready last first):
 // { status, etag, json, text, redirected, noTab, unreachable, network, unknown, problem } (problem: lib/service-protocol.js
 // answerProblem). No tab of the service: `noTab`. Tabs, but PO Boost's page script answers in none, even started again
 // there once (1.77.1): `unreachable` (reloading the tab helps). A POST is sent again only when it never left; when it may
 // have, `unknown`: whether the service did it is not known.
-export async function viaTab(service, req, { tabId = null } = {}) {
+async function requestViaTab(service, req, { tabId = null } = {}) {
   const checked = requestOf(req);
   if (!checked) return { status: 0, refused: true, problem: { key: 'svc.err.refusedLocal' } };
   // A tab given (an offer's, the popup's) is used only when it shows the service's own site (1.75.1): never a request of

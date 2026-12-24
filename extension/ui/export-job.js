@@ -27,6 +27,8 @@ let job = null;
 let chip = null;
 
 export const exportJobNow = () => job;
+// A document made for a service, not reviewed yet: lost if PO Boost reloads.
+export const exportWaiting = () => job?.phase === 'done' && job.waiting;
 
 const minutesText = (ms) => (ms < 45e3 ? t('cx.eta.soon') : tn('cx.n.minutes', Math.max(1, Math.round(ms / 60e3))));
 

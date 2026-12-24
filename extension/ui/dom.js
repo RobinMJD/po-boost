@@ -77,10 +77,10 @@ export function debounce(fn, ms) {
   };
   // The call waiting, now.
   wrapped.flush = () => {
-    if (!waiting) return;
+    if (!waiting) return undefined;
     const args = waiting;
     wrapped.cancel();
-    fn(...args);
+    return fn(...args);
   };
   return wrapped;
 }

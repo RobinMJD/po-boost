@@ -281,6 +281,9 @@ export function markEditor(order, { compact = false } = {}) {
     const existing = (name) => marks.tags.find((tg) => cleanTagName(tg.name).toLocaleLowerCase() === cleanTagName(name).toLocaleLowerCase());
     function check() {
       const name = cleanTagName(input.value);
+      // A tag typed and not added yet (ui/update-prompt.js).
+      if (name) input.dataset.unsaved = 'tag';
+      else delete input.dataset.unsaved;
       const tag = existing(name);
       let problem = null;
       if (!name) problem = 'empty';

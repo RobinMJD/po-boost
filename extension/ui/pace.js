@@ -307,6 +307,9 @@ export function paceCard(order, { onRender = null, testId = 'po-received', timed
       endIn.min = isValidIso(startIn.value) ? startIn.value : limits.min;
       const problem = checkPeriod(value());
       const shown = problem && problem !== 'missing' ? problem : null;
+      // Dates changed and not saved: asked before PO Boost reloads (ui/update-prompt.js).
+      if (startIn.value !== startIn.defaultValue || endIn.value !== endIn.defaultValue) form.dataset.unsaved = 'period';
+      else delete form.dataset.unsaved;
       error.hidden = !shown;
       error.textContent = shown ? t(`pace.err.${shown}`) : '';
       if (!busy) saveBtn.disabled = !!problem;

@@ -16,6 +16,15 @@ const known = new Map();
 // What is being written, per PO and note ('new' for a new one), while this tab is open.
 const drafts = new Map();
 
+// The shared notes typed and not saved yet in this tab (ui/update-prompt.js).
+export const unsavedSharedNotes = () => [...drafts]
+  .filter(([draftKey, { title, text }]) => {
+    const [key, id] = draftKey.split('#');
+    const note = (known.get(key) || []).find((n) => String(n.id) === id);
+    return title !== (note?.title || '') || text !== (note?.text || '');
+  })
+  .map(([draftKey]) => ({ kind: 'shared', po: draftKey.split('#')[0].split('|')[1] }));
+
 // `order`: a PO Talentia lists. `available`: false for a PO Talentia's receipts list does not hold (in approval): said,
 // nothing read. `onCount(n)`: how many notes it has, once known (null while not).
 export function sharedNotes(ctx, order, { available = true, onCount = null } = {}) {

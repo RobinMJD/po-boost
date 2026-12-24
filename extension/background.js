@@ -12,6 +12,7 @@ import {
   connectedServices, serviceAt, serviceById, wantsPage, originPattern, pageScriptOf, requestOf, REQUEST_KEY, BUSY_KEY, TABS_KEY, READY_KEY, READY_EVENT, RATES_KEY, MANIFESTS_KEY, OFF_KEY, offerLive, offerBeat, offOf,
 } from './lib/service-state.js';
 import { createProfileSync } from './lib/profile-sync-run.js';
+import { UPDATE_KEYS, staleKeys } from './lib/update.js';
 
 const APP_URL = chrome.runtime.getURL('app.html');
 const INSECURE = CONFIG.environment === 'development' || CONFIG.insecure === true;
@@ -57,13 +58,26 @@ chrome.runtime.onInstalled.addListener(async (details) => {
   if (details.reason === 'install') openApp();
 });
 
-// A local copy reloaded from its files (1.73, app.js reloadFromFiles): its page opened again, once, if asked just before.
+// A newer version downloaded and waiting for PO Boost to be closed (1.94, lib/update.js): kept, for an open page to offer
+// installing it (ui/update-prompt.js). Listening changes nothing to when the browser installs it.
+chrome.runtime.onUpdateAvailable?.addListener((details) => {
+  chrome.storage.local.set({ [UPDATE_KEYS.waiting]: String(details?.version || '') }).catch(() => {});
+});
+
+async function dropStaleUpdate() {
+  const stale = staleKeys(await chrome.storage.local.get(Object.values(UPDATE_KEYS)), chrome.runtime.getManifest().version);
+  if (stale.length) await chrome.storage.local.remove(stale);
+}
+
+// A local copy reloaded from its files (1.73, app.js reloadFromFiles), or an update installed from the popup (1.94): its
+// page opened again, once, if asked just before.
 // chrome.runtime.reload() fires no onInstalled: checked each time this worker starts (the ask is kept a minute at most).
 async function reopenAfterReload() {
   const { [RELOAD_REOPEN]: asked } = await chrome.storage.local.get(RELOAD_REOPEN).catch(() => ({}));
   if (!asked) return;
   await chrome.storage.local.remove(RELOAD_REOPEN).catch(() => {});
-  const hash = typeof asked.hash === 'string' && /^#[\w\-/?=&.%:]{0,300}$/.test(asked.hash) ? asked.hash : '';
+  // A page's own address, its filters included.
+  const hash = typeof asked.hash === 'string' && /^#[\w\-/?=&.%:+*~]{0,4000}$/.test(asked.hash) ? asked.hash : '';
   if (Number.isFinite(asked.at) && Date.now() - asked.at >= 0 && Date.now() - asked.at < RELOAD_REOPEN_MS) await openApp(hash);
 }
 
@@ -171,6 +185,7 @@ async function showInstall() {
 }
 
 reopenAfterReload().catch(() => {});
+dropStaleUpdate().catch(() => {});
 
 // ---------- connected services (1.75, docs/companion.md, lib/service-state.js) ----------
 // Each service of the organization's settings that PO Boost works with through its tab (`channel` companion/1, `auth`
