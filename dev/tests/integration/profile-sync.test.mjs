@@ -240,6 +240,31 @@ describe('sync between two computers (1.85)', () => {
     }
   });
 
+  it('receipt settings chosen on two computers are all kept as chosen', async () => {
+    const sync = fakeSync();
+    const clock = { t: Date.UTC(2026, 10, 2, 9) };
+    const a = computer(sync, { [KEYS.settings]: { userSet: [] } }, clock, 'A');
+    const b = computer(sync, {}, clock, 'B');
+    await a.ps.turnOn();
+    clock.t += H;
+    await b.ps.turnOn();
+    const change = async (c, patch) => {
+      clock.t += H;
+      c.local.data[KEYS.settings] = { ...c.local.data[KEYS.settings], ...patch };
+      await c.ps.stampLocal();
+    };
+    await change(a, { receiptValidationDay: 1, userSet: ['validationDay'] });
+    await change(b, { receiptYearEndDay: 10, userSet: ['yearEndDay'] });
+    await a.ps.run('now');
+    await b.ps.run('now');
+    await a.ps.run('now');
+    for (const c of [a, b]) {
+      assert.deepEqual([...c.local.data[KEYS.settings].userSet].sort(), ['validationDay', 'yearEndDay']);
+      assert.equal(c.local.data[KEYS.settings].receiptValidationDay, 1);
+      assert.equal(c.local.data[KEYS.settings].receiptYearEndDay, 10);
+    }
+  });
+
   it('a copy being written elsewhere is left for a minute; one of a newer PO Boost is never overwritten', async () => {
     const sync = fakeSync();
     const clock = { t: Date.UTC(2026, 10, 2, 9) };

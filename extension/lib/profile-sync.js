@@ -158,7 +158,7 @@ export function mergeCollection({ ledger = {}, values = {}, remote = {}, rule = 
       // Never agreed, yet the copy's value was written under this computer's name: sync was turned off, then on.
       const again = base === undefined && r.d === device && !r.s && !l.s;
       const both = localChanged && remoteChanged && (r.d !== device || again) && !r.s && !l.s;
-      const combined = both && typeof rule.combine === 'function' ? rule.combine(l, r, env) : undefined;
+      const combined = both && typeof rule.combine === 'function' ? rule.combine(l, r, env, key) : undefined;
       if (combined !== undefined) {
         out = { t: Math.max(l.t, Number(r.t) || 0) + 1, d: [l.d, String(r.d || '')].sort()[0], x: combined };
         if (itemHash(out) !== itemHash(l)) apply[key] = combined;
