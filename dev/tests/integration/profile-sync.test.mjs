@@ -392,4 +392,84 @@ describe('sync between two computers (1.85)', () => {
     assert.equal((await a.ps.run('now')).error, 'newer');
     assert.equal(sync.writes, 0);
   });
+
+  it('turned off, then on again: what changed here meanwhile is kept, and notes are combined', async () => {
+    const sync = fakeSync();
+    const clock = { t: Date.UTC(2026, 10, 2, 9) };
+    const a = computer(sync, {
+      [KEYS.poNotes]: { [PO]: { text: 'Call ACME', at: 1 }, '999001|90002': { text: 'Old remark', at: 1 } },
+      [KEYS.templates]: [template('a1', 'ACME licences')],
+    }, clock, 'A');
+    await a.ps.turnOn();
+    await a.ps.turnOff();
+    clock.t += H;
+    a.local.data[KEYS.poNotes] = { [PO]: { text: 'Invoice expected Friday', at: clock.t }, '999001|90002': { text: 'Old remark', at: 1 } };
+    a.local.data[KEYS.templates] = [template('a1', 'ACME licences, renewed')];
+    await a.ps.turnOn();
+    const note = a.local.data[KEYS.poNotes][PO].text;
+    assert.match(note, /Call ACME/);
+    assert.match(note, /Invoice expected Friday/);
+    assert.equal(a.local.data[KEYS.poNotes]['999001|90002'].text, 'Old remark');
+    assert.equal(a.local.data[KEYS.templates][0].draft.description, 'ACME licences, renewed');
+    const b = computer(sync, {}, clock, 'B');
+    clock.t += H;
+    await b.ps.turnOn();
+    assert.equal(b.local.data[KEYS.templates][0].draft.description, 'ACME licences, renewed');
+    assert.equal(b.local.data[KEYS.poNotes][PO].text, note);
+  });
+
+  for (const lost of ['could not be written', 'was overwritten by another computer\'s']) {
+    it(`a note and follow-up whose copy ${lost}: both computers' texts and chases are kept`, async () => {
+      const sync = fakeSync();
+      const clock = { t: Date.UTC(2026, 10, 2, 9) };
+      const chase = (at, login) => ({ at, kind: 'receive', to: { login, name: login } });
+      const followup = (...chases) => ({ [PO]: { chases, next: null, note: '', at: chases.at(-1).at } });
+      const a = computer(sync, { [KEYS.poNotes]: { [PO]: { text: 'Call ACME', at: 1 } }, [KEYS.followups]: followup(chase(clock.t - 3, 'jdoe')) }, clock, 'A');
+      const b = computer(sync, {}, clock, 'B');
+      await a.ps.turnOn();
+      clock.t += H;
+      await b.ps.turnOn();
+      const before = structuredClone(sync.data);
+      clock.t += H;
+      a.local.data[KEYS.poNotes] = { [PO]: { text: 'Call ACME. Quote asked.', at: clock.t } };
+      a.local.data[KEYS.followups] = followup(chase(clock.t - H * 2 - 3, 'jdoe'), chase(clock.t, 'asmith'));
+      const set = sync.set;
+      if (lost === 'could not be written') sync.set = async () => { throw new Error('QUOTA_BYTES quota exceeded'); };
+      await a.ps.run('now');
+      sync.set = set;
+      for (const k of Object.keys(sync.data)) delete sync.data[k];
+      Object.assign(sync.data, before);
+      clock.t += H;
+      b.local.data[KEYS.poNotes] = { [PO]: { text: 'Call ACME. Waiting for the invoice.', at: clock.t } };
+      b.local.data[KEYS.followups] = followup(...b.local.data[KEYS.followups][PO].chases, chase(clock.t, 'bking'));
+      await b.ps.run('now');
+      clock.t += H;
+      await a.ps.run('now');
+      await b.ps.run('now');
+      for (const c of [a, b]) {
+        assert.match(c.local.data[KEYS.poNotes][PO].text, /Quote asked\.[\s\S]*Waiting for the invoice\./);
+        assert.deepEqual(c.local.data[KEYS.followups][PO].chases.map((x) => x.to.login), ['jdoe', 'asmith', 'bking']);
+      }
+    });
+  }
+
+  it('a change another computer built on is taken as it is, not combined again', async () => {
+    const sync = fakeSync();
+    const clock = { t: Date.UTC(2026, 10, 2, 9) };
+    const a = computer(sync, { [KEYS.poNotes]: { [PO]: { text: 'Call ACME', at: 1 } } }, clock, 'A');
+    const b = computer(sync, {}, clock, 'B');
+    await a.ps.turnOn();
+    clock.t += H;
+    await b.ps.turnOn();
+    clock.t += H;
+    a.local.data[KEYS.poNotes] = { [PO]: { text: 'Quote asked', at: clock.t } };
+    await a.ps.run('now');
+    clock.t += H;
+    await b.ps.run('now');
+    b.local.data[KEYS.poNotes] = { [PO]: { text: 'Quote received', at: clock.t } };
+    clock.t += H;
+    await b.ps.run('now');
+    await a.ps.run('now');
+    assert.equal(a.local.data[KEYS.poNotes][PO].text, 'Quote received');
+  });
 });

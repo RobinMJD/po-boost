@@ -186,7 +186,8 @@ export function createProfileSync({
         const theirs = Object.fromEntries(Object.entries(remoteItems).filter(([k]) => !owns(k)));
         const mine = Object.fromEntries(Object.entries(remoteItems).filter(([k]) => owns(k)));
         const L = Object.fromEntries(Object.entries(dropExpired(stamped[c.name] || {}, t)).filter(([k]) => owns(k)));
-        const r = mergeCollection({ ledger: L, values: read.items, remote: mine, rule: c, device: state.deviceId, env });
+        const written = Number(before.devices[state.deviceId]?.at) || 0;
+        const r = mergeCollection({ ledger: L, values: read.items, remote: mine, rule: c, device: state.deviceId, env, written });
         const items = { ...theirs, ...r.items };
         if (Object.keys(items).length) out.c[c.name] = items;
         ledger[c.name] = r.ledger;

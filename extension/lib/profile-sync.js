@@ -78,6 +78,13 @@ export function compareVersions(a, b) {
 
 // ---------------------------------------------------------------- stamping (this computer's changes)
 
+// What a ledger entry knows of the copy: `b`, the value agreed; `w` and `p`, when it was to be written there and the
+// value agreed before, used if that write never got there.
+const agreedOf = (e) => ({
+  ...(e?.b !== undefined ? { b: e.b } : {}),
+  ...(e?.w ? { w: e.w, ...(e.p !== undefined ? { p: e.p } : {}) } : {}),
+});
+
 // The ledger with this computer's values stamped: a value new or changed since gets a version (now, this computer); one
 // gone gets a tombstone; a collection seen for the first time is stamped as sync turned on (m), not as changes.
 // `local`: { collection: { items: { key: value }, owns?: (key) => bool, sent?: Set } }; a collection missing there (or
@@ -100,17 +107,17 @@ export function stamp(ledger, local, { now = Date.now(), device }) {
       if (e?.s) continue;
       const h = hashOf(value);
       if (e && !e.z && e.h === h) continue;
-      next[key] = { t: e ? after(e) : now, d: device, ...(first && !e ? { m: 1 } : {}), h, ...(e?.b !== undefined ? { b: e.b } : {}) };
+      next[key] = { t: e ? after(e) : now, d: device, ...(first && !e ? { m: 1 } : {}), h, ...agreedOf(e) };
       stamped += 1;
     }
     for (const [key, e] of Object.entries(before)) {
       if (own(read.items, key) && read.items[key] !== undefined) continue;
       if (!owns(key)) continue;
       if (read.sent?.has(key) && !e.s) {
-        next[key] = { t: after(e), d: device, z: 1, s: 1, h: TOMB, ...(e.b !== undefined ? { b: e.b } : {}) };
+        next[key] = { t: after(e), d: device, z: 1, s: 1, h: TOMB, ...agreedOf(e) };
         stamped += 1;
       } else if (!e.z) {
-        next[key] = { t: after(e), d: device, z: 1, h: TOMB, ...(e.b !== undefined ? { b: e.b } : {}) };
+        next[key] = { t: after(e), d: device, z: 1, h: TOMB, ...agreedOf(e) };
         stamped += 1;
       }
     }
@@ -123,15 +130,19 @@ export function stamp(ledger, local, { now = Date.now(), device }) {
 
 // One collection: this computer's ledger and values with the synced copy's items. `rule.combine(local, remote, env)`
 // (optional): when both sides changed since the last sync, the value to keep (or undefined: the newest wins).
+// `written`: when this computer's last write found in the copy was made; a later one never got there.
 // Returns { items (the collection as synced now), apply ({ key: value | undefined (deleted) }: what changes here), ledger }.
-export function mergeCollection({ ledger = {}, values = {}, remote = {}, rule = {}, device, env = {} }) {
+export function mergeCollection({ ledger = {}, values = {}, remote = {}, rule = {}, device, env = {}, written = Infinity }) {
   const items = {};
   const apply = {};
+  const bases = {};
   const keys = new Set([...Object.keys(ledger || {}), ...Object.keys(isMap(remote) ? remote : {})]);
   for (const key of keys) {
     const e = ledger?.[key];
     const r = isMap(remote) && isMap(remote[key]) ? remote[key] : null;
     const l = e ? { ...versionOf(e), ...(e.z ? {} : { x: values[key] }) } : null;
+    const base = e?.w > written ? e.p : e?.b;
+    bases[key] = base;
     let out;
     if (!r) out = l;
     else if (!l) {
@@ -141,14 +152,17 @@ export function mergeCollection({ ledger = {}, values = {}, remote = {}, rule = 
     } else if (itemHash(l) === itemHash(r)) {
       out = compareVersions(l, r) >= 0 ? l : { ...versionOf(r), ...(r.z ? {} : { x: l.x }) };
     } else {
-      const localChanged = e.b === undefined || e.h !== e.b;
-      const remoteChanged = e.b === undefined || itemHash(r) !== e.b;
-      const both = localChanged && remoteChanged && r.d !== device && !r.s && !l.s;
+      const localChanged = base === undefined || e.h !== base;
+      const remoteChanged = base === undefined || itemHash(r) !== base;
+      // Never agreed, yet the copy's value was written under this computer's name: sync was turned off, then on.
+      const again = base === undefined && r.d === device && !r.s && !l.s;
+      const both = localChanged && remoteChanged && (r.d !== device || again) && !r.s && !l.s;
       const combined = both && typeof rule.combine === 'function' ? rule.combine(l, r, env) : undefined;
       if (combined !== undefined) {
         out = { t: Math.max(l.t, Number(r.t) || 0) + 1, d: [l.d, String(r.d || '')].sort()[0], x: combined };
         if (itemHash(out) !== itemHash(l)) apply[key] = combined;
-      } else if (compareVersions(l, r) >= 0) out = l;
+      } else if (again && !l.z) out = { t: Math.max(l.t, Number(r.t) || 0) + 1, d: device, x: l.x };
+      else if (compareVersions(l, r) >= 0) out = l;
       else {
         out = { ...versionOf(r), ...(r.z ? {} : { x: r.x }) };
         apply[key] = r.z ? undefined : r.x;
@@ -161,7 +175,8 @@ export function mergeCollection({ ledger = {}, values = {}, remote = {}, rule = 
   const nextLedger = {};
   for (const [key, item] of Object.entries(items)) {
     const h = itemHash(item);
-    nextLedger[key] = { ...versionOf(item), h, b: h };
+    const toWrite = env.now && itemHash(isMap(remote?.[key]) ? remote[key] : null) !== h;
+    nextLedger[key] = { ...versionOf(item), h, ...agreedOf({ b: h, ...(toWrite ? { w: env.now, p: bases[key] } : {}) }) };
   }
   return { items, apply, ledger: nextLedger };
 }
