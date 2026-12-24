@@ -125,6 +125,12 @@ describe('the manifest', () => {
     assert.deepEqual(manifestChanges(before, relabeled).map((c) => [c.field, c.sensitive]), [['label', false]]);
     const moved = manifestOf({ ...MANIFEST, postHeaders: {}, actions: MANIFEST.actions.map((a) => (a.id === 'sendReceipts' ? { ...a, endpoint: { path: '/api/v2/receipts' } } : a)) }).manifest;
     assert.deepEqual(manifestChanges(before, moved).map((c) => [c.field, c.sensitive]), [['endpoint', true], ['postHeaders', true]]);
+    // Only a fixed value: what changes is shown (1.93.1).
+    const fixed = manifestOf({ ...MANIFEST, actions: MANIFEST.actions.map((a) => (a.id === 'toReceive' ? { ...a, endpoint: { path: '/projects', query: { tab: 'other' } } } : a)) }).manifest;
+    const [change] = manifestChanges(before, fixed);
+    assert.equal(change.field, 'endpoint');
+    assert.match(change.before, /receive/);
+    assert.match(change.after, /other/);
     assert.deepEqual(manifestChanges(null, before).filter((c) => c.field === 'action').length, 5);
   });
   it('gives each action\'s path, its features the settings allow', () => {

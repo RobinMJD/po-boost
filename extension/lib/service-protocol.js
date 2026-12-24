@@ -395,7 +395,9 @@ export function manifestChanges(before, after) {
     if (!y) out.push({ field: 'action', id, before: null, after: x, sensitive: true });
     else {
       if (!same(x.label, y.label) || !same(x.description, y.description)) out.push({ field: 'label', id, before: y.label, after: x.label, sensitive: false });
-      if (x.kind !== y.kind || x.path !== y.path || !same(x.query, y.query) || !same(x.fixed, y.fixed) || !same(x.fills, y.fills) || x.apply !== y.apply || x.discard !== y.discard) out.push({ field: 'endpoint', id, before: `${y.kind} ${y.path}`, after: `${x.kind} ${x.path}`, sensitive: true });
+      const changed = ['query', 'fixed', 'fills', 'apply', 'discard'].filter((k) => !same(x[k], y[k]));
+      const shown = (m) => [`${m.kind} ${m.path}`, ...changed.map((k) => `${k}: ${m[k] == null ? '—' : typeof m[k] === 'string' ? m[k] : JSON.stringify(m[k])}`)].join(' · ');
+      if (x.kind !== y.kind || x.path !== y.path || changed.length) out.push({ field: 'endpoint', id, before: shown(y), after: shown(x), sensitive: true });
     }
   }
   for (const [id, y] of A) if (!B.has(id)) out.push({ field: 'action', id, before: y, after: null, sensitive: false });

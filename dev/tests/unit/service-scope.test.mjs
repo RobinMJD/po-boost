@@ -184,8 +184,9 @@ describe('the popup: whom it greets, and its one main action', () => {
     assert.equal(mainAction({ kind: 'po', po: '97701' }, counts).kind, 'po');
     assert.equal(mainAction({ kind: 'list' }, counts).kind, 'list');
     assert.deepEqual(mainAction({ kind: 'none' }, counts), { kind: 'none' });
-    assert.deepEqual(mainAction({ kind: 'list' }, planCounts({ items: [{ status: 'confirmed', unit: 'day', quantity: 1, poNumber: '1' }] })), { kind: 'nothing', waiting: 1, allReceived: false });
-    assert.deepEqual(mainAction({ kind: 'list' }, planCounts({ items: [] })), { kind: 'nothing', waiting: 0, allReceived: true });
+    assert.deepEqual(mainAction({ kind: 'list' }, planCounts({ items: [{ status: 'confirmed', unit: 'day', quantity: 1, poNumber: '1' }] })), { kind: 'nothing', waiting: 1, attention: 0 });
+    assert.deepEqual(mainAction({ kind: 'list' }, planCounts({ items: [{ status: 'needs_attention', unit: 'day', quantity: 1, poNumber: '1' }] })), { kind: 'nothing', waiting: 0, attention: 1 });
+    assert.deepEqual(mainAction({ kind: 'list' }, planCounts({ items: [] })), { kind: 'nothing', waiting: 0, attention: 0 });
     assert.deepEqual(mainAction({ kind: 'person', personId: GUID, personName: 'A' }, null, { notFound: true }), { kind: 'nothing', here: true });
   });
 });

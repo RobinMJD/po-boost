@@ -19,6 +19,7 @@ describe('the page script and requests', () => {
     });
     assert.equal(wantsPage(SERVICE), true);
     assert.equal(wantsPage({ ...SERVICE, features: { peopleNames: 'allow' } }), false);
+    assert.equal(wantsPage({ ...SERVICE, features: { hierarchy: 'allow' } }), true, 'the budget lines\' tree is read through its tab (1.93.1)');
   });
   it('takes requests for PO Boost\'s page as checked', () => {
     assert.deepEqual(requestOf({ id: 'rq_0123456789', action: 'reviewPlan', service: 'example-tracker', month: '2026-12', tabId: 7, appTabId: 3, offer: true, at: now }),

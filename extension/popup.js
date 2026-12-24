@@ -92,7 +92,7 @@ async function scopedCounts(service, action, tabId, month, scope) {
   if (answer.status !== 200) return { problem: { key: 'svc.err.planMissing' } };
   const settings = await store.get(store.KEYS.settings, {}).catch(() => ({}));
   const read = parsePlan(answer.text || '', { today: todayIso(), settings });
-  if (!read.plan) return { counts: { days: 0, lines: 0, pos: [], waiting: 0, validated: null, received: null } };
+  if (!read.plan) return { problem: { key: 'svc.err.planUnreadable' } };
   const counts = planCounts(read.plan);
   if (answer.etag) {
     const next = { ...cache, [key]: { etag: answer.etag, counts, at: Date.now() } };
@@ -165,7 +165,8 @@ async function render() {
     if (got.problem) main = calm(t(got.problem.key, { service: name, status: got.answer?.status ?? '' }));
     else if (act.kind === 'nothing') {
       nothing = true;
-      main = act.here ? calm(t('pop.nothingHere')) : calm(t('pop.nothingYet'), act.waiting ? tn('pop.waitingValidation', act.waiting) : t('pop.allReceived', { month: monthOnly(month) }));
+      main = act.here ? calm(t('pop.nothingHere')) : calm(t('pop.nothingYet'), act.waiting ? tn('pop.waitingValidation', act.waiting)
+        : act.attention ? tn('pop.toCheck', act.attention) : t('pop.nothingFor', { month: monthOnly(month) }));
       // Nobody stuck (1.77): on a person's or a PO's page, receiving in Talentia stays one click away; nothing is sent to
       // the service.
       const route = anywayRoute(context);

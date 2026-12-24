@@ -21,7 +21,7 @@ import { guideLabels } from '../lib/article-guide.js';
 import { guideButton, openArticleGuide } from '../ui/article-guide.js';
 import { serviceRows, sourceLabel, scopeView } from '../ui/services.js';
 export { sourceLabel };
-import { servicesOf, serviceName, serviceHost, serviceChanges, companionAlias } from '../lib/services.js';
+import { servicesOf, serviceName, serviceHost, serviceChanges, companionAlias, allows } from '../lib/services.js';
 import {
   parseOrgAddition, composeOrg, addLayer, layersOf, newSource, linkSources, sensitiveOrgChanges, sameSettings, sourcesOfSection, followMovedServices,
 } from '../lib/org-merge.js';
@@ -551,6 +551,11 @@ export function checkForUpdates(org, { silent = false } = {}) {
       if (layer.source.kind === 'service' && layer.source.url) {
         // Settings a service gave (1.75): read again through its own signed-in tab, never anonymously.
         const sv = connectedServices(org).find((x) => x.id === layer.source.service);
+        if (sv && !allows(sv, 'settingsRefresh')) {
+          failures.push({ source: layer.source, problems: [{ key: 'org.refreshOff' }] });
+          next.push(layer);
+          continue;
+        }
         const answer = sv ? await viaTab(sv, { method: 'GET', path: layer.source.url, max: 512 * 1024 }) : { problem: { key: 'svc.err.noTab' } };
         const read = answer.problem ? { problems: [{ key: answer.problem.key, params: { service: sv ? serviceName(sv, getLanguage()) : layer.source.label, status: answer.status ?? '' } }] } : parseAdded(answer.text || '');
         if (read.problems) {

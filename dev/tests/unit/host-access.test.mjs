@@ -6,7 +6,8 @@ import { patternOf, reconcileOrigins } from '../../../extension/lib/host-access.
 import { parseOrgSettings, MAX_ORG_BYTES } from '../../../extension/lib/org-config.js';
 
 // The setup's link reading (views/setup.js), which imports PO Boost's start (org.js): read without settings here.
-const { readOrgLink } = await import('../../../extension/views/setup.js');
+const { readOrgLink, checkForUpdates } = await import('../../../extension/views/setup.js');
+const { newSource } = await import('../../../extension/lib/org-merge.js');
 
 // chrome.permissions as the browser answers: `granted` the patterns allowed, `required` those of the manifest.
 function fakeChrome({ granted = [], required = [], refuse = [] } = {}) {
@@ -163,5 +164,26 @@ describe('host access: a settings link', () => {
     fakeBrowser({ answer: () => ok(file()), saved });
     await readOrgLink(LINK, { keep: ['https://old.example.com'] });
     assert.deepEqual(calls.removed, [], 'the settings another tab saved meanwhile');
+  });
+});
+
+describe('Check for updates and a service whose settings refresh is denied (1.93.1)', () => {
+  afterEach(() => { delete globalThis.chrome; });
+
+  it('reads nothing through the service\'s tab, keeps what it gave and says why', async () => {
+    const service = { id: 'example-tracker', origin: 'https://tracker.example.com', channel: 'companion/1', auth: 'session', features: { receivePlan: 'allow', settingsRefresh: 'deny' } };
+    const layers = [
+      { source: newSource('file', { role: 'base' }), raw: {} },
+      { source: newSource('service', { service: service.id, url: '/po-boost/organization.json', role: 'added' }), raw: {} },
+    ];
+    const asked = [];
+    globalThis.chrome = {
+      storage: { local: { get: async (k) => ({ [k]: layers }) }, session: { get: async () => ({}) } },
+      tabs: { query: async () => { asked.push('tabs'); return []; }, get: async () => null },
+      permissions: { contains: async () => true, request: async () => true, remove: async () => true },
+    };
+    const read = await checkForUpdates({ sources: layers.map((l) => l.source), services: [service] }, { silent: true });
+    assert.deepEqual(read.failures.map((f) => f.problems.map((p) => p.key)), [['org.refreshOff']]);
+    assert.deepEqual(asked, []);
   });
 });

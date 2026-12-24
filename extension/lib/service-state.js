@@ -62,7 +62,7 @@ export const connectedServices = (org) => (org && !org.demo ? servicesOf(org).fi
 export const serviceAt = (org, origin) => connectedServices(org).find((s) => s.origin === origin) || null;
 export const serviceById = (org, id) => connectedServices(org).find((s) => s.id === id) || null;
 // Whether a service needs its page script: the page channel, or anything it may do through its tab.
-export const wantsPage = (s) => ['pageHandoff', 'receivePlan', 'sendReceipts', 'sendSnapshot', 'settingsRefresh'].some((f) => allows(s, f));
+export const wantsPage = (s) => ['pageHandoff', 'receivePlan', 'sendReceipts', 'sendSnapshot', 'settingsRefresh', 'hierarchy'].some((f) => allows(s, f));
 // The host permission a service's origin needs, and its page script's registration.
 export const originPattern = (origin) => `${origin}/*`;
 export const scriptId = (s) => `svc-${s.id}`;
