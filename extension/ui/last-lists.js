@@ -7,7 +7,7 @@
 // Talentia first, as always.
 import * as store from '../lib/store.js';
 import { snapshotOf, withLists, withClosed, fullListDue, splitSnapshot, joinSnapshot, FULL_LIST_MAX_AGE } from '../lib/list-snapshot.js';
-import { fullListAt } from '../lib/ledger.js';
+import { fullListAt, fullListCut } from '../lib/ledger.js';
 import { onShown } from '../lib/visibility.js';
 import { dateFormat, localeOf } from '../lib/format.js';
 import { t, getLanguage } from '../lib/i18n.js';
@@ -41,9 +41,12 @@ export async function installLastLists(ctx, { origin = '' } = {}) {
   });
   // The ledger's time of each company's full list, as seen when PO Boost last connected (fullListReadAt).
   ctx.ledgerFullAt = {};
+  // Whether that ledger may lack POs an earlier version dropped (1.92, lib/ledger.js).
+  ctx.ledgerCut = {};
   service.wantsFullList = async (company) => {
     const ledger = await store.get(store.KEYS.ledger, null).catch(() => null);
     ctx.ledgerFullAt = { ...ctx.ledgerFullAt, [company]: fullListAt(ledger, company) };
+    ctx.ledgerCut = { ...ctx.ledgerCut, [company]: fullListCut(ledger, company) };
     const complete = service.ordersComplete === true && service.receptionListOk === true;
     const kept = before && company === service.scope ? before : ctx.keptLists.companies[company] || null;
     return fullListDue({ company, ledger, kept, live: service.orders, complete }) != null;
@@ -139,7 +142,11 @@ export function fullListReadAt(ctx, company, { ledger = null } = {}) {
   // Read in part (1.79): not read, whatever its time.
   const kept = ctx.keptLists?.companies?.[company]?.closed;
   if (live?.company === company && live.ok !== false && live.complete === false) return null;
-  if (!(live?.company === company && live.ok !== false) && kept && kept.complete !== true) return null;
+  if (!(live?.company === company && live.ok !== false)) {
+    if (kept && kept.complete !== true) return null;
+    // The ledger lost POs to an earlier version (1.92): the lists kept do not stand for it.
+    if (ledger ? fullListCut(ledger, company) : ctx.ledgerCut?.[company]) return null;
+  }
   const times = [
     live?.company === company && live.ok !== false ? live.at : 0,
     kept?.complete === true ? kept.at : 0,

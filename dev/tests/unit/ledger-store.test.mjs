@@ -61,12 +61,12 @@ describe('the ledger in buckets', () => {
     assert.deepEqual(['999001|90000', '999001|90001', '200002|12345'].map(ledgerBucketOf), [42, 61, 2], 'the same in every version');
     const ledger = { ...ledgerOfSize(300), full: { 999001: NOW } };
     const { meta, buckets } = splitLedger(ledger);
-    assert.deepEqual(Object.keys(meta), ['v', 'full', 'buckets']);
+    assert.deepEqual(Object.keys(meta), ['v', 'rule', 'full', 'buckets']);
     assert.ok(meta.buckets.length > LEDGER_BUCKETS / 2 && meta.buckets.length <= LEDGER_BUCKETS);
     assert.equal(Object.values(buckets).reduce((n, b) => n + Object.keys(b).length, 0), 300);
     const joined = joinLedger(meta, Object.fromEntries(Object.entries(buckets).map(([n, b]) => [ledgerBucketKey(n), b])));
     assert.deepEqual(joined, ledger);
-    assert.deepEqual(Object.keys(joined), ['v', 'pos', 'full']);
+    assert.deepEqual(Object.keys(joined), ['v', 'pos', 'rule', 'full']);
   });
 
   it('keeps the contract: the whole value out of get, update and getAll; nothing but buckets and meta stored', async () => {

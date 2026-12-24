@@ -3,13 +3,21 @@
 // (ENRDE): a PO received in full or closed is in neither, but in the receipts function's lists of them (1.65: read with
 // its "Tous" list, lib/talentia/service.js loadClosedOrders; `listedAs` says which). The Finance pages count POs from here.
 // Talentia's data: it stays in this browser and is never in backups. A PO is forgotten 3 years after Talentia last listed
-// it; 12,000 POs at most (those listed last: 1.71, several companies).
+// it. A PO its lists still show is never dropped to make room (1.92): past LEDGER_RETENTION.max POs, only those that left
+// them (`goneAt`) are, those listed longest ago first.
+//   Up to 1.91 the ledger was cut to 12,000 POs whatever Talentia still listed, and went on saying its full list was held:
+// a ledger that may have been is found by its missing `rule` (upgraded), its full list then counts as not read
+// (fullListAt), and it is read again as PO Boost connects (fullListCut, lib/list-snapshot.js fullListDue).
 import { noManualReceipt } from './auto-receipt.js';
 import { poKey } from './po-key.js';
 import { isoDay } from './days.js';
 import { inScope, scopeCompanies } from './companies.js';
 
-export const LEDGER_RETENTION = Object.freeze({ days: 1096, max: 12000 });
+// `max`: as many as the lists kept hold (lib/list-snapshot.js MAX_ORDERS).
+export const LEDGER_RETENTION = Object.freeze({ days: 1096, max: 200000 });
+// The retention rule the ledger is kept by, and the most POs the one before it kept.
+const RULE = 2;
+const OLD_MAX = 12000;
 // A PO Talentia lists unchanged is written again (its "last seen" time) at most this often.
 const REFRESH_MS = 12 * 3600 * 1000;
 const DAY = 24 * 3600 * 1000;
@@ -44,7 +52,25 @@ const FIELDS = Object.freeze(Object.keys(ledgerValues({})));
 // A field an older version did not keep is the same as none.
 const sameValues = (a, b) => FIELDS.every((f) => (a[f] ?? '') === (b[f] ?? ''));
 const fullOf = (stored) => (isMap(stored?.full) ? stored.full : {});
-const shaped = (pos, full) => (Object.keys(full).length ? { v: 1, pos, full } : { v: 1, pos });
+const cutOf = (stored) => (Array.isArray(stored?.cut) ? stored.cut : []);
+const shaped = (pos, full, cut) => ({ v: 1, rule: RULE, pos, ...(Object.keys(full).length ? { full } : {}), ...(cut.length ? { cut } : {}) });
+
+// The ledger under the rule above (1.92): one kept by an earlier version and holding as many POs as it allowed may have
+// lost some, so the full list of each of its companies counts as not read (`full` removed, the companies in `cut` until
+// theirs is read in full again). Reading it once too many is all a ledger that lost nothing costs. The others, as they are.
+function upgraded(stored) {
+  if (!isMap(stored?.pos) || stored.rule === RULE) return stored;
+  if (Object.keys(stored.pos).length < OLD_MAX) return { ...stored, rule: RULE };
+  const { full, ...rest } = stored;
+  const cut = [...new Set([...Object.keys(fullOf(stored)), ...Object.values(stored.pos).map((e) => e?.company)])].filter(Boolean);
+  return { ...rest, rule: RULE, cut };
+}
+
+// Whether POs of `company` (one, or several companies' scope key) may be missing since an earlier version cut the ledger.
+export function fullListCut(stored, company) {
+  const cut = cutOf(upgraded(stored));
+  return cut.length > 0 && scopeCompanies(company).some((c) => cut.includes(c));
+}
 // The first receipt PO Boost saw of a PO (1.66, its lead times): the earliest of its lists' last receipt days; none once
 // nothing is received (its receipts cancelled). Missing (kept before 1.66): not known.
 const firstReceiptOf = (old, values) => {
@@ -62,10 +88,12 @@ const firstReceiptOf = (old, values) => {
 //             `complete`: read in full, so a PO they showed and no longer show has left them; and when they were last
 //             read in full is kept (`full`, by company: what the Finance pages count is all Talentia shows since).
 // Returns null when nothing changes (nothing to write).
-export function recordOrders(stored, orders, { company = '', complete = false, now = Date.now(), lists = 'open' } = {}) {
+export function recordOrders(kept, orders, { company = '', complete = false, now = Date.now(), lists = 'open' } = {}) {
+  const stored = upgraded(kept);
   const prev = ledgerOf(stored);
   const pos = { ...prev };
   let full = fullOf(stored);
+  let cut = cutOf(stored);
   const closedLists = lists === 'closed';
   const listed = new Set();
   let changed = false;
@@ -91,16 +119,19 @@ export function recordOrders(stored, orders, { company = '', complete = false, n
     const each = scopeCompanies(company);
     if (closedLists && each.some((c) => !(now - (Number(full[c]) || 0) < REFRESH_MS))) {
       full = { ...full, ...Object.fromEntries(each.map((c) => [c, now])) };
+      cut = cut.filter((c) => !each.includes(c));
       changed = true;
     }
   }
-  return changed ? shaped(pos, full) : null;
+  return changed ? shaped(pos, full, cut) : null;
 }
 
 // When `company`'s lists of POs received in full and closed POs were last read in full (1.65; '' = the latest of any
 // company; several companies' scope key, 1.71: the oldest of theirs, null when one never was), or null.
 export function fullListAt(stored, company = '') {
-  const full = fullOf(stored);
+  const ledger = upgraded(stored);
+  if (!company && cutOf(ledger).length) return null;
+  const full = fullOf(ledger);
   const valid = (n) => Number.isFinite(n) && n > 0;
   if (!company) {
     const times = Object.values(full).map(Number).filter(valid);
@@ -110,14 +141,20 @@ export function fullListAt(stored, company = '') {
   return times.length && times.every(valid) ? Math.min(...times) : null;
 }
 
-// The retention above (at start). Returns `stored` itself when nothing goes.
+// The retention above (at start). Returns `stored` itself when nothing goes and nothing is to be said of it.
 export function compactLedger(stored, now = Date.now()) {
   if (!isMap(stored?.pos)) return stored;
-  const all = Object.entries(stored.pos);
-  const kept = all.filter(([, e]) => isMap(e) && now - (Number(e.lastSeen) || 0) <= LEDGER_RETENTION.days * DAY)
-    .sort((a, b) => (Number(b[1].lastSeen) || 0) - (Number(a[1].lastSeen) || 0))
-    .slice(0, LEDGER_RETENTION.max);
-  return kept.length === all.length ? stored : { ...stored, pos: Object.fromEntries(kept) };
+  const ledger = upgraded(stored);
+  const all = Object.entries(ledger.pos);
+  const seen = ([, e]) => Number(e.lastSeen) || 0;
+  let kept = all.filter((x) => isMap(x[1]) && now - seen(x) <= LEDGER_RETENTION.days * DAY);
+  if (kept.length > LEDGER_RETENTION.max) {
+    const listed = kept.filter(([, e]) => !e.goneAt);
+    const gone = kept.filter(([, e]) => e.goneAt).sort((a, b) => seen(b) - seen(a));
+    kept = [...listed, ...gone.slice(0, Math.max(0, LEDGER_RETENTION.max - listed.length))];
+  }
+  if (kept.length !== all.length) return { ...ledger, pos: Object.fromEntries(kept) };
+  return ledger.cut && ledger !== stored ? ledger : stored;
 }
 
 // The ledger with each PO's `mine` as `mineOf(entry)` says it now (1.66: a PO's owner changed, lib/owner.js mineOf):

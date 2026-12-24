@@ -17,6 +17,7 @@ import { collectOrderLines, linesTable, minutesLeft, linesToRead, MANY_LINE_READ
 import { orderKey, poKey } from '../lib/po-key.js';
 import { linesHeadOf } from '../lib/reports.js';
 import { lineRefOf } from '../lib/budget-ledger.js';
+import { filtersLine, missingBanner } from './export-scope.js';
 
 // The POs only, or with their lines: the choice kept for the next export (lib/prefs-memory.js).
 export const LINES_PREF = 'export.ordersLines';
@@ -28,8 +29,9 @@ const readable = (ctx, r) => ctx.service.state.status === 'connected' && !!r.o?.
 
 // `rows`: what to save, in the list's order; `name`: the file's name (its date is added); `selection`: the POs ticked
 // (else the list as shown); `env`: the columns' (ui/po-columns.js); `companies`: those the list is filtered on (1.84: the
-// file's name says them; [] = all).
-export function exportOrdersDialog(ctx, { stage, rows, name, env, selection = false, companies = [] }) {
+// file's name says them; [] = all); `filters`: what limits the list, in words, and `missing`: why POs may be missing from it
+// (1.92, ui/export-scope.js).
+export function exportOrdersDialog(ctx, { stage, rows, name, env, selection = false, companies = [], filters = [], missing = [] }) {
   if (!rows.length) {
     toast(t('ex.nothing'), 'info');
     return null;
@@ -175,6 +177,8 @@ export function exportOrdersDialog(ctx, { stage, rows, name, env, selection = fa
     title: selection ? t('xc.titleSelection') : t('xc.title', { stage: t(`or.stage.${stage}`) }), testId: 'orders-export-dialog', onClose: () => ctrl.abort(),
     content: h('div', null,
       h('p', { class: 'help', style: { marginTop: 0 }, 'data-testid': 'xc-lead' }, selection ? tn('xc.leadSelection', rows.length) : tn('xc.lead', rows.length)),
+      missingBanner(missing),
+      filters.length ? filtersLine(filters, { testId: 'xc-filters' }) : null,
       ...what.els,
       h('fieldset', { class: 'xc-use' }, h('legend', { class: 'sr-only' }, t('xc.columns')), h('div', { class: 'view-opts' }, options.shown.el, options.chosen.el)),
       picker),
@@ -294,13 +298,14 @@ export async function exportWithLines(ctx, m, { items, signal, name, companies =
 // Purchase orders export offers it (same choice, remembered together). `title`: the report's; `name`: the file's; `tables`:
 // what the report saves without lines; `sheet`: its sheet of POs (lib/reports.js poSheetOf), its rows those of
 // `sheet.poFacts`. With lines: Excel adds the sheet of lines after the report's sheets; CSV holds the sheet of POs, a
-// row per line. A PO is read only when Talentia's lists hold it now (else its lines are said not listed).
-export function reportExportDialog(ctx, { title, name, format, tables, sheet, companies = [], note = '' }) {
+// row per line. A PO is read only when Talentia's lists hold it now (else its lines are said not listed). `filters`,
+// `missing`: as exportOrdersDialog's.
+export function reportExportDialog(ctx, { title, name, format, tables, sheet, companies = [], note = '', filters = [], missing = [] }) {
   const facts = sheet.poFacts;
   const service = ctx.service;
   const orders = new Map([...(service.orders || []), ...(service.closedOrders?.orders || [])].map((o) => [orderKey(o), o]));
-  const orderOf = (f) => orders.get(f.key || poKey(f.company, f.number))
-    || [...orders.values()].find((o) => !o.company && String(o.number) === String(f.number)) || null;
+  const byNumber = new Map([...orders.values()].filter((o) => !o.company).reverse().map((o) => [String(o.number), o]));
+  const orderOf = (f) => orders.get(f.key || poKey(f.company, f.number)) || byNumber.get(String(f.number)) || null;
   const rows = facts.map((f) => {
     const o = orderOf(f);
     return { key: f.key || poKey(f.company, f.number), o: o || { company: f.company, number: f.number, description: f.description }, readable: service.state.status === 'connected' && !!o?.id };
@@ -333,6 +338,8 @@ export function reportExportDialog(ctx, { title, name, format, tables, sheet, co
     title: t('rp.xl.title', { report: title }), testId: 'rp-export-dialog', onClose: () => ctrl.abort(),
     content: h('div', null,
       h('p', { class: 'help', style: { marginTop: 0 }, 'data-testid': 'rp-xl-lead' }, tn('rp.xl.lead', facts.length)),
+      missingBanner(missing),
+      filters.length ? filtersLine(filters, { testId: 'rp-xl-filters' }) : null,
       ...what.els,
       note ? h('p', { class: 'help', 'data-testid': 'rp-xl-note' }, note) : null),
     footer: [

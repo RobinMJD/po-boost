@@ -23,7 +23,8 @@ import { periodPicker, periodName } from '../ui/period-picker.js';
 import { openPoDrill } from '../ui/po-drill.js';
 import { entityLink, entityHref, entityOn } from '../ui/entity-link.js';
 import { exportButton } from '../ui/exports.js';
-import { financePack } from './reports.js';
+import { financePack, financeMissing } from './reports.js';
+import { confirmMissing } from '../ui/export-scope.js';
 import { followFullList, fullListNote, fullListStatus, stateSelect, stateLabel } from '../ui/full-list.js';
 import { remember, recall, remembers, forgetPrefix } from '../lib/prefs-memory.js';
 import { financeAlso, coveredChip, scopeLabel, coveredNames } from '../ui/covered.js';
@@ -126,7 +127,7 @@ export function renderOverview(ctx, root) {
     const print = h('button', { type: 'button', class: 'btn', 'data-testid': 'ov-print', title: t('ov.printTip'), onclick: () => window.print() }, icon('printer', { size: 16 }), t('ov.print'));
     return h('div', { class: 'page-head' }, h('div', null, h('h1', null, t('ov.title'), ' ', guideLink('overview')), h('p', null, t('ov.subtitle'))),
       h('div', { class: 'head-actions no-print' }, refresh,
-        isOn(ctx.settings, 'reports') ? exportButton(ctx, { testId: 'ov-export', csv: false, companies: ctx.financePicks, build: () => financePack(ctx, { ledger: stored, budgets, scope, period, state }) }) : null,
+        isOn(ctx.settings, 'reports') ? exportButton(ctx, { testId: 'ov-export', csv: false, companies: ctx.financePicks, confirm: () => confirmMissing(financeMissing(ctx, stored)), build: () => financePack(ctx, { ledger: stored, budgets, scope, period, state }) }) : null,
         print));
   }
 

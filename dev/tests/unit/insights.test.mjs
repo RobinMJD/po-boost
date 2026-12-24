@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { recordOrders, compactLedger, ledgerOf, fullListAt, LEDGER_RETENTION } from '../../../extension/lib/ledger.js';
+import { recordOrders, compactLedger, ledgerOf, fullListAt, fullListCut, LEDGER_RETENTION } from '../../../extension/lib/ledger.js';
 import {
   insights, factsOf, fiscalYear, periodRange, groupBy, topOf, pivot, fiscalQuarter, financeOf, compareRange, changeOf, leadTimes, monthsBetween, dormantList,
   periodOf, isPeriod, quarterRange, PERIODS,
@@ -89,14 +89,46 @@ describe('PO ledger', () => {
     assert.equal(at(closed, '2').firstReceipt, '2026-03-01');
   });
 
-  it('forgets a PO 3 years after it was last listed, and keeps the 5,000 listed last', () => {
+  it('forgets a PO 3 years after it was last listed; past its size, only POs that left Talentia\'s lists', () => {
     const pos = { 'c|old': { number: 'old', lastSeen: NOW - (LEDGER_RETENTION.days + 1) * DAY } };
-    for (let i = 0; i < LEDGER_RETENTION.max + 2; i += 1) pos[`c|${i}`] = { number: String(i), lastSeen: NOW - i * 1000 };
-    const out = compactLedger({ v: 1, pos }, NOW);
+    // Listed longest ago, yet still listed: never dropped.
+    for (let i = 0; i < 10; i += 1) pos[`c|listed${i}`] = { number: `l${i}`, lastSeen: NOW - 500 * DAY };
+    for (let i = 0; i < LEDGER_RETENTION.max; i += 1) pos[`c|${i}`] = { number: String(i), lastSeen: NOW - i * 1000, goneAt: NOW };
+    const out = compactLedger({ v: 1, rule: 2, pos }, NOW);
     assert.equal(Object.keys(out.pos).length, LEDGER_RETENTION.max);
-    assert.ok(out.pos['c|0'] && !out.pos['c|old'] && !out.pos[`c|${LEDGER_RETENTION.max}`]);
+    assert.ok(!out.pos['c|old'] && out.pos['c|0']);
+    assert.equal(Object.keys(out.pos).filter((k) => k.startsWith('c|listed')).length, 10);
+    assert.ok(out.pos[`c|${LEDGER_RETENTION.max - 11}`] && !out.pos[`c|${LEDGER_RETENTION.max - 10}`], 'those gone longest ago dropped');
     const small = { v: 1, pos: { 'c|1': { lastSeen: NOW } } };
     assert.equal(compactLedger(small, NOW), small, 'nothing to forget: the same object, nothing written');
+  });
+
+  it('drops no listed PO, however many: 15,000 stay 15,000, their full list still said read', () => {
+    const listed = Array.from({ length: 15000 }, (_, i) => po(100000 + i));
+    const stored = recordOrders(recordOrders(null, listed.slice(0, 10000), { company: '999001', complete: true, now: NOW }),
+      listed.slice(10000).map((o) => ({ ...o, source: 'closed' })), { company: '999001', complete: true, lists: 'closed', now: NOW });
+    const out = compactLedger(stored, NOW + 1000);
+    assert.equal(Object.keys(out.pos).length, 15000);
+    assert.deepEqual([fullListAt(out, '999001'), fullListCut(out, '999001')], [NOW, false]);
+  });
+
+  it('a ledger an earlier version may have cut never says its full list was read, until it is again', () => {
+    const pos = Object.fromEntries(Array.from({ length: 12000 }, (_, i) => [`999001|${100000 + i}`, { number: String(100000 + i), company: i % 2 ? '999001' : '999002', firstSeen: NOW, lastSeen: NOW }]));
+    const old = { v: 1, pos, full: { 999001: NOW, 999002: NOW } };
+    // Read before the compaction of the start too.
+    assert.deepEqual([fullListAt(old, '999001'), fullListAt(old, ''), fullListCut(old, '999001,999002'), fullListCut(old, '999003')], [null, null, true, false]);
+    assert.equal(insights(old, { today: '2026-07-15', scope: 'all', period: 'all', company: '999001' }).coverage.full, null);
+    const out = compactLedger(old, NOW + 1000);
+    assert.deepEqual([Object.keys(out.pos).length, out.full, out.cut.sort()], [12000, undefined, ['999001', '999002']]);
+    assert.equal(compactLedger(out, NOW + 2000), out, 'said once');
+    // One company's full list read again: it is whole, the other still not.
+    const read = recordOrders(out, [po(1, { source: 'closed' })], { company: '999001', complete: true, lists: 'closed', now: NOW + 3000 });
+    assert.deepEqual([fullListAt(read, '999001'), fullListCut(read, '999001'), fullListAt(read, '999002'), read.cut], [NOW + 3000, false, null, ['999002']]);
+    const both = recordOrders(read, [], { company: '999001,999002', complete: true, lists: 'closed', now: NOW + 4000 });
+    assert.deepEqual([fullListAt(both, '999001,999002'), 'cut' in both], [NOW + 4000, false]);
+    // A smaller one lost nothing.
+    const small = { v: 1, pos: Object.fromEntries(Object.entries(pos).slice(0, 11999)), full: { 999001: NOW } };
+    assert.deepEqual([fullListAt(small, '999001'), fullListCut(small, '999001'), compactLedger(small, NOW)], [NOW, false, small]);
   });
 });
 

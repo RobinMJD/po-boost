@@ -17,8 +17,9 @@ import { isoDay, zonedMidnight, PARIS } from './days.js';
 import { effectiveOf } from './org-defaults.js';
 
 // 1.71: sized for several companies' lists (about 10,000 POs). Only the POs whose months were recorded (received, not received,
-// none) within the last 24 months are kept here, not every PO listed: past 12,000 of them, those changed longest ago go.
-export const RM_LIMITS = Object.freeze({ months: 24, pos: 12000 });
+// none) within the last 24 months are kept here, not every PO listed: past 50,000 of them (12,000 before 1.92: the closing
+// pack of a wide access lacked some), those changed longest ago go.
+export const RM_LIMITS = Object.freeze({ months: 24, pos: 50000 });
 export const VALIDATION_DAY = 1;
 const YM = /^\d{4}-(0[1-9]|1[0-2])$/;
 const DAY = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;

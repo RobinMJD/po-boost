@@ -189,8 +189,8 @@ export function periodFromText(text, options) {
 // As periodFromText(), with `parts`: each period named, { start, end, span, groups: [{ role, at, end }] } (`span`:
 // [from, to] where in `text` it is written; `groups`: where each of its days, months, quarters, halves and years is,
 // roles as in RULES). Frozen: the same text and year give the same answer, kept (1.64.1: every paint asks it of every PO,
-// two or three times).
-const READ_LIMIT = 15000;
+// two or three times): as many texts as the ledger holds POs (lib/ledger.js), or every paint would read them all again.
+const READ_LIMIT = 200000;
 const known = new Map();
 export function periodParts(text, { year = new Date().getFullYear() } = {}) {
   const source = String(text ?? '');

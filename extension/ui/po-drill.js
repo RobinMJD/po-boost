@@ -13,6 +13,7 @@
 //     link,                      { href, label }: where the same POs are worked on (Purchase orders…)
 //     exportName = title,        the file's name
 //     ledger,                    the ledger as stored (lib/ledger.js), to open a PO Talentia's lists no longer hold
+//     confirm,                   asked before its export is saved (ui/exports.js exportButton)
 //     testId = 'po-drill', rowTestId = 'drill-row',
 //   }) → the dialog (ui/components.js openModal)
 // Test ids: `${testId}` (the dialog), `${testId}-search`, `${testId}-totals` (data-count, data-amount), rows `${rowTestId}`
@@ -46,7 +47,7 @@ export function drillMeasure(measure = 'total') {
 const searchable = (f) => [f.number, f.description, f.supplier, f.supplierCode, f.department, f.costCenter, f.project, f.requester, knownName(f.requester)].join(' ').toLocaleLowerCase();
 
 export function openPoDrill(ctx, {
-  title, facts = [], measure = 'total', note = '', columns = [], link = null, exportName = title, ledger = null, testId = 'po-drill', rowTestId = 'drill-row',
+  title, facts = [], measure = 'total', note = '', columns = [], link = null, exportName = title, ledger = null, testId = 'po-drill', rowTestId = 'drill-row', confirm = null,
 }) {
   const lang = getLanguage();
   const m = drillMeasure(measure);
@@ -114,7 +115,7 @@ export function openPoDrill(ctx, {
   }
 
   const exportIt = isOn(ctx.settings, 'reports') ? exportButton(ctx, {
-    testId: `${testId}-export`, build: () => ({ name: exportName, tables: [drillTable({ name: exportName, facts: shown(), measure: m, columns })] }),
+    testId: `${testId}-export`, confirm, build: () => ({ name: exportName, tables: [drillTable({ name: exportName, facts: shown(), measure: m, columns })] }),
   }) : null;
   draw();
   modal = openModal({

@@ -3036,3 +3036,11 @@ body.popup-page { width: 320px; min-height: 0; margin: 0; background: var(--surf
 .ag-row .ag-label { color: var(--text); }
 .ag-row .ag-desc-full { color: var(--muted); line-height: 1.4; }
 .ag-empty { padding: 16px 0; }
+
+/* What an export holds, said before it is saved (1.92, ui/export-scope.js): its filters, and what may be missing. */
+.xw { margin: 0 0 14px; font-size: 13px; }
+.xw .help { margin: 4px 0 0; }
+.xw-list { margin: 4px 0 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap; gap: 6px; }
+.xw-list li { padding: 2px 8px; border-radius: 8px; background: var(--surface-2); border: 1px solid var(--border); overflow-wrap: anywhere; }
+.inc-why { display: block; }
+.inc-why + .inc-why { margin-top: 6px; }

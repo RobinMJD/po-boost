@@ -97,6 +97,17 @@ describe('the lists as last read', () => {
     ctx.ledgerFullAt = { 999001: now - 5 * HOUR };
     assert.equal(fullListRecent(ctx, '999001'), true, 'as seen when PO Boost connected');
   });
+
+  it('reads the full list again when an earlier version cut the ledger (1.92), however recent the lists kept', () => {
+    const now = Date.now();
+    const keptLists = withClosed(null, { origin: ORIGIN, company: '999001', closed: { ok: true, complete: true, at: now - 60e3, orders: [] }, now });
+    const cut = { v: 1, pos: Object.fromEntries(Array.from({ length: 12000 }, (_, i) => [`999001|${i + 1}`, { number: String(i + 1), company: '999001', lastSeen: now }])), full: { 999001: now - 60e3 } };
+    assert.equal(fullListDue({ company: '999001', kept: listsOf(keptLists, '999001', { origin: ORIGIN, now }), ledger: cut, now }), 'cut');
+    const ctx = { service: { closedOrders: null }, keptLists };
+    assert.deepEqual([fullListRecent(ctx, '999001', { ledger: cut }), fullListRecent({ ...ctx, ledgerCut: { 999001: true } }, '999001'), fullListRecent(ctx, '999001')], [false, false, true]);
+    ctx.service.closedOrders = { company: '999001', at: now, ok: true, complete: true, orders: [] };
+    assert.equal(fullListRecent(ctx, '999001', { ledger: cut }), true, 'read here: not again while the ledger keeps it');
+  });
 });
 
 describe('the lists as last read, written in two keys (1.81)', () => {

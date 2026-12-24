@@ -21,6 +21,7 @@ import { updateLifecycleCells, lifeOf, phaseText } from '../ui/lifecycle.js';
 import { COLUMNS, columnHeader, sortsOf, actionsHeader, columnsDialog } from '../ui/po-columns.js';
 import { saveTables } from '../ui/exports.js';
 import { exportOrdersDialog } from '../ui/po-export.js';
+import { missingReasons } from '../ui/export-scope.js';
 import { poTables } from '../lib/reports.js';
 import { createSorter, LONG_LIST } from '../ui/sort.js';
 import { savedPeriodOf } from '../ui/pace.js';
@@ -36,8 +37,8 @@ import { poKey, orderKey } from '../lib/po-key.js';
 import { shownLists, asOfMark, asOfTime, fullListRecent } from '../ui/last-lists.js';
 import { tabHidden, onShown } from '../lib/visibility.js';
 import { recall, remember, forget, remembers } from '../lib/prefs-memory.js';
-import { scopeCompanies, companyPicks, picksIn, pickTest } from '../lib/companies.js';
-import { manyCompanies, companyPicker } from '../ui/companies.js';
+import { scopeCompanies, companyPicks, picksIn, pickTest, pickedScope } from '../lib/companies.js';
+import { manyCompanies, companyPicker, picksLong } from '../ui/companies.js';
 import { createPreloader } from '../ui/po-preload.js';
 import { viewsMenu, viewItems } from '../ui/saved-views.js';
 import { findView, viewState, sameViewState } from '../lib/saved-views.js';
@@ -161,7 +162,7 @@ export function renderOrders(ctx, root) {
   const exportBtn = h('button', {
     type: 'button', class: 'btn icon-only no-print', 'data-testid': 'orders-export', title: t('or.exportTip'), 'aria-label': t('or.exportTip'), 'aria-haspopup': 'dialog',
     onclick: () => exportOrdersDialog(ctx, {
-      stage, env, rows: sorters[stage]?.apply(shownRows) || shownRows, name: `${t('rp.orders.file')} - ${t(`or.stage.${stage}`)}`, companies: companiesOn(),
+      stage, env, rows: sorters[stage]?.apply(shownRows) || shownRows, name: `${t('rp.orders.file')} - ${t(`or.stage.${stage}`)}`, companies: companiesOn(), ...exportScope(),
     }),
   }, icon('download', { size: 16 }));
   // The columns the stage shows, chosen (ui/po-columns.js).
@@ -590,6 +591,28 @@ export function renderOrders(ctx, root) {
   // favorites, tags, colleague or search; the choices remembered forgotten.
   const scopeDefault = () => (ctx.settings.colleagues === true ? 'all' : 'mine');
   const filtered = () => scope !== scopeDefault() || period !== 'all' || !!quick || !!search.trim() || filtering(shownFilter()) || companyOn() || remembers('orders.scope', 'orders.period');
+  // What an export of the list says before it is saved (1.92, ui/export-scope.js): the filters that limit it, in words (whose,
+  // the period and the companies said even while all count), and why POs may be missing from it.
+  function exportScope() {
+    const f = shownFilter();
+    const names = f.tags.map((id) => allMarks().tags.find((tg) => tg.id === id)?.name).filter(Boolean);
+    const only = [f.managed ? t('mg.chip') : '', f.favorites ? t('mk.favorites') : ''].filter(Boolean);
+    const mine = t('ov.scope.mine');
+    return {
+      filters: [
+        { id: 'tab', label: t('xw.tab'), value: t(`or.stage.${stage}`) },
+        { id: 'scope', label: t('ov.scope'), value: scope === 'mine' && covering().length ? t('cvf.mineWith', { mine, names: covering().map((c) => nameOfLogin(c)).join(', ') }) : t(`ov.scope.${scope}`) },
+        { id: 'quick', label: t('xw.quick'), value: quick ? t(`or.f.${quick}`) : '' },
+        { id: 'period', label: t('ov.period'), value: readsClosed(stage) ? periodSelect.selectedOptions[0]?.textContent || t(`ov.period.${period}`, { name: '' }) : '' },
+        { id: 'company', label: t('co.filter'), value: manyCompanies(ctx) ? picksLong(ctx, companiesOn()) : '' },
+        { id: 'search', label: t('xw.search'), value: personOn() ? person.who : search.trim() },
+        { id: 'only', label: t('xw.only'), value: only.join(', ') },
+        { id: 'tags', label: t('xw.tags'), value: names.join(', ') },
+        { id: 'covered', label: t('xw.covered'), value: f.covered.map((c) => nameOfLogin(c)).join(', ') },
+      ].filter((x) => x.value),
+      missing: missingReasons(ctx, { full: lists().closed?.at ?? null, needsFull: readsClosed(stage), company: pickedScope(companiesOn(), ctx.scope?.() || '') }),
+    };
+  }
   function resetFilters() {
     forget('orders.scope', 'orders.period', 'orders.company');
     companyPick = [];
@@ -942,7 +965,7 @@ export function renderOrders(ctx, root) {
         else openBatchReceipt(ctx, live.map((r) => r.o), { onDone: afterReceipt(ctx) });
       },
       exportRows: on('reports') ? (list) => exportOrdersDialog(ctx, {
-        stage, env, rows: sorters[stage]?.apply(list) || list, name: `${t('rp.orders.file')} - ${t('bk.selection')}`, selection: true, companies: companiesOn(),
+        stage, env, rows: sorters[stage]?.apply(list) || list, name: `${t('rp.orders.file')} - ${t('bk.selection')}`, selection: true, companies: companiesOn(), ...exportScope(),
       }) : null,
       onClear: () => {
         selected = new Set();

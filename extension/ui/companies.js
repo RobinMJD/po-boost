@@ -24,7 +24,7 @@ export function picksText(ctx, picks, { short = false } = {}) {
   return picks.length === 2 ? picks.join(', ') : tn('co.count', picks.length);
 }
 // Every company of the choice by name, for a tooltip and screen readers.
-const picksLong = (ctx, picks) => (picks.length ? picks.map((c) => companyText(ctx, c)).join(', ') : t('co.all'));
+export const picksLong = (ctx, picks) => (picks.length ? picks.map((c) => companyText(ctx, c)).join(', ') : t('co.all'));
 
 // The companies the Finance pages count, picked in their filter among those listed ([] = all of them).
 export const financePicks = (ctx) => picksIn(recall('finance.company'), ctx.scope?.() || '');

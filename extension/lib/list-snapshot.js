@@ -10,7 +10,7 @@
 // (KEYS.listSnapshotFull: { v: 1, origin, companies: { [company]: closed } }), so that reading the usual lists again never
 // rewrites a full list of tens of thousands of POs. A snapshot of earlier versions (one key) is read as it is.
 import { orderKey } from './po-key.js';
-import { ledgerOf, fullListAt } from './ledger.js';
+import { ledgerOf, fullListAt, fullListCut } from './ledger.js';
 import { inScope } from './companies.js';
 import { partsOf } from './list-reads.js';
 
@@ -18,7 +18,7 @@ export const SNAPSHOT_DAYS = 7;
 export const SNAPSHOT_COMPANIES = 3;
 // 1.71: several companies' lists (3,204 POs for two, observed 2026-12-11). 1.79: tens of thousands (a wide access's
 // full list passed 10,000 rows): never cut below what Talentia gives (LIST_MAX_ROWS a list, lib/talentia/engde.js).
-export const MAX_ORDERS = 150000;
+export const MAX_ORDERS = 200000;
 // 1.79: what is kept of a PO received in full or closed dated more than COMPACT_YEARS ago, in this browser only (its row
 // as read stays whole in the page's memory): its fields and those of Talentia's row PO Boost reads (KEPT_RAW), not empty.
 // Shown as any other while kept; never what a write starts from (as before, lib/list-snapshot.js above).
@@ -217,9 +217,11 @@ export function compactSnapshots(lists, full, now = Date.now()) {
 // lists showed has left them since ('left': the ledger says so, or the lists kept before showed it and those just read,
 // in full, do not); else null.
 //   kept: the lists as kept before connecting (listsOf); live: the usual lists just read; complete: read in full.
-// A full list kept as read in part (1.79) is never taken as read: it is read again as PO Boost connects.
+// A full list kept as read in part (1.79) is never taken as read: it is read again as PO Boost connects. So is one whose
+// POs an earlier version may have dropped from the ledger ('cut', 1.92), whatever its time.
 export function fullListDue({ company, ledger = null, kept = null, live = [], complete = false, now = Date.now() }) {
   if (kept?.closed && kept.closed.complete !== true) return 'partial';
+  if (fullListCut(ledger, company)) return 'cut';
   const fullAt = Math.max(fullListAt(ledger, company) || 0, Number(kept?.closed?.at) || 0);
   if (!fullAt) return 'never';
   if (now - fullAt > FULL_LIST_MAX_AGE) return 'old';

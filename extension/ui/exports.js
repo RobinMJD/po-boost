@@ -47,10 +47,11 @@ export async function saveTables({ name: asked, tables, format = 'xlsx', setting
 // An Export button. `build()`: { name, tables, title? } when a format is chosen, or null when there is nothing to save
 // (it says so). `csv`: false when what is saved holds several tables.
 // `iconOnly`: the button shows its icon, its name on hover and for screen readers. `companies()`: those the page is
-// filtered on (1.84: the file's name says them).
-export function exportButton(ctx, { build, testId = 'export', csv = true, label = t('ex.export'), iconOnly = false, companies = null }) {
+// filtered on (1.84: the file's name says them). `confirm()`: asked first (1.92: what may be missing said), false: not saved.
+export function exportButton(ctx, { build, testId = 'export', csv = true, label = t('ex.export'), iconOnly = false, companies = null, confirm = null }) {
   const run = async (format) => {
     try {
+      if (confirm && !(await confirm())) return;
       const what = await build();
       if (!what?.tables?.length || what.tables.every((tb) => !tb.rows?.length)) {
         toast(t('ex.nothing'), 'info');

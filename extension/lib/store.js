@@ -508,8 +508,8 @@ export async function recentValues(kind, context = '') {
 }
 
 // ---------------------------------------------------------------- the ledger, in buckets (1.66, "lighter saves")
-// The ledger (lib/ledger.js: up to 5,000 POs, about 3 MB) is kept in LEDGER_BUCKETS keys, each PO in the one a stable hash
-// of its key names (`poLedger:<n>`: { [PO key]: entry }), and `poLedger:meta` (the value's other fields, `v` and `full`, and
+// The ledger (lib/ledger.js: up to 200,000 POs) is kept in LEDGER_BUCKETS keys, each PO in the one a stable hash
+// of its key names (`poLedger:<n>`: { [PO key]: entry }), and `poLedger:meta` (the value's other fields, `v`, `rule`, `full` and `cut`, and
 // the buckets in use), so that a change writes only the buckets it touches, with meta when it changed, in one storage call;
 // buckets left empty are then removed. get, set, update and updateMany of KEYS.ledger keep their contract (the whole
 // { v, pos, full } in and out); onChange tells a change of any of these keys as one of KEYS.ledger.

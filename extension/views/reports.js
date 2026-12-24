@@ -5,15 +5,17 @@
 // year by supplier, dormant commitments, lead times, the year-end forecast; `#reports?report=dormant` (the overview's way
 // here) shows that one; any period (ui/period-picker.js); each report's POs open (ui/po-drill.js); the month-end closing
 // pack (lib/closing.js), for a month of its own.
-import { financeCompanyFilter } from '../ui/companies.js';
+import { financeCompanyFilter, financeCompany, picksLong, manyCompanies } from '../ui/companies.js';
 import { h, icon, keepFocus } from '../ui/dom.js';
 import { busyClick, toast } from '../ui/components.js';
 import { t, tn, getLanguage, errorText } from '../lib/i18n.js';
 import * as store from '../lib/store.js';
+import { fullListAt } from '../lib/ledger.js';
 import { insights, financeOf, isPeriod, SCOPES, STATE_FILTERS } from '../lib/insights.js';
 import { budgetLinesOf } from '../lib/budgets.js';
 import { REPORTS, reportTable, summaryTable, poSheetOf } from '../lib/reports.js';
 import { reportExportDialog } from '../ui/po-export.js';
+import { missingReasons, confirmMissing } from '../ui/export-scope.js';
 import { saveTables } from '../ui/exports.js';
 import { displayDate, displayDateTime, todayIso, numberFormat, localeOf } from '../lib/format.js';
 import { hrefOf, isOn } from '../lib/features.js';
@@ -73,6 +75,12 @@ export function financePack(ctx, { ledger, budgets, scope, period, state = 'all'
   });
   const name = t('rp.pack.file', { period: periodFileName(period, { fyStart, lang }) });
   return { name, title: name, tables: [summary, ...packed.flatMap((id) => sheetsOf(tables[id]))] };
+}
+
+// Why POs may be missing from what the Finance pages save (1.92): [] when nothing is known to be. `ledger`: as stored.
+export function financeMissing(ctx, ledger) {
+  const company = financeCompany(ctx);
+  return missingReasons(ctx, { full: fullListAt(ledger, company), company });
 }
 
 export function renderReports(ctx, root) {
@@ -147,7 +155,9 @@ export function renderReports(ctx, root) {
     }, icon('refresh', { size: 16 }), t('or.refresh'));
     const pack = h('button', {
       type: 'button', class: 'btn primary', 'data-testid': 'rp-pack', title: t('rp.pack.tip'), disabled: !got?.data.facts.length && !got?.data.dormant.count,
-      onclick: busyClick(() => saveTables({ ...financePack(ctx, { ledger, budgets, scope, period, state }), companies: ctx.financePicks?.() || [], format: 'xlsx', settings: ctx.settings })),
+      onclick: busyClick(async () => {
+        if (await confirmed()) await saveTables({ ...financePack(ctx, { ledger, budgets, scope, period, state }), companies: ctx.financePicks?.() || [], format: 'xlsx', settings: ctx.settings });
+      }),
     }, icon('download', { size: 16 }), t('rp.pack'));
     return h('div', { class: 'page-head' }, h('div', null, h('h1', null, t('rp.title')), h('p', null, t('rp.subtitle'))),
       h('div', { class: 'head-actions no-print' }, refresh, pack));
@@ -198,6 +208,17 @@ export function renderReports(ctx, root) {
       r ? h('span', { class: 'ov-span' }, r.from ? t('ov.span', { from: displayDate(r.from, lang), to: displayDate(r.to, lang) }) : t('ov.spanAll')) : null);
   }
 
+  // Before a file saved without a dialog: what may be missing said, saved only if the user still wants it (1.92).
+  const confirmed = () => confirmMissing(financeMissing(ctx, ledger));
+
+  // What limits report `id`, in words (1.92). Dormant commitments count every date.
+  const filterWords = (id) => [
+    { id: 'scope', label: t('ov.scope'), value: scopeLabel(ctx, scope, t(`ov.scope.${scope}`)) },
+    { id: 'period', label: t('ov.period'), value: periodName(id === 'dormant' ? 'all' : period, { fyStart: financeOf(ctx.settings).fyStart, lang }) },
+    { id: 'state', label: t('ov.state'), value: stateLabel(state) },
+    manyCompanies(ctx) ? { id: 'company', label: t('co.filter'), value: picksLong(ctx, ctx.financePicks?.() || []) } : null,
+  ].filter(Boolean);
+
   // `target`: the report the page was opened for (focused once drawn).
   function card(id, table, target = false) {
     // Lead times: its POs (its rows are groups), on a sheet of their own in Excel; the CSV file holds the groups.
@@ -206,8 +227,11 @@ export function renderReports(ctx, root) {
     const sheet = poSheetOf(id, table);
     const save = (format) => busyClick(() => {
       const opts = { name: t(`rp.${id}.file`), tables: format === 'csv' ? [table] : sheetsOf(table), companies: ctx.financePicks?.() || [], format };
-      if (!sheet?.poFacts?.length) return saveTables({ ...opts, settings: ctx.settings });
-      reportExportDialog(ctx, { ...opts, title: t(`rp.${id}.title`), sheet, note: id === 'leadTimes' && format === 'csv' ? t('rp.xl.leadTimesCsv') : '' });
+      if (!sheet?.poFacts?.length) return confirmed().then((ok) => (ok ? saveTables({ ...opts, settings: ctx.settings }) : null));
+      reportExportDialog(ctx, {
+        ...opts, title: t(`rp.${id}.title`), sheet, note: id === 'leadTimes' && format === 'csv' ? t('rp.xl.leadTimesCsv') : '',
+        filters: filterWords(id), missing: financeMissing(ctx, ledger),
+      });
       return null;
     });
     const pct = (share) => numberFormat(localeOf(lang), { style: 'percent', maximumFractionDigits: 0, signDisplay: 'exceptZero' }).format(share).replace('-', '\u2212');
@@ -220,7 +244,7 @@ export function renderReports(ctx, root) {
       type: 'button', class: 'btn sm ghost', 'data-testid': `rp-${id}-view`, disabled: !pos.length, title: pos.length ? null : t('rp.emptyTip'),
       onclick: () => openPoDrill(ctx, {
         title: t(`rp.${id}.title`), facts: pos, measure: table.drill.measure, columns: table.drill.columns || [],
-        note: [periodName(period, { fyStart: financeOf(ctx.settings).fyStart }), t(`rp.scope.${scope}`)].join(' · '), ledger, exportName: t(`rp.${id}.file`),
+        note: [periodName(period, { fyStart: financeOf(ctx.settings).fyStart }), t(`rp.scope.${scope}`)].join(' · '), ledger, exportName: t(`rp.${id}.file`), confirm: confirmed,
       }),
     }, icon('eye', { size: 14 }), t('rp.view'));
     // Year over year: none for "All" (no year before), said instead.
@@ -265,14 +289,16 @@ export function renderReports(ctx, root) {
         h('label', { class: 'ana-field', for: 'rp-closing-month' }, h('span', null, t('rp.closing.month'))), input,
         h('button', {
           type: 'button', class: 'btn sm primary', 'data-testid': 'rp-closing-xlsx',
-          onclick: busyClick(() => saveTables({ name: file, title: file, tables: build().tables.map(({ facts, ...table }) => table), companies: ctx.financePicks?.() || [], format: 'xlsx', settings: ctx.settings })),
+          onclick: busyClick(async () => {
+            if (await confirmed()) await saveTables({ name: file, title: file, tables: build().tables.map(({ facts, ...table }) => table), companies: ctx.financePicks?.() || [], format: 'xlsx', settings: ctx.settings });
+          }),
         }, icon('download', { size: 14 }), t('rp.closing.save')),
         h('button', {
           type: 'button', class: 'btn sm ghost', 'data-testid': 'rp-closing-view',
           onclick: () => {
             const pack = build();
             const facts = [...new Set(pack.tables.flatMap((tb) => tb.facts || []))];
-            openPoDrill(ctx, { title: t('rp.closing.title'), facts, note: periodName(`m:${month}`, { lang }), ledger, exportName: file, measure: drillMeasure('total') });
+            openPoDrill(ctx, { title: t('rp.closing.title'), facts, note: periodName(`m:${month}`, { lang }), ledger, exportName: file, measure: drillMeasure('total'), confirm: confirmed });
           },
         }, icon('eye', { size: 14 }), t('rp.view'))),
       h('p', { class: 'help rp-closing-note' }, t('rp.closing.note')));

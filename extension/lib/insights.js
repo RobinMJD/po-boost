@@ -456,14 +456,20 @@ export function insights(stored, { today, scope = 'mine', period = 'fy', fyStart
     .filter((f) => f.state !== 'gone' && f.state !== 'other' && (!only || f.state === only));
   const facts = counted.filter((f) => inRange(f.date, range));
   const months = monthsOf(range, facts);
-  const seen = entries.map((e) => num(e.firstSeen)).filter(Boolean);
-  const last = entries.map((e) => num(e.lastSeen)).filter(Boolean);
+  // Not Math.min(...all): too many arguments past about 120,000 POs.
+  let since = null;
+  let at = null;
+  for (const e of entries) {
+    const [first, last] = [num(e.firstSeen), num(e.lastSeen)];
+    if (first && (since == null || first < since)) since = first;
+    if (last && (at == null || last > at)) at = last;
+  }
   return {
     range, facts, totals: totalsOf(facts), months: monthly(facts, months), watch: watchList(facts, { today, periods }),
     compare: compare ? yearOverYear(counted, { period: range.period, today, fyStart }) : null,
     dormant: dormantList(counted, { today, months: dormantMonths }),
     coverage: {
-      pos: entries.length, since: seen.length ? Math.min(...seen) : null, at: last.length ? Math.max(...last) : null,
+      pos: entries.length, since, at,
       undated: range.from ? counted.filter((f) => !f.date).length : 0,
       full: fullListAt(stored, company),
     },
