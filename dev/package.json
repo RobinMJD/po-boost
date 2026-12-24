@@ -14,6 +14,6 @@
     "store-assets": "node scripts/store-assets.mjs"
   },
   "devDependencies": {
-    "playwright-core": "1.62.1"
+    "playwright-core": "1.66.1"
   }
 }
