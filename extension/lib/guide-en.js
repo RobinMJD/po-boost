@@ -605,6 +605,8 @@ export const CHAPTERS = [
             '**Read their lines**: PO Boost reads the lines of the year\'s POs in Talentia, a few at a time. Until then, a PO counts in full in the year of its date.',
             '**Import the forecast** later in the year with the same IDs: what is left is then counted from it, and the budget stays.',
             '**Export** saves the figures of the year, or your lines and links as files a colleague can import.',
+            '**Templates**: each import says what the file must contain and gives an empty Excel or CSV template to fill. Its headings are in your language; examples are on a separate sheet of the Excel one, never imported.',
+            '**A CSV file** can use a comma, a semicolon, a tab or |, in any usual encoding. PO Boost shows what it found; if the sample looks wrong, change the separator or the encoding there.',
           ]],
           ['tip', 'On a new PO, pick the budget line on each line: its ID goes into the *Référence externe*, and the PO is linked by itself. On a PO that exists, the link stays in PO Boost: nothing is written to Talentia.'],
         ],
@@ -693,6 +695,11 @@ export const CHAPTERS = [
         id: 'invoice-missing',
         title: 'Close PO says an invoice is missing',
         blocks: [['p', 'More was received than invoiced: wait for the invoice, then close. If no invoice will ever come, **Close anyway…** closes it after a stronger confirmation.']],
+      },
+      {
+        id: 'update',
+        title: '“A new version is ready”',
+        blocks: [['p', 'Your browser has downloaded a new version of PO Boost but cannot install it while PO Boost is open. **Update now** installs it and brings you back to this page; your other PO Boost tabs close. **Ask me again in 10 minutes** waits. It never updates while something is being sent or saved, and says what typed text would be lost.']],
       },
       {
         id: 'session',

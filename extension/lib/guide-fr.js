@@ -599,6 +599,8 @@ export const CHAPTERS = [
             '**Lire leurs lignes** : PO Boost lit dans Talentia les lignes des commandes de l’exercice, quelques-unes à la fois. D’ici là, une commande compte en entier dans l’exercice de sa date.',
             '**Importez la prévision** plus tard dans l’exercice avec les mêmes ID : le reste est alors compté à partir d’elle, et le budget reste.',
             '**Exporter** enregistre les chiffres de l’exercice, ou vos lignes et rattachements dans des fichiers qu’un collègue peut importer.',
+            '**Modèles** : chaque import dit ce que le fichier doit contenir et donne un modèle Excel ou CSV vide à remplir. Ses titres sont dans votre langue ; les exemples sont sur une feuille à part du modèle Excel, jamais importée.',
+            '**Un fichier CSV** peut utiliser la virgule, le point-virgule, la tabulation ou |, dans tout encodage courant. PO Boost affiche ce qu’il a détecté ; si l’aperçu semble faux, changez-y le séparateur ou l’encodage.',
           ]],
           ['tip', 'Sur une nouvelle commande, choisissez la ligne budgétaire de chaque ligne : son ID est mis dans la *Référence externe*, et la commande est rattachée d’elle-même. Sur une commande existante, le rattachement reste dans PO Boost : rien n’est écrit dans Talentia.'],
         ],
@@ -687,6 +689,11 @@ export const CHAPTERS = [
         id: 'invoice-missing',
         title: 'Solder dit qu’une facture manque',
         blocks: [['p', 'Il y a plus de réceptionné que de facturé : attendez la facture, puis soldez. Si aucune facture ne viendra, **Solder quand même…** la solde après une confirmation plus forte.']],
+      },
+      {
+        id: 'update',
+        title: '« Une nouvelle version est prête »',
+        blocks: [['p', 'Votre navigateur a téléchargé une nouvelle version de PO Boost mais ne peut pas l’installer tant que PO Boost est ouvert. **Mettre à jour** l’installe et vous ramène à cette page ; vos autres onglets PO Boost se ferment. **Me le redemander dans 10 minutes** patiente. La mise à jour n’a jamais lieu pendant un envoi ou un enregistrement, et PO Boost dit quel texte saisi serait perdu.']],
       },
       {
         id: 'session',
