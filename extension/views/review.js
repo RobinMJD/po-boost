@@ -30,9 +30,15 @@ function snapshot(draft) {
   return structuredClone(draft);
 }
 
-function linkSent(ctx, from, company, number) {
-  if (!from || !number) return;
-  ctx.links?.link(from, { company: String(company || ''), number: String(number) }).catch((err) => toast(errorText(err), 'bad', 8000));
+// Handed over once, then taken off the send record: a link the user removes later does not come back with "Check status".
+async function linkSent(ctx, journal, from, company, number) {
+  if (!from || !number || !ctx.links) return;
+  try {
+    await ctx.links.link(from, { company: String(company || ''), number: String(number) });
+    await journal.update({ link: null });
+  } catch (err) {
+    toast(errorText(err), 'bad', 8000);
+  }
 }
 
 // Everything PO Boost knows was sent, for duplicate checks: the history, plus send records of other drafts that reached
@@ -468,7 +474,7 @@ export function openReview(ctx, draft, { onFinished, onUseAgain }) {
       await addHistory(entry);
       state.sentRecord = entry;
       // Linked to the PO it was made from, as the user said (1.70): waits in this browser until each can hold the text.
-      linkSent(ctx, link, draft.company, res.poNumber);
+      await linkSent(ctx, journal, link, draft.company, res.poNumber);
       if (!res.reason) {
         await ctx.deleteDraft(draft.id);
         await ctx.startNewDraft();
@@ -487,7 +493,7 @@ export function openReview(ctx, draft, { onFinished, onUseAgain }) {
         state.finished = 'failed';
         showNothingCreated(err, j?.phase === Phase.REJECTED);
       } else {
-        linkSent(ctx, link, draft.company, j.poNumber || err.poNumber);
+        await linkSent(ctx, journal, link, draft.company, j.poNumber || err.poNumber);
         await addHistory({
           id: 'h_' + Date.now().toString(36), draftId: draft.id, poNumber: j.poNumber || err.poNumber || null, sentAt: Date.now(),
           draft: snap, fingerprint: fp, amount: total, status: null, statusLabel: '', phase: Phase.NEEDS_ATTENTION, reason: j.reason || 'after_header',
@@ -822,7 +828,7 @@ export async function checkJournalStatus(ctx, draft) {
       phase: verdict.phase, reason: verdict.reason,
     });
     await patchHistory(draft.id, { poNumber: order.number, status: order.status, statusLabel: order.statusLabel, amount: order.amount, phase: updated.phase, reason: updated.reason });
-    linkSent(ctx, j.link, company, order.number);
+    await linkSent(ctx, journal, j.link, company, order.number);
     toast(t('g.poStatus', { po: order.number, status: order.statusLabel || order.status }), verdict.phase === Phase.DONE ? 'ok' : 'info', 6000);
     return updated;
   } catch (err) {

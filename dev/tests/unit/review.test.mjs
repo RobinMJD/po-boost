@@ -38,6 +38,9 @@ describe('review: Check status (1.93.1)', () => {
     const found = await setUp(attention, { fresh: { orders: [approved] } });
     assert.equal((await checkJournalStatus(found.ctx, draft)).phase, 'done');
     assert.deepEqual(found.linked, [[attention.link, { company: '999001', number: '95501' }]]);
+    // Handed over once: a link the user removed since does not come back with another check.
+    assert.equal((await checkJournalStatus(found.ctx, draft)).phase, 'done');
+    assert.equal(found.linked.length, 1);
   });
 });
 
