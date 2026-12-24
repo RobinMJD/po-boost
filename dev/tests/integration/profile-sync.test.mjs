@@ -182,6 +182,14 @@ describe('sync between two computers (1.85)', () => {
     a.local.data[KEYS.settings] = { lang: 'fr' };
     await a.ps.run('now');
     assert.equal(a.local.data[ORG_KEY].receipts.validationDay, 5);
+
+    // A computer whose file is of format 1 gets them too.
+    const oldRaw = { format: 'po-boost-organization', version: 1, name: 'Example org', talentia: raw.talentia };
+    const oldBase = { source: newSource('file', { label: 'v1.json' }), raw: oldRaw };
+    const d = computer(sync, { [ORG_KEY]: composeOrg([oldBase]).settings, [LAYERS_KEY]: [oldBase] }, clock, 'D');
+    clock.t += H;
+    await d.ps.turnOn();
+    assert.equal(d.local.data[ORG_KEY].receipts?.validationDay, 5);
   });
 
   it('a copy being written elsewhere is left for a minute; one of a newer PO Boost is never overwritten', async () => {

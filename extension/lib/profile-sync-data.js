@@ -18,7 +18,7 @@ import { companiesSetting, companyPicks } from './companies.js';
 import { checkPeriod } from './pace.js';
 import { isPoKey } from './po-key.js';
 import { isEmptyDraft } from './model.js';
-import { ORG_KEY, storedOrgSettings } from './org-config.js';
+import { ORG_KEY, ORG_FORMAT, storedOrgSettings } from './org-config.js';
 import { layersOf, composeOrg, sensitiveOrgChanges, listKey, newSource, MAX_SOURCES } from './org-merge.js';
 import { compareVersions } from './profile-sync.js';
 
@@ -505,10 +505,12 @@ const org = {
         const ids = new Set(layers.map((l) => l.source.id));
         let n = layers.length;
         while (ids.has(`add-${n}`)) n += 1;
-        top = { source: { ...newSource('manual', { role: 'added', id: `add-${n}`, at: new Date(env.now).toISOString() }) }, raw: {} };
+        top = { source: { ...newSource('manual', { role: 'added', id: `add-${n}`, at: new Date(env.now).toISOString() }) }, raw: { format: ORG_FORMAT, version: 2 } };
         layers.push(top);
       }
       for (const l of owned()) if (l !== top) drop(l.raw, field);
+      // The receipts' and budgets' fields need format 2.
+      if (ORG_FIELD_SECTIONS.includes(section)) top.raw.version = 2;
       if (section === 'lineLists') {
         if (!isMap(v) || listKey(v) !== name) continue;
         const lists = Array.isArray(top.raw.lineLists) ? top.raw.lineLists : [];
