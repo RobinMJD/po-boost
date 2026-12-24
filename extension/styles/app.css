@@ -2769,12 +2769,13 @@ button.setup-choice.selected { border-color: var(--primary); background: var(--p
 .settings-page .org-sources li { padding: 2px 0; }
 
 /* Purchase orders' toolbar (1.74.1): row 1 the filters on the left (search, whose with Covering, company, period) and the
-   view tools in one group on the right (one View menu when the list is narrower); row 2 the chips, on one line, scrolled
+   view tools in one group on the right (one View menu when the list is narrower), the controls going under the search when
+   they do not fit beside it (1.92); then the chips, on one line, scrolled
    sideways with a fade; every control 38 px high, centred. */
-.or-toolbar { display: flex; flex-wrap: nowrap; align-items: center; gap: 10px; container-type: inline-size; container-name: ortb; }
-.or-toolbar .tb-filters { display: flex; align-items: center; gap: 10px; flex: 1 1 auto; min-width: 0; }
-.or-toolbar .tb-filters .search { flex: 1 1 260px; min-width: 160px; max-width: 460px; height: 38px; }
-.or-toolbar .tb-controls { display: flex; align-items: center; gap: 8px; flex: none; }
+.or-toolbar { display: flex; flex-wrap: nowrap; align-items: flex-start; gap: 10px; container-type: inline-size; container-name: ortb; }
+.or-toolbar .tb-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; flex: 1 1 auto; min-width: 0; }
+.or-toolbar .tb-filters .search { flex: 1 1 180px; min-width: 160px; max-width: 460px; height: 38px; }
+.or-toolbar .tb-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; flex: 0 1 auto; min-width: 0; }
 .or-toolbar .seg { height: 38px; align-items: center; box-sizing: border-box; }
 .or-toolbar .seg > button, .or-toolbar .seg .menu-wrap > .btn { height: 32px; }
 .or-toolbar .seg .menu-wrap { display: inline-flex; }
@@ -2791,13 +2792,12 @@ button.setup-choice.selected { border-color: var(--primary); background: var(--p
 .or-toolbar .tb-tools > .btn:only-child, .or-toolbar .tb-tools > .menu-wrap:only-child > .btn { border-radius: 10px; }
 .or-toolbar .tb-tools .btn:focus-visible { position: relative; z-index: 1; }
 .or-toolbar .tb-viewmenu-wrap { display: none; flex: none; margin-left: auto; }
-.or-toolbar .vd-chip { flex: none; }
+.or-toolbar .vd-chip { flex: none; min-height: 38px; }
 @container ortb (max-width: 1000px) {
   .or-toolbar .tb-tools { display: none; }
   .or-toolbar .tb-viewmenu-wrap { display: inline-flex; }
 }
 @container ortb (max-width: 640px) {
-  .or-toolbar .tb-filters { flex-wrap: wrap; row-gap: 8px; }
   .or-toolbar .tb-filters .search { flex: 1 1 100%; max-width: none; }
   .or-toolbar .tb-viewmenu-wrap { align-self: flex-end; }
   .or-toolbar .tb-viewmenu .icon:first-child + span { display: none; }
@@ -2812,6 +2812,55 @@ button.setup-choice.selected { border-color: var(--primary); background: var(--p
 .orders-head-actions .plan-import.compact .btn > span:not(.icon) { display: none; }
 .orders-head-actions .plan-import.compact .btn { padding: 0 11px; }
 .orders-head-actions .plan-import[hidden] { display: none; }
+/* Purchase orders' advanced filters (1.92): their button and count, those set as chips on lines of their own (never
+   scrolled out of sight), and their dialog, one block per field. */
+.or-toolbar .af-btn { height: 38px; flex: none; }
+.af-btn.on { border-color: var(--primary); background: var(--primary-50); color: var(--primary-700, var(--primary)); }
+.af-btn .n { min-width: 20px; padding: 1px 6px; border-radius: 999px; background: var(--primary); color: var(--surface); font-size: 11.5px; font-weight: 700; text-align: center; font-variant-numeric: tabular-nums; }
+.af-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: -2px 0 12px; }
+.af-chips[hidden] { display: none; }
+.af-chip { display: inline-flex; align-items: stretch; max-width: 100%; min-height: 30px; border: 1px solid var(--primary); border-radius: 999px; background: var(--primary-50); color: var(--primary-700, var(--primary)); overflow: hidden; }
+.af-chip.off { border-style: dashed; border-color: var(--border); background: var(--surface); color: var(--muted); }
+.af-chip button { border: 0; background: transparent; color: inherit; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+.af-chip-edit { min-width: 0; max-width: 520px; padding: 4px 4px 4px 12px; }
+.af-chip-edit > span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.af-chip-x { flex: none; display: inline-flex; align-items: center; padding: 0 10px 0 6px; }
+.af-chip button:hover { background: color-mix(in srgb, currentColor 10%, transparent); }
+.af-chip button:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; border-radius: 999px; }
+.af-form { display: flex; flex-direction: column; gap: 12px; align-items: stretch; }
+.af-form > .btn { align-self: flex-start; }
+.af-intro { margin: 0; color: var(--text-2); font-size: 13.5px; }
+.af-blocks { display: flex; flex-direction: column; gap: 10px; }
+.af-block { padding: 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
+.af-block-head { display: flex; align-items: center; gap: 8px; }
+.af-block-head .af-field { flex: 1 1 220px; min-width: 0; font-weight: 600; }
+.af-block-head .af-op { flex: 1 1 200px; min-width: 0; }
+.af-block-head .af-op[hidden] { display: none; }
+.af-block-head .btn { flex: none; margin-left: auto; }
+.af-editor:not(:empty) { margin-top: 10px; }
+.af-hint { margin: 6px 0 0; color: var(--muted); font-size: 12.5px; }
+.af-hint:empty { display: none; }
+.af-range { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.af-range .field { margin: 0; }
+.af-values-head { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
+.af-values-head .search { flex: 1 1 auto; min-width: 0; height: 34px; }
+.af-values-head .search[hidden] { display: none; }
+.af-values-head .btn { flex: none; }
+.af-values { max-height: 216px; overflow: auto; overscroll-behavior: contain; border: 1px solid var(--border); border-radius: 10px; padding: 4px; }
+.af-value { display: flex; align-items: center; gap: 10px; min-height: 32px; padding: 2px 10px; border-radius: 7px; cursor: pointer; font-size: 13.5px; }
+.af-value:hover, .af-value:focus-within { background: var(--surface-3); }
+.af-value input { flex: none; width: 16px; height: 16px; margin: 0; accent-color: var(--primary); }
+.af-value .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.af-value .n { flex: none; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.af-values .af-hint { margin: 8px 10px; }
+.af-off[hidden] { display: none; }
+.af-off-row { display: flex; align-items: center; gap: 8px; padding: 6px 0 6px 12px; border-top: 1px solid var(--border); font-size: 13px; }
+.af-count { margin-right: auto; color: var(--text-2); font-size: 13.5px; font-weight: 600; font-variant-numeric: tabular-nums; }
+@media (max-width: 560px) {
+  .af-block-head { flex-wrap: wrap; }
+  .af-block-head .af-field { flex: 1 1 60%; }
+  .af-block-head .af-op { order: 3; flex: 1 1 100%; }
+}
 /* The Finance pages' and Team's filters (1.74.1): one height, centred, the period words pushed to the end. */
 .ov-toolbar { align-items: center; }
 .ov-toolbar .seg { height: 38px; box-sizing: border-box; align-items: center; }

@@ -3,9 +3,10 @@
 // in the settings (`savedViews`), carried by backups with the interface (lib/features.js interfaceOf). Pinned ones show in
 // the menu under Purchase orders and on Home (ui/saved-views.js). Pure functions.
 //   { id, name, pinned, state: { stage, filter, period, scope, marks: { favorites, managed, tags, covered }, search,
-//     columns (null: the stage's as set), sort: { by, dir } | null } }
+//     columns (null: the stage's as set), sort: { by, dir } | null, advanced (1.92, only when set: lib/po-filters.js) } }
 import { STAGES, STAGE_FILTERS } from './stages.js';
 import { PERIODS } from './insights.js';
+import { cleanFilters } from './po-filters.js';
 
 export const VIEW_LIMITS = Object.freeze({ views: 20, name: 40, search: 80, tags: 20, covered: 10, columns: 60 });
 
@@ -20,6 +21,8 @@ export function viewState(v) {
   const stage = STAGES.includes(s.stage) ? s.stage : 'active';
   const marks = isMap(s.marks) ? s.marks : {};
   const sort = isMap(s.sort) && typeof s.sort.by === 'string' && s.sort.by.length <= 40 && (s.sort.dir === 'asc' || s.sort.dir === 'desc') ? { by: s.sort.by, dir: s.sort.dir } : null;
+  // Only when there are some: a view saved before 1.92 reads, and is kept, as it was.
+  const advanced = cleanFilters(s.advanced);
   return {
     stage,
     filter: STAGE_FILTERS[stage]?.includes(s.filter) ? s.filter : null,
@@ -29,6 +32,7 @@ export function viewState(v) {
     search: text(s.search, VIEW_LIMITS.search),
     columns: Array.isArray(s.columns) && s.columns.length && s.columns.length <= VIEW_LIMITS.columns ? strings(s.columns, VIEW_LIMITS.columns) : null,
     sort,
+    ...(advanced.length ? { advanced } : {}),
   };
 }
 

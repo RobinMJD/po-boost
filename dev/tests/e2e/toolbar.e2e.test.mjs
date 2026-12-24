@@ -93,6 +93,31 @@ test('the toolbar at 1280, 1600 and 2560 px: at most two rows, one height, the c
   assert.deepEqual(scriptErrors, []);
 });
 
+test('nothing of the toolbar over its neighbour or cut at the right, on the tabs with a period too, in both languages (1.92)', { timeout: 120000 }, async () => {
+  const bad = () => app.evaluate(() => {
+    const bar = document.querySelector('[data-testid="orders-toolbar"]');
+    const right = bar.getBoundingClientRect().right;
+    const els = [...bar.querySelectorAll('button, input, select, .vd-chip')].filter((e) => e.offsetParent && !e.closest('.menu')).map((e) => ({ e, id: e.dataset.testid, r: e.getBoundingClientRect() }));
+    const over = (a, b) => Math.min(a.right, b.right) - Math.max(a.left, b.left) > 2 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 2;
+    return els.flatMap((a, i) => [
+      ...(a.r.right > right + 1 ? [`${a.id} cut`] : []),
+      ...els.slice(i + 1).filter((b) => !a.e.contains(b.e) && !b.e.contains(a.e) && over(a.r, b.r)).map((b) => `${a.id} over ${b.id}`)]);
+  });
+  await app.getByTestId('nav-orders').click();
+  for (const lang of ['fr', 'en']) {
+    await app.getByTestId(`lang-${lang}`).click();
+    for (const tab of ['active', 'closed', 'all']) {
+      await app.getByTestId(`stage-${tab}`).click();
+      for (const width of [800, 1024, 1280, 1440]) {
+        await app.setViewportSize({ width, height: 1000 });
+        await app.waitForFunction((w) => window.innerWidth === w, width);
+        await app.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        assert.deepEqual(await bad(), [], `${lang}, ${tab}, ${width} px`);
+      }
+    }
+  }
+});
+
 test('wide screens (1.86.1): lists take all the width, a PO list of many columns fits; settings keep a reading width; a PO wider', async () => {
   await app.evaluate(() => window.__poBoost.saveSettings({ columns: { all: ['number', 'description', 'supplier', 'amount', 'date', 'status', 'received', 'remaining', 'invoiced'] } }));
   const widthOf = () => app.evaluate(() => {

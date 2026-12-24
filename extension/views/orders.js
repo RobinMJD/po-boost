@@ -49,6 +49,8 @@ import { outboxDialog, waitingResults } from '../ui/service-actions.js';
 import { serviceName } from '../lib/services.js';
 import { personMatch, posOfParam } from '../lib/service-popup.js';
 import { linksCount, linkedText } from '../ui/links.js';
+import { cleanFilters, filterTest, appliesTo } from '../lib/po-filters.js';
+import { openAdvancedFilters, advancedChips, fieldReader, fieldLabel, filterText } from '../ui/advanced-filters.js';
 
 // Purchase orders (1.24): every PO in one place, by stage (lib/stages.js), each stage showing what matters there.
 //   Drafts       started in PO Boost, not sent yet (this browser)
@@ -108,6 +110,11 @@ export function renderOrders(ctx, root) {
   let local = null;
   // Show only favorites and/or some tags, the POs managed, those of some colleagues covered for (kept for this browser tab).
   let marksFilter = null;
+  // The advanced filters (1.92, lib/po-filters.js), kept for this browser tab, as favorites and tags are; each applies on
+  // the tabs that have its field.
+  let advanced = (() => { try { return cleanFilters(JSON.parse(sessionStorage.getItem('orders.advanced') || '[]')); } catch { return []; } })();
+  // What they say of each row, by stage: read once, until they or what the rows come from changes.
+  let advancedSeen = null;
   let renderSeq = 0;
   // When renderAll last began reading the browser's data (performance.now()).
   let readAt = 0;
@@ -133,6 +140,7 @@ export function renderOrders(ctx, root) {
   const filterBar = h('div');
   const marksBar = h('div');
   const filterRow = h('div', { class: 'filter-row', 'data-testid': 'orders-chips' }, filterBar, marksBar);
+  const advancedRow = h('div', { class: 'af-chips', role: 'group', 'aria-label': t('af.title'), 'data-testid': 'af-chips', hidden: true });
   const notices = h('div');
   const bulkEl = h('div', { class: 'bulk-host', 'data-testid': 'bulk-host' });
   const body = h('div', { class: 'orders-body' });
@@ -310,7 +318,7 @@ export function renderOrders(ctx, root) {
   // The page's actions (1.74.1): Refresh, Import receipt plan (Active), then its main one.
   const headActions = h('div', { class: 'orders-head-actions' }, refreshBtn, planImport, receiveMonthBtn);
   const headEl = h('div', { class: 'orders-head' }, titleEl, tabsEl, headActions);
-  root.append(headEl, toolbar, filterRow, notices, vdocBanner, bulkEl, body);
+  root.append(headEl, toolbar, filterRow, advancedRow, notices, vdocBanner, bulkEl, body);
 
   // The title and the stages on one line: when they would not fit, the stages lose their icons. (New purchase order is
   // the menu's, and VDoc is a PO's link: 1.35.)
@@ -517,12 +525,63 @@ export function renderOrders(ctx, root) {
     const d = r.o.date || '';
     return !!d && (!rangeOf.from || d >= rangeOf.from) && (!rangeOf.to || d <= rangeOf.to);
   };
-  const inStage = (rows, id, dated = true) => {
+  // `filters`: the advanced filters applied (those set; [] for none).
+  const inStage = (rows, id, dated = true, filters = advanced) => {
     let shown = id === 'all' ? rows : rows.filter((r) => r.stage === id);
     const inCompanies = pickTest(companiesOn());
     if (inCompanies) shown = shown.filter((r) => inCompanies(r.o.company));
-    return dated && periodOn(id) ? shown.filter(inPeriod) : shown;
+    if (dated && periodOn(id)) shown = shown.filter(inPeriod);
+    const passes = filters === advanced ? advancedTest(id) : filterTest(filters, id, fieldReader(ctx));
+    return passes ? shown.filter(passes) : shown;
   };
+  function advancedTest(id) {
+    if (!advanced.length) return null;
+    if (advancedSeen?.of !== advanced || advancedSeen.owners !== ctx.owners) advancedSeen = { of: advanced, owners: ctx.owners, stages: new Map() };
+    if (!advancedSeen.stages.has(id)) {
+      const test = filterTest(advanced, id, fieldReader(ctx));
+      const seen = new WeakMap();
+      advancedSeen.stages.set(id, test && ((r) => {
+        if (!seen.has(r)) seen.set(r, test(r));
+        return seen.get(r);
+      }));
+    }
+    return advancedSeen.stages.get(id);
+  }
+  // Those that apply on the tab shown.
+  const advancedOn = () => (stage === 'drafts' ? [] : advanced.filter((f) => appliesTo(f, stage)));
+  const keepAdvanced = (next) => {
+    advanced = next;
+    if (next.length) sessionStorage.setItem('orders.advanced', JSON.stringify(next));
+    else sessionStorage.removeItem('orders.advanced');
+  };
+  const setAdvanced = (next) => {
+    keepAdvanced(next);
+    paint();
+  };
+  const editAdvanced = (field = null) => openAdvancedFilters(ctx, {
+    stage, filters: advanced, field, onApply: setAdvanced,
+    rowsFor: (filters) => inStage(rowsNow(), stage, true, filters).filter((r) => !quick || r.filters.has(quick)).filter(rowMatches),
+  });
+  const advancedCount = h('span', { class: 'n' });
+  const advancedBtn = h('button', { type: 'button', class: 'btn af-btn', 'data-testid': 'orders-advanced', 'aria-haspopup': 'dialog', onclick: () => editAdvanced() }, icon('filter', { size: 16 }), h('span', { class: 'lb' }, t('af.title')), advancedCount);
+  function renderAdvanced() {
+    const n = stage === 'drafts' ? 0 : advanced.length;
+    advancedBtn.classList.toggle('on', n > 0);
+    advancedBtn.title = n ? tn('af.tipOn', n) : t('af.tip');
+    advancedCount.textContent = n ? String(n) : '';
+    advancedCount.hidden = !n;
+    advancedRow.hidden = !n;
+    advancedRow.replaceChildren(...(n ? advancedChips(ctx, {
+      filters: advanced, stage, onEdit: editAdvanced,
+      onRemove: (field) => {
+        const i = advanced.findIndex((f) => f.field === field);
+        setAdvanced(advanced.filter((f) => f.field !== field));
+        const next = advanced[i] || advanced[i - 1];
+        ((next && advancedRow.querySelector(`[data-testid="af-remove-${next.field}"]`)) || advancedBtn).focus();
+      },
+      onClear: () => { setAdvanced([]); advancedBtn.focus(); },
+    }) : []));
+  }
   // What a stage shows from Talentia's lists is known once they are read; Drafts and Closed come from this browser.
   const fromTalentia = (id) => id === 'approval' || id === 'active' || id === 'all';
 
@@ -588,9 +647,9 @@ export function renderOrders(ctx, root) {
     paint();
   };
   // What "Reset filters" sets back (1.66): Mine or everyone's as Settings & help says, every period, no quick filter,
-  // favorites, tags, colleague or search; the choices remembered forgotten.
+  // favorites, tags, colleague, advanced filter (1.92) or search; the choices remembered forgotten.
   const scopeDefault = () => (ctx.settings.colleagues === true ? 'all' : 'mine');
-  const filtered = () => scope !== scopeDefault() || period !== 'all' || !!quick || !!search.trim() || filtering(shownFilter()) || companyOn() || remembers('orders.scope', 'orders.period');
+  const filtered = () => scope !== scopeDefault() || period !== 'all' || !!quick || !!search.trim() || filtering(shownFilter()) || companyOn() || (stage !== 'drafts' && advanced.length > 0) || remembers('orders.scope', 'orders.period');
   // What an export of the list says before it is saved (1.92, ui/export-scope.js): the filters that limit it, in words (whose,
   // the period and the companies said even while all count), and why POs may be missing from it.
   function exportScope() {
@@ -609,6 +668,7 @@ export function renderOrders(ctx, root) {
         { id: 'only', label: t('xw.only'), value: only.join(', ') },
         { id: 'tags', label: t('xw.tags'), value: names.join(', ') },
         { id: 'covered', label: t('xw.covered'), value: f.covered.map((c) => nameOfLogin(c)).join(', ') },
+        ...advancedOn().map((x) => ({ id: `af-${x.field}`, label: fieldLabel(x.field), value: filterText(ctx, x, { max: 10 }) })),
       ].filter((x) => x.value),
       missing: missingReasons(ctx, { full: lists().closed?.at ?? null, needsFull: readsClosed(stage), company: pickedScope(companiesOn(), ctx.scope?.() || '') }),
     };
@@ -625,6 +685,7 @@ export function renderOrders(ctx, root) {
     searchInput.value = '';
     marksFilter = { favorites: false, managed: false, tags: [], covered: [] };
     saveFilters('orders.marks', marksFilter);
+    keepAdvanced([]);
     keepAddress();
     paint();
     searchInput.focus();
@@ -633,6 +694,7 @@ export function renderOrders(ctx, root) {
   // The view as shown now (1.66, lib/saved-views.js): what a view saved keeps.
   const currentState = () => viewState({
     stage, filter: quick, period, scope, marks: shownFilter(), search, columns: stage === 'drafts' ? null : pendingColumns?.stage === stage ? pendingColumns.columns : columnsOf(ctx.settings, stage), sort: sorters[stage]?.state || null,
+    advanced: stage === 'drafts' ? [] : advanced,
   });
   // A view saved, shown as saved: its stage, filters, period, scope, search, order and columns (the stage's columns as
   // set: kept as the view's).
@@ -648,6 +710,7 @@ export function renderOrders(ctx, root) {
     searchInput.value = v.search;
     marksFilter = { ...v.marks };
     saveFilters('orders.marks', marksFilter);
+    keepAdvanced(v.advanced || []);
     sorters[stage]?.set(v.sort);
     remember('orders.stage', stage);
     remember('orders.scope', scope);
@@ -887,7 +950,7 @@ export function renderOrders(ctx, root) {
     // Long lists (1.66): ROWS_STEP rows drawn, ROWS_STEP more as the list scrolls near its end, or all at once; as many as
     // before when the same list is drawn again (its data read again), ROWS_STEP again for another list or order. Search,
     // filters, counts, the selection, Copy and Export cover every row, drawn or not.
-    const sig = JSON.stringify([id, quick, words(), shownFilter(), scope, period, sorter.state]);
+    const sig = JSON.stringify([id, quick, words(), shownFilter(), scope, period, sorter.state, advanced]);
     if (sig !== drawn.sig) Object.assign(drawn, { sig, count: ROWS_STEP });
     const tbody = h('tbody', null, ...ordered.slice(0, drawn.count).map(rowEl));
     const more = h('tr', { class: 'more-row', 'data-testid': 'orders-more' }, h('td', { colspan: String(cols.length + 2) },
@@ -1062,7 +1125,7 @@ export function renderOrders(ctx, root) {
     toolsGroup.replaceChildren(...tools);
     toolbar.replaceChildren(...[
       h('div', { class: 'tb-filters', role: 'group', 'aria-label': t('or.filtersGroup') }, searchInput,
-        h('div', { class: 'tb-controls' }, talentia ? scopeSeg : null, companies ? companyEl : null, dated ? periodEl : null)),
+        h('div', { class: 'tb-controls' }, talentia ? scopeSeg : null, companies ? companyEl : null, dated ? periodEl : null, talentia ? advancedBtn : null)),
       stage === 'approval' || stage === 'all' ? vdocChip : null,
       toolsGroup, viewMenu.wrap,
     ].filter(Boolean));
@@ -1080,7 +1143,7 @@ export function renderOrders(ctx, root) {
   // Refresh's words: Reading… while read; else how old the list shown is, tinted when it is as last read (not live yet).
   function drawRefresh() {
     const reading = loading || refreshBtn.dataset.busy === '1' || service.state.status === 'connecting';
-    const kept = stage !== 'drafts' && inStage(tabRows, stage).some((r) => r.stale);
+    const kept = stage !== 'drafts' && inStage(tabRows, stage, true, []).some((r) => r.stale);
     const at = kept ? lists().keptAt : service.ordersAt || lists().keptAt;
     const age = ageOf(at);
     refreshBtn.dataset.state = reading ? 'reading' : kept ? 'old' : 'fresh';
@@ -1242,15 +1305,21 @@ export function renderOrders(ctx, root) {
     requestAnimationFrame(fitHead);
     const parts = [];
     if (!visible.length) {
+      // What the advanced filters hide (1.92): said first, the whole of them removed one click away.
+      const base = advancedOn().length ? inStage(rows, stage, true, []) : all;
+      const masked = base === all ? 0 : base.filter((r) => !quick || r.filters.has(quick)).filter(rowMatches).length;
       // What the period hides (1.65): said, All periods one click away.
       const hidden = periodOn(stage) ? inStage(rows, stage, false).filter((r) => !quick || r.filters.has(quick)).filter(rowMatches).length : 0;
-      if (hidden) {
+      if (masked) {
+        parts.push(card(empty(tn('af.hidden', masked), 'filter',
+          h('button', { type: 'button', class: 'btn sm', 'data-testid': 'af-clear-empty', onclick: () => { setAdvanced([]); advancedBtn.focus(); } }, t('af.clear')), elsewhere(rows))));
+      } else if (hidden) {
         parts.push(card(empty(t('or.periodNone', { period: periodSelect.selectedOptions[0]?.textContent || t(`ov.period.${period}`, { name: '' }) }), 'calendar',
           h('button', { type: 'button', class: 'btn sm', 'data-testid': 'period-all-empty', onclick: () => setPeriod('all') }, t('or.periodAll')))));
-      } else if (quick && all.length) {
+      } else if (quick && base.length) {
         parts.push(card(empty(t('or.filterNone', { filter: t(`or.f.${quick}`) }), 'filter',
           h('button', { type: 'button', class: 'btn sm', 'data-testid': 'quick-all-empty', onclick: () => setQuick(null) }, t('or.f.all')))));
-      } else if (words() && all.length) {
+      } else if (words() && base.length) {
         parts.push(card(empty(t('or.noMatch', { q: search.trim() }), 'search', elsewhere(rows))));
       } else if (filtering(shownFilter())) {
         parts.push(card(empty(t('mk.noneMatch'), 'search',
@@ -1345,6 +1414,7 @@ export function renderOrders(ctx, root) {
     service.ordersComplete, service.receptionListOk, loading, scope, marksFilter, todayIso(), ctx.keptLists, service.receptionLoading];
   function keepRows(rows) {
     built = { rows, from: rowSources() };
+    advancedSeen = null;
     stagesSeen = stageSignature(rows);
     return rows;
   }
@@ -1362,6 +1432,7 @@ export function renderOrders(ctx, root) {
       renderTabs(rows);
       renderToolbar();
       renderFilters(rows);
+      renderAdvanced();
       placeHelp();
       renderNotices();
       body.replaceChildren(...stageBody(rows));
@@ -1397,7 +1468,7 @@ export function renderOrders(ctx, root) {
   function checkPerson(rows) {
     if (!person || person.checked || stage !== 'active' || !stageReady('active') || keptAt() != null) return;
     person.checked = true;
-    if (personOn() && !inStage(rows, 'active').some(rowMatches)) {
+    if (personOn() && !inStage(rows, 'active', true, []).some(rowMatches)) {
       person.none = true;
       if (search === person.who) {
         search = '';
@@ -1441,6 +1512,8 @@ export function renderOrders(ctx, root) {
   // what VDoc said (sorting, export); the Approver and Waiting columns, which say it too, are drawn again when shown or
   // sorting the list (1.64.1).
   const VDOC_COLUMNS = ['approver', 'waiting'];
+  // The advanced filters on what VDoc says: the list is filtered again.
+  const VDOC_FILTERS = [...VDOC_COLUMNS, 'approval', 'month', 'closed', 'status'];
   const onVdocChange = () => {
     if (destroyed || !local) return;
     const fresh = buildRows();
@@ -1450,7 +1523,12 @@ export function renderOrders(ctx, root) {
     }
     const lives = new Map(fresh.map((r) => [r.key, r.life]));
     for (const r of built.rows) if (lives.has(r.key)) r.life = lives.get(r.key);
+    advancedSeen = null;
     const sortedBy = sorters[stage]?.state?.by;
+    if (advanced.some((f) => VDOC_FILTERS.includes(f.field))) {
+      paint();
+      return;
+    }
     if (stage !== 'drafts' && VDOC_COLUMNS.some((id) => sortedBy === id || columnsOf(ctx.settings, stage).includes(id))) {
       paint();
       return;
