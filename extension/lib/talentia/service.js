@@ -1543,14 +1543,16 @@ export class TalentiaService extends EventTarget {
     const now = { ...(before || {}), ...row, source, mine: before?.mine ?? isMine(row, this.state.requester) };
     this.forgetDetails(now);
     this.rowsAt.set(this.detailKey(now), Date.now());
+    // The lists to receive and in entry or approval are held together (`orders`).
+    const open = source === 'reception' || source === 'entry';
     if (this.orders) {
       const others = this.orders.filter((o) => !same(o));
-      this.orders = source === 'reception' ? [...others, now] : others;
+      this.orders = open ? [...others, now] : others;
       this.dispatchEvent(new CustomEvent('orders', { detail: this.orders }));
     }
     if (this.closedOrders?.orders && (source === 'received' || source === 'closed' || this.closedOrders.orders.some(same))) {
       const others = this.closedOrders.orders.filter((o) => !same(o));
-      this.closedOrders = { ...this.closedOrders, orders: source === 'reception' ? others : [...others, now] };
+      this.closedOrders = { ...this.closedOrders, orders: open ? others : [...others, now] };
       this.dispatchEvent(new CustomEvent('closed', { detail: this.closedOrders }));
     }
     return now;

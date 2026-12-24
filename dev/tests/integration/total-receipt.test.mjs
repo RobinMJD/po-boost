@@ -193,4 +193,13 @@ describe('a PO read again after a write from its page (1.77, rereadOrder)', () =
     await mock.setScenario({ listFailures: { ENRDE: 50, ENGDE: 50 } });
     assert.equal(await service.rereadOrder(order('97802')), null);
   });
+
+  it('keeps a PO still awaiting approval in the lists held', async (t) => {
+    const waiting = approved({ numeroEngagement: '97803', statusEngagement: '8', montantEngage: 1200, montantReception: 0, lines: [{ quantite: 1, prixUnitaire: 1200, montantHT: 1200 }] });
+    const { service, order } = await connected(t, { orders: [...ORDERS, waiting] });
+    assert.equal(order('97803').source, 'entry');
+    const now = await service.rereadOrder(order('97803'));
+    assert.equal(now.source, 'entry');
+    assert.equal(order('97803')?.status, '8', 'still listed');
+  });
 });
