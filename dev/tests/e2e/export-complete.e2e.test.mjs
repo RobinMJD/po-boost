@@ -105,7 +105,11 @@ test('Talentia\'s full list not read in full: a report, the finance pack and the
   // Purchase orders: only the tabs holding POs of that list.
   await app.getByTestId('nav-orders').click();
   for (const [stage, n] of [['closed', 1], ['active', 0]]) {
-    await app.getByTestId(`stage-${stage}`).click();
+    // Again when the list was drawn anew under the click.
+    await until(async () => {
+      await app.getByTestId(`stage-${stage}`).click();
+      return await app.getByTestId(`stage-${stage}`).getAttribute('aria-selected') === 'true';
+    }, { what: `the ${stage} tab` });
     await app.getByTestId('orders-export').click();
     const orders = app.getByTestId('orders-export-dialog');
     await orders.waitFor();

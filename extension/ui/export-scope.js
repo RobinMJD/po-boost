@@ -19,11 +19,13 @@ export function missingReasons(ctx, { full = null, needsFull = true, company = '
   const failed = connected && service.closedOrders?.company === service.scope && service.closedOrders.ok === false;
   const out = [];
   if (needsFull && !full) out.push(t(reading ? 'inc.reading' : failed ? 'inc.failed' : connected ? 'inc.never' : 'inc.signedOut'));
-  else if (needsFull && failed && !reading) out.push(t('inc.failedSince', { at: displayDateTime(full, getLanguage()) }));
+  else if (needsFull && failed) out.push(t('inc.failedSince', { at: displayDateTime(full, getLanguage()) }));
   const picked = scopeCompanies(company);
   const saved = (p) => !picked.length || !p.companies.length || p.companies.some((c) => picked.includes(c));
-  // The full list being read, or failed: said above, rather than how it was read before.
-  const partial = partialOf(currentReads(ctx)).filter((p) => (!p.full || (needsFull && !reading && !failed)) && saved(p));
+  // The full list failed, or being read for the first time: said above. Read in part, then being read again (1.93): still in
+  // part until it ends.
+  const said = failed || (reading && !full);
+  const partial = partialOf(currentReads(ctx)).filter((p) => (!p.full || (needsFull && !said)) && saved(p));
   return [...out, ...partial.map(partialText)];
 }
 
