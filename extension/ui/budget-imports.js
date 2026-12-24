@@ -7,8 +7,9 @@ import { displayNumber } from '../lib/format.js';
 import * as store from '../lib/store.js';
 import { BOOK_KEYS, BOOK_LIMITS, bookOf, linksOf, withLinks } from '../lib/budget-book.js';
 import {
-  FILE_LIMITS, readBudgetRows, headerIndexOf, tableFrom, guessLineMapping, guessLinkMapping, valuesIn, planLines, planLinks,
+  FILE_LIMITS, SEPARATORS, readBudgetRows, headerIndexOf, tableFrom, guessLineMapping, guessLinkMapping, valuesIn, planLines, planLinks,
 } from '../lib/budget-import.js';
+import { ENCODINGS, hasUnreadable } from '../lib/text-encoding.js';
 import { IMPORT_COLUMNS, templateColumns, templateCsv, templateXlsx } from '../lib/budget-templates.js';
 import { csvFormatOf } from '../lib/csv.js';
 import { XLSX_TYPE } from '../lib/xlsx.js';
@@ -38,6 +39,34 @@ function templateHelp(ctx, kind) {
   return { el, fold: () => { about.open = false; } };
 }
 
+const SAMPLE_ROWS = 5;
+const encodingWords = ([, code, region]) => (region ? `${t(`bb.read.enc.${region}`)} (${code})` : code);
+
+// How a CSV file was read, each part changeable by hand, and a sample of what that gives. `show`: whether the part is open.
+// `pick({ separator } or { encoding })`: read again with that choice.
+function readHelp(csv, table, { show, onToggle, pick }) {
+  const separators = SEPARATORS.includes(csv.separator) ? SEPARATORS : [...SEPARATORS, csv.separator];
+  const encoding = ENCODINGS.find(([id]) => id === csv.encoding);
+  const select = (id, values, value, words) => h('div', { class: 'field' }, h('label', { for: `bb-read-${id}` }, t(`bb.read.${id}`)),
+    h('select', { class: 'input', id: `bb-read-${id}`, 'data-testid': `bb-read-${id}`, onchange: (e) => pick(id, values[Number(e.target.value)]) },
+      ...values.map((v, i) => h('option', { value: String(i), selected: v === value }, words(v)))));
+  // Rows that show a wrong encoding first: unreadable characters, then accented ones.
+  const rank = (r) => { const s = r.cells.join(''); return hasUnreadable(s) ? 0 : /[^\u0000-\u007f]/.test(s) ? 1 : 2; };
+  const rows = table.rows.map((r) => [rank(r), r]).sort((a, b) => a[0] - b[0]).slice(0, SAMPLE_ROWS).map((x) => x[1]).sort((a, b) => a.n - b.n);
+  const seen = (s) => s.replace(/[\u0000\u0080-\u009f]/g, '\ufffd');
+  return h('details', { class: 'bb-check bb-read', open: show, 'data-testid': 'bb-read', ontoggle: (e) => onToggle(e.target.open) },
+    h('summary', { 'data-testid': 'bb-read-summary' }, t('bb.read.summary', { separator: csv.separator === '\t' ? t('bb.read.tab') : csv.separator, encoding: encoding[1] })),
+    h('div', { class: 'stack' },
+      csv.unsure ? h('p', { class: 'help bb-warn', 'data-testid': 'bb-read-why' }, icon('alert', { size: 14 }), ' ', t(`bb.read.why.${csv.unsure}`)) : null,
+      h('div', { class: 'bl-map' },
+        select('separator', separators, csv.separator, (v) => (SEPARATORS.includes(v) ? t(`bb.read.sep.${SEPARATORS.indexOf(v)}`) : v)),
+        select('encoding', ENCODINGS.map(([id]) => id), csv.encoding, (v) => encodingWords(ENCODINGS.find(([id]) => id === v)))),
+      h('p', { class: 'help' }, t('bb.read.sample')),
+      h('div', { class: 'table-wrap bb-check-list' }, h('table', { class: 'table compact bb-sample', 'data-testid': 'bb-read-sample' },
+        h('thead', null, h('tr', null, h('th', null, t('bb.check.row')), ...table.headers.map((x) => h('th', null, seen(x))))),
+        h('tbody', null, ...rows.map((r) => h('tr', null, h('td', null, String(r.n)), ...r.cells.map((c) => h('td', null, seen(c))))))))));
+}
+
 // The dialog both imports share. `kind`: 'lines' or 'links' (its template). `guess(table)`; `extra(table, mapping, redraw)`
 // → an element or null under the columns; `check(table, mapping)` → { el, count, save() }.
 function importDialog(ctx, { kind, testId, title, text, guess, extra = () => null, check, saveKey, note }) {
@@ -51,6 +80,10 @@ function importDialog(ctx, { kind, testId, title, text, guess, extra = () => nul
   let mapping = {};
   let plan = null;
   let seq = 0;
+  // A CSV's reading: the user's choice for this file, whether that part is open, and whether unreadable characters are accepted.
+  let choice = {};
+  let readOpen = null;
+  let accepted = false;
   const problem = h('p', { class: 'field-error', role: 'alert', 'data-testid': 'bb-import-problem', hidden: true });
   const area = h('div', { class: 'stack bb-import-area' });
   const extraBox = h('div');
@@ -82,7 +115,7 @@ function importDialog(ctx, { kind, testId, title, text, guess, extra = () => nul
     if (missing.length) return result.append(h('p', { class: 'help', 'data-testid': 'bb-import-missing' }, t('bb.imp.choose', { list: missing.map((f) => t(`bb.map.${f.id}`)).join(', ') })));
     plan = check(table, mapping);
     result.append(plan.el);
-    save.disabled = !plan.count;
+    save.disabled = !plan.count || (!!file.csv?.bad && !accepted);
     save.lastElementChild.textContent = plan.count ? tn(saveKey, plan.count) : t('bb.imp.save');
     return undefined;
   };
@@ -104,14 +137,17 @@ function importDialog(ctx, { kind, testId, title, text, guess, extra = () => nul
     const sheetSelect = file.sheets.length > 1 ? select('sheet', String(file.sheet), file.sheets.map((x, i) => [String(i), x]), (v) => read(Number(v)), t('bb.imp.sheet')) : null;
     const headerSelect = select('header', String(header), file.rows.slice(0, FILE_LIMITS.headerRows).map((r, i) => [String(i), t('bb.imp.headerRow', { n: r.n, text: r.cells.filter(Boolean).slice(0, 3).join(' · ').slice(0, 60) })]),
       (v) => { header = Number(v); useTable(); }, t('bb.imp.header'));
+    const reading = file.csv ? readHelp(file.csv, table, { show: readOpen ?? !!file.csv.unsure, onToggle: (open) => { readOpen = open; }, pick }) : null;
+    const accept = file.csv?.bad ? h('label', { class: 'pref-check' }, h('input', { type: 'checkbox', checked: accepted, 'data-testid': 'bb-read-accept', onchange: (e) => { accepted = e.target.checked; recheck(); } }),
+      h('span', null, t('bb.read.accept'))) : null;
     if (!table.rows.length) {
-      // Nothing to map: only the choices that could lead to rows (another sheet, another row of headings).
-      clear(area).append(h('div', { class: 'bl-map' }, sheetSelect, file.rows.length > 1 ? headerSelect : null), result);
+      // Nothing to map: only the choices that could lead to rows (another reading, sheet or row of headings).
+      clear(area).append(...[reading, accept, h('div', { class: 'bl-map' }, sheetSelect, file.rows.length > 1 ? headerSelect : null), result].filter(Boolean));
       clear(extraBox);
       recheck();
       return;
     }
-    clear(area).append(
+    clear(area).append(...[reading, accept].filter(Boolean),
       h('div', { class: 'bl-map' }, sheetSelect, headerSelect),
       h('p', { class: 'help' }, t('bb.imp.mapHelp')),
       h('div', { class: 'bl-map' }, ...fields.map((f) => select(f.id, mapping[f.id] == null ? '' : String(mapping[f.id]), [['', t(f.optional ? 'bb.imp.noColumn' : 'bb.imp.pickColumn')], ...columns], (v) => {
@@ -123,12 +159,19 @@ function importDialog(ctx, { kind, testId, title, text, guess, extra = () => nul
     redrawExtra();
     recheck();
   }
+  async function pick(part, value) {
+    choice = { ...choice, [part]: value };
+    readOpen = true;
+    await read(file.sheet);
+    area.querySelector(`#bb-read-${part}`)?.focus();
+  }
   async function read(sheet = 0) {
     const mine = ++seq;
     say('');
     save.disabled = true;
+    accepted = false;
     try {
-      const got = await readBudgetRows(bytes, { sheet });
+      const got = await readBudgetRows(bytes, { sheet, ...choice });
       if (mine !== seq) return;
       file = got;
     } catch (err) {
@@ -154,6 +197,8 @@ function importDialog(ctx, { kind, testId, title, text, guess, extra = () => nul
       }
       name = f.name;
       bytes = new Uint8Array(await f.arrayBuffer());
+      choice = {};
+      readOpen = null;
       await read();
     },
   });

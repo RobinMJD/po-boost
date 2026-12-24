@@ -10,6 +10,7 @@ import { amountOf, lineRefOf } from './budget-ledger.js';
 import { BOOK_LIMITS, bookOf, bookLineOf, linksOf, partsOf, idKey, cleanText } from './budget-book.js';
 import { isPoKey, poKey } from './po-key.js';
 import { templateMapping } from './budget-templates.js';
+import { decodeBytes, detectEncoding, hasUnreadable } from './text-encoding.js';
 
 export const FILE_LIMITS = Object.freeze({ rows: 25000, cols: 200, bytes: 10 * 1024 * 1024, headerRows: 20 });
 
@@ -18,17 +19,10 @@ const fold = (s) => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g,
 
 // ---------------------------------------------------------------- reading a file
 
-// A CSV's rows, each with its number ([{ n, cells }]; empty rows left out, but counted): its separator (";", ",", or a tab)
-// the one most of its first lines have as many of, outside quotes (amounts may hold commas too); quoted cells with doubled quotes and line breaks.
-export function parseCsvRows(input, { maxRows = FILE_LIMITS.rows, maxCols = FILE_LIMITS.cols } = {}) {
-  const s = String(input ?? '').replace(/^\ufeff/, '');
-  const head = s.slice(0, 20000).split(/\r?\n/).filter((l) => l.trim()).slice(0, 10).map((l) => l.replace(/"[^"]*"/g, ''));
-  const steady = (sep) => {
-    const times = new Map();
-    for (const n of head.map((l) => l.split(sep).length - 1)) if (n) times.set(n, (times.get(n) || 0) + 1);
-    return [...times].sort((a, b) => b[1] - a[1] || b[0] - a[0])[0] || [0, 0];
-  };
-  const [sep] = [';', '\t', ','].map((x) => [x, ...steady(x)]).sort((a, b) => b[2] - a[2] || b[1] - a[1])[0];
+export const SEPARATORS = Object.freeze([';', ',', '\t', '|']);
+
+// Rows cut at `sep`: quoted cells with doubled quotes and line breaks.
+function cutRows(s, sep, maxRows, maxCols) {
   const rows = [];
   let n = 0;
   let row = [];
@@ -60,25 +54,59 @@ export function parseCsvRows(input, { maxRows = FILE_LIMITS.rows, maxCols = FILE
   return { rows, more };
 }
 
-// A file's rows: { sheets, sheet, rows: [{ n, cells }], more }. Throws { code: 'tooLarge' | 'unreadable' }.
-export async function readBudgetRows(bytes, { sheet = 0 } = {}) {
+// The separator most of the first rows have as many of. "," and "|" must be seen somewhere else than between two digits:
+// there they are a decimal mark, or part of a PO's key. `unsure`: two fit as well, or one is in a row or so only.
+function separatorOf(s) {
+  const cut = s.length > 65536;
+  const head = s.slice(0, 65536);
+  const fits = [';', '\t', ',', '|'].map((sep) => {
+    const rows = cutRows(head, sep, 30, FILE_LIMITS.cols).rows;
+    if (cut && rows.length > 1 && rows.length < 30) rows.pop();
+    const counts = new Map();
+    for (const r of rows) if (r.cells.length > 1) counts.set(r.cells.length, (counts.get(r.cells.length) || 0) + 1);
+    const [width, times] = [...counts].sort((a, b) => b[1] - a[1] || b[0] - a[0])[0] || [0, 0];
+    const plain = sep === ';' || sep === '\t' || rows.some((r) => r.cells.length > 1 && r.cells.some((c, i) => i && !(/\d$/.test(r.cells[i - 1]) && /^\d/.test(c))));
+    return { sep, width, times, plain, ok: plain && times > 0 && (times > 1 || times * 2 >= rows.length || width > 2) };
+  });
+  const [best, next] = fits.filter((f) => f.ok).sort((a, b) => b.times - a.times || b.width - a.width);
+  if (!best) return { separator: ';', unsure: fits.some((f) => f.plain && f.times > 0) };
+  return { separator: best.sep, unsure: !!next && next.times === best.times && next.width === best.width };
+}
+
+// A CSV's rows, each with its number ([{ n, cells }]; empty rows left out, but counted), and the separator used: the one
+// given, else the one Excel's first line "sep=;" names (not a row), else the one found (separatorOf).
+export function parseCsvRows(input, { separator = null, maxRows = FILE_LIMITS.rows, maxCols = FILE_LIMITS.cols } = {}) {
+  let s = String(input ?? '').replace(/^\ufeff/, '');
+  const named = /^"?sep=([^"\r\n])"?[;,\t| ]*(\r\n|\n|\r|$)/i.exec(s);
+  if (named) s = s.slice(named[0].length);
+  const found = separator || named ? { separator: separator || named[1], unsure: false } : separatorOf(s);
+  return { ...cutRows(s, found.separator, maxRows, maxCols), ...found };
+}
+
+// A file's rows: { sheets, sheet, rows: [{ n, cells }], more, csv }. `encoding`, `separator`: chosen by the user for a CSV
+// file, else found. `csv` (CSV only): { encoding, separator, bad: unreadable characters, unsure: null | what to check }.
+// Throws { code: 'tooLarge' | 'unreadable' }.
+export async function readBudgetRows(bytes, { sheet = 0, encoding = null, separator = null } = {}) {
   const refuse = (code) => Object.assign(new Error(code), { code });
   if (!(bytes instanceof Uint8Array) || bytes.length > FILE_LIMITS.bytes) throw refuse('tooLarge');
   let out;
   try {
     if (isXlsx(bytes)) out = await readXlsxSheet(bytes, { sheet, maxRows: FILE_LIMITS.rows, maxCols: FILE_LIMITS.cols });
     else {
-      let s;
-      // UTF-8, else Windows' Western encoding, as Excel saves CSV.
-      try { s = new TextDecoder('utf-8', { fatal: true }).decode(bytes); } catch { s = new TextDecoder('windows-1252').decode(bytes); }
-      if (/\u0000/.test(s.slice(0, 2000))) throw new Error('binary');
-      out = { sheets: [], sheet: 0, ...parseCsvRows(s) };
+      const read = encoding ? { encoding, sure: true } : detectEncoding(bytes);
+      const s = decodeBytes(bytes, read.encoding);
+      if (!encoding && /\u0000/.test(s.slice(0, 2000))) throw new Error('binary');
+      const got = parseCsvRows(s, { separator });
+      const bad = hasUnreadable(s);
+      const unsure = bad ? 'unreadable' : !read.sure ? 'encoding' : got.unsure ? 'separator' : null;
+      out = { sheets: [], sheet: 0, rows: got.rows, more: got.more, csv: { encoding: read.encoding, separator: got.separator, bad, unsure } };
     }
   } catch {
     throw refuse('unreadable');
   }
   const rows = out.rows.map(({ n, cells }) => ({ n, cells: Array.from(cells, (x) => x ?? '') })).filter((r) => r.cells.some((c) => c !== ''));
-  if (!rows.length && out.sheets.length < 2) throw refuse('unreadable');
+  // A choice by hand that gives nothing is shown as it is, to be changed back.
+  if (!rows.length && out.sheets.length < 2 && !encoding && !separator) throw refuse('unreadable');
   return { ...out, rows };
 }
 

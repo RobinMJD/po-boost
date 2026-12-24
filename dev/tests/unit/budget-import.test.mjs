@@ -9,6 +9,7 @@ import { buildXlsx } from '../../../extension/lib/xlsx.js';
 import { IMPORT_COLUMNS, templateColumns, templateCsv, templateXlsx } from '../../../extension/lib/budget-templates.js';
 import { csvFormatOf } from '../../../extension/lib/csv.js';
 import { _dictionaries } from '../../../extension/lib/i18n.js';
+import { ENCODINGS, decodeBytes } from '../../../extension/lib/text-encoding.js';
 
 const bytes = (s) => new TextEncoder().encode(s);
 const tableOf = (csv) => tableFrom(parseCsvRows(csv).rows);
@@ -144,6 +145,112 @@ describe('budget files: the empty templates to start from', () => {
       const how = await readBudgetRows(await templateXlsx(kind, t), { sheet: 1 });
       const mapping = guess[kind](tableFrom(how.rows, headerIndexOf(how.rows)));
       assert.ok(IMPORT_COLUMNS[kind].some((c) => c.required && mapping[c.id] == null), `${kind} ${lang} ${JSON.stringify(mapping)}`);
+    }
+  });
+});
+
+describe('budget files: CSV separators and encodings', () => {
+  // The bytes a program writes `text` with: a legacy encoding is the decoder's table read backwards.
+  function encode(text, encoding) {
+    if (encoding === 'utf-8') return bytes(text);
+    if (encoding.startsWith('utf-16')) {
+      const out = new Uint8Array(Buffer.from(text, 'utf16le'));
+      if (encoding === 'utf-16be') Buffer.from(out.buffer).swap16();
+      return out;
+    }
+    const byte = new Map(Array.from({ length: 128 }, (_, i) => [decodeBytes(new Uint8Array([0x80 + i]), encoding), 0x80 + i]));
+    return new Uint8Array([...text].map((c) => {
+      const b = c.charCodeAt(0) < 0x80 ? c.charCodeAt(0) : byte.get(c);
+      assert.notEqual(b, undefined, `${c} is not in ${encoding}`);
+      return b;
+    }));
+  }
+  const cellsOf = (file) => file.rows.map((r) => r.cells);
+
+  it('finds the separator, whatever the cells and the first lines hold', () => {
+    const cases = [
+      [';', 'ID;Budget\nBL-1;1,50\nBL-2;2,75', ['BL-2', '2,75']],
+      [',', 'ID,Name,Budget\nBL-1,"Desks; chairs\nand lamps",5', ['BL-1', 'Desks; chairs\nand lamps', '5']],
+      ['\t', 'ID\tName\nBL-1\tRun, and build', ['BL-1', 'Run, and build']],
+      ['|', 'ID|Name|Budget\nBL-1|Run, build|5', ['BL-1', 'Run, build', '5']],
+      ['|', 'Test budget\nID|Name\nBL-1|Run', ['BL-1', 'Run']],
+      [';', 'Budget; made up\nID;Name;Budget\nBL-1;Run;5\nBL-2;Build;6', ['BL-2', 'Build', '6']],
+      [',', 'PO,Share\n999001|90001,50\n999001|90002,25', ['999001|90002', '25']],
+      [';', 'PO\n999001|90001\n999001|90002', ['999001|90002']],
+      [';', 'PO\n90001\n90002', ['90002']],
+      [',', 'ID,Name,Budget', ['ID', 'Name', 'Budget']],
+      [';', 'ID', ['ID']],
+    ];
+    for (const [separator, text, last] of cases) {
+      const got = parseCsvRows(text);
+      assert.deepEqual([got.separator, got.unsure, got.rows.at(-1).cells], [separator, false, last], JSON.stringify(text));
+    }
+    // Amounts alone are one column; two marks that fit as well are said, not guessed in silence.
+    assert.equal(parseCsvRows('Amount\n1,50\n2,75').unsure, false);
+    for (const text of ['a;b,c\nd;e,f', 'Report\nmade up\nfor a test\ntoday\nID,Name']) assert.equal(parseCsvRows(text).unsure, true, text);
+    assert.equal(parseCsvRows('Report\nmade up\nfor a test\ntoday\nID,Name\nBL-1,Run').separator, ',');
+  });
+
+  it('follows Excel\'s "sep=" first line, which is not a row, unless the user chooses', () => {
+    for (const first of ['sep=|', '"sep=|"', 'SEP=|;;']) {
+      assert.deepEqual(parseCsvRows(`${first}\r\nID|Name\r\nBL-1|a;b;c`).rows, [{ n: 1, cells: ['ID', 'Name'] }, { n: 2, cells: ['BL-1', 'a;b;c'] }], first);
+    }
+    assert.deepEqual(parseCsvRows('sep=;\nID;Name', { separator: ',' }).rows, [{ n: 1, cells: ['ID;Name'] }]);
+  });
+
+  const ALL = 'ID;Name\nBL-1;Réseau été\nBL-2;Crédit d’équipe “Nord” – 12 €\nBL-3;Main-d’œuvre';
+  const DOS = 'ID;Name\nBL-1;Réseau à côté\nBL-2;Matériel déjà prêt';
+
+  it('reads each encoding without asking: accents, the euro sign, œ and curly quotes', async () => {
+    const cases = [
+      ['utf-8', ALL], ['utf-8', `\ufeff${ALL}`], ['utf-16le', `\ufeff${ALL}`], ['utf-16be', `\ufeff${ALL}`], ['utf-16le', ALL], ['utf-16be', ALL],
+      ['windows-1252', ALL], ['macintosh', ALL], ['cp850', DOS],
+      ['windows-1252', 'ID;Name\nBL-1;ÉQUIPE à Genève\nBL-2;Coût'], ['macintosh', 'ID;Name\nBL-1;Équipe\nBL-2;À côté, déjà'],
+      ['windows-1252', 'ID;Name;Budget\nBL-1;Run;12 000,00 €'],
+    ];
+    for (const [encoding, text] of cases) {
+      const file = await readBudgetRows(encode(text, encoding));
+      assert.deepEqual([file.csv, cellsOf(file)], [{ encoding, separator: ';', bad: false, unsure: null }, cellsOf(parseCsvRows(text))], `${encoding} ${JSON.stringify(text.slice(0, 40))}`);
+    }
+    assert.equal(decodeBytes(new Uint8Array([0x82, 0x9d, 0xd5]), 'cp850'), 'éØı');
+    assert.equal(decodeBytes(new Uint8Array([0x82, 0x9d, 0xe1]), 'cp437'), 'é¥ß');
+    // A large file, its accents far from the start.
+    const large = `ID;Name\n${'BL-1;Run\n'.repeat(20000)}BL-2;Réseau\nBL-3;Prêt`;
+    const file = await readBudgetRows(encode(large, 'macintosh'));
+    assert.deepEqual([file.csv.encoding, file.rows.at(-2).cells[1], file.rows.length], ['macintosh', 'Réseau', 20003]);
+  });
+
+  it('says when it cannot be sure, and reads as chosen', async () => {
+    // One accented character alone: several encodings give a letter.
+    const alone = await readBudgetRows(new Uint8Array([...bytes('ID;Name\nBL-1;'), 0x8a]));
+    assert.equal(alone.csv.unsure, 'encoding');
+    // The two DOS pages apart by one sign only: the likelier one, to be checked.
+    const us = await readBudgetRows(encode('ID;Name\nBL-1;Frais généraux\nBL-2;Café ¥ à côté', 'cp437'));
+    assert.deepEqual([us.csv.encoding, us.csv.unsure, us.rows[2].cells[1]], ['cp437', 'encoding', 'Café ¥ à côté']);
+    // Another alphabet: not readable as Western European.
+    const cyrillic = new Uint8Array([...bytes('ID;Name\nBL-1;'), 0xc1, 0xfe, 0xe4, 0xe6, 0xe5, 0xf2]);
+    assert.equal((await readBudgetRows(cyrillic)).csv.unsure, 'encoding');
+    const chosen = await readBudgetRows(cyrillic, { encoding: 'windows-1251' });
+    assert.deepEqual([chosen.csv, chosen.rows[1].cells[1]], [{ encoding: 'windows-1251', separator: ';', bad: false, unsure: null }, 'Бюджет']);
+    // A wrong choice shows its unreadable characters.
+    const wrong = await readBudgetRows(encode(ALL, 'windows-1252'), { encoding: 'utf-8' });
+    assert.deepEqual([wrong.csv.bad, wrong.csv.unsure], [true, 'unreadable']);
+    // Text already broken in the file.
+    assert.equal((await readBudgetRows(bytes('ID;Name\nBL-1;R\ufffdseau'))).csv.unsure, 'unreadable');
+    assert.equal((await readBudgetRows(bytes('a;b\n1;2'), { separator: ',' })).rows.length, 2);
+    for (const [encoding] of ENCODINGS) assert.ok(decodeBytes(bytes('ID;Name'), encoding), encoding);
+  });
+
+  it('a template filled and saved by Excel, in each of its CSV forms, is read by itself', async () => {
+    const tFr = (key) => _dictionaries.fr[key];
+    const row = ['BL-00001', 'Réseau « été » – 2 €', 'CC-TEST', '2026', '12000', '12500'];
+    const headers = templateColumns('lines', tFr).map((c) => c.header);
+    for (const separator of [';', ',']) for (const encoding of ['utf-8', 'windows-1252', 'macintosh']) {
+      const text = `${encoding === 'utf-8' ? '\ufeff' : ''}${headers.join(separator)}\r\n${row.join(separator)}\r\n`;
+      const file = await readBudgetRows(encode(text, encoding));
+      const table = tableFrom(file.rows, headerIndexOf(file.rows));
+      const mapping = guessLineMapping(table);
+      assert.deepEqual([file.csv.encoding, file.csv.separator, IMPORT_COLUMNS.lines.map((c) => table.rows[0].cells[mapping[c.id]])], [encoding, separator, row], `${encoding} ${separator}`);
     }
   });
 });

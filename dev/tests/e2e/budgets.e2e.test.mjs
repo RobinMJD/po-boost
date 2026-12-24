@@ -276,6 +276,51 @@ test('a budget file imported: its headings and columns found, some cost centres 
   assert.deepEqual(scriptErrors, []);
 });
 
+test('a CSV file\'s separator and encoding: said as found, changed by hand with a sample; unreadable characters saved only when accepted', async () => {
+  // Saved by Excel for Mac: é, “ ” and ’ in Mac Roman.
+  const mac = Buffer.from(`Budget ID;Label;Cost center;Budget ${year}\r\nBL-00088;R\x8eseau \xd2Nord\xd3;CC-TEST-1;500\r\nBL-00089;Cr\x8edit d\xd5\x8equipe;CC-TEST-1;600\r\n`, 'latin1');
+  await id('bb-import').click();
+  await id('bb-import-lines').click();
+  const dialog = app.locator('.modal[data-testid="bb-import-lines"], [role="dialog"][data-testid="bb-import-lines"]');
+  await dialog.getByTestId('bb-import-file').setInputFiles({ name: 'mac.csv', mimeType: 'text/csv', buffer: mac });
+  await dialog.getByTestId('bb-import-counts').waitFor();
+  const read = dialog.getByTestId('bb-read');
+  const summary = dialog.getByTestId('bb-read-summary');
+  const sample = dialog.getByTestId('bb-read-sample');
+  assert.equal(await read.getAttribute('open'), null, 'sure of it: closed');
+  assert.match(await summary.innerText(), /Separator: ; · Encoding: Mac Roman/);
+  await summary.click();
+  assert.match(await sample.innerText(), /Réseau “Nord”/);
+  const choose = async (part, label, seen) => {
+    await dialog.getByTestId(`bb-read-${part}`).selectOption({ label });
+    await until(async () => seen.test(await sample.innerText()), { what: `${part} ${label}` });
+  };
+  await choose('encoding', 'Western European (Windows-1252)', /RŽseau/);
+  assert.notEqual(await read.getAttribute('open'), null, 'still open');
+  await choose('separator', 'Comma (,)', /Budget ID;Label/);
+  await until(async () => (await sample.locator('th').count()) === 2, { what: 'one column' });
+  await choose('separator', 'Semicolon (;)', /RŽseau/);
+  // Characters that cannot be read: why, the sample, and no saving until accepted.
+  await choose('encoding', 'UTF-8', /R\ufffdseau/);
+  await dialog.getByTestId('bb-read-why').waitFor();
+  await dialog.getByTestId('bb-import-counts').waitFor();
+  assert.equal(await dialog.getByTestId('bb-import-save').isDisabled(), true);
+  await shot('v194-import-read-unreadable');
+  await dialog.getByTestId('bb-read-accept').check();
+  assert.equal(await dialog.getByTestId('bb-import-save').isDisabled(), false);
+  await choose('encoding', 'Western European, Mac (Mac Roman)', /Réseau/);
+  assert.equal(await dialog.getByTestId('bb-read-accept').count(), 0);
+  assert.deepEqual(await auditUi(), [], 'how a CSV file was read');
+  await shot('v194-import-read');
+  // The choice was for that file.
+  await choose('encoding', 'Western European (Windows-1252)', /RŽseau/);
+  await dialog.getByTestId('bb-import-file').setInputFiles(csvFile('plain.csv', `Budget ID,Label\r\nBL-00090,Écrans\r\n`));
+  await until(async () => /Separator: , · Encoding: UTF-8/.test(await summary.innerText()), { what: 'the next file' });
+  assert.equal(await read.getAttribute('open'), null);
+  await dialog.getByTestId('bb-import-cancel').click();
+  assert.deepEqual(scriptErrors, []);
+});
+
 test('a list of budget IDs and PO numbers imported: the links made, unknown lines and POs said, undone in one click', async () => {
   const file = csvFile('links.csv', ['Budget ID;PO number;Share', 'BL-00006;95984;60%', 'BL-00011;95984;40%', 'BL-00006;95980;', 'BL-00099;95983;', 'BL-00006;12345678;', ';96415;'].join('\r\n'));
   await id('bb-import').click();
