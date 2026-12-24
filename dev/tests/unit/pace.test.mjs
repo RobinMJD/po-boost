@@ -1,7 +1,7 @@
 // extension/lib/pace.js: the period a PO covers, and what is received against the time gone.
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { periodFromText, poPeriod, receivedPace, checkPeriod, pctText, isoDay } from '../../../extension/lib/pace.js';
+import { periodFromText, poPeriod, receivedPace, checkPeriod, pctText, wholePct, isoDay } from '../../../extension/lib/pace.js';
 
 const range = (text, year = 2026) => {
   const p = periodFromText(text, { year });
@@ -161,5 +161,7 @@ describe('received against time', () => {
     assert.equal(pctText(0), '0%');
     assert.equal(pctText(null), '—');
     assert.equal(pctText(0.3, 'fr').replace(/\s/g, ' '), '30 %');
+    // As whole numbers in texts (1.93.1): 99,600 of 100,000 received is not 100 %.
+    assert.deepEqual([wholePct(0.996), wholePct(0.001), wholePct(1), wholePct(0), wholePct(1.004)], [99, 1, 100, 0, 100]);
   });
 });

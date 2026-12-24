@@ -58,6 +58,8 @@ describe('supplier page', () => {
     const facts = entityFacts(STORED);
     assert.deepEqual(suppliersOf(facts).map((s) => [s.code, s.name, s.count]), [['F1', 'NORTHWIND IT', 4], ['F4', 'ADATUM CONSULTING', 1], ['F2', 'CONTOSO SECURITY', 1], ['F3', 'FABRIKAM', 1]]);
     assert.deepEqual(departmentsOf(facts).map((d) => [d.code, d.count]), [['FINANCE', 3], ['TEST-ENTITY', 3], ['LEGAL', 1]]);
+    const two = entityFacts(ledger(entry(1), entry(2, { company: '999002' })));
+    assert.deepEqual([suppliersOf(two)[0].count, [...suppliersOf(two)[0].companies].sort()], [2, ['999001', '999002']], 'the page opens on every company counted (1.93.1)');
   });
 });
 

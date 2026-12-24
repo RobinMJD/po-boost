@@ -11,6 +11,7 @@ import { displayMoney, displayDate, displayNumber } from '../lib/format.js';
 import { favoriteButton, tagChips, managedChip } from './marks.js';
 import { attachmentFlag } from './attachments.js';
 import { orderMeter } from './pace.js';
+import { wholePct } from '../lib/pace.js';
 import { lifecycleCell, approvalCell, monthCell, closedCell, poBoostTag, progressRank, phaseText, whoText } from './lifecycle.js';
 
 import { offeredColumns, FIXED_COLUMNS, columnsOf, withColumns } from '../lib/stages.js';
@@ -144,7 +145,7 @@ export const COLUMNS = Object.freeze({
       const pct = share(r.o);
       return h('td', { class: 'num' }, displayMoney(r.o.received, env.lang), h('div', { class: 'sub alt-amount' }, t('or.ofAmount', { amount: displayMoney(r.o.amount, env.lang) })),
         r.kind === 'order' && env.periods ? orderMeter(r.o, env.periods, { timed: env.on('pace') })
-          : pct != null ? h('div', { class: 'sub' }, t('or.receivedPct', { pct: Math.round(pct * 100) })) : null);
+          : pct != null ? h('div', { class: 'sub' }, t('or.receivedPct', { pct: wholePct(pct) })) : null);
     },
   },
   approval: {

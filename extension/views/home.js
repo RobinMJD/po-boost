@@ -56,12 +56,13 @@ export function renderHome(ctx, root) {
     monCards, monTiles) : null;
   // The pinned saved views, whatever the role (null: none pinned).
   const views = savedViewsCard(ctx);
+  // "To check again today", for every role: it hides itself when there is none (or Team is off), and follows them.
+  const followCard = followupsCard(ctx, { open: (order) => ctx.navigate('orders', { stage: 'all', po: order.number, company: order.company }) });
 
   root.append(...[
     h('div', { class: 'page-head home-head', 'data-role': role },
       h('div', null, h('h1', null, t(hour < 12 ? 'hm.morning' : hour < 18 ? 'hm.afternoon' : 'hm.evening')), subtitle)),
-    // "To check again today", for every role: it hides itself when there is none (or Team is off), and follows them.
-    followupsCard(ctx, { open: (order) => ctx.navigate('orders', { stage: 'all', po: order.number, company: order.company }) }),
+    followCard,
     monitorFirst(role) ? monitorSection : null,
     ownSection,
     monitorFirst(role) ? null : monitorSection,
@@ -208,6 +209,7 @@ export function renderHome(ctx, root) {
       toCheck ? tile({ id: 'check', iconName: 'alert', count: toCheck, label: t('hm.check'), sub: t('hm.checkSub'), href: hrefOf('orders', { stage: 'approval', filter: 'attention' }), tone: 'warn' }) : null,
     ].filter(Boolean));
     if (monitorSection) drawMonitor(figures, { thisMonth, coming });
+    followCard.redraw();
   }
 
   // ---------- what the user monitors (1.66)
@@ -262,7 +264,7 @@ export function renderHome(ctx, root) {
     const days = (w) => (w.days == null ? '—' : w.days === 0 ? t('hm.waits.today') : `${w.approx ? '~' : ''}${tn('hm.waits.days', w.days)}`);
     return h('section', { class: 'card home-card', 'data-testid': 'home-waits', 'data-count': String(f.waiting) }, head,
       f.waits.length ? h('ul', { class: 'home-waits' }, ...f.waits.map((w) => h('li', { 'data-testid': 'home-wait', 'data-po': w.order.number, 'data-days': w.days == null ? '' : String(w.days) },
-        h('a', { class: 'home-wait-po', href: hrefOf('orders', { stage: 'approval', po: w.order.number }) }, t('tl.poNumber', { po: w.order.number })),
+        h('a', { class: 'home-wait-po', href: hrefOf('orders', { stage: 'approval', po: w.order.number, company: w.order.company }) }, t('tl.poNumber', { po: w.order.number })),
         h('span', { class: 'grow home-wait-desc' }, h('span', { title: w.order.description || '' }, w.order.description || ''),
           h('span', { class: 'sub' }, w.approver ? t('hm.waits.who', { name: w.approver }) : t('hm.waits.unknown'))),
         h('span', { class: 'home-wait-days', 'data-tip': w.approx ? t('hm.waits.approxTip') : null }, days(w)))))

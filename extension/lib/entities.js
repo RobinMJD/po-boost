@@ -28,14 +28,16 @@ export function entityFacts(stored, { company = '', scope = 'all' } = {}) {
     .filter((f) => f.state !== 'gone' && f.state !== 'other' && (scope === 'all' || f.mine));
 }
 
-// The suppliers and the departments of `facts`, for quick search: [{ code, name, count, total, last }], most POs first.
+// The suppliers and the departments of `facts`, for quick search: [{ code, name, companies, count, total, last }], most
+// POs first. `companies`: those counted, the page to open covering them all.
 function listOf(facts, keyOf, nameOf) {
   const out = new Map();
   for (const f of [...facts].sort(newestFirst)) {
     const code = keyOf(f);
     if (!code) continue;
     let e = out.get(code);
-    if (!e) out.set(code, (e = { code, name: nameOf(f) || code, company: f.company, count: 0, total: 0, last: f.date || '' }));
+    if (!e) out.set(code, (e = { code, name: nameOf(f) || code, company: f.company, companies: [], count: 0, total: 0, last: f.date || '' }));
+    if (f.company && !e.companies.includes(f.company)) e.companies.push(f.company);
     e.count += 1;
     e.total = round(e.total + total(f));
   }

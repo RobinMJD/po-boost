@@ -816,7 +816,8 @@ export function renderOrders(ctx, root) {
     if (r.kind === 'order') {
       return openPoDetails(ctx, r.o, {
         sent: r.sent, onUseAgain: again?.run || null, onCheck: onCheckOf(r), focus, renewal: r.renew || null, receive,
-        onRenew: r.stage === 'active' && periodOfOrder(r.o, local?.periods) ? () => renewOrder(ctx, r.o, { sent: r.sent, periods: local?.periods }) : null,
+        // Offered once the PO's page shows it active (a PO approved while open, 1.93.1).
+        onRenew: periodOfOrder(r.o, local?.periods) ? () => renewOrder(ctx, r.o, { sent: r.sent, periods: local?.periods }) : null,
       });
     }
     if (r.kind === 'ledger') return openPoDetails(ctx, r.o, { sent: r.sent, archived: !r.listed, onUseAgain: again?.run || null });

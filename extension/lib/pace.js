@@ -48,6 +48,13 @@ export function checkPeriod(p) {
 
 export const periodKey = orderKey;
 
+// A received share as a whole percentage: never 100 for what is not all received, nor 0 for something received.
+export function wholePct(share) {
+  const pct = Math.round(share * 100);
+  if (share > 0 && share < 1) return Math.min(99, Math.max(1, pct));
+  return pct;
+}
+
 // "30 %": never "100 %" for what is not all received, nor "0 %" for something received.
 export function pctText(share, lang = 'en') {
   if (share == null || !Number.isFinite(share)) return '—';

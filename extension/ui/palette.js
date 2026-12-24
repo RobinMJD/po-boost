@@ -99,7 +99,7 @@ async function itemsOf(ctx) {
   const entity = (kind, iconName, e) => items.push({
     kind: 'entity', key: `${kind}:${e.company}|${e.code}`, icon: iconName, label: e.name,
     sub: [t(`ent.${kind}`), e.code !== e.name ? e.code : '', tn('ov.k.pos', e.count)].filter(Boolean).join(' · '),
-    text: [e.code, t(`ent.${kind}`)].join(' '), run: () => ctx.navigate(kind, { code: e.code, company: e.company }),
+    text: [e.code, t(`ent.${kind}`)].join(' '), run: () => ctx.navigate(kind, { code: e.code, company: e.companies.join(',') }),
   });
   if (entityOn(ctx, 'supplier')) for (const e of suppliersOf(known)) entity('supplier', 'truck', e);
   if (entityOn(ctx, 'department')) for (const e of departmentsOf(known)) entity('department', 'grid', e);

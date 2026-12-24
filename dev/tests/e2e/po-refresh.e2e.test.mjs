@@ -31,7 +31,9 @@ const consultant = (n) => ({
   receipts: [{ amount: 4000, date: daysAgo(20), by: 'jdoe' }],
   lines: [{ libelle: 'Consultant - days', quantite: 20, prixUnitaire: 800, montantHT: 16000, fkUniteOeuvre: 'J', montantReceptionne: 4000, quantiteReceptionne: 5 }],
 });
-const ORDERS = [consultant('97821'), consultant('97822'), consultant('97823'), consultant('97824'), consultant('97825')];
+const ORDERS = [consultant('97821'), consultant('97822'), consultant('97823'), consultant('97824'), consultant('97825'), consultant('97826'),
+  // In approval, its period in its description.
+  { ...consultant('97827'), libelle: `Data engineer - support Jan-Dec ${new Date().getFullYear()}`, statusEngagement: '8', montantReception: 0, montantFacture: 0, dateReception: '', receipts: [] }];
 const activeRow = (n) => app.getByTestId('talentia-table').locator(`tr[data-po="${n}"]`);
 
 async function openPo(n) {
@@ -240,5 +242,44 @@ test('its star and tags in the top bar: saved as before; tags that do not fit fo
   await until(async () => !(await mark())?.fav, { what: 'its star removed' });
   await page.getByTestId('po-details-close').click();
   await page.waitFor({ state: 'detached' });
+  assert.deepEqual(scriptErrors, []);
+});
+
+test('received, its lines then not read: what was done said, and that they were not (1.93.1)', async () => {
+  const page = await openPo('97826');
+  await app.evaluate(() => {
+    const service = window.__poBoost.service;
+    const reread = service.rereadOrder;
+    service.rereadOrder = async function once(...args) {
+      service.rereadOrder = reread;
+      const out = await reread.apply(this, args);
+      const lines = service.orderLines;
+      service.orderLines = async () => { service.orderLines = lines; throw new Error('Talentia did not answer'); };
+      return out;
+    };
+  });
+  const dialog = await receive(page, '1');
+  await dialog.getByTestId('rd-booked').waitFor({ timeout: 20000 });
+  await dialog.getByTestId('rd-close').click();
+  await page.getByTestId('po-write-done').waitFor({ timeout: 20000 });
+  const failed = page.getByTestId('po-refresh-failed');
+  await failed.waitFor({ timeout: 20000 });
+  assert.match(await failed.innerText(), /except: its lines \(.*Talentia did not answer/);
+  await page.getByTestId('po-details-close').click();
+  await page.waitFor({ state: 'detached' });
+  assert.deepEqual(scriptErrors, []);
+});
+
+test('approved while its page is open: after Refresh, Renew offered (1.93.1)', async () => {
+  await app.getByTestId('stage-approval').click();
+  await app.getByTestId('talentia-table').locator('tr[data-po="97827"]').getByTestId('po-open').click();
+  const page = app.getByTestId('po-details');
+  await page.getByTestId('po-approval').waitFor({ timeout: 20000 });
+  assert.equal(await page.getByTestId('po-details-renew').count(), 0);
+  mock.state.orders.find((o) => o.raw.numeroEngagement === '97827').raw.statusEngagement = '2';
+  await page.getByTestId('po-refresh-btn').click();
+  await app.getByTestId('po-details-renew').waitFor({ timeout: 30000 });
+  await app.getByTestId('po-details-close').click();
+  await app.getByTestId('po-details').waitFor({ state: 'detached' });
   assert.deepEqual(scriptErrors, []);
 });

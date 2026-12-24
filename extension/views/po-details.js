@@ -14,6 +14,7 @@ import { monthBox } from '../ui/receipt-months.js';
 import { budgetView } from '../ui/approval.js';
 import { budgetLineBlock } from '../ui/budget-link.js';
 import { paceCard, lineMeter } from '../ui/pace.js';
+import { wholePct } from '../lib/pace.js';
 import { markEditor, managedSwitch } from '../ui/marks.js';
 import { attachmentsBlock } from '../ui/attachments.js';
 import { createSorter } from '../ui/sort.js';
@@ -485,6 +486,7 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
     if (!force) {
       receiptsBox?.reload();
       showDone(text);
+      if (linesFailure) showRefreshFailed(t('pd.refresh.partly', { what: `${t('pd.refresh.lines')} (${errorText(linesFailure)})` }));
       return;
     }
     // Refresh: the rest read again too (each part says itself what it could not read), in the session its lines opened.
@@ -519,7 +521,7 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
     const { now, text, focus } = reopenWith;
     reopenWith = null;
     modal.close();
-    openPoDetails(ctx, now, { sent: record, onUseAgain, onCheck, notice: text, focus: typeof focus === 'function' ? focus() : focus });
+    openPoDetails(ctx, now, { sent: record, onUseAgain, onCheck, onRenew, renewal, notice: text, focus: typeof focus === 'function' ? focus() : focus });
   }
   const vdocBox = h('div');
   const progressBody = h('div');
@@ -642,7 +644,7 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
         h('div', { class: 'k' }, label), h('div', { class: 'v' }, value), sub ? h('div', { class: 's' }, sub) : null, more));
     const amount = Number(order?.amount) || 0;
     const received = Number(order?.received) || 0;
-    const pct = amount > 0 ? Math.round((received / amount) * 100) : null;
+    const pct = amount > 0 ? wholePct(received / amount) : null;
     const receivedUnits = units ? units.of(received) : 0;
     const rateable = listed && !!order?.number && amount > 0;
     const rate = rateParts(units, rateable);

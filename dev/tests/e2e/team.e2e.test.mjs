@@ -357,6 +357,9 @@ test('follow-up: chased when and to whom on the PO\'s page, its next check set t
   assert.deepEqual(await card.getByTestId('fu-item').evaluateAll((els) => els.map((e) => e.dataset.po)), ['97602']);
   assert.match(await card.innerText(), /To check again today[\s\S]*PO 97602 · Team - consulting[\s\S]*Chased .* · Anna SMITH \(to receive\) · to check today/);
   await shot('team-home-followups');
+  // A cold start (1.93.1): Open there once Talentia's lists are read.
+  await app.reload();
+  await card.locator('[data-testid="fu-item"][data-po="97602"] [data-testid="fu-open"]').waitFor({ timeout: 20000 });
   // Put off three days: gone from Home until then.
   await card.getByTestId('fu-snooze').click();
   await card.locator('[data-testid="fu-item"]').first().waitFor({ state: 'detached' });

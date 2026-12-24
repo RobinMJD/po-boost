@@ -117,6 +117,8 @@ test('the role chosen at the first start: a user who monitors sees what they fol
   await waits.locator('[data-testid="home-wait"][data-po="95992"]').waitFor({ timeout: 30000 });
   assert.match(await waits.locator('[data-testid="home-wait"][data-po="95992"]').innerText(), /Waiting for Jane ROE/);
   assert.match(await waits.locator('[data-testid="home-wait"][data-po="95995"]').innerText(), /Approver not known/);
+  // Its link names the company: another company's PO of the same number is not opened instead (1.93.1).
+  assert.match(await waits.locator('[data-testid="home-wait"][data-po="95992"] a').getAttribute('href'), /company=/);
   assert.equal(await waits.getAttribute('data-count'), '2');
 
   // Dormant commitments, everyone's, from what the lists said: the way to their report.

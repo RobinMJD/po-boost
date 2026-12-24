@@ -152,7 +152,7 @@ export function followupsCard(ctx, { open = null } = {}) {
       return;
     }
     const orders = new Map((ctx.service?.orders || []).map((o) => [orderKey(o), o]));
-    el.replaceChildren(
+    keepFocus(el, () => el.replaceChildren(
       h('div', { class: 'home-title' }, h('h2', { id: 'home-followups-title' }, tn('fu.homeTitle', due.length)), h('p', null, t('fu.homeText'))),
       h('ul', { class: 'card fu-list' }, ...due.map(({ key, number, entry }) => {
         const order = orders.get(key) || null;
@@ -172,10 +172,12 @@ export function followupsCard(ctx, { open = null } = {}) {
               type: 'button', class: 'btn sm', 'data-testid': 'fu-done', title: t('fu.doneTip'),
               onclick: busyClick(() => save((v) => withNext(v, ref, null))),
             }, icon('check', { size: 13 }), t('fu.done'))));
-      })));
+      }))));
   }
   loadFollowups().then(draw).catch(() => {});
   whileShown(el, draw);
   draw();
+  // Home's redraws too (1.93.1): Open shows once the PO's list is read.
+  el.redraw = draw;
   return el;
 }
