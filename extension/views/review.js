@@ -164,7 +164,7 @@ export function openReview(ctx, draft, { onFinished, onUseAgain }) {
     const dep = state.facts.department;
     const axes = (dep?.axes || draft.department?.axes || []).map((a) => `${a.code} ${a.label}`).join(' · ');
     const body = h('div', { class: 'stack', style: { gap: '14px' } },
-      h('div', { class: 'banner warn', style: { marginBottom: 0 } }, icon('alert'), h('div', { class: 'grow' }, t('rv.warning'))),
+      h('div', { class: `banner ${ctx.demo ? 'info' : 'warn'}`, style: { marginBottom: 0 }, 'data-testid': 'review-warning' }, icon(ctx.demo ? 'info' : 'alert'), h('div', { class: 'grow' }, t('rv.warning'))),
       state.requesterNote ? h('div', { class: 'banner bad', style: { marginBottom: 0 }, 'data-testid': 'review-requester-changed' }, icon('alert'), h('div', { class: 'grow' }, state.requesterNote)) : null,
       h('div', { class: draft.lines.length > 1 ? 'review-grid stacked' : 'review-grid' },
         h('div', { class: 'review-block' }, h('h4', null, t('rv.header')), kv([

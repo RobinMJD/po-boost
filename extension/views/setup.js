@@ -185,6 +185,9 @@ export function openSetup({
   const nextBtn = (onclick, label = t('setup.next')) => h('button', { type: 'button', class: 'btn primary', 'data-testid': 'setup-next', disabled: busy, onclick },
     label, busy ? h('span', { class: 'spinner' }) : icon('chevronRight', { size: 16 }));
 
+  // A field with Continue beside it: on its row, or under its help when the window is narrow (styles/app.css).
+  const withNext = (input, label, help, onclick) => h('div', { class: 'field setup-field-next' }, h('label', { for: input.id }, label), input, help, nextBtn(onclick));
+
   // Back to the first step, on one of its views.
   function go(to) {
     problems = [];
@@ -248,9 +251,7 @@ export function openSetup({
     return h('div', { class: 'setup-input' },
       ...stepTitle(t(using ? 'cfg.link.titleChange' : 'cfg.link.title'), t('cfg.link.text')),
       given() ? h('div', { class: 'banner info', 'data-testid': 'setup-given' }, icon('info'), h('span', { class: 'grow' }, t('cfg.given.filled'))) : null,
-      h('div', { class: 'field setup-link' }, h('label', { for: 'setup-url' }, t('cfg.link.label')), urlInput,
-        h('div', { class: 'help', id: 'setup-url-help' }, t('cfg.link.help'))),
-      foot(nextBtn(loadUrl)),
+      withNext(urlInput, t('cfg.link.label'), h('div', { class: 'help', id: 'setup-url-help' }, t('cfg.link.help')), loadUrl),
       demo,
       h('details', { class: 'setup-other', 'data-testid': 'setup-other', open: otherOpen || null, ontoggle: (e) => { otherOpen = e.target.open; } },
         h('summary', { 'data-testid': 'setup-other-toggle' }, icon('chevronRight', { size: 16 }), h('span', null, h('b', null, t('cfg.other')), ' ', h('span', { class: 'muted' }, t('cfg.other.text')))),
@@ -357,9 +358,9 @@ export function openSetup({
     const from = t(`cfg.key.from.${source.kind}`, { name: source.label || '' });
     return h('div', { class: 'setup-input', 'data-testid': 'setup-key-pane' },
       ...stepTitle(t('cfg.key.title'), t('cfg.key.text', { from })),
-      h('div', { class: 'field' }, h('label', { for: 'setup-key' }, t('cfg.key.label')), keyInput, h('div', { class: 'help', id: 'setup-key-help' }, t('cfg.key.help'))),
+      withNext(keyInput, t('cfg.key.label'), h('div', { class: 'help', id: 'setup-key-help' }, t('cfg.key.help')), openWithKey),
       h('p', { class: 'wl-foot' }, icon('lock', { size: 14 }), h('span', null, t(source.kind === 'link' ? 'cfg.key.kept' : 'cfg.key.once'))),
-      foot(backBtn(), nextBtn(openWithKey)));
+      foot(backBtn()));
   }
 
   async function openWithKey() {

@@ -198,7 +198,7 @@ export function openReceiptDialog(ctx, order, { onDone = null, onClose = null } 
     const text = t(lockNow ? 'blk.confirmText' : 'rd.confirmText', { amount: money(res.amount), po: order.number, date: displayDate(date, lang) });
     const released = lockNow ? releasedOf(res) : null;
     const ok = lockNow
-      ? await lockConfirm({ title: t('rd.confirmTitle'), text, locks: [{ po: String(order.number), never: released.text }], confirmLabel: t('rc.receive') })
+      ? await lockConfirm({ title: t('rd.confirmTitle'), text, locks: [{ po: String(order.number), never: released.text }], confirmLabel: t('rc.receive'), demo: ctx.demo })
       : await confirmDialog({ title: t('rd.confirmTitle'), text, confirmLabel: t('rc.receive') });
     if (!ok || closedEarly) return;
     const company = order.company || ctx.service.company;

@@ -2,6 +2,7 @@
 import { dateFormat, localeOf } from './format.js';
 import { BUDGETS_EN, BUDGETS_FR } from './i18n-budgets.js';
 import { ORG_EN, ORG_FR } from './i18n-org.js';
+import { DEMO_EN, DEMO_FR } from './i18n-demo.js';
 import { PROFILE_SYNC_EN, PROFILE_SYNC_FR } from './i18n-profile-sync.js';
 
 const en = {
@@ -1983,6 +1984,7 @@ const en = {
   'setup.title': 'Set up PO Boost',
   'demo.chip': 'Demo',
   'demo.chipTip': 'Made-up data: nothing is sent to Talentia or VDoc. Settings & help sets up your organization.',
+  'demo.nothingSent': 'This is the demo: the purchase order is made up and nothing is sent to Talentia.',
   'demo.noLink': 'In the demo, this leads nowhere: its purchase orders are made up.',
   'setup.lead': 'PO Boost works with your organization’s Talentia Finance.',
   'setup.text': 'Add your configuration link to start. Settings & help changes it later.',
@@ -6696,6 +6698,7 @@ const fr = {
   'setup.title': 'Configurer PO Boost',
   'demo.chip': 'Démo',
   'demo.chipTip': 'Données fictives : rien n’est envoyé à Talentia ni à VDoc. Paramètres & aide configure votre organisation.',
+  'demo.nothingSent': 'C’est la démo\u00a0: la commande est fictive et rien n’est envoyé à Talentia.',
   'demo.noLink': 'Dans la démo, cela ne mène nulle part : ses commandes sont inventées.',
   'setup.lead': 'PO Boost fonctionne avec le Talentia Finance de votre organisation.',
   'setup.text': 'Ajoutez votre lien de configuration pour commencer. Paramètres et aide permet de le changer ensuite.',
@@ -9443,6 +9446,13 @@ Object.assign(fr, ORG_FR);
 const dictionaries = { en, fr };
 let current = 'en';
 
+// While the demo runs, its own words come first (lib/i18n-demo.js): it never says that something is really sent.
+const demoDictionaries = { en: DEMO_EN, fr: DEMO_FR };
+let demoTexts = false;
+export function setDemoTexts(on) {
+  demoTexts = !!on;
+}
+
 export function setLanguage(lang) {
   current = dictionaries[lang] ? lang : 'en';
   document.documentElement.lang = current;
@@ -9453,7 +9463,7 @@ export function getLanguage() {
 }
 
 export function t(key, params) {
-  const text = dictionaries[current][key] ?? en[key] ?? key;
+  const text = (demoTexts ? demoDictionaries[current][key] : null) ?? dictionaries[current][key] ?? en[key] ?? key;
   if (!params) return text;
   return text.replace(/\{(\w+)\}/g, (_, k) => (params[k] ?? ''));
 }
@@ -9494,3 +9504,4 @@ export function relativeTime(ts) {
 }
 
 export const _dictionaries = dictionaries;
+export const _demoDictionaries = demoDictionaries;

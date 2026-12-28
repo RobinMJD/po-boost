@@ -153,7 +153,7 @@ export function totalReceiptDialog(ctx, order, { onDone = null, onClose = null }
 // received (`text`), then a red section per PO locked (`locks`: [{ po, never (what is released, said) }]): its budget
 // released, nothing more received on it, the receipt not cancellable, when to lock, and its own box to tick. The button
 // works once every box is ticked; Cancel has the focus. Resolves to true once confirmed.
-export function lockConfirm({ title, text, locks, confirmLabel, cancelLabel = t('g.cancel') }) {
+export function lockConfirm({ title, text, locks, confirmLabel, cancelLabel = t('g.cancel'), demo = false }) {
   return new Promise((resolve) => {
     let answered = false;
     const answer = (yes) => {
@@ -166,7 +166,7 @@ export function lockConfirm({ title, text, locks, confirmLabel, cancelLabel = t(
     const sections = locks.map((l) => {
       const box = h('input', { type: 'checkbox', 'data-testid': 'lock-check', 'data-po': l.po, onchange: () => update() });
       boxes.push(box);
-      return h('section', { class: 'banner bad lock-section', role: 'note', 'data-testid': 'lock-section', 'data-po': l.po }, icon('lock'),
+      return h('section', { class: `banner ${demo ? 'info' : 'bad'} lock-section`, role: 'note', 'data-testid': 'lock-section', 'data-po': l.po }, icon('lock'),
         h('div', { class: 'grow' },
           h('p', null, ...rich(t('blk.section', { po: l.po, never: l.never }))),
           h('p', null, t('blk.onlyIf')),

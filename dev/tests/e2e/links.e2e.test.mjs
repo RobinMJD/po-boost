@@ -74,13 +74,43 @@ after(async () => {
   await mock?.close();
 });
 
+// Continue beside its field, on its row and nearer to it than to what follows; under the help, full width, when narrow.
+async function continueBeside(setup, id) {
+  const boxOf = (testId) => setup.getByTestId(testId).boundingBox();
+  const field = await boxOf(id);
+  const next = await boxOf('setup-next');
+  assert.ok(next.x >= field.x + field.width && next.x - (field.x + field.width) <= 16, `${id}: ${JSON.stringify([field, next])}`);
+  assert.ok(Math.abs((next.y + next.height) - (field.y + field.height)) <= 1, `${id}, same row: ${JSON.stringify([field, next])}`);
+  const size = app.viewportSize();
+  await app.setViewportSize({ width: 420, height: 900 });
+  const [narrow, below, help] = [await boxOf(id), await boxOf('setup-next'), await setup.locator(`#${id}-help`).boundingBox()];
+  assert.ok(below.y >= help.y + help.height && below.y - (help.y + help.height) <= 16, `${id}, narrow: ${JSON.stringify([help, below])}`);
+  assert.ok(Math.abs(below.width - narrow.width) <= 1, `${id}, full width: ${JSON.stringify([narrow, below])}`);
+  await app.setViewportSize(size);
+}
+
 test('an encrypted link at first start: its key asked for, a wrong one refused, then kept on this computer only', async () => {
   await publish({}, [first]);
   const setup = app.getByTestId('setup');
+  await setup.getByTestId('setup-url').fill('not a link');
+  await continueBeside(setup, 'setup-url');
+  assert.equal((await setup.getByTestId('setup-url').boundingBox()).height, (await setup.getByTestId('setup-next').boundingBox()).height);
+  // The demo and the other ways stand apart from the field and its Continue.
+  const [help, demo] = [await setup.locator('#setup-url-help').boundingBox(), await setup.getByTestId('setup-way-demo').boundingBox()];
+  assert.ok(demo.y - (help.y + help.height) >= 28, JSON.stringify([help, demo]));
+  // Enter in the field continues; an error above leaves the row as it was.
+  await setup.getByTestId('setup-url').press('Enter');
+  await setup.getByTestId('setup-problems').waitFor();
+  await continueBeside(setup, 'setup-url');
   await setup.getByTestId('setup-url').fill(`${mock.url}${PATH}`);
-  await setup.getByTestId('setup-next').click();
+  await setup.getByTestId('setup-url').press('Tab');
+  assert.equal(await app.evaluate(() => document.activeElement?.dataset.testid), 'setup-next');
+  // A key right after the dialog opened is not taken.
+  await app.waitForFunction(() => Date.now() > Number(document.querySelector('.modal[data-keys-from]')?.dataset.keysFrom));
+  await app.keyboard.press('Enter');
   const key = setup.getByTestId('setup-key');
   await key.waitFor();
+  await continueBeside(setup, 'setup-key');
   await app.waitForFunction(() => document.activeElement?.dataset.testid === 'setup-key');
   await key.fill('POB1 not a key');
   await setup.getByTestId('setup-next').click();

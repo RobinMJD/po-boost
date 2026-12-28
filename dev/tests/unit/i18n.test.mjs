@@ -1,6 +1,6 @@
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { _dictionaries, setLanguage, t, tn, errorText, errorSummary } from '../../../extension/lib/i18n.js';
+import { _demoDictionaries, _dictionaries, setDemoTexts, setLanguage, t, tn, errorText, errorSummary } from '../../../extension/lib/i18n.js';
 import { TalentiaError, ErrorKind } from '../../../extension/lib/talentia/http.js';
 
 const placeholders = (s) => [...new Set(String(s).match(/\{\w+\}/g) || [])].sort();
@@ -23,6 +23,29 @@ describe('translations', () => {
   it('French: no colon, question mark or « » left alone at the start of a line, one kind of apostrophe', () => {
     const bad = Object.entries(_dictionaries.fr).filter(([, v]) => / [:;?!%€»]|« |'/.test(v)).map(([k]) => k);
     assert.deepEqual(bad, []);
+  });
+
+  it('the demo\'s own texts replace existing ones, in both languages, only while it runs, and claim nothing real', () => {
+    const { en, fr } = _demoDictionaries;
+    assert.deepEqual(Object.keys(en).filter((k) => !(k in _dictionaries.en)), []);
+    assert.deepEqual(Object.keys(en).sort(), Object.keys(fr).sort());
+    const extra = (own, usual) => Object.keys(own).filter((k) => placeholders(own[k]).some((p) => p !== '{n}' && !placeholders(usual[k]).includes(p)));
+    assert.deepEqual([extra(en, _dictionaries.en), extra(fr, _dictionaries.fr)], [[], []]);
+    assert.deepEqual(Object.keys(en).filter((k) => placeholders(en[k]).join() !== placeholders(fr[k]).join()), []);
+    assert.deepEqual(Object.entries(fr).filter(([, v]) => / [:;?!%€»]|« |'/.test(v)).map(([k]) => k), []);
+    assert.deepEqual(Object.entries({ ...en, ...fr }).filter(([, v]) => /\breal\b|réelle|irr[eé]versible/i.test(v)).map(([k]) => k), []);
+    setLanguage('en');
+    assert.match(t('rv.warning'), /real purchase order in Talentia/);
+    setDemoTexts(true);
+    try {
+      assert.match(t('rv.warning'), /^This is the demo: .*nothing is sent/);
+      assert.equal(t('rv.send'), 'Create purchase order', 'the usual text when the demo has none of its own');
+      setLanguage('fr');
+      assert.match(t('rv.warning'), /^C’est la démo\u00a0: .*rien n’est envoyé/);
+    } finally {
+      setDemoTexts(false);
+    }
+    assert.match(t('rv.warning'), /crée la commande dans Talentia/);
   });
 
   it('says an error in the reader\'s language, with what Talentia said, and Talentia\'s own words as they are', () => {

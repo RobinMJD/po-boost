@@ -1,6 +1,6 @@
 PURPOSE: PO Boost creates, follows and receives purchase orders in an organization's Talentia Finance, in the user's own session.
 
-ACCESS: Real use needs a Talentia account testers cannot have. Use the BUILT-IN DEMO: made-up data, no login, no permission, nothing sent, even where a text says Talentia.
+ACCESS: Real use needs a Talentia account testers cannot have. Use the BUILT-IN DEMO: made-up data, no login, no permission, nothing sent (each step says so).
 
 TEST:
 1. Click the toolbar icon: PO Boost opens on "Set up PO Boost".
@@ -8,7 +8,7 @@ TEST:
 3. Purchase orders > All: company filter (building icon).
 4. Open PO 90100: star, tag, Refresh, tabs. Close.
 5. Active > "Receive this month" ("Receive" if narrow) > "Receive 2 lines…" > "Enter 2 receipts".
-6. "New purchase order" > template "Data Engineer (quarter)" > "Review & send": tick the box, "Create purchase order" gives a demo number.
+6. "New purchase order" > template "Data Engineer (quarter)" > "Review & send" says it is the demo: tick the box, "Create purchase order" gives a made-up number.
 7. Budgets: budget lines and their POs; "To link" tab; "Budget categories".
 8. Team > "Ask to receive": builds a message.
 9. Settings & help > Data & backups > "Sync between my computers": off, not in the demo.

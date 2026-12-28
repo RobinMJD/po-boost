@@ -10,7 +10,7 @@ import { withLastSeen } from './lib/lifecycle.js';
 import { marksOf, matchFingerprints, resolvePending, withDescriptions } from './lib/marks.js';
 import { createVdocConnect } from './lib/vdoc/connect.js';
 import * as store from './lib/store.js';
-import { setLanguage, getLanguage, t, tn, errorText } from './lib/i18n.js';
+import { setLanguage, getLanguage, setDemoTexts, t, tn, errorText } from './lib/i18n.js';
 import { newDraft, isEmptyDraft } from './lib/model.js';
 import { h, icon, logo, clear, debounce } from './ui/dom.js';
 import { toast, busyClick, openModal, confirmDialog } from './ui/components.js';
@@ -89,6 +89,7 @@ const VERSION = chrome.runtime.getManifest().version;
 const DEMO = CONFIG.demo ? await (await import('./lib/demo/engine.js')).startDemo({ origin: CONFIG.baseUrl }) : null;
 const fetchImpl = DEMO?.fetch;
 if (DEMO) setDemoAddresses(DEMO.addresses);
+setDemoTexts(!!DEMO);
 // The demo's remembered choices stay in its page (1.66, lib/prefs-memory.js).
 if (DEMO) usePrefsStorage(DEMO.pageStorage);
 // The company filters of earlier versions (one company or all) as lists (1.84, ui/companies.js).

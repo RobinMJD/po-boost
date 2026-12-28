@@ -3093,6 +3093,16 @@ body.popup-page { width: 320px; min-height: 0; margin: 0; background: var(--surf
 .setup-input .wl-foot { flex-wrap: wrap; align-items: center; }
 .setup-input .wl-foot .icon { margin-top: 0; }
 .setup-input .wl-foot .link-btn { display: inline-flex; align-items: center; gap: 5px; }
+/* The field and Continue on one row, its help under it (1.96); the other ways to start stand apart below. */
+.setup-field-next { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 10px; }
+.setup-field-next > label, .setup-field-next > .help { grid-column: 1 / -1; }
+.setup-field-next > .input { grid-area: 2 / 1; }
+.setup-field-next > .btn { grid-area: 2 / 2; height: 52px; align-self: end; padding: 0 20px; }
+.setup-input > .setup-demo { margin-top: 18px; }
+@media (max-width: 640px) {
+  .setup-field-next > .input { grid-column: 1 / -1; }
+  .setup-field-next > .btn { grid-area: 4 / 1 / auto / -1; margin-top: 10px; justify-content: center; }
+}
 .input.setup-link-input { height: 52px; font-size: 16px; }
 textarea.input.setup-key-input { height: auto; min-height: 92px; padding: 12px 14px; font-family: var(--mono); font-size: 14px; line-height: 1.5; resize: vertical; overflow-wrap: anywhere; word-break: break-all; }
 textarea.input.setup-paste { width: 100%; height: auto; min-height: 64px; margin-top: 8px; padding: 10px 14px; resize: vertical; }

@@ -34,7 +34,9 @@ if (ORG) {
   // The demo's data never mixes with the user's own: it lives in this page, with the demo's templates (lib/store.js).
   if (ORG.demo) {
     const { DEMO_TEMPLATES } = await import('./lib/demo/scenario.js');
-    await useDemoArea({ seed: { [KEYS.templates]: DEMO_TEMPLATES }, kept: [KEYS.settings] });
+    // In the language chosen before it (the first setup screen asks for one).
+    const lang = (await globalThis.chrome?.storage?.local?.get(KEYS.settings).catch(() => null))?.[KEYS.settings]?.lang;
+    await useDemoArea({ seed: { [KEYS.templates]: DEMO_TEMPLATES, ...(lang ? { [KEYS.settings]: { lang } } : {}) }, kept: [KEYS.settings] });
   }
 }
 

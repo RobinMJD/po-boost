@@ -124,6 +124,7 @@ export function closePoDialog(ctx, order, { onHistory = null, onClosed = null, o
     const update = () => { go.disabled = busy || !closeReady({ ticked: ticked.checked, typed: typed.value, po }); };
     body.replaceChildren(...[
       pending ? h('div', { class: 'banner warn', 'data-testid': 'close-po-pending' }, icon('alert'), h('div', { class: 'grow' }, t('cl.pending', { po, date: dayText(todayIso(new Date(pending.at))) }))) : null,
+      ctx.demo ? h('div', { class: 'banner info', 'data-testid': 'close-po-demo' }, icon('info'), h('div', { class: 'grow' }, t('demo.nothingSent'))) : null,
       h('div', { class: 'cl-what', 'data-testid': 'close-po-what' },
         h('p', null, t('cl.what')),
         h('ul', null,

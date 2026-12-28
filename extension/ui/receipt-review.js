@@ -562,7 +562,7 @@ export function openPlanReview(ctx, { orders, onDone = null, onWithout = null, l
         return { po: String(x.order.number), never: never.text };
       });
       const ok = lockedOnes.length
-        ? await lockConfirm({ title: tn('rpr.confirmTitle', sel.length), text: list, locks: lockedOnes, confirmLabel: tn('rpr.enter', sel.length) })
+        ? await lockConfirm({ title: tn('rpr.confirmTitle', sel.length), text: list, locks: lockedOnes, confirmLabel: tn('rpr.enter', sel.length), demo: ctx.demo })
         : await confirmDialog({ title: tn('rpr.confirmTitle', sel.length), text: list, confirmLabel: tn('rpr.enter', sel.length), cancelLabel: t('rpr.back') });
       if (!ok || closed) return;
       await enter(r, receipts, sel, date);

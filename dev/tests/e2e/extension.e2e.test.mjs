@@ -387,6 +387,10 @@ test('review shows a possible duplicate and sends after explicit confirmations',
   const modal = app.getByTestId('review-modal');
   await modal.waitFor();
   await modal.getByTestId('duplicate-warning').waitFor({ timeout: 20000 });
+  // The warning of a real purchase order, with an organization's settings: the demo's own words stay in the demo (1.96).
+  const warning = modal.getByTestId('review-warning');
+  assert.equal(await warning.innerText(), 'This creates a real purchase order in Talentia and sends it to the approval workflow. PO Boost cannot undo it.');
+  assert.deepEqual(await warning.evaluate((e) => [e.classList.contains('info'), e.classList.contains('warn')]), [false, true]);
   await shot(app, '03-review-duplicate');
   assert.equal(await modal.getByTestId('send-button').isDisabled(), true);
   await modal.getByTestId('confirm-checkbox').check();

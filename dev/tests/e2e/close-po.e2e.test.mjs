@@ -115,7 +115,8 @@ test('the confirmation: irreversible, the invoices rule and the year-end warning
   assert.match(await dialog.locator('h2').innerText(), /Close PO 97702: irreversible/);
   assert.match(await dialog.getByTestId('close-po-rule').innerText(), /All invoices for this PO must already be received and booked in Talentia/);
   assert.match(await dialog.getByTestId('close-po-year-end').innerText(), /next year's budget/);
-  assert.match(await dialog.getByTestId('close-po-what').innerText(), /€2,000\.00/);
+  assert.match(await dialog.getByTestId('close-po-what').innerText(), /€2,000\.00[\s\S]*it cannot be undone, neither from PO Boost nor in Talentia/);
+  assert.equal(await dialog.getByTestId('close-po-demo').count(), 0);
   assert.match(await dialog.getByTestId('close-po-fig-invoices').innerText(), /1$/);
   assert.doesNotMatch(await dialog.innerText(), /null|undefined/);
   await until(async () => (await app.evaluate(() => document.activeElement?.dataset.testid)) === 'close-po-cancel', { what: 'Cancel has the focus' });

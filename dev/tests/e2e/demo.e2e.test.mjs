@@ -124,6 +124,7 @@ test('the demo: made-up purchase orders from the built-in copy of Talentia and V
   assert.ok(due.length >= 2, `due this month: ${due}`);
   for (const po of due) await batch.locator(`[data-testid="rb-card"][data-po="${po}"]`).getByTestId('rb-qty').fill('1');
   await batch.getByTestId('rb-book').click();
+  assert.match(await app.locator('.modal', { has: app.getByTestId('confirm-ok') }).innerText(), /This is the demo: nothing is sent to Talentia/);
   await app.getByTestId('confirm-ok').click();
   await batch.getByTestId('rb-report').waitFor({ timeout: 60000 });
   assert.deepEqual(await batch.getByTestId('rb-outcome').evaluateAll((els) => [...new Set(els.map((e) => e.dataset.state))]), ['booked']);
@@ -137,7 +138,7 @@ test('the demo: made-up purchase orders from the built-in copy of Talentia and V
   await shared.getByTestId('po-shared-title').fill('Next review');
   await shared.getByTestId('po-shared-input').fill('Monday 10:00');
   await shared.getByTestId('po-shared-save').click();
-  await app.locator('.toasts .toast', { hasText: 'Note shared in Talentia on PO 90100' }).waitFor({ timeout: 30000 });
+  await app.locator('.toasts .toast', { hasText: 'Note added to PO 90100 in the demo: nothing was sent to Talentia' }).waitFor({ timeout: 30000 });
   await app.keyboard.press('Escape');
   await app.getByTestId('stage-approval').click();
   await table.locator('tr[data-po="95980"]').getByTestId('po-open').click();
@@ -146,7 +147,8 @@ test('the demo: made-up purchase orders from the built-in copy of Talentia and V
   const files = page.getByTestId('po-attachments');
   await files.getByTestId('attachments-add').waitFor({ timeout: 30000 });
   await files.getByTestId('attachments-input').setInputFiles([{ name: 'Quote.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4 quote') }]);
-  // Sent once agreed: Talentia shows a PO's files to everyone who can open it.
+  // Added once agreed; the demo does not say it is shared with anyone.
+  assert.match(await app.locator('.modal', { has: app.getByTestId('confirm-ok') }).innerText(), /made-up PO 95980 only\. Nothing is sent to Talentia/);
   await app.getByTestId('confirm-ok').click();
   await files.locator('[data-state="kept"]').first().waitFor({ timeout: 30000 });
   await app.keyboard.press('Escape');
@@ -179,6 +181,11 @@ test('the demo: made-up purchase orders from the built-in copy of Talentia and V
   await app.getByTestId('review-button').click();
   const sendBox = app.getByTestId('review-modal');
   await sendBox.waitFor();
+  // It says it is the demo, as information: the warning of a real purchase order is an organization's only.
+  const said = sendBox.getByTestId('review-warning');
+  assert.match(await said.innerText(), /This is the demo: the purchase order is made up and nothing is sent to Talentia/);
+  assert.deepEqual(await said.evaluate((e) => [e.classList.contains('info'), e.classList.contains('warn')]), [true, false]);
+  assert.doesNotMatch(await sendBox.innerText(), /real purchase order|cannot undo/);
   await sendBox.getByTestId('confirm-checkbox').check();
   if (await sendBox.getByTestId('duplicate-ack').count()) await sendBox.getByTestId('duplicate-ack').check();
   await sendBox.getByTestId('send-button').click();
@@ -212,5 +219,10 @@ test('the demo: made-up purchase orders from the built-in copy of Talentia and V
   assert.deepEqual(outside, []);
   const local = await app.evaluate(() => chrome.storage.local.get(null));
   assert.deepEqual(Object.keys(local).sort(), ['orgSettings']);
+  // Opened in the language chosen on the first setup screen.
+  await app.evaluate(async () => { await chrome.storage.session.clear(); await chrome.storage.local.set({ settings: { lang: 'fr' } }); });
+  await app.reload();
+  await app.getByTestId('demo-chip').waitFor({ timeout: 20000 });
+  assert.equal(await app.evaluate(() => document.documentElement.lang), 'fr');
   assert.deepEqual(scriptErrors, []);
 });
