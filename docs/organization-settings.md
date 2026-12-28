@@ -207,6 +207,7 @@ Settings a service gave from its page (1.75, `refreshSettings`: source *{service
 | `vdoc.tasksBlock` | `vdoc` without it | **Limited**: your own VDoc tasks are not read; links open the PO's page. |
 | `vdoc.mailWord` / `vdoc.approvedState` | `vdoc` with neither | **Limited**: approved POs still to e-mail to the supplier are not pointed out. |
 | `vdoc.invoices` | `vdoc` without it | **Limited**: the **PO PDF** button finds only the POs VDoc's order list shows you (or opened before). |
+| `vdoc.invoices.payments` | `vdoc` without it | **Off**: invoiced and paid amounts in *Budgets*, and the payment options of *Settings → Pages & features*. |
 | `budgets.lineRef.pattern` | not given | **Limited**: a line's *Référence externe* is taken whole as its budget line ID. |
 | `invoiceLinks` | none | **Off**: no *Open in …* link on invoices under receipts. |
 | `articleGuide` | none | **Off**: no budget heading or category beside items, no search by heading, no *Budget categories* list. |
@@ -258,7 +259,35 @@ With `vdoc.invoices` (1.95), a PO the VDoc order list does not show is also foun
 }
 ```
 
-`scope` is the `scopeURI` of the table's address and `table` its `commandId` (`/vdoc/navigation/sql?scopeURI=…&commandId=…`); `poColumn` is the column holding the PO number, `linkColumn` the one holding each invoice's link. PO Boost reads it only when you open, or ask the PDF of, a PO it has not found in VDoc yet (at the same time as the order list), never on its own and only with `GET`, and keeps it for the browser session, 30 minutes at most. A PO with no invoice in the table is not found that way.
+`scope` is the `scopeURI` of the table's address and `table` its `commandId` (`/vdoc/navigation/sql?scopeURI=…&commandId=…`); `poColumn` is the column holding the PO number, `linkColumn` the one holding each invoice's link. PO Boost reads it to find a PO it has not found in VDoc yet (at the same time as the order list) when you open that PO or ask for its PDF, and, with `payments` below, to show payments; only with `GET`, at most once every 30 minutes for the browser session (**Read again** reads it at once). A PO with no invoice in the table is not found that way.
+
+### Payments (1.98, optional)
+
+With `vdoc.invoices.payments`, PO Boost also reads what the table says of each invoice:
+
+```json
+"vdoc": {
+  "invoices": {
+    "scope": "uril://vdoc/workflowContainer/invoices-example",
+    "table": "Invoice follow-up",
+    "poColumn": "PO Number",
+    "linkColumn": "Invoice Number",
+    "payments": {
+      "supplierColumn": "Supplier Name",
+      "amountColumn": "Amount",
+      "currencyColumn": "Currency",
+      "dueDateColumn": "Due Date",
+      "paymentDateColumn": "Payment Date",
+      "fiscalYearColumn": "Fiscal Year",
+      "typeColumn": "Type"
+    }
+  }
+}
+```
+
+All are needed but `typeColumn`. Each names a column as the table writes it (120 characters at most). Dates are read as `dd/MM/yyyy`. An amount is taken as the table writes it (the table does not say whether it includes tax), a negative one as a credit. A read whose rows lack one of these columns fails, saying so.
+
+That turns on, in *Budgets*, the **invoiced** and **paid** amounts of each line (approved or paid invoices of the table's fiscal years, next to the received figures, which do not change); and three options of *Settings → Pages & features*, each off until the user turns it on: **payment status on each PO**, **invoices to check** (overdue, due in the next 14 days, without PO) and **payment delays by supplier**. They share one read of the table, never one per PO; nothing is read for an option that is off. The invoices read are kept on this device (3 fiscal years, 5,000 rows at most), so that a year the table no longer shows stays, marked as last seen then. An invoice the table does not list is said *not in VDoc's list*, never *unpaid*.
 
 ## VDoc labels: how its pages are read (1.81)
 
