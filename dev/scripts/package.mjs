@@ -443,6 +443,10 @@ export async function checkRelease(dir = EXTENSION, { changelog = null } = {}) {
   if (!transfer.includes('downloadJson(name, await protectBackup(file, password))') || transfer.includes('backupProtect')) {
     say('ui/transfer.js: a backup may be saved without its password');
   }
+  // 1.96: the access to the organization's settings, only as sealAccess encrypts it.
+  if (!transfer.includes('return found ? await sealAccess(found) : null;') || !text('lib/backup.js').includes('if (access && accessProblem(access)) throw')) {
+    say('ui/transfer.js: a backup may hold the settings key behind its password alone');
+  }
   // Backups never imported in clear: lib/backup.js as it is in `dir`.
   try {
     const { planImport, ImportError } = await import(pathToFileURL(path.join(dir, 'lib/backup.js')).href);

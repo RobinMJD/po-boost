@@ -6,7 +6,10 @@
 //   (1.55, lib/po-notes.js: each with its company and PO number, as written) and their follow-ups of POs (1.66,
 //   lib/followups.js: who was chased when, the next check). The owners of POs kept in this browser only (1.66,
 //   lib/owner.js: each with its company and PO number, the owner's and who set it's codes and names) are always in it;
-//   those read from Talentia's texts never (Talentia holds them).
+//   those read from Talentia's texts never (Talentia holds them). Since 1.96 also: the day rates typed in and the renewals
+//   not to suggest (each with its company and PO number), every other setting, the connected services turned off, what the pages
+//   remember, and, encrypted a second time with a code of its own, the access to the organization's settings
+//   (lib/backup-access.js). What is left out, and why: dev/tests/unit/backup-keys.test.mjs.
 //   It is only ever saved encrypted with a password (lib/protect.js), and only imported from such a file.
 // * A shared templates file (Templates) holds templates without their author's company, to give to colleagues; the
 //   prices, the lines' own references and the header note can be left out of it.
@@ -37,6 +40,11 @@ import { notesMapOf, compactPoNotes, MAX_NOTES, MAX_NOTE } from './po-notes.js';
 import { followupsOf, followupsForFile, readFollowups, compactFollowups, MAX_FOLLOWUPS } from './followups.js';
 import { localOwnersOf, ownersForFile, readOwnersSection, MAX_LOCAL_OWNERS } from './owner.js';
 import { poKey, isPoKey, parsePoKey } from './po-key.js';
+import { ratesMapOf, validRate, MAX_RATES } from './po-rates.js';
+import { renewHiddenMapOf, MAX_RENEW_HIDDEN } from './renew.js';
+import { OFF_KEY } from './service-state.js';
+import { choicesOut, readChoices, planChoices, withChoices, withServicesOff } from './backup-settings.js';
+import { accessProblem } from './backup-access.js';
 
 export const FORMATS = Object.freeze({ backup: 'po-boost-backup', templates: 'po-boost-templates' });
 // Files written before the extension took its name (1.41 and earlier) say these: still read, never written. `app`: the
@@ -251,16 +259,27 @@ function notesForFile(value) {
   });
 }
 
+// The day rates typed in and the renewals not to suggest (1.96), as rows: the company and PO number, never a key of the store.
+const rowsForFile = (map, row) => Object.entries(map).sort((a, b) => b[1].at - a[1].at).map(([key, e]) => {
+  const [company, number] = parsePoKey(key);
+  return { company, number, ...row(e), at: isoOf(e.at) };
+});
+const ratesForFile = (value) => rowsForFile(ratesMapOf(value), (e) => ({ rate: e.r })).slice(0, MAX_RATES);
+const renewalsForFile = (value, now) => rowsForFile(renewHiddenMapOf(value, todayIso(new Date(now))), (e) => ({ periodEnd: e.end, until: e.until })).slice(0, MAX_RENEW_HIDDEN);
+
 // The backup of everything PO Boost keeps in this browser (`stored`: store.getAll()), as { file, skipped }. `marks`: the
 // favorites, tags, periods and receipt months as lib/marks.js exportMarks() fingerprints them (it hashes, which takes a
 // promise); a browser holding some must give it: a backup never leaves them out silently. `notes`: with the user's
-// notes on POs (1.55; the user can leave them out). `followups`: with their follow-ups of POs (1.66; the same).
-export function buildBackup(stored, { appVersion = '', language = 'en', now = Date.now(), marks = null, notes = true, followups = true } = {}) {
+// notes on POs (1.55; the user can leave them out). `followups`: with their follow-ups of POs (1.66; the same). `page`: what
+// the pages remember (lib/backup-settings.js pageOf). `access`: the access to the organization's settings, already encrypted
+// (lib/backup-access.js sealAccess); it is never taken from `stored`, which holds it in clear.
+export function buildBackup(stored, { appVersion = '', language = 'en', now = Date.now(), marks = null, notes = true, followups = true, page = null, access = null } = {}) {
   const holdsMarks = Object.keys(mapOf(stored[KEYS.periods])).length > 0 || Object.keys(receiptMonthsOf(stored[KEYS.receiptMonths]).pos).length > 0 || (() => {
     const m = marksOf(stored[KEYS.marks]);
     return m.tags.length > 0 || Object.keys(m.pos).length > 0 || m.pending.length > 0;
   })();
   if (holdsMarks && !marks) throw new Error('buildBackup: the marks section is missing');
+  if (access && accessProblem(access)) throw new Error('buildBackup: the access to the settings is not encrypted');
   const history = arr(stored[KEYS.history]).filter((e) => isObj(e));
   const sent = sentDraftIds(stored);
   const drafts = Object.values(mapOf(stored[KEYS.drafts]))
@@ -296,12 +315,16 @@ export function buildBackup(stored, { appVersion = '', language = 'en', now = Da
     ...(notes && Object.keys(notesMapOf(stored[KEYS.poNotes])).length ? { poNotes: notesForFile(stored[KEYS.poNotes]) } : {}),
     ...(followups && Object.keys(followupsOf(stored[KEYS.followups])).length ? { poFollowups: followupsForFile(stored[KEYS.followups]) } : {}),
     ...(Object.keys(localOwnersOf(stored[KEYS.owners])).length ? { poOwners: ownersForFile(stored[KEYS.owners]) } : {}),
+    ...(Object.keys(ratesMapOf(stored[KEYS.poRates])).length ? { dayRates: ratesForFile(stored[KEYS.poRates]) } : {}),
+    ...(Object.keys(renewHiddenMapOf(stored[KEYS.renewHidden], todayIso(new Date(now)))).length ? { hiddenRenewals: renewalsForFile(stored[KEYS.renewHidden], now) } : {}),
     recentValues,
     preferences: {
       language: LANGUAGES.has(saved) ? saved : LANGUAGES.has(language) ? language : 'en',
       ...(START_PAGES.includes(startPageId(stored[KEYS.settings]?.startPage)) ? { startPage: startPageId(stored[KEYS.settings].startPage) } : {}),
       ...interfaceOut(stored[KEYS.settings]),
     },
+    ...choicesOut(stored, page),
+    ...(access ? { settingsAccess: access } : {}),
   };
   return { file: importable(file, now), skipped: check.skipped };
 }
@@ -573,6 +596,26 @@ function readNotes(v, now) {
   return out;
 }
 
+// Those rows read back, one per PO: { key: entry } as the store keeps them.
+function readRows(v, part, max, now, entryOf) {
+  const out = {};
+  list(v, part, max).forEach((x, i) => {
+    const where = { part, index: i + 1 };
+    if (!isObj(x) || typeof x.company !== 'string') fail(where);
+    const number = readPoNumber(x.number, where);
+    const key = poKey(x.company, number);
+    if (!number || !isPoKey(key)) fail(where);
+    const entry = entryOf(x);
+    if (!entry) fail(where);
+    if (!own(out, key)) out[key] = { ...entry, at: readDate(x.at, where, now) ?? now };
+  });
+  return out;
+}
+const readRates = (v, now) => readRows(v, 'rates', MAX_RATES, now, (x) => (validRate(x.rate) === x.rate ? { r: x.rate } : null));
+// A postponement passed since is left out.
+const readRenewals = (v, now) => renewHiddenMapOf(readRows(v, 'renewals', MAX_RENEW_HIDDEN, now, (x) => (
+  isValidIso(x.periodEnd) && (x.until == null || isValidIso(x.until)) ? { end: x.periodEnd, until: x.until ?? null } : null)), todayIso(new Date(now)));
+
 function list(v, part, max) {
   if (v == null) return [];
   if (!Array.isArray(v) || v.length > max) fail({ part });
@@ -589,7 +632,7 @@ function readCurrent(file, now) {
     exportedWith: about(file.exportedWith),
     templates: list(file.templates, 'templates', MAX.templates).map((x, i) => readTemplate(x, { part: 'templates', index: i + 1 }, now, { company: backup })),
   };
-  if (!backup) return { ...head, drafts: [], sent: [], marks: null, budgets: [], budgetFile: null, budgetBook: [], budgetLinks: {}, notes: [], followups: [], owners: [], recent: {}, language: null, startPage: null, interface: null };
+  if (!backup) return { ...head, drafts: [], sent: [], marks: null, budgets: [], budgetFile: null, budgetBook: [], budgetLinks: {}, notes: [], followups: [], owners: [], recent: {}, language: null, startPage: null, interface: null, rates: {}, renewals: {}, choices: null, access: null };
   return {
     ...head,
     drafts: list(file.drafts, 'drafts', MAX.drafts).map((x, i) => readDraft(x, { part: 'drafts', index: i + 1 }, now)),
@@ -606,11 +649,17 @@ function readCurrent(file, now) {
     language: readLanguage(file.preferences, { part: 'preferences' }),
     startPage: readStartPage(file.preferences),
     interface: readInterface(file.preferences),
+    rates: readRates(file.dayRates, now),
+    renewals: readRenewals(file.hiddenRenewals, now),
+    choices: readChoices(file),
+    // Still encrypted, with its own code: checked and opened by lib/backup-access.js. One that cannot be opened never makes
+    // the rest of the backup unreadable.
+    access: file.settingsAccess ?? null,
   };
 }
 
 // Reads a PO Boost file as a whole, or throws an ImportError: { kind: 'backup' | 'templates', exportedAt, exportedWith,
-// templates, drafts, sent, marks, recent, language, startPage, interface } (`marks`: { tags, items } with fingerprints,
+// templates, drafts, sent, marks, recent, rates, renewals, choices, access, language, startPage, interface } (`marks`: { tags, items } with fingerprints,
 // or null).
 // A backup is read only once taken out of its protected file (`unlocked`: lib/protect.js unprotectBackup opened it):
 // one saved without a password, or by PO Boost 1.0 to 1.10 (EARLIER_FORMATS.app for 1.0 to 1.5), is never imported.
@@ -690,8 +739,9 @@ function planBudgets(data, current, now) {
 
 // What importing `file` would add to this browser (`current`: store.getAll()), for the import dialog to show.
 // `scope`: 'all' (Settings) or 'templates' (the Templates page takes the templates of any PO Boost file).
-// `language`: the one PO Boost shows now. `unlocked`: `file` is the backup a protected file held (see readExport).
-export function planImport(file, current = {}, { scope = 'all', language = null, now = Date.now(), unlocked = false } = {}) {
+// `language`: the one PO Boost shows now. `unlocked`: `file` is the backup a protected file held (see readExport). `page`: what
+// the pages remember here (lib/backup-settings.js pageOf). `fresh`: PO Boost is being set up in this browser.
+export function planImport(file, current = {}, { scope = 'all', language = null, now = Date.now(), unlocked = false, page = null, fresh = false } = {}) {
   const data = readExport(file, { now, unlocked });
   const plan = {
     kind: data.kind, scope, exportedAt: data.exportedAt, exportedWith: data.exportedWith,
@@ -702,6 +752,8 @@ export function planImport(file, current = {}, { scope = 'all', language = null,
       notes: data.notes.length,
       followups: data.followups.length,
       owners: data.owners.length,
+      rates: Object.keys(data.rates).length,
+      renewals: Object.keys(data.renewals).length,
       recent: Object.values(data.recent).reduce((n, v) => n + v.length, 0),
     },
     templates: planTemplates(data.templates, arr(current[KEYS.templates]).filter((x) => isObj(x))),
@@ -722,7 +774,16 @@ export function planImport(file, current = {}, { scope = 'all', language = null,
     followups: { add: [], present: 0 },
     // Owners kept in this browser (1.66): those of a PO without one here are added; one here is never replaced.
     owners: { add: [], present: 0, differ: 0 },
+    // Day rates and renewals not to suggest (1.96): the same as the notes on POs.
+    rates: { add: {}, count: 0, present: 0, differ: 0 },
+    renewals: { add: {}, count: 0, present: 0, differ: 0 },
+    // The other settings and what the pages remember (1.96, lib/backup-settings.js planChoices).
+    choices: null,
+    // The access to the organization's settings, still encrypted (1.96); null for none.
+    access: null,
     recent: { add: {}, count: 0 },
+    // The language the backup was made in, already the one shown here but not chosen yet: written with the rest.
+    languageHere: null,
     language: null,
     startPage: null,
     interface: null,
@@ -778,6 +839,19 @@ export function planImport(file, current = {}, { scope = 'all', language = null,
     else plan.owners.differ += 1;
   }
 
+  for (const [part, here, entry] of [['rates', ratesMapOf(current[KEYS.poRates]), (e) => e.r], ['renewals', renewHiddenMapOf(current[KEYS.renewHidden], todayIso(new Date(now))), (e) => `${e.end} ${e.until}`]]) {
+    for (const [key, e] of Object.entries(data[part])) {
+      if (!own(here, key)) {
+        plan[part].add[key] = e;
+        plan[part].count += 1;
+      } else plan[part][entry(here[key]) === entry(e) ? 'present' : 'differ'] += 1;
+    }
+  }
+  const choices = planChoices(data.choices, current, page);
+  // Ticked unless it replaces something chosen here.
+  if (choices) plan.choices = { ...choices, suggested: !choices.replaces };
+  plan.access = data.access;
+
   const recent = mapOf(current[KEYS.recent]);
   for (const [key, values] of Object.entries(data.recent)) {
     const have = arr(own(recent, key) ? recent[key] : []);
@@ -789,7 +863,10 @@ export function planImport(file, current = {}, { scope = 'all', language = null,
     }
   }
 
-  if (data.language && data.language !== language) plan.language = { value: data.language, suggested: current[KEYS.settings] === undefined };
+  // The language of the setup's first screen is all a new browser may hold: the backup's is ticked over it.
+  const settingsHere = mapOf(current[KEYS.settings]);
+  if (data.language && data.language !== language) plan.language = { value: data.language, suggested: current[KEYS.settings] === undefined || (fresh && Object.keys(settingsHere).every((k) => k === 'lang')) };
+  else if (data.language && settingsHere.lang == null) plan.languageHere = data.language;
   // Offered when it differs; ticked only when this browser never chose one.
   if (data.startPage && data.startPage !== startPageOf(current[KEYS.settings])) {
     plan.startPage = { value: data.startPage, suggested: !START_PAGES.includes(current[KEYS.settings]?.startPage) };
@@ -806,14 +883,14 @@ export function planImport(file, current = {}, { scope = 'all', language = null,
 
 // The values to write, from what this browser holds *now* (`current`, read under the store's locks, so that a change
 // made meanwhile in another tab is kept), and what they add. `choice`: { templates: Set of plan keys, drafts, sent,
-// marks, recent, language, startPage, interface } as the user ticked them.
+// marks, recent, rates, renewals, choices, language, startPage, interface } as the user ticked them.
 export function applyImport(plan, choice, current, { now = Date.now(), newId = randomId } = {}) {
   const updates = {};
   // Favorites and tags: `marks` POs gained something, `marksLater` wait for Talentia to show their PO, `marksNoRoom` wait
   // for room (MARK_LIMITS.pos followed), `marksLeftOut` found no room at all, `tagsLeftOut` neither (MARK_LIMITS.tags).
   const added = {
     templates: [], drafts: 0, sent: 0, marks: 0, marksLater: 0, marksNoRoom: 0, marksLeftOut: 0, tags: 0, tagsLeftOut: 0,
-    budgets: 0, budgetLinks: 0, notes: 0, followups: 0, owners: 0, recent: 0, language: null, startPage: null, interface: null,
+    budgets: 0, budgetLinks: 0, notes: 0, followups: 0, owners: 0, rates: 0, renewals: 0, choices: null, recent: 0, language: null, startPage: null, interface: null,
   };
 
   const chosen = plan.templates.filter((x) => x.status === 'new' && choice.templates?.has(x.key));
@@ -942,6 +1019,20 @@ export function applyImport(plan, choice, current, { now = Date.now(), newId = r
     if (added.owners) updates[KEYS.owners] = next;
   }
 
+  for (const [part, key, read, max] of [
+    ['rates', KEYS.poRates, ratesMapOf, MAX_RATES],
+    ['renewals', KEYS.renewHidden, (v) => renewHiddenMapOf(v, todayIso(new Date(now))), MAX_RENEW_HIDDEN],
+  ]) {
+    if (!choice[part] || !plan[part].count) continue;
+    const next = read(current[key]);
+    for (const [po, e] of Object.entries(plan[part].add)) {
+      if (own(next, po) || Object.keys(next).length >= max) continue;
+      next[po] = { ...e };
+      added[part] += 1;
+    }
+    if (added[part]) updates[key] = next;
+  }
+
   if (choice.recent && plan.recent.count) {
     const cur = mapOf(current[KEYS.recent]);
     const next = { ...cur };
@@ -980,6 +1071,16 @@ export function applyImport(plan, choice, current, { now = Date.now(), newId = r
       added.interface = interfaceOf(next);
     }
   }
+  if (choice.choices && plan.choices) {
+    const settings = settingsNow();
+    const next = withChoices(settings, plan.choices);
+    if (JSON.stringify(next) !== JSON.stringify(settings)) updates[KEYS.settings] = next;
+    const off = withServicesOff(current[OFF_KEY], plan.choices);
+    if (off.length !== arr(current[OFF_KEY]).length) updates[OFF_KEY] = off;
+    // `page`: for the page to keep (what it remembers is not in the store).
+    added.choices = { page: plan.choices.page };
+  }
+  if (plan.languageHere && Object.keys(updates).length && settingsNow().lang == null) updates[KEYS.settings] = { ...settingsNow(), lang: plan.languageHere };
 
   return { updates, added };
 }

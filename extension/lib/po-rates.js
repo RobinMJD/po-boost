@@ -1,6 +1,6 @@
 // Day rates the user entered (1.50), for POs whose lines have no number of days in Talentia (a line entered as an amount,
 // or lines in different units or at different prices: lib/receipt-plan.js unitsOfLines gives none): the PO's page then
-// counts it in estimated days (its amounts ÷ the rate). Kept in this browser only (store.KEYS.poRates), never in backups:
+// counts it in estimated days (its amounts ÷ the rate). Kept in this browser (store.KEYS.poRates) and in its backups:
 // { "company|PO number": { r: rate, at } }. A PO Talentia's lists no longer show is forgotten, and MAX_RATES POs at most
 // are kept. Pure functions.
 import { unitsOfLines } from './receipt-plan.js';

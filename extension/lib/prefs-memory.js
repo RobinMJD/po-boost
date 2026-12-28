@@ -47,6 +47,9 @@ export function recall(key, fallback = null) {
   return v === undefined ? fallback : structuredClone(v);
 }
 
+// Everything remembered, for a backup.
+export const allPrefs = () => structuredClone(all());
+
 export function remember(key, value) {
   if (value === undefined || value === null) {
     forget(key);

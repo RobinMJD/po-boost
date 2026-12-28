@@ -1619,7 +1619,7 @@ test('a backup holds only what PO Boost keeps in this browser, and importing it 
   assert.match(download.suggestedFilename(), new RegExp(`^(PO Boost backup|Sauvegarde PO Boost)_${localDay()}_\\d{2}-\\d{2}-\\d{2}\\.json$`));
   const { locked, backup } = await backupOf(download);
   assert.deepEqual(Object.keys(locked), ['format', 'formatVersion', 'protected'], 'always protected');
-  assert.deepEqual(Object.keys(backup), ['format', 'formatVersion', 'exportedAt', 'exportedWith', 'templates', 'drafts', 'sentPurchaseOrders', 'poMarks', 'recentValues', 'preferences']);
+  assert.deepEqual(Object.keys(backup), ['format', 'formatVersion', 'exportedAt', 'exportedWith', 'templates', 'drafts', 'sentPurchaseOrders', 'poMarks', 'recentValues', 'preferences', 'pageChoices']);
   assert.match(backup.exportedWith, /^PO Boost \d+\.\d+\.\d+$/);
   const stored = await storage(app, null);
   assert.ok(stored.lineLists && stored.journals, 'this browser does hold Talentia line lists and send records');

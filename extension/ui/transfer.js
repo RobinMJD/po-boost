@@ -1,7 +1,7 @@
 // Export and import of PO Boost files (lib/backup.js): downloads, the file chooser and the import dialog.
 // A file is untrusted: what it holds is only ever shown as text, and only what lib/backup.js accepted is saved.
 import { h, icon } from './dom.js';
-import { openModal, toast, busyClick } from './components.js';
+import { openModal, toast, busyClick, copyText } from './components.js';
 import { downloadBlob } from './exports.js';
 import { t, tn, getLanguage, errorText } from '../lib/i18n.js';
 import { displayMoney, displayDateTime } from '../lib/format.js';
@@ -11,6 +11,11 @@ import { matchFingerprints, mapTags, marksOf } from '../lib/marks.js';
 import { isProtected, readProtected, protectBackup, unprotectBackup, passwordProblem, PASSWORD_MAX } from '../lib/protect.js';
 import { interfaceOf } from '../lib/features.js';
 import { BOOK_KEYS } from '../lib/budget-book.js';
+import { OFF_KEY } from '../lib/service-state.js';
+import { sealAccess, openAccess, accessProblem, planAccess } from '../lib/backup-access.js';
+import { linkPolicy } from './org-links.js';
+import { pageNow, keepPage } from './page-choices.js';
+import { INSECURE } from '../org.js';
 
 // Read and written in one go by an import, language included (journals only read: drafts with a send record never come
 // back).
@@ -19,6 +24,8 @@ const IMPORT_KEYS = [
   store.KEYS.poNotes, store.KEYS.followups, store.KEYS.settings, store.KEYS.journals, store.KEYS.owners,
   // The budget lines and the POs linked to them (1.93).
   BOOK_KEYS.book, BOOK_KEYS.links,
+  // The day rates typed in, the renewals not to suggest and the services turned off (1.96).
+  store.KEYS.poRates, store.KEYS.renewHidden, OFF_KEY,
 ];
 
 export const downloadJson = (fileName, file) => downloadBlob(fileName, new Blob([toJsonText(file)], { type: 'application/json' }));
@@ -89,9 +96,11 @@ function passwordField({ id, testId, label, autocomplete, autofocus = false }) {
 
 // Settings → Export a backup: always protected by a password (the whole file encrypted, lib/protect.js). `build({ notes })`
 // returns { name, file, skipped }; `notes`: how many notes on POs this browser keeps, in the file unless the user unticks
-// them (1.55); `followups`: how many follow-ups of POs (1.66), the same. One file per "Export"; the password is never
-// kept. Resolves once the dialog is closed.
-export function exportBackupDialog({ build, notes = 0, followups = 0 }) {
+// them (1.55); `followups`: how many follow-ups of POs (1.66), the same. `access` (1.96): gives the access to the
+// organization's settings as it is now (lib/backup-access.js collectAccess), null when there is none to offer; ticked, it is
+// encrypted with a code of its own, shown once after the file is saved, and left out when it cannot be. One file per
+// "Export"; neither the password nor the code is ever kept. Resolves once the dialog is closed.
+export function exportBackupDialog({ build, notes = 0, followups = 0, access = null }) {
   return new Promise((resolve) => {
     const touched = { password: false, confirm: false };
     const pw = passwordField({ id: 'backup-password', testId: 'backup-password', label: t('xp.password'), autocomplete: 'new-password', autofocus: true });
@@ -104,12 +113,15 @@ export function exportBackupDialog({ build, notes = 0, followups = 0 }) {
     const followupsBox = followups ? h('input', { type: 'checkbox', checked: true, 'data-testid': 'backup-followups' }) : null;
     const followupsPart = followupsBox ? h('label', { class: 'check-row', 'data-testid': 'backup-followups-row' }, followupsBox,
       h('span', null, h('b', null, tn('xp.followups', followups)), h('span', { class: 'sub' }, t('xp.followupsHelp')))) : null;
+    const accessBox = access ? h('input', { type: 'checkbox', checked: true, 'data-testid': 'backup-access' }) : null;
+    const accessPart = accessBox ? h('label', { class: 'check-row', 'data-testid': 'backup-access-row' }, accessBox,
+      h('span', null, h('b', null, t('xp.access')), h('span', { class: 'sub' }, t('xp.accessHelp')))) : null;
     const m = openModal({ title: t('xp.dialogTitle'), size: 'sm', testId: 'backup-dialog', onClose: () => resolve() });
     const cancelBtn = h('button', { type: 'button', class: 'btn', 'data-testid': 'backup-cancel', onclick: () => m.close() }, t('g.cancel'));
     const goBtn = h('button', { type: 'button', class: 'btn primary', 'data-testid': 'backup-go', onclick: busyClick(run) }, icon('download', { size: 16 }), t('xp.go'));
     m.setContent(h('div', { class: 'xp' },
       h('p', { class: 'xp-note calm', 'data-testid': 'backup-protected' }, icon('lock', { size: 14 }), h('span', null, t('xp.protectHelp'))),
-      fields, notesPart, followupsPart));
+      fields, accessPart, notesPart, followupsPart));
     m.setFooter([cancelBtn, goBtn]);
 
     const same = () => pw.input.value.normalize('NFC') === again.input.value.normalize('NFC');
@@ -140,23 +152,63 @@ export function exportBackupDialog({ build, notes = 0, followups = 0 }) {
     async function run() {
       if (problem()) return;
       const password = pw.input.value;
-      const controls = [pw.input, again.input, cancelBtn, notesBox, followupsBox].filter(Boolean);
+      const controls = [pw.input, again.input, cancelBtn, notesBox, followupsBox, accessBox].filter(Boolean);
       for (const c of controls) c.disabled = true;
       m.setDismissible(false);
       try {
-        const { name, file, skipped } = await build({ notes: notesBox ? notesBox.checked : false, followups: followupsBox ? followupsBox.checked : false });
-        downloadJson(name, await protectBackup(file, password));
+        const parts = { notes: notesBox ? notesBox.checked : false, followups: followupsBox ? followupsBox.checked : false };
+        const write = async (section) => {
+          const { name, file, skipped } = await build({ ...parts, access: section });
+          downloadJson(name, await protectBackup(file, password));
+          return { name, skipped };
+        };
+        // Encrypted with its own code, or not in the file at all: never behind the password alone.
+        let sealed = accessBox?.checked ? await sealedAccess() : null;
+        let made;
+        try {
+          made = await write(sealed?.section ?? null);
+        } catch (err) {
+          if (!sealed || !(err instanceof ExportError)) throw err;
+          sealed = null;
+          made = await write(null);
+        }
+        const { name, skipped } = made;
         pw.input.value = '';
         again.input.value = '';
-        m.setDismissible(true);
-        m.close();
-        if (skipped) toast(tn('xp.exportedSkipped', skipped, { file: name }), 'info', 9000);
+        if (sealed) showCode(sealed.code);
+        else {
+          m.setDismissible(true);
+          m.close();
+        }
+        if (accessBox?.checked && !sealed) toast(t('xp.accessLeftOut', { file: name }), 'bad', 15000);
+        else if (skipped) toast(tn('xp.exportedSkipped', skipped, { file: name }), 'info', 9000);
         else toast(t('xp.exportedProtected', { file: name }), 'ok', 5000);
       } catch (err) {
         for (const c of controls) c.disabled = false;
         m.setDismissible(true);
         toast(err instanceof ExportError ? t('xp.err.tooLarge') : errorText(err), 'bad', 10000);
       }
+    }
+
+    async function sealedAccess() {
+      try {
+        const found = await access();
+        return found ? await sealAccess(found) : null;
+      } catch {
+        return null;
+      }
+    }
+
+    // The code is shown here and nowhere else: only its own button closes the dialog.
+    function showCode(code) {
+      m.setTitle(t('xp.codeTitle'));
+      const copyBtn = h('button', { type: 'button', class: 'btn', 'data-testid': 'backup-code-copy', onclick: () => copyText(code, t('xp.codeCopied')) }, icon('copy', { size: 16 }), t('xp.codeCopy'));
+      m.setContent(h('div', { class: 'xp', 'data-testid': 'backup-code-pane' },
+        h('p', { class: 'xp-text' }, t('xp.codeText')),
+        h('div', { class: 'xp-code' }, h('output', { class: 'mono', 'data-testid': 'backup-code', 'aria-label': t('xp.code') }, code), copyBtn),
+        h('p', { class: 'xp-note', 'data-testid': 'backup-code-note' }, icon('alert', { size: 14 }), h('span', null, t('xp.codeKeep')))));
+      m.setFooter([h('button', { type: 'button', class: 'btn primary', 'data-testid': 'backup-code-done', onclick: () => { m.setDismissible(true); m.close(); } }, t('xp.codeDone'))]);
+      copyBtn.focus();
     }
   });
 }
@@ -217,6 +269,63 @@ function unlockDialog(fileName, file) {
   });
 }
 
+// The access to the organization's settings a backup holds: its own code, asked for as many times as needed. Resolves to
+// { access } once opened, { problem: 'damaged' } for a part that cannot be read, or { problem: 'skipped' } without its code.
+function accessDialog(fileName, section) {
+  return new Promise((resolve) => {
+    let result = { problem: 'skipped' };
+    const input = h('input', {
+      class: 'input mono', type: 'text', id: 'access-code', autocomplete: 'off', autofocus: true, spellcheck: 'false', autocapitalize: 'characters', maxlength: '120',
+      'aria-describedby': 'access-code-help access-code-error', 'data-testid': 'access-code',
+    });
+    const error = h('div', { class: 'error', role: 'alert', id: 'access-code-error', 'data-testid': 'access-error', hidden: true });
+    const field = h('div', { class: 'field' }, h('label', { for: 'access-code' }, t('xp.code')), input, h('div', { class: 'help', id: 'access-code-help' }, t('im.access.codeHelp')), error);
+    const m = openModal({ title: t('im.access.title'), size: 'sm', testId: 'access-dialog', onClose: () => { input.value = ''; resolve(result); } });
+    const skipBtn = h('button', { type: 'button', class: 'btn', 'data-testid': 'access-skip', onclick: () => m.close() }, t('im.access.skip'));
+    const goBtn = h('button', { type: 'button', class: 'btn primary', 'data-testid': 'access-go', disabled: true, onclick: busyClick(run) }, icon('lock', { size: 16 }), t('im.unlockGo'));
+    input.addEventListener('input', () => {
+      if (!goBtn.dataset.busy) goBtn.disabled = !input.value.trim();
+      error.hidden = true;
+      field.classList.remove('invalid');
+    });
+    input.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter') return;
+      e.preventDefault();
+      if (!goBtn.disabled) goBtn.click();
+    });
+    m.setContent(h('div', { class: 'xp' },
+      h('div', { class: 'im-source' }, icon('building', { size: 20 }), h('div', { class: 'grow' }, h('div', { class: 'nm' }, fileName), h('div', { class: 'sub' }, t('im.access.text')))),
+      field,
+      h('p', { class: 'xp-note calm' }, icon('info', { size: 14 }), h('span', null, t('im.access.without')))));
+    m.setFooter([skipBtn, goBtn]);
+
+    async function run() {
+      const opened = await openAccess(section, input.value);
+      if (!m.open) return;
+      if (opened.access || opened.problem === 'damaged' || opened.problem === 'newer') {
+        result = opened;
+        m.close();
+        return;
+      }
+      error.hidden = false;
+      error.textContent = t(`im.access.err.${opened.problem}`);
+      field.classList.add('invalid');
+      input.focus();
+      input.select();
+    }
+  });
+}
+
+// What becomes of the access to the organization's settings a backup holds: { state, settings?, layers?, records? } (planAccess),
+// or why it is not opened: 'demo' (nothing of the demo's changes the user's own), 'newer', 'damaged' or 'skipped'.
+async function readAccessPart(section, fileName) {
+  if (store.areaInUse() === 'memory') return { state: 'demo' };
+  const broken = accessProblem(section);
+  const opened = broken ? { problem: broken } : await accessDialog(fileName, section);
+  if (opened.problem) return { state: opened.problem };
+  return planAccess(opened.access, await store.getAll(), { policy: linkPolicy(), insecure: INSECURE });
+}
+
 // A hidden file input and a guarded way to open it: a double click opens one file chooser, one file is handled at a
 // time, and the same file can be chosen again.
 export function fileChooser({ testId, onFile }) {
@@ -244,7 +353,7 @@ export function fileChooser({ testId, onFile }) {
   return { input, open };
 }
 
-const PART_NAMES = { templates: 'im.part.templates', drafts: 'im.part.drafts', sent: 'im.part.sent', marks: 'im.part.marks', notes: 'im.part.notes', followups: 'im.part.followups', owners: 'im.part.owners', budgets: 'im.part.budgets', budgetBook: 'im.part.budgets', budgetLinks: 'im.part.budgets', recent: 'im.where.recent', preferences: 'im.where.preferences', file: 'im.where.file' };
+const PART_NAMES = { templates: 'im.part.templates', drafts: 'im.part.drafts', sent: 'im.part.sent', marks: 'im.part.marks', notes: 'im.part.notes', followups: 'im.part.followups', owners: 'im.part.owners', budgets: 'im.part.budgets', budgetBook: 'im.part.budgets', budgetLinks: 'im.part.budgets', rates: 'im.part.rates', renewals: 'im.part.renewals', recent: 'im.where.recent', preferences: 'im.where.preferences', file: 'im.where.file' };
 
 export function importErrorText(err) {
   if (!(err instanceof ImportError)) return t('im.err.read');
@@ -258,9 +367,11 @@ export function importErrorText(err) {
   return t('im.err.damaged', { where });
 }
 
-// Reads a chosen file, checks it as a whole and asks what to import. `scope`: 'all' (Settings) or 'templates'.
-// Resolves to { added, language } once something was imported, else null.
-export async function importFromFile(ctx, file, { scope = 'all' } = {}) {
+// Reads a chosen file, checks it as a whole and asks what to import. `scope`: 'all' (Settings) or 'templates'. `fresh`: PO
+// Boost is being set up (views/setup.js). Resolves to { added, language, access, found } once something was imported, else
+// null: `access` ({ settings, layers, records }), the organization's settings to review before they are used; `found`, what
+// became of those of the file (null when it has none).
+export async function importFromFile(ctx, file, { scope = 'all', fresh = false } = {}) {
   if (file.size > MAX_FILE_BYTES) {
     toast(t('im.err.tooLarge'), 'bad', 9000);
     return null;
@@ -297,7 +408,7 @@ export async function importFromFile(ctx, file, { scope = 'all' } = {}) {
   let current;
   try {
     current = await store.getAll();
-    plan = planImport(json, current, { scope, language: getLanguage(), unlocked });
+    plan = planImport(json, current, { scope, language: getLanguage(), unlocked, page: pageNow(ctx), fresh });
   } catch (err) {
     toast(importErrorText(err), 'bad', 10000);
     return null;
@@ -314,11 +425,13 @@ export async function importFromFile(ctx, file, { scope = 'all' } = {}) {
     toast(t('im.noTemplates'), 'info', 7000);
     return null;
   }
-  if (!inFile.templates && !inFile.drafts && !inFile.sent && !inFile.marks && !inFile.budgets && !inFile.notes && !inFile.followups && !inFile.owners && !inFile.recent && !plan.language && !plan.startPage && !plan.interface) {
+  if (!inFile.templates && !inFile.drafts && !inFile.sent && !inFile.marks && !inFile.budgets && !inFile.notes && !inFile.followups && !inFile.owners && !inFile.rates && !inFile.renewals && !inFile.recent
+    && !plan.language && !plan.startPage && !plan.interface && !plan.choices && !plan.access) {
     toast(t('im.empty'), 'info', 7000);
     return null;
   }
-  return importDialog(ctx, plan, { fileName: file.name });
+  const access = plan.access ? await readAccessPart(plan.access, file.name) : null;
+  return importDialog(ctx, plan, { fileName: file.name, access });
 }
 
 function summary(added, language) {
@@ -334,10 +447,13 @@ function summary(added, language) {
     added.notes ? tn('im.what.notes', added.notes) : null,
     added.followups ? tn('im.what.followups', added.followups) : null,
     added.owners ? tn('im.what.owners', added.owners) : null,
+    added.rates ? tn('im.what.rates', added.rates) : null,
+    added.renewals ? tn('im.what.renewals', added.renewals) : null,
     added.recent ? tn('im.what.recent', added.recent) : null,
     language ? t('im.what.language') : null,
     added.startPage ? t('im.what.startPage') : null,
     added.interface ? t('im.what.interface') : null,
+    added.choices ? t('im.what.choices') : null,
   ].filter(Boolean);
   return parts.length ? t('im.done', { what: parts.join(', ') }) : '';
 }
@@ -348,6 +464,12 @@ function interfaceText(v) {
     v.includeColleagues ? t('st.colleagues') : null, v.compactLists ? t('st.dense') : null, v.createMode === 'page' ? t('st.createPage') : null,
     v.role ? t(`role.${v.role}`) : null].filter(Boolean).join(' · ');
 }
+
+// The other choices a file changes, by name; what the pages remember, as one.
+const choiceNames = ({ settings, servicesOff, page }) => [
+  ...Object.keys(settings).map((name) => t(`im.set.${name}`)), servicesOff ? t('im.set.services') : null,
+  page.hideAmounts ? t('im.set.hideAmounts') : null, page.menu ? t('im.set.menu') : null, Object.keys(page.choices).length ? t('im.set.pages') : null,
+].filter(Boolean);
 
 // What PO Boost's limits kept out, or kept waiting for room (never dropped quietly).
 function limits(added) {
@@ -360,7 +482,7 @@ function limits(added) {
 
 // What the file adds, part by part, each with a box to leave it out; templates one by one. Nothing is written before
 // "Import", and then all of it at once.
-function importDialog(ctx, plan, { fileName }) {
+function importDialog(ctx, plan, { fileName, access }) {
   return new Promise((resolve) => {
     const lang = getLanguage();
     const addable = plan.templates.filter((x) => x.status === 'new');
@@ -373,6 +495,11 @@ function importDialog(ctx, plan, { fileName }) {
       notes: plan.notes?.add.length > 0,
       followups: plan.followups?.add.length > 0,
       owners: plan.owners?.add.length > 0,
+      rates: plan.rates.count > 0,
+      renewals: plan.renewals.count > 0,
+      choices: !!plan.choices?.suggested,
+      // Its code was given for it, and the setup asks again before anything is replaced.
+      access: access?.state === 'use',
       recent: plan.recent.count > 0,
       language: !!plan.language?.suggested,
       startPage: !!plan.startPage?.suggested,
@@ -384,11 +511,12 @@ function importDialog(ctx, plan, { fileName }) {
       + (choice.notes && plan.notes ? plan.notes.add.length : 0)
       + (choice.followups && plan.followups ? plan.followups.add.length : 0)
       + (choice.owners && plan.owners ? plan.owners.add.length : 0)
+      + (choice.rates ? plan.rates.count : 0) + (choice.renewals ? plan.renewals.count : 0) + (choice.choices ? 1 : 0) + (choice.access ? 1 : 0)
       + (choice.recent ? plan.recent.count : 0) + (choice.language && plan.language ? 1 : 0) + (choice.startPage && plan.startPage ? 1 : 0)
       + (choice.interface && plan.interface ? 1 : 0);
     const anything = addable.length || plan.drafts.add.length || plan.sent.kept || plan.marks || plan.budgets?.any || plan.notes?.add.length || plan.followups?.add.length || plan.owners?.add.length
       || plan.recent.count || plan.language
-      || plan.startPage || plan.interface;
+      || plan.startPage || plan.interface || plan.rates.count || plan.renewals.count || plan.choices || access?.state === 'use';
     let result = null;
     let allBox = null;
 
@@ -501,6 +629,12 @@ function importDialog(ctx, plan, { fileName }) {
             plan.owners.differ ? tn('im.ownersDiffer', plan.owners.differ) : null],
           notes: [plan.owners.differ ? t('im.ownersKept') : null],
         }) : null,
+        ...['rates', 'renewals'].map((id) => (plan.inFile[id] ? part({
+          id, title: t(`im.part.${id}`), can: plan[id].count > 0, checked: choice[id], onToggle: (v) => { choice[id] = v; },
+          numbers: [plan[id].count ? t('im.toAdd', { n: plan[id].count }) : null, plan[id].present ? tn('im.present', plan[id].present) : null,
+            plan[id].differ ? tn('im.otherHere', plan[id].differ) : null],
+          notes: [plan[id].differ ? t('im.otherKept') : null],
+        }) : null)),
         plan.inFile.recent ? part({
           id: 'recent', title: t('im.part.recent'), can: recent.count > 0, checked: choice.recent, onToggle: (v) => { choice.recent = v; },
           numbers: [recent.count ? t('im.toAdd', { n: recent.count }) : t('im.allPresent')], notes: [recent.count ? t('im.recentNote') : null],
@@ -518,7 +652,23 @@ function importDialog(ctx, plan, { fileName }) {
           id: 'interface', title: t('im.part.interface'), can: true, checked: choice.interface, onToggle: (v) => { choice.interface = v; },
           numbers: [interfaceText(plan.interface.value)], notes: [t('im.interfaceNow', { what: interfaceText(interfaceOf(ctx.settings)) })],
         }) : null,
+        plan.choices ? part({
+          id: 'choices', title: t('im.part.choices'), can: true, checked: choice.choices, onToggle: (v) => { choice.choices = v; },
+          numbers: [tn('im.choicesN', choiceNames(plan.choices).length)], notes: [choiceNames(plan.choices).join(', '), plan.choices.replaces ? t('im.choicesReplace') : null],
+        }) : null,
       ];
+    }
+
+    // The organization's settings and what reads them again: first, as nothing works without them on a new computer.
+    function accessPart() {
+      if (!access) return null;
+      const { state, settings } = access;
+      const can = state === 'use';
+      const about = settings ? [settings.name, settings.revision != null ? t('cfg.revision', { n: settings.revision }) : null].filter(Boolean).join(', ') : '';
+      return part({
+        id: 'access', title: t('im.part.access'), can, checked: choice.access, onToggle: (v) => { choice.access = v; },
+        numbers: [can || state === 'same' ? about || t('im.access.found') : t('im.access.notRestored')], notes: [t(`im.access.${state}`)], left: state !== 'same',
+      });
     }
 
     const source = [t(`im.kind.${plan.kind}`), plan.exportedAt ? t('im.exportedAt', { when: displayDateTime(plan.exportedAt, lang) }) : '', plan.exportedWith]
@@ -528,7 +678,8 @@ function importDialog(ctx, plan, { fileName }) {
       h('div', { class: 'im-source', 'data-testid': 'import-source' }, icon('file', { size: 20 }),
         h('div', { class: 'grow' }, h('div', { class: 'nm' }, fileName), h('div', { class: 'sub' }, source))),
       onlyTemplates ? h('div', { class: 'banner info', 'data-testid': 'import-only-templates' }, icon('info'), h('div', { class: 'grow' }, t('im.onlyTemplates'))) : null,
-      anything ? null : h('div', { class: 'banner ok', 'data-testid': 'import-nothing' }, icon('check'), h('div', { class: 'grow' }, t('im.nothing'))),
+      anything || (access && access.state !== 'same') ? null : h('div', { class: 'banner ok', 'data-testid': 'import-nothing' }, icon('check'), h('div', { class: 'grow' }, t('im.nothing'))),
+      accessPart(),
       plan.templates.length ? templatesPart() : null,
       plan.scope === 'all' ? otherParts() : null,
       h('p', { class: 'im-rules' }, icon('shield', { size: 14 }), h('span', null, t('im.rules')))));
@@ -559,16 +710,18 @@ function importDialog(ctx, plan, { fileName }) {
         toast(t('im.err.write', { message: errorText(err) }), 'bad', 10000);
         return;
       }
-      result = { added, language: added.language };
+      const { settings, layers, records } = access || {};
+      result = { added, language: added.language, access: chosen.access ? { settings, layers, records } : null, found: access?.state ?? null };
+      if (added.choices) keepPage(ctx, added.choices.page);
       m.close();
       // Saved with the rest: only shown here.
       if (added.language) ctx.showLanguage(added.language);
-      if (added.interface || added.startPage) await ctx.reloadSettings?.();
+      if (added.interface || added.startPage || added.choices) await ctx.reloadSettings?.();
       // Lists loading while this was written: their POs are matched now rather than at their next load.
       if (added.marksLater) ctx.syncMarks?.().catch(() => {});
       const text = summary(added, !!added.language);
       const kept = limits(added);
-      if (text || !kept) toast(text || t('im.nothingNew'), text ? 'ok' : 'info', 6000);
+      if (text || (!kept && !chosen.access)) toast(text || t('im.nothingNew'), text ? 'ok' : 'info', 6000);
       if (kept) toast(kept, 'info', 12000);
     }
   });

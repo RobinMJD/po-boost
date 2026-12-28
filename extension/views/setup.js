@@ -1,6 +1,6 @@
 // The setup (1.64): the organization settings PO Boost works with (lib/org-config.js), asked for at first start and
 // changed from Settings & help. Two steps (1.96): the configuration link, which keeps itself up to date, with the demo
-// below it and every other way folded (a file, pasted text, the addresses typed in), then what will be used. Encrypted
+// below it and every other way folded (a file, pasted text, the addresses typed in, a backup), then what will be used. Encrypted
 // settings ask for their key in between; the demo starts at once, unless it would replace an organization's settings.
 // Settings may also be added on top of those in use (lib/org-merge.js). They are shown before
 // they are used, never as raw text; the browser then asks to let PO Boost reach those addresses (nothing else).
@@ -31,11 +31,15 @@ import {
 } from '../lib/org-merge.js';
 import { connectedServices, wantsPage } from '../lib/service-state.js';
 import { PROMPTS_KEY, promptNoted, givenId, withoutLink } from '../lib/org-prompts.js';
+import { fileChooser, importFromFile } from '../ui/transfer.js';
 
 const VDOC_FIELDS = ['url', 'ordersApp', 'process', 'listBlock', 'listTitle', 'tasksBlock', 'tasksTitle', 'approvedState', 'sentState', 'mailWord'];
 // Text typed in the paste field is read once it could be settings, and nothing more is typed for a moment.
 const PASTE_MIN = 20;
 const PASTE_WAIT_MS = 400;
+
+// Set while the page starts again without the demo, to restore a backup: the other ways open.
+const RESTORE_KEY = 'poBoost.restore';
 
 const permissions = () => globalThis.chrome?.permissions;
 
@@ -54,17 +58,22 @@ export async function renderSetup() {
 // (Settings & help), whose addresses PO Boost stops using once others are saved; with them, the review asks how the new
 // ones are used (lib/org-merge.js). `candidate`: settings to show at once (Refresh now), made of `candidateLayers`, with
 // what is known of their links (`candidateRecords`); `failures`: the links that could not be read again then (their last
-// settings kept). `link`: one to read at once, in the click's own task. `byHand` (1.95): the addresses of `current`, which has nothing else, to type VDoc's into.
+// settings kept). `link`: one to read at once, in the click's own task. `restored` (1.96): those of a backup, to show at
+// once ({ settings, layers, records }, ui/transfer.js), their links read right after they are used. `byHand` (1.95): the
+// addresses of `current`, which has nothing else, to type VDoc's into.
 export function openSetup({
-  first = false, current = null, candidate = null, candidateLayers = null, candidateRecords = null, failures = [], onSaved = null, onKept = null, byHand = false, link = '',
+  first = false, current = null, candidate = null, candidateLayers = null, candidateRecords = null, failures = [], onSaved = null, onKept = null, byHand = false, link = '', restored = null,
 } = {}) {
+  if (restored) ({ settings: candidate, layers: candidateLayers, records: candidateRecords } = restored);
   let saved = false;
   const using = current && !current.demo ? current : null;
   const m = openModal({ title: t('setup.title'), size: first ? 'lg welcome setup' : 'lg setup', dismissible: !first, testId: 'setup', onClose: () => { stopPolicy(); letGo(); if (!saved) onKept?.(); } });
   let step = candidate ? 'review' : 'input';
   // What the first step shows: 'link' (and the other ways), 'manual' (the addresses typed in) or 'key'.
   let view = 'link';
-  let otherOpen = false;
+  let otherOpen = first && restoreAsked();
+  // A backup imported here, once the settings it held are not (or no longer) to review: what is left to do.
+  let restoredNote = '';
   // Encrypted settings waiting for their key: { source, text, keyTried }.
   let waiting = null;
   // Settings read: { source, read } (read: readContent's), used as `action` says: 'replace' (alone), 'base' (instead of the
@@ -111,6 +120,7 @@ export function openSetup({
     type: 'file', accept: '.json,application/json', hidden: true, 'data-testid': 'setup-file-input',
     onchange: () => { const f = fileInput.files?.[0]; fileInput.value = ''; if (f) loadFile(f); },
   });
+  const backup = fileChooser({ testId: 'setup-restore-input', onFile: restore });
   const urlInput = h('input', {
     type: 'url', class: 'input setup-link-input', id: 'setup-url', placeholder: 'https://', autocomplete: 'url', spellcheck: 'false', 'data-testid': 'setup-url',
     'aria-describedby': 'setup-url-help', onkeydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); loadUrl(); } },
@@ -136,7 +146,7 @@ export function openSetup({
   function draw() {
     m.setTitle(step === 'review' && !pending.demo ? t('setup.review.title') : t('setup.title'));
     const body = step === 'review' ? review() : view === 'manual' ? manualForm() : view === 'key' ? keyPane() : linkPane();
-    m.setContent(h('div', { class: 'wl setup-body', 'data-step': step, 'data-view': view, 'data-action': action }, top(), steps(), problemsBox(), body, fileInput));
+    m.setContent(h('div', { class: 'wl setup-body', 'data-step': step, 'data-view': view, 'data-action': action }, top(), steps(), problemsBox(), body, fileInput, backup.input));
     // Each new screen: its heading has the focus (read first by a screen reader), or its only field; a redraw keeps it.
     const now = `${step} ${view}`;
     if (focused !== now) {
@@ -196,6 +206,9 @@ export function openSetup({
     moved = [];
     got = null;
     waiting = null;
+    if (restored) restoredNote = 'cfg.restored.back';
+    restored = null;
+    candidateRecords = null;
     keyInput.value = '';
     step = 'input';
     view = to;
@@ -250,13 +263,17 @@ export function openSetup({
     demo?.classList.add('setup-demo');
     return h('div', { class: 'setup-input' },
       ...stepTitle(t(using ? 'cfg.link.titleChange' : 'cfg.link.title'), t('cfg.link.text')),
+      restoredNote ? h('div', { class: 'banner ok', role: 'status', 'data-testid': 'setup-restored' }, icon('checkCircle'), h('span', { class: 'grow' }, t(restoredNote))) : null,
       given() ? h('div', { class: 'banner info', 'data-testid': 'setup-given' }, icon('info'), h('span', { class: 'grow' }, t('cfg.given.filled'))) : null,
       withNext(urlInput, t('cfg.link.label'), h('div', { class: 'help', id: 'setup-url-help' }, t('cfg.link.help')), loadUrl),
       demo,
       h('details', { class: 'setup-other', 'data-testid': 'setup-other', open: otherOpen || null, ontoggle: (e) => { otherOpen = e.target.open; } },
-        h('summary', { 'data-testid': 'setup-other-toggle' }, icon('chevronRight', { size: 16 }), h('span', null, h('b', null, t('cfg.other')), ' ', h('span', { class: 'muted' }, t('cfg.other.text')))),
+        h('summary', { 'data-testid': 'setup-other-toggle' }, icon('chevronRight', { size: 16 }), h('span', null, h('b', null, t('cfg.other')), ' ', h('span', { class: 'muted' }, t(using ? 'cfg.other.text' : 'cfg.other.textFirst')))),
         file, pasteWay,
-        way('manual', 'edit', t('setup.manual.text'), h('button', { type: 'button', class: 'btn', 'data-testid': 'setup-choice-myself', disabled: busy, onclick: () => go('manual') }, t('setup.manual.btn')))),
+        way('manual', 'edit', t('setup.manual.text'), h('button', { type: 'button', class: 'btn', 'data-testid': 'setup-choice-myself', disabled: busy, onclick: () => go('manual') }, t('setup.manual.btn'))),
+        // Only while PO Boost has no organization's settings: afterwards, Settings & help imports it.
+        using ? null : way('restore', 'save', t(current?.demo ? 'setup.restore.textDemo' : 'setup.restore.text'),
+          h('button', { type: 'button', class: 'btn', 'data-testid': 'setup-restore-btn', disabled: busy, onclick: current?.demo ? leaveDemo : backup.open }, icon('upload', { size: 16 }), t('setup.restore.btn')))),
       h('p', { class: 'wl-foot', 'data-testid': 'setup-foot' }, icon('info', { size: 14 }), h('span', null, t('setup.foot')), askNewLink(problems) ? null : contactButton(using, { testId: 'setup-contact', cls: 'link-btn', need: withoutLink(using) ? 'first' : 'other' })));
   }
 
@@ -285,6 +302,43 @@ export function openSetup({
     if (!replaces) return use();
     step = 'review';
     return draw();
+  }
+
+  // ---- a backup, on a computer not set up yet
+  // What it holds is imported here (each part ticked, ui/transfer.js); the organization's settings in it are then reviewed
+  // and used like any others, or asked for.
+  async function restore(file) {
+    if (busy) return;
+    const settings = await store.get(store.KEYS.settings, {}).catch(() => ({}));
+    const showLanguage = (lang) => { setLanguage(lang); document.documentElement.lang = lang; };
+    const done = await importFromFile({ settings: settings || {}, showLanguage }, file, { fresh: true });
+    if (!done || !m.open) return;
+    problems = [];
+    got = null;
+    otherOpen = false;
+    restoredNote = done.found === 'policy' ? 'cfg.restored.policy' : 'cfg.restored.link';
+    if (done.access) {
+      restored = done.access;
+      candidateRecords = restored.records;
+      [pending, pendingLayers] = pend(restored.settings, restored.layers);
+      step = 'review';
+    }
+    draw();
+  }
+
+  // The demo keeps nothing of the user's: a backup is restored without it, on the first screen.
+  async function leaveDemo() {
+    if (busy) return;
+    busy = true;
+    try {
+      sessionStorage.setItem(RESTORE_KEY, '1');
+    } catch { /* the other ways stay folded */ }
+    try {
+      await globalThis.chrome.storage.local.remove(ORG_KEY);
+    } catch {
+      return void show([{ key: 'org.err.save' }]);
+    }
+    location.reload();
   }
 
   function onDrop(e) {
@@ -513,7 +567,7 @@ export function openSetup({
   function identity(s, before) {
     const was = before?.revision;
     const revision = s.revision == null ? null : was != null && was !== s.revision ? t('cfg.revisionFrom', { from: was, n: s.revision }) : t('cfg.revision', { n: s.revision });
-    const from = got ? t(`cfg.from.${got.source.kind}`, { name: got.source.label || '' }) : null;
+    const from = got ? t(`cfg.from.${got.source.kind}`, { name: got.source.label || '' }) : restored ? t('cfg.from.backup') : null;
     // Settings read from a link keep themselves up to date; others do not.
     const link = got ? got.source.kind === 'link' : !!pendingLayers?.some((l) => l.source.kind === 'link' && l.source.url);
     return h('div', { class: 'setup-identity', 'data-testid': 'setup-identity' },
@@ -648,8 +702,8 @@ export function openSetup({
           // Other main settings: from the link IT gave, or not.
           policy: chosen ? (sameFile(got.source.url, given.link) && given.link) || '' : null,
         });
-        // Settings another tab saved meanwhile, or a new link given by these: the links are read again right away.
-        if (got?.read.updates?.link || (before && using && !sameSettings(before, using))) links.nextAt = 0;
+        // Settings another tab saved meanwhile, a new link given by these, or a backup's: the links are read again right away.
+        if (restored || got?.read.updates?.link || (before && using && !sameSettings(before, using))) links.nextAt = 0;
         const notes = [withoutLink(s) ? 'none' : '', chosen && given.link && links.policy !== given.link ? givenId(given.link) : ''].filter(Boolean);
         await area.set({
           [ORG_KEY]: s, [LAYERS_KEY]: pendingLayers, [LINKS_KEY]: links,
@@ -729,6 +783,17 @@ export function openSetup({
     loadUrl();
   } else draw();
   return m;
+}
+
+// Whether the page started again to restore a backup (once).
+function restoreAsked() {
+  try {
+    const asked = sessionStorage.getItem(RESTORE_KEY) === '1';
+    sessionStorage.removeItem(RESTORE_KEY);
+    return asked;
+  } catch {
+    return false;
+  }
 }
 
 // The Talentia address the POs, names and owners kept in this browser were read from (never in backups).

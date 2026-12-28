@@ -117,12 +117,12 @@ export const KEYS = Object.freeze({
   receiptLocks: 'receiptLocks',
   // "company|PO number" → each line's quantity, unit, unit price and amount, for its page's units (lib/po-units.js).
   poUnits: 'poUnits',
-  // "company|PO number" → the day rate the user entered for a PO without days in Talentia (lib/po-rates.js). Never in
-  // backups.
+  // "company|PO number" → the day rate the user entered for a PO without days in Talentia (lib/po-rates.js). In
+  // backups (1.96).
   poRates: 'poRates',
-  // "company|PO number" → the user's note on a PO (lib/po-notes.js). Never in backups.
+  // "company|PO number" → the user's note on a PO (lib/po-notes.js). In backups unless the user leaves them out.
   poNotes: 'poNotes',
-  // Renewals the user hid or postponed (1.63, lib/renew.js renewHiddenMapOf).
+  // Renewals the user hid or postponed (1.63, lib/renew.js renewHiddenMapOf). In backups (1.96).
   renewHidden: 'renewHidden',
   // The budget lines of versions before 1.93 (lib/budgets.js), taken in by lib/budget-book.js and left as they were. In
   // backups as the lines of lib/budget-book.js.

@@ -61,6 +61,10 @@ export async function startMockTalentia(options = {}) {
       const body = new Uint8Array(Buffer.concat(chunks));
       const asked = new URL(req.url, 'http://mock.invalid');
       const served = files.get(asked.pathname + asked.search) || files.get(asked.pathname);
+      if (served?.drop) {
+        req.socket.destroy();
+        return;
+      }
       if (served) {
         res.writeHead(served.status, { 'Content-Type': served.type, 'Cache-Control': 'no-store' });
         res.end(served.body);
@@ -93,8 +97,8 @@ export async function startMockTalentia(options = {}) {
     state,
     setScenario: (patch) => setScenario(state, patch),
     reset: () => resetState(state),
-    // Serves `body` at `path`, with its query or whatever the query (answer `status`) until unserve(path): a settings file at a link, for example.
-    serve: (path, body, { status = 200, type = 'application/json;charset=UTF-8' } = {}) => { files.set(path, { status, body: String(body), type }); },
+    // Serves `body` at `path`, with its query or whatever the query (answer `status`, or the connection dropped with `drop`) until unserve(path): a settings file at a link, for example.
+    serve: (path, body, { status = 200, type = 'application/json;charset=UTF-8', drop = false } = {}) => { files.set(path, { status, body: String(body), type, drop }); },
     unserve: (path) => { files.delete(path); },
     expire: (scope) => expireAll(state, scope),
     // Holds every request `match({ method, path, fn })` chooses until release() is called.

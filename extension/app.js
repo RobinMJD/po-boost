@@ -4,6 +4,7 @@ import { findFinanceEntry } from './lib/talentia/portal.js';
 import { createSignIn } from './lib/sign-in.js';
 import { createAuthTabs } from './lib/auth-tab.js';
 import { createMoneyMask } from './ui/money-mask.js';
+import { SIDEBAR_KEY } from './ui/page-choices.js';
 import { followPage as followSyncedPage } from './lib/profile-sync-page.js';
 import { VdocService, pruneKnown } from './lib/vdoc/service.js';
 import { withLastSeen } from './lib/lifecycle.js';
@@ -100,7 +101,6 @@ const httpLog = [];
 for (const link of document.querySelectorAll('link[rel~="icon"]')) link.href = `${link.getAttribute('href').split('?')[0]}?v=${encodeURIComponent(VERSION)}`;
 
 // The menu, full or icons only: kept in this browser, and applied before anything is drawn.
-const SIDEBAR_KEY = 'poBoost.sidebar';
 let sidebarCollapsed = false;
 try {
   sidebarCollapsed = localStorage.getItem(SIDEBAR_KEY) === 'collapsed';
@@ -320,6 +320,9 @@ function renderNav() {
 }
 ctx.rerenderNav = () => renderNav();
 
+// Put back as a backup had it (ui/page-choices.js).
+ctx.setMenu = (collapsed) => { if (collapsed !== sidebarCollapsed) setSidebar(collapsed); };
+
 function setSidebar(collapsed) {
   sidebarCollapsed = collapsed;
   try {
@@ -333,7 +336,6 @@ function setSidebar(collapsed) {
   shell.classList.toggle('collapsed', collapsed);
   renderBrand();
   renderNav();
-  document.querySelector('[data-testid="sidebar-toggle"]')?.focus();
 }
 
 function renderBrand() {
@@ -350,7 +352,7 @@ function renderBrand() {
   foot.append(
     h('button', {
       type: 'button', class: 'side-toggle', 'data-testid': 'sidebar-toggle', 'aria-controls': 'nav', 'aria-expanded': String(!sidebarCollapsed),
-      'aria-label': toggleName, title: toggleName, onclick: () => setSidebar(!sidebarCollapsed),
+      'aria-label': toggleName, title: toggleName, onclick: () => { setSidebar(!sidebarCollapsed); document.querySelector('[data-testid="sidebar-toggle"]')?.focus(); },
     }, icon(sidebarCollapsed ? 'sidebarOpen' : 'sidebarClose', { size: 18 }), h('span', { class: 'lbl' }, toggleName)),
     h('div', { class: 'foot-row' },
       h('div', { class: 'lang-switch', role: 'group', 'aria-label': t('st.language') }, langBtn('en', 'EN'), langBtn('fr', 'FR')),

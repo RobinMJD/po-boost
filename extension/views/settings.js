@@ -12,6 +12,11 @@ import { EngdeSession } from '../lib/talentia/engde.js';
 import { isMine, Phase, UNSAFE_TO_RESEND } from '../lib/talentia/service.js';
 import { tagsCard } from '../ui/marks.js';
 import { exportMarks } from '../lib/marks.js';
+import { collectAccess } from '../lib/backup-access.js';
+import { CSV_SEPARATORS } from '../lib/backup-settings.js';
+import { pageNow } from '../ui/page-choices.js';
+import { linkPolicy } from '../ui/org-links.js';
+import { INSECURE } from '../org.js';
 import { GROUPS, FEATURES, ESSENTIALS, viewOf, featuresOff, withFeature, isOn, pageOn, pageOf, hrefOf } from '../lib/features.js';
 import { financeOf, SCOPES, FINANCE_DEFAULTS, DORMANT_MONTHS } from '../lib/insights.js';
 import {
@@ -457,15 +462,14 @@ export function renderSettings(ctx, root) {
 
   // Reports: the separator CSV files use (the language's by default: ";" in French, "," in English).
   function csvField() {
-    const choices = ['auto', 'semicolon', 'comma', 'tab'];
     const select = h('select', {
       class: 'input', id: 'pref-csv', 'data-testid': 'pref-csv', 'aria-describedby': 'pref-csv-help',
       onchange: busyChange(async (e) => {
         await ctx.saveSettings({ csvSeparator: e.target.value });
         toast(t('st.saved'));
       }),
-    }, ...choices.map((id) => h('option', { value: id }, dflt(t(`st.csv.${id}`), id === 'auto'))));
-    select.value = choices.includes(ctx.settings.csvSeparator) ? ctx.settings.csvSeparator : 'auto';
+    }, ...CSV_SEPARATORS.map((id) => h('option', { value: id }, dflt(t(`st.csv.${id}`), id === 'auto'))));
+    select.value = CSV_SEPARATORS.includes(ctx.settings.csvSeparator) ? ctx.settings.csvSeparator : 'auto';
     return row(h('label', { for: 'pref-csv' }, t('st.csv')), select, h('span', { id: 'pref-csv-help' }, t('st.csvHelp')));
   }
 
@@ -482,13 +486,13 @@ export function renderSettings(ctx, root) {
   // A backup: everything PO Boost keeps in this browser, nothing read from Talentia (lib/backup.js), protected by a
   // password when asked (lib/protect.js). One dialog at a time; the button keeps the focus for when it closes.
   let exporting = false;
-  const build = async ({ notes = false, followups = false } = {}) => {
+  const build = async ({ notes = false, followups = false, access = null } = {}) => {
     await ctx.flushDraft();
     const stored = await store.getAll();
     // Favorites, tags and periods as fingerprints (no PO numbers or descriptions); Talentia's lists give the
     // description of a PO whose period an earlier version kept without it.
     const marks = await exportMarks({ marks: stored[store.KEYS.marks], periods: stored[store.KEYS.periods], months: stored[store.KEYS.receiptMonths], orders: service.orders || [] });
-    const built = buildBackup(stored, { appVersion: ctx.version, language: getLanguage(), marks: marks.section, notes, followups });
+    const built = buildBackup(stored, { appVersion: ctx.version, language: getLanguage(), marks: marks.section, notes, followups, page: pageNow(ctx), access });
     return { name: exportFileName(t('xp.backupName')), file: built.file, skipped: built.skipped + marks.skipped };
   };
   const exportBtn = h('button', {
@@ -499,7 +503,10 @@ export function renderSettings(ctx, root) {
       try {
         // Follow-ups of POs (1.66): in the file unless unticked, like the notes.
         const followups = Object.keys(followupsOf(await store.get(store.KEYS.followups, {}))).length;
-        await exportBackupDialog({ build, notes: Object.keys(notesMapOf(ctx.poNotes)).length, followups });
+        // The access to the organization's settings (1.96): offered when this browser has one of its own to give.
+        const access = async () => collectAccess(await store.getAll(), { policy: linkPolicy(), insecure: INSECURE });
+        const has = await access().catch(() => null);
+        await exportBackupDialog({ build, notes: Object.keys(notesMapOf(ctx.poNotes)).length, followups, access: has ? access : null });
       } finally {
         exporting = false;
       }
@@ -512,6 +519,8 @@ export function renderSettings(ctx, root) {
     onFile: async (file) => {
       const res = await importFromFile(ctx, file, { scope: 'all' });
       if (res && !res.language) ctx.rerenderRoute();
+      // The organization's settings of a backup: reviewed like any others.
+      if (res?.access) openSetup({ current: ctx.config.org, restored: res.access });
     },
   });
 

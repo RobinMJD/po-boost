@@ -174,7 +174,7 @@ describe('import', () => {
     assert.deepEqual(h0.lastSeen, { status: '2', statusLabel: 'Workflow externe', amount: 19440, received: 0, at: NOW - 3600000 });
     assert.deepEqual(updates.recentValues, { supplier: [{ code: 'SUP-TEST-1', label: 'SUP-TEST-1' }], unit: [{ code: 'J', label: 'J' }] });
     assert.deepEqual(added, {
-      templates: [t0.id], drafts: 1, sent: 1, marks: 0, marksLater: 0, marksNoRoom: 0, marksLeftOut: 0, tags: 0, tagsLeftOut: 0, budgets: 0, budgetLinks: 0, notes: 0, followups: 0, owners: 0, recent: 2,
+      templates: [t0.id], drafts: 1, sent: 1, marks: 0, marksLater: 0, marksNoRoom: 0, marksLeftOut: 0, tags: 0, tagsLeftOut: 0, budgets: 0, budgetLinks: 0, notes: 0, followups: 0, owners: 0, rates: 0, renewals: 0, choices: null, recent: 2,
       language: null, startPage: null, interface: null,
     });
     assert.ok(!('settings' in updates), 'the language is left as it is unless ticked');

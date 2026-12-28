@@ -584,6 +584,8 @@ label.im-head:hover { background: var(--surface-2); }
 .xp-note .icon { flex: none; margin-top: 2px; }
 .xp-note.calm { color: var(--muted); }
 .xp-text { margin: 0; font-size: 13px; line-height: 1.5; }
+.xp-code { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; padding: 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface-2); }
+.xp-code output { flex: 1 1 250px; font-size: 17px; font-weight: 650; line-height: 1.6; letter-spacing: .04em; word-break: normal; overflow-wrap: normal; user-select: all; }
 .pw-wrap { position: relative; }
 .pw-wrap .input { width: 100%; padding-right: 44px; }
 .pw-toggle { position: absolute; right: 5px; top: 50%; transform: translateY(-50%); width: 34px; height: 30px; display: grid; place-items: center;
@@ -616,7 +618,7 @@ label.im-head:hover { background: var(--surface-2); }
 .kv .v .warn-text { font-weight: 500; font-size: 12px; color: var(--warning); margin-top: 2px; }
 .plain-list { margin: 6px 0 0; padding-left: 18px; }
 .check-row { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--border); background: var(--surface-2); cursor: pointer; }
-.check-row input { width: 18px; height: 18px; margin-top: 1px; accent-color: var(--primary); }
+.check-row input { flex: none; width: 18px; height: 18px; margin-top: 1px; accent-color: var(--primary); }
 .dup-list { margin: 8px 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
 .dup-list li { display: flex; gap: 10px; align-items: center; font-size: 13px; padding: 8px 10px; background: var(--surface); border-radius: 8px; border: 1px solid var(--border); }
 
@@ -3092,6 +3094,7 @@ body.popup-page { width: 320px; min-height: 0; margin: 0; background: var(--surf
 .setup-input .setup-step-title + .setup-step-sub { margin-top: -8px; }
 .setup-input .wl-foot { flex-wrap: wrap; align-items: center; }
 .setup-input .wl-foot .icon { margin-top: 0; }
+.setup-input .wl-foot > span { max-width: calc(100% - 24px); }
 .setup-input .wl-foot .link-btn { display: inline-flex; align-items: center; gap: 5px; }
 /* The field and Continue on one row, its help under it (1.96); the other ways to start stand apart below. */
 .setup-field-next { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 10px; }

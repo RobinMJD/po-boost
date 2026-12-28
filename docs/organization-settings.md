@@ -76,6 +76,12 @@ Settings from a file, copied text or typed addresses cannot be read again. PO Bo
 
 Popups about the link come one at a time, never within a day of another one (the one about [settings not set up](#settings-not-set-up-195) included, which then carries the advice about the link), and come back after 7 days while something is still needed.
 
+### Restored from a backup
+
+A user's backup (1.96) can bring the link, the key and the settings last read to a new computer (*Other ways → Restore a backup* on the first screen, or *Settings & help → Data & backups*). The user reviews them and allows the sites as usual; PO Boost then reads the link at once. The signature and revision rules above still apply, and a backup never brings back a revision older than the one in use. If the link no longer gives access, the restored settings work and PO Boost says to ask for a new link. Settings given by a browser policy are not in backups, and the policy always wins.
+
+So changing the key also cuts off the access kept in old backups: whoever restores one is asked for the new key.
+
 ### Contact, new link and next key
 
 Three optional fields help whoever manages the settings:
@@ -122,7 +128,7 @@ A settings file is either clear JSON, as before, or encrypted **and** signed. PO
 - **Your key file** (`po-boost-owner-key`) encrypts and signs. Keep it safe and share it with nobody. Without it you cannot publish with that key again.
 - **The users' key** (`POB1…`, one line of 164 characters) opens the settings and checks who signed them. It cannot sign: someone who has it cannot publish settings PO Boost would accept. Give it with the link, by another way if you can.
 
-The users' key is asked once per computer and kept in this browser's local storage only (`orgLinks`). It is never in a backup, an exported settings file, the sync between computers, a log or a message. Encryption protects the file where it is published. It does not protect the settings from someone who can use the computer.
+The users' key is asked once per computer and kept in this browser's local storage only (`orgLinks`). It is never in an exported settings file, the sync between computers, a log or a message. A user's own backup can hold it with the link, encrypted twice: with the backup's password, and with a recovery code shown once at export ([backups](user-guide.md#backups-and-shared-templates)). Encryption protects the file where it is published. It does not protect the settings from someone who can use the computer.
 
 **Changing the key without asking anyone.** Publish the file for the current and the next key pair, with the next users' key inside (*Create the next key*, or `--next`). Each PO Boost keeps the next key when it refreshes. Once everyone has refreshed, publish for the next pair only. Someone who missed that period is asked for the new key.
 

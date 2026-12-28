@@ -188,9 +188,10 @@ async function showInstall() {
 }
 
 // ---------- the settings read again from their links (1.96, lib/org-refresh.js) ----------
-// Every 6 hours, as the browser starts when that is due, and after an update of PO Boost: checked each time this worker
-// starts (an update installed by chrome.runtime.reload() fires no onInstalled). Only sites the user allowed are read;
-// what changes the sites PO Boost connects to waits for the user. Open pages follow (ui/org-links.js).
+// Every 6 hours, as the browser starts when that is due, at once when a page asks for it, and after an update of PO
+// Boost: checked each time this worker starts (an update installed by chrome.runtime.reload() fires no onInstalled).
+// Only sites the user allowed are read; what changes the sites PO Boost connects to waits for the user. Open pages
+// follow (ui/org-links.js).
 const orgRefresh = createOrgRefresh({
   area: chrome.storage.local, permissions: { contains: (asked) => chrome.permissions.contains(asked) }, managed: chrome.storage.managed, version: chrome.runtime.getManifest().version, insecure: INSECURE,
 });
@@ -204,7 +205,11 @@ chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name === REFRESH_ALARM) refreshSettings();
 });
 chrome.storage.onChanged.addListener((changes, area) => {
-  if (area === 'local' && (changes[ORG_KEY] || changes[LINKS_KEY])) planRefresh().catch(() => {});
+  if (area === 'local' && (changes[ORG_KEY] || changes[LINKS_KEY])) {
+    // Asked for at once: settings restored from a backup, or that give a new link (views/setup.js).
+    if (changes[LINKS_KEY]?.newValue?.nextAt === 0) refreshSettings();
+    else planRefresh().catch(() => {});
+  }
   // Another key given by IT (lib/org-policy.js).
   if (area === 'managed') orgRefresh.run({ force: true }).then(planRefresh).catch(() => {});
 });
