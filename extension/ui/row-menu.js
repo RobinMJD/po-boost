@@ -147,7 +147,7 @@ export function rowMenu({ label, items, testId = 'row-menu' }) {
 export function rowOpener(open) {
   return (e) => {
     if (e.defaultPrevented || e.button !== 0) return;
-    if (e.target instanceof Element && e.target.closest('button, a, input, select, textarea, label, summary, [role="menu"]')) return;
+    if (e.target instanceof Element && e.target.closest('button, a, input, .lf, textarea, label, summary, [role="menu"]')) return;
     if (String(window.getSelection?.() || '').trim()) return;
     open();
   };

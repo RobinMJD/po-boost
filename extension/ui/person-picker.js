@@ -1,20 +1,16 @@
 // A person picked from a list (1.66, the owner of POs: ui/owner.js): a search box over a list of people, filtered as one
-// types (first name, last name or login; accents and case aside). It is a combobox over a listbox: the focus stays in the
+// types (first name, last name or login), as every list of PO Boost is (lib/list-search.js). It is a combobox over a listbox: the focus stays in the
 // search box; arrows move through the people shown, Enter picks one, Escape clears the search (then closes the dialog);
 // a click picks one too. Each person: { login, name ("First LAST", '' when not known), hint (their role: "you", "current
 // owner", "requester of 3 POs") }; shown in the order given.
 import { h } from './dom.js';
 import { t } from '../lib/i18n.js';
+import { foldText, wordsOf, hasWords } from '../lib/list-search.js';
+import { marked } from './list-field.js';
 
-const fold = (s) => String(s ?? '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 export const loginOf = (v) => String(v ?? '').trim().toLowerCase();
 // Whether `person` is found by `query`: each of its words in their name or login.
-export function matchesPerson(person, query) {
-  const words = fold(query).split(/\s+/).filter(Boolean);
-  if (!words.length) return true;
-  const text = fold(`${person.name || ''} ${person.login}`);
-  return words.every((w) => text.includes(w));
-}
+export const matchesPerson = (person, query) => hasWords(foldText(`${person.name || ''} ${person.login}`), wordsOf(query));
 
 let seq = 0;
 
@@ -52,7 +48,7 @@ export function personPicker({ label, placeholder = '', people = [], selected = 
         // The focus stays in the search box.
         onmousedown: (e) => e.preventDefault(),
         onclick: () => pick(p),
-      }, h('span', { class: 'pk-who' }, h('span', { class: 'pk-name' }, p.name || p.login), p.name ? h('span', { class: 'pk-login' }, p.login) : null),
+      }, h('span', { class: 'pk-who' }, h('span', { class: 'pk-name' }, ...marked(p.name || p.login, input.value)), p.name ? h('span', { class: 'pk-login' }, ...marked(p.login, input.value)) : null),
       p.hint ? h('span', { class: 'pk-hint' }, p.hint) : null);
     }));
     empty.hidden = shown.length > 0;

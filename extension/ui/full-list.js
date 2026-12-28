@@ -5,6 +5,7 @@
 // follows that read. app.js keeps what it says in the ledger; the page then reads the ledger again
 // (ctx.onLedgerChange), its figures counting the POs received in full or closed PO Boost never saw open.
 import { h, icon } from './dom.js';
+import { pickList } from './list-field.js';
 import { toast, dataWait } from './components.js';
 import { t, getLanguage, errorText } from '../lib/i18n.js';
 import { displayDateTime } from '../lib/format.js';
@@ -97,10 +98,8 @@ export const stateLabel = (id) => (id === 'all' ? t('ov.state.all') : t(`ana.sta
 // As this tab kept it, else as remembered across sessions (1.66, lib/prefs-memory.js).
 export const keptState = (key) => [sessionStorage.getItem(key), recall(key)].find((v) => STATE_FILTERS.includes(v)) || 'all';
 
-// A select of it, as the period's (`label.ov-period`): `testId`, the choice `value`, `onChange(next)`.
-export function stateSelect({ testId, value, onChange }) {
-  const select = h('select', { class: 'input', id: testId, 'data-testid': testId, onchange: (e) => onChange(e.target.value) },
-    ...STATE_FILTERS.map((id) => h('option', { value: id }, stateLabel(id))));
-  select.value = value;
-  return h('label', { class: 'ov-period ov-state' }, h('span', { class: 'sr-only' }, t('ov.state')), icon('filter', { size: 16 }), select);
+// A list of it, as the period's (`.ov-period`): `testId`, the choice `value`, `onChange(next)`.
+export function stateList({ testId, value, onChange }) {
+  return h('div', { class: 'ov-period ov-state' }, icon('filter', { size: 16 }),
+    pickList({ id: testId, testId, label: t('ov.state'), sized: true, value, options: STATE_FILTERS.map((id) => ({ value: id, label: stateLabel(id) })), onChange }).el);
 }

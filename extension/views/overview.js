@@ -6,6 +6,7 @@
 // figure's change, last year's months, each supplier's change), lead times, the dormant commitments, each department's
 // year-end forecast; any period (ui/period-picker.js); every figure opens the POs it counts (ui/po-drill.js).
 import { guideLink } from '../ui/guide-link.js';
+import { pickList } from '../ui/list-field.js';
 import { financeCompanyFilter } from '../ui/companies.js';
 import { h, icon, keepFocus } from '../ui/dom.js';
 import { busyClick, toast } from '../ui/components.js';
@@ -27,7 +28,7 @@ import { entityLink, entityHref, entityOn } from '../ui/entity-link.js';
 import { exportButton } from '../ui/exports.js';
 import { financePack, financeMissing } from './reports.js';
 import { confirmMissing } from '../ui/export-scope.js';
-import { followFullList, fullListNote, fullListStatus, stateSelect, stateLabel } from '../ui/full-list.js';
+import { followFullList, fullListNote, fullListStatus, stateList, stateLabel } from '../ui/full-list.js';
 import { remember, recall, remembers, forgetPrefix } from '../lib/prefs-memory.js';
 import { financeAlso, coveredChip, scopeLabel, coveredNames } from '../ui/covered.js';
 
@@ -170,8 +171,8 @@ export function renderOverview(ctx, root) {
       h('div', { class: 'seg', role: 'group', 'aria-label': t('ov.scope') }, ...SCOPES.map(scopeBtn)),
       coveredChip(ctx, { scope, onChange: render, testId: 'ov-covered' }),
       financeCompanyFilter(ctx, { testId: 'ov-company', onChange: render }),
-      h('label', { class: 'ov-period' }, h('span', { class: 'sr-only' }, t('ov.period')), icon('calendar', { size: 16 }), picker),
-      stateSelect({
+      h('div', { class: 'ov-period' }, icon('calendar', { size: 16 }), picker),
+      stateList({
         testId: 'ov-state', value: state,
         onChange: (next) => {
           state = next;
@@ -313,17 +314,16 @@ export function renderOverview(ctx, root) {
   }
 
   function byDimension(data) {
-    const select = h('select', {
-      class: 'input sm', 'data-testid': 'ov-dim', 'aria-label': t('ov.byLabel'),
-      onchange: (e) => {
-        dim = e.target.value;
+    const list = pickList({
+      id: 'ov-dim', testId: 'ov-dim', label: t('ov.byLabel'), sized: true, value: dim, options: BY.map((d) => ({ value: d, label: t(`ov.dim.${d}`) })),
+      onChange: (v) => {
+        dim = v;
         remember('overview.dim', dim);
         render();
       },
-    }, ...BY.map((d) => h('option', { value: d }, t(`ov.dim.${d}`))));
-    select.value = dim;
+    });
     return h('section', { class: 'card ov-card', 'data-testid': 'ov-by' },
-      h('div', { class: 'ov-card-head' }, h('h3', null, icon('layers'), t('ov.by')), h('div', { class: 'ov-card-tools' }, select, analyse({ by: dim }, 'ov-analyse-by'))),
+      h('div', { class: 'ov-card-head' }, h('h3', null, icon('layers'), t('ov.by')), h('div', { class: 'ov-card-tools' }, list.el, analyse({ by: dim }, 'ov-analyse-by'))),
       bars(groupBy(data.facts, dim), (g) => g.label || t('ov.unknown'), 'ov-group', t(`ov.dim.${dim}`), dim, null, data.facts));
   }
 
@@ -385,15 +385,14 @@ export function renderOverview(ctx, root) {
     const lt = leadTimes(data.facts, { by: leadBy });
     const dec = numberFormat(locale, { maximumFractionDigits: 1 });
     const daysText = (n) => (n == null ? '—' : tn('ov.lt.days', n, { d: dec.format(n) }));
-    const select = h('select', {
-      class: 'input sm', 'data-testid': 'ov-lead-by', 'aria-label': t('ov.lt.byLabel'),
-      onchange: (e) => {
-        leadBy = e.target.value;
+    const list = pickList({
+      id: 'ov-lead-by', testId: 'ov-lead-by', label: t('ov.lt.byLabel'), sized: true, value: lt.by, options: LEAD_GROUPS.map((d) => ({ value: d, label: t(`ana.g.${d}`) })),
+      onChange: (v) => {
+        leadBy = v;
         remember('overview.leadBy', leadBy);
         render();
       },
-    }, ...LEAD_GROUPS.map((d) => h('option', { value: d }, t(`ana.g.${d}`))));
-    select.value = lt.by;
+    });
     // A figure opens its POs (1.66), each with its spans in days.
     const spans = new Map(lt.pos.map((p) => [p.fact, p]));
     const daysColumns = LEAD_KINDS.map((k) => ({ id: k, label: t(`ov.lt.col.${k}`), value: (f) => spans.get(f)?.[k] ?? '', type: 'int' }));
@@ -414,7 +413,7 @@ export function renderOverview(ctx, root) {
     const cell = (x) => h('td', { class: 'num', title: x.count ? tn('ov.lt.cellTip', x.count, { average: daysText(x.average) }) : null }, x.median == null ? '—' : dec.format(x.median));
     const name = (g) => g.label || t('ov.unknown');
     return h('section', { class: 'card ov-card', 'data-testid': 'ov-leadtimes', 'data-count': String(lt.count) },
-      h('div', { class: 'ov-card-head' }, h('h3', null, icon('activity'), t('ov.lt.title')), h('div', { class: 'ov-card-tools' }, select)),
+      h('div', { class: 'ov-card-head' }, h('h3', null, icon('activity'), t('ov.lt.title')), h('div', { class: 'ov-card-tools' }, list.el)),
       h('p', { class: 'help' }, t('ov.lt.help')),
       h('div', { class: 'ov-lead-stats' }, ...LEAD_KINDS.map(stat)),
       rows.length ? h('table', { class: 'ov-lead-table', 'data-testid': 'ov-lead-table' },

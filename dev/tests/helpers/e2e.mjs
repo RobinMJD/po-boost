@@ -80,15 +80,19 @@ export async function until(check, { timeout = 20000, what = String(check) } = {
   }
 }
 
-// Chooses in a list of PO Boost (ui/list-field.js) as a person does: opens `field` (its locator), types when the list has a
-// search box (or `type` says what to type), clicks each of `values`; a list of several is closed with Escape.
+// Chooses in a list of PO Boost (ui/list-field.js; no native list in it) as a person does: opens `field` (its locator), types when the list has a
+// search box (or `type` says what to type), clicks each of `values` (a value, or { label }); a list of several is closed
+// with Escape.
 export async function pickFrom(field, values, { type = null } = {}) {
   const page = field.page();
   await field.click();
   const list = page.locator(`[id="${await field.getAttribute('aria-controls')}"]`);
   await list.waitFor();
   if (type != null) await page.keyboard.type(type);
-  for (const v of [values].flat()) await list.locator(`[role="option"][data-value="${v}"]`).click();
+  for (const v of [values].flat()) {
+    const options = list.locator('[role="option"]');
+    await (v?.label ? options.filter({ has: page.locator('.lp-l', { hasText: new RegExp(`^${v.label.replace(/[^\w\s]/g, '\\$&')}$`) }) }) : options.and(page.locator(`[data-value="${v}"]`))).click();
+  }
   if (Array.isArray(values)) await page.keyboard.press('Escape');
   await list.waitFor({ state: 'hidden' });
 }

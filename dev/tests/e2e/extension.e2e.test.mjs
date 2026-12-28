@@ -8,7 +8,7 @@ import { startMockTalentia } from '../../mock-talentia/server.mjs';
 import { unprotectBackup } from '../../../extension/lib/protect.js';
 import { daysLeftUntil, alertLevel, dayTimeLeft, receiptDueDay } from '../../../extension/lib/receipt-months.js';
 import { unzip } from '../helpers/unzip.mjs';
-import { openPoBoost, localDay, localMonth, keyHandled, pressHandled, until } from '../helpers/e2e.mjs';
+import { openPoBoost, localDay, localMonth, keyHandled, pressHandled, until, pickFrom, optionsOf } from '../helpers/e2e.mjs';
 import { EARLIER_FORMATS } from '../../../extension/lib/backup.js';
 
 let mock;
@@ -807,7 +807,7 @@ test('a purchase order with two lines: add a line, review both and send', async 
   // One line per budget year: each line's reference starts with its year, this year then the next.
   const year = new Date().getFullYear();
   await app.getByTestId('lines-split-year').check();
-  assert.deepEqual([await app.getByTestId('budget-year').inputValue(), await app.getByTestId('budget-year-1').inputValue()], [String(year), String(year + 1)]);
+  assert.deepEqual([await app.getByTestId('budget-year').getAttribute('data-value'), await app.getByTestId('budget-year-1').getAttribute('data-value')], [String(year), String(year + 1)]);
   assert.match(await app.getByTestId('line-year-1').innerText(), new RegExp(`Budget ${year + 1}`));
   assert.equal(await app.getByTestId('reference-1').inputValue(), 'Data Engineer - A. MARTIN', 'the name stays; the year is beside it');
   assert.equal(await app.getByTestId('review-button').isDisabled(), false);
@@ -2483,9 +2483,9 @@ test('start page: Home by default; another one chosen in Settings; a link to a p
   await closeDialogs(app);
   await openSettings(app, 'general');
   const select = app.getByTestId('start-page-select');
-  assert.equal(await select.inputValue(), 'home');
-  assert.equal(await select.locator('option[value="templates"]').count(), 0, 'Templates is part of New purchase order');
-  await select.selectOption('reports');
+  assert.equal(await select.getAttribute('data-value'), 'home');
+  assert.equal((await optionsOf(select)).filter((o) => o.value === 'templates').length, 0, 'Templates is part of New purchase order');
+  await pickFrom(select, 'reports');
   await waitUntil(app, async () => (await chrome.storage.local.get('settings')).settings?.startPage === 'reports');
   await shot(app, '53-start-page');
   const base = app.url().split('#')[0];
@@ -2500,7 +2500,7 @@ test('start page: Home by default; another one chosen in Settings; a link to a p
     assert.equal(await current(), 'nav-new', 'a link to a page opens that page');
   } finally {
     await openSettings(app, 'general');
-    await app.getByTestId('start-page-select').selectOption('home');
+    await pickFrom(app.getByTestId('start-page-select'), 'home');
     await waitUntil(app, async () => (await chrome.storage.local.get('settings')).settings?.startPage === 'home');
     await waitStatus(app, 'connected', 30000);
   }
@@ -2617,11 +2617,11 @@ test('settings: eight tabs, each setting in one; each choice says its default an
     ['You', 'Purchase orders', 'Receipts', 'Finance', 'Pages & features', 'Organization', 'Data & backups', 'Help']);
   // General: the default said; changed, its tab offers to go back.
   const start = app.getByTestId('start-page-select');
-  assert.equal(await start.locator('option[value="home"]').innerText(), 'Home (default)');
+  assert.equal((await optionsOf(start)).find((o) => o.value === 'home').text, 'Home (default)');
   const reset = app.getByTestId('settings-reset-general');
   // Kept as an earlier test set it, for those after.
-  const createMode = await app.getByTestId('pref-create-mode').inputValue();
-  await start.selectOption('orders');
+  const createMode = await app.getByTestId('pref-create-mode').getAttribute('data-value');
+  await pickFrom(start, 'orders');
   await reset.waitFor();
   // Amounts hidden for a demo: here and the ghost of the menu, each following the other.
   await app.getByTestId('pref-demo').check();
@@ -2632,21 +2632,21 @@ test('settings: eight tabs, each setting in one; each choice says its default an
   assert.deepEqual(await auditUi(app), [], 'General');
   await reset.click();
   await reset.waitFor({ state: 'hidden' });
-  assert.deepEqual([await start.inputValue(), await app.getByTestId('pref-demo').isChecked(), await app.getByTestId('money-mask').getAttribute('aria-pressed')], ['home', false, 'false']);
+  assert.deepEqual([await start.getAttribute('data-value'), await app.getByTestId('pref-demo').isChecked(), await app.getByTestId('money-mask').getAttribute('aria-pressed')], ['home', false, 'false']);
   assert.equal(await app.evaluate(async () => (await chrome.storage.local.get('settings')).settings?.startPage ?? null), 'home');
-  assert.equal(await app.getByTestId('pref-create-mode').inputValue(), 'guided');
+  assert.equal(await app.getByTestId('pref-create-mode').getAttribute('data-value'), 'guided');
   if (createMode !== 'guided') {
-    await app.getByTestId('pref-create-mode').selectOption(createMode);
+    await pickFrom(app.getByTestId('pref-create-mode'), createMode);
     await waitUntil(app, async (m) => (await chrome.storage.local.get('settings')).settings?.createMode === m, createMode);
   }
   // The fiscal year: with the receipts, said in Finance with a way there.
   await openSettings(app, 'finance');
   assert.match(await app.getByTestId('fin-fy-note').innerText(), /^The fiscal year starts in January\. Change it in Receipts$/);
-  assert.equal(await app.getByTestId('pref-fin-scope').locator('option[value="mine"]').innerText(), 'Mine (default)');
+  assert.equal((await optionsOf(app.getByTestId('pref-fin-scope'))).find((o) => o.value === 'mine').text, 'Mine (default)');
   await app.getByTestId('fin-fy-link').click();
   await app.getByTestId('settings-receipts').waitFor();
   assert.equal(await app.evaluate(() => document.activeElement?.dataset.testid), 'settings-tab-receipts');
-  assert.equal(await app.getByTestId('pref-fy-start').locator('option[value="1"]').innerText(), 'January (default)');
+  assert.equal((await optionsOf(app.getByTestId('pref-fy-start'))).find((o) => o.value === '1').text, 'January (default)');
   assert.deepEqual(await auditUi(app), [], 'Receipts');
   await shot(app, '81-settings-receipts');
   // Lists: colleagues' POs, compact rows and tags.
@@ -3086,7 +3086,7 @@ test('this month\'s receipt goes from green to yellow, orange and red as it fall
   assert.equal(await app.getByTestId('settings-reset-receipts').isVisible(), false, 'all as by default');
   assert.match(await app.getByTestId('receipts-summary').innerText(), /due by the end of/);
   const yearEnd = app.getByTestId('pref-year-end');
-  assert.equal(await yearEnd.inputValue(), '15');
+  assert.equal(await yearEnd.getAttribute('data-value'), '15');
   assert.equal(await app.locator('label[for="pref-year-end"]').innerText(), 'Fiscal year\'s last month (December): receipts due by');
 
   // Another PO Boost tab, its date moved to December: in that page only (Playwright's clock would move every page of the
@@ -3164,10 +3164,10 @@ test('this month\'s receipt goes from green to yellow, orange and red as it fall
     assert.equal(await cell.getAttribute('data-tip-advice'), null, 'nothing to do yet');
 
     // The year's last month as any month: the 16th has 16 days left, green.
-    await yearEnd.selectOption('0');
+    await pickFrom(yearEnd, '0');
     await waitUntil(app, async () => (await chrome.storage.local.get('settings')).settings?.receiptYearEndDay === 0);
     assert.deepEqual(await shows(16, 'ok'), ['ok', null], 'the other tab follows');
-    await yearEnd.selectOption('15');
+    await pickFrom(yearEnd, '15');
     await waitUntil(app, async () => (await chrome.storage.local.get('settings')).settings?.receiptYearEndDay === 15);
 
     // The user's own days: one that makes no sense is said and not saved; orange from 20 days left is.
@@ -3686,10 +3686,10 @@ test('Closed and All: Talentia\'s full list ("Tous"), its POs received in full a
   await chip('all').click();
   // The period (Closed and All): the POs dated in it; undated ones under All periods only.
   const period = app.getByTestId('orders-period');
-  assert.equal(await period.inputValue(), 'all');
-  assert.deepEqual(await period.locator('option').evaluateAll((els) => els.map((e) => e.value)), ['fy', 'lastFy', '12m', 'all']);
-  assert.match(await period.locator('option[value="fy"]').innerText(), /^This fiscal year \(\d{4}(\/\d{2})?\)$/);
-  await period.selectOption('fy');
+  assert.equal(await period.getAttribute('data-value'), 'all');
+  assert.deepEqual((await optionsOf(period)).map((o) => o.value), ['fy', 'lastFy', '12m', 'all']);
+  assert.match((await optionsOf(period)).find((o) => o.value === 'fy').text, /^This fiscal year \(\d{4}(\/\d{2})?\)$/);
+  await pickFrom(period, 'fy');
   await table.locator('tr[data-po="97603"]').waitFor({ state: 'detached' });
   assert.ok((await shown()).includes('97602'));
   assert.equal(await chip('closedOut').count(), 0, 'its count follows: none left in the period');
@@ -3697,12 +3697,12 @@ test('Closed and All: Talentia\'s full list ("Tous"), its POs received in full a
   // Closed: the same period, kept for the tab; what the period hides is said, All periods one click away.
   await app.getByTestId('stage-closed').click();
   await table.locator('tr[data-po="97602"]').waitFor({ timeout: 20000 });
-  assert.equal(await period.inputValue(), 'fy');
+  assert.equal(await period.getAttribute('data-value'), 'fy');
   assert.equal(await table.locator('tr[data-po="97603"]').count(), 0);
   await app.getByTestId('orders-filter').fill('closed long ago');
   await app.getByTestId('period-all-empty').click();
   await table.locator('tr[data-po="97603"]').waitFor();
-  assert.equal(await period.inputValue(), 'all');
+  assert.equal(await period.getAttribute('data-value'), 'all');
   await app.getByTestId('orders-filter').fill('');
   // Its quick filters: how each PO ended, said by Talentia's full list.
   await chip('closedOut').click();
@@ -4568,7 +4568,7 @@ test('Finance overview: ordered, received and still to receive by month, supplie
   // By supplier and by department, largest first; the blocked PO to watch; the month's column says what it holds.
   assert.deepEqual(await app.getByTestId('ov-supplier').evaluateAll((rows) => rows.map((r) => [r.querySelector('.hb-label').textContent, r.querySelector('.hb-value').textContent])),
     [['NORTHWIND IT', '€15,000'], ['CONTOSO', '€6,000']]);
-  await app.getByTestId('ov-dim').selectOption('department');
+  await pickFrom(app.getByTestId('ov-dim'), 'department');
   assert.deepEqual(await app.getByTestId('ov-group').evaluateAll((rows) => rows.map((r) => r.dataset.key)), ['TEST-ENTITY', 'IT_INFRA']);
   assert.equal(await app.getByTestId('ov-watch-blocked').getAttribute('data-count'), '1');
   assert.equal(await app.getByTestId('ov-watch-blocked').getByTestId('ov-watch-row').getAttribute('data-po'), '96402');
@@ -4585,11 +4585,11 @@ test('Finance overview: ordered, received and still to receive by month, supplie
   await shot(app, '82-overview');
   // The fiscal year can start in another month (Settings & help, Finance).
   await openSettings(app, 'receipts');
-  await app.getByTestId('pref-fy-start').selectOption('4');
+  await pickFrom(app.getByTestId('pref-fy-start'), '4');
   await app.getByTestId('nav-overview').click();
-  assert.match(await app.getByTestId('ov-period').locator('option[value="fy"]').innerText(), /\(\d{4}\/\d{2}\)/);
+  assert.match((await optionsOf(app.getByTestId('ov-period'))).find((o) => o.value === 'fy').text, /\(\d{4}\/\d{2}\)/);
   await openSettings(app, 'receipts');
-  await app.getByTestId('pref-fy-start').selectOption('1');
+  await pickFrom(app.getByTestId('pref-fy-start'), '1');
   // Turned off (Settings & help, Interface): no Overview in the menu; with Spend analysis, supplier pages, department
   // scorecards (1.66), Budgets and Reports off too, no Finance section in the menu nor Finance tab.
   await openSettings(app, 'features');
@@ -4664,50 +4664,50 @@ test('Finance pages count Talentia\'s full list: a PO received in full PO Boost 
   assert.deepEqual(await kpis(), { ordered: 15000, received: 9000, toReceive: 6000, approval: 3000 });
   // The status filter: the figures of the POs in one state; Spend analysis opened from here keeps it.
   const state = app.getByTestId('ov-state');
-  assert.equal(await state.inputValue(), 'all');
-  assert.deepEqual(await state.locator('option').allInnerTexts(), ['All statuses', 'Being entered', 'Awaiting approval', 'Approved, to receive', 'Received or closed']);
-  await state.selectOption('completed');
+  assert.equal(await state.getAttribute('data-value'), 'all');
+  assert.deepEqual((await optionsOf(state)).map((o) => o.text), ['All statuses', 'Being entered', 'Awaiting approval', 'Approved, to receive', 'Received or closed']);
+  await pickFrom(state, 'completed');
   await waitUntil(app, () => document.querySelector('[data-testid="ov-kpi-ordered"]')?.dataset.value === '5000');
   assert.deepEqual(await kpis(), { ordered: 5000, received: 5000, toReceive: 0, approval: 0 });
   assert.match(await coverage.innerText(), /Status: only the POs “Received or closed”\./);
-  await state.selectOption('open');
+  await pickFrom(state, 'open');
   await waitUntil(app, () => document.querySelector('[data-testid="ov-kpi-ordered"]')?.dataset.value === '10000');
   assert.deepEqual(await kpis(), { ordered: 10000, received: 4000, toReceive: 6000, approval: 0 });
   assert.match(await app.getByTestId('ov-analyse-months').getAttribute('href'), /[?&]state=open(&|$)/);
   assert.equal(await recalled(app, 'overview.state'), 'open');
   assert.deepEqual(await auditUi(app), [], 'Finance overview, its status filter');
   await shot(app, '82b-overview-full-list');
-  await state.selectOption('all');
+  await pickFrom(state, 'all');
   await waitUntil(app, () => document.querySelector('[data-testid="ov-kpi-ordered"]')?.dataset.value === '15000');
   // Spend analysis: the same filter, in its address unless every status.
   await app.getByTestId('nav-analysis').click();
   await app.getByTestId('ana-scope-mine').click();
-  await app.getByTestId('ana-period').selectOption('fy');
+  await pickFrom(app.getByTestId('ana-period'), 'fy');
   const totals = () => app.getByTestId('ana-totals').locator('td').first().innerText();
   await app.getByTestId('ana-table').waitFor({ timeout: 20000 });
   assert.equal(await totals(), '3');
-  await app.getByTestId('ana-state').selectOption('completed');
+  await pickFrom(app.getByTestId('ana-state'), 'completed');
   await waitUntil(app, () => document.querySelector('[data-testid="ana-totals"] td')?.textContent === '1');
   assert.match(await app.evaluate(() => location.hash), /[?&]state=completed(&|$)/);
   assert.match(await app.getByTestId('ana-coverage').innerText(), /Includes every PO Talentia lists you/);
   assert.deepEqual(await auditUi(app), [], 'Spend analysis, its status filter');
-  await app.getByTestId('ana-state').selectOption('all');
+  await pickFrom(app.getByTestId('ana-state'), 'all');
   await waitUntil(app, () => document.querySelector('[data-testid="ana-totals"] td')?.textContent === '3');
   assert.doesNotMatch(await app.evaluate(() => location.hash), /state=/);
   // Reports: each report of the POs in that state.
   await app.getByTestId('nav-reports').click();
   const page = app.getByTestId('reports');
   await page.getByTestId('rp-scope-mine').click();
-  await page.getByTestId('rp-period').selectOption('fy');
+  await pickFrom(page.getByTestId('rp-period'), 'fy');
   await page.getByTestId('rp-pos').waitFor({ timeout: 20000 });
   const count = (id) => page.getByTestId(`rp-${id}`).getAttribute('data-count');
   assert.deepEqual(await Promise.all(['pos', 'open', 'approval'].map(count)), ['3', '1', '1']);
-  await page.getByTestId('rp-state').selectOption('completed');
+  await pickFrom(page.getByTestId('rp-state'), 'completed');
   await waitUntil(app, () => document.querySelector('[data-testid="rp-pos"]')?.dataset.count === '1');
   assert.deepEqual(await Promise.all(['pos', 'open', 'approval'].map(count)), ['1', '0', '0']);
   assert.match(await page.getByTestId('rp-coverage').innerText(), /Includes every PO Talentia lists you, received in full and closed ones too[\s\S]*Status: only the POs “Received or closed”\./);
   assert.deepEqual(await auditUi(app), [], 'Reports, its status filter');
-  await page.getByTestId('rp-state').selectOption('all');
+  await pickFrom(page.getByTestId('rp-state'), 'all');
   await waitUntil(app, () => document.querySelector('[data-testid="rp-pos"]')?.dataset.count === '3');
   const writes = mock.state.requests.slice(from).filter((r) => /table(ENRDE)?\.action|createEntete|receptionAnnulation|ligneEng\/updates/.test(r.path));
   assert.deepEqual(writes.map((r) => r.path), [], 'they only read');
@@ -4736,23 +4736,23 @@ test('Spend analysis: the POs grouped and split as chosen, a group opening its P
   await table.waitFor({ timeout: 20000 });
   const rows = () => table.getByTestId('ana-row').evaluateAll((trs) => trs.map((tr) => [tr.dataset.key, tr.querySelector('[data-testid="ana-total"]').textContent]));
   // By supplier, what each one's amount is made of: largest first, with the whole.
-  await app.getByTestId('ana-by').selectOption('supplier');
-  await app.getByTestId('ana-split').selectOption('parts');
+  await pickFrom(app.getByTestId('ana-by'), 'supplier');
+  await pickFrom(app.getByTestId('ana-split'), 'parts');
   await waitUntil(app, () => document.querySelectorAll('[data-testid="ana-row"]').length === 2);
   assert.deepEqual(await rows(), [['SUP-TEST-1', '€13,000'], ['SUP-TEST-5', '€6,000']]);
   // Received, still to receive, awaiting approval: parts holding nothing (closed, being entered) have no column.
   assert.match(await table.getByTestId('ana-totals').innerText(), /^All\s+3\s+€4,000\s+€12,000\s+€3,000\s+€19,000\s*$/);
   assert.equal(await app.getByTestId('ana-measure').count(), 0, 'the columns already say what the amount is made of');
   // By department, by fiscal quarter, what is received: the address keeps the view.
-  await app.getByTestId('ana-by').selectOption('department');
-  await app.getByTestId('ana-split').selectOption('quarter');
-  await app.getByTestId('ana-measure').selectOption('received');
+  await pickFrom(app.getByTestId('ana-by'), 'department');
+  await pickFrom(app.getByTestId('ana-split'), 'quarter');
+  await pickFrom(app.getByTestId('ana-measure'), 'received');
   assert.deepEqual(await rows(), [['TEST-ENTITY', '€4,000']], 'a department with nothing received is left out');
   assert.equal(await app.evaluate(() => location.hash), '#analysis?by=department&split=quarter&measure=received&scope=all&period=fy');
   await shot(app, '83-analysis');
   // A group opens its POs, largest first; a PO's number opens its details.
-  await app.getByTestId('ana-by').selectOption('supplier');
-  await app.getByTestId('ana-split').selectOption('parts');
+  await pickFrom(app.getByTestId('ana-by'), 'supplier');
+  await pickFrom(app.getByTestId('ana-split'), 'parts');
   await table.locator('tr[data-key="SUP-TEST-1"]').getByTestId('ana-open').click();
   const drill = app.getByTestId('ana-drill');
   await drill.waitFor();
@@ -4779,7 +4779,7 @@ test('Spend analysis: the POs grouped and split as chosen, a group opening its P
   await app.getByTestId('po-drill').waitFor({ timeout: 20000 });
   await closeDialogs(app);
   await app.getByTestId('ov-analyse-suppliers').click();
-  assert.equal(await app.getByTestId('ana-split').inputValue(), 'parts');
+  assert.equal(await app.getByTestId('ana-split').getAttribute('data-value'), 'parts');
 });
 
 test('receipt months: received, to receive, last month missing, not required; marked from a PO\'s ⋮ menu or its page, out of the receipts to do', async () => {
@@ -4800,7 +4800,7 @@ test('receipt months: received, to receive, last month missing, not required; ma
   ] });
   // Finance books last month's receipts around the 28th here (the 1st by default): until then, one missing is said.
   await openSettings(app, 'receipts');
-  await app.getByTestId('pref-validation-day').selectOption('28');
+  await pickFrom(app.getByTestId('pref-validation-day'), '28');
   const window = Number(today.slice(8, 10)) <= 28;
   await app.getByTestId('nav-orders').click();
   await app.getByTestId('stage-active').click();
@@ -4884,7 +4884,7 @@ test('receipt months: received, to receive, last month missing, not required; ma
   assert.equal(await dialog.getByTestId('rd-last-month').count(), 0, 'its last month is not missing: today only');
   await closeDialogs(app);
   await openSettings(app, 'receipts');
-  await app.getByTestId('pref-validation-day').selectOption('1');
+  await pickFrom(app.getByTestId('pref-validation-day'), '1');
 });
 
 test('budgets: an earlier version\'s own line converted on start, measured on what is received, with its rule; the alert on Home, in the overview and at review; it only reads', async () => {
@@ -4935,11 +4935,11 @@ test('budgets: an earlier version\'s own line converted on start, measured on wh
   assert.equal((await storage(app, 'budgetLines')).budgetLines.lines.length, 1, 'the earlier version\'s own copy left as it was');
   // The alert level is the user's (Settings & help → Finance).
   await openSettings(app, 'finance');
-  await app.getByTestId('pref-alert').selectOption('95');
+  await pickFrom(app.getByTestId('pref-alert'), '95');
   await app.getByTestId('nav-budgets').click();
   await waitUntil(app, () => document.querySelector('[data-testid="bb-row"][data-key="Digital services"]')?.dataset.level === 'ok');
   await openSettings(app, 'finance');
-  await app.getByTestId('pref-alert').selectOption('90');
+  await pickFrom(app.getByTestId('pref-alert'), '90');
   // Home and the overview say so, each leading to Budgets.
   await app.getByTestId('nav-home').click();
   const tile = app.getByTestId('home-tile-budgets');
@@ -5064,10 +5064,10 @@ test('reports: each report as Excel or CSV from the POs Talentia listed, the fin
   // Spend analysis exports its table as shown; the Finance overview, the finance pack of its scope and period.
   await app.getByTestId('nav-analysis').click();
   await app.getByTestId('ana-scope-mine').click();
-  await app.getByTestId('ana-by').selectOption('supplier');
-  await app.getByTestId('ana-period').selectOption('fy');
-  await app.getByTestId('ana-split').selectOption('none');
-  await app.getByTestId('ana-measure').selectOption('total');
+  await pickFrom(app.getByTestId('ana-by'), 'supplier');
+  await pickFrom(app.getByTestId('ana-period'), 'fy');
+  await pickFrom(app.getByTestId('ana-split'), 'none');
+  await pickFrom(app.getByTestId('ana-measure'), 'total');
   const [ana] = await downloadsOf(app, async () => {
     await app.getByTestId('ana-export').click();
     await app.getByTestId('ana-export-csv').click();

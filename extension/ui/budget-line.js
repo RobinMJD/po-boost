@@ -3,6 +3,7 @@
 // puts on a line). Shared by the Budgets page and by the link dialog (ui/budget-link.js), with how both write amounts,
 // shares and fiscal years. Nothing here writes to Talentia.
 import { h, icon } from './dom.js';
+import { pickList } from './list-field.js';
 import { openModal, confirmDialog, toast, busyClick } from './components.js';
 import { t, tn, getLanguage, errorText } from '../lib/i18n.js';
 import * as store from '../lib/store.js';
@@ -104,9 +105,10 @@ export function editBudgetLine(ctx, line = null, { id = '', facts = null, onSave
       h('input', { type: 'checkbox', value: g.key, checked: chosen.has(g.key), 'data-testid': 'bb-value', onchange: (e) => (e.target.checked ? chosen.add(g.key) : chosen.delete(g.key)) }),
       h('span', null, dim === 'supplier' ? g.label || g.key : g.key), g.total ? h('span', { class: 'sub' }, big(g.total)) : null)));
   };
-  const dimSelect = h('select', { class: 'input', id: 'bb-dim', 'data-testid': 'bb-dim', onchange: (e) => { dim = e.target.value; chosen.clear(); drawValues(); } },
-    h('option', { value: '' }, t('bb.rule.none')), ...BUDGET_DIMS.map((d) => h('option', { value: d }, d === 'all' ? t('bb.rule.allPos') : t(`ana.g.${d}`))));
-  dimSelect.value = dim;
+  const dimList = pickList({
+    id: 'bb-dim', testId: 'bb-dim', value: dim, onChange: (v) => { dim = v; chosen.clear(); drawValues(); },
+    options: [{ value: '', label: t('bb.rule.none') }, ...BUDGET_DIMS.map((d) => ({ value: d, label: d === 'all' ? t('bb.rule.allPos') : t(`ana.g.${d}`) }))],
+  });
   drawValues();
 
   const read = () => {
@@ -162,7 +164,7 @@ export function editBudgetLine(ctx, line = null, { id = '', facts = null, onSave
         h('thead', null, h('tr', null, h('th', null, t('bb.year')), h('th', null, t('bb.budget')), h('th', null, t('bb.forecast')))), yearRows),
       h('div', { class: 'bb-year-more' }, addYear(1), addYear(-1)), h('div', { class: 'help' }, t('bb.edit.amountsHelp'))),
       facts || line?.rule ? h('details', { class: 'bb-rule', open: !!line?.rule }, h('summary', { 'data-testid': 'bb-rule' }, t('bb.rule.title')),
-        h('p', { class: 'help' }, t('bb.rule.help')), field('dim', t('bb.rule.of'), dimSelect), valuesBox) : null,
+        h('p', { class: 'help' }, t('bb.rule.help')), field('dim', t('bb.rule.of'), dimList.el), valuesBox) : null,
       h('label', { class: 'pref-check' }, pending, h('span', null, h('b', null, t('bb.pending')), h('span', { class: 'help' }, t('bb.pendingHelp')))),
       problem),
     footer: [h('button', { type: 'button', class: 'btn', 'data-testid': 'bb-cancel', onclick: () => m.close() }, t('g.cancel')), saveBtn],

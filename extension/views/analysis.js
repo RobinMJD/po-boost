@@ -7,6 +7,7 @@
 // (ui/period-picker.js); a row, a cell or a total opens its POs (ui/po-drill.js); a supplier's or a department's row, its
 // page (ui/entity-link.js).
 import { financeCompanyFilter } from '../ui/companies.js';
+import { pickList } from '../ui/list-field.js';
 import { h, icon, keepFocus } from '../ui/dom.js';
 import { busyClick, toast } from '../ui/components.js';
 import { createSorter } from '../ui/sort.js';
@@ -155,11 +156,9 @@ export function renderAnalysis(ctx, root) {
     };
   }
 
-  function select(name, testId, options, labelKey, { disabled = false, title = null } = {}) {
-    const el = h('select', { class: 'input', id: `ana-${name}`, 'data-testid': testId, disabled, title, onchange: (e) => choose(name, e.target.value) },
-      ...options.map(([value, label]) => h('option', { value }, label)));
-    el.value = view[name];
-    return h('label', { class: 'ana-field' }, h('span', null, t(labelKey)), el);
+  function choice(name, testId, options, labelKey) {
+    return h('div', { class: 'ana-field' }, h('label', { for: `ana-${name}` }, t(labelKey)),
+      pickList({ id: `ana-${name}`, testId, sized: true, value: view[name], options: options.map(([value, label]) => ({ value, label })), onChange: (v) => choose(name, v) }).el);
   }
 
   const spanOf = (r) => h('span', { class: 'ov-span', 'data-testid': 'ana-span' }, r.from ? t('ov.span', { from: displayDate(r.from, lang), to: displayDate(r.to, lang) }) : t('ov.spanAll'));
@@ -171,13 +170,13 @@ export function renderAnalysis(ctx, root) {
       }, t(`ov.scope.${id}`)))),
       coveredChip(ctx, { scope: view.scope, onChange: () => render(), testId: 'ana-covered' }),
       financeCompanyFilter(ctx, { testId: 'ana-company', onChange: render }),
-      h('label', { class: 'ana-field' }, h('span', null, t('ov.period')),
+      h('div', { class: 'ana-field' }, h('label', { for: 'ana-period' }, t('ov.period')),
         periodPicker({ value: view.period, fyStart: fyStart(), today: todayIso(), testId: 'ana-period', onChange: (next) => choose('period', next) })),
-      select('state', 'ana-state', STATE_FILTERS.map((s) => [s, stateLabel(s)]), 'ov.state'),
-      select('by', 'ana-by', GROUPINGS.map((g) => [g, groupName(g)]), 'ana.by'),
-      select('split', 'ana-split', SPLITS.map((s) => [s, t(`ana.split.${s}`)]), 'ana.split'),
+      choice('state', 'ana-state', STATE_FILTERS.map((s) => [s, stateLabel(s)]), 'ov.state'),
+      choice('by', 'ana-by', GROUPINGS.map((g) => [g, groupName(g)]), 'ana.by'),
+      choice('split', 'ana-split', SPLITS.map((s) => [s, t(`ana.split.${s}`)]), 'ana.split'),
       // What is counted: with months or quarters only (the parts already say what the amount is made of).
-      view.split === 'parts' ? null : select('measure', 'ana-measure', MEASURES.map((m) => [m, t(`ana.m.${m}`)]), 'ana.measure'),
+      view.split === 'parts' ? null : choice('measure', 'ana-measure', MEASURES.map((m) => [m, t(`ana.m.${m}`)]), 'ana.measure'),
       resetButton(),
       withSpan ? spanOf(data.range) : null);
   }

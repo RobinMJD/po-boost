@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { startMockTalentia } from '../../mock-talentia/server.mjs';
-import { openPoBoost, until, localDay } from '../helpers/e2e.mjs';
+import { openPoBoost, until, localDay, pickFrom } from '../helpers/e2e.mjs';
 import { saved, xlsxRows, csvRows } from '../helpers/exports.mjs';
 
 let mock;
@@ -156,7 +156,7 @@ test('Reports: Excel and CSV hold every PO the report counts, everyone\'s over a
   const page = app.getByTestId('reports');
   const dialog = app.getByTestId('rp-export-dialog');
   await page.getByTestId('rp-scope-all').click();
-  await page.getByTestId('rp-period').selectOption('all');
+  await pickFrom(page.getByTestId('rp-period'), 'all');
   await page.locator('[data-testid="rp-pos"][data-count="390"]').waitFor();
   for (const [id, n] of [['pos', 390], ['open', 117], ['notInvoiced', 156], ['approval', 39]]) {
     assert.equal(Number(await page.getByTestId(`rp-${id}`).getAttribute('data-count')), n, id);

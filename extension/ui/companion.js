@@ -5,6 +5,7 @@
 // settings' (1.74, lib/services.js): the one a request came from (1.75.1), the one the plan in use was taken from, or,
 // for a file, the only one allowing it (`receivePlan`, `sendSnapshot`), or the one the user picks when several do.
 import { h, icon } from './dom.js';
+import { pickList } from './list-field.js';
 import { openModal, toast, busyClick } from './components.js';
 import { t, tn, getLanguage } from '../lib/i18n.js';
 import { displayNumber, displayDate, todayIso, dateFormat, localeOf } from '../lib/format.js';
@@ -275,11 +276,14 @@ export function companionExportCard(ctx, { service = null } = {}) {
     title: !connected ? t('cx.signedOut') : empty ? t('cx.emptyScope') : null,
     onclick: () => exportDialog(ctx, { service: chosen }),
   }, icon('download', { size: 14 }), t('cx.export'));
-  const choice = all.length > 1 ? h('label', { class: 'rp-companion-pick' }, h('span', null, t('svc.pick.snapshot')), ' ', h('select', {
-    'data-testid': 'rp-companion-service',
-    onchange: (e) => card.replaceWith(companionExportCard(ctx, { service: all.find((s) => s.id === e.target.value) })),
-  }, ...all.map((s) => h('option', { value: s.id, selected: s.id === chosen.id }, serviceName(s, getLanguage())))))
-    : null;
+  const choice = all.length > 1 ? h('div', { class: 'rp-companion-pick' }, h('label', { for: 'rp-companion-service' }, t('svc.pick.snapshot')), pickList({
+    id: 'rp-companion-service', testId: 'rp-companion-service', value: chosen.id, options: all.map((s) => ({ value: s.id, label: serviceName(s, getLanguage()) })),
+    onChange: (id) => {
+      const next = companionExportCard(ctx, { service: all.find((s) => s.id === id) });
+      card.replaceWith(next);
+      next.querySelector('#rp-companion-service')?.focus();
+    },
+  }).el) : null;
   const card = h('section', { class: 'card rp-card rp-companion', 'data-testid': 'rp-companion', 'data-service': chosen.id },
     h('div', { class: 'rp-head' }, h('span', { class: 'cap-icon' }, icon('upload')), h('h3', null, t('cx.title', { name: c.name }))), choice,
     h('p', { class: 'help' }, t(c.features.invoicesInSnapshot ? 'cx.textInvoices' : 'cx.text', { name: c.name })),

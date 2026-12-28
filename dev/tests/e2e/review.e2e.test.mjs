@@ -10,7 +10,7 @@ import { mkdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { startMockTalentia } from '../../mock-talentia/server.mjs';
 import { mockOrganization } from '../../mock-talentia/organization.mjs';
-import { openPoBoost, localDay, localMonth, until, planGeneratedAt, otherWays, pasteSettings } from '../helpers/e2e.mjs';
+import { openPoBoost, localDay, localMonth, until, planGeneratedAt, otherWays, pasteSettings, pickFrom } from '../helpers/e2e.mjs';
 
 let mock;
 let app;
@@ -182,8 +182,8 @@ test('a plan file reviewed: ready lines ticked, one to check unticked, one block
   // Lowered: says why (partial by default).
   await qty('rp_b').fill('3.5');
   const reason = line('rp_b').getByTestId('rv-reason');
-  assert.equal(await reason.inputValue(), 'partial');
-  await reason.selectOption('correction');
+  assert.equal(await reason.getAttribute('data-value'), 'partial');
+  await pickFrom(reason, 'correction');
   assert.match(await line('rp_b').getByTestId('rv-qty-note').innerText(), /Lowered from 4/);
   // By keyboard: the arrows step by quarter days, never above the plan; Space ticks.
   await qty('rp_a').focus();

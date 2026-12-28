@@ -3,7 +3,7 @@
 // a time. It stays inside its field in the page's order, so that a dialog's Tab and Escape know it as its own.
 //   listPanel({ root, anchor, testId, onAway }): `root` holds the field and the panel; `anchor`: what it opens beside;
 //     `onAway()`: the user went elsewhere (a click or the focus outside, the field scrolled out of sight).
-//   → { el, isOpen, open(), close(), place() }
+//   → { el, isOpen, open(), close(when), place() }; `when`: 'now' to run at once what waited for it to close (afterList).
 import { h } from './dom.js';
 
 const GAP = 4;
@@ -14,18 +14,43 @@ let current = null;
 let waiting = [];
 
 // Whether a list is open inside `root`; `fn` run once it is closed (now when none is): a page drawn again under an open
-// list would take it, and what is typed in it, away.
+// list would take it, and what is typed in it, away. `key`: what it draws of `root`, the latest one alone being kept.
 export const listOpenIn = (root) => !!current && current.root.isConnected && root.contains(current.root);
-export function afterList(root, fn) {
+export function afterList(root, fn, key = fn) {
+  waiting = waiting.filter((w) => w.root !== root || w.key !== key);
   if (!listOpenIn(root)) return fn();
-  if (!waiting.includes(fn)) waiting.push(fn);
+  waiting.push({ root, fn, key });
   return undefined;
+}
+// What waited, unless its place left the page meanwhile (or another list opened there: it waits again).
+function runWaiting() {
+  const next = waiting;
+  waiting = [];
+  for (const w of next) if (w.root.isConnected) afterList(w.root, w.fn, w.key);
+}
+// 'now': an option chosen or Escape, before the page hears of the choice (an older drawing never comes after it).
+// 'click': pressed elsewhere: once that press has done what it is for (its button would be drawn again under it).
+const PRESS = 1500;
+function letGo(when) {
+  if (!waiting.length) return;
+  if (when === 'now') runWaiting();
+  else if (when === 'click') {
+    let timer = 0;
+    const done = () => {
+      clearTimeout(timer);
+      for (const type of ['pointerup', 'pointercancel']) document.removeEventListener(type, done, true);
+      setTimeout(runWaiting);
+    };
+    for (const type of ['pointerup', 'pointercancel']) document.addEventListener(type, done, true);
+    timer = setTimeout(done, PRESS);
+  } else setTimeout(runWaiting);
 }
 
 export function listPanel({ root, anchor, testId = null, cls = '', onAway }) {
-  const el = h('div', { class: `lp ${cls}`.trim(), popover: 'manual', 'data-testid': testId });
+  const el = h('div', { class: `lp ${cls}`.trim(), popover: 'manual', 'aria-live': 'off', 'data-testid': testId });
   let up = false;
   let scrollers = [];
+  let pressed = false;
 
   function place() {
     if (!el.matches(':popover-open')) return;
@@ -48,8 +73,10 @@ export function listPanel({ root, anchor, testId = null, cls = '', onAway }) {
   }
   const onScroll = (e) => { if (!(e.target instanceof Node) || !el.contains(e.target)) place(); };
   const onDown = (e) => {
+    pressed = true;
     if (!root.isConnected) api.close();
     else if (!root.contains(e.target)) onAway?.();
+    pressed = false;
   };
   const onFocusOut = (e) => { if (e.relatedTarget && !root.contains(e.relatedTarget)) onAway?.(); };
   // A click on the panel never reaches the label around its field (it would press the field again).
@@ -78,7 +105,7 @@ export function listPanel({ root, anchor, testId = null, cls = '', onAway }) {
       window.addEventListener('resize', place);
       root.addEventListener('focusout', onFocusOut);
     },
-    close() {
+    close(when) {
       if (!api.isOpen) return;
       current = null;
       delete root.dataset.escape;
@@ -87,9 +114,7 @@ export function listPanel({ root, anchor, testId = null, cls = '', onAway }) {
       window.removeEventListener('resize', place);
       root.removeEventListener('focusout', onFocusOut);
       if (el.isConnected && el.matches(':popover-open')) el.hidePopover();
-      const next = waiting;
-      waiting = [];
-      if (next.length) setTimeout(() => next.forEach((fn) => fn()));
+      letGo(pressed ? 'click' : when);
     },
     away: () => onAway?.(),
     place,

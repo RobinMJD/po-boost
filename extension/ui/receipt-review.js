@@ -7,6 +7,7 @@
 // the plan's service (1.75) when the user keeps "Send results to {service}" ticked, through its tab (ui/service-actions.js);
 // else they wait in this browser's outbox until sent. Copy summary, Export.
 import { guideLink } from './guide-link.js';
+import { pickList } from './list-field.js';
 import { h, icon } from './dom.js';
 import { openModal, confirmDialog, toast, busyClick, copyText } from './components.js';
 import { t, tn, getLanguage, errorText } from '../lib/i18n.js';
@@ -474,11 +475,10 @@ export function openPlanReview(ctx, { orders, onDone = null, onWithout = null, l
       const note = h('div', { class: 'rv-qnote', id: `rv-q-${row.ref}`, 'data-testid': 'rv-qty-note', 'aria-live': 'polite' });
       const sumNote = h('div', { class: 'rv-qnote bad-text', 'data-testid': 'rv-line-sum', 'aria-live': 'polite' });
       sumNotes.set(row, sumNote);
-      const reason = h('select', {
-        class: 'input sm', 'data-testid': 'rv-reason', 'aria-label': t('rpr.reasonLabel'),
-        onchange: (e) => { s.reason = e.target.value; },
-      }, ...LOWER_REASONS.map((x) => h('option', { value: x }, t(`rpr.reason.${x}`))));
-      reason.value = s.reason;
+      const reason = pickList({
+        testId: 'rv-reason', label: t('rpr.reasonLabel'), sized: true, value: s.reason,
+        options: LOWER_REASONS.map((x) => ({ value: x, label: t(`rpr.reason.${x}`) })), onChange: (v) => { s.reason = v; },
+      }).el;
       const left = h('td', { class: 'num', 'data-testid': 'rv-left' });
       const checks = h('td', { 'data-testid': 'rv-checks', 'data-state': row.state });
       const received = row.byAmount ? displayMoney(row.receivedAmount, lang) : row.received != null ? qty(row.received) : '—';

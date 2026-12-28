@@ -9,7 +9,7 @@ import { mkdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { startMockTalentia } from '../../mock-talentia/server.mjs';
 import { mockOrganization } from '../../mock-talentia/organization.mjs';
-import { openPoBoost, localDay, localMonth, until, planGeneratedAt } from '../helpers/e2e.mjs';
+import { openPoBoost, localDay, localMonth, until, planGeneratedAt, pickFrom } from '../helpers/e2e.mjs';
 
 let mock;
 let app;
@@ -112,7 +112,7 @@ test('the organization\'s receipt defaults: December due on the 16th until the u
   await app.getByTestId('nav-settings').click();
   await app.getByTestId('settings-tab-receipts').click();
   const yearEnd = app.getByTestId('pref-year-end');
-  await until(async () => (await yearEnd.inputValue()) === '16');
+  await until(async () => (await yearEnd.getAttribute('data-value')) === '16');
   assert.equal(await app.getByTestId('org-default-yearEndDay').innerText(), 'Organization default: day 16');
   assert.equal(await app.getByTestId('org-default-fyStart').isHidden(), true, 'none for the fiscal year');
   assert.equal(await app.getByTestId('org-default-use-yearEndDay').count(), 0, 'nothing chosen yet');
@@ -124,13 +124,13 @@ test('the organization\'s receipt defaults: December due on the 16th until the u
   });
   assert.equal(await december(), '2026-12-16');
   // The user's own choice wins…
-  await yearEnd.selectOption('20');
+  await pickFrom(yearEnd, '20');
   await until(async () => (await december()) === '2026-12-20');
   await shot('c0-org-default');
   // …until they go back to the organization's.
   await app.getByTestId('org-default-use-yearEndDay').click();
   await until(async () => (await december()) === '2026-12-16');
-  assert.equal(await yearEnd.inputValue(), '16');
+  assert.equal(await yearEnd.getAttribute('data-value'), '16');
   assert.deepEqual(await app.evaluate(async () => (await chrome.storage.local.get('settings')).settings.userSet), []);
 });
 

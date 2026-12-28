@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { startMockTalentia } from '../../mock-talentia/server.mjs';
-import { openPoBoost, until, pressHandled, localDay } from '../helpers/e2e.mjs';
+import { openPoBoost, until, pressHandled, localDay, pickFrom, optionsOf } from '../helpers/e2e.mjs';
 
 let mock;
 let app;
@@ -136,10 +136,10 @@ test('the role changed in Settings & help: both (the user\'s own first), then I 
   await app.goto(`chrome-extension://${extId}/app.html#settings`);
   const role = app.getByTestId('pref-role');
   await role.waitFor();
-  assert.equal(await role.inputValue(), 'monitor');
-  assert.deepEqual(await role.locator('option').allInnerTexts(), ['I create and receive (default)', 'I monitor', 'Both']);
+  assert.equal(await role.getAttribute('data-value'), 'monitor');
+  assert.deepEqual((await optionsOf(role)).map((o) => o.text), ['I create and receive (default)', 'I monitor', 'Both']);
   assert.equal(await app.getByTestId('settings-reset-general').isVisible(), true, 'not the default: Back to defaults offered');
-  await role.selectOption('both');
+  await pickFrom(role, 'both');
   await until(async () => (await stored(['settings'])).settings.role === 'both', { what: 'both saved' });
   await app.getByTestId('nav-home').click();
   await app.getByTestId('home-monitor').waitFor();

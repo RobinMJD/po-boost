@@ -115,19 +115,6 @@ export function pickedScope(picks, scope) {
   return on.length ? scopeKey(on) : String(scope ?? '');
 }
 
-// The picks after a change in the filter: `code` ticked (`on`) or unticked, from `picks` among `listed` (codes). Every one
-// ticked: [] (all). The last one cannot be unticked (a filter showing nothing): the picks stay as they were.
-export function togglePick(picks, code, on, listed) {
-  const all = scopeCompanies(Array.isArray(listed) ? listed.join(',') : listed);
-  const now = companyPicks(picks).filter((c) => all.includes(c));
-  const ticked = new Set(now.length ? now : all);
-  if (on) ticked.add(code);
-  else ticked.delete(code);
-  const next = all.filter((c) => ticked.has(c));
-  if (!next.length) return now;
-  return next.length === all.length ? [] : next.sort();
-}
-
 // A quick test whether a PO's company is among those picked (null: every company), for long lists (10k+ POs).
 export function pickTest(picks) {
   const codes = companyPicks(picks);

@@ -381,9 +381,13 @@ body:has(> .modal-backdrop) .app :is(*, *::before, *::after) { animation-play-st
 /* Every list (1.97, ui/list-field.js, ui/list-panel.js): its field looks as an input, its panel is drawn in the browser's
    top layer (placed by script), its options the same whatever the list. */
 .lf { position: relative; min-width: 0; }
+.lf[hidden] { display: none; }
 .lf-field { display: flex; align-items: center; gap: 8px; text-align: left; font-weight: inherit; cursor: pointer; }
 .lf-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lf-text.blank { color: var(--muted); font-weight: 400; }
+/* A toolbar's list: as wide as its longest name, so nothing beside it moves when another is chosen. */
+.lf-text[data-size]::after { content: attr(data-size) / ""; display: block; height: 0; overflow: hidden; visibility: hidden; }
+.lf-glyph { flex: none; color: var(--muted); }
 .lf-n { flex: none; min-width: 20px; padding: 0 6px; border-radius: 999px; background: var(--primary-50); color: var(--primary-700, var(--primary)); font-size: 11.5px; line-height: 19px; font-weight: 700; text-align: center; font-variant-numeric: tabular-nums; }
 .lf-n[hidden] { display: none; }
 .lf-arrow { flex: none; color: var(--muted); }
@@ -413,6 +417,13 @@ body:has(> .modal-backdrop) .app :is(*, *::before, *::after) { animation-play-st
 .lp-tick .icon { display: block; }
 .lp-box { flex: none; display: inline-grid; place-items: center; box-sizing: border-box; width: 17px; height: 17px; border: 1.5px solid var(--border-ui); border-radius: 5px; color: var(--surface); }
 .lp-opt[aria-selected="true"] .lp-box { border-color: var(--primary); background: var(--primary); }
+.lp-opt[aria-checked="mixed"] .lp-box { border-color: var(--primary); color: var(--primary); }
+.lp-whole { font-weight: 600; }
+/* "Only this one": on the option pointed at. */
+.btn.lp-only { flex: none; height: 26px; margin: -2px 0; padding: 0 8px; font-size: 12px; opacity: 0; }
+.lp-opt:hover .lp-only, .lp-opt.active .lp-only, .lp-only:focus-visible { opacity: 1; }
+@media (hover: none) { .lp-only { opacity: 1; } }
+.lp-foot { flex: none; display: flex; justify-content: flex-end; padding: 8px; border-top: 1px solid var(--border); }
 .lp-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .lp-l { display: block; }
 .lp-opt[aria-selected="true"] .lp-l { font-weight: 600; }
@@ -998,7 +1009,8 @@ label.im-head:hover { background: var(--surface-2); }
 .mk-rest { display: contents; }
 .mk-tags-label { display: inline-flex; align-items: center; gap: 5px; margin-left: 6px; font-size: 12px; font-weight: 650; color: var(--muted); }
 .mk-adder { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.mk-adder .input { width: 230px; height: 30px; font-size: 13px; }
+.mk-adder .lf { width: 230px; }
+.mk-adder .input { height: 30px; font-size: 13px; }
 .mk-error { flex-basis: 100%; font-size: 12px; color: var(--danger); }
 .mk-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: -4px 0 14px; }
 .mk-filters-label { margin-right: 2px; font-size: 12px; font-weight: 650; color: var(--muted); }
@@ -1214,8 +1226,9 @@ button.att-open:disabled { cursor: progress; color: var(--text-2); }
 
 /* External reference: [budget year] - [name]. */
 .ref-box { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.ref-box > .input:not(select) { flex: 1; min-width: 0; }
-.ref-year { flex: none; width: auto; font-weight: 650; font-variant-numeric: tabular-nums; }
+.ref-box > .input { flex: 1; min-width: 0; }
+.ref-year { flex: none; }
+.ref-year .lf-field { width: auto; font-weight: 650; font-variant-numeric: tabular-nums; }
 .ref-dash { flex: none; color: var(--muted); font-weight: 700; }
 .add-line-row { display: flex; align-items: center; gap: 12px; margin-top: 14px; }
 .table.compact th, .table.compact td { padding: 8px 10px; }
@@ -1942,7 +1955,7 @@ h1, h2, h3, h4, .modal-head h2 { text-wrap: balance; }
 /* Spend analysis: a column's name on one line (the table scrolls sideways when it must). */
 .ana-card .table th { white-space: nowrap; }
 /* A disabled list still reads. */
-select.input[disabled], .input[disabled] { color: var(--text-2); }
+.input[disabled] { color: var(--text-2); }
 .ana-summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; }
 .ana-summary .ov-span { margin-left: auto; }
 /* A banner ending a dialog or a card leaves no empty band under it. */
@@ -1965,7 +1978,6 @@ select.input[disabled], .input[disabled] { color: var(--text-2); }
 td.num .sub { white-space: nowrap; }
 .np-title { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 14px; }
 .np-title [data-testid="draft-saved"] { font-size: 13px; }
-.settings-grid > .card:only-child select.input { max-width: 460px; }
 .rd-qty.by-amount { text-align: right; }
 /* A line by amount also in days, at the PO's day rate (1.53): the days box above its amount. */
 .rd-days-wrap { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
@@ -2432,7 +2444,9 @@ td.num > .ent-fig { align-items: flex-end; font-weight: 650; }
 
 /* Finance 1.66 (2): any period, drill-down, month-end closing pack, forecast */
 .pp { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.ov-period .pp .pp-extra.input, .ana-field .pp .pp-extra.input { min-width: 0; width: auto; }
+/* The period list, not the progress panel (.pp too). */
+.pp[data-kind] { padding: 0; }
+.ov-period .pp .pp-extra.input, .ana-field .pp .pp-extra.input, .ov-period .pp .pp-extra .input, .ana-field .pp .pp-extra .input { min-width: 0; width: auto; }
 .pp input[type="date"].pp-extra { width: 150px; }
 .pp-extra[aria-invalid="true"] { border-color: var(--danger); }
 .pp-dash { color: var(--muted); }
@@ -2610,25 +2624,12 @@ button.ov-lead-stat:not(:disabled):hover { border-color: var(--primary); }
 
 /* 1.73: a list's company filter as an icon (rarely changed), and chips in a narrow cell keep to one line.
    1.84: the companies ticked, said beside the icon ("3 companies"), from a list with a checkbox each. */
-.btn.co-pick { gap: 7px; max-width: 280px; }
-.btn.co-pick.on { border-color: var(--primary-100); background: var(--primary-50); color: var(--primary-700, var(--primary)); }
+.btn.co-pick { gap: 7px; max-width: 280px; font-weight: 600; }
+.input.co-pick { max-width: 320px; }
+.co-pick.on { border-color: var(--primary-100); background: var(--primary-50); color: var(--primary-700, var(--primary)); }
+.co-pick.on .lf-glyph { color: inherit; }
 .btn.orders-company.co-pick:not(.icon-only) { width: auto; padding: 0 11px; }
-.co-pick-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.co-pick-caret { color: var(--muted); }
-.menu.co-pick-menu { left: 0; right: auto; width: max-content; min-width: 300px; max-width: min(460px, calc(100vw - 24px)); padding: 6px; display: flex; flex-direction: column; }
-.menu.co-pick-menu[hidden] { display: none; }
-.co-pick-list { overflow: auto; max-height: 320px; overscroll-behavior: contain; }
-.co-pick-row { display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 2px 4px 2px 10px; border-radius: 9px; }
-.co-pick-row:hover, .co-pick-row:focus-within { background: var(--surface-3); }
-.co-pick-row label, label.co-pick-row { display: flex; align-items: center; gap: 10px; min-width: 0; cursor: pointer; }
-.co-pick-row label > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.co-pick-row input[type="checkbox"] { flex: none; width: 16px; height: 16px; margin: 0; accent-color: var(--primary); }
-.co-pick-row .grow { flex: 1; }
-.co-pick-all { padding-top: 6px; padding-bottom: 6px; }
-.co-pick-row .co-only { flex: none; height: 26px; padding: 0 8px; font-size: 12px; opacity: 0; }
-.co-pick-row:hover .co-only, .co-pick-row:focus-within .co-only, .co-only:focus-visible { opacity: 1; }
-@media (hover: none) { .co-pick-row .co-only { opacity: 1; } }
-.co-pick-foot { display: flex; justify-content: flex-end; padding: 8px 4px 2px; margin-top: 4px; border-top: 1px solid var(--border); }
+.btn.co-pick.icon-only .lf-text, .btn.co-pick .lf-arrow { display: none; }
 .sub.whose { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
 .cover-tag { white-space: nowrap; max-width: 100%; min-width: 0; }
 .cover-tag .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
@@ -2699,7 +2700,7 @@ button.ov-lead-stat:not(:disabled):hover { border-color: var(--primary); }
 .svc-changes { margin: 4px 0 0; padding-left: 18px; }
 .svc-changes .sensitive, .svc-change.sensitive { color: var(--danger); font-weight: 600; }
 .svc-change .icon { margin-right: 4px; vertical-align: -1px; }
-.rv-qnote select { min-width: 160px; }
+.rv-qnote .lf { min-width: 160px; }
 @media (prefers-reduced-motion: reduce) { .rv-bar span { transition: none; } }
 
 /* The guided setup (1.74): its steps, its big choices, one input at a time, a short summary before the details. */
@@ -2743,7 +2744,7 @@ button.ov-lead-stat:not(:disabled):hover { border-color: var(--primary); }
 .st-row-label > label, .st-row-label > .label { font-weight: 600; display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .st-row-label .help { margin: 0; }
 .st-row-control { min-width: 0; display: flex; flex-direction: column; gap: 6px; }
-.st-row-control > .input, .st-row-control > select { width: 100%; }
+.st-row-control > .input, .st-row-control > .lf { width: 100%; }
 .st-row.st-row-check { grid-template-columns: 1fr; }
 .st-row.st-row-wide { grid-template-columns: minmax(0, 1fr) minmax(220px, 420px); }
 @media (max-width: 900px) { .st-row, .st-row.st-row-wide { grid-template-columns: 1fr; } }
@@ -2899,8 +2900,7 @@ button.ov-lead-stat:not(:disabled):hover { border-color: var(--primary); }
 .ov-toolbar { align-items: center; }
 .ov-toolbar .seg { height: 38px; box-sizing: border-box; align-items: center; }
 .ov-toolbar .ov-period .input, .ov-toolbar .ana-field .input, .ov-toolbar .btn:not(.sm) { height: 38px; }
-.ov-toolbar .co-filter .btn.co-pick { min-width: 170px; justify-content: flex-start; }
-.ov-toolbar .co-filter .co-pick-caret { margin-left: auto; }
+.ov-toolbar .co-filter .co-pick { min-width: 170px; }
 .co-filter-wrap { display: inline-flex; align-items: center; gap: 6px; }
 .co-note { display: inline-grid; place-items: center; width: 22px; height: 22px; color: var(--muted); border-radius: 999px; cursor: help; }
 .co-note:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }

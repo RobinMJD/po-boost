@@ -6,7 +6,7 @@ import { pickList, textList } from './list-field.js';
 import { t, tn, getLanguage } from '../lib/i18n.js';
 import { displayDate, parseUserNumber } from '../lib/format.js';
 import {
-  fieldKind, isYesNo, filterFields, appliesTo, stagesOfField, cleanFilters, tooLong, valuesOf, valueKey, choicesOf, choiceOf, filterAs, groupOfField, testOf, problemOf, isPattern, daysOn,
+  fieldKind, filterFields, appliesTo, stagesOfField, cleanFilters, tooLong, valuesOf, valueKey, choicesOf, choiceOf, filterAs, groupOfField, testOf, problemOf, isPattern, daysOn,
   FIELD_GROUPS, FILTER_LIMITS, MAX_DAYS, ME, NEGATIVE,
 } from '../lib/po-filters.js';
 import { attributeOfColumn, attributeKindOf } from '../lib/stages.js';

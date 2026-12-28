@@ -34,6 +34,7 @@ import { marksOf, emptyMarks, isFollowed, isFavorite, isManaged, matchesMarks, t
 import { monthsOfOrder } from '../lib/receipt-months.js';
 import { poSummary } from '../lib/po-text.js';
 import { bulkBar } from '../ui/bulk.js';
+import { pickList } from '../ui/list-field.js';
 import { openBatchReceipt } from '../ui/receipt-batch.js';
 import { coveringOf, coveredFor, colleaguesOf, withCovering, coveredPeople, matchesWhose } from '../lib/cover.js';
 import { poKey, orderKey } from '../lib/po-key.js';
@@ -277,9 +278,10 @@ export function renderOrders(ctx, root) {
     icon('x', { size: 16 }), h('span', null, t('or.resetFilters')));
   const scopeSeg = h('div', { class: 'seg', role: 'group', 'aria-label': t('ov.scope'), 'data-testid': 'orders-scope' });
   // Closed and All: the period their POs are dated in (1.65), as the Finance pages choose it.
-  const periodSelect = h('select', { class: 'input', id: 'orders-period', 'data-testid': 'orders-period', onchange: (e) => setPeriod(e.target.value) });
-  const periodEl = h('label', { class: 'ov-period orders-period', title: t('or.periodTip') }, h('span', { class: 'sr-only' }, t('ov.period')), icon('calendar', { size: 16 }), periodSelect);
-  let periodSig = '';
+  const periodList = pickList({ id: 'orders-period', testId: 'orders-period', label: t('ov.period'), tip: t('or.periodTip'), sized: true, onChange: (v) => setPeriod(v) });
+  const periodEl = h('div', { class: 'ov-period orders-period', title: t('or.periodTip') }, icon('calendar', { size: 16 }), periodList.el);
+  const periodText = () => periodOptions.find((o) => o.value === period)?.label || t(`ov.period.${period}`, { name: '' });
+  let periodOptions = [];
   // The companies listed (1.71): all of them, or some (1.84); shown while several are.
   // Rarely changed (1.73): an icon only while all count; the choice beside it otherwise ("3 companies", ui/companies.js).
   const pickCompanies = (next) => {
@@ -302,16 +304,15 @@ export function renderOrders(ctx, root) {
     const today = todayIso();
     const fyStart = financeOf(ctx.settings).fyStart;
     const fyName = (r) => (r.first === r.last ? String(r.first) : `${r.first}/${String(r.last).slice(2)}`);
-    const labels = PERIODS.map((p) => {
+    const next = PERIODS.map((p) => {
       const r = periodRange(p, today, fyStart);
-      return t(`ov.period.${p}`, { name: r.first ? fyName(r) : '' });
+      return { value: p, label: t(`ov.period.${p}`, { name: r.first ? fyName(r) : '' }) };
     });
-    const sig = labels.join('|');
-    if (sig !== periodSig) {
-      periodSig = sig;
-      periodSelect.replaceChildren(...PERIODS.map((p, i) => h('option', { value: p }, labels[i])));
+    if (next.some((o, i) => o.label !== periodOptions[i]?.label)) {
+      periodOptions = next;
+      periodList.setOptions(next);
     }
-    if (periodSelect.value !== period) periodSelect.value = period;
+    if (periodList.value !== period) periodList.value = period;
   }
   const vdocChip = h('span', { class: 'vd-chip', 'data-testid': 'vdoc-status', hidden: true });
   const vdocBanner = h('div', { 'data-testid': 'vdoc-banner', hidden: true });
@@ -674,7 +675,7 @@ export function renderOrders(ctx, root) {
         { id: 'tab', label: t('xw.tab'), value: t(`or.stage.${stage}`) },
         { id: 'scope', label: t('ov.scope'), value: scope === 'mine' && covering().length ? t('cvf.mineWith', { mine, names: covering().map((c) => nameOfLogin(c)).join(', ') }) : t(`ov.scope.${scope}`) },
         { id: 'quick', label: t('xw.quick'), value: quick ? t(`or.f.${quick}`) : '' },
-        { id: 'period', label: t('ov.period'), value: readsClosed(stage) ? periodSelect.selectedOptions[0]?.textContent || t(`ov.period.${period}`, { name: '' }) : '' },
+        { id: 'period', label: t('ov.period'), value: readsClosed(stage) ? periodText() : '' },
         { id: 'company', label: t('co.filter'), value: manyCompanies(ctx) ? picksLong(ctx, companiesOn()) : '' },
         { id: 'search', label: t('xw.search'), value: personOn() ? person.who : search.trim() },
         { id: 'only', label: t('xw.only'), value: only.join(', ') },
@@ -1349,7 +1350,7 @@ export function renderOrders(ctx, root) {
         parts.push(card(empty(tn('af.hidden', masked), 'filter',
           h('button', { type: 'button', class: 'btn sm', 'data-testid': 'af-clear-empty', onclick: () => { setAdvanced([]); advancedBtn.focus(); } }, t('af.clear')), elsewhere(rows))));
       } else if (hidden) {
-        parts.push(card(empty(t('or.periodNone', { period: periodSelect.selectedOptions[0]?.textContent || t(`ov.period.${period}`, { name: '' }) }), 'calendar',
+        parts.push(card(empty(t('or.periodNone', { period: periodText() }), 'calendar',
           h('button', { type: 'button', class: 'btn sm', 'data-testid': 'period-all-empty', onclick: () => setPeriod('all') }, t('or.periodAll')))));
       } else if (quick && base.length) {
         parts.push(card(empty(t('or.filterNone', { filter: t(`or.f.${quick}`) }), 'filter',

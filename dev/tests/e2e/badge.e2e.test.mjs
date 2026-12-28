@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { readFile, writeFile } from 'node:fs/promises';
 import { startMockTalentia } from '../../mock-talentia/server.mjs';
-import { openPoBoost, until, localDay } from '../helpers/e2e.mjs';
+import { openPoBoost, until, localDay, pickFrom } from '../helpers/e2e.mjs';
 import { badgeView, BADGE_KEY, REMINDED_KEY, REMINDER_ALARM, BADGE_ALARM, NOTIFICATION_ID } from '../../../extension/lib/badge.js';
 import { localTitle } from '../../../extension/lib/install.js';
 
@@ -117,7 +117,7 @@ test('the reminder asks the browser\'s permission from the click: unanswered or 
   const { card, box, days, time, note } = reminderUi();
   await card.waitFor();
   assert.equal(await box.isChecked(), false, 'off by default');
-  assert.deepEqual([await days.isDisabled(), await time.isDisabled(), await days.inputValue(), await time.inputValue()], [true, true, '2', '09:00']);
+  assert.deepEqual([await days.isDisabled(), await time.isDisabled(), await days.getAttribute('data-value'), await time.inputValue()], [true, true, '2', '09:00']);
   assert.deepEqual([await granted(), await reminderAlarm(), await note.isVisible()], [false, null, false], 'optional: not given until asked');
   // An alarm for the next time the counts may change: they need no permission.
   assert.ok((await alarmsNow()).some((a) => a.name === BADGE_ALARM && a.scheduledTime > Date.now()));
@@ -214,7 +214,7 @@ test('the permission given, the reminder turned on: one alarm at its time, moved
   if (Date.now() >= nine.getTime()) assert.equal((await stored([REMINDED_KEY]))[REMINDED_KEY], localDay(), 'today\'s looked at');
   await shot('96-badge-reminder');
 
-  await days.selectOption('5');
+  await pickFrom(days, '5');
   await until(async () => (await stored(['settings'])).settings.receiptReminder?.days === 5, { what: '5 days before saved' });
   await time.fill('07:30');
   await time.blur();

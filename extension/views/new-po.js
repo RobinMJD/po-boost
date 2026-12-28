@@ -1,4 +1,5 @@
 import { h, icon, clear, debounce } from '../ui/dom.js';
+import { pickList } from '../ui/list-field.js';
 import { guideLink } from '../ui/guide-link.js';
 import { createCombobox } from '../ui/combobox.js';
 import { toast, confirmDialog, promptDialog, attachMenu, menuItem, busyClick } from '../ui/components.js';
@@ -81,7 +82,7 @@ export function renderNewPo(ctx, root) {
   // screen readers.
   function field(key, { label, tip, optional, help, control, input = null, counter, action, cls = '' }) {
     const err = h('div', { class: 'error', hidden: true });
-    const target = input || (control.matches?.('input,textarea,select') ? control : control.querySelector?.('input,textarea,select'));
+    const target = input || (control.matches?.('input,textarea') ? control : control.querySelector?.('input,textarea,.lf-field'));
     const controlId = target?.id || control.id || '';
     const tipId = tip ? `tip-${key.replace(/[^A-Za-z0-9_-]/g, '-')}` : null;
     if (tipId && target) target.setAttribute('aria-describedby', [target.getAttribute('aria-describedby'), tipId].filter(Boolean).join(' '));
@@ -435,10 +436,11 @@ export function renderNewPo(ctx, root) {
       const l = L();
       return lineReference({ ...l, reference: null }, draft).slice(referencePrefix(l, draft).length);
     };
-    const yearSelect = h('select', {
-      class: 'input ref-year', 'aria-label': t('f.budgetYear'), 'data-tip': t('tip.budgetYear'), 'data-testid': tid('budget-year', i),
-      onchange: (e) => commit((d) => { d.lines[i].budgetYear = e.target.value; }, { touch: key('budgetYear') }),
+    const yearList = pickList({
+      id: `f-${tid('budget-year', i)}`, testId: tid('budget-year', i), cls: 'ref-year', label: t('f.budgetYear'), attrs: { 'data-tip': t('tip.budgetYear') },
+      onChange: (v) => commit((d) => { d.lines[i].budgetYear = v; }, { touch: key('budgetYear') }),
     });
+    let yearsShown = '';
     const yearDash = h('span', { class: 'ref-dash', 'aria-hidden': 'true' }, '-');
     const refInput = h('input', {
       class: 'input', id: `f-${tid('reference', i)}`, maxLength: LIMITS.reference + 20, autocomplete: 'off', spellcheck: 'false',
@@ -460,7 +462,7 @@ export function renderNewPo(ctx, root) {
     });
     const budgetBox = h('div', { class: 'field np-budget span-2', 'data-testid': tid('budget-box', i), hidden: true }, h('span', { class: 'label' }, t('bb.np.label')), budgetCb.el, h('div', { class: 'help' }, t('bb.np.help')));
     let budgetShown = '';
-    const refBox = h('div', { class: 'ref-box' }, yearSelect, yearDash, refInput);
+    const refBox = h('div', { class: 'ref-box' }, yearList.el, yearDash, refInput);
     const refHelp = h('span', { 'data-testid': tid('reference-help', i) });
     const yearErr = h('div', { class: 'error', hidden: true });
     const refAuto = h('span', { class: 'ref-auto', 'data-testid': tid('reference-auto', i) }, icon('sparkles', { size: 12 }), t('f.reference.auto'));
@@ -516,7 +518,7 @@ export function renderNewPo(ctx, root) {
         field(key('unit'), { label: t('f.unit'), tip: t('tip.unit'), control: unitCb.el }),
         field(key('unitPrice'), { label: t('f.unitPrice'), tip: t('tip.unitPrice'), control: priceInput }),
         field(key('total'), { label: t('f.lineTotal'), tip: t('tip.lineTotal'), control: totalEl })));
-    fields[key('budgetYear')] = { el: refBox, err: yearErr, focus: () => yearSelect.focus() };
+    fields[key('budgetYear')] = { el: refBox, err: yearErr, focus: () => yearList.focus() };
     return {
       el, categoryCb, subcategoryCb, itemCb, unitCb, descInput,
       resetCaches() { [categoryCb, subcategoryCb, itemCb, unitCb].forEach((c) => c.resetCache()); },
@@ -545,7 +547,7 @@ export function renderNewPo(ctx, root) {
         // The reference follows the item, the reason for several lines and the line's budget year; never what the user
         // is typing.
         const byYear = splitByYear(draft);
-        yearSelect.hidden = !byYear;
+        yearList.el.hidden = !byYear;
         yearDash.hidden = !byYear;
         yearChip.hidden = !byYear;
         if (byYear) {
@@ -553,13 +555,14 @@ export function renderNewPo(ctx, root) {
           const chosen = Number(l.budgetYear) || year;
           const years = [];
           for (let y = Math.min(year - 1, chosen); y <= Math.max(year + 5, chosen); y++) years.push(String(y));
-          if (yearSelect.options.length !== years.length || yearSelect.options[0]?.value !== years[0]) {
-            yearSelect.replaceChildren(...years.map((y) => h('option', { value: y }, y)));
+          if (years.join() !== yearsShown) {
+            yearsShown = years.join();
+            yearList.setOptions(years.map((y) => ({ value: y, label: y })));
           }
-          yearSelect.value = String(chosen);
+          if (yearList.value !== String(chosen)) yearList.value = String(chosen);
           yearChip.replaceChildren(icon('calendar', { size: 12 }), t('np.budget', { year: String(chosen) }));
         }
-        yearSelect.disabled = !!locked();
+        if (yearList.disabled !== !!locked()) yearList.disabled = !!locked();
         const own = !!ownReference(l);
         if (document.activeElement !== refInput) refInput.value = ownReference(l) ?? autoName();
         budgetBox.hidden = !ctx.budgets.active;

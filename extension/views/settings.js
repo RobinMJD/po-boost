@@ -1,4 +1,5 @@
 import { h, icon, clear, keepFocus } from '../ui/dom.js';
+import { pickList } from '../ui/list-field.js';
 import { listReadsCard } from '../ui/list-reads.js';
 import { profileSyncCard } from '../ui/profile-sync.js';
 import { contentOf } from '../lib/guide.js';
@@ -82,24 +83,33 @@ export function renderSettings(ctx, root) {
   const dflt = (label, isDefault) => (isDefault ? t('st.default', { label }) : label);
   const monthName = (m) => dateFormat(localeOf(getLanguage()), { month: 'long' }).format(new Date(2026, m - 1, 1));
 
+  // A list saved as soon as one is chosen: `save(value)`, one change at a time (busyChange); `choices`: [value, label].
+  const settingList = (id, testId, choices, value, save, attrs = {}) => {
+    const change = busyChange((e) => save(e.target.value));
+    const list = pickList({
+      id, testId, value, attrs, options: choices.map(([v, label]) => ({ value: String(v), label })),
+      onChange: (v) => change({ target: { value: v, setAttribute: (k, x) => list.field.setAttribute(k, x) } }),
+    });
+    return list;
+  };
+  const by = (id) => ({ 'aria-describedby': id });
   // Same in-place switch as the sidebar's EN/FR buttons (no reload: a sign-in in progress keeps going).
-  const langSelect = h('select', { class: 'input', id: 'pref-language', 'data-testid': 'language-select', onchange: (e) => ctx.changeLanguage(e.target.value) },
-    h('option', { value: 'en' }, 'English'), h('option', { value: 'fr' }, 'Français'));
-  langSelect.value = getLanguage();
+  const langList = pickList({
+    id: 'pref-language', testId: 'language-select', value: getLanguage(), options: [{ value: 'en', label: 'English' }, { value: 'fr', label: 'Français' }], onChange: (v) => ctx.changeLanguage(v),
+  });
   // The page PO Boost opens on, among those shown, saved at once (kept with the other settings, and in backups).
-  const startSelect = h('select', {
-    class: 'input', id: 'pref-start', 'data-testid': 'start-page-select', 'aria-describedby': 'pref-start-help',
-    onchange: async (e) => {
-      const page = e.target.value;
+  const startList = pickList({
+    id: 'pref-start', testId: 'start-page-select', attrs: by('pref-start-help'),
+    onChange: async (page) => {
       if (!store.START_PAGES.includes(page)) return;
-      e.target.disabled = true;
+      startList.disabled = true;
       try {
         await ctx.saveSettings({ startPage: page });
         toast(t('st.startPageSaved', { page: t(pageOf(page).label) }));
       } catch (err) {
         toast(errorText(err), 'bad', 6000);
       } finally {
-        e.target.disabled = false;
+        startList.disabled = false;
         refresh();
       }
     },
@@ -107,9 +117,9 @@ export function renderSettings(ctx, root) {
   // A start page turned off (Settings, Interface) opens Home: what the list says then.
   function drawStartPages() {
     const saved = store.startPageOf(ctx.settings);
-    startSelect.replaceChildren(...store.START_PAGES.filter((page) => pageOn(ctx.settings, page))
-      .map((page) => h('option', { value: page }, dflt(t(pageOf(page).label), page === store.DEFAULT_START_PAGE))));
-    startSelect.value = pageOn(ctx.settings, saved) ? saved : 'home';
+    startList.setOptions(store.START_PAGES.filter((page) => pageOn(ctx.settings, page))
+      .map((page) => ({ value: page, label: dflt(t(pageOf(page).label), page === store.DEFAULT_START_PAGE) })));
+    startList.value = pageOn(ctx.settings, saved) ? saved : 'home';
   }
   drawStartPages();
   // List preferences: colleagues' POs when a list opens (the box above each list still changes it for the tab), and
@@ -155,24 +165,16 @@ export function renderSettings(ctx, root) {
   ctx.renewEvents?.addEventListener('change', drawRenewHidden);
   // The day of the month finance validates the previous month's receipts on (lib/receipt-months.js): until then a missing
   // receipt is said, and one entered can still be cancelled in Talentia.
-  const validationSelect = h('select', {
-    class: 'input', id: 'pref-validation-day', 'data-testid': 'pref-validation-day', 'aria-describedby': 'pref-validation-day-help',
-    onchange: busyChange(async (e) => {
-      await ctx.saveSettings((s) => withOwnValue(s, 'validationDay', Number(e.target.value)));
-      toast(t('st.saved'));
-    }),
-  }, ...Array.from({ length: 28 }, (_, i) => h('option', { value: String(i + 1) }, dflt(t('st.validationDayOpt', { n: dayOfMonthText(i + 1, getLanguage()) }), i + 1 === defaultOf('validationDay')))));
-  validationSelect.value = String(validationDayOf(ctx.settings));
+  const saveOwn = (name) => async (v) => {
+    await ctx.saveSettings((s) => withOwnValue(s, name, Number(v)));
+    toast(t('st.saved'));
+  };
+  const dayChoices = (name, key) => Array.from({ length: 28 }, (_, i) => [i + 1, dflt(t(key, { n: dayOfMonthText(i + 1, getLanguage()) }), i + 1 === defaultOf(name))]);
+  const validationList = settingList('pref-validation-day', 'pref-validation-day', dayChoices('validationDay', 'st.validationDayOpt'), validationDayOf(ctx.settings), saveOwn('validationDay'), by('pref-validation-day-help'));
   // The fiscal year's last month closes earlier (1.58, lib/receipt-months.js receiptDueDay): its receipts are due by this
   // day (15 by default), or its last day as any month. Named after that month (the fiscal year's start, just above).
-  const yearEndSelect = h('select', {
-    class: 'input', id: 'pref-year-end', 'data-testid': 'pref-year-end', 'aria-describedby': 'pref-year-end-help',
-    onchange: busyChange(async (e) => {
-      await ctx.saveSettings((s) => withOwnValue(s, 'yearEndDay', Number(e.target.value)));
-      toast(t('st.saved'));
-    }),
-  }, ...Array.from({ length: 28 }, (_, i) => h('option', { value: String(i + 1) }, dflt(t('st.yearEndOpt', { n: dayOfMonthText(i + 1, getLanguage()) }), i + 1 === defaultOf('yearEndDay')))),
-  h('option', { value: '0' }, dflt(t('st.yearEndLast'), defaultOf('yearEndDay') === 0)));
+  const yearEndList = settingList('pref-year-end', 'pref-year-end', [...dayChoices('yearEndDay', 'st.yearEndOpt'), [0, dflt(t('st.yearEndLast'), defaultOf('yearEndDay') === 0)]],
+    yearEndDayOf(ctx.settings), saveOwn('yearEndDay'), by('pref-year-end-help'));
   // The organization's default of each (1.69, organization settings `receipts`, lib/org-defaults.js): said under its
   // control, with a way back to it once the user chose another.
   const orgValueText = (name, v) => (name === 'fyStart' ? monthName(v) : name === 'yearEndDay'
@@ -204,7 +206,7 @@ export function renderSettings(ctx, root) {
   const yearEndLabel = h('label', { for: 'pref-year-end' });
   const drawYearEnd = () => {
     const { fyStart } = financeOf(ctx.settings);
-    yearEndSelect.value = String(yearEndDayOf(ctx.settings));
+    yearEndList.value = String(yearEndDayOf(ctx.settings));
     yearEndLabel.textContent = t('st.yearEnd', { month: monthName(fyLastMonth(fyStart)) });
   };
   drawYearEnd();
@@ -294,9 +296,11 @@ export function renderSettings(ctx, root) {
     }),
     h('span', null, h('b', null, t('st.ib.remind')), h('span', { class: 'help', id: 'pref-reminder-help' }, t('st.ib.remindHelp'))));
   const reminderNote = h('div', { class: 'help ib-note', id: 'pref-reminder-note', 'data-testid': 'pref-reminder-note', hidden: true });
-  const reminderDays = h('select', {
-    class: 'input', id: 'pref-reminder-days', 'data-testid': 'pref-reminder-days', onchange: saveReminder((el) => ({ days: Number(el.value) })),
-  }, ...REMINDER_DAYS.map((n) => h('option', { value: String(n) }, dflt(tn('st.ib.daysOpt', n), n === REMINDER_DEFAULTS.days))));
+  const saveDays = saveReminder((el) => ({ days: Number(el.value) }));
+  const reminderDays = pickList({
+    id: 'pref-reminder-days', testId: 'pref-reminder-days', options: REMINDER_DAYS.map((n) => ({ value: String(n), label: dflt(tn('st.ib.daysOpt', n), n === REMINDER_DEFAULTS.days) })),
+    onChange: (v) => saveDays({ target: { value: v, setAttribute: (k, x) => reminderDays.field.setAttribute(k, x) } }),
+  });
   // Saved as typed, and once left (a change made while another was saved); a time cleared: the default one.
   const saveTime = saveReminder((el) => ({ time: validTime(el.value) ? el.value : REMINDER_DEFAULTS.time }));
   const reminderTime = h('input', {
@@ -312,7 +316,7 @@ export function renderSettings(ctx, root) {
     if (document.activeElement !== reminderTime) reminderTime.value = r.time;
     reminderDays.disabled = !r.on;
     reminderTime.disabled = !r.on;
-    for (const el of [iconBox.querySelector('input'), reminderBox.querySelector('input'), reminderDays, reminderTime]) el.removeAttribute('aria-busy');
+    for (const el of [iconBox.querySelector('input'), reminderBox.querySelector('input'), reminderDays.field, reminderTime]) el.removeAttribute('aria-busy');
     const why = notifyRefused ? 'refused' : r.lost ? 'lost' : '';
     reminderNote.hidden = !why;
     reminderNote.dataset.reason = why;
@@ -328,23 +332,14 @@ export function renderSettings(ctx, root) {
   chrome.permissions?.onRemoved?.addListener(checkNotify);
   const denseBox = prefBox('dense', 'dense', t('st.dense'), t('st.denseHelp'));
   // How a new PO is filled in (lib/wizard.js): guided, or the whole form on one page. Also switched on the page itself.
-  const createSelect = h('select', {
-    class: 'input', id: 'pref-create-mode', 'data-testid': 'pref-create-mode', 'aria-describedby': 'pref-create-mode-help',
-    onchange: busyChange(async (e) => {
-      await ctx.saveSettings({ createMode: e.target.value });
-      toast(t('st.saved'));
-    }),
-  }, h('option', { value: 'guided' }, dflt(t('st.createGuided'), DEFAULT_CREATE_MODE === 'guided')), h('option', { value: 'page' }, dflt(t('st.createPage'), DEFAULT_CREATE_MODE === 'page')));
-  createSelect.value = createModeOf(ctx.settings);
+  const saveOne = (name) => async (v) => {
+    await ctx.saveSettings({ [name]: v });
+    toast(t('st.saved'));
+  };
+  const createList = settingList('pref-create-mode', 'pref-create-mode', [['guided', 'st.createGuided'], ['page', 'st.createPage']].map(([id, key]) => [id, dflt(t(key), DEFAULT_CREATE_MODE === id)]),
+    createModeOf(ctx.settings), saveOne('createMode'), by('pref-create-mode-help'));
   // The user's role (1.66, lib/roles.js): what Home shows first. Kept with the interface, in backups too.
-  const roleSelect = h('select', {
-    class: 'input', id: 'pref-role', 'data-testid': 'pref-role', 'aria-describedby': 'pref-role-help',
-    onchange: busyChange(async (e) => {
-      await ctx.saveSettings({ role: e.target.value });
-      toast(t('st.saved'));
-    }),
-  }, ...ROLES.map((id) => h('option', { value: id }, dflt(t(`role.${id}`), id === DEFAULT_ROLE))));
-  roleSelect.value = roleOf(ctx.settings);
+  const roleList = settingList('pref-role', 'pref-role', ROLES.map((id) => [id, dflt(t(`role.${id}`), id === DEFAULT_ROLE)]), roleOf(ctx.settings), saveOne('role'), by('pref-role-help'));
 
   // One change saved at a time (another click meanwhile is undone); the boxes then show what is saved, a failure said.
   // Never disabled while saving: the focus stays on what was clicked.
@@ -426,51 +421,34 @@ export function renderSettings(ctx, root) {
   };
   function drawFinance() {
     const f = financeOf(ctx.settings);
-    const scopeSelect = h('select', {
-      class: 'input', id: 'pref-fin-scope', 'data-testid': 'pref-fin-scope', 'aria-describedby': 'pref-fin-scope-help',
-      onchange: busyChange((e) => saveFinance({ scope: e.target.value })),
-    }, ...SCOPES.map((id) => h('option', { value: id }, dflt(t(`ov.scope.${id}`), id === FINANCE_DEFAULTS.scope))));
-    scopeSelect.value = f.scope;
-    const alertSelect = h('select', {
-      class: 'input', id: 'pref-alert', 'data-testid': 'pref-alert', 'aria-describedby': 'pref-alert-help',
-      onchange: busyChange((e) => saveFinance({ alertPct: Number(e.target.value) })),
-    }, ...[50, 60, 70, 75, 80, 85, 90, 95, 100].map((n) => h('option', { value: String(n) }, dflt(t('st.fin.alertOpt', { n }), n === FINANCE_DEFAULTS.alertPct))));
-    alertSelect.value = String(f.alertPct);
+    const scopeList = settingList('pref-fin-scope', 'pref-fin-scope', SCOPES.map((id) => [id, dflt(t(`ov.scope.${id}`), id === FINANCE_DEFAULTS.scope)]), f.scope, (scope) => saveFinance({ scope }), by('pref-fin-scope-help'));
+    const alertList = settingList('pref-alert', 'pref-alert', [50, 60, 70, 75, 80, 85, 90, 95, 100].map((n) => [n, dflt(t('st.fin.alertOpt', { n }), n === FINANCE_DEFAULTS.alertPct)]),
+      f.alertPct, (v) => saveFinance({ alertPct: Number(v) }), by('pref-alert-help'));
     // After how many months without receipt an approved PO with money left is dormant (1.66: the overview, its report).
-    const dormantSelect = h('select', {
-      class: 'input', id: 'pref-dormant', 'data-testid': 'pref-dormant', 'aria-describedby': 'pref-dormant-help',
-      onchange: busyChange((e) => saveFinance({ dormantMonths: Number(e.target.value) })),
-    }, ...Array.from({ length: DORMANT_MONTHS.max - DORMANT_MONTHS.min + 1 }, (_, i) => DORMANT_MONTHS.min + i)
-      .map((n) => h('option', { value: String(n) }, dflt(t('st.fin.dormantOpt', { n }), n === FINANCE_DEFAULTS.dormantMonths))));
-    dormantSelect.value = String(f.dormantMonths);
+    const dormantList = settingList('pref-dormant', 'pref-dormant', Array.from({ length: DORMANT_MONTHS.max - DORMANT_MONTHS.min + 1 }, (_, i) => DORMANT_MONTHS.min + i)
+      .map((n) => [n, dflt(t('st.fin.dormantOpt', { n }), n === FINANCE_DEFAULTS.dormantMonths)]), f.dormantMonths, (v) => saveFinance({ dormantMonths: Number(v) }), by('pref-dormant-help'));
     // The fiscal year: set in Receipts (it also sets the year-end deadline), said here with a way there.
     const fyNote = h('p', { class: 'help st-fy-note', 'data-testid': 'fin-fy-note' }, t('st.fin.fyNote', { month: monthName(f.fyStart) }), ' ',
       h('button', { type: 'button', class: 'link-btn', 'data-testid': 'fin-fy-link', onclick: () => setTab('receipts', { focus: true }) }, t('st.fin.fyLink')));
     financeCard.replaceChildren(h('div', { class: 'st-card-head' }, h('h3', null, icon('pieChart'), t('st.fin.title')), h('p', { class: 'st-card-text' }, t('st.fin.text'))), fyNote,
-      row(h('label', { for: 'pref-fin-scope' }, t('st.fin.scope')), scopeSelect, h('span', { id: 'pref-fin-scope-help' }, t('st.fin.scopeHelp'))),
+      row(h('label', { for: 'pref-fin-scope' }, t('st.fin.scope')), scopeList.el, h('span', { id: 'pref-fin-scope-help' }, t('st.fin.scopeHelp'))),
       h('div', { class: 'field st-row st-row-check' }, h('label', { class: 'pref-check' },
         h('input', {
           type: 'checkbox', checked: f.thousands, 'data-testid': 'pref-thousands', 'aria-describedby': 'pref-thousands-help',
           onchange: busyChange((e) => saveFinance({ thousands: e.target.checked })),
         }),
         h('span', null, h('b', null, t('st.fin.thousands')), h('span', { class: 'help', id: 'pref-thousands-help' }, t('st.fin.thousandsHelp'))))),
-      row(h('label', { for: 'pref-alert' }, t('st.fin.alert')), alertSelect, h('span', { id: 'pref-alert-help' }, t('st.fin.alertHelp'))),
-      row(h('label', { for: 'pref-dormant' }, t('st.fin.dormant')), dormantSelect, h('span', { id: 'pref-dormant-help' }, t('st.fin.dormantHelp'))),
+      row(h('label', { for: 'pref-alert' }, t('st.fin.alert')), alertList.el, h('span', { id: 'pref-alert-help' }, t('st.fin.alertHelp'))),
+      row(h('label', { for: 'pref-dormant' }, t('st.fin.dormant')), dormantList.el, h('span', { id: 'pref-dormant-help' }, t('st.fin.dormantHelp'))),
       isOn(ctx.settings, 'reports') ? csvField() : null,
       resets.finance.el);
   }
 
   // Reports: the separator CSV files use (the language's by default: ";" in French, "," in English).
   function csvField() {
-    const select = h('select', {
-      class: 'input', id: 'pref-csv', 'data-testid': 'pref-csv', 'aria-describedby': 'pref-csv-help',
-      onchange: busyChange(async (e) => {
-        await ctx.saveSettings({ csvSeparator: e.target.value });
-        toast(t('st.saved'));
-      }),
-    }, ...CSV_SEPARATORS.map((id) => h('option', { value: id }, dflt(t(`st.csv.${id}`), id === 'auto'))));
-    select.value = CSV_SEPARATORS.includes(ctx.settings.csvSeparator) ? ctx.settings.csvSeparator : 'auto';
-    return row(h('label', { for: 'pref-csv' }, t('st.csv')), select, h('span', { id: 'pref-csv-help' }, t('st.csvHelp')));
+    const list = settingList('pref-csv', 'pref-csv', CSV_SEPARATORS.map((id) => [id, dflt(t(`st.csv.${id}`), id === 'auto')]),
+      CSV_SEPARATORS.includes(ctx.settings.csvSeparator) ? ctx.settings.csvSeparator : 'auto', saveOne('csvSeparator'), by('pref-csv-help'));
+    return row(h('label', { for: 'pref-csv' }, t('st.csv')), list.el, h('span', { id: 'pref-csv-help' }, t('st.csvHelp')));
   }
 
   const copyBtn = h('button', { type: 'button', class: 'btn', disabled: true, 'data-testid': 'diag-copy', onclick: busyClick(async () => {
@@ -532,17 +510,11 @@ export function renderSettings(ctx, root) {
     }),
     h('span', null, h('b', null, t('st.demo')), h('span', { class: 'help', id: 'pref-demo-help' }, t('st.demoHelp'))));
   // The month the fiscal year starts in (lib/insights.js financeOf): the year-end deadline below and the Finance pages' years.
-  const fySelect = h('select', {
-    class: 'input', id: 'pref-fy', 'data-testid': 'pref-fy-start', 'aria-describedby': 'pref-fy-help',
-    onchange: busyChange(async (e) => {
-      await ctx.saveSettings((s) => withOwnValue(s, 'fyStart', Number(e.target.value)));
-      toast(t('st.saved'));
-    }),
-  }, ...Array.from({ length: 12 }, (_, i) => h('option', { value: String(i + 1) }, dflt(monthName(i + 1), i + 1 === defaultOf('fyStart')))));
+  const fyList = settingList('pref-fy', 'pref-fy-start', Array.from({ length: 12 }, (_, i) => [i + 1, dflt(monthName(i + 1), i + 1 === defaultOf('fyStart'))]), '', saveOwn('fyStart'), by('pref-fy-help'));
   // This month's receipt as the Receipts settings make it: due when, yellow, orange and red from when, booked when.
   const summary = h('div', { class: 'banner info rc-summary', 'data-testid': 'receipts-summary' });
   function drawReceipts() {
-    fySelect.value = String(financeOf(ctx.settings).fyStart);
+    fyList.value = String(financeOf(ctx.settings).fyStart);
     const month = todayIso().slice(0, 7);
     const due = receiptDueDay(month, receiptDueOf(ctx.settings));
     const days = alertDaysOf(ctx.settings);
@@ -654,10 +626,10 @@ export function renderSettings(ctx, root) {
   const companies = companiesCard(ctx);
   // You (1.74): what is personal, then the demo's amounts.
   const generalCard = card('general-card', 'user', t('st.you.title'), t('st.you.text'),
-    row(h('label', { for: 'pref-language' }, t('st.language')), langSelect, t('st.languageHelp')),
-    row(h('label', { for: 'pref-role' }, t('role.label')), roleSelect, tip('pref-role-help', t('role.helpShort'), t('role.help'))),
-    row(h('label', { for: 'pref-start' }, t('st.startPage')), startSelect, h('span', { id: 'pref-start-help' }, t('st.startPageHelp'))),
-    row(h('label', { for: 'pref-create-mode' }, t('st.createMode')), createSelect, h('span', { id: 'pref-create-mode-help' }, t('st.createModeHelp'))),
+    row(h('label', { for: 'pref-language' }, t('st.language')), langList.el, t('st.languageHelp')),
+    row(h('label', { for: 'pref-role' }, t('role.label')), roleList.el, tip('pref-role-help', t('role.helpShort'), t('role.help'))),
+    row(h('label', { for: 'pref-start' }, t('st.startPage')), startList.el, h('span', { id: 'pref-start-help' }, t('st.startPageHelp'))),
+    row(h('label', { for: 'pref-create-mode' }, t('st.createMode')), createList.el, h('span', { id: 'pref-create-mode-help' }, t('st.createModeHelp'))),
     resets.general.el);
   const demoCard = card('demo-card', 'eyeOff', t('st.demoTitle'), t('st.demoCardText'), checkRow(demoBox));
   const listsCard = card('lists-card', 'list', t('st.lists.title'), t('st.listsText'),
@@ -668,10 +640,10 @@ export function renderSettings(ctx, root) {
     checkRow(renewBox), renewHiddenRow);
   const receiptsCard = card('receipts-card', 'truck', t('st.rc.title'), t('st.rc.text'),
     summary,
-    row([h('label', { for: 'pref-fy' }, t('st.fin.fyStart')), orgBadges.fyStart], fySelect, [orgHints.fyStart, h('span', { id: 'pref-fy-help' }, t('st.rc.fyHelp'))]),
-    row([h('label', { for: 'pref-validation-day' }, t('st.validationDay')), orgBadges.validationDay], validationSelect,
+    row([h('label', { for: 'pref-fy' }, t('st.fin.fyStart')), orgBadges.fyStart], fyList.el, [orgHints.fyStart, h('span', { id: 'pref-fy-help' }, t('st.rc.fyHelp'))]),
+    row([h('label', { for: 'pref-validation-day' }, t('st.validationDay')), orgBadges.validationDay], validationList.el,
       [orgHints.validationDay, h('span', { id: 'pref-validation-day-help' }, t('st.validationDayHelp'))]),
-    row([yearEndLabel, orgBadges.yearEndDay], yearEndSelect, [orgHints.yearEndDay, h('span', { id: 'pref-year-end-help' }, t('st.yearEndHelp'))]),
+    row([yearEndLabel, orgBadges.yearEndDay], yearEndList.el, [orgHints.yearEndDay, h('span', { id: 'pref-year-end-help' }, t('st.yearEndHelp'))]),
     h('div', { class: 'field st-row st-row-wide', role: 'group', 'aria-labelledby': 'pref-reminders-label', 'data-testid': 'pref-reminders' },
       h('div', { class: 'st-row-label' }, h('div', { class: 'label', id: 'pref-reminders-label' }, t('st.alerts')), h('div', { class: 'help', id: 'pref-remind-help' }, t('st.alertHelp'))),
       h('div', { class: 'st-row-control' }, h('div', { class: 'alert-rows' }, ...alertRows), alertError)),
@@ -682,7 +654,7 @@ export function renderSettings(ctx, root) {
     h('div', { class: 'field', role: 'group', 'aria-labelledby': 'pref-reminder-label', 'data-testid': 'pref-reminder-group' },
       h('div', { class: 'label', id: 'pref-reminder-label' }, t('st.ib.reminders')), reminderBox, reminderNote,
       h('div', { class: 'ib-when' },
-        h('div', { class: 'field' }, h('label', { for: 'pref-reminder-days' }, t('st.ib.days')), reminderDays),
+        h('div', { class: 'field' }, h('label', { for: 'pref-reminder-days' }, t('st.ib.days')), reminderDays.el),
         h('div', { class: 'field' }, h('label', { for: 'pref-reminder-time' }, t('st.ib.time')), reminderTime)),
       reminderBlocked));
   iconCard.classList.add('ib-card');
@@ -749,7 +721,7 @@ export function renderSettings(ctx, root) {
   const wordsOf = (el) => {
     let out = '';
     const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, {
-      acceptNode: (n) => (n.parentElement?.closest('select, script, style, .search-skip') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
+      acceptNode: (n) => (n.parentElement?.closest('.lf, script, style, .search-skip') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
     });
     while (walker.nextNode()) out += ` ${walker.currentNode.nodeValue}`;
     return foldText(out);
@@ -836,23 +808,23 @@ export function renderSettings(ctx, root) {
   function refresh() {
     keepFocus(interfaceCard, drawInterface);
     keepFocus(financeCard, drawFinance);
-    validationSelect.value = String(validationDayOf(ctx.settings));
-    validationSelect.removeAttribute('aria-busy');
+    validationList.value = String(validationDayOf(ctx.settings));
+    validationList.field.removeAttribute('aria-busy');
     drawAlerts();
     for (const input of Object.values(alertInputs)) input.removeAttribute('aria-busy');
     drawYearEnd();
-    yearEndSelect.removeAttribute('aria-busy');
+    yearEndList.field.removeAttribute('aria-busy');
     drawReceipts();
     drawOrgHints();
     companies.draw();
-    fySelect.removeAttribute('aria-busy');
+    fyList.field.removeAttribute('aria-busy');
     drawIconCard();
     demoBox.querySelector('input').checked = !!ctx.moneyMask?.on;
     for (const r of Object.values(resets)) r.update();
-    createSelect.value = createModeOf(ctx.settings);
-    createSelect.removeAttribute('aria-busy');
-    roleSelect.value = roleOf(ctx.settings);
-    roleSelect.removeAttribute('aria-busy');
+    createList.value = createModeOf(ctx.settings);
+    createList.field.removeAttribute('aria-busy');
+    roleList.value = roleOf(ctx.settings);
+    roleList.field.removeAttribute('aria-busy');
     keepFocus(tabsEl, drawTabs);
     if (searchInput.value) applySearch();
     drawStartPages();

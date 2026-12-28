@@ -12,7 +12,7 @@ import path from 'node:path';
 import { startMockTalentia } from '../../mock-talentia/server.mjs';
 import { mockOrganization } from '../../mock-talentia/organization.mjs';
 import { startMockTracker } from '../../mock-tracker/server.mjs';
-import { openPoBoost, localDay, until } from '../helpers/e2e.mjs';
+import { openPoBoost, localDay, until, pickFrom } from '../helpers/e2e.mjs';
 
 // The mock's made-up company, supplier, budget lines and projects.
 const CO = '999001';
@@ -183,7 +183,7 @@ test('Budgets with no line yet: the service\'s "Budget lines and projects" alone
   assert.equal(call.path, `/api/po-boost/hierarchy?fy=${YEAR}`, 'the year only: no other filter sent');
   assert.equal(call.headers['x-companion'], 'po-boost/1');
   assert.match(await box.innerText(), /From Example tracker/);
-  assert.equal(await box.getByTestId('hy-year').inputValue(), String(YEAR));
+  assert.equal(await box.getByTestId('hy-year').getAttribute('data-value'), String(YEAR));
   assert.equal(await box.getByTestId('hy-kpi-ordered').getAttribute('data-value'), '39');
   assert.match(await box.getByTestId('hy-kpi-ordered').innerText(), /1 budget line · 3 projects · 3 POs/);
   assert.match(await box.getByTestId('hy-kpi-consumed').innerText(), /73% of ordered/);
@@ -217,12 +217,12 @@ test('its search shows what matches with where it sits; another year is read ane
   assert.match(await box.getByTestId('hy-no-match').innerText(), /nothing-like-this/);
   await box.getByTestId('hy-search').fill('');
   // Last year: none; the year before: not found for this user (404).
-  await box.getByTestId('hy-year').selectOption(String(YEAR - 1));
+  await pickFrom(box.getByTestId('hy-year'), String(YEAR - 1));
   await box.getByTestId('hy-empty').waitFor({ timeout: 20000 });
   assert.equal(hierarchyCalls().at(-1).path, `/api/po-boost/hierarchy?fy=${YEAR - 1}`);
-  await box.getByTestId('hy-year').selectOption(String(YEAR - 2));
+  await pickFrom(box.getByTestId('hy-year'), String(YEAR - 2));
   await box.getByTestId('hy-not-found').waitFor({ timeout: 20000 });
-  await box.getByTestId('hy-year').selectOption(String(YEAR));
+  await pickFrom(box.getByTestId('hy-year'), String(YEAR));
   await until(async () => (await box.getAttribute('data-state')) === 'ok', { what: 'this year again', timeout: 20000 });
   await box.getByTestId('hy-expand-all').click();
   // 97701 and 97702 are in Talentia's lists; 97799 is not: no button.

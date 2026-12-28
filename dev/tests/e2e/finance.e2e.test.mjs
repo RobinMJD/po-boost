@@ -7,7 +7,7 @@ import { mkdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { startMockTalentia } from '../../mock-talentia/server.mjs';
 import { unzip } from '../helpers/unzip.mjs';
-import { openPoBoost, localDay, until } from '../helpers/e2e.mjs';
+import { openPoBoost, localDay, until, pickFrom, optionsOf } from '../helpers/e2e.mjs';
 
 let mock;
 let app;
@@ -110,7 +110,7 @@ after(async () => {
 test('Finance overview compared with last year: each key figure\'s change, last year\'s months beside this year\'s, each supplier\'s change; off for All', async () => {
   await app.getByTestId('nav-overview').click();
   await app.getByTestId('ov-scope-mine').click();
-  await app.getByTestId('ov-period').selectOption('fy');
+  await pickFrom(app.getByTestId('ov-period'), 'fy');
   const toggle = app.getByTestId('ov-compare');
   await toggle.waitFor({ timeout: 30000 });
   assert.equal(await toggle.isChecked(), false, 'off by default');
@@ -158,13 +158,13 @@ test('Finance overview compared with last year: each key figure\'s change, last 
   await app.getByTestId('lang-en').click();
   await app.locator('label.ov-compare', { hasText: 'Compare with last year' }).waitFor();
   // "All" has no year before: the toggle is off and says why; the choice comes back with a fiscal year.
-  await app.getByTestId('ov-period').selectOption('all');
+  await pickFrom(app.getByTestId('ov-period'), 'all');
   await waitUntil(() => document.querySelector('[data-testid="ov-compare"]')?.disabled === true);
   assert.equal(await toggle.isChecked(), false);
   assert.match(await app.locator('label.ov-compare').getAttribute('title'), /“All” has no year before/);
   assert.equal(await app.getByTestId('ov-kpi-change').count(), 0);
   assert.equal(await app.getByTestId('ov-compare-span').count(), 0);
-  await app.getByTestId('ov-period').selectOption('fy');
+  await pickFrom(app.getByTestId('ov-period'), 'fy');
   await waitUntil(() => document.querySelector('[data-testid="ov-compare"]')?.checked === true);
   assert.equal(await app.getByTestId('ov-kpi-change').count(), 6);
   // Printed as shown: the changes stay, the toolbar's controls too.
@@ -178,7 +178,7 @@ test('Finance overview compared with last year: each key figure\'s change, last 
 
 test('Finance overview: lead times, their medians and how many POs each counts, by department, supplier or requester', async () => {
   await app.getByTestId('nav-overview').click();
-  await app.getByTestId('ov-period').selectOption('all');
+  await pickFrom(app.getByTestId('ov-period'), 'all');
   const card = app.getByTestId('ov-leadtimes');
   await card.waitFor({ timeout: 20000 });
   const stat = async (k) => {
@@ -191,18 +191,18 @@ test('Finance overview: lead times, their medians and how many POs each counts, 
   assert.match(await card.getByTestId('ov-lead-receipt').innerText(), /Approval to first receipt\s+36\.5 days\s+median of 4 POs/);
   assert.match(await card.getByTestId('ov-lead-receipt').getAttribute('data-tip'), /average 34\.5 days, over 4 POs/);
   assert.deepEqual(await card.getByTestId('ov-lead-row').evaluateAll((rows) => rows.map((r) => [r.dataset.key, r.cells[1].textContent])), [['TEST-ENTITY', '5'], ['IT_INFRA', '2']]);
-  await card.getByTestId('ov-lead-by').selectOption('supplier');
+  await pickFrom(card.getByTestId('ov-lead-by'), 'supplier');
   assert.deepEqual(await card.getByTestId('ov-lead-row').evaluateAll((rows) => rows.map((r) => [r.querySelector('th').textContent, r.cells[1].textContent])),
     [['NORTHWIND IT', '3'], ['FABRIKAM', '2'], ['ADATUM CONSULTING', '1'], ['CONTOSO SECURITY', '1']], 'the most POs first');
   assert.equal(await recalled('overview.leadBy'), 'supplier');
-  await card.getByTestId('ov-lead-by').selectOption('requester');
+  await pickFrom(card.getByTestId('ov-lead-by'), 'requester');
   assert.deepEqual(await card.getByTestId('ov-lead-row').evaluateAll((rows) => rows.map((r) => r.dataset.key)), ['jdoe']);
-  await card.getByTestId('ov-lead-by').selectOption('department');
+  await pickFrom(card.getByTestId('ov-lead-by'), 'department');
   // It follows the status filter: received or closed POs only.
-  await app.getByTestId('ov-state').selectOption('completed');
+  await pickFrom(app.getByTestId('ov-state'), 'completed');
   await waitUntil(() => document.querySelector('[data-testid="ov-lead-approval"]')?.dataset.count === '2');
   assert.deepEqual(await stat('approval'), ['3', '2']);
-  await app.getByTestId('ov-state').selectOption('all');
+  await pickFrom(app.getByTestId('ov-state'), 'all');
   await waitUntil(() => document.querySelector('[data-testid="ov-lead-approval"]')?.dataset.count === '7');
   assert.deepEqual(await auditUi(), [], 'lead times');
   await app.evaluate(() => document.querySelector('[data-testid="ov-leadtimes"]').scrollIntoView({ block: 'center' }));
@@ -212,7 +212,7 @@ test('Finance overview: lead times, their medians and how many POs each counts, 
 
 test('Finance overview: dormant commitments, whatever their date, after the months set in Settings; their report as Excel and CSV, in the finance pack', async () => {
   await app.getByTestId('nav-overview').click();
-  await app.getByTestId('ov-period').selectOption('fy');
+  await pickFrom(app.getByTestId('ov-period'), 'fy');
   const card = app.getByTestId('ov-dormant');
   await card.waitFor({ timeout: 20000 });
   // 97121: last received 150 days ago; 97122: approved 118 days ago, nothing received, blocked; 97123 received lately.
@@ -235,9 +235,9 @@ test('Finance overview: dormant commitments, whatever their date, after the mont
   await app.getByTestId('nav-settings').click();
   await app.getByTestId('settings-tab-finance').click();
   const months = app.getByTestId('pref-dormant');
-  assert.equal(await months.inputValue(), '3');
-  assert.deepEqual((await months.locator('option').allInnerTexts()).slice(0, 2), ['2 months without receipt', '3 months without receipt (default)']);
-  await months.selectOption('4');
+  assert.equal(await months.getAttribute('data-value'), '3');
+  assert.deepEqual((await optionsOf(months)).map((o) => o.text).slice(0, 2), ['2 months without receipt', '3 months without receipt (default)']);
+  await pickFrom(months, '4');
   await waitUntil(() => chrome.storage.local.get('settings').then(({ settings }) => settings?.finance?.dormantMonths === 4));
   await app.getByTestId('nav-overview').click();
   await waitUntil(() => document.querySelector('[data-testid="ov-dormant"]')?.dataset.count === '1');
@@ -264,14 +264,14 @@ test('Finance overview: dormant commitments, whatever their date, after the mont
   assert.match(text, new RegExp(`\\r\\n97121,Finance 97121,ADATUM CONSULTING,jdoe,TEST-ENTITY,${ago(195)},${ago(150)},[45],9000\\.00,2000\\.00,7000\\.00,\\r\\nTotal,,,,,,,,9000\\.00,2000\\.00,7000\\.00,\\r\\n$`));
   // Year over year and lead times, each with their file; the finance pack holds them all. Suppliers this year or last
   // year to the same day: ADATUM CONSULTING's PO is this fiscal year's from late July.
-  await page.getByTestId('rp-period').selectOption('fy');
+  await pickFrom(page.getByTestId('rp-period'), 'fy');
   const yoy = page.getByTestId('rp-yoy');
   await waitUntil((n) => document.querySelector('[data-testid="rp-yoy"]')?.dataset.count === n, String(ago(200) >= fyFrom ? 4 : 3));
   const yoyCsv = await readFile(await (await download(() => yoy.getByTestId('rp-yoy-csv').click())).path(), 'utf8');
   assert.match(yoyCsv, /^\uFEFFSupplier,Supplier code,Ordered 1 Jan \d{4} to .+,Ordered 1 Jan \d{4} to .+,Change,Change \(%\)\r\n/);
   assert.match(yoyCsv, /\r\nCONTOSO SECURITY,SUP-TEST-2,3000\.00,0\.00,3000\.00,\r\n/);
   assert.match(yoyCsv, /\r\nFABRIKAM,SUP-TEST-3,\d+\.00,4000\.00,-?\d+\.00,-?\d+\.\d%\r\n/);
-  await page.getByTestId('rp-period').selectOption('all');
+  await pickFrom(page.getByTestId('rp-period'), 'all');
   await waitUntil(() => document.querySelector('[data-testid="rp-yoy-xlsx"]')?.disabled === true);
   assert.equal(await page.getByTestId('rp-leadTimes').getByTestId('rp-meta').innerText(), '7 POs');
   const lead = await workbook(await download(() => poOnly(app, page.getByTestId('rp-leadTimes-xlsx'))));
@@ -281,7 +281,7 @@ test('Finance overview: dormant commitments, whatever their date, after the mont
   assert.match(await yoy.getByTestId('rp-meta').innerText(), /“All” has no year before/);
   const pack = await workbook(await download(() => page.getByTestId('rp-pack').click()));
   assert.deepEqual(sheetsOf(pack).filter((s) => /Dormant|Lead|Year over/.test(s)), ['Dormant commitments', 'Lead times', 'Lead times by PO'], '"All": no year over year');
-  await page.getByTestId('rp-period').selectOption('fy');
+  await pickFrom(page.getByTestId('rp-period'), 'fy');
   await waitUntil(() => document.querySelector('[data-testid="rp-yoy-xlsx"]')?.disabled === false);
   const fyPack = await workbook(await download(() => page.getByTestId('rp-pack').click()));
   assert.deepEqual(sheetsOf(fyPack).filter((s) => /Dormant|Lead|Year over/.test(s)), ['Year over year', 'Dormant commitments', 'Lead times', 'Lead times by PO']);
@@ -309,9 +309,9 @@ test('any period: a month, a quarter or some days on the overview, Spend analysi
   await app.getByTestId('nav-overview').click();
   await app.getByTestId('ov-scope-mine').click();
   const select = app.getByTestId('ov-period');
-  assert.deepEqual(await select.locator('option').evaluateAll((os) => os.map((o) => o.value)), ['fy', 'lastFy', '12m', 'all', 'month', 'quarter', 'range']);
+  assert.deepEqual((await optionsOf(select)).map((o) => o.value), ['fy', 'lastFy', '12m', 'all', 'month', 'quarter', 'range']);
   // This month: the two POs dated today; against the same month a year before, to the same day.
-  await select.selectOption('month');
+  await pickFrom(select, 'month');
   const monthInput = app.getByTestId('ov-period-month');
   assert.equal(await monthInput.inputValue(), month);
   await waitUntil(() => document.querySelector('[data-testid="ov-kpi-ordered"]')?.dataset.value === '15000');
@@ -322,12 +322,12 @@ test('any period: a month, a quarter or some days on the overview, Spend analysi
   assert.match(await app.getByTestId('ov-compare-span').innerText(), /^Compared to date: /);
   await app.getByTestId('ov-compare').uncheck();
   // This fiscal quarter.
-  await select.selectOption('quarter');
+  await pickFrom(select, 'quarter');
   const q = Math.floor(now.getMonth() / 3) + 1;
-  assert.equal(await app.getByTestId('ov-period-quarter').inputValue(), `q:${now.getFullYear()}-Q${q}`);
+  assert.equal(await app.getByTestId('ov-period-quarter').getAttribute('data-value'), `q:${now.getFullYear()}-Q${q}`);
   assert.match(await app.getByTestId('ov-span').innerText(), new RegExp(`^POs dated 01 \\w+ ${now.getFullYear()} to `));
   // Some days: only 97122 was dated then; the wrong way round, nothing changes.
-  await select.selectOption('range');
+  await pickFrom(select, 'range');
   await app.getByTestId('ov-period-from').fill(ago(130));
   await app.getByTestId('ov-period-to').fill(ago(100));
   await waitUntil(() => document.querySelector('[data-testid="ov-kpi-ordered"]')?.dataset.value === '6000');
@@ -340,22 +340,22 @@ test('any period: a month, a quarter or some days on the overview, Spend analysi
   await shot('ov-period-range');
   // Reset filters: the page as it opens, its choices forgotten.
   await app.getByTestId('ov-reset-filters').click();
-  await waitUntil(() => document.querySelector('[data-testid="ov-period"]')?.value === 'fy' && document.querySelector('[data-testid="ov-reset-filters"]')?.hidden);
+  await waitUntil(() => document.querySelector('[data-testid="ov-period"]')?.dataset.value === 'fy' && document.querySelector('[data-testid="ov-reset-filters"]')?.hidden);
   assert.equal(await recalled('overview.period'), null);
   await app.getByTestId('ov-scope-mine').click();
   // Spend analysis: the period in its address, a month too.
   await app.getByTestId('nav-analysis').click();
   await app.getByTestId('ana-scope-mine').click();
-  await app.getByTestId('ana-period').selectOption('month');
+  await pickFrom(app.getByTestId('ana-period'), 'month');
   await app.getByTestId('ana-period-month').waitFor();
   await waitUntil((m) => location.hash.includes(`period=m%3A${m}`), month);
   await app.getByTestId('ana-table').waitFor({ timeout: 20000 });
   assert.equal(await app.getByTestId('ana-totals').locator('td').first().innerText(), '2');
-  await app.getByTestId('ana-period').selectOption('fy');
+  await pickFrom(app.getByTestId('ana-period'), 'fy');
   // Reports: the finance pack of some days, named after them.
   await app.getByTestId('nav-reports').click();
   const page = app.getByTestId('reports');
-  await page.getByTestId('rp-period').selectOption('range');
+  await pickFrom(page.getByTestId('rp-period'), 'range');
   await page.getByTestId('rp-period-from').fill(ago(130));
   await page.getByTestId('rp-period-to').fill(ago(100));
   await waitUntil(() => document.querySelector('[data-testid="rp-pos"]')?.dataset.count === '1');
@@ -363,13 +363,13 @@ test('any period: a month, a quarter or some days on the overview, Spend analysi
   assert.match(pack.suggestedFilename(), new RegExp(`^PO Boost - Finance pack ${ago(130)} to ${ago(100)}_`));
   const summary = (await workbook(pack))['xl/worksheets/sheet1.xml'];
   assert.match(summary, new RegExp(`<t>Period</t>[\\s\\S]*<t>\\d{2} \\w{3,4} \\d{4} – \\d{2} \\w{3,4} \\d{4}: POs dated`));
-  await page.getByTestId('rp-period').selectOption('fy');
+  await pickFrom(page.getByTestId('rp-period'), 'fy');
   assert.deepEqual(scriptErrors, []);
 });
 
 test('drill-down: every figure opens the POs it counts, searched, sorted and exported; a PO opens from there', async () => {
   await app.getByTestId('nav-overview').click();
-  await app.getByTestId('ov-period').selectOption('all');
+  await pickFrom(app.getByTestId('ov-period'), 'all');
   await app.getByTestId('ov-kpi-ordered').waitFor();
   // A key figure: its POs and their total.
   await app.getByTestId('ov-kpi-ordered').click();
@@ -402,7 +402,7 @@ test('drill-down: every figure opens the POs it counts, searched, sorted and exp
   await app.keyboard.press('Escape');
   await app.getByTestId('po-details').waitFor({ state: 'detached' });
   // A month's column, from the keyboard too; a part of the split; a supplier's amount; a lead time.
-  await app.getByTestId('ov-period').selectOption('fy');
+  await pickFrom(app.getByTestId('ov-period'), 'fy');
   const column = app.locator(`[data-testid="chart-col"][data-key="${month}"]`);
   await column.waitFor();
   await column.focus();
@@ -418,7 +418,7 @@ test('drill-down: every figure opens the POs it counts, searched, sorted and exp
   await drillOf().waitFor();
   assert.deepEqual(await drillRows(), ['97102']);
   await closeDrill();
-  await app.getByTestId('ov-period').selectOption('all');
+  await pickFrom(app.getByTestId('ov-period'), 'all');
   await app.getByTestId('ov-lead-receipt').click();
   await drillOf().waitFor();
   assert.deepEqual((await drillRows()).sort(), ['97111', '97112', '97121', '97123']);
@@ -430,9 +430,9 @@ test('drill-down: every figure opens the POs it counts, searched, sorted and exp
   await closeDrill();
   // Spend analysis: a cell opens the POs of its group and column.
   await app.getByTestId('nav-analysis').click();
-  await app.getByTestId('ana-period').selectOption('all');
-  await app.getByTestId('ana-by').selectOption('supplier');
-  await app.getByTestId('ana-split').selectOption('parts');
+  await pickFrom(app.getByTestId('ana-period'), 'all');
+  await pickFrom(app.getByTestId('ana-by'), 'supplier');
+  await pickFrom(app.getByTestId('ana-split'), 'parts');
   const row = app.getByTestId('ana-table').locator('tr[data-key="SUP-TEST-1"]');
   await row.waitFor({ timeout: 20000 });
   await row.locator('[data-testid="ana-cell"][data-col="toReceive"]').click();
@@ -514,7 +514,7 @@ test('"+ Covered" (1.67): while the user covers for a colleague, the colleague\'
   await app.waitForFunction(() => window.__poBoost.service.orders.some((o) => o.number === '97131'), null, { timeout: 30000 });
   await app.getByTestId('nav-overview').click();
   await app.getByTestId('ov-scope-mine').click();
-  await app.getByTestId('ov-period').selectOption('fy').catch(() => {});
+  await pickFrom(app.getByTestId('ov-period'), 'fy').catch(() => {});
   const ordered = async () => Number(await app.getByTestId('ov-kpi-ordered').getAttribute('data-value'));
   await app.getByTestId('ov-kpis').waitFor({ timeout: 20000 });
   assert.equal(await app.getByTestId('ov-covered').count(), 0, 'nobody covered for: no chip');

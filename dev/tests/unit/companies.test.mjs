@@ -2,7 +2,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   companyChoicesOf, companyLabel, companiesSetting, chosenCompanies, scopeKey, scopeCompanies, inScope, companyBatches, COMPANIES_PER_READ,
-  companyPicks, migratedPicks, migrateCompanyFilters, picksIn, pickedScope, togglePick, pickTest,
+  companyPicks, migratedPicks, migrateCompanyFilters, picksIn, pickedScope, pickTest,
 } from '../../../extension/lib/companies.js';
 import { usePrefsStorage, recall, remember, PREFS_KEY } from '../../../extension/lib/prefs-memory.js';
 import { recordOrders, fullListAt, fullListOfAll, ledgerOf } from '../../../extension/lib/ledger.js';
@@ -142,14 +142,6 @@ describe('several companies in a filter (1.84)', () => {
     assert.equal(pickedScope(['999004'], listed), listed, 'none of them listed any more: all');
     assert.deepEqual(picksIn(['999001', '999004'], listed), ['999001'], 'one no longer listed: left out');
     assert.deepEqual(picksIn(['999001'], '999001'), [], 'one company listed: no filter');
-  });
-
-  it('ticks and unticks: all ticked means all, the last one stays', () => {
-    const listed = ['999001', '999002', '999003'];
-    assert.deepEqual(togglePick([], '999002', false, listed), ['999001', '999003']);
-    assert.deepEqual(togglePick(['999001', '999003'], '999002', true, listed), [], 'every one: all');
-    assert.deepEqual(togglePick(['999001'], '999003', true, listed), ['999001', '999003']);
-    assert.deepEqual(togglePick(['999001'], '999001', false, listed), ['999001'], 'the last one stays');
   });
 
   it('tests a long list\'s rows quickly', () => {

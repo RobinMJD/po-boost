@@ -1,6 +1,7 @@
 // Importing budget lines, and budget IDs with their POs (1.93, lib/budget-import.js): the file, its columns, then what
 // importing it would change (new, changed, left out and why), before anything is saved. The file is read in this browser.
 import { h, icon, clear } from './dom.js';
+import { pickList } from './list-field.js';
 import { openModal, toast, busyClick } from './components.js';
 import { t, tn, getLanguage, errorText } from '../lib/i18n.js';
 import { displayNumber } from '../lib/format.js';
@@ -47,9 +48,8 @@ const encodingWords = ([, code, region]) => (region ? `${t(`bb.read.enc.${region
 export function readHelp(csv, table, { show, onToggle, pick }) {
   const separators = SEPARATORS.includes(csv.separator) ? SEPARATORS : [...SEPARATORS, csv.separator];
   const encoding = ENCODINGS.find(([id]) => id === csv.encoding);
-  const select = (id, values, value, words) => h('div', { class: 'field' }, h('label', { for: `bb-read-${id}` }, t(`bb.read.${id}`)),
-    h('select', { class: 'input', id: `bb-read-${id}`, 'data-testid': `bb-read-${id}`, onchange: (e) => pick(id, values[Number(e.target.value)]) },
-      ...values.map((v, i) => h('option', { value: String(i), selected: v === value }, words(v)))));
+  const choice = (id, values, value, words) => h('div', { class: 'field' }, h('label', { for: `bb-read-${id}` }, t(`bb.read.${id}`)),
+    pickList({ id: `bb-read-${id}`, testId: `bb-read-${id}`, value: values.indexOf(value), options: values.map((v, i) => ({ value: String(i), label: words(v) })), onChange: (i) => pick(id, values[Number(i)]) }).el);
   // Rows that show a wrong encoding first: unreadable characters, then accented ones.
   const rank = (r) => { const s = r.cells.join(''); return hasUnreadable(s) ? 0 : /[^\u0000-\u007f]/.test(s) ? 1 : 2; };
   const rows = table.rows.map((r) => [rank(r), r]).sort((a, b) => a[0] - b[0]).slice(0, SAMPLE_ROWS).map((x) => x[1]).sort((a, b) => a.n - b.n);
@@ -59,8 +59,8 @@ export function readHelp(csv, table, { show, onToggle, pick }) {
     h('div', { class: 'stack' },
       csv.unsure ? h('p', { class: 'help bb-warn', 'data-testid': 'bb-read-why' }, icon('alert', { size: 14 }), ' ', t(`bb.read.why.${csv.unsure}`)) : null,
       h('div', { class: 'bl-map' },
-        select('separator', separators, csv.separator, (v) => (SEPARATORS.includes(v) ? t(`bb.read.sep.${SEPARATORS.indexOf(v)}`) : v)),
-        select('encoding', ENCODINGS.map(([id]) => id), csv.encoding, (v) => encodingWords(ENCODINGS.find(([id]) => id === v)))),
+        choice('separator', separators, csv.separator, (v) => (SEPARATORS.includes(v) ? t(`bb.read.sep.${SEPARATORS.indexOf(v)}`) : v)),
+        choice('encoding', ENCODINGS.map(([id]) => id), csv.encoding, (v) => encodingWords(ENCODINGS.find(([id]) => id === v)))),
       h('p', { class: 'help' }, t('bb.read.sample')),
       h('div', { class: 'table-wrap bb-check-list' }, h('table', { class: 'table compact bb-sample', 'data-testid': 'bb-read-sample' },
         h('thead', null, h('tr', null, h('th', null, t('bb.check.row')), ...table.headers.map((x) => h('th', null, seen(x))))),
@@ -130,27 +130,26 @@ function importDialog(ctx, { kind, testId, title, text, guess, extra = () => nul
     draw();
   };
   function draw() {
-    const select = (id, value, options, onChange, label) => h('div', { class: 'field' }, h('label', { for: `bb-map-${id}` }, label),
-      h('select', { class: 'input', id: `bb-map-${id}`, 'data-testid': `bb-map-${id}`, onchange: (e) => onChange(e.target.value) },
-        ...options.map(([v, words]) => h('option', { value: v, selected: v === value }, words))));
+    const choice = (id, value, options, onChange, label) => h('div', { class: 'field' }, h('label', { for: `bb-map-${id}` }, label),
+      pickList({ id: `bb-map-${id}`, testId: `bb-map-${id}`, value, options: options.map(([v, words]) => ({ value: v, label: words })), onChange }).el);
     const columns = table.headers.map((x, i) => [String(i), x]);
-    const sheetSelect = file.sheets.length > 1 ? select('sheet', String(file.sheet), file.sheets.map((x, i) => [String(i), x]), (v) => read(Number(v)), t('bb.imp.sheet')) : null;
-    const headerSelect = select('header', String(header), file.rows.slice(0, FILE_LIMITS.headerRows).map((r, i) => [String(i), t('bb.imp.headerRow', { n: r.n, text: r.cells.filter(Boolean).slice(0, 3).join(' · ').slice(0, 60) })]),
+    const sheetList = file.sheets.length > 1 ? choice('sheet', String(file.sheet), file.sheets.map((x, i) => [String(i), x]), (v) => read(Number(v)), t('bb.imp.sheet')) : null;
+    const headerList = choice('header', String(header), file.rows.slice(0, FILE_LIMITS.headerRows).map((r, i) => [String(i), t('bb.imp.headerRow', { n: r.n, text: r.cells.filter(Boolean).slice(0, 3).join(' · ').slice(0, 60) })]),
       (v) => { header = Number(v); useTable(); }, t('bb.imp.header'));
     const reading = file.csv ? readHelp(file.csv, table, { show: readOpen ?? !!file.csv.unsure, onToggle: (open) => { readOpen = open; }, pick }) : null;
     const accept = file.csv?.bad ? h('label', { class: 'pref-check' }, h('input', { type: 'checkbox', checked: accepted, 'data-testid': 'bb-read-accept', onchange: (e) => { accepted = e.target.checked; recheck(); } }),
       h('span', null, t('bb.read.accept'))) : null;
     if (!table.rows.length) {
       // Nothing to map: only the choices that could lead to rows (another reading, sheet or row of headings).
-      clear(area).append(...[reading, accept, h('div', { class: 'bl-map' }, sheetSelect, file.rows.length > 1 ? headerSelect : null), result].filter(Boolean));
+      clear(area).append(...[reading, accept, h('div', { class: 'bl-map' }, sheetList, file.rows.length > 1 ? headerList : null), result].filter(Boolean));
       clear(extraBox);
       recheck();
       return;
     }
     clear(area).append(...[reading, accept].filter(Boolean),
-      h('div', { class: 'bl-map' }, sheetSelect, headerSelect),
+      h('div', { class: 'bl-map' }, sheetList, headerList),
       h('p', { class: 'help' }, t('bb.imp.mapHelp')),
-      h('div', { class: 'bl-map' }, ...fields.map((f) => select(f.id, mapping[f.id] == null ? '' : String(mapping[f.id]), [['', t(f.optional ? 'bb.imp.noColumn' : 'bb.imp.pickColumn')], ...columns], (v) => {
+      h('div', { class: 'bl-map' }, ...fields.map((f) => choice(f.id, mapping[f.id] == null ? '' : String(mapping[f.id]), [['', t(f.optional ? 'bb.imp.noColumn' : 'bb.imp.pickColumn')], ...columns], (v) => {
         mapping = { ...mapping, [f.id]: v === '' ? null : Number(v) };
         redrawExtra();
         recheck();
@@ -235,7 +234,7 @@ export function importBudgetLines(ctx, { onDone = null } = {}) {
     guess: (table) => guessLineMapping(table, ctx.budgets.ref),
     extra: (table, mapping, recheck) => {
       const yearField = h('div', { class: 'field bb-imp-year' }, h('label', { for: 'bb-imp-fy' }, t(mapping.year == null ? 'bb.imp.fy' : 'bb.imp.fyEmpty')),
-        h('select', { class: 'input', id: 'bb-imp-fy', 'data-testid': 'bb-imp-fy', onchange: (e) => { fy = Number(e.target.value); recheck(); } }, ...budgetYears(ctx).map((y) => h('option', { value: String(y), selected: y === fy }, fyName(y)))));
+        pickList({ id: 'bb-imp-fy', testId: 'bb-imp-fy', value: fy, options: budgetYears(ctx).map((y) => ({ value: String(y), label: fyName(y) })), onChange: (v) => { fy = Number(v); recheck(); } }).el);
       if (mapping.costCenter !== column) costCenters = null;
       column = mapping.costCenter;
       const values = column == null ? [] : valuesIn(table, column);

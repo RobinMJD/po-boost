@@ -1,4 +1,6 @@
 // Tiny DOM helpers and the icon set (paths adapted from Feather Icons, MIT licence).
+import { afterList } from './list-panel.js';
+
 export function h(tag, props, ...children) {
   const el = document.createElement(tag);
   if (props) {
@@ -38,8 +40,10 @@ export function clear(el) {
 
 // Runs `redraw()` and gives the focus back to the control inside `root` that had it: the same element when it is drawn
 // again (a search box keeps its caret), else the one drawn in its place (same data-testid and data-tag, in the same row
-// data-po). Typing or moving with the keyboard is never interrupted by a list drawn again.
-export function keepFocus(root, redraw) {
+// data-po). Typing or moving with the keyboard is never interrupted by a list drawn again. While one of its lists is open
+// (ui/list-panel.js), `root` is drawn again once it closes.
+export const keepFocus = (root, redraw) => afterList(root, () => redrawKept(root, redraw), String(redraw));
+function redrawKept(root, redraw) {
   const el = document.activeElement;
   if (!el || el === document.body || el === root || !root.contains(el)) return redraw();
   const caret = typeof el.selectionStart === 'number' ? [el.selectionStart, el.selectionEnd, el.selectionDirection] : null;

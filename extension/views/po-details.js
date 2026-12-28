@@ -182,7 +182,7 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
   // one, on the same tab, never over what the user is typing or a dialog above it.
   let typed = false;
   if (archived) modal.el.addEventListener('input', () => { typed = true; });
-  const busyHere = () => childOpen || typed || (modal.el.contains(document.activeElement) && document.activeElement.matches('input, textarea, select'))
+  const busyHere = () => childOpen || typed || (modal.el.contains(document.activeElement) && document.activeElement.matches('input, textarea, .lf-field'))
     || [...document.querySelectorAll('.modal-backdrop')].at(-1) !== modal.el.parentElement;
   const saved = archived && order?.ledger ? savedCopyBanner(ctx, order, {
     busy: busyHere,

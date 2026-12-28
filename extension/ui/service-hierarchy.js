@@ -4,6 +4,7 @@
 // when the tab is opened (and again on Read again or another year), never kept. No names, no presence: a count of people
 // at most. A PO Talentia lists opens on PO Boost's PO page.
 import { h, icon, keepFocus } from './dom.js';
+import { pickList } from './list-field.js';
 import { t, tn, getLanguage } from '../lib/i18n.js';
 import { displayNumber, numberFormat, localeOf } from '../lib/format.js';
 import { allows, serviceName } from '../lib/services.js';
@@ -179,10 +180,10 @@ export function hierarchyPanel(list, { orderOf = () => null, openPo = null } = {
     }
 
     function controls() {
-      const yearPick = years.length ? h('select', {
-        class: 'input hy-year', 'data-testid': 'hy-year', 'aria-label': t('hy.year'), disabled: st.state === 'wait',
-        onchange: (e) => { st.fy = Number(e.target.value); st.toggled.clear(); load(); },
-      }, ...years.map((y) => h('option', { value: String(y), selected: y === st.fy }, String(y)))) : null;
+      const yearPick = years.length ? pickList({
+        id: 'hy-year', testId: 'hy-year', cls: 'hy-year', label: t('hy.year'), disabled: st.state === 'wait', value: st.fy,
+        options: years.map((y) => ({ value: String(y), label: String(y) })), onChange: (v) => { st.fy = Number(v); st.toggled.clear(); load(); },
+      }).el : null;
       const search = st.tree ? h('input', {
         type: 'search', class: 'input hy-search', 'data-testid': 'hy-search', placeholder: t('hy.searchHint'), 'aria-label': t('hy.search'), value: st.q,
         oninput: (e) => { st.q = e.target.value; render(); },

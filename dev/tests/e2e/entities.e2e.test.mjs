@@ -8,7 +8,7 @@ import { mkdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { startMockTalentia } from '../../mock-talentia/server.mjs';
 import { unzip } from '../helpers/unzip.mjs';
-import { openPoBoost, localDay, until } from '../helpers/e2e.mjs';
+import { openPoBoost, localDay, until, pickFrom } from '../helpers/e2e.mjs';
 
 let mock;
 let app;
@@ -182,7 +182,7 @@ test('department scorecards: ordered, received against time, this month, approva
   const page = app.getByTestId('departments-page');
   await page.waitFor();
   await page.getByTestId('dep-scope-all').click();
-  await page.getByTestId('dep-period').selectOption('all');
+  await pickFrom(page.getByTestId('dep-period'), 'all');
   const row = (key) => page.locator(`[data-testid="dep-row"][data-key="${key}"]`);
   await row('FINANCE').waitFor({ timeout: 30000 });
   // TEST-ENTITY: 97201 has 8 % received with half its period gone: behind. IT_INFRA: 97223 on pace.
@@ -241,7 +241,7 @@ test('department scorecards: ordered, received against time, this month, approva
   await waitUntil(() => document.querySelector('[data-testid="dpt-kpi-pace"]')?.dataset.status === 'behind');
   assert.deepEqual(await dpt.getByTestId('dpt-suppliers-row').evaluateAll((rows) => rows.map((r) => r.dataset.key)), ['SUP-TEST-1']);
   assert.equal(await dpt.getByTestId('dpt-people-row').count(), 1);
-  assert.equal(await dpt.getByTestId('dpt-period').inputValue(), 'all', 'the period chosen stays for the tab');
+  assert.equal(await dpt.getByTestId('dpt-period').getAttribute('data-value'), 'all', 'the period chosen stays for the tab');
   assert.deepEqual(await dpt.getByTestId('dpt-pos-table-row').evaluateAll((rows) => rows.map((r) => r.dataset.po).sort()), ['97201', '97202', '97211']);
   await dpt.getByTestId('dpt-kpi-pace').click();
   await drill.waitFor();

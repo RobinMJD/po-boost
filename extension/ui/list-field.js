@@ -3,11 +3,12 @@
 //   pickList({ ... })                  one value among several;
 //   pickList({ multiple: true, ... })  several values, ticked;
 //   textList({ ... })                  a text field with suggestions: any text is accepted.
-// An option: { value, label, code, group, count, hint, disabled, words (more text it is found by), tag (its data-tag) }.
+// An option: { value, label, code, group, count, hint, disabled, words (more text it is found by), tag (its data-tag),
+// whole ("All companies": every other option) }.
 // Typing filters, from the closed field too. The panel's search box shows from the start past SHORT options, and as soon as
 // something is typed in shorter lists: what is typed is always visible.
-// Test ids, from `testId`: the field itself; `-panel`, `-find` (its search box), `-all`, `-none`, `-clear`; options carry
-// role="option" and data-value.
+// Test ids, from `testId`: the field itself; `-panel`, `-find` (its search box), `-all`, `-none`, `-clear`, `-done`,
+// `-only-<value>`; options carry role="option" and data-value.
 import { h, icon, clear } from './dom.js';
 import { listPanel } from './list-panel.js';
 import { findOptions, markParts } from '../lib/list-search.js';
@@ -25,7 +26,7 @@ export const marked = (text, query) => markParts(text, query).map(([part, found]
 
 // The options drawn, and the one the keyboard is on. `onPick(option)`; `isOn(option)`; `owner()`: the input with the focus,
 // told which option is active.
-function listBody({ id, testId, multiple, label, isOn, onPick, owner, empty }) {
+function listBody({ id, testId, multiple, label, isOn, isPart = () => false, onPick, only = null, onOnly = null, owner, empty }) {
   const el = h('div', {
     class: 'lp-list', id, role: 'listbox', tabindex: '-1', 'aria-label': label, 'aria-multiselectable': multiple ? 'true' : null, 'data-testid': testId ? `${testId}-list` : null,
     onmousedown: (e) => e.preventDefault(),
@@ -40,16 +41,22 @@ function listBody({ id, testId, multiple, label, isOn, onPick, owner, empty }) {
 
   function row(o, i) {
     const on = isOn(o);
+    const part = !on && isPart(o);
+    const mark = on ? 'check' : part ? 'minus' : null;
     const node = h('div', {
-      class: `lp-opt${o.own ? ' lp-own' : ''}`, role: 'option', id: `${id}-${i}`, 'aria-selected': String(on), 'aria-disabled': o.disabled ? 'true' : null,
+      class: `lp-opt${o.own ? ' lp-own' : ''}${o.whole ? ' lp-whole' : ''}`, role: 'option', id: `${id}-${i}`, 'aria-selected': String(on), 'aria-checked': part ? 'mixed' : null, 'aria-disabled': o.disabled ? 'true' : null,
       'data-value': String(o.value), 'data-tag': o.tag || null, title: o.title || null,
       onclick: () => { if (!o.disabled) onPick(o); },
       onmousemove: () => { if (active !== i && !o.disabled) setActive(i, false); },
     },
-    o.icon ? icon(o.icon, { size: 15, cls: 'lp-ic' }) : h('span', { class: multiple ? 'lp-box' : 'lp-tick', 'aria-hidden': 'true' }, on ? icon('check', { size: multiple ? 12 : 15 }) : null),
+    o.icon ? icon(o.icon, { size: 15, cls: 'lp-ic' }) : h('span', { class: multiple ? 'lp-box' : 'lp-tick', 'aria-hidden': 'true' }, mark ? icon(mark, { size: multiple ? 12 : 15 }) : null),
     h('span', { class: 'lp-text' }, h('span', { class: 'lp-l' }, marked(o.label, o.icon ? '' : query)), o.hint ? h('span', { class: 'lp-hint' }, marked(o.hint, query)) : null),
     o.code && o.code !== o.label ? h('span', { class: 'code' }, marked(o.code, query)) : null,
-    o.count != null ? h('span', { class: 'lp-n', 'data-n': String(o.count) }, shownNumber(o.count)) : null);
+    o.count != null ? h('span', { class: 'lp-n', 'data-n': String(o.count) }, shownNumber(o.count)) : null,
+    only && !o.whole ? h('button', {
+      type: 'button', class: 'btn ghost sm lp-only', tabindex: '-1', title: only.tip(o), 'aria-label': only.tip(o), 'data-testid': testId ? `${testId}-only-${o.value}` : null,
+      onclick: (e) => { e.stopPropagation(); onOnly(o); },
+    }, only.label) : null);
     return node;
   }
   function more() {
@@ -70,8 +77,11 @@ function listBody({ id, testId, multiple, label, isOn, onPick, owner, empty }) {
     }
     drawn = upTo;
   }
+  // The active option's button is the next stop of the Tab key.
+  const reach = (node, on) => node?.querySelector('.lp-only')?.setAttribute('tabindex', on ? '0' : '-1');
   function setActive(i, scroll = true) {
     rows[active]?.classList.remove('active');
+    reach(rows[active], false);
     active = i;
     while (i >= drawn && drawn < shown.length) more();
     const node = rows[i];
@@ -81,6 +91,7 @@ function listBody({ id, testId, multiple, label, isOn, onPick, owner, empty }) {
       return;
     }
     node.classList.add('active');
+    reach(node, true);
     owner()?.setAttribute('aria-activedescendant', node.id);
     if (scroll) {
       // The first option brings its group's name with it.
@@ -146,10 +157,14 @@ function listBody({ id, testId, multiple, label, isOn, onPick, owner, empty }) {
 //   placeholder: said when nothing is chosen; clearable: a cross empties it; custom(text) → an option for what is typed that
 //   is not in the list (null: none; `values`: the several values it holds); nameOf(value): what a value no longer in the
 //   list is called; empty: said when there is no option at all; label: its name for screen readers, without a <label for>;
-//   attrs: more of the field's attributes.
+//   attrs: more of the field's attributes; tip: its tooltip (its text without one); sized: as wide as its longest name, whatever the one chosen (a toolbar's).
+// Several values, more: only { label, tip(option) }: a button on each option, chosen alone and the list closed; keepOne():
+//   the last one ticked stays ticked, and this is said; done: a button that closes the list.
+// The field: glyph: an icon before its text; said(value): its text, in place of the names chosen; fieldCls: its class, in
+//   place of an input's; onDraw(field, value): once it is drawn.
 // → { el, field (what a label or an error points to), value, setOptions(), refresh(), focus(), open(), close(), disabled }
 export function pickList(opts) {
-  const { testId = null, multiple = false, onChange = null, lazy = false, placeholder = '', clearable = false, custom = null, nameOf = String, empty = null, label = null, attrs = {}, cls = '', all = true } = opts;
+  const { testId = null, multiple = false, onChange = null, lazy = false, placeholder = '', clearable = false, custom = null, nameOf = String, empty = null, label = null, attrs = {}, cls = '', all = true, sized = false, tip = '', only = null, keepOne = null, done = false, said = null, onDraw = null } = opts;
   const id = opts.id || `lf${++seq}`;
   let options = opts.options || [];
   let value = multiple ? [...(opts.value || [])] : String(opts.value ?? '');
@@ -158,12 +173,14 @@ export function pickList(opts) {
   let before = null;
   const list = () => (typeof options === 'function' ? options() : options);
   const has = (v) => (multiple ? value.includes(v) : value === v);
+  const others = (from) => from.filter((o) => !o.whole).map((o) => o.value);
+  const isOn = (o) => (o.whole ? others(list()).every(has) : has(o.value));
   const nameFor = (v, from) => { const o = from.find((x) => x.value === v); return o ? o.short || o.label : nameOf(v); };
 
-  const text = h('span', { class: 'lf-text' });
+  const text = h('span', { class: 'lf-text', 'data-testid': said && testId ? `${testId}-text` : null });
   const count = h('span', { class: 'lf-n', hidden: true });
   const field = h('button', {
-    type: 'button', class: 'input lf-field', id, role: 'combobox', 'aria-haspopup': 'listbox', 'aria-expanded': 'false', 'aria-controls': `${id}-list`, 'aria-label': label,
+    type: 'button', class: `${opts.fieldCls || 'input'} lf-field`, id, role: 'combobox', 'aria-haspopup': 'listbox', 'aria-expanded': 'false', 'aria-controls': `${id}-list`, 'aria-label': label,
     'data-testid': testId, disabled, ...attrs,
     onclick: () => (panel.isOpen ? close(true) : open()),
     onkeydown: (e) => {
@@ -180,14 +197,14 @@ export function pickList(opts) {
         open(e.key);
       }
     },
-  }, text, count, icon('chevronDown', { size: 16, cls: 'lf-arrow' }));
+  }, opts.glyph ? icon(opts.glyph, { size: 16, cls: 'lf-glyph' }) : null, text, count, icon('chevronDown', { size: 16, cls: 'lf-arrow' }));
   const cross = clearable ? h('button', { type: 'button', class: 'lf-clear', hidden: true, 'aria-label': t('lf.clear'), title: t('lf.clear'), 'data-testid': testId ? `${testId}-clear` : null, onclick: (e) => { e.preventDefault(); empties(); } }, icon('x', { size: 14 })) : null;
   const find = h('input', {
-    type: 'text', class: 'lp-find', role: 'combobox', autocomplete: 'off', spellcheck: 'false', 'aria-autocomplete': 'list', 'aria-expanded': 'true', 'aria-controls': `${id}-list`,
+    type: 'text', class: 'lp-find', role: 'combobox', autocomplete: 'off', spellcheck: 'false', 'aria-autocomplete': 'list', 'aria-expanded': 'true', 'aria-controls': `${id}-list`, 'aria-label': t('lf.find'),
     placeholder: opts.findText || t('lf.find'), 'data-testid': testId ? `${testId}-find` : null,
   });
   const search = h('div', { class: 'lp-search' }, icon('search', { size: 15 }), find);
-  const body = listBody({ id: `${id}-list`, testId, multiple, label, isOn: (o) => has(o.value), onPick: pick, owner: () => find, empty });
+  const body = listBody({ id: `${id}-list`, testId, multiple, label, isOn, isPart: (o) => !!o.whole && value.length > 0, onPick: pick, only, onOnly: (o) => alone([o.value]), owner: () => find, empty });
   const tool = (key, name, act) => h('button', { type: 'button', class: 'btn ghost sm', 'data-testid': testId ? `${testId}-${key}` : null, onmousedown: (e) => e.preventDefault(), onclick: act }, name);
   const allBtn = tool('all', t('lf.all'), () => tickAll(true));
   const noneBtn = tool('none', t('lf.none'), () => tickAll(false));
@@ -195,7 +212,8 @@ export function pickList(opts) {
   const tools = multiple && all ? h('div', { class: 'lp-tools' }, allBtn, noneBtn, ticked) : null;
   const root = h('div', { class: `lf ${cls}`.trim() }, field, cross);
   const panel = listPanel({ root, anchor: field, testId: testId ? `${testId}-panel` : null, onAway: () => close(panel.el.contains(document.activeElement)) });
-  panel.el.append(search, ...(tools ? [tools] : []), body.el, body.said);
+  const foot = done ? h('div', { class: 'lp-foot' }, h('button', { type: 'button', class: 'btn sm primary', 'data-testid': testId ? `${testId}-done` : null, onclick: () => close(true) }, t('g.done'))) : null;
+  panel.el.append(...[search, tools, body.el, foot, body.said].filter(Boolean));
   root.append(panel.el);
 
   function drawField() {
@@ -203,17 +221,19 @@ export function pickList(opts) {
     const names = (multiple ? value : value ? [value] : []).map((v) => nameFor(v, from));
     // An option with no value ("None") is a choice like another: named as it is.
     const none = !multiple && !value ? from.find((o) => o.value === '') : null;
-    const said = names.join(', ') || none?.label || '';
-    text.textContent = said || placeholder;
-    text.classList.toggle('blank', !said);
-    count.hidden = names.length < 2;
+    const words = said ? said(value) : names.join(', ') || none?.label || '';
+    text.textContent = words || placeholder;
+    text.classList.toggle('blank', !words);
+    if (sized) text.dataset.size = [placeholder, ...from.map((o) => o.short || o.label)].reduce((a, b) => (b.length > a.length ? b : a));
+    count.hidden = !!said || names.length < 2;
     count.textContent = shownNumber(names.length);
-    field.title = said;
+    if (!attrs['data-tip']) field.title = tip || words;
     if (multiple) field.dataset.n = String(value.length);
     else field.dataset.value = value;
     if (cross) cross.hidden = disabled || !names.length;
     root.classList.toggle('has-clear', !!cross && !cross.hidden);
     field.disabled = disabled;
+    onDraw?.(field, value);
   }
   function draw(at) {
     const every = list();
@@ -256,12 +276,20 @@ export function pickList(opts) {
     if (multiple && !given && body.shown.length === 1 && body.shown[0].own) pick(body.shown[0]);
     if (back) field.focus({ preventScroll: true });
     field.setAttribute('aria-expanded', 'false');
-    panel.close();
     drawField();
+    panel.close(back ? 'now' : undefined);
     if (multiple && lazy && value.join('\n') !== before) onChange?.([...value]);
   }
   function pick(o) {
     if (o.disabled) return;
+    if (o.whole) {
+      alone(others(list()));
+      return;
+    }
+    if (multiple && keepOne && value.length === 1 && has(o.value)) {
+      keepOne();
+      return;
+    }
     if (multiple) {
       // What was typed and is not in the list: added (it may hold several), and the search starts again.
       if (o.own) {
@@ -278,6 +306,13 @@ export function pickList(opts) {
     // The field has the focus again first: a page drawn anew by the change finds it there (ui/dom.js, keepFocus).
     close(true);
     if (!same) onChange?.(value, o);
+  }
+  // These values and no other, and the list closed.
+  function alone(values) {
+    const was = value.join('\n');
+    value = [...values];
+    close(true);
+    if (!lazy && value.join('\n') !== was) onChange?.([...value]);
   }
   function tickAll(on) {
     const found = findOptions(list(), find.value).filter((o) => !o.disabled).map((o) => o.value);
@@ -327,9 +362,11 @@ export function pickList(opts) {
     el: root, field, find,
     get value() { return multiple ? [...value] : value; },
     set value(v) {
-      value = multiple ? [...(v || [])] : String(v ?? '');
+      const next = multiple ? [...(v || [])] : String(v ?? '');
+      const same = String(next) === String(value);
+      value = next;
       drawField();
-      if (panel.isOpen) draw('chosen');
+      if (panel.isOpen && !same) draw('chosen');
     },
     setOptions(next) {
       options = next;
@@ -384,14 +421,14 @@ export function textList(opts) {
     panel.place();
     return undefined;
   }
-  function close() {
+  function close(when) {
     input.setAttribute('aria-expanded', 'false');
     input.removeAttribute('aria-activedescendant');
-    panel.close();
+    panel.close(when);
   }
   function pick(o) {
     input.value = o.value;
-    close();
+    close('now');
     input.focus({ preventScroll: true });
     input.dispatchEvent(new Event('input', { bubbles: true }));
     close();
@@ -414,7 +451,7 @@ export function textList(opts) {
     if (e.key === 'Escape') {
       e.preventDefault();
       e.stopPropagation();
-      close();
+      close('now');
     } else if (e.key === 'Enter' && body.active) {
       e.preventDefault();
       e.stopImmediatePropagation();

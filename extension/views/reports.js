@@ -20,7 +20,7 @@ import { missingReasons, confirmMissing } from '../ui/export-scope.js';
 import { saveTables } from '../ui/exports.js';
 import { displayDate, displayDateTime, todayIso, numberFormat, localeOf } from '../lib/format.js';
 import { hrefOf } from '../lib/features.js';
-import { followFullList, fullListNote, fullListStatus, stateSelect, stateLabel } from '../ui/full-list.js';
+import { followFullList, fullListNote, fullListStatus, stateList, stateLabel } from '../ui/full-list.js';
 import { remember, recall, remembers, forgetPrefix } from '../lib/prefs-memory.js';
 import { periodPicker, periodName, periodFileName } from '../ui/period-picker.js';
 import { openPoDrill, drillMeasure } from '../ui/po-drill.js';
@@ -199,8 +199,8 @@ export function renderReports(ctx, root) {
       h('div', { class: 'seg', role: 'group', 'aria-label': t('ov.scope') }, ...SCOPES.map(scopeBtn)),
       coveredChip(ctx, { scope, onChange: render, testId: 'rp-covered' }),
       financeCompanyFilter(ctx, { testId: 'rp-company', onChange: render }),
-      h('label', { class: 'ov-period' }, h('span', { class: 'sr-only' }, t('ov.period')), icon('calendar', { size: 16 }), picker),
-      stateSelect({
+      h('div', { class: 'ov-period' }, icon('calendar', { size: 16 }), picker),
+      stateList({
         testId: 'rp-state', value: state,
         onChange: (next) => {
           state = next;

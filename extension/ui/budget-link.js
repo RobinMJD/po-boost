@@ -2,6 +2,7 @@
 // asked, each part with its fiscal year) or several at once, and the block of the PO's page that says it. A link made here
 // stays in PO Boost and wins over the PO's external reference; nothing is written to Talentia.
 import { h, icon, clear } from './dom.js';
+import { pickList } from './list-field.js';
 import { openModal, toast, busyClick } from './components.js';
 import { createCombobox } from './combobox.js';
 import { t, tn, getLanguage, errorText } from '../lib/i18n.js';
@@ -61,9 +62,10 @@ export function openBudgetLink(ctx, items, { onDone = null, facts = null } = {})
           class: 'input', id: `bb-share-${i}`, inputmode: 'decimal', value: r.text, 'data-testid': `bb-share-${i}`,
           oninput: (e) => { r.text = e.target.value; r.exact = false; r.share = parseUserNumber(r.text, lang) / 100; said(); drawSum(); },
         }), h('span', { 'aria-hidden': 'true' }, '%'), amount)),
-        h('div', { class: 'field' }, h('label', { for: `bb-fy-${i}` }, t('bb.year')), h('select', {
-          class: 'input', id: `bb-fy-${i}`, 'data-testid': `bb-fy-${i}`, onchange: (e) => { r.fy = e.target.value ? Number(e.target.value) : null; },
-        }, h('option', { value: '', selected: r.fy == null }, t('bb.link.autoYear')), ...years.map((y) => h('option', { value: String(y), selected: r.fy === y }, fyName(y))))),
+        h('div', { class: 'field' }, h('label', { for: `bb-fy-${i}` }, t('bb.year')), pickList({
+          id: `bb-fy-${i}`, testId: `bb-fy-${i}`, value: r.fy, onChange: (v) => { r.fy = v ? Number(v) : null; },
+          options: [{ value: '', label: t('bb.link.autoYear') }, ...years.map((y) => ({ value: String(y), label: fyName(y) }))],
+        }).el),
         rows.length > 1 ? h('button', {
           type: 'button', class: 'btn ghost sm bb-part-x', 'aria-label': t('bb.link.removePart'), 'data-tip': t('bb.link.removePart'), 'data-testid': `bb-part-x-${i}`, onclick: () => { rows.splice(i, 1); draw(); },
         }, icon('trash', { size: 15 })) : h('span')));

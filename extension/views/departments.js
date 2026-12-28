@@ -10,6 +10,7 @@
 // Each figure opens its POs (ui/entity-drill.js). A department's page adds its top suppliers, its people (each PO's
 // owner, lib/owner.js) and its POs. It only reads, and works signed out from the ledger (this month's receipts apart).
 import { financeCompanyFilter } from '../ui/companies.js';
+import { pickList } from '../ui/list-field.js';
 import { h, icon, keepFocus } from '../ui/dom.js';
 import { busyClick, toast } from '../ui/components.js';
 import { t, tn, errorText } from '../lib/i18n.js';
@@ -98,18 +99,18 @@ function pageTools(ctx, data, { prefix, render, fullList }) {
     icon('printer', { size: 16 }), t('ov.print'));
   function toolbar(range) {
     const fyStart = financeOf(ctx.settings).fyStart;
-    const select = h('select', {
-      class: 'input', id: `${prefix}-period`, 'data-testid': `${prefix}-period`,
-      onchange: (e) => {
-        data.state.period = e.target.value;
+    const period = pickList({
+      id: `${prefix}-period`, testId: `${prefix}-period`, label: t('ov.period'), sized: true, value: data.state.period,
+      options: PERIODS.map((p) => {
+        const r = periodRange(p, todayIso(), fyStart);
+        return { value: p, label: t(`ov.period.${p}`, { name: r.first ? fyName(r.first, fyStart) : '' }) };
+      }),
+      onChange: (v) => {
+        data.state.period = v;
         sessionStorage.setItem('departments.period', data.state.period);
         render();
       },
-    }, ...PERIODS.map((p) => {
-      const r = periodRange(p, todayIso(), fyStart);
-      return h('option', { value: p }, t(`ov.period.${p}`, { name: r.first ? fyName(r.first, fyStart) : '' }));
-    }));
-    select.value = data.state.period;
+    });
     return h('div', { class: 'ov-toolbar no-print', 'data-testid': `${prefix}-toolbar` },
       // Whose first, then the company (1.74.1: as every list's filters).
       scopeSwitch({
@@ -121,7 +122,7 @@ function pageTools(ctx, data, { prefix, render, fullList }) {
         },
       }),
       financeCompanyFilter(ctx, { testId: `${prefix}-company`, onChange: () => render() }),
-      h('label', { class: 'ov-period' }, h('span', { class: 'sr-only' }, t('ov.period')), icon('calendar', { size: 16 }), select),
+      h('div', { class: 'ov-period' }, icon('calendar', { size: 16 }), period.el),
       h('span', { class: 'ov-span', 'data-testid': `${prefix}-span` }, range.from ? t('ent.dep.span', { from: amounts(ctx).date(range.from), to: amounts(ctx).date(range.to) }) : t('ov.spanAll')));
   }
   return { refresh, print, toolbar };

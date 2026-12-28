@@ -1,11 +1,12 @@
 // The period of the Finance pages (1.66): the presets (lib/insights.js PERIODS: this or last fiscal year, the last 12
 // months, all) or a month, a fiscal quarter or a range of days (lib/insights.js periodOf values: 'm:2026-11',
-// 'q:2026-Q4', 'r:2026-10-01..2026-11-30'), in one select; the month, the quarter or the days chosen beside it.
-//   periodPicker({ value, onChange(next), fyStart, today, testId }): the select (`testId`, its value a preset or the kind
-//     chosen) and, for a kind, its control: `${testId}-month` (a month field), `${testId}-quarter` (a select of quarters),
+// 'q:2026-Q4', 'r:2026-10-01..2026-11-30'), in one list; the month, the quarter or the days chosen beside it.
+//   periodPicker({ value, onChange(next), fyStart, today, testId }): the list (`testId`, its value a preset or the kind
+//     chosen) and, for a kind, its control: `${testId}-month` (a month field), `${testId}-quarter` (a list of quarters),
 //     `${testId}-from` and `${testId}-to` (days). onChange gets a period value, once it is a whole one.
 //   periodName(value, …): how a period is said; periodFileName(value, …): in a file's name.
 import { h, commitWhenWhole } from './dom.js';
+import { pickList } from './list-field.js';
 import { toast } from './components.js';
 import { t, getLanguage } from '../lib/i18n.js';
 import {
@@ -13,7 +14,7 @@ import {
 } from '../lib/insights.js';
 import { displayDate, dateFormat, localeOf, todayIso, isValidIso } from '../lib/format.js';
 
-// Quarters the quarter select offers: this fiscal year's and the two before (any other one kept, once chosen).
+// Quarters the quarter list offers: this fiscal year's and the two before (any other one kept, once chosen).
 const QUARTER_YEARS = 3;
 
 const fyLabel = (first, fyStart) => (fyStart === 1 ? String(first) : `${first}/${String(first + 1).slice(2)}`);
@@ -53,13 +54,11 @@ export function periodPicker({ value, onChange, fyStart = 1, today = todayIso(),
   const lang = getLanguage();
   const p = periodOf(value) || periodOf('fy');
   const kind = p.kind === 'preset' ? p.id : p.kind;
-  const select = h('select', {
-    class: 'input', id: testId, 'data-testid': testId, 'aria-label': label,
-    onchange: (e) => onChange(PERIODS.includes(e.target.value) ? e.target.value : startOf(e.target.value, today, fyStart)),
-  },
-  ...PERIODS.map((id) => h('option', { value: id }, periodName(id, { fyStart, today, lang }))),
-  h('optgroup', { label: t('pp.other') }, ...PERIOD_KINDS.map((k) => h('option', { value: k }, t(`pp.kind.${k}`)))));
-  select.value = kind;
+  const list = pickList({
+    id: testId, testId, label, sized: true, value: kind,
+    options: [...PERIODS.map((id) => ({ value: id, label: periodName(id, { fyStart, today, lang }) })), ...PERIOD_KINDS.map((k) => ({ value: k, label: t(`pp.kind.${k}`), group: t('pp.other') }))],
+    onChange: (v) => onChange(PERIODS.includes(v) ? v : startOf(v, today, fyStart)),
+  });
   const extra = [];
   if (p.kind === 'month') {
     const month = h('input', {
@@ -74,12 +73,10 @@ export function periodPicker({ value, onChange, fyStart = 1, today = todayIso(),
     const quarters = [];
     for (let fy = current; fy > current - QUARTER_YEARS; fy -= 1) for (let q = 4; q >= 1; q -= 1) quarters.push([fy, q]);
     if (!quarters.some(([fy, q]) => fy === p.fy && q === p.q)) quarters.unshift([p.fy, p.q]);
-    const quarter = h('select', {
-      class: 'input pp-extra', id: `${testId}-quarter`, 'data-testid': `${testId}-quarter`, 'aria-label': t('pp.quarter'),
-      onchange: (e) => onChange(e.target.value),
-    }, ...quarters.map(([fy, q]) => h('option', { value: quarterPeriod(fy, q) }, quarterText(fy, q, fyStart))));
-    quarter.value = quarterPeriod(p.fy, p.q);
-    extra.push(quarter);
+    extra.push(pickList({
+      id: `${testId}-quarter`, testId: `${testId}-quarter`, cls: 'pp-extra', label: t('pp.quarter'), sized: true, value: quarterPeriod(p.fy, p.q),
+      options: quarters.map(([fy, q]) => ({ value: quarterPeriod(fy, q), label: quarterText(fy, q, fyStart) })), onChange,
+    }).el);
   } else if (p.kind === 'range') {
     let from = null;
     let to = null;
@@ -98,5 +95,5 @@ export function periodPicker({ value, onChange, fyStart = 1, today = todayIso(),
     for (const el of [from, to]) commitWhenWhole(el, apply, () => [from, to]);
     extra.push(from, h('span', { class: 'pp-dash', 'aria-hidden': 'true' }, '–'), to);
   }
-  return h('span', { class: 'pp', 'data-testid': `${testId}-picker`, 'data-kind': kind }, select, ...extra);
+  return h('span', { class: 'pp', 'data-testid': `${testId}-picker`, 'data-kind': kind }, list.el, ...extra);
 }

@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { startMockTalentia } from '../../mock-talentia/server.mjs';
-import { openPoBoost, until } from '../helpers/e2e.mjs';
+import { openPoBoost, until, pickFrom } from '../helpers/e2e.mjs';
 import { todayIso } from '../../../extension/lib/format.js';
 import { COMPANIES as MOCK_COMPANIES } from '../../../extension/lib/demo/data.js';
 
@@ -38,6 +38,10 @@ const prefs = () => app.evaluate(() => JSON.parse(localStorage.getItem('poBoost.
 // Where the stage tabs are (their row, the first one's left; their counts change their widths).
 const tabsAt = () => app.locator('.orders-head [role="tab"]').evaluateAll((tabs) => tabs.map((tab, i) => Math.round(i ? tab.getBoundingClientRect().top : tab.getBoundingClientRect().left)));
 
+// A company in the list of a company filter ('*': all of them).
+const companyIn = (id, code) => app.getByTestId(`${id}-list`).locator(`[role="option"][data-value="${code}"]`);
+const ticked = async (id, code) => (await companyIn(id, code).getAttribute('aria-selected')) === 'true';
+
 before(async () => {
   mock = await startMockTalentia({ port: 0, autoSignedIn: true });
   await mock.setScenario({ orders: ORDERS, companyChoices: COMPANIES });
@@ -63,14 +67,14 @@ test('Purchase orders: 2 of 3 companies picked, said plainly, kept by the addres
   const pick = app.getByTestId('orders-company');
   await pick.click();
   // Ticks count once the list closes: the list stays as it is meanwhile.
-  await app.getByTestId(`orders-company-${B}`).click();
-  assert.equal(await app.getByTestId('orders-company-all').isChecked(), false);
-  assert.equal(await app.getByTestId('orders-company-all').evaluate((b) => b.indeterminate), true);
+  await companyIn('orders-company', B).click();
+  assert.equal(await ticked('orders-company', '*'), false);
+  assert.equal(await companyIn('orders-company', '*').getAttribute('aria-checked'), 'mixed');
   assert.equal((await listed()).length, 3, 'not yet');
   await shot('m1-orders-picking');
   await app.getByTestId('orders-company-done').click();
   await until(async () => (await listed()).join() === '97601,97603');
-  assert.equal(await app.getByTestId('orders-company-menu').isHidden(), true);
+  assert.equal(await app.getByTestId('orders-company-panel').isHidden(), true);
   assert.equal(await pick.getAttribute('data-value'), `${A},${C}`);
   assert.equal((await pick.innerText()).trim(), `${A}, ${C}`);
   assert.ok((await pick.getAttribute('aria-label')).endsWith(`${labelOf(A)}, ${labelOf(C)}`), await pick.getAttribute('aria-label'));
@@ -91,7 +95,7 @@ test('Purchase orders: 2 of 3 companies picked, said plainly, kept by the addres
 
   // Escape closes it, counting what is ticked.
   await app.getByTestId('orders-company').click();
-  await app.getByTestId(`orders-company-${B}`).click();
+  await companyIn('orders-company', B).click();
   await app.keyboard.press('Escape');
   await until(async () => (await listed()).length === 3);
   assert.equal(await app.getByTestId('orders-company').getAttribute('data-value'), '', 'all three: all');
@@ -114,7 +118,7 @@ test('a choice an earlier version kept (one company) reads as a list of one', as
   assert.deepEqual(kept['orders.company'], [B]);
   assert.equal(kept['finance.company'], undefined);
   await app.getByTestId('orders-company').click();
-  await app.getByTestId('orders-company-all').click();
+  await companyIn('orders-company', '*').click();
   await until(async () => (await listed()).length === 3);
   assert.deepEqual(scriptErrors, []);
 });
@@ -122,13 +126,13 @@ test('a choice an earlier version kept (one company) reads as a list of one', as
 test('Finance overview: 2 of 3 companies counted, kept by a reload', async () => {
   await app.getByTestId('nav-overview').click();
   await app.getByTestId('ov-scope-all').click();
-  await app.getByTestId('ov-period').selectOption('all');
+  await pickFrom(app.getByTestId('ov-period'), 'all');
   const ordered = () => app.getByTestId('ov-kpi-ordered').getAttribute('data-value');
   await until(async () => (await ordered()) === '7000');
   const pick = app.getByTestId('ov-company');
   assert.equal((await pick.innerText()).trim(), 'All companies');
   await pick.click();
-  await app.getByTestId(`ov-company-${C}`).click();
+  await companyIn('ov-company', C).click();
   await app.getByTestId('ov-company-done').click();
   await until(async () => (await ordered()) === '3000');
   assert.equal((await app.getByTestId('ov-company').innerText()).trim(), `${A}, ${B}`);
@@ -143,7 +147,7 @@ test('Finance overview: 2 of 3 companies counted, kept by a reload', async () =>
   await app.getByTestId('nav-analysis').click();
   assert.equal(await app.getByTestId('ana-company').getAttribute('data-value'), `${A},${B}`);
   await app.getByTestId('ana-company').click();
-  await app.getByTestId('ana-company-all').click();
+  await companyIn('ana-company', '*').click();
   await until(async () => (await app.getByTestId('ana-company').getAttribute('data-value')) === '');
   assert.equal((await prefs())['finance.company'], undefined);
   assert.deepEqual(scriptErrors, []);

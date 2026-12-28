@@ -5,7 +5,7 @@
 import { h, icon, debounce } from './dom.js';
 import { pickList, textList } from './list-field.js';
 import { openModal, confirmDialog, toast, busyClick, dataWait } from './components.js';
-import { t, tn, getLanguage, errorText } from '../lib/i18n.js';
+import { t, tn, getLanguage } from '../lib/i18n.js';
 import { ATTRIBUTE_KINDS, ATTRIBUTE_LIMITS, nameIn, valueFor, shownValue, splitValues, joinValues, foldValue, periodRangeOf, periodText, periodLine, ownAttribute, personValue } from '../lib/attribute-defs.js';
 import { canHoldOwnerText } from '../lib/owner.js';
 import { displayDateTime } from '../lib/format.js';

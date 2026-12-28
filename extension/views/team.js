@@ -9,6 +9,7 @@
 // Mine (the user's own, covered for, managed, owned) or everyone's Talentia's lists show, and one department. Reads only
 // what PO Boost already holds (Talentia's lists, VDoc for the POs in approval).
 import { guideLink } from '../ui/guide-link.js';
+import { pickList } from '../ui/list-field.js';
 import { h, icon, keepFocus } from '../ui/dom.js';
 import { busyClick, toast, dataWait } from '../ui/components.js';
 import { t, tn, getLanguage, errorText } from '../lib/i18n.js';
@@ -180,19 +181,18 @@ export function renderTeam(ctx, root) {
         render();
       },
     }, t(`ov.scope.${id}`));
-    const deptSelect = h('select', {
-      class: 'input', id: 'team-dept', 'data-testid': 'team-dept',
-      onchange: (e) => {
-        dept = e.target.value;
+    const deptList = pickList({
+      id: 'team-dept', testId: 'team-dept', sized: true, value: depts.includes(dept) ? dept : '', options: [{ value: '', label: t('tm.allDepts') }, ...depts.map((d) => ({ value: d, label: d }))],
+      onChange: (v) => {
+        dept = v;
         selected = new Set();
         remember('team.dept', dept || null);
         render();
       },
-    }, h('option', { value: '' }, t('tm.allDepts')), ...depts.map((d) => h('option', { value: d }, d)));
-    deptSelect.value = depts.includes(dept) ? dept : '';
+    });
     return h('div', { class: 'toolbar team-toolbar no-print' }, tabs,
       h('div', { class: 'seg', role: 'group', 'aria-label': t('ov.scope') }, scopeBtn('mine'), scopeBtn('all')),
-      h('label', { class: 'ana-field', for: 'team-dept' }, t('rp.col.department'), deptSelect));
+      h('div', { class: 'ana-field' }, h('label', { for: 'team-dept' }, t('rp.col.department')), deptList.el));
   }
 
   function setTab(id, { focus = false } = {}) {

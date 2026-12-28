@@ -179,3 +179,40 @@ test('never cut: under its field or over it, inside the window, in a narrow one 
   await app.setViewportSize(size);
   assert.deepEqual(errors, []);
 });
+
+test('a page drawn again while one of its lists is open: once it closes, once, with the latest; the focus stays on the list', { timeout: 60000 }, async () => {
+  await app.evaluate(async () => {
+    window.__lists?.modal.close();
+    const { pickList } = await import(chrome.runtime.getURL('ui/list-field.js'));
+    const { h, keepFocus } = await import(chrome.runtime.getURL('ui/dom.js'));
+    const root = h('div', { 'data-testid': 'page' });
+    const out = { drawn: 0, chosen: 'V-0', remove: () => root.remove() };
+    const options = Array.from({ length: 20 }, (_, i) => ({ value: `V-${i}`, label: `Value ${i}` }));
+    const draw = () => {
+      out.drawn += 1;
+      root.replaceChildren(pickList({ testId: 'again', options, value: out.chosen, onChange: (v) => { out.chosen = v; out.redraw(); } }).el);
+    };
+    out.redraw = () => keepFocus(root, draw);
+    document.querySelector('[data-testid="setup"] .modal-body').prepend(root);
+    draw();
+    window.__again = out;
+  });
+  const drawn = () => app.evaluate(() => window.__again.drawn);
+  await T('lists').waitFor({ state: 'detached' });
+  await T('again').click();
+  await type('value 1');
+  await app.evaluate(() => { window.__again.redraw(); window.__again.redraw(); });
+  assert.equal(await drawn(), 1, 'not under the user');
+  assert.equal(await T('again-find').inputValue(), 'value 1');
+  await key('Escape');
+  await until(async () => (await drawn()) === 2, { what: 'drawn once it is closed' });
+  assert.equal(await focused(), 'again');
+  // A choice that draws the page again shows it, the focus back on the field.
+  await key('Enter');
+  await type('value 7');
+  await key('Enter');
+  await until(async () => (await value('again')) === 'V-7');
+  assert.equal(await focused(), 'again');
+  await app.evaluate(() => window.__again.remove());
+  assert.deepEqual(errors, []);
+});

@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { startMockTalentia } from '../../mock-talentia/server.mjs';
-import { openPoBoost, until } from '../helpers/e2e.mjs';
+import { openPoBoost, until, pickFrom } from '../helpers/e2e.mjs';
 import { todayIso } from '../../../extension/lib/format.js';
 
 let mock;
@@ -60,7 +60,7 @@ async function closePo(page) {
 async function fiscalYearStart(ahead) {
   await app.getByTestId('nav-settings').click();
   await app.getByTestId('settings-tab-receipts').click();
-  await app.getByTestId('pref-fy-start').selectOption(String(((new Date().getMonth() + ahead) % 12) + 1));
+  await pickFrom(app.getByTestId('pref-fy-start'), String(((new Date().getMonth() + ahead) % 12) + 1));
   await app.getByTestId('nav-orders').click();
   await app.getByTestId('stage-active').click();
   await activeRow('97811').waitFor({ timeout: 30000 });

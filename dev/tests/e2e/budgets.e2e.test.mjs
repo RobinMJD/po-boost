@@ -120,7 +120,7 @@ afterEach(async () => {
 test('each budget line with its budget or latest forecast, what is ordered, received and left; its POs; those to link', async () => {
   await goTo('budgets');
   await row('BL-00002').waitFor({ timeout: 20000 });
-  assert.equal(await id('bb-year').inputValue(), year);
+  assert.equal(await id('bb-year').getAttribute('data-value'), year);
   // The PO whose lines go to two budget lines is split once its lines are read.
   await until(async () => (await kpi('ordered')) === 180440, { what: 'the POs and their lines read', timeout: 60000 });
   assert.deepEqual([await kpi('base'), await kpi('received'), await kpi('left'), await kpi('unlinked')], [163000, 117500, 45500, 132850]);
@@ -298,7 +298,7 @@ test('a CSV file\'s separator and encoding: said as found, changed by hand with 
   await summary.click();
   assert.match(await sample.innerText(), /Réseau “Nord”/);
   const choose = async (part, label, seen) => {
-    await dialog.getByTestId(`bb-read-${part}`).selectOption({ label });
+    await pickFrom(dialog.getByTestId(`bb-read-${part}`), { label });
     await until(async () => seen.test(await sample.innerText()), { what: `${part} ${label}` });
   };
   await choose('encoding', 'Western European (Windows-1252)', /RŽseau/);
@@ -438,7 +438,7 @@ test('a company picked in the Finance filter: a budget line has the same figures
   const pick = async (choice) => {
     await goTo('overview');
     await id('ov-company').click({ timeout: 20000 });
-    await id(`ov-company-${choice}`).click();
+    await (choice === 'all' ? id('ov-company-list').locator('[data-value="*"]') : id(`ov-company-${choice}`)).click();
   };
   const all = await seen();
   assert.equal(await id('rp-budgets').getByTestId('bb-every-company').count(), 0, 'no company picked: nothing to say');

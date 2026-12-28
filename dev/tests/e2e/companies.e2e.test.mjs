@@ -9,7 +9,7 @@ import { mkdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { startMockTalentia } from '../../mock-talentia/server.mjs';
 import { unzip } from '../helpers/unzip.mjs';
-import { openPoBoost, until } from '../helpers/e2e.mjs';
+import { openPoBoost, until, pickFrom } from '../helpers/e2e.mjs';
 import { todayIso } from '../../../extension/lib/format.js';
 
 let mock;
@@ -49,6 +49,10 @@ function rowsOf(xml) {
 }
 const listed = () => app.getByTestId('talentia-table').locator('tr[data-po]').evaluateAll((rows) => rows.map((r) => r.dataset.po).sort());
 
+// A company in the list of a company filter ('*': all of them).
+const companyIn = (id, code) => app.getByTestId(`${id}-list`).locator(`[role="option"][data-value="${code}"]`);
+const ticked = async (id, code) => (await companyIn(id, code).getAttribute('aria-selected')) === 'true';
+
 before(async () => {
   mock = await startMockTalentia({ port: 0, autoSignedIn: true });
   await mock.setScenario({ orders: ORDERS, companyChoices: ['999001', '999002'] });
@@ -86,8 +90,8 @@ test('every company offered by default: the lists show each PO\'s company and fi
   const pick = app.getByTestId('orders-company');
   assert.equal(await pick.innerText(), '', 'no text, only its icon');
   await pick.click();
-  assert.equal(await app.getByTestId('orders-company-all').isChecked(), true);
-  assert.equal(await app.getByTestId('orders-company-999002').isChecked(), true, 'all: each ticked');
+  assert.equal(await ticked('orders-company', '*'), true);
+  assert.equal(await ticked('orders-company', '999002'), true, 'all: each ticked');
   await app.getByTestId('orders-company-only-999002').click();
   await until(async () => (await listed()).join() === '97502,97503');
   assert.equal(await pick.getAttribute('data-value'), '999002');
@@ -95,12 +99,12 @@ test('every company offered by default: the lists show each PO\'s company and fi
   assert.match(await pick.getAttribute('title'), /999002/);
   await shot('c2-company-filter');
   await pick.click();
-  assert.equal(await app.getByTestId('orders-company-999001').isChecked(), false);
-  assert.equal(await app.getByTestId('orders-company-999002').isChecked(), true);
+  assert.equal(await ticked('orders-company', '999001'), false);
+  assert.equal(await ticked('orders-company', '999002'), true);
   // The last one ticked stays ticked.
-  await app.getByTestId('orders-company-999002').click();
-  assert.equal(await app.getByTestId('orders-company-999002').isChecked(), true);
-  await app.getByTestId('orders-company-all').click();
+  await companyIn('orders-company', '999002').click();
+  assert.equal(await ticked('orders-company', '999002'), true);
+  await companyIn('orders-company', '*').click();
   await until(async () => (await listed()).length === 3);
   assert.equal(await pick.getAttribute('data-value'), '');
 
@@ -134,7 +138,7 @@ test('the export holds every company\'s POs with their company, and the currency
 test('Finance counts every company listed, or one; a company unticked leaves the lists', async () => {
   await app.getByTestId('nav-overview').click();
   await app.getByTestId('ov-scope-all').click();
-  await app.getByTestId('ov-period').selectOption('all');
+  await pickFrom(app.getByTestId('ov-period'), 'all');
   const ordered = () => app.getByTestId('ov-kpi-ordered').getAttribute('data-value');
   await until(async () => (await ordered()) === '26000');
   assert.match(await app.getByTestId('ov-company-note').innerText(), /each company's currency/);
@@ -144,7 +148,7 @@ test('Finance counts every company listed, or one; a company unticked leaves the
   assert.equal(await app.getByTestId('ov-company-note').count(), 0, 'one company: its currency');
   await shot('c4-finance-company');
   await app.getByTestId('ov-company').click();
-  await app.getByTestId('ov-company-all').click();
+  await companyIn('ov-company', '*').click();
   await until(async () => (await ordered()) === '26000');
 
   // Company 999002 unticked: the lists read again without it, and no Company column any more.

@@ -3,6 +3,7 @@
 // write to this browser's storage, made from what it holds at that moment (another PO Boost tab may have changed it); the
 // lists follow through store.onChange.
 import { h, icon, keepFocus } from './dom.js';
+import { textList } from './list-field.js';
 import { busyClick, toast, promptDialog, confirmDialog, attachMenu } from './components.js';
 import { t, tn, errorText } from '../lib/i18n.js';
 import * as store from '../lib/store.js';
@@ -12,7 +13,6 @@ import {
 } from '../lib/marks.js';
 
 export const readMarks = async () => marksOf(await store.get(store.KEYS.marks, null));
-let editors = 0;
 // One change to the marks, from what is stored now; resolves to the marks written.
 // Changes the favorites and tags as stored now (another tab may have changed them); resolves to what was written.
 export const writeMarks = (change) => write(change);
@@ -187,7 +187,6 @@ export function markEditor(order, { compact = false } = {}) {
   let adding = false;
   let busy = false;
   let disposed = false;
-  const listId = `mk-tags-${++editors}`;
 
   function render(focus = null) {
     if (disposed) return;
@@ -271,10 +270,11 @@ export function markEditor(order, { compact = false } = {}) {
   // Type a name: an existing tag is taken as it is, a new one is created; Enter adds, Escape cancels.
   function adder() {
     const onPo = new Set(markOf(marks, order)?.tags || []);
-    const input = h('input', {
-      class: 'input', type: 'text', maxlength: String(MARK_LIMITS.tagName * 2), list: listId, autocomplete: 'off', placeholder: t('mk.tagPlaceholder'),
-      'aria-label': t('mk.tagPlaceholder'), 'data-testid': 'po-tag-input',
+    const list = textList({
+      testId: 'po-tag-input', label: t('mk.tagPlaceholder'), placeholder: t('mk.tagPlaceholder'), attrs: { maxlength: String(MARK_LIMITS.tagName * 2) },
+      options: marks.tags.filter((tg) => !onPo.has(tg.id)).map((tg) => ({ value: tg.name, label: tg.name })),
     });
+    const { input } = list;
     const error = h('span', { class: 'mk-error', role: 'alert', 'data-testid': 'po-tag-error', hidden: true });
     const addBtn = h('button', { type: 'button', class: 'btn sm primary', 'data-testid': 'po-tag-save', disabled: true, onclick: busyClick(add) }, t('mk.add'));
     const cancelBtn = h('button', { type: 'button', class: 'btn sm', 'data-testid': 'po-tag-cancel', onclick: () => close() }, t('g.cancel'));
@@ -350,7 +350,7 @@ export function markEditor(order, { compact = false } = {}) {
           if (!addBtn.disabled) addBtn.click();
         }
       },
-    }, input, h('datalist', { id: listId }, ...marks.tags.filter((tg) => !onPo.has(tg.id)).map((tg) => h('option', { value: tg.name }))), addBtn, cancelBtn, error);
+    }, list.el, addBtn, cancelBtn, error);
     return box;
   }
 

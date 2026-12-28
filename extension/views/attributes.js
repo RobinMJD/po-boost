@@ -8,7 +8,6 @@
 // (ui/attribute-job.js). Importing them from a file: ui/attribute-import.js.
 import { h, icon, keepFocus, debounce } from '../ui/dom.js';
 import { pickList } from '../ui/list-field.js';
-import { afterList } from '../ui/list-panel.js';
 import { confirmDialog, toast } from '../ui/components.js';
 import { exportButton } from '../ui/exports.js';
 import { t, tn, getLanguage } from '../lib/i18n.js';
@@ -49,8 +48,7 @@ export function renderAttributes(ctx, root) {
   const page = h('div', { class: 'at-page', 'data-testid': 'attributes' });
   root.append(page);
   const draw = () => { if (!destroyed) keepFocus(page, paint); };
-  // Waits while a list is open: drawn anew under it, it would close on the user.
-  const redraw = debounce(() => afterList(page, draw), 120);
+  const redraw = debounce(draw, 120);
 
   // ---------------------------------------------------------------- the POs
 

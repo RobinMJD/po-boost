@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { startMockTalentia } from '../../mock-talentia/server.mjs';
-import { openPoBoost, until } from '../helpers/e2e.mjs';
+import { openPoBoost, until, pickFrom } from '../helpers/e2e.mjs';
 import { CHAPTER_IDS } from '../../../extension/lib/guide.js';
 
 let mock;
@@ -89,7 +89,7 @@ test('the timings come from the settings now', async () => {
   assert.match(await app.locator('[data-section="year"]').innerText(), /Finance books them on day 1 of the next month/);
   await app.getByTestId('nav-settings').click();
   await app.getByTestId('settings-tab-receipts').click();
-  await app.getByTestId('pref-validation-day').selectOption('5');
+  await pickFrom(app.getByTestId('pref-validation-day'), '5');
   await app.getByTestId('nav-guide').click();
   await app.getByTestId('guide-toc-timings').click();
   await until(async () => /Finance books them on day 5 of the next month/.test(await app.locator('[data-section="year"]').innerText()), { what: 'day 5' });

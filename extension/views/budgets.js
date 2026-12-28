@@ -9,6 +9,7 @@
 // POs come from the ledger (lib/ledger.js), their lines from Talentia, read when asked for here (about 4 s each) or when a
 // PO is opened. Everything stays in this browser; nothing is written to Talentia.
 import { h, icon, keepFocus } from '../ui/dom.js';
+import { pickList } from '../ui/list-field.js';
 import { toast } from '../ui/components.js';
 import { rowMenu, followRowMenu } from '../ui/row-menu.js';
 import { createSorter } from '../ui/sort.js';
@@ -115,10 +116,10 @@ export function renderBudgets(ctx, root) {
     return h('div', { class: 'page-head bl-head' },
       h('div', { class: 'grow' },
         h('div', { class: 'bl-titleline' }, h('h1', { class: 'bl-title' }, t('nav.budgets')),
-          v ? h('select', {
-            class: 'input sm bl-year', id: 'bb-fy', 'aria-label': t('bb.fy'), 'data-testid': 'bb-year',
-            onchange: (e) => { fy = Number(e.target.value); shown.lines = STEP; shown.toLink = STEP; link.picked.clear(); render(); },
-          }, ...years.map((y) => h('option', { value: String(y), selected: y === fy }, t('bb.fyOf', { fy: fyName(y) })))) : null),
+          v ? pickList({
+            id: 'bb-fy', testId: 'bb-year', cls: 'bl-year', label: t('bb.fy'), sized: true, value: fy, options: years.map((y) => ({ value: String(y), label: t('bb.fyOf', { fy: fyName(y) }) })),
+            onChange: (v) => { fy = Number(v); shown.lines = STEP; shown.toLink = STEP; link.picked.clear(); render(); },
+          }).el : null),
         h('p', null, t('bb.lead'))),
       h('div', { class: 'head-actions no-print' },
         guide ? guideButton(() => openArticleGuide(guide, { labels: guideLabels(ctx.config?.org) }), { testId: 'bl-guide', cls: 'btn' }) : null,

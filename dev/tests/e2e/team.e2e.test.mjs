@@ -9,7 +9,7 @@ import { mkdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { startMockTalentia } from '../../mock-talentia/server.mjs';
 import { unzip } from '../helpers/unzip.mjs';
-import { openPoBoost, localDay, until } from '../helpers/e2e.mjs';
+import { openPoBoost, localDay, until, pickFrom } from '../helpers/e2e.mjs';
 import { closingOf } from '../../../extension/lib/team.js';
 
 let mock;
@@ -160,7 +160,7 @@ test('month-end board: the month being closed and its deadline, each person\'s r
   assert.equal(await app.evaluate(() => JSON.parse(localStorage.getItem('poBoost.prefs'))['team.scope']), 'mine', 'kept across sessions');
   await app.getByTestId('team-scope-all').click();
   // One department.
-  await app.getByTestId('team-dept').selectOption('IT_INFRA');
+  await pickFrom(app.getByTestId('team-dept'), 'IT_INFRA');
   await waitUntil(() => document.querySelector('[data-testid="team-kpi-todo"]')?.dataset.count === '1');
   assert.deepEqual(await rows('team-people'), ['bdurand']);
   // Kept when coming back to the page (1.93.1).
@@ -168,9 +168,9 @@ test('month-end board: the month being closed and its deadline, each person\'s r
   await app.getByTestId('team').waitFor({ state: 'detached' });
   await app.evaluate(() => { location.hash = '#team'; });
   await app.getByTestId('team-people').waitFor();
-  assert.equal(await app.getByTestId('team-dept').inputValue(), 'IT_INFRA');
+  assert.equal(await app.getByTestId('team-dept').getAttribute('data-value'), 'IT_INFRA');
   assert.deepEqual(await rows('team-people'), ['bdurand']);
-  await app.getByTestId('team-dept').selectOption('');
+  await pickFrom(app.getByTestId('team-dept'), '');
   await waitUntil(() => document.querySelector('[data-testid="team-kpi-todo"]')?.dataset.count === '4');
   assert.deepEqual(await auditUi(), [], 'month-end board');
   await shot('team-month');
