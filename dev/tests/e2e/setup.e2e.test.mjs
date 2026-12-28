@@ -1,5 +1,5 @@
 // End-to-end test of the setup (1.64): a PO Boost without organization settings asks for them at first start (the
-// configuration link, else a file, copied text, the addresses typed in, or the demo), shows them before using them, then
+// configuration link, else a file, copied text or the addresses typed in; or the demo), shows them before using them, then
 // starts with them; Settings & help shows them, exports them for colleagues and changes them. Against the local Talentia
 // mock, in Chrome for Testing.
 import { test, before, after } from 'node:test';
@@ -57,12 +57,12 @@ test('first start without organization settings: the link first, other ways belo
   await pressHandled(app, 'Escape');
   assert.equal(await setup.count(), 1);
   assert.equal(await setup.getByTestId('modal-close').isVisible(), false);
-  // Step 1 of 2: the link, with the focus; everything else folded.
+  // Step 1 of 2: the link, with the focus; every other way folded.
   const stepsNow = () => setup.getByTestId('setup-steps').locator('li').evaluateAll((els) => els.map((e) => e.dataset.state));
   assert.deepEqual(await stepsNow(), ['current', 'todo']);
   assert.equal(await setup.locator('[aria-current="step"]').getAttribute('data-step'), '1');
   await app.waitForFunction(() => document.activeElement?.dataset.testid === 'setup-url');
-  for (const id of ['setup-drop', 'setup-paste', 'setup-choice-myself', 'setup-choice-demo']) assert.equal(await setup.getByTestId(id).isVisible(), false, id);
+  for (const id of ['setup-drop', 'setup-paste', 'setup-choice-myself']) assert.equal(await setup.getByTestId(id).isVisible(), false, id);
   // In French, then English again.
   await setup.getByTestId('setup-lang-fr').click();
   await setup.getByText('Configurer PO Boost').waitFor();
@@ -71,7 +71,7 @@ test('first start without organization settings: the link first, other ways belo
   await setup.getByText('Set up PO Boost').waitFor();
   await app.setViewportSize({ width: 1440, height: 1000 });
   await otherWays(setup);
-  for (const id of ['setup-drop', 'setup-paste', 'setup-choice-myself', 'setup-choice-demo']) assert.equal(await setup.getByTestId(id).isVisible(), true, id);
+  for (const id of ['setup-drop', 'setup-paste', 'setup-choice-myself']) assert.equal(await setup.getByTestId(id).isVisible(), true, id);
   await shot('v196-setup-1');
 
   // A file that is not settings: said, nothing used.
@@ -339,14 +339,25 @@ test('another Talentia, the demo in between: what PO Boost kept of the first one
     return app.getByTestId('setup');
   };
   // To the demo: nothing of the organization's is cleared, its address remembered.
+  // It would replace the organization's settings: asked first, and nothing changes until then.
+  const inUse = () => app.evaluate(() => chrome.storage.local.get(['orgSettings', 'orgLayers', 'orgLinks']));
+  const before = await inUse();
   let setup = await change();
-  await (await otherWays(setup)).getByTestId('setup-choice-demo').click();
+  await setup.getByTestId('setup-choice-demo').click();
+  await setup.getByTestId('setup-demo-replaces').filter({ hasText: /replaces your organization’s settings[\s\S]*link and its key/ }).waitFor();
+  assert.deepEqual(await inUse(), before);
+  await setup.getByTestId('setup-keep').click();
+  await setup.waitFor({ state: 'detached' });
+  assert.deepEqual(await inUse(), before);
+  await app.getByTestId('org-change').click();
+  await setup.getByTestId('setup-choice-demo').click();
   await setup.getByTestId('setup-review').waitFor();
   await applyAndLoad(setup.getByTestId('setup-use'));
   let now = await kept();
   assert.deepEqual([!!now.poOwnerCache, !!now.peopleRead, now.orgDataOrigin], [true, true, mock.url]);
   // From the demo to another Talentia: cleared.
   setup = await change();
+  assert.equal(await setup.getByTestId('setup-choice-demo').count(), 0, 'in the demo already');
   await (await otherWays(setup)).getByTestId('setup-choice-myself').click();
   const other = mock.url.replace('127.0.0.1', 'localhost');
   await setup.getByTestId('setup-f-talentia').fill(`${other}/talentiaAuth/sso/acme/login?url=x`);

@@ -43,7 +43,8 @@ Screenshots use the built-in demo: every name, supplier and amount is made up.
 2. Click its toolbar icon. PO Boost opens in a full browser tab.
 3. **Set it up for your organization** (asked once in two steps, changed later in *Settings & help → Organization*):
    - **Configuration link** (recommended): the link your organization gives you, with its key if the settings are encrypted. PO Boost then keeps the settings up to date by itself.
-   - **Other ways**: a settings file, copied text, your Talentia Finance (and VDoc) addresses typed in, or a demo with made-up data in which nothing is sent anywhere.
+   - **Other ways**: a settings file, copied text, or your Talentia Finance (and VDoc) addresses typed in.
+   - **Try it with made-up data**: on the same screen, **Start the demo** opens the built-in demo in one click; nothing is sent anywhere.
 
    PO Boost shows the settings before it uses them; your browser then asks to let it reach those addresses, and no others.
 4. Choose the simplified or the advanced view (and your role: creating and receiving, monitoring, or both), then **Sign in**: Talentia's sign-in opens in a background tab of a "PO Boost" group and closes once Talentia Finance answers.

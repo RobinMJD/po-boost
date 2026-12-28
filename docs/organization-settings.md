@@ -6,7 +6,7 @@ PO Boost works from one set of **organization settings** (the format: [README](.
 
 At first start, and from *Settings & help → Organization → Add or replace settings…*, the setup has two steps (1.96):
 
-1. **Settings**: the **configuration link** (`https://`), the main way. Under **Other ways**: a file, copied text (512 KB at most each), the addresses typed in, or the demo. Encrypted settings, wherever they come from, ask for their key next.
+1. **Settings**: the **configuration link** (`https://`), the main way. Under **Other ways**: a file, copied text (512 KB at most each), or the addresses typed in. Encrypted settings, wherever they come from, ask for their key next.
 2. **Check**: the organization and revision, whether the settings are encrypted and signed and whether they update by themselves, the addresses used, what turns on (first start) or what changes, with every value folded under *All the details*. Then **Start** (first start), **Apply** or **Keep current** (Settings & help).
 
 With settings in use, the review offers **Replace all** or **Add on top** for whole settings; settings holding only some parts (a service's, say) are always added on top. PO Boost never shows the settings' raw text: pasted text says what was recognised, or what is wrong.

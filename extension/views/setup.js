@@ -1,7 +1,8 @@
 // The setup (1.64): the organization settings PO Boost works with (lib/org-config.js), asked for at first start and
-// changed from Settings & help. Two steps (1.96): the configuration link, which keeps itself up to date, with every other way
-// folded under it (a file, pasted text, the addresses typed in, the demo), then what will be used. Encrypted settings ask
-// for their key in between. Settings may also be added on top of those in use (lib/org-merge.js). They are shown before
+// changed from Settings & help. Two steps (1.96): the configuration link, which keeps itself up to date, with the demo
+// below it and every other way folded (a file, pasted text, the addresses typed in), then what will be used. Encrypted
+// settings ask for their key in between; the demo starts at once, unless it would replace an organization's settings.
+// Settings may also be added on top of those in use (lib/org-merge.js). They are shown before
 // they are used, never as raw text; the browser then asks to let PO Boost reach those addresses (nothing else).
 import { h, icon, logo } from '../ui/dom.js';
 import { openModal, toast } from '../ui/components.js';
@@ -132,7 +133,7 @@ export function openSetup({
   const STEPS = ['input', 'review'];
 
   function draw() {
-    m.setTitle(step === 'review' ? t('setup.review.title') : t('setup.title'));
+    m.setTitle(step === 'review' && !pending.demo ? t('setup.review.title') : t('setup.title'));
     const body = step === 'review' ? review() : view === 'manual' ? manualForm() : view === 'key' ? keyPane() : linkPane();
     m.setContent(h('div', { class: 'wl setup-body', 'data-step': step, 'data-view': view, 'data-action': action }, top(), steps(), problemsBox(), body, fileInput));
     // Each new screen: its heading has the focus (read first by a screen reader), or its only field; a redraw keeps it.
@@ -240,28 +241,35 @@ export function openSetup({
     pasteWay.querySelector('.grow').append(paste, ...(known ? [h('div', { class: 'banner ok setup-recognised', role: 'status', 'data-testid': 'setup-recognised' }, icon('checkCircle'),
       h('span', { class: 'grow' }, t('cfg.recognised'), ' ', h('b', null, nameOf(known.raw))),
       h('button', { type: 'button', class: 'btn primary sm', 'data-testid': 'setup-paste-next', onclick: () => toReview() }, t('setup.next'), icon('chevronRight', { size: 16 })))] : []));
+    // In sight at first start (1.96): who has no organization settings, as the Store's testers, tries PO Boost with it.
+    const demo = current?.demo ? null : way('demo', 'sparkles', t('setup.demo.text'), h('button', { type: 'button', class: 'btn', 'data-testid': 'setup-choice-demo', disabled: busy, onclick: startDemo }, t('setup.demo.btn')));
+    demo?.classList.add('setup-demo');
     return h('div', { class: 'setup-input' },
       ...stepTitle(t(using ? 'cfg.link.titleChange' : 'cfg.link.title'), t('cfg.link.text')),
       given() ? h('div', { class: 'banner info', 'data-testid': 'setup-given' }, icon('info'), h('span', { class: 'grow' }, t('cfg.given.filled'))) : null,
       h('div', { class: 'field setup-link' }, h('label', { for: 'setup-url' }, t('cfg.link.label')), urlInput,
         h('div', { class: 'help', id: 'setup-url-help' }, t('cfg.link.help'))),
       foot(nextBtn(loadUrl)),
+      demo,
       h('details', { class: 'setup-other', 'data-testid': 'setup-other', open: otherOpen || null, ontoggle: (e) => { otherOpen = e.target.open; } },
         h('summary', { 'data-testid': 'setup-other-toggle' }, icon('chevronRight', { size: 16 }), h('span', null, h('b', null, t('cfg.other')), ' ', h('span', { class: 'muted' }, t('cfg.other.text')))),
         file, pasteWay,
-        way('manual', 'edit', t('setup.manual.text'), h('button', { type: 'button', class: 'btn', 'data-testid': 'setup-choice-myself', disabled: busy, onclick: () => go('manual') }, t('setup.manual.btn'))),
-        way('demo', 'sparkles', t('setup.demo.text'), h('button', { type: 'button', class: 'btn', 'data-testid': 'setup-choice-demo', disabled: busy, onclick: startDemo }, t('setup.demo.btn')))),
+        way('manual', 'edit', t('setup.manual.text'), h('button', { type: 'button', class: 'btn', 'data-testid': 'setup-choice-myself', disabled: busy, onclick: () => go('manual') }, t('setup.manual.btn')))),
       h('p', { class: 'wl-foot', 'data-testid': 'setup-foot' }, icon('info', { size: 14 }), h('span', null, t('setup.foot')), askNewLink(problems) ? null : contactButton(using, { testId: 'setup-contact', cls: 'link-btn' })));
   }
 
   // "ACME, revision 4" for settings read.
   const nameOf = (raw) => [raw.name || t('cfg.noName'), raw.revision != null ? t('cfg.revision', { n: raw.revision }) : null].filter(Boolean).join(', ');
 
-  // The demo's settings come from its copy of Talentia, read from the package (lib/demo/engine.js).
+  // The demo's settings come from its copy of Talentia, read from the package (lib/demo/engine.js). Used at once, unless an
+  // organization's are in use, here or saved by another tab meanwhile: reviewed first then.
   async function startDemo() {
     if (busy) return;
     busy = true;
+    let replaces = !!using;
     try {
+      const stored = storedOrgSettings((await globalThis.chrome.storage.local.get(ORG_KEY))[ORG_KEY], { insecure: INSECURE });
+      replaces ||= !!stored && !stored.demo;
       pending = demoOrgSettings(await (await import('../lib/demo/engine.js')).demoOrganization());
     } catch {
       pending = null;
@@ -272,8 +280,9 @@ export function openSetup({
     got = null;
     moved = [];
     problems = [];
+    if (!replaces) return use();
     step = 'review';
-    draw();
+    return draw();
   }
 
   function onDrop(e) {
@@ -443,15 +452,29 @@ export function openSetup({
     toReview();
   }
 
+  // ---- 2 · the demo instead of an organization's settings: what it costs, then a choice
+  function demoReview() {
+    return h('div', { class: 'setup-review', 'data-testid': 'setup-review' },
+      ...stepTitle(t('setup.demo.ask')),
+      h('div', { class: 'banner warn', role: 'status', 'data-testid': 'setup-demo-replaces' }, icon('alert'), h('span', { class: 'grow' }, t('setup.demo.replaces'))),
+      h('p', { class: 'wl-foot' }, icon('info', { size: 14 }), h('span', null, t('setup.demo.note'))),
+      reviewFoot(t('setup.demo.btn')));
+  }
+
+  const reviewFoot = (primary) => foot(
+    candidate && !first ? null : backBtn(got?.source.kind === 'manual' ? 'manual' : 'link'),
+    // Settings in use (1.74): kept as they are, nothing changed.
+    current && !first ? h('button', { type: 'button', class: 'btn', 'data-testid': 'setup-keep', disabled: busy, onclick: () => m.close() }, t('setup.keep')) : null,
+    h('button', { type: 'button', class: 'btn primary', 'data-testid': 'setup-use', disabled: busy, onclick: use }, icon('check', { size: 16 }), primary));
+
   // ---- 2 · shown before used
   function review() {
     const s = pending;
+    if (s.demo) return demoReview();
     const before = using;
     // Every value, those that would change the settings in use marked (1.64.4); the sensitive ones in red (1.74).
-    const rows = s.demo ? [h('div', { class: 'k' }, t('org.k.talentia')), h('div', { class: 'v', 'data-testid': 'setup-r-talentia' }, t('org.demo')), ...companionRows(s, { ids: 'setup-r-' }),
-      ...serviceRows(s, { ids: 'setup-r-' })]
-      : orgRows(s, { ids: 'setup-r-', before });
-    const warnings = s.demo ? [] : [
+    const rows = orgRows(s, { ids: 'setup-r-', before });
+    const warnings = [
       !isTalentiaCloud(s.talentia.url) ? t('org.warn.talentia', { host: new URL(s.talentia.url).host }) : null,
       s.vdoc && !isVdocCloud(s.vdoc.url) ? t('org.warn.vdoc', { host: new URL(s.vdoc.url).host }) : null,
       got?.read.wasSigned ? t('cfg.wasSigned') : got?.read.keyUnused ? t('cfg.given.unsigned') : null,
@@ -460,7 +483,6 @@ export function openSetup({
     const sensitive = before ? sensitiveList(before, s) : [];
     const changing = !!before && !sameSettings(before, s);
     const renewed = currentLayers[placeOfFile()] && currentLayers[placeOfFile()].source.url !== got.source.url;
-    const primary = s.demo ? t('setup.demo.use') : current ? t('setup.apply') : t('setup.start');
     return h('div', { class: 'setup-review', 'data-testid': 'setup-review' },
       ...stepTitle(t('setup.q.review')),
       identity(s, before),
@@ -477,21 +499,16 @@ export function openSetup({
           t('setup.movedLink', { service: movedName(s, x.service), from: shownLink(x.from), to: shownLink(x.to) }))))) : null,
       changing ? changesBox(before, s) : null,
       summary(s),
-      s.demo || before ? null : turnsOn(s),
+      before ? null : turnsOn(s),
       h('details', { class: 'setup-details', 'data-testid': 'setup-details' },
         h('summary', null, t(changing ? 'setup.details.changes' : 'setup.details')), h('div', { class: 'kv' }, ...rows,
-          ...(s.demo ? [] : [h('div', { class: 'k' }, t('setup.s.sources')), h('div', { class: 'v' }, sourcesBox(s, { ids: 'setup-r-' }))]))),
-      h('p', { class: 'wl-foot' }, icon(s.demo ? 'info' : 'shield', { size: 14 }), h('span', null, s.demo ? t('setup.demo.note') : t('setup.permission', { hosts: [...new Set([...orgOrigins(s), ...linkOrigins(s)])].map((o) => new URL(o).host).join(', ') }))),
-      foot(
-        candidate && !first ? null : backBtn(got?.source.kind === 'manual' ? 'manual' : 'link'),
-        // Settings in use (1.74): kept as they are, nothing changed.
-        current && !first ? h('button', { type: 'button', class: 'btn', 'data-testid': 'setup-keep', disabled: busy, onclick: () => m.close() }, t('setup.keep')) : null,
-        h('button', { type: 'button', class: 'btn primary', 'data-testid': 'setup-use', disabled: busy, onclick: use }, icon('check', { size: 16 }), primary)));
+          h('div', { class: 'k' }, t('setup.s.sources')), h('div', { class: 'v' }, sourcesBox(s, { ids: 'setup-r-' })))),
+      h('p', { class: 'wl-foot' }, icon('shield', { size: 14 }), h('span', null, t('setup.permission', { hosts: [...new Set([...orgOrigins(s), ...linkOrigins(s)])].map((o) => new URL(o).host).join(', ') }))),
+      reviewFoot(t(current ? 'setup.apply' : 'setup.start')));
   }
 
   // Whose settings, which revision, from where, whether they are protected and keep themselves up to date.
   function identity(s, before) {
-    if (s.demo) return null;
     const was = before?.revision;
     const revision = s.revision == null ? null : was != null && was !== s.revision ? t('cfg.revisionFrom', { from: was, n: s.revision }) : t('cfg.revision', { n: s.revision });
     const from = got ? t(`cfg.from.${got.source.kind}`, { name: got.source.label || '' }) : null;
@@ -580,10 +597,6 @@ export function openSetup({
   function summary(s) {
     const lang = getLanguage();
     const item = (id, k, v) => [h('div', { class: 'k' }, k), h('div', { class: 'v', 'data-testid': `setup-s-${id}` }, v)];
-    if (s.demo) {
-      return h('div', { class: 'kv setup-summary', 'data-testid': 'setup-summary' }, ...item('talentia', t('org.k.talentia'), t('org.demo')),
-        ...item('services', t('setup.s.services'), servicesOf(s).map((x) => serviceName(x, lang)).join(', ') || t('setup.s.none')));
-    }
     const list = servicesOf(s);
     return h('div', { class: 'kv setup-summary', 'data-testid': 'setup-summary' },
       ...item('talentia', t('org.k.talentia'), `${s.talentia.url} · ${s.talentia.signInName}`),

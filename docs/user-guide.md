@@ -9,7 +9,8 @@ How each page works, in detail. The [README](../README.md) gives the overview, a
 At first start, PO Boost asks for your organization’s settings (see [Organization settings](../README.md#organization-settings)) in two steps (1.96), *1 · Settings* and *2 · Check*:
 
 * **Configuration link** (recommended): paste the link your organization gave you. If its settings are encrypted, PO Boost asks for their key once on this computer. The link is read without following a redirect, and never from a page of Talentia's or VDoc's applications (under `/talentiafinance/`, `/talentiaAdmin/`, `/talentiaAuth/` or `/vdoc/`), whatever the site: some of their pages change data when opened.
-* **Other ways**: a settings file, copied text (an organization page may offer *Copy settings for PO Boost*), the addresses typed in, or the demo with made-up data. Such settings do not update by themselves.
+* **Other ways**: a settings file, copied text (an organization page may offer *Copy settings for PO Boost*), or the addresses typed in. Such settings do not update by themselves.
+* **Try it with made-up data**, under the link: **Start the demo** opens it in one click. When your organization's settings are in use, PO Boost asks first, since the demo replaces them: keep your configuration link and its key, or your settings file, to come back.
 
 On a computer managed by your organization, the link may already be filled in (1.96): choose **Continue**. If you already use other settings, a popup proposes it.
 

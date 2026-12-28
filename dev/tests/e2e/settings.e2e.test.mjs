@@ -4,7 +4,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
-import { openPoBoost, pressHandled, otherWays } from '../helpers/e2e.mjs';
+import { openPoBoost, pressHandled } from '../helpers/e2e.mjs';
 
 let app;
 let extId;
@@ -18,8 +18,7 @@ before(async () => {
   if (process.env.E2E_MOTION) await app.emulateMedia({ reducedMotion: 'no-preference' });
   await app.setViewportSize({ width: 1440, height: 1000 });
   const setup = app.getByTestId('setup');
-  await (await otherWays(setup)).getByTestId('setup-choice-demo').click();
-  await setup.getByTestId('setup-use').click();
+  await setup.getByTestId('setup-choice-demo').click();
   await app.getByTestId('welcome').waitFor({ timeout: 20000 });
   await app.getByTestId('welcome-advanced').click();
   await app.waitForFunction(() => document.querySelector('[data-testid="session-pill"]')?.dataset.status === 'connected', null, { timeout: 30000 });

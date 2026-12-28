@@ -45,7 +45,7 @@ export async function openPoBoost({ name, build, launch = {}, errors, ready = nu
   }
 }
 
-// The setup's "Other ways" (1.96), open: a file, copied text, the addresses typed in, the demo.
+// The setup's "Other ways" (1.96), open: a file, copied text, the addresses typed in.
 export async function otherWays(setup) {
   await setup.getByTestId('setup-other').waitFor();
   if (!(await setup.getByTestId('setup-other').evaluate((e) => e.open))) await setup.getByTestId('setup-other-toggle').click();

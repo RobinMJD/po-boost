@@ -3103,6 +3103,7 @@ textarea.input.setup-paste { width: 100%; height: auto; min-height: 64px; margin
 .setup-other > summary .icon { flex: none; transition: transform .15s; }
 .setup-other[open] > summary .icon { transform: rotate(90deg); }
 .setup-way { display: flex; align-items: center; gap: 14px; padding: 14px 16px; border-top: 1px solid var(--border); }
+.setup-way.setup-demo { border: 1px solid var(--border); border-radius: var(--radius); }
 .setup-way .grow { flex: 1; min-width: 0; }
 .setup-way .help { margin: 2px 0 0; }
 .setup-way .wl-icon { flex: none; }
@@ -3125,6 +3126,7 @@ textarea.input.setup-paste { width: 100%; height: auto; min-height: 64px; margin
 .setup-sensitive ul { margin: 6px 0 0; padding-left: 18px; }
 .setup-sensitive li { overflow-wrap: anywhere; }
 @media (max-width: 640px) { .setup-way { flex-wrap: wrap; } }
+@media (max-width: 560px) { .setup-way .grow { flex-basis: calc(100% - 52px); } .setup-way > .btn { margin-left: 52px; } }
 
 .org-ask { display: flex; flex-direction: column; gap: 14px; }
 .org-ask > *, .org-ask .field { margin: 0; }

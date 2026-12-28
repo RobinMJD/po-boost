@@ -4,7 +4,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
-import { openPoBoost, otherWays } from '../helpers/e2e.mjs';
+import { openPoBoost } from '../helpers/e2e.mjs';
 
 let context;
 let app;
@@ -32,13 +32,33 @@ after(async () => {
 test('the demo: made-up purchase orders from the built-in copy of Talentia and VDoc, said everywhere, nothing sent anywhere', async () => {
   const setup = app.getByTestId('setup');
   await setup.waitFor();
-  await (await otherWays(setup)).getByTestId('setup-choice-demo').click();
-  const review = setup.getByTestId('setup-review');
-  await review.waitFor();
-  assert.equal(await review.getByTestId('setup-s-talentia').innerText(), 'Demo with made-up data');
-  assert.equal(await review.getByTestId('setup-warning').count(), 0);
-  await review.getByTestId('setup-use').click();
+  // In sight on a small window, in both languages, nothing opened nor scrolled; outside "Other ways", once.
+  const start = setup.getByTestId('setup-choice-demo');
+  await app.setViewportSize({ width: 1280, height: 720 });
+  for (const [lang, label] of [['fr', 'Lancer la démo'], ['en', 'Start the demo']]) {
+    await setup.getByTestId(`setup-lang-${lang}`).click();
+    await start.filter({ hasText: label }).waitFor();
+    assert.equal(await setup.getByTestId('setup-other').evaluate((e) => e.open), false);
+    assert.equal(await setup.evaluate((e) => (e.closest('.modal') || e).scrollTop), 0);
+    const box = await start.boundingBox();
+    assert.ok(box.y > 0 && box.y + box.height <= 720, `${lang}: ${JSON.stringify(box)}`);
+  }
+  // The language chosen above, not kept: what the demo itself stores is checked below.
+  await app.evaluate(() => chrome.storage.local.remove('settings'));
+  assert.equal(await start.count(), 1);
+  assert.equal(await setup.getByTestId('setup-other').getByTestId('setup-choice-demo').count(), 0);
+  // One press, from the keyboard (the link's field, Continue, the demo): it starts, nothing to review in between.
+  await app.evaluate(() => {
+    new MutationObserver(() => { if (document.querySelector('[data-testid="setup-review"]')) sessionStorage.setItem('e2eReviewed', '1'); }).observe(document.body, { childList: true, subtree: true });
+  });
+  await setup.getByTestId('setup-url').focus();
+  await app.keyboard.press('Tab');
+  await app.keyboard.press('Tab');
+  assert.equal(await app.evaluate(() => document.activeElement?.dataset.testid), 'setup-choice-demo');
+  await app.keyboard.press('Enter');
   await app.getByTestId('welcome').waitFor({ timeout: 20000 });
+  assert.equal(await app.evaluate(() => sessionStorage.getItem('e2eReviewed')), null);
+  await app.setViewportSize({ width: 1440, height: 1000 });
   await app.getByTestId('welcome-advanced').click();
   await app.waitForFunction(() => document.querySelector('[data-testid="session-pill"]')?.dataset.status === 'connected', null, { timeout: 30000 });
   assert.match(await app.getByTestId('demo-chip').innerText(), /Demo/);

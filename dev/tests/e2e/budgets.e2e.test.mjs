@@ -7,7 +7,7 @@ import { test, before, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { openPoBoost, until, otherWays } from '../helpers/e2e.mjs';
+import { openPoBoost, until } from '../helpers/e2e.mjs';
 
 let app;
 let closeBrowser;
@@ -102,8 +102,7 @@ before(async () => {
   if (process.env.E2E_MOTION) await app.emulateMedia({ reducedMotion: 'no-preference' });
   const setup = app.getByTestId('setup');
   await setup.waitFor();
-  await (await otherWays(setup)).getByTestId('setup-choice-demo').click();
-  await setup.getByTestId('setup-review').getByTestId('setup-use').click();
+  await setup.getByTestId('setup-choice-demo').click();
   await app.getByTestId('welcome').waitFor({ timeout: 20000 });
   await app.getByTestId('welcome-advanced').click();
   await app.waitForFunction(() => document.querySelector('[data-testid="session-pill"]')?.dataset.status === 'connected', null, { timeout: 30000 });
