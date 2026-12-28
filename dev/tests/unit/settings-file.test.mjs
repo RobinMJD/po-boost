@@ -19,8 +19,8 @@ test('the command line: keys, a file for the present and the next key, checked w
     const files = await readdir(dir);
     const file = (name, kind) => at(files.find((f) => f.startsWith(`${name}-${kind}`)));
     await writeFile(at('settings.json'), JSON.stringify(SETTINGS));
-    said.push(await settingsFile(['seal', '--in', at('settings.json'), '--owner', file('one', 'owner'), '--next', file('two', 'owner'), '--link', 'https://next.example.test/s.json', '--revision', '4', '--contact', 'owner@example.com', '--out', at('sealed.json')]));
-    assert.match(said[2], /encrypted and signed, ACME, revision 4, moves the users to https:\/\/next\.example\.test\/s\.json, gives the users their next key$/);
+    said.push(await settingsFile(['seal', '--in', at('settings.json'), '--owner', file('one', 'owner'), '--next', file('two', 'owner'), '--link', 'https://next.example.test/s.json?sig=made-up-one', '--revision', '4', '--contact', 'owner@example.com', '--out', at('sealed.json')]));
+    assert.match(said[2], /encrypted and signed, ACME, revision 4, moves the users to https:\/\/next\.example\.test\/s\.json\?…, gives the users their next key$/);
     const published = await readFile(at('sealed.json'), 'utf8');
     assert.equal(sealedOf(published).envelope.keys.length, 2);
     assert.doesNotMatch(published, /ACME|talentiacloud|example\.com/);

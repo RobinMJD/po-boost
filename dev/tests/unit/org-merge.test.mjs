@@ -103,6 +103,10 @@ describe('organization settings in layers (1.74)', () => {
       added({ version: 2, services: [service('svc-d')] }, 'link', { url }));
     assert.deepEqual(again.layers.map((l) => l.source.kind), ['file', 'paste', 'link', 'paste']);
     assert.deepEqual(again.settings.services.map((s) => s.id), ['example-tracker', 'svc-b', 'svc-d']);
+    // Another link to the same file (its access renewed) too, and only one left of it.
+    const twice = [...again.layers, { ...again.layers[2], source: { ...again.layers[2].source, id: 'add-20', url: `${url}?sig=made-up-one` } }];
+    const renewed = addLayer(twice, added({ version: 2, services: [service('svc-e')] }, 'link', { url: `${url}?sig=made-up-two` }));
+    assert.deepEqual(renewed.layers.filter((l) => l.source.kind === 'link').map((l) => [l.source.id, l.source.url]), [[again.layers[2].source.id, `${url}?sig=made-up-two`]]);
     // A refused addition says why, and changes nothing.
     assert.deepEqual(keys(addLayer(start, added({ version: 2, talentia: { url: 'ftp://x' } }))), ['org.err.talentiaUrl']);
   });

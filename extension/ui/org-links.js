@@ -3,8 +3,8 @@
 import { h, icon } from './dom.js';
 import { t } from '../lib/i18n.js';
 import { INSECURE } from '../org.js';
-import { ORG_KEY, storedOrgSettings, settingsLinkOf, contactHref } from '../lib/org-config.js';
-import { createOrgRefresh, linksOf, linksUsed, originsInUse, readUrl, LINKS_KEY } from '../lib/org-refresh.js';
+import { ORG_KEY, storedOrgSettings, settingsLinkOf, sameFile, contactHref } from '../lib/org-config.js';
+import { createOrgRefresh, linksOf, linksUsed, originsInUse, readUrl, recordFor, LINKS_KEY } from '../lib/org-refresh.js';
 import { patternOf, reconcileOrigins } from '../lib/host-access.js';
 import { todayIso } from '../lib/format.js';
 import { policyOf, readPolicy, linkWaiting } from '../lib/org-policy.js';
@@ -26,24 +26,30 @@ export const orgRefresh = () => {
 let state = linksOf(null);
 // The link and key IT gave through the browser's policies (lib/org-policy.js), read ahead for the same reason.
 let policy = policyOf(null);
+// The settings saved in this browser: a link may be replaced there with nothing else to start PO Boost again for.
+let saved = null;
+const latest = (org) => (saved && !saved.demo ? saved : org);
 let started = null;
 const watchers = new Set();
 export const linkState = () => state;
 export const onLinkState = (fn) => { watchers.add(fn); return () => watchers.delete(fn); };
 export const linkPolicy = () => policy;
 // The link IT gave, when the settings in use did not come from it: '' else.
-export const givenLink = (org) => linkWaiting(org, policy, state.policy);
+export const givenLink = (org) => linkWaiting(latest(org), policy, state.policy);
 export function startLinkState() {
   started ||= (async () => {
     const tell = () => { for (const fn of [...watchers]) fn(state); };
     globalThis.chrome?.storage?.onChanged?.addListener(async (changes, where) => {
       if (where === 'managed') policy = await readPolicy(managed(), { insecure: INSECURE });
-      else if (where === 'local' && changes[LINKS_KEY]) state = linksOf(changes[LINKS_KEY].newValue);
-      else return;
+      else if (where === 'local' && (changes[LINKS_KEY] || changes[ORG_KEY])) {
+        if (changes[LINKS_KEY]) state = linksOf(changes[LINKS_KEY].newValue);
+        if (changes[ORG_KEY]) saved = storedOrgSettings(changes[ORG_KEY].newValue ?? null, { insecure: INSECURE });
+      } else return;
       tell();
     });
-    const [stored, given] = await Promise.all([area().get(LINKS_KEY).catch(() => ({})), readPolicy(managed(), { insecure: INSECURE })]);
+    const [stored, given] = await Promise.all([area().get([LINKS_KEY, ORG_KEY]).catch(() => ({})), readPolicy(managed(), { insecure: INSECURE })]);
     state = linksOf(stored?.[LINKS_KEY]);
+    saved = storedOrgSettings(stored?.[ORG_KEY] ?? null, { insecure: INSECURE });
     policy = given;
     tell();
   })();
@@ -51,7 +57,7 @@ export function startLinkState() {
 }
 
 // The links of `org`, in order: { source, record } (record: null until one was read by 1.96).
-export const linksWithState = (org) => linksUsed(org).map((source) => ({ source, record: state.links[source.url] || null }));
+export const linksWithState = (org) => linksUsed(latest(org)).map((source) => ({ source, record: state.links[source.url] || null }));
 
 // ---------------------------------------------------------------- their sites
 
@@ -66,7 +72,7 @@ export function askSites(urls) {
   }
 }
 // Those of the links in use, and of the new links they gave.
-export const linkUrls = (org) => linksUsed(org).flatMap((s) => [s.url, state.links[s.url]?.move].filter(Boolean));
+export const linkUrls = (org) => linksUsed(latest(org)).flatMap((s) => [s.url, state.links[s.url]?.move].filter(Boolean));
 
 // Links being read: the sites they need stay reachable until they are.
 const linkReads = new Set();
@@ -93,7 +99,7 @@ export async function letGoUnused(org = null, more = []) {
 // A settings file at a link the user gave: read once the browser let PO Boost reach its site (asked first, as the click that
 // called this allows: no await may come before). Never a page of Talentia's or VDoc's applications, and never past a
 // redirect (1.64.4, lib/org-config.js settingsLinkOf): such a request could change data there, sent as the user. The site
-// stays reachable until letGoUnused(). `key`: typed in, or known already. Resolves to readUrl's answer (lib/org-refresh.js), with
+// stays reachable until letGoUnused(). `key`: typed in; the keys known for this link, or for the one to the same file it replaces, are tried too. Resolves to readUrl's answer (lib/org-refresh.js), with
 // `wasSigned` when this link used to give signed settings and no longer does, `keyUnused` when IT gave a key for it and it gives
 // clear ones.
 export function readSettingsLink(raw, { key = '' } = {}) {
@@ -103,9 +109,9 @@ export function readSettingsLink(raw, { key = '' } = {}) {
   const asked = askSites([link]);
   const read = (async () => {
     if (!(await asked)) return { problems: [{ key: 'org.err.urlPermission', params: { host: url.host } }], url: link };
-    const known = state.links[link];
+    const known = recordFor(state.links, link);
     const got = await readUrl(link, { keys: [key, ...(known?.keys || []), policy.key].filter(Boolean), role: 'any' }, orgRefresh().env);
-    return { ...got, url: link, wasSigned: !!got.raw && !got.signed && known?.signed === true, keyUnused: !!got.raw && !got.signed && !!policy.key && link === policy.link };
+    return { ...got, url: link, wasSigned: !!got.raw && !got.signed && known?.signed === true, keyUnused: !!got.raw && !got.signed && !!policy.key && sameFile(link, policy.link) };
   })();
   linkReads.add(read);
   const done = () => linkReads.delete(read);
@@ -126,6 +132,11 @@ export const dayOf = (at) => stampOf(at).slice(0, 10);
 
 // A problem of the settings as the user reads it (a field by its label).
 export const problemText = (p) => t(p.key, { ...(p.params || {}), path: p.path || '', ...(p.params?.field ? { field: t(`org.f.vdoc.${p.params.field}`) } : {}) });
+
+// A link that gives access no more (401, 403): only another link helps, the contact being beside it.
+export const accessLost = (p) => p?.key === 'org.err.signIn';
+// The same, where nothing else says that the settings in use are kept.
+export const problemKept = (p) => [problemText(p), accessLost(p) ? t('org.err.kept') : ''].filter(Boolean).join(' ');
 
 // The owner's own contact, when the settings give one: a button, or null.
 export function contactButton(org, { testId = 'org-contact', cls = 'btn' } = {}) {

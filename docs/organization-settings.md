@@ -100,6 +100,8 @@ Three optional fields help whoever manages the settings:
 
 `updates` belongs to the file at the link: it is never shown, exported or merged.
 
+**Links that hold an access token.** Some storage services give access through the link itself, with a token in its query (`https://files.example.com/po-boost.json?sig=…`). Whoever has such a link can use it, so make its access read-only, limited to that one file, and long enough to live between two renewals. Before it expires, make the next link and publish it in `updates.link`, early enough for every PO Boost to read the settings once more; remove it from there or replace it when you renew again, never leaving an older link. When only the token changes, PO Boost treats it as the same link: the new one replaces the old one, the key is kept and nothing is asked. The same goes for a new link pasted by a user or given by the browser's policies. Two links whose queries name different files (`id=`, `file=`, `path=`…) stay two links. An expired link (HTTP 401 or 403) keeps the settings in use, and PO Boost says to ask for a new link, with **Contact** when the settings give one. PO Boost shows links without their query, as `https://files.example.com/po-boost.json?…`, everywhere but in the field where a link is typed.
+
 ### Encrypted settings
 
 A settings file is either clear JSON, as before, or encrypted **and** signed. PO Boost tells them apart by itself.

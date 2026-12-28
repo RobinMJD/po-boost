@@ -140,7 +140,7 @@ describe('host access: a settings link', () => {
     assert.ok(pulled <= MAX_SEALED_BYTES + 3 * 64 * 1024, `read ${pulled} bytes`);
   });
 
-  it('a link that needs signing in (401, 403) says to save the file and load it; other errors stay as they were (1.72)', async () => {
+  it('a link that needs signing in (401, 403) or gives access no more is told from other errors (1.72)', async () => {
     for (const status of [401, 403]) {
       fakeBrowser({ answer: () => ({ type: 'basic', ok: false, status, redirected: false, url: LINK, headers: new Headers(), text: async () => '' }) });
       assert.deepEqual((await settled(readSettingsLink(LINK))).problems, [{ key: 'org.err.signIn', params: { status } }], String(status));

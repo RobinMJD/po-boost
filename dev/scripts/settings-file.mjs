@@ -14,6 +14,7 @@ import { parseArgs } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { createKeys, readOwnerKey } from '../../extension/lib/org-envelope.js';
 import { openToEdit, prepareSettings, checkFile } from '../../extension/lib/org-publish.js';
+import { shownLink } from '../../extension/lib/org-config.js';
 import { t } from '../../extension/lib/i18n.js';
 
 const fail = (message) => { throw new Error(message); };
@@ -69,7 +70,7 @@ export async function settingsFile(argv) {
 
 const described = ({ read }) => [
   read.signed ? 'encrypted and signed' : 'clear, not signed', read.raw.name || 'no organization name', read.raw.revision != null ? `revision ${read.raw.revision}` : 'no revision',
-  ...(read.updates?.link ? [`moves the users to ${read.updates.link}`] : []), ...(read.updates?.nextKey ? ['gives the users their next key'] : []),
+  ...(read.updates?.link ? [`moves the users to ${shownLink(read.updates.link)}`] : []), ...(read.updates?.nextKey ? ['gives the users their next key'] : []),
 ].join(', ');
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {

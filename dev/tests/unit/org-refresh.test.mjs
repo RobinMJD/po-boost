@@ -1,7 +1,7 @@
 // The settings kept up to date from their links (lib/org-refresh.js). The keys are made here, for the tests only.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createOrgRefresh, linksAfter, linksOf, loadedRecord, readContent, parseBase, LINKS_KEY, LAYERS_KEY, REFRESH_MS, RETRY_MS } from '../../../extension/lib/org-refresh.js';
+import { createOrgRefresh, linksAfter, linksOf, loadedRecord, recordFor, readContent, parseBase, LINKS_KEY, LAYERS_KEY, REFRESH_MS, RETRY_MS } from '../../../extension/lib/org-refresh.js';
 import { ORG_KEY, parseOrgSettings } from '../../../extension/lib/org-config.js';
 import { composeOrg, newSource } from '../../../extension/lib/org-merge.js';
 import { policyOf, linkWaiting } from '../../../extension/lib/org-policy.js';
@@ -152,6 +152,55 @@ test('the new link is used once it was read, and the site it is on allowed', asy
   assert.deepEqual([c.record().need, c.record().problem.params, c.data[ORG_KEY].revision], ['site', { host: 'new.example.test' }, 2]);
 });
 
+const [ONE, TWO] = ['one', 'two'].map((x) => `${LINK}?se=2027-01-01&sig=made-up-${x}`);
+const withAccess = (settings = file(), url = ONE) => {
+  const layers = [{ source: newSource('link', { label: 'settings.example.test', url, at: '2026-12-01T00:00:00Z' }), raw: parseBase(settings).raw }];
+  return { [ORG_KEY]: composeOrg(layers).settings, [LAYERS_KEY]: layers };
+};
+
+test('a link whose access is renewed by the settings: replaced, its key kept, nothing left of the former one', async () => {
+  const text = await seal(file({ revision: 2, updates: { link: TWO } }), A);
+  const links = { [ONE]: RECORD({ keys: [A.text], signed: true }) };
+  const b = browser(withAccess(), { [ONE]: text, [TWO]: text }, { links });
+  await b.make().run({ force: true });
+  assert.deepEqual([b.data[LAYERS_KEY].map((l) => l.source.url), Object.keys(b.data[LINKS_KEY].links)], [[TWO], [TWO]]);
+  assert.deepEqual([b.record(TWO).keys, b.record(TWO).problem, b.record(TWO).move], [[A.text], null, '']);
+
+  // Not open yet: nothing to say while the present one works, and tried once it no longer does.
+  const c = browser(withAccess(), { [ONE]: text, [TWO]: 403 }, { links });
+  await c.make().run({ force: true });
+  assert.deepEqual([c.data[LAYERS_KEY][0].source.url, c.record(ONE).problem, c.record(ONE).move], [ONE, null, TWO]);
+  Object.assign(c.files, { [ONE]: 403, [TWO]: text });
+  await c.make().run({ force: true });
+  assert.deepEqual([c.data[LAYERS_KEY][0].source.url, Object.keys(c.data[LINKS_KEY].links), c.record(TWO).problem], [TWO, [TWO], null]);
+
+  // Both ran out: said, the settings and the key kept.
+  const d = browser(withAccess(), { [ONE]: 403, [TWO]: 403 }, { links: { [ONE]: RECORD({ keys: [A.text], signed: true, move: TWO }) } });
+  await d.make().run({ force: true });
+  assert.deepEqual([d.name(), d.record(ONE).problem, d.record(ONE).move, d.record(ONE).keys], ['ACME', { key: 'org.err.signIn', params: { status: 403 } }, TWO, [A.text]]);
+});
+
+test('a link IT gave with a new access replaces the one that ran out, with nothing to do', async () => {
+  const text = await seal(file({ revision: 2, name: 'ACME 2' }), A);
+  const policy = { configurationLink: TWO };
+  const b = browser(withAccess(), { [ONE]: 403, [TWO]: text }, { links: { [ONE]: RECORD({ keys: [A.text], signed: true }) }, policy });
+  assert.equal(linkWaiting(b.data[ORG_KEY], policyOf(policy)), '', 'the same link');
+  await b.make().run({ force: true });
+  assert.deepEqual([b.name(), b.data[LAYERS_KEY][0].source.url, Object.keys(b.data[LINKS_KEY].links), b.record(TWO).keys], ['ACME 2', TWO, [TWO], [A.text]]);
+  // Another file IT gives waits for the user, the settings' own next link kept.
+  const other = `${LINK}?id=2`;
+  const c = browser(withAccess(), { [ONE]: 403, [other]: text }, { links: { [ONE]: RECORD({ move: MOVED }) }, policy: { configurationLink: other } });
+  await c.make().run({ force: true });
+  assert.deepEqual([c.name(), c.asked.includes(other), c.record(ONE).move], ['ACME', false, MOVED]);
+});
+
+test('what is known of a link is found from another one to the same file', () => {
+  const links = { [ONE]: RECORD({ keys: ['K'] }) };
+  assert.deepEqual(recordFor(links, TWO).keys, ['K']);
+  assert.equal(recordFor(links, MOVED), null);
+  assert.deepEqual(loadedRecord({ raw: file(), signed: false }, { known: links[ONE] }).keys, ['K']);
+});
+
 test('a link from before 1.96 waits for its site to be allowed; settings without a link are left alone', async () => {
   const { [ORG_KEY]: org } = linkOnly();
   delete org.sources;
@@ -181,7 +230,7 @@ test('sealed text pasted or from disk asks for its key, and says which one opene
   assert.equal((await readContent(text)).need, 'key');
   const read = await readContent(text, { keys: [B.text, A.text] });
   assert.deepEqual([read.raw.name, read.signed, read.key], ['ACME', true, A.text]);
-  assert.deepEqual(loadedRecord(read, '2026-12-16T09:00:00.000Z').keys, [A.text]);
+  assert.deepEqual(loadedRecord(read, { at: '2026-12-16T09:00:00.000Z' }).keys, [A.text]);
 });
 
 test('settings saved by the user keep the records of the links still used', () => {

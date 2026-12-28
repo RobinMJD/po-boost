@@ -215,6 +215,78 @@ test('a new link in the settings: followed only once it can be read, with nothin
   assert.deepEqual(scriptErrors, []);
 });
 
+test('a link that holds an access: never shown whole; one that ran out says who to ask; the new one replaces it, its key kept', async () => {
+  const start = await app.evaluate(() => chrome.storage.local.get(null));
+  const [one, two] = ['one', 'two'].map((x) => `${NEW_PATH}?se=2027-01-01&sig=fake-access-${x}`);
+  const shown = `${mock.url}${NEW_PATH}?…`;
+  const hidden = async (what) => assert.deepEqual((await app.content()).match(/.{120}fake-access-.{20}/gs) || [], [], what);
+  const urls = async () => (await stored('orgLayers')).orgLayers.map((l) => l.source.url);
+  const setup = app.getByTestId('setup');
+  const paste = async (at) => {
+    await (await openCard()).getByTestId('org-change').click();
+    await setup.getByTestId('setup-url').fill(`${mock.url}${at}`);
+    await setup.getByTestId('setup-next').click();
+  };
+  const use = async () => {
+    const loaded = app.waitForEvent('load');
+    await setup.getByTestId('setup-use').click();
+    await loaded;
+  };
+
+  // From the plain link to one with an access, given by the settings.
+  await publish({ revision: 11, updates: { link: `${mock.url}${one}` } }, [third], NEW_PATH);
+  await backgroundCheck();
+  assert.deepEqual([await urls(), Object.keys((await stored('orgLinks')).orgLinks.links)], [[`${mock.url}${one}`], [`${mock.url}${one}`]]);
+  let card = await openCard();
+  assert.equal(await card.getByTestId('org-link-url').innerText(), shown);
+  await hidden('the card');
+
+  // Settings added from a link of this kind, then from the same file's new one: one source.
+  const ADD = '/settings/add.json';
+  mock.serve(ADD, JSON.stringify({ format: 'po-boost-organization', version: 2, revision: 1, receipts: { validationDay: 7 } }));
+  for (const x of ['one', 'two']) {
+    await paste(`${ADD}?sig=fake-access-${x}`);
+    await setup.getByTestId('setup-review').waitFor();
+    await hidden('the review of an addition');
+    if (x === 'two') assert.match(await setup.getByTestId('setup-same').innerText(), /new link replaces the one in use/);
+    await use();
+    assert.deepEqual(await urls(), [`${mock.url}${one}`, `${mock.url}${ADD}?sig=fake-access-${x}`]);
+  }
+
+  // The access ran out.
+  mock.serve(one, '', { status: 403 });
+  await backgroundCheck();
+  card = await openCard();
+  const problem = card.locator('[data-testid="org-link-problem"]');
+  assert.match(await problem.innerText(), /no longer gives access.*HTTP 403.*for a new link\..*settings in use are kept/s);
+  assert.match(await problem.getByTestId('org-link-contact').getAttribute('href'), /^mailto:settings@example\.com/);
+  await card.getByTestId('org-check-updates').click();
+  await app.getByTestId('org-toast-contact').waitFor();
+  await hidden('the failure');
+  await paste(one);
+  await setup.getByTestId('setup-problem-contact').waitFor();
+  assert.match(await setup.getByTestId('setup-problems').innerText(), /settings in use are kept/);
+  assert.equal(await setup.getByTestId('setup-contact').count(), 0, 'one contact button');
+
+  // Its new link: the key not asked again, the other source kept, nothing left of the old link.
+  await setup.getByTestId('setup-url').fill(`${mock.url}${two}`);
+  await setup.getByTestId('setup-next').click();
+  await setup.getByTestId('setup-review').waitFor();
+  assert.equal(await setup.getByTestId('setup-key').count(), 0);
+  await hidden('the review');
+  await use();
+  const now = [`${mock.url}${two}`, `${mock.url}${ADD}?sig=fake-access-two`];
+  assert.deepEqual(await urls(), now);
+  const { links } = (await stored('orgLinks')).orgLinks;
+  assert.deepEqual([Object.keys(links).sort(), links[now[0]].keys], [[...now].sort(), [third.user]]);
+  card = await openCard();
+  assert.equal(await card.getByTestId('org-link-problem').count(), 0);
+
+  await app.evaluate(async (v) => { await chrome.storage.local.clear(); await chrome.storage.local.set(v); }, start);
+  await openHome({ at: Date.now() });
+  assert.deepEqual(scriptErrors, []);
+});
+
 test('the owner\'s page: keys made and saved, the file encrypted, checked and saved; the users\' key opens it', async () => {
   await app.goto(`chrome-extension://${extId}/app.html#publish`);
   const page = app.getByTestId('publish');

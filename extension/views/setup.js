@@ -9,14 +9,14 @@ import { t, tn, getLanguage, setLanguage } from '../lib/i18n.js';
 import * as store from '../lib/store.js';
 import {
   ORG_KEY, parseOrgSettings, storedOrgSettings, exportOrgSettings, addressOf, isTalentiaCloud, isVdocCloud, orgOrigins,
-  demoOrgSettings,
+  demoOrgSettings, shownLink, sameFile,
 } from '../lib/org-config.js';
 import { MAX_SEALED_BYTES, readUserKey } from '../lib/org-envelope.js';
-import { LAYERS_KEY, LINKS_KEY, readContent, linksAfter, loadedRecord, linkOrigins } from '../lib/org-refresh.js';
+import { LAYERS_KEY, LINKS_KEY, readContent, linksAfter, linksOf, loadedRecord, recordFor, linkOrigins } from '../lib/org-refresh.js';
 import { orgStatus } from '../lib/org-status.js';
 import { INSECURE } from '../org.js';
 import { patternOf } from '../lib/host-access.js';
-import { orgRefresh, startLinkState, onLinkState, linkPolicy, readSettingsLink, letGoUnused, contactButton, savedHere, notSavedHere, appVersion, problemText, dayOf } from '../ui/org-links.js';
+import { orgRefresh, startLinkState, onLinkState, linkPolicy, readSettingsLink, letGoUnused, contactButton, savedHere, notSavedHere, appVersion, problemText, problemKept, accessLost, dayOf } from '../ui/org-links.js';
 import { dateFormat, localeOf, displayNumber } from '../lib/format.js';
 import { dayOfMonthText } from '../lib/receipt-months.js';
 import { guideLabels } from '../lib/article-guide.js';
@@ -172,8 +172,11 @@ export function openSetup({
 
   const stepTitle = (text, sub) => [h('h3', { class: 'setup-step-title', tabindex: '-1', 'data-testid': 'setup-step-title' }, text), sub ? h('p', { class: 'muted setup-step-sub' }, sub) : null];
 
+  // `list` has a link that gives access no more: who can give another.
+  const askNewLink = (list) => (list.some(accessLost) ? contactButton(using, { testId: 'setup-problem-contact', cls: 'btn sm' }) : null);
   const problemsBox = () => (problems.length ? h('div', { class: 'banner bad setup-problems', role: 'alert', 'data-testid': 'setup-problems' }, icon('alert'),
-    problems.length === 1 ? h('span', { class: 'grow' }, problemText(problems[0])) : h('ul', null, ...problems.map((p) => h('li', null, problemText(p))))) : null);
+    problems.length === 1 ? h('span', { class: 'grow' }, using ? problemKept(problems[0]) : problemText(problems[0])) : h('ul', { class: 'grow' }, ...problems.map((p) => h('li', null, problemText(p)))),
+    askNewLink(problems)) : null);
 
   const foot = (...buttons) => h('div', { class: 'modal-foot setup-foot' }, ...buttons);
   const backBtn = (to = 'link') => h('button', { type: 'button', class: 'btn', 'data-testid': 'setup-back', disabled: busy, onclick: () => go(to) }, icon('arrowLeft', { size: 16 }), t('setup.back'));
@@ -248,7 +251,7 @@ export function openSetup({
         file, pasteWay,
         way('manual', 'edit', t('setup.manual.text'), h('button', { type: 'button', class: 'btn', 'data-testid': 'setup-choice-myself', disabled: busy, onclick: () => go('manual') }, t('setup.manual.btn'))),
         way('demo', 'sparkles', t('setup.demo.text'), h('button', { type: 'button', class: 'btn', 'data-testid': 'setup-choice-demo', disabled: busy, onclick: startDemo }, t('setup.demo.btn')))),
-      h('p', { class: 'wl-foot', 'data-testid': 'setup-foot' }, icon('info', { size: 14 }), h('span', null, t('setup.foot')), contactButton(using, { testId: 'setup-contact', cls: 'link-btn' })));
+      h('p', { class: 'wl-foot', 'data-testid': 'setup-foot' }, icon('info', { size: 14 }), h('span', null, t('setup.foot')), askNewLink(problems) ? null : contactButton(using, { testId: 'setup-contact', cls: 'link-btn' })));
   }
 
   // "ACME, revision 4" for settings read.
@@ -361,11 +364,14 @@ export function openSetup({
     await toReview();
   }
 
-  // Settings read, to review as `action` uses them: alone, or with those in use.
+  // The place among the settings in use of a link to the file just read, renewed or the same: 0 for the main ones, -1 for none.
+  const placeOfFile = () => (got?.source.kind === 'link' ? currentLayers.findIndex((l) => l.source.kind === 'link' && sameFile(l.source.url, got.source.url)) : -1);
+
+  // Settings read, to review as `action` uses them: alone, or with those in use; those of a link in use, where they were.
   async function toReview() {
     await layersRead;
     const onTop = currentLayers.length > 1;
-    action = got.read.role === 'added' ? 'add' : using && onTop ? 'base' : 'replace';
+    action = got.read.role === 'added' || (placeOfFile() > 0 && got.read.addition) ? 'add' : using && onTop ? 'base' : 'replace';
     const list = compose();
     if (list) return show(list);
     problems = [];
@@ -382,8 +388,8 @@ export function openSetup({
       result = addLayer(currentLayers, { source: { ...source, role: 'added' }, raw: read.role === 'added' ? read.raw : read.addition }, { insecure: INSECURE });
     } else {
       const base = { source: { ...source, role: 'base', id: 'base' }, raw: read.raw };
-      // The same link is not read twice: the main settings replace those it gave on top.
-      const kept = action === 'base' ? currentLayers.slice(1).filter((l) => !(l.source.kind === 'link' && l.source.url === source.url)) : [];
+      // The same file is not read twice: the main settings replace those it gave on top.
+      const kept = action === 'base' ? currentLayers.slice(1).filter((l) => !(l.source.kind === 'link' && sameFile(l.source.url, source.url))) : [];
       const layers = [base, ...kept];
       result = composeOrg(layers, { insecure: INSECURE });
       if (result.settings) result.layers = layers;
@@ -453,20 +459,22 @@ export function openSetup({
     ].filter(Boolean);
     const sensitive = before ? sensitiveList(before, s) : [];
     const changing = !!before && !sameSettings(before, s);
+    const renewed = currentLayers[placeOfFile()] && currentLayers[placeOfFile()].source.url !== got.source.url;
     const primary = s.demo ? t('setup.demo.use') : current ? t('setup.apply') : t('setup.start');
     return h('div', { class: 'setup-review', 'data-testid': 'setup-review' },
       ...stepTitle(t('setup.q.review')),
       identity(s, before),
       howUsed(),
       failures.length ? h('div', { class: 'banner warn', role: 'status', 'data-testid': 'setup-failures' }, icon('alert'),
-        h('ul', { class: 'grow' }, ...failures.map((f) => h('li', null, t('org.updateFailed', { source: sourceLabel(f.source) }), ' ', f.problems.map(problemText).join(' '))))) : null,
-      before && !changing ? h('div', { class: 'banner info', 'data-testid': 'setup-same' }, icon('info'), h('span', { class: 'grow' }, t('setup.same'))) : null,
+        h('ul', { class: 'grow' }, ...failures.map((f) => h('li', null, t('org.updateFailed', { source: sourceLabel(f.source) }), ' ', f.problems.map(problemText).join(' ')))),
+        askNewLink(failures.flatMap((f) => f.problems))) : null,
+      before && !changing ? h('div', { class: 'banner info', 'data-testid': 'setup-same' }, icon('info'), h('span', { class: 'grow' }, t(renewed ? 'cfg.sameNewLink' : 'setup.same'))) : null,
       sensitive.length ? h('div', { class: 'banner bad setup-sensitive', role: 'alert', 'data-testid': 'setup-sensitive' }, icon('alert'),
         h('div', { class: 'grow' }, h('b', null, tn('setup.sensitive', sensitive.length)), h('ul', null, ...sensitive.map((x) => h('li', { 'data-field': x.field }, h('b', null, x.label), x.value ? [getLanguage() === 'fr' ? '\u00a0: ' : ': ', x.value] : null))))) : null,
       ...warnings.map((w) => h('div', { class: 'banner warn', 'data-testid': 'setup-warning' }, icon('alert'), h('div', { class: 'grow' }, w))),
       moved.length ? h('div', { class: 'banner info', role: 'status', 'data-testid': 'setup-moved' }, icon('info'),
         h('ul', { class: 'grow' }, ...moved.map((x) => h('li', { 'data-testid': 'setup-moved-link' },
-          t('setup.movedLink', { service: movedName(s, x.service), from: x.from, to: x.to }))))) : null,
+          t('setup.movedLink', { service: movedName(s, x.service), from: shownLink(x.from), to: shownLink(x.to) }))))) : null,
       changing ? changesBox(before, s) : null,
       summary(s),
       s.demo || before ? null : turnsOn(s),
@@ -501,7 +509,8 @@ export function openSetup({
   // Whole settings read while others are in use: what becomes of those.
   function howUsed() {
     if (!using || !got || got.read.role !== 'base') return null;
-    const ids = [currentLayers.length > 1 ? 'base' : null, 'replace', got.read.addition ? 'add' : null].filter(Boolean);
+    // The main settings' own file is not added on top of itself.
+    const ids = [currentLayers.length > 1 ? 'base' : null, 'replace', got.read.addition && placeOfFile() !== 0 ? 'add' : null].filter(Boolean);
     if (ids.length < 2) return null;
     return h('div', { class: 'setup-actions', role: 'radiogroup', 'aria-labelledby': 'setup-action-label' },
       h('div', { class: 'k', id: 'setup-action-label' }, t('cfg.how')),
@@ -620,9 +629,9 @@ export function openSetup({
         const chosen = !!got && action !== 'add';
         const given = linkPolicy();
         const links = linksAfter(stored[LINKS_KEY], s, {
-          added: recordsRead(), renamed: moved, version: appVersion(),
+          added: recordsRead(linksOf(stored[LINKS_KEY]).links), renamed: moved, version: appVersion(),
           // Other main settings: from the link IT gave, or not.
-          policy: chosen ? (got.source.url === given.link && given.link) || '' : null,
+          policy: chosen ? (sameFile(got.source.url, given.link) && given.link) || '' : null,
         });
         // Settings another tab saved meanwhile, or a new link given by these: the links are read again right away.
         if (got?.read.updates?.link || (before && using && !sameSettings(before, using))) links.nextAt = 0;
@@ -665,10 +674,11 @@ export function openSetup({
     return undefined;
   }
 
-  // What is known of the links just read, by address, the ones that followed a service to its new site included.
-  function recordsRead() {
+  // What is known of the links just read, by address, the ones that followed a service to its new site included. `links`: the
+  // records so far, whose keys a renewed link keeps.
+  function recordsRead(links) {
     const records = { ...(candidateRecords || {}) };
-    if (got?.source.kind === 'link') records[got.source.url] = loadedRecord(got.read);
+    if (got?.source.kind === 'link') records[got.source.url] = loadedRecord(got.read, { known: recordFor(links, got.source.url) });
     for (const { from, to } of moved) if (records[from]) records[to] = records[from];
     return records;
   }
@@ -718,7 +728,7 @@ export function sourcesBox(s, { ids } = {}) {
   // Numbered (1.74.1): "1. Base: file a.json · 2026-12-06", and whether it can be read again.
   const what = (src) => {
     const kind = src.kind === 'url' ? 'link' : src.kind;
-    return t(`org.src.what.${['file', 'link', 'paste', 'manual', 'demo', 'build', 'service'].includes(kind) ? kind : 'manual'}`, { name: src.label || '', url: src.url || '' });
+    return t(`org.src.what.${['file', 'link', 'paste', 'manual', 'demo', 'build', 'service'].includes(kind) ? kind : 'manual'}`, { name: src.label || '', url: shownLink(src.url) });
   };
   const note = (src) => t(`org.src.note.${src.kind === 'link' || src.kind === 'url' ? 'link' : src.kind === 'service' ? 'service' : src.kind === 'file' ? 'file' : src.kind === 'paste' ? 'paste' : 'other'}`, { name: src.label || '' });
   return h('ol', { class: 'org-sources', 'data-testid': `${ids}sources` }, ...list.map((src, i) => h('li', { 'data-testid': `${ids}source-item`, 'data-id': src.id, 'data-kind': src.kind },

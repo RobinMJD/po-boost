@@ -5,7 +5,7 @@ import { h, icon } from './dom.js';
 import { openModal, busyClick, toast } from './components.js';
 import { t, getLanguage } from '../lib/i18n.js';
 import { INSECURE } from '../org.js';
-import { ORG_KEY, storedOrgSettings } from '../lib/org-config.js';
+import { ORG_KEY, storedOrgSettings, shownLink, sameFile } from '../lib/org-config.js';
 import { readUserKey } from '../lib/org-envelope.js';
 import { linksOf, LINKS_KEY } from '../lib/org-refresh.js';
 import { withoutLink, promptShown, PROMPTS_KEY } from '../lib/org-prompts.js';
@@ -15,14 +15,14 @@ import { connectedServices } from '../lib/service-state.js';
 import { viaTab } from '../lib/service-client.js';
 import { sourceLabel } from './services.js';
 import {
-  orgRefresh, startLinkState, linkState, onLinkState, linksWithState, askSites, linkUrls, letGoUnused, contactButton, problemText, stampOf,
+  orgRefresh, startLinkState, linkState, onLinkState, linksWithState, askSites, linkUrls, letGoUnused, contactButton, problemText, problemKept, accessLost, stampOf,
   savedHere, notSavedHere, isSavedHere, sayAfterReload, takeSaid, givenLink,
 } from './org-links.js';
 import { formInUse, watchForms } from './form-use.js';
 import { pageInUse } from './update-prompt.js';
 import { openSetup } from '../views/setup.js';
 
-const hostOf = (url) => { try { return new URL(url).host; } catch { return url; } };
+const hostOf = (url) => { try { return new URL(url).host; } catch { return ''; } };
 
 // Settings a service gave (1.75) read again through its own signed-in tab, never anonymously: { layers, failures }. One that
 // fails keeps its last settings.
@@ -89,7 +89,9 @@ export async function reviewUpdates(org, { review = () => {}, key = null } = {})
     return undefined;
   }
   const said = failures.map((f) => `${t('org.updateFailed', { source: sourceLabel(f.source) })} ${f.problems.map(problemText).join(' ')}`);
-  toast([failures.length < Math.max(1, reads.length) ? t('org.upToDate') : null, ...said].filter(Boolean).join(' '), said.length ? 'bad' : 'info', said.length ? 9000 : 5000);
+  const ask = failures.some((f) => f.problems.some(accessLost)) ? contactButton(org) : null;
+  toast([failures.length < Math.max(1, reads.length) ? t('org.upToDate') : null, ...said].filter(Boolean).join(' '), said.length ? 'bad' : 'info', said.length ? 9000 : 5000,
+    ask ? { action: { label: t('orgl.contact'), testId: 'org-toast-contact', run: () => ask.click() } } : {});
   return undefined;
 }
 
@@ -190,18 +192,19 @@ export function linksBlock(org) {
     const next = stampOf(linkState().nextAt);
     el.replaceChildren(...list.map(({ source, record }) => {
       const need = record?.need || '';
-      const moving = record?.move ? record.move : '';
+      // Not the same link with another access: both would read the same.
+      const moving = record?.move && !sameFile(record.move, source.url) ? shownLink(record.move) : '';
       const act = need === 'key' ? h('button', { type: 'button', class: 'btn sm', 'data-testid': 'org-link-key', onclick: () => openKeyDialog(org, { source, record }) }, icon('lock', { size: 14 }), t('cfg.enterKey'))
         : need ? h('button', { type: 'button', class: 'btn sm', 'data-testid': `org-link-${need}`, onclick: busyClick(() => reviewUpdates(org)) }, t(`cfg.${need}.go`)) : null;
-      return h('div', { class: 'org-link', 'data-testid': 'org-link', 'data-need': need, 'data-url': source.url },
-        h('div', { class: 'org-link-head' }, icon('link', { size: 16 }), h('span', { class: 'org-link-url', 'data-testid': 'org-link-url' }, source.url),
+      return h('div', { class: 'org-link', 'data-testid': 'org-link', 'data-need': need },
+        h('div', { class: 'org-link-head' }, icon('link', { size: 16 }), h('span', { class: 'org-link-url', 'data-testid': 'org-link-url' }, shownLink(source.url)),
           record && (record.loadedAt || record.signed) ? h('span', { class: `chip${record.signed ? ' ok' : ''}`, 'data-testid': 'org-link-protected' }, icon(record.signed ? 'lock' : 'eye', { size: 12 }), t(record.signed ? 'cfg.sealed' : 'cfg.clear')) : null),
         h('dl', { class: 'org-link-facts' },
           fact('loaded', t('cfg.loadedAt'), stampOf(record?.loadedAt || source.at) || t('cfg.never')),
           fact('checked', t('cfg.checkedAt'), stampOf(record?.checkedAt) || t('cfg.never')),
           next && record ? fact('next', t('cfg.nextAt'), next) : null),
         record?.problem ? h('div', { class: `banner ${need === 'confirm' ? 'info' : 'warn'}`, 'data-testid': 'org-link-problem' }, icon(need === 'confirm' ? 'info' : 'alert'),
-          h('span', { class: 'grow' }, need === 'key' && record.keys.length ? t('cfg.newKey.short') : problemText(record.problem), moving ? ` ${t('cfg.moving', { url: moving })}` : ''), act) : null);
+          h('span', { class: 'grow' }, need === 'key' && record.keys.length ? t('cfg.newKey.short') : problemKept(record.problem), moving ? ` ${t('cfg.moving', { url: moving })}` : ''), act || (accessLost(record.problem) ? contactButton(org, { testId: 'org-link-contact', cls: 'btn sm' }) : null)) : null);
     }), ...(list.length ? [h('p', { class: 'help', 'data-testid': 'org-links-note' }, t('cfg.auto'))] : []),
     // A service's page is read again too, only when asked.
     ...(readableSources(org).length ? [h('div', { class: 'bk-actions' }, refreshButton(org))] : []),

@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
   parseOrgSettings, exportOrgSettings, formatOrgSettings, storedOrgSettings, addressOf, orgOrigins, lineSeedsOf, vdocOrdersUrl,
-  isTalentiaCloud, demoOrgSettings, DEMO_ORIGIN, MAX_ORG_BYTES, plainHost, settingsLinkOf, DEMO_INVOICE_LINKS,
+  isTalentiaCloud, demoOrgSettings, DEMO_ORIGIN, MAX_ORG_BYTES, plainHost, settingsLinkOf, shownLink, sameFile, DEMO_INVOICE_LINKS,
 } from '../../../extension/lib/org-config.js';
 import { setVdocSettings, vdocDocumentPath, vdocListPath, isFinalVdocState, isMailVdocStage } from '../../../extension/lib/vdoc/settings.js';
 import { setLineSeeds, seededLineList, lineListKey } from '../../../extension/lib/talentia/line-seed.js';
@@ -15,6 +15,26 @@ const SAMPLE = readFileSync(new URL('../../../docs/organization-settings.sample.
 const minimal = { talentia: { url: 'https://acme.finance.talentiacloud.com', signInName: 'acme' } };
 const keys = (r) => (r.problems || []).map((p) => p.key);
 const vdocOk = { url: 'https://vdoc.example', ordersApp: 'orders', process: 'P', listBlock: 'L', listTitle: 'T', sentState: 'Order sent' };
+
+describe('a settings link with an access of its own (1.96)', () => {
+  const link = 'https://files.example.test/po-boost/settings.json';
+
+  it('is shown without its query, never as given when it is not an address', () => {
+    assert.equal(shownLink(`${link}?sv=1&sig=made-up-one#x`), `${link}?…`);
+    assert.equal(shownLink(link), link);
+    assert.equal(shownLink(`${link}#sig=made-up-one`), link);
+    for (const bad of ['not a link?sig=made-up-one', '', undefined]) assert.equal(shownLink(bad), '');
+  });
+
+  it('gives the same file whatever its access, not another file named by its query', () => {
+    assert.ok(sameFile(`${link}?sig=made-up-one`, `${link}?se=2027-01-01&sig=made-up-two`));
+    assert.ok(sameFile(link, `${link}?sig=made-up-one`));
+    assert.ok(sameFile(`${link}?id=1&sig=made-up-one`, `${link}?sig=made-up-two&ID=1`));
+    for (const other of [`${link}?id=2`, 'https://files.example.test/other.json', 'https://other.example.test/po-boost/settings.json']) assert.equal(sameFile(`${link}?id=1`, other), false, other);
+    assert.equal(sameFile('', ''), true);
+    assert.equal(sameFile('x', 'y'), false);
+  });
+});
 
 describe('organization settings', () => {
   it('reads the documented sample: addresses as origins, VDoc names, starter lists', () => {

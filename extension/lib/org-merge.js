@@ -16,7 +16,7 @@
 //   - anything else: ignored.
 // An addition may be partial (only `services`, say); a base never is (it must name Talentia).
 import {
-  ORG_FORMAT, ORG_VERSION, MAX_ORG_BYTES, parseOrgSettings, exportOrgSettings, SOURCE_KINDS, sourceRecordOf, updatesOf,
+  ORG_FORMAT, ORG_VERSION, MAX_ORG_BYTES, parseOrgSettings, exportOrgSettings, SOURCE_KINDS, sourceRecordOf, updatesOf, sameFile,
 } from './org-config.js';
 import { companionAlias, servicesOf } from './services.js';
 
@@ -177,11 +177,14 @@ export function layersOf(settings, stored) {
   return [{ source: newSource(kind, { label: s.label, url: s.url, at: s.at }), raw: exportOrgSettings(settings) }];
 }
 
-// `layers` with `layer` added on top (a link already among them is replaced, in its place), then those added that no
-// longer set anything dropped (all their values set again since), links kept (they may set some once read again).
+// `layers` with `layer` added on top (a link already among them, or another one to the same file, is replaced, in its place),
+// then those added that no longer set anything dropped (all their values set again since), links kept (they may set some once
+// read again).
 export function addLayer(layers, layer, { insecure = false } = {}) {
-  const list = [...layers];
-  const same = readable(layer.source) ? list.findIndex((l, i) => i > 0 && l.source.kind === layer.source.kind && l.source.url === layer.source.url && (l.source.service || '') === (layer.source.service || '')) : -1;
+  const again = (l, i) => i > 0 && readable(layer.source) && l.source.kind === layer.source.kind && (l.source.service || '') === (layer.source.service || '')
+    && (l.source.url === layer.source.url || (l.source.kind === 'link' && sameFile(l.source.url, layer.source.url)));
+  const same = layers.findIndex(again);
+  const list = layers.filter((l, i) => i <= same || !again(l, i));
   const ids = new Set(list.map((l) => l.source.id));
   let n = list.length;
   while (ids.has(`add-${n}`)) n += 1;
@@ -193,8 +196,8 @@ export function addLayer(layers, layer, { insecure = false } = {}) {
   const used = new Set(Object.values(result.settings.valueSources));
   const kept = list.filter((l, i) => i === 0 || readable(l.source) || used.has(l.source.id));
   if (kept.length === list.length) return { settings: result.settings, layers: list };
-  const again = composeOrg(kept, { insecure });
-  return again.problems ? again : { settings: again.settings, layers: kept };
+  const made = composeOrg(kept, { insecure });
+  return made.problems ? made : { settings: made.settings, layers: kept };
 }
 
 // A service that moved to another site (1.89.1): the same `id` in `before` and `after`, another origin. The settings links

@@ -7,11 +7,12 @@ import { h, icon } from './dom.js';
 import { t, tn, getLanguage } from '../lib/i18n.js';
 import { servicesOf, serviceValues, serviceName, serviceHost, serviceUsable, unusableWhy, serviceChanges, allows, SERVICE_FEATURES } from '../lib/services.js';
 import { sourcesOfSection } from '../lib/org-merge.js';
+import { shownLink } from '../lib/org-config.js';
 
 // Where a source of the settings comes from, as people read it (1.74): the file a.json, the link https://…, pasted, typed in.
 export function sourceLabel(src) {
   const kind = src?.kind === 'url' ? 'link' : src?.kind;
-  return { file: t('org.from.file', { name: src?.label }), link: t('org.from.url', { url: src?.url }), manual: t('org.from.manual'), demo: t('org.demo'), build: t('org.from.build'), paste: t('org.from.paste'), service: t('org.from.service', { name: src?.label }) }[kind] || '';
+  return { file: t('org.from.file', { name: src?.label }), link: t('org.from.url', { url: shownLink(src?.url) }), manual: t('org.from.manual'), demo: t('org.demo'), build: t('org.from.build'), paste: t('org.from.paste'), service: t('org.from.service', { name: src?.label }) }[kind] || '';
 }
 // The source a service's values came from (the file or link of the settings that set it), or ''.
 const serviceSource = (org, sv) => sourcesOfSection(org, sv.files ? 'companion' : `services.${sv.id}`).map(sourceLabel).join(', ');

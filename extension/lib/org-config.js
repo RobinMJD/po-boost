@@ -105,6 +105,30 @@ export function settingsLinkOf(raw, { insecure = false } = {}) {
   return { url };
 }
 
+// A settings link as shown, logged or copied: its site and path, "?…" standing for its query, which may hold what gives access to
+// the file (a storage link's signature). Never the text as given: '' when it is not an address.
+export function shownLink(link) {
+  try {
+    const u = new URL(link);
+    return `${u.origin}${u.pathname}${u.search ? '?…' : ''}`;
+  } catch {
+    return '';
+  }
+}
+
+// Whether two settings links give the same file, one having replaced the other as its access ran out: the same site and path,
+// whatever their queries say but for what names a file there (download?id=…).
+const FILE_PARAMS = new Set(['id', 'fileid', 'uniqueid', 'docid', 'resid', 'sourcedoc', 'file', 'filename', 'name', 'path', 'doc', 'document', 'item']);
+const fileKeyOf = (link) => {
+  try {
+    const u = new URL(link);
+    return JSON.stringify([u.origin, u.pathname, ...[...u.searchParams].map(([k, v]) => [k.toLowerCase(), v]).filter(([k]) => FILE_PARAMS.has(k)).sort()]);
+  } catch {
+    return '';
+  }
+};
+export const sameFile = (a, b) => a === b || (fileKeyOf(a) !== '' && fileKeyOf(a) === fileKeyOf(b));
+
 // Who to ask about the settings (1.96): an e-mail address, or an https page or chat. Null when not given.
 function contactOf(raw, problems) {
   if (raw == null || raw === '') return null;

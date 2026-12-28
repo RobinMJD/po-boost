@@ -9,7 +9,7 @@
 // A link's own record (LINKS_KEY) is kept apart from the settings, because it holds the key that opens its files: the
 // settings are exported, synced and shown, that record never is.
 import {
-  ORG_KEY, parseOrgSettings, exportOrgSettings, storedOrgSettings, settingsLinkOf, orgOrigins,
+  ORG_KEY, parseOrgSettings, exportOrgSettings, storedOrgSettings, settingsLinkOf, sameFile, orgOrigins,
 } from './org-config.js';
 import { parseOrgAddition, composeOrg, layersOf, linkSources, sensitiveOrgChanges, sameSettings } from './org-merge.js';
 import { serviceChanges } from './services.js';
@@ -123,8 +123,12 @@ export function recordOf(r) {
   };
 }
 
-// The record of a link whose settings were just read (`read`: readUrl's) and are put in use.
-export const loadedRecord = (read, at = new Date().toISOString()) => recordOf({ keys: keysAfter([], read), signed: read.signed, loadedAt: at, checkedAt: at });
+// The record of a link whose settings were just read (`read`: readUrl's) and are put in use. `known`: the one it had, whose
+// keys are kept.
+export const loadedRecord = (read, { known = null, at = new Date().toISOString() } = {}) => recordOf({ keys: keysAfter(known?.keys || [], read), signed: read.signed, loadedAt: at, checkedAt: at });
+
+// What is known of a link among `links`, by url: its own record, else that of the link to the same file it replaces.
+export const recordFor = (links, url) => links[url] || links[Object.keys(links).find((x) => sameFile(x, url))] || null;
 
 // The keys kept once a file was read: the one that opened it, and the next one it gives (else the next one known, until it
 // opens a file itself). A clear file changes none.
@@ -154,8 +158,9 @@ function refusal(read, signed, current) {
 
 // One link read again, then the new links it gives, one after the other: { url, read, record } (`read` null when nothing
 // there may be used). Of a new link, only a file that could be read counts: until then the present one stays in use.
-// `key`: one just typed in, kept only once it opened a file; `policyKey`: the one IT gave, tried last.
-async function followLink(layer, record, env, { older = false, key = '', policyKey = '' } = {}) {
+// `key`: one just typed in, kept only once it opened a file; `policy`: what IT gave (lib/org-policy.js): its key is tried last, and
+// its link too when it is this one renewed.
+async function followLink(layer, record, env, { older = false, key = '', policy = null } = {}) {
   const role = layer.source.role;
   const seen = new Set();
   const out = { url: layer.source.url, read: null, record: { ...record, checkedAt: new Date(env.now()).toISOString(), problem: null, need: '', move: '' }, offline: false };
@@ -163,28 +168,38 @@ async function followLink(layer, record, env, { older = false, key = '', policyK
   let current = layer.raw;
   const step = async (url) => {
     seen.add(url);
-    const read = await readUrl(url, { keys: [key, ...r.keys, policyKey].filter(Boolean), role }, env);
+    const read = await readUrl(url, { keys: [key, ...r.keys, policy?.key].filter(Boolean), role }, env);
     const problem = read.problems?.[0] || refusal(read, r.signed, older ? null : current);
     if (problem) return { problem: { key: problem.key, params: problem.params || {} }, need: read.need || '', offline: !!read.offline };
     r.keys = keysAfter(r.keys, read);
     r.signed ||= read.signed;
+    r.move = '';
     current = read.raw;
     Object.assign(out, { url, read });
     return { next: read.updates?.link || '' };
   };
   const first = await step(layer.source.url);
-  // The present link no longer answers: the new one it gave before is tried all the same.
-  let target = first.problem ? record.move : first.next;
   let last = first;
-  for (let i = 0; i < MAX_MOVES && target && !seen.has(target); i += 1) {
-    const got = await step(target);
-    if (got.problem) {
-      r.move = target;
-      if (!first.problem || got.need) last = got;
-      break;
+  const follow = async (start) => {
+    let target = start;
+    for (let i = 0; i < MAX_MOVES && target && !seen.has(target); i += 1) {
+      const got = await step(target);
+      if (got.problem) {
+        r.move = target;
+        // Another link to the file just read (an access that ran out, or not begun yet) is nothing to say.
+        if (!(out.read && sameFile(target, out.url)) && (!first.problem || got.need)) last = got;
+        return;
+      }
+      last = got;
+      target = got.next;
     }
-    last = got;
-    target = got.next;
+  };
+  // The present link no longer answers: the new one it gave before is tried all the same, then the one IT gave for the same file.
+  await follow(first.problem ? record.move : first.next);
+  if (!out.read && role === 'base' && sameFile(policy?.link, layer.source.url)) {
+    const { move } = r;
+    await follow(policy.link);
+    if (!out.read) r.move = move;
   }
   if (last.problem) Object.assign(r, { problem: last.problem, need: last.need });
   out.offline = !!last.offline;
@@ -202,9 +217,9 @@ export async function readLinks({ org, layers, state, env, hold = true, key = nu
   const records = {};
   const reads = [];
   let offline = false;
-  const policyKey = (await env.policy?.())?.key || '';
+  const policy = await env.policy?.();
   const all = await Promise.all(layers.map((layer) => (layer.source.kind === 'link' && layer.source.url
-    ? followLink(layer, state.links[layer.source.url] || recordOf(null), env, { older: !hold, key: key?.url === layer.source.url ? key.text : '', policyKey }) : null)));
+    ? followLink(layer, state.links[layer.source.url] || recordOf(null), env, { older: !hold, key: key?.url === layer.source.url ? key.text : '', policy }) : null)));
   for (const [i, got] of all.entries()) {
     if (!got) continue;
     const { record } = got;
