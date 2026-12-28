@@ -209,6 +209,16 @@ describe('organization settings', () => {
     assert.throws(() => ssoLoginUrl('https://acme.finance.talentiacloud.com', '../x'));
   });
 
+  it('reads the invoices table only when it names all four fields, and keeps it on export (1.97)', () => {
+    const invoices = { scope: 'uril://vdoc/workflowContainer/example', table: 'Invoice follow-up', poColumn: 'PO Number', linkColumn: 'Invoice Number' };
+    const { settings, problems } = parseOrgSettings({ ...minimal, vdoc: { ...vdocOk, invoices } });
+    assert.deepEqual([settings.vdoc.invoices, problems], [invoices, undefined]);
+    assert.deepEqual(parseOrgSettings(formatOrgSettings(exportOrgSettings(settings))).settings.vdoc.invoices, invoices);
+    for (const bad of [{ ...invoices, scope: 'uril://vdoc/other/x' }, { ...invoices, table: '' }, { ...invoices, linkColumn: undefined }, 'yes']) {
+      assert.deepEqual(keys(parseOrgSettings({ ...minimal, vdoc: { ...vdocOk, invoices: bad } })), ['org.err.vdocInvoices'], JSON.stringify(bad));
+    }
+  });
+
   it('reads the VDoc labels the settings name otherwise (1.81): known keys only, each a short text', () => {
     assert.equal(parseOrgSettings({ ...minimal, vdoc: vdocOk }).settings.vdoc.labels, undefined, 'none unless said');
     const { settings, problems } = parseOrgSettings({ ...minimal, vdoc: { ...vdocOk, labels: { 'list.costCenter': ' Test  centre ', 'later.key': 'x' } } });

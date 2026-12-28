@@ -24,7 +24,7 @@ export async function demoOrganization() {
   await loadFixtures();
   const { mockOrganization, DEMO_ARTICLE_GUIDE } = await import('./organization.js');
   // How the demo's budget line IDs are written on its PO lines (1.80, budgets.lineRef); its article guide (1.88).
-  return { ...mockOrganization(DEMO_ORIGIN, { articleGuide: DEMO_ARTICLE_GUIDE }), version: 2, budgets: { lineRef: { pattern: '^BL-\\d{5}$', searchLabels: true } } };
+  return { ...mockOrganization(DEMO_ORIGIN, { articleGuide: DEMO_ARTICLE_GUIDE, invoices: true }), version: 2, budgets: { lineRef: { pattern: '^BL-\\d{5}$', searchLabels: true } } };
 }
 
 const LATENCY_MS = 60;

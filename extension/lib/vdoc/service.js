@@ -4,8 +4,8 @@
 // who it waits for, its approvers and the user's own task on it.
 //   state.status: idle | loading | ok | signed_out | unavailable (VDoc answered, but not the expected page) | error
 import { createTransport, ErrorKind, TalentiaError } from '../talentia/http.js';
-import { parseVdocOrderList, parseVdocDocument, parseVdocTasks, isVdocSignInPage } from './parse.js';
-import { vdocSettings, vdocListPath, vdocListBlock, vdocTasksBlock, vdocDocumentPath, isFinalVdocState, isMailVdocStage } from './settings.js';
+import { parseVdocOrderList, parseVdocDocument, parseVdocTasks, parseVdocInvoices, vdocPoOfInvoice, isVdocSignInPage } from './parse.js';
+import { vdocSettings, vdocAppPath, vdocListPath, vdocListBlock, vdocTasksBlock, vdocDocumentPath, vdocInvoices, isFinalVdocState, isMailVdocStage } from './settings.js';
 
 // The application, its lists, its process and the states its workflow ends on come from the organization settings
 // (lib/vdoc/settings.js, 1.64).
@@ -19,6 +19,9 @@ const KEEP_MS = 5 * 365 * 24 * 3600 * 1000;
 // A listed PO's document is remembered again when its document or state changed, or once a day (1.64.1): not every read.
 const RECALL_MS = 24 * 3600 * 1000;
 const MAX_KNOWN = 5000;
+// The invoices table (1.97) is one read for every PO in it: kept this long. The invoice pages tried for one PO.
+const INVOICES_MS = 30 * 60 * 1000;
+const MAX_INVOICE_PAGES = 3;
 
 // Two spellings of one person ("DOE John" in Talentia, "John DOE" in VDoc).
 export function samePerson(a, b) {
@@ -87,6 +90,7 @@ export class VdocService extends EventTarget {
     this.pending = new Set();
     this.loading = null;
     this.readAt = 0;
+    this.invoiceRead = null;
   }
 
   approval(poNumber) {
@@ -249,8 +253,8 @@ export class VdocService extends EventTarget {
   }
 
   // GET a VDoc page; VDoc's sign-in page, a redirect or a sign-in form means signed out.
-  async page(path, query, label) {
-    const res = await this.http.request(path, { query, label, timeoutMs: 20000, redirect: 'manual' });
+  async page(path, query, label, options = {}) {
+    const res = await this.http.request(path, { query, label, timeoutMs: 20000, redirect: 'manual', ...options });
     if (res.redirect || isVdocSignInPage(res.text) || /<input\b[^<>]*type="password"/i.test(res.text)) {
       throw new TalentiaError(ErrorKind.SIGNED_OUT, 'VDoc signed you out.', { label, i18n: { key: 'err.vdocSignedOut' } });
     }
@@ -309,11 +313,11 @@ export class VdocService extends EventTarget {
     if (!/^\d+$/.test(po)) return { status: 'not_found' };
     let page;
     try {
-      page = await this.findPage(po, company, { always: true });
+      page = await this.findPage(po, company, { always: true, byInvoice: true });
     } catch (err) {
       return this.failure(err);
     }
-    if (!page.found) return page.status === 'ok' ? { status: 'not_found', partial: !!page.partial } : page;
+    if (!page.found) return page.status === 'ok' ? { status: 'not_found', partial: !!page.partial, invoices: !!page.invoices } : page;
     const { doc, docId } = page;
     const prev = (await this.known.get().catch(() => ({})))[po];
     await this.known.merge({ [po]: { ...prev, docId, state: doc.state, at: Date.now() } }).catch(() => {});
@@ -332,10 +336,11 @@ export class VdocService extends EventTarget {
     return this.approvals.get(po)?.docId || (await this.known.get().catch(() => ({})))[po]?.docId || null;
   }
 
-  // The PO's page in VDoc, checked to be this PO's: the document remembered for it, else found by a read of the lists.
-  // A remembered one that turns out to be another's is forgotten and looked for again.
-  //   { status: 'ok', found: true, docId, doc } | { status, found: false, partial?, message? }
-  async findPage(po, company, { always = false } = {}) {
+  // The PO's page in VDoc, checked to be this PO's: the document remembered for it, else found by a read of the lists,
+  // else, with `byInvoice` (a click), through one of its invoices (1.97, when the organization names the invoices
+  // table). A remembered one that turns out to be another's is forgotten and looked for again.
+  //   { status: 'ok', found: true, docId, doc } | { status, found: false, partial?, invoices?, message? }
+  async findPage(po, company, { always = false, byInvoice = false } = {}) {
     const remembered = await this.docIdOf(po);
     if (remembered) {
       // Asked from here on; a PO never asked is looked for by a read of its own (1.64.1: asked first, the read would have
@@ -350,12 +355,54 @@ export class VdocService extends EventTarget {
     await this.refresh({ poNumbers: [po], force: !!remembered, always });
     if (this.state.status !== 'ok') return { status: this.state.status, found: false, message: this.state.message, i18n: this.state.i18n || null };
     const docId = await this.docIdOf(po);
-    if (!docId) return { status: 'ok', found: false, partial: this.state.partial };
-    // VDoc's list still names the page that was not this PO's.
-    if (docId === remembered) return unexpectedPage();
-    const doc = await this.readDocument(docId);
-    if (isPageOf(doc, po, company)) return { status: 'ok', found: true, docId, doc };
-    return unexpectedPage();
+    // VDoc's list may still name the page that was not this PO's.
+    if (docId && docId !== remembered) {
+      const doc = await this.readDocument(docId);
+      if (isPageOf(doc, po, company)) return { status: 'ok', found: true, docId, doc };
+    }
+    if (byInvoice) {
+      const invoiced = await this.findByInvoice(po, company);
+      if (invoiced) return invoiced;
+    }
+    if (docId) return unexpectedPage();
+    return { status: 'ok', found: false, partial: this.state.partial, invoices: byInvoice && !!vdocInvoices() };
+  }
+
+  // Invoice page paths by PO number (null without the invoices table in the organization settings): one read shared by
+  // the callers, kept INVOICES_MS; a failed one is not kept.
+  invoiceTable() {
+    const source = vdocInvoices();
+    if (!source) return Promise.resolve(null);
+    if (this.invoiceRead && Date.now() - this.invoiceRead.at < INVOICES_MS) return this.invoiceRead.pages;
+    const entry = { at: Date.now(), pages: null };
+    entry.pages = this.readInvoices(source).catch((err) => {
+      if (this.invoiceRead === entry) this.invoiceRead = null;
+      throw err;
+    });
+    this.invoiceRead = entry;
+    return entry.pages;
+  }
+
+  async readInvoices({ scope, table, ...columns }) {
+    const body = await this.page('/vdoc/navigation/sql', { scopeURI: scope, commandId: table }, 'VDoc invoices', { accept: 'json', ajax: true });
+    const pages = parseVdocInvoices(body, columns, this.origin);
+    if (!pages) throw new TalentiaError(ErrorKind.PROTOCOL, 'VDoc did not show its invoice list as expected.', { i18n: { key: 'err.vdocInvoices' } });
+    return pages;
+  }
+
+  // The PO's page through one of its invoices: found, checked like any other; an unexpected one when its invoices lead
+  // to none; null when the table has no invoice of it.
+  async findByInvoice(po, company) {
+    const paths = (await this.invoiceTable())?.get(po) || [];
+    const tried = new Set();
+    for (const path of paths.slice(0, MAX_INVOICE_PAGES)) {
+      const docId = vdocPoOfInvoice(await this.page(path, null, 'VDoc invoice page'), vdocAppPath());
+      if (!docId || tried.has(docId)) continue;
+      tried.add(docId);
+      const doc = await this.readDocument(docId);
+      if (isPageOf(doc, po, company)) return { status: 'ok', found: true, docId, doc };
+    }
+    return paths.length ? unexpectedPage() : null;
   }
 }
 

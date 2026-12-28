@@ -85,6 +85,39 @@ function pdfOf(html, po) {
   return named.length === 1 ? named[0] : null;
 }
 
+const escapeRe = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const INVOICE_PAGE_PATH = /^\/vdoc\/easysite\/workplace\/applications\/[^/]+\/[^/]+\/edit-document\/\d+$/;
+
+// The invoices table (1.97, optional organization settings), as VDoc answers it: { rows, definition }, the link an <a>
+// in its cell. Returns each PO number's invoice pages (VDoc's own paths only, in the table's order), or null when it is
+// not that table: VDoc answers an unknown one with HTTP 200 and { error }, and some rows have no PO number.
+export function parseVdocInvoices(json, { poColumn, linkColumn }, origin) {
+  let data;
+  try { data = JSON.parse(json); } catch { return null; }
+  if (!data || data.error || !Array.isArray(data.rows)) return null;
+  if (data.rows.length && !data.rows.some((r) => r && Object.hasOwn(r, poColumn) && Object.hasOwn(r, linkColumn))) return null;
+  const pages = new Map();
+  for (const row of data.rows) {
+    const po = String(row?.[poColumn] ?? '').trim();
+    const href = /\bhref\s*=\s*(?:'([^']*)'|"([^"]*)")/i.exec(String(row?.[linkColumn] ?? ''));
+    if (!/^\d+$/.test(po) || !href) continue;
+    let url;
+    try { url = new URL(decodeEntities(href[1] ?? href[2]), origin); } catch { continue; }
+    if (url.origin !== origin || !INVOICE_PAGE_PATH.test(url.pathname)) continue;
+    if (!pages.has(po)) pages.set(po, []);
+    if (!pages.get(po).includes(url.pathname)) pages.get(po).push(url.pathname);
+  }
+  return pages;
+}
+
+// The PO's document an invoice's page links to, in the order application (`appPath`). VDoc writes that address unquoted
+// and broken ("https:/host/…"): only its document id is kept. Null unless the page names exactly one.
+export function vdocPoOfInvoice(html, appPath) {
+  const re = new RegExp(`${escapeRe(appPath)}/[^"'<>\\s]*?edit-document/(\\d+)`, 'g');
+  const ids = new Set([...String(html || '').matchAll(re)].map((m) => m[1]));
+  return ids.size === 1 ? [...ids][0] : null;
+}
+
 // The orders list of the organization's VDoc application (lib/vdoc/settings.js: its block and title).
 // The page shows one state category at a time (the first one unless the user picked another): `categories` lists
 // them all with their counts, `rows` only the shown one. `range` is VDoc's "éléments 1 - n / total".

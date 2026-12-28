@@ -205,7 +205,8 @@ Settings a service gave from its page (1.75, `refreshSettings`: source *{service
 |---|---|---|
 | `vdoc` | no `vdoc` | **Off**: who must approve each PO and their comments, the VDoc PDF and budget of a PO in approval, the e-mail to supplier step, the POs waiting for you (and the icon's count), Team approvals by approver. |
 | `vdoc.tasksBlock` | `vdoc` without it | **Limited**: your own VDoc tasks are not read; links open the PO's page. |
-| `vdoc.approvedState`, `vdoc.mailWord` | `vdoc` with neither | **Limited**: approved POs still to e-mail to the supplier are not pointed out. |
+| `vdoc.mailWord` / `vdoc.approvedState` | `vdoc` with neither | **Limited**: approved POs still to e-mail to the supplier are not pointed out. |
+| `vdoc.invoices` | `vdoc` without it | **Limited**: the **PO PDF** button finds only the POs VDoc's order list shows you (or opened before). |
 | `budgets.lineRef.pattern` | not given | **Limited**: a line's *Référence externe* is taken whole as its budget line ID. |
 | `invoiceLinks` | none | **Off**: no *Open in …* link on invoices under receipts. |
 | `articleGuide` | none | **Off**: no budget heading or category beside items, no search by heading, no *Budget categories* list. |
@@ -241,9 +242,26 @@ Settings a service gave from its page (1.75, `refreshSettings`: source *{service
 
 Each field is optional and checked (a pattern that is not a regular expression, a scope that is not VDoc's, a section without `"version": 2`: refused, saying why). Added on top, `lineRef` and `vdoc` each replace the ones in use as a whole. *Settings & help → Organization* shows them (*Budgets*: the pattern, whether labels are searched), with the source they came from. Nothing in them is ever sent: they only say how to read what Talentia shows the user.
 
+## VDoc invoice table (optional)
+
+With `vdoc.invoices` (1.97), the **PO PDF** button also finds a PO the VDoc order list does not show, through one of its invoices: VDoc's invoice table, then an invoice's page, then the PO's page it links to. All four fields are needed; the values below are made up:
+
+```json
+"vdoc": {
+  "invoices": {
+    "scope": "uril://vdoc/workflowContainer/invoices-example",
+    "table": "Invoice follow-up",
+    "poColumn": "PO Number",
+    "linkColumn": "Invoice Number"
+  }
+}
+```
+
+`scope` is the `scopeURI` of the table's address and `table` its `commandId` (`/vdoc/navigation/sql?scopeURI=…&commandId=…`); `poColumn` is the column holding the PO number, `linkColumn` the one holding each invoice's link. PO Boost reads it only on a click that needs it, never on its own, and only with `GET`. A PO with no invoice in the table is not found that way.
+
 ## VDoc labels: how its pages are read (1.81)
 
-PO Boost reads VDoc's purchase order pages by their labels (a list's column names, a document's section titles and field labels), never by position or style. Its defaults are the labels a VDoc purchase order application was observed to write. If your forms name them otherwise, the optional `vdoc.labels` object gives your words, only for those that differ:
+ (a list's column names, a document's section titles and field labels), never by position or style. Its defaults are the labels a VDoc purchase order application was observed to write. If your forms name them otherwise, the optional `vdoc.labels` object gives your words, only for those that differ:
 
 ```json
 {

@@ -21,6 +21,7 @@ export const vdocListBlock = () => current?.listBlock || '';
 export const vdocTasksBlock = () => current?.tasksBlock || '';
 export const vdocListTitle = () => current?.listTitle || '';
 export const vdocTasksTitle = () => current?.tasksTitle || '';
+export const vdocInvoices = () => current?.invoices || null;
 // Where VDoc's link plugin:sys.process/edit-document/{id} lands; read directly so that a redirect means signed out.
 export const vdocDocumentPath = (docId) => (current ? `${vdocAppPath()}/${current.process}/edit-document/${docId}` : '');
 

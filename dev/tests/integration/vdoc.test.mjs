@@ -325,4 +325,35 @@ describe('VdocService', () => {
     mock.expire('vdoc');
     assert.equal((await vdoc.poPdf('96001')).status, 'signed_out');
   });
+
+  it('a PO the order list does not show is found through its invoice, on click (1.97, optional settings)', async () => {
+    // 96002 is sent: not in the state the list shows.
+    find('96002').invoices = [{ number: 'INV-TEST-1', piece: '600001' }, { number: 'INV-TEST-2', piece: '600002' }];
+    const sql = (from) => vdocRequests(from).filter((r) => r.path.startsWith('/vdoc/navigation/sql')).length;
+    assert.equal((await makeService().vdoc.poPdf('96002')).status, 'not_found', 'without the settings');
+    const org = mockOrganization(mock.url, { invoices: true }).vdoc;
+    try {
+      setVdocSettings(org);
+      const { vdoc, known } = makeService();
+      const details = await vdoc.details('96002');
+      assert.equal(details.found, false, 'opening the PO window reads no invoice');
+      let from = mock.state.requests.length;
+      const res = await vdoc.poPdf('96002');
+      assert.deepEqual([res.status, res.name], ['ok', 'CDE_96002.pdf']);
+      assert.match(res.url, /&inline=true$/);
+      assert.equal(known.peek()['96002'].docId, find('96002').docId, 'remembered');
+      assert.equal(sql(from), 1);
+      const none = await vdoc.poPdf('96003');
+      assert.deepEqual([none.status, none.invoices], ['not_found', true]);
+      assert.equal(sql(from), 1, 'one read of the invoice table for every PO');
+      from = mock.state.requests.length;
+      assert.equal((await vdoc.poPdf('96002')).status, 'ok');
+      assert.deepEqual([listReads(from), sql(from), docReads(from)], [0, 0, 1], 'remembered: one page');
+      setVdocSettings({ ...org, invoices: { ...org.invoices, table: 'Unknown' } });
+      const bad = await makeService().vdoc.poPdf('96002');
+      assert.deepEqual([bad.status, bad.i18n?.key], ['unavailable', 'err.vdocInvoices'], 'an error answer is not "no invoice"');
+    } finally {
+      setVdocSettings(mockOrganization(mock.url).vdoc);
+    }
+  });
 });

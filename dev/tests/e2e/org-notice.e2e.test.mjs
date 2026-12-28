@@ -54,7 +54,7 @@ test('the popup waits for the welcome screen, is shown once, again for a setting
     assert.equal(await popup.count(), 0, 'not over the welcome screen');
     await app.getByTestId('welcome-advanced').click();
     await popup.waitFor({ timeout: 10000 });
-    assert.deepEqual(await ids(popup), ['vdocTasks', 'vdocMail', 'budgetIds', 'invoiceLinks', 'articleGuide']);
+    assert.deepEqual(await ids(popup), ['vdocTasks', 'vdocMail', 'vdocInvoices', 'budgetIds', 'invoiceLinks', 'articleGuide']);
     assert.match(await popup.innerText(), /New options to set up[\s\S]*ask whoever manages PO Boost in your organization\./);
     assert.equal(await popup.getByTestId('org-notice-check').count(), 0, 'no link to read again');
     await shot(app, 'org-notice-en');
@@ -68,7 +68,7 @@ test('the popup waits for the welcome screen, is shown once, again for a setting
     await app.getByTestId('lang-fr').click();
     await until(async () => (await app.evaluate(async () => (await chrome.storage.local.get('settings')).settings?.lang)) === 'fr');
     // (A day later: 1.96 shows no two popups about the settings within a day.)
-    await app.evaluate(() => chrome.storage.local.set({ orgNoticeSeen: ['vdocTasks', 'vdocMail', 'budgetIds', 'invoiceLinks'], orgPrompts: { at: Date.now() - 25 * 3600e3 } }));
+    await app.evaluate(() => chrome.storage.local.set({ orgNoticeSeen: ['vdocTasks', 'vdocMail', 'vdocInvoices', 'budgetIds', 'invoiceLinks'], orgPrompts: { at: Date.now() - 25 * 3600e3 } }));
     await app.reload();
     await popup.waitFor({ timeout: 20000 });
     assert.match(await popup.innerText(), /pas encore configurées ici[\s\S]*personne qui gère PO Boost dans votre organisation/);
@@ -78,7 +78,7 @@ test('the popup waits for the welcome screen, is shown once, again for a setting
     await card.waitFor();
     assert.equal(await popup.count(), 0);
     assert.deepEqual(await statuses(card), {
-      vdoc: 'on', vdocTasks: 'limited', vdocMail: 'limited', budgetIds: 'limited', invoiceLinks: 'off', articleGuide: 'off', receipts: 'default', lineLists: 'on',
+      vdoc: 'on', vdocTasks: 'limited', vdocMail: 'limited', vdocInvoices: 'limited', budgetIds: 'limited', invoiceLinks: 'off', articleGuide: 'off', receipts: 'default', lineLists: 'on',
     });
     assert.equal(await card.getByTestId('orgst-vdoc-hand').count(), 0, 'addresses typed would replace the settings');
     assert.equal(await card.getByTestId('orgst-receipts-hand').count(), 1);

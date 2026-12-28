@@ -1,6 +1,6 @@
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseVdocOrderList, parseVdocDocument, parseVdocTasks, isVdocSignInPage, vdocNumber } from '../../../extension/lib/vdoc/parse.js';
+import { parseVdocOrderList, parseVdocDocument, parseVdocTasks, parseVdocInvoices, vdocPoOfInvoice, isVdocSignInPage, vdocNumber } from '../../../extension/lib/vdoc/parse.js';
 import { overBudget } from '../../../extension/ui/approval.js';
 import { samePerson, waitingFromDocument, isFinalVdocState, pruneKnown } from '../../../extension/lib/vdoc/service.js';
 import { createVdocConnect } from '../../../extension/lib/vdoc/connect.js';
@@ -212,6 +212,35 @@ describe('VDoc pages (the mock\'s templates, as observed on 2026-11-26)', () => 
     assert.equal(vdocNumber('104 %'), 104);
     assert.equal(vdocNumber('\u00a0'), null);
     assert.equal(vdocNumber('n/a'), null);
+  });
+});
+
+describe('VDoc invoice table (1.97, optional organization settings)', () => {
+  const columns = { poColumn: 'PO Number', linkColumn: 'Invoice Number' };
+  const link = (path) => `<a href='${path}' target='_blank'>INV-TEST-1</a>`;
+  const app = '/vdoc/easysite/workplace/applications';
+  const table = (rows) => JSON.stringify({ definition: {}, rows: rows.map(([po, path]) => ({ 'PO Number': po, 'Invoice Number': link(path) })) });
+
+  it('keeps each PO\'s invoice pages, VDoc\'s own only; anything else is a failed read', () => {
+    const pages = parseVdocInvoices(table([
+      ['999001', `${app}/invoices-1/InvoiceProcess/edit-document/11`], ['999001', `${ORIGIN}${app}/invoices-1/InvoiceProcess/edit-document/12`],
+      ['999001', `${app}/invoices-1/InvoiceProcess/edit-document/11`], ['', `${app}/invoices-1/InvoiceProcess/edit-document/13`],
+      ['999002', `https://elsewhere.example.test${app}/invoices-1/InvoiceProcess/edit-document/14`], ['999003', '/vdoc/other'],
+    ]), columns, ORIGIN);
+    assert.deepEqual([...pages], [['999001', [`${app}/invoices-1/InvoiceProcess/edit-document/11`, `${app}/invoices-1/InvoiceProcess/edit-document/12`]]]);
+    assert.equal(parseVdocInvoices(JSON.stringify({ error: { message: 'x' } }), columns, ORIGIN), null);
+    assert.equal(parseVdocInvoices('<html></html>', columns, ORIGIN), null);
+    assert.equal(parseVdocInvoices(JSON.stringify({ rows: [{ Other: '1' }] }), columns, ORIGIN), null, 'not that table');
+    assert.equal(parseVdocInvoices(JSON.stringify({ rows: [] }), columns, ORIGIN).size, 0);
+  });
+
+  it('takes the PO\'s document from an invoice page\'s link, written unquoted and broken; never a guess between two', () => {
+    const orders = `${app}/purchase-orders-1`;
+    const html = (ids) => ids.map((id) => `<a href=https:/vdoc.example.test${orders}/PurchaseProcess/edit-document/${id}>PO</a>`).join('');
+    assert.equal(vdocPoOfInvoice(html([501]), orders), '501');
+    assert.equal(vdocPoOfInvoice(html([501, 501]), orders), '501');
+    assert.equal(vdocPoOfInvoice(html([501, 502]), orders), null);
+    assert.equal(vdocPoOfInvoice('<a href="/vdoc/easysite/workplace/applications/invoices-1/InvoiceProcess/edit-document/9">x</a>', orders), null);
   });
 });
 

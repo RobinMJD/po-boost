@@ -29,6 +29,33 @@ export const MAIL_STEP = 'Commande';
 export const documentPath = (docId) => `${VDOC.app}/${VDOC.process}/edit-document/${docId}`;
 export const pdfKey = (order) => `${order.docId}:-mockpdf${order.raw.numeroEngagement}`;
 
+// An invoice application and its follow-up table (1.97, optional organization settings vdoc.invoices).
+export const VDOC_INVOICES = Object.freeze({
+  app: '/vdoc/easysite/workplace/applications/invoices-1',
+  process: 'InvoiceProcess',
+  scope: 'uril://vdoc/workflowContainer/invoices-demo',
+  table: 'InvoiceFollowUp',
+  poColumn: 'PO Number',
+  linkColumn: 'Invoice Number',
+});
+export const invoicePath = (piece) => `${VDOC_INVOICES.app}/${VDOC_INVOICES.process}/edit-document/${piece}`;
+
+// The table as VDoc answers it: each invoice matched to a PO it keeps, the link to its page in its cell.
+export function vdocInvoiceTable(orders) {
+  return {
+    definition: {},
+    rows: orders.filter((o) => vdocRecord(o)).flatMap((o) => (o.invoices || []).map((i) => ({
+      [VDOC_INVOICES.poColumn]: String(o.raw.numeroEngagement),
+      [VDOC_INVOICES.linkColumn]: `<a href='${invoicePath(i.piece)}'>${escapeHtml(i.number)}</a>`,
+    }))),
+  };
+}
+
+// An invoice's page: what PO Boost reads of it, its link to the PO's page, written as VDoc writes it (unquoted, one slash).
+export function renderVdocInvoice({ origin, order, user = VDOC_USER }) {
+  return `<html><body><div class="user">${escapeHtml(user)}</div><a href=${origin.replace('//', '/')}${documentPath(order.docId)}>PO ${escapeHtml(order.raw.numeroEngagement)}</a></body></html>`;
+}
+
 // Fills {{PLACEHOLDERS}}; a template must never be served with one left.
 function fill(template, vars) {
   const out = template.replace(/\{\{([A-Z0-9_]+)\}\}/g, (m, key) => (key in vars ? String(vars[key]) : m));

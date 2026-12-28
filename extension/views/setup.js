@@ -853,6 +853,11 @@ export function orgRows(s, { ids, before = null } = {}) {
   if (s.vdoc?.labels || before?.vdoc?.labels) {
     row(t('org.k.vdocLabels'), labelsOf(s.vdoc) || '—', 'vdoc-labels', { sub: true, changed: differs(labelsOf(s.vdoc), labelsOf(before?.vdoc)), from: 'vdoc' });
   }
+  if (s.vdoc?.invoices || before?.vdoc?.invoices) {
+    const invoicesOf = (v) => (v?.invoices ? [v.invoices.table, v.invoices.poColumn, v.invoices.linkColumn].join(' · ') : '');
+    const all = (v) => JSON.stringify(v?.invoices || null);
+    row(t('org.k.vdocInvoices'), invoicesOf(s.vdoc) || '—', 'vdoc-invoices', { sub: true, changed: !!before && all(s.vdoc) !== all(before.vdoc), from: 'vdoc' });
+  }
   if (s.lineLists.length || before?.lineLists?.length) {
     row(t('org.k.lists'), s.lineLists.length ? listsBox(s, ids) : '—', 'lists', { changed: !!before && listsOf(s) !== listsOf(before), from: 'lineLists' });
   }

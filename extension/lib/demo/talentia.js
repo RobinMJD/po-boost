@@ -98,7 +98,8 @@ import * as D from './data.js';
 import { utf8, textOf, randomBytes, hex, base64, concat, indexOf, block, sameText } from './bytes.js';
 import { crc32 } from '../zip.js';
 import { zonedMidnight, zonedDay } from '../days.js';
-import { VDOC, vdocRecord, renderVdocList, renderVdocTasks, renderVdocOtherPage, renderVdocDocument, renderVdocSignedOut, renderIdpSignIn, pdfKey, MOCK_PDF, documentPath } from './vdoc.js';
+import { VDOC, vdocRecord, renderVdocList, renderVdocTasks, renderVdocOtherPage, renderVdocDocument, renderVdocSignedOut, renderIdpSignIn, pdfKey, MOCK_PDF, documentPath,
+  VDOC_INVOICES, invoicePath, vdocInvoiceTable, renderVdocInvoice } from './vdoc.js';
 import { MOCK_SIGN_IN } from './organization.js';
 import { talentiaNameOf, DEMO_PEOPLE, demoUserRows } from './people.js';
 
@@ -740,6 +741,13 @@ function vdoc(ctx) {
   if (!ctx.session?.vdoc) return html(ctx, 200, renderVdocSignedOut());
   if (ctx.req.method !== 'GET') return notFound(ctx);
   if (ctx.path === '/vdoc/ping') return json(ctx, []);
+  if (ctx.path === '/vdoc/navigation/sql') {
+    const known = ctx.query.get('scopeURI') === VDOC_INVOICES.scope && ctx.query.get('commandId') === VDOC_INVOICES.table;
+    // Observed: an unknown table answers HTTP 200 with an error.
+    return json(ctx, known ? vdocInvoiceTable(state.orders) : { error: { message: 'Unknown command' } });
+  }
+  const invoiced = ctx.path.startsWith(invoicePath('')) ? state.orders.find((o) => vdocRecord(o) && (o.invoices || []).some((i) => invoicePath(i.piece) === ctx.path)) : null;
+  if (invoiced) return html(ctx, 200, renderVdocInvoice({ origin: ctx.origin, order: invoiced }));
   if (ctx.path === '/vdoc/navigation' && ctx.query.get('Controller') === 'DownloadDBFile') {
     const order = state.orders.find((o) => pdfKey(o) === ctx.query.get('key'));
     return order ? send(ctx, 200, MOCK_PDF, 'application/pdf') : send(ctx, 200, '', 'image/png');

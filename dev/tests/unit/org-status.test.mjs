@@ -7,7 +7,7 @@ import { ORG_ITEMS, orgStatus, missingSettings, hasOrgExtras, noticeDue, noticeS
 import { _dictionaries } from '../../../extension/lib/i18n.js';
 
 const read = (raw) => parseOrgSettings(raw, { insecure: true }).settings;
-const full = mockOrganization('http://127.0.0.1:1');
+const full = mockOrganization('http://127.0.0.1:1', { invoices: true });
 const statusOf = (org) => Object.fromEntries(orgStatus(org).map((x) => [x.id, x.status]));
 const ids = (list) => list.map((x) => x.id);
 
@@ -37,6 +37,8 @@ test('VDoc set up without its task table or approved step: limited, and listed',
   assert.equal(status.vdoc, 'on');
   assert.equal(status.vdocTasks, 'limited');
   assert.equal(status.vdocMail, 'limited');
+  const { invoices, ...noTable } = vdoc;
+  assert.equal(statusOf(read({ ...full, vdoc: noTable })).vdocInvoices, 'limited');
   assert.equal(statusOf(read({ ...full, vdoc: { ...vdoc, mailWord: 'mail' } })).vdocMail, 'on');
 });
 

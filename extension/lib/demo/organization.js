@@ -1,6 +1,6 @@
 // The organization settings of the mock (extension/lib/org-config.js): what a development build carries (dev/scripts/
 // build-dev.mjs), what the demo uses, and what tests give PO Boost. Every value is the mock's own, made up.
-import { VDOC, VDOC_STATES } from './vdoc.js';
+import { VDOC, VDOC_STATES, VDOC_INVOICES } from './vdoc.js';
 import * as D from './data.js';
 import { DEMO_INVOICE_LINKS } from '../org-config.js';
 
@@ -42,9 +42,9 @@ export const DEMO_ARTICLE_GUIDE = deepFreeze({
 // `companion`: a companion service (format 2, 1.69), or none; `receipts`: the receipts' defaults (format 2, 1.69), or none;
 // `services`: the services (format 2, 1.74), or none; `revision`: the settings' revision, or none; `invoiceLinks`: the
 // invoice capture services (format 2, 1.81), the mock's made-up one unless none (null); `articleGuide` (1.88): an
-// article guide (DEMO_ARTICLE_GUIDE), or none.
+// article guide (DEMO_ARTICLE_GUIDE), or none; `invoices` (1.97): VDoc's invoice table (vdoc.invoices).
 export function mockOrganization(origin, {
-  lineLists = DEFAULT_LISTS, companion = null, receipts = null, services = null, revision = null, invoiceLinks = DEMO_INVOICE_LINKS, articleGuide = null,
+  lineLists = DEFAULT_LISTS, companion = null, receipts = null, services = null, revision = null, invoiceLinks = DEMO_INVOICE_LINKS, articleGuide = null, invoices = false,
 } = {}) {
   return {
     format: 'po-boost-organization',
@@ -55,6 +55,7 @@ export function mockOrganization(origin, {
     vdoc: {
       url: origin, ordersApp: VDOC.app.split('/').pop(), process: VDOC.process, listBlock: VDOC.listBlock, tasksBlock: VDOC.tasksBlock,
       listTitle: VDOC.listTitle, tasksTitle: VDOC.tasksTitle, approvedState: VDOC_STATES.mail, sentState: VDOC_STATES.sent, mailWord: 'mail',
+      ...(invoices ? { invoices: (({ scope, table, poColumn, linkColumn }) => ({ scope, table, poColumn, linkColumn }))(VDOC_INVOICES) } : {}),
     },
     lineLists,
     ...(companion ? { companion } : {}),

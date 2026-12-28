@@ -217,6 +217,14 @@ function vdocLabelsOf(given) {
   return kept;
 }
 
+// VDoc's table of invoices (1.97), through which a PO its order list does not show is found: `scope` and `table` name it
+// (as its page asks for it), `poColumn` and `linkColumn` its columns for the PO number and the invoice's page. All four.
+function vdocInvoicesOf(raw) {
+  if (typeof raw !== 'object' || Array.isArray(raw) || typeof raw.scope !== 'string' || !BUDGET_SCOPE_RE.test(raw.scope)) return null;
+  const out = { scope: raw.scope, table: text(raw.table, 200), poColumn: text(raw.poColumn, 120), linkColumn: text(raw.linkColumn, 120) };
+  return out.table && out.poColumn && out.linkColumn ? out : null;
+}
+
 function vdocOf(raw, problems, insecure) {
   if (raw == null || raw === false) return null;
   if (typeof raw !== 'object' || Array.isArray(raw)) return problems.push({ key: 'org.err.vdoc', path: 'vdoc' }), null;
@@ -255,6 +263,11 @@ function vdocOf(raw, problems, insecure) {
     if (!labels) problems.push({ key: 'org.err.vdocLabels', path: 'vdoc.labels', params: { max: MAX_VDOC_LABEL } });
     out.labels = labels;
     if (labels && !Object.keys(labels).length) delete out.labels;
+  }
+  if (raw.invoices != null) {
+    const invoices = vdocInvoicesOf(raw.invoices);
+    if (!invoices) problems.push({ key: 'org.err.vdocInvoices', path: 'vdoc.invoices' });
+    out.invoices = invoices;
   }
   if (Object.values(out).some((v) => v == null)) return null;
   // What PO Boost cannot do without: recognise the orders list, the end of the flow, and the tasks list when there is one.
