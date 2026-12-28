@@ -26,6 +26,14 @@ describe('the popup due about the configuration link', () => {
     assert.equal(kindOf({ org: org('file', { demo: true }) }), null);
   });
 
+  it('proposes the link IT gave instead of that advice, after what stops the updates', () => {
+    assert.deepEqual(linkPromptDue({ org: org('file'), links: [], prompts: null, given: URL_B, now: NOW }), { kind: 'given', ids: [`given:${URL_B}`], links: [], link: URL_B });
+    assert.equal(kindOf({ org: org('link'), links: [link(URL_A, 'key')], given: URL_B }), 'key');
+    const shown = promptShown(null, [`given:${URL_B}`], NOW);
+    assert.equal(kindOf({ org: org('file'), given: URL_B, prompts: shown, now: NOW + NONE_MS - 1 }), null);
+    assert.equal(kindOf({ org: org('file'), given: URL_B, prompts: shown, now: NOW + NONE_MS }), 'given');
+  });
+
   it('shows no two popups in a day, and the same one again after a week or 30 days', () => {
     const after = promptShown(null, ['none'], NOW);
     assert.equal(promptFree(after, NOW + GAP_MS - 1), false);

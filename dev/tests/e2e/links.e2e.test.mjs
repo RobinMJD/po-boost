@@ -297,3 +297,57 @@ test('settings from a file: told to ask for the link, once, never right after an
   await setup.getByTestId('setup-url').waitFor();
   assert.deepEqual(scriptErrors, []);
 });
+
+// The browser's policies need a managed computer: PO Boost's page is given what they would hold (chrome.storage.managed).
+test('a link and key given by the organization\'s policies: proposed to who has other settings, filled in at first start, the key never asked', async () => {
+  await publish({ revision: 20 }, [first]);
+  const policy = { configurationLink: `${mock.url}${PATH}`, configurationKey: first.user };
+  await app.addInitScript((v) => {
+    if (globalThis.chrome?.storage?.managed) Object.defineProperty(chrome.storage, 'managed', { value: { get: async () => v } });
+  }, policy);
+  const setup = app.getByTestId('setup');
+  const use = async () => {
+    const loaded = app.waitForEvent('load');
+    await setup.getByTestId('setup-use').click();
+    await loaded;
+  };
+  await openHome();
+  await connected();
+  const given = app.getByTestId('org-prompt-given');
+  await given.waitFor({ timeout: 20000 });
+  assert.equal(await app.getByTestId('org-prompt-none').count(), 0);
+  await given.getByTestId('org-prompt-later').click();
+  let card = await openCard();
+  assert.equal(await card.getByTestId('org-no-link').count(), 0);
+  await card.getByTestId('org-given-go').click();
+  await setup.getByTestId('setup-review').waitFor({ timeout: 20000 });
+  assert.equal(await setup.getByTestId('setup-key').count(), 0, 'its key not asked');
+  await use();
+  await until(async () => (await revision()) === 20, { what: 'the settings from the link given' });
+  assert.deepEqual([(await link()).keys, (await stored('orgLinks')).orgLinks.policy], [[first.user], policy.configurationLink]);
+  card = await openCard();
+  assert.equal(await card.getByTestId('org-given').count(), 0);
+
+  // Moved to another link by the settings: nothing asked again.
+  await publish({ revision: 21 }, [first], NEW_PATH);
+  await publish({ revision: 21, updates: { link: `${mock.url}${NEW_PATH}` } }, [first]);
+  await backgroundCheck();
+  assert.deepEqual(Object.keys((await stored('orgLinks')).orgLinks.links), [`${mock.url}${NEW_PATH}`]);
+  card = await openCard();
+  assert.equal(await card.getByTestId('org-given').count(), 0);
+
+  // First start: the link filled in, one button to choose.
+  await app.evaluate(() => chrome.storage.local.clear());
+  await app.goto(`chrome-extension://${extId}/app.html#home`);
+  const reloaded = app.waitForEvent('load');
+  await app.reload();
+  await reloaded;
+  await setup.getByTestId('setup-given').waitFor({ timeout: 20000 });
+  assert.equal(await setup.getByTestId('setup-url').inputValue(), policy.configurationLink);
+  assert.equal((await setup.innerText()).includes(first.user), false, 'the key not shown');
+  await setup.getByTestId('setup-next').click();
+  await setup.getByTestId('setup-review').waitFor({ timeout: 20000 });
+  await use();
+  await until(async () => (await revision()) === 21, { what: 'the settings saved at first start' });
+  assert.deepEqual(scriptErrors, []);
+});

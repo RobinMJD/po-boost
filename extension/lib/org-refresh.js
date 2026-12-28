@@ -17,6 +17,7 @@ import { MAX_SEALED_BYTES, readUserKey, sealedOf, openSealed } from './org-envel
 import { cappedText } from './talentia/http.js';
 import { patternOf } from './host-access.js';
 import { connectedServices } from './service-state.js';
+import { readPolicy, adoptedLink } from './org-policy.js';
 
 // The layers the settings in use are made of (1.74): each source's settings.
 export const LAYERS_KEY = 'orgLayers';
@@ -101,13 +102,16 @@ export async function readUrl(raw, { keys = [], role = 'base' } = {}, env) {
 
 // ---------------------------------------------------------------- the links' records
 
-// { version, nextAt, links: { [url]: record }, left }. `left`: a site PO Boost has no more use for since a link moved, for a page
-// to let go (the service worker only checks access). A record: `keys`, those that open its files (the one in use, then the next
+// { version, nextAt, links: { [url]: record }, left, policy }. `left`: a site PO Boost has no more use for since a link moved,
+// for a page to let go (the service worker only checks access). `policy`: the link IT gave, once used (lib/org-policy.js). A record: `keys`, those that open its files (the one in use, then the next
 // one the settings gave); `signed`, whether a signed file was read there; `loadedAt`, when its settings were last put in
 // use, or found to be those in use; `checkedAt`, when it was last tried; `problem` ({ key, params }) and `need` (what only
 // the user can do: 'key', 'site', 'confirm'); `move`, the new link the settings gave, not read yet.
 export function linksOf(value) {
-  const out = { version: typeof value?.version === 'string' ? value.version : '', nextAt: Number.isFinite(value?.nextAt) ? value.nextAt : 0, links: {}, left: value?.left === true };
+  const out = {
+    version: typeof value?.version === 'string' ? value.version : '', nextAt: Number.isFinite(value?.nextAt) ? value.nextAt : 0, links: {}, left: value?.left === true,
+    policy: typeof value?.policy === 'string' ? value.policy : '',
+  };
   for (const [url, r] of Object.entries(isMap(value?.links) ? value.links : {})) if (isMap(r)) out.links[url] = recordOf(r);
   return out;
 }
@@ -150,8 +154,8 @@ function refusal(read, signed, current) {
 
 // One link read again, then the new links it gives, one after the other: { url, read, record } (`read` null when nothing
 // there may be used). Of a new link, only a file that could be read counts: until then the present one stays in use.
-// `key`: one just typed in, kept only once it opened a file.
-async function followLink(layer, record, env, { older = false, key = '' } = {}) {
+// `key`: one just typed in, kept only once it opened a file; `policyKey`: the one IT gave, tried last.
+async function followLink(layer, record, env, { older = false, key = '', policyKey = '' } = {}) {
   const role = layer.source.role;
   const seen = new Set();
   const out = { url: layer.source.url, read: null, record: { ...record, checkedAt: new Date(env.now()).toISOString(), problem: null, need: '', move: '' }, offline: false };
@@ -159,7 +163,7 @@ async function followLink(layer, record, env, { older = false, key = '' } = {}) 
   let current = layer.raw;
   const step = async (url) => {
     seen.add(url);
-    const read = await readUrl(url, { keys: key ? [key, ...r.keys] : r.keys, role }, env);
+    const read = await readUrl(url, { keys: [key, ...r.keys, policyKey].filter(Boolean), role }, env);
     const problem = read.problems?.[0] || refusal(read, r.signed, older ? null : current);
     if (problem) return { problem: { key: problem.key, params: problem.params || {} }, need: read.need || '', offline: !!read.offline };
     r.keys = keysAfter(r.keys, read);
@@ -198,8 +202,9 @@ export async function readLinks({ org, layers, state, env, hold = true, key = nu
   const records = {};
   const reads = [];
   let offline = false;
+  const policyKey = (await env.policy?.())?.key || '';
   const all = await Promise.all(layers.map((layer) => (layer.source.kind === 'link' && layer.source.url
-    ? followLink(layer, state.links[layer.source.url] || recordOf(null), env, { older: !hold, key: key?.url === layer.source.url ? key.text : '' }) : null)));
+    ? followLink(layer, state.links[layer.source.url] || recordOf(null), env, { older: !hold, key: key?.url === layer.source.url ? key.text : '', policyKey }) : null)));
   for (const [i, got] of all.entries()) {
     if (!got) continue;
     const { record } = got;
@@ -231,12 +236,13 @@ export async function readLinks({ org, layers, state, env, hold = true, key = nu
 
 // ---------------------------------------------------------------- in the browser
 
-// `area`: chrome.storage.local; `permissions`: { contains }, chrome.permissions'; `version`: PO Boost's own. `run()` resolves to { none }
-// (no link in use), { skipped } (not due), or readLinks' answer, with `applied` (what PO Boost does changed). `key`:
+// `area`: chrome.storage.local; `permissions`: { contains }, chrome.permissions'; `managed`: chrome.storage.managed; `version`: PO Boost's
+// own. `run()` resolves to { none } (no link in use), { skipped } (not due), or readLinks' answer, with `applied` (what PO Boost does changed). `key`:
 // { url, text }, one just typed in for that link.
-export function createOrgRefresh({ area, permissions, version, insecure = false, fetch = (...args) => globalThis.fetch(...args), locks = globalThis.navigator?.locks, now = Date.now }) {
+export function createOrgRefresh({ area, permissions, managed = null, version, insecure = false, fetch = (...args) => globalThis.fetch(...args), locks = globalThis.navigator?.locks, now = Date.now }) {
   const env = {
     insecure, fetch, now,
+    policy: () => readPolicy(managed, { insecure }),
     allowed: async (url) => (insecure && url.protocol === 'http:') || (await permissions?.contains({ origins: [patternOf(url.origin)] }).catch(() => false)) === true,
   };
   const inTurn = (work) => (locks ? locks.request(LOCK, work) : work());
@@ -258,7 +264,10 @@ export function createOrgRefresh({ area, permissions, version, insecure = false,
     if (JSON.stringify([again[ORG_KEY], again[LAYERS_KEY]]) !== JSON.stringify([stored[ORG_KEY], stored[LAYERS_KEY]])) return null;
     await area.set({
       ...(result.changed ? { [ORG_KEY]: result.settings, [LAYERS_KEY]: result.layers } : {}),
-      [LINKS_KEY]: { version, nextAt, links: result.records, left: state.left || linkOrigins(org).some((o) => !originsInUse(result.settings).includes(o)) },
+      [LINKS_KEY]: {
+        version, nextAt, links: result.records, left: state.left || linkOrigins(org).some((o) => !originsInUse(result.settings).includes(o)),
+        policy: adoptedLink(org, await env.policy(), state.policy),
+      },
     });
     return { ...result, nextAt, applied: result.changed && !sameSettings(result.settings, org) };
   }
@@ -282,13 +291,14 @@ export function createOrgRefresh({ area, permissions, version, insecure = false,
 }
 
 // The links' records once settings are saved by the user (views/setup.js): those of the links still used, with `added` (by
-// url) for those just read. `renamed`: links that followed a service to its new site ([{ from, to }]).
-export function linksAfter(stored, settings, { added = {}, renamed = [], version = '', now = Date.now() } = {}) {
+// url) for those just read. `renamed`: links that followed a service to its new site ([{ from, to }]). `policy`: the link IT gave
+// when other main settings use it, '' when they do not; without it, as it was.
+export function linksAfter(stored, settings, { added = {}, renamed = [], version = '', now = Date.now(), policy = null } = {}) {
   const state = linksOf(stored);
   for (const { from, to } of renamed) if (state.links[from]) state.links[to] = state.links[from];
   const links = {};
   for (const { url } of linksUsed(settings)) if (added[url] || state.links[url]) links[url] = added[url] || state.links[url];
-  return { version, nextAt: now + REFRESH_MS, links };
+  return { version, nextAt: now + REFRESH_MS, links, policy: policy ?? state.policy };
 }
 
 // The sites of the links in use, and every site settings need (lib/host-access.js): Talentia's, VDoc's, the services' the

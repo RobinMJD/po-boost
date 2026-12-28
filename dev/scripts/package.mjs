@@ -33,7 +33,8 @@ const NET_RULE_CHECKS = Object.freeze([
 ]);
 // What a release holds: any other file in extension/ stops it (a capture, notes, macOS metadata…).
 const FILES = [
-  /^(manifest\.json|app\.html|app\.js|boot\.js|org\.js|background\.js|config\.js|popup\.html|popup\.js|THIRD_PARTY_NOTICES\.txt)$/,
+  // managed-schema.json (1.96): what an organization's IT may set through the browser's policies.
+  /^(manifest\.json|managed-schema\.json|app\.html|app\.js|boot\.js|org\.js|background\.js|config\.js|popup\.html|popup\.js|THIRD_PARTY_NOTICES\.txt)$/,
   // PO Boost's page script on the services' sites the user allowed (1.75).
   /^service\/page\.js$/,
   /^(lib|lib\/demo|lib\/talentia|lib\/vdoc|ui|views)\/[a-z][a-z0-9-]*\.js$/,
@@ -48,7 +49,7 @@ const FILES = [
 // The languages of the manifest's texts (1.64.3): the store offers a listing in each, and only in those.
 const LOCALES = ['en_US', 'fr'];
 const MESSAGES = ['description', 'actionTitle'];
-const REQUIRED = ['manifest.json', 'app.html', 'app.js', 'boot.js', 'org.js', 'background.js', 'config.js', 'popup.html', 'popup.js', 'service/page.js', 'THIRD_PARTY_NOTICES.txt',
+const REQUIRED = ['manifest.json', 'managed-schema.json', 'app.html', 'app.js', 'boot.js', 'org.js', 'background.js', 'config.js', 'popup.html', 'popup.js', 'service/page.js', 'THIRD_PARTY_NOTICES.txt',
   ...LOCALES.map((locale) => `_locales/${locale}/messages.json`)];
 // unlimitedStorage: what PO Boost keeps can outgrow the 10 MB the browser gives an extension otherwise (the ledger alone
 // is about 3 MB at its 5,000 POs), past which saving fails, and sending with it (1.64.1).
@@ -65,7 +66,7 @@ const UNEXPECTED_KEYS = ['content_scripts', 'web_accessible_resources', 'host_pe
   'declarative_net_request', 'chrome_url_overrides', 'devtools_page', 'side_panel', 'oauth2', 'commands'];
 // The manifest's keys: any other one stops a release (1.47.1).
 const MANIFEST_KEYS = ['manifest_version', 'name', 'short_name', 'version', 'description', 'default_locale', 'minimum_chrome_version', 'icons', 'action', 'background',
-  'permissions', 'optional_permissions', 'optional_host_permissions', 'content_security_policy', 'externally_connectable', 'incognito'];
+  'permissions', 'optional_permissions', 'optional_host_permissions', 'content_security_policy', 'externally_connectable', 'incognito', 'storage'];
 // The extension pages' security policy, directive by directive.
 const POLICY = Object.freeze({
   'default-src': ["'self'"], 'script-src': ["'self'"], 'style-src': ["'self'"], 'img-src': ["'self'"], 'connect-src': ["'self'", 'https:'],
@@ -380,6 +381,7 @@ export async function checkRelease(dir = EXTENSION, { changelog = null } = {}) {
   for (const key of Object.keys(manifest)) if (!MANIFEST_KEYS.includes(key) && !UNEXPECTED_KEYS.includes(key)) say(`manifest.json: ${key} is not expected`);
   if (manifest.incognito !== 'not_allowed') say('manifest.json: incognito is not "not_allowed"');
   if (!same(manifest.externally_connectable, { ids: [] })) say('manifest.json: other extensions may connect');
+  if (!same(manifest.storage, { managed_schema: 'managed-schema.json' })) say('manifest.json: storage is not managed-schema.json');
   if (manifest.background?.service_worker !== 'background.js' || manifest.background?.type !== 'module') say('manifest.json: background is not the background.js module');
   const policy = policyOf(manifest.content_security_policy?.extension_pages);
   for (const [directive, values] of Object.entries(POLICY)) {

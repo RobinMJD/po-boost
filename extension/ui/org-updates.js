@@ -16,7 +16,7 @@ import { viaTab } from '../lib/service-client.js';
 import { sourceLabel } from './services.js';
 import {
   orgRefresh, startLinkState, linkState, onLinkState, linksWithState, askSites, linkUrls, letGoUnused, contactButton, problemText, stampOf,
-  savedHere, notSavedHere, isSavedHere, sayAfterReload, takeSaid,
+  savedHere, notSavedHere, isSavedHere, sayAfterReload, takeSaid, givenLink,
 } from './org-links.js';
 import { formInUse, watchForms } from './form-use.js';
 import { pageInUse } from './update-prompt.js';
@@ -140,8 +140,9 @@ export function openKeyDialog(org, { source, record }) {
 }
 
 // The popup due about the links (lib/org-prompts.js linkPromptDue).
-export function openLinkPrompt(org, { kind, links }) {
+export function openLinkPrompt(org, { kind, links, link = '' }) {
   if (kind === 'key') return openKeyDialog(org, links[0]);
+  if (kind === 'given') return openGiven(org, link);
   const hosts = [...new Set(links.map((l) => hostOf(l.record.move || l.source.url)))].join(', ');
   const moving = links.some((l) => l.record.move);
   const text = { none: t('cfg.none.text'), site: t(moving ? 'cfg.site.textMove' : 'cfg.site.text', { hosts }), confirm: t('cfg.confirm.text') }[kind];
@@ -156,6 +157,20 @@ export function openLinkPrompt(org, { kind, links }) {
       h('button', { type: 'button', class: 'btn', 'data-testid': 'org-prompt-later', onclick: () => m.close() }, t('cfg.later')),
       kind === 'none' ? act : null, kind === 'none' ? contactButton(org, { cls: 'btn primary' }) : null, kind === 'none' ? null : act,
     ].filter(Boolean),
+  });
+  return m;
+}
+
+// The link IT gave (lib/org-policy.js): read as the click allows, its settings then reviewed.
+const useGiven = (org, link) => openSetup({ current: org, link });
+function openGiven(org, link) {
+  const m = openModal({
+    title: t('cfg.given.title'), testId: 'org-prompt-given',
+    content: h('div', { class: 'org-ask' }, h('p', { class: 'upd-text' }, t('cfg.given.text', { host: hostOf(link) })), h('p', { class: 'upd-text' }, t('cfg.given.impact'))),
+    footer: [
+      h('button', { type: 'button', class: 'btn', 'data-testid': 'org-prompt-later', onclick: () => m.close() }, t('cfg.later')),
+      h('button', { type: 'button', class: 'btn primary', 'data-testid': 'org-prompt-given-go', onclick: () => { m.close(); useGiven(org, link); } }, icon('check', { size: 16 }), t('cfg.given.go')),
+    ],
   });
   return m;
 }
@@ -190,7 +205,10 @@ export function linksBlock(org) {
     }), ...(list.length ? [h('p', { class: 'help', 'data-testid': 'org-links-note' }, t('cfg.auto'))] : []),
     // A service's page is read again too, only when asked.
     ...(readableSources(org).length ? [h('div', { class: 'bk-actions' }, refreshButton(org))] : []),
-    ...(withoutLink(org) ? [h('div', { class: 'banner info', 'data-testid': 'org-no-link' }, icon('info'), h('span', { class: 'grow' }, h('b', null, t('cfg.none.title')), ' ', t('cfg.none.note'), ' ', askLink(org)), contactButton(org, { cls: 'btn sm' }))] : []));
+    ...(givenLink(org) ? [h('div', { class: 'banner info', 'data-testid': 'org-given' }, icon('info'),
+      h('span', { class: 'grow' }, h('b', null, t('cfg.given.title')), ' ', t('cfg.given.text', { host: hostOf(givenLink(org)) })),
+      h('button', { type: 'button', class: 'btn sm', 'data-testid': 'org-given-go', onclick: () => useGiven(org, givenLink(org)) }, t('cfg.given.go')))]
+      : withoutLink(org) ? [h('div', { class: 'banner info', 'data-testid': 'org-no-link' }, icon('info'), h('span', { class: 'grow' }, h('b', null, t('cfg.none.title')), ' ', t('cfg.none.note'), ' ', askLink(org)), contactButton(org, { cls: 'btn sm' }))] : []));
   };
   draw();
   let shown = false;

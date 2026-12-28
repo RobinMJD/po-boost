@@ -8,7 +8,7 @@ PO Boost is a browser extension that creates, follows and receives purchase orde
 
 PO Boost may process the following data in your browser profile:
 
-- The organization settings you load or type in: Talentia Finance's address and sign-in name, VDoc's address and the names of its purchase order application, and optional starter lists of categories, items and units. With a configuration link (1.96): the link, when it was last read, and, for encrypted settings, the key that opens them. That key stays in this browser profile's local storage: it is never in a backup, an export, the browser's sync or a message.
+- The organization settings you load or type in: Talentia Finance's address and sign-in name, VDoc's address and the names of its purchase order application, and optional starter lists of categories, items and units. With a configuration link (1.96): the link, when it was last read, and, for encrypted settings, the key that opens them. That key stays in this browser profile's local storage: it is never in a backup, an export, the browser's sync or a message. Your organization's IT may give that link and key through the browser's policies.
 - The purchase orders you prepare and send: supplier, description, amounts, analytic codes, notes, and the files you attach.
 - The receipts you enter or cancel: quantities, amounts and dates, and Talentia's words when it refuses a cancellation; the day rates you enter to count a purchase order in days.
 - Your own notes on purchase orders, and the shared notes on them (Talentia's texts of a purchase order), which PO Boost shows, and adds, changes or deletes in Talentia when you ask.
@@ -56,7 +56,7 @@ What PO Boost reads of Talentia and VDoc (purchase orders, owners, colleagues' n
 
 ## Permissions
 
-- `storage`: keeps the data above in your browser and, only if you turn sync between computers on, its copy in your browser's sync.
+- `storage`: keeps the data above in your browser and, only if you turn sync between computers on, its copy in your browser's sync. It also reads the configuration link and key your organization's IT may set through the browser's policies (1.96).
 - `unlimitedStorage`: lets that data grow past the 10 MB the browser otherwise gives an extension (what Talentia's lists said of your purchase orders alone can reach about 3 MB), past which PO Boost could save nothing more, not even a purchase order being sent. It still stays in your browser, and gives no access to anything.
 - `declarativeNetRequestWithHostAccess`: sets the Origin and Referer headers of PO Boost's own requests to Talentia and VDoc, so that they accept them as they accept their own pages. No web page's request is changed.
 - `cookies`: reads, in the browser, Talentia Finance's session cookies only to compute the one-way digest above.

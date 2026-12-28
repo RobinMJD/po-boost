@@ -16,7 +16,7 @@ import { LAYERS_KEY, LINKS_KEY, readContent, linksAfter, loadedRecord, linkOrigi
 import { orgStatus } from '../lib/org-status.js';
 import { INSECURE } from '../org.js';
 import { patternOf } from '../lib/host-access.js';
-import { orgRefresh, startLinkState, readSettingsLink, letGoUnused, contactButton, savedHere, notSavedHere, appVersion, problemText, dayOf } from '../ui/org-links.js';
+import { orgRefresh, startLinkState, onLinkState, linkPolicy, readSettingsLink, letGoUnused, contactButton, savedHere, notSavedHere, appVersion, problemText, dayOf } from '../ui/org-links.js';
 import { dateFormat, localeOf, displayNumber } from '../lib/format.js';
 import { dayOfMonthText } from '../lib/receipt-months.js';
 import { guideLabels } from '../lib/article-guide.js';
@@ -28,7 +28,7 @@ import {
   composeOrg, addLayer, layersOf, newSource, sensitiveOrgChanges, sectionChanges, sameSettings, sourcesOfSection, followMovedServices,
 } from '../lib/org-merge.js';
 import { connectedServices, wantsPage } from '../lib/service-state.js';
-import { PROMPTS_KEY, promptNoted, withoutLink } from '../lib/org-prompts.js';
+import { PROMPTS_KEY, promptNoted, givenId, withoutLink } from '../lib/org-prompts.js';
 
 const VDOC_FIELDS = ['url', 'ordersApp', 'process', 'listBlock', 'listTitle', 'tasksBlock', 'tasksTitle', 'approvedState', 'sentState', 'mailWord'];
 // Text typed in the paste field is read once it could be settings, and nothing more is typed for a moment.
@@ -43,7 +43,8 @@ export async function renderSetup() {
   setLanguage(saved?.lang || (navigator.language?.startsWith('fr') ? 'fr' : 'en'));
   document.body.classList.add('setup-mode');
   document.documentElement.lang = getLanguage();
-  startLinkState();
+  // With the link IT gave, if any.
+  await startLinkState();
   openSetup({ first: true });
 }
 
@@ -51,13 +52,13 @@ export async function renderSetup() {
 // (Settings & help), whose addresses PO Boost stops using once others are saved; with them, the review asks how the new
 // ones are used (lib/org-merge.js). `candidate`: settings to show at once (Refresh now), made of `candidateLayers`, with
 // what is known of their links (`candidateRecords`); `failures`: the links that could not be read again then (their last
-// settings kept). `byHand` (1.95): the addresses of `current`, which has nothing else, to type VDoc's into.
+// settings kept). `link`: one to read at once, in the click's own task. `byHand` (1.95): the addresses of `current`, which has nothing else, to type VDoc's into.
 export function openSetup({
-  first = false, current = null, candidate = null, candidateLayers = null, candidateRecords = null, failures = [], onSaved = null, onKept = null, byHand = false,
+  first = false, current = null, candidate = null, candidateLayers = null, candidateRecords = null, failures = [], onSaved = null, onKept = null, byHand = false, link = '',
 } = {}) {
   let saved = false;
   const using = current && !current.demo ? current : null;
-  const m = openModal({ title: t('setup.title'), size: first ? 'lg welcome setup' : 'lg setup', dismissible: !first, testId: 'setup', onClose: () => { letGo(); if (!saved) onKept?.(); } });
+  const m = openModal({ title: t('setup.title'), size: first ? 'lg welcome setup' : 'lg setup', dismissible: !first, testId: 'setup', onClose: () => { stopPolicy(); letGo(); if (!saved) onKept?.(); } });
   let step = candidate ? 'review' : 'input';
   // What the first step shows: 'link' (and the other ways), 'manual' (the addresses typed in) or 'key'.
   let view = 'link';
@@ -117,6 +118,16 @@ export function openSetup({
     class: 'input setup-key-input', id: 'setup-key', rows: 3, spellcheck: 'false', autocomplete: 'off', autocapitalize: 'off', 'data-testid': 'setup-key', 'aria-describedby': 'setup-key-help',
     onkeydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); openWithKey(); } },
   });
+
+  // The link IT gave (lib/org-policy.js), filled in for who is not set up yet; the browser may know it a moment later.
+  const given = () => !using && linkPolicy().given;
+  const fillGiven = () => { if (!urlInput.value && given()) urlInput.value = given(); };
+  const stopPolicy = onLinkState(() => {
+    if (urlInput.value || !given()) return;
+    fillGiven();
+    if (step === 'input' && view === 'link' && !busy) draw();
+  });
+  fillGiven();
 
   const STEPS = ['input', 'review'];
 
@@ -228,6 +239,7 @@ export function openSetup({
       h('button', { type: 'button', class: 'btn primary sm', 'data-testid': 'setup-paste-next', onclick: () => toReview() }, t('setup.next'), icon('chevronRight', { size: 16 })))] : []));
     return h('div', { class: 'setup-input' },
       ...stepTitle(t(using ? 'cfg.link.titleChange' : 'cfg.link.title'), t('cfg.link.text')),
+      given() ? h('div', { class: 'banner info', 'data-testid': 'setup-given' }, icon('info'), h('span', { class: 'grow' }, t('cfg.given.filled'))) : null,
       h('div', { class: 'field setup-link' }, h('label', { for: 'setup-url' }, t('cfg.link.label')), urlInput,
         h('div', { class: 'help', id: 'setup-url-help' }, t('cfg.link.help'))),
       foot(nextBtn(loadUrl)),
@@ -309,7 +321,7 @@ export function openSetup({
 
   // Settings read (a file's or pasted text): their key asked for, else reviewed.
   async function take(content, source, { wait = false } = {}) {
-    const read = await readContent(content, { role: 'any', insecure: INSECURE });
+    const read = await readContent(content, { keys: [linkPolicy().key].filter(Boolean), role: 'any', insecure: INSECURE });
     if (!m.open) return undefined;
     if (read.need === 'key') return askKey(source, read);
     if (read.problems) return show(read.problems);
@@ -436,7 +448,7 @@ export function openSetup({
     const warnings = s.demo ? [] : [
       !isTalentiaCloud(s.talentia.url) ? t('org.warn.talentia', { host: new URL(s.talentia.url).host }) : null,
       s.vdoc && !isVdocCloud(s.vdoc.url) ? t('org.warn.vdoc', { host: new URL(s.vdoc.url).host }) : null,
-      got?.read.wasSigned ? t('cfg.wasSigned') : null,
+      got?.read.wasSigned ? t('cfg.wasSigned') : got?.read.keyUnused ? t('cfg.given.unsigned') : null,
       before?.revision != null && s.revision != null && s.revision < before.revision ? t('cfg.older', { current: before.revision, revision: s.revision }) : null,
     ].filter(Boolean);
     const sensitive = before ? sensitiveList(before, s) : [];
@@ -605,13 +617,20 @@ export function openSetup({
           await area.remove([LAYERS_KEY, LINKS_KEY]);
           return;
         }
-        const links = linksAfter(stored[LINKS_KEY], s, { added: recordsRead(), renamed: moved, version: appVersion() });
+        const chosen = !!got && action !== 'add';
+        const given = linkPolicy();
+        const links = linksAfter(stored[LINKS_KEY], s, {
+          added: recordsRead(), renamed: moved, version: appVersion(),
+          // Other main settings: from the link IT gave, or not.
+          policy: chosen ? (got.source.url === given.link && given.link) || '' : null,
+        });
         // Settings another tab saved meanwhile, or a new link given by these: the links are read again right away.
         if (got?.read.updates?.link || (before && using && !sameSettings(before, using))) links.nextAt = 0;
+        const notes = [withoutLink(s) ? 'none' : '', chosen && given.link && links.policy !== given.link ? givenId(given.link) : ''].filter(Boolean);
         await area.set({
           [ORG_KEY]: s, [LAYERS_KEY]: pendingLayers, [LINKS_KEY]: links,
-          // Set up without a link: the advice to ask for one waits (lib/org-prompts.js).
-          ...(!withoutLink(s) ? {} : { [PROMPTS_KEY]: promptNoted(stored[PROMPTS_KEY], ['none']) }),
+          // Set up without a link, or not with the one IT gave: the advice about it waits (lib/org-prompts.js).
+          ...(notes.length ? { [PROMPTS_KEY]: promptNoted(stored[PROMPTS_KEY], notes) } : {}),
         });
       });
     } catch {
@@ -680,7 +699,10 @@ export function openSetup({
   }
   const tnHost = (list) => (list.length === 1 ? t('svc.allowOn', { host: serviceHost(list[0]) }) : t('svc.allowAll'));
 
-  draw();
+  if (link) {
+    urlInput.value = link;
+    loadUrl();
+  } else draw();
   return m;
 }
 

@@ -9,10 +9,13 @@ import { orgStatus, missingSettings, hasOrgExtras, noticeDue, noticeSeen } from 
 import { readableSources } from '../lib/org-merge.js';
 import { openSetup } from '../views/setup.js';
 import { PROMPTS_KEY, linkPromptDue, promptFree, promptShown, withoutLink } from '../lib/org-prompts.js';
-import { startLinkState, onLinkState, linksWithState, contactButton } from './org-links.js';
+import { startLinkState, onLinkState, linksWithState, contactButton, givenLink } from './org-links.js';
 import { reviewUpdates, openLinkPrompt } from './org-updates.js';
 import { pageInUse } from './update-prompt.js';
 import { formInUse, watchForms } from './form-use.js';
+
+// Settings that came without a link, and none given by IT: the user has one to ask for.
+const toAsk = (org) => withoutLink(org) && !givenLink(org);
 
 export const ORG_NOTICE_KEY = 'orgNoticeSeen'; // the ids of the settings already announced
 const LOCK = 'po-boost-org-notice';
@@ -43,7 +46,7 @@ function openNotice(org, missing) {
         icon(x.icon, { size: 16 }),
         h('span', null, h('span', { class: 'orgn-name' }, h('b', null, t(`orgst.${x.id}.name`)), ' ', badge(x.status)),
           h('span', { class: 'muted' }, t(`orgst.${x.id}.miss`)))))),
-      h('p', { class: 'upd-text', 'data-testid': 'org-notice-advice' }, links.length ? `${t('orgn.checkFirst')} ` : '', t(org.contact ? 'orgn.adviceContact' : 'orgn.advice'), withoutLink(org) ? ` ${t('orgn.adviceLink')}` : ''),
+      h('p', { class: 'upd-text', 'data-testid': 'org-notice-advice' }, links.length ? `${t('orgn.checkFirst')} ` : '', t(org.contact ? 'orgn.adviceContact' : 'orgn.advice'), toAsk(org) ? ` ${t('orgn.adviceLink')}` : ''),
       h('p', { class: 'help' }, t('orgn.where'))),
     footer: [close, contactButton(org), open, check].filter(Boolean),
   });
@@ -57,14 +60,15 @@ async function announce(org, missing, connected) {
     const { [ORG_NOTICE_KEY]: seen, [PROMPTS_KEY]: prompts } = await area.get([ORG_NOTICE_KEY, PROMPTS_KEY]);
     if (!promptFree(prompts)) return true;
     const notice = noticeDue(missing, seen);
-    const due = linkPromptDue({ org, links: linksWithState(org), prompts });
+    const due = linkPromptDue({ org, links: linksWithState(org), prompts, given: givenLink(org) });
     if (!due && !notice) return true;
-    const advice = !due || due.kind === 'none';
+    const advice = !due || ['none', 'given'].includes(due.kind);
     // What stops the settings from being read again does not wait for Talentia (its address may be what changed).
     if ((advice && !connected()) || await pageInUse()) return false;
-    if (advice && notice) {
+    // The settings IT gives come first: they may set up what is missing.
+    if (advice && notice && due?.kind !== 'given') {
       openNotice(org, missing);
-      await area.set({ [ORG_NOTICE_KEY]: noticeSeen(missing, seen), [PROMPTS_KEY]: promptShown(prompts, withoutLink(org) ? ['none'] : []) });
+      await area.set({ [ORG_NOTICE_KEY]: noticeSeen(missing, seen), [PROMPTS_KEY]: promptShown(prompts, toAsk(org) ? ['none'] : []) });
     } else {
       openLinkPrompt(org, due);
       await area.set({ [PROMPTS_KEY]: promptShown(prompts, due.ids) });

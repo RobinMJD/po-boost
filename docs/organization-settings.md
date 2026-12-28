@@ -145,6 +145,33 @@ node dev/scripts/settings-file.mjs check --in po-boost.json --key <users' key fi
 
 The settings are encrypted once with a random AES-256 key. That key is encrypted for each key pair (1 to 10) with a one-time ECDH key. Each pair signs the whole file but the signatures, checked before anything is decrypted. An unknown `version` or algorithm is refused. Everything uses the browser's own WebCrypto (`lib/org-envelope.js`), no library. Values are in base64url; the pair's `id` is the first 8 bytes of the SHA-256 of its signature-checking key.
 
+### Deployment through the browser's policies
+
+On managed computers, IT can give the link and the users' key through the browser's policies, so users have nothing to paste. Two texts, declared in `extension/managed-schema.json`:
+
+| Name | Value |
+|---|---|
+| `configurationLink` | The `https://` link of the settings file. |
+| `configurationKey` | The users' key (`POB1…`), when the file is encrypted. |
+
+`<extension id>` is the one shown on the browser's extensions page (`edge://extensions`).
+
+- **Edge on Windows** (Group Policy or Intune): two string values under `HKEY_LOCAL_MACHINE\SOFTWARE\Policies\Microsoft\Edge\3rdparty\extensions\<extension id>\policy`. For Chrome, `SOFTWARE\Policies\Google\Chrome` instead.
+- **Linux**: a JSON file in the browser's managed policies folder (`/etc/opt/edge/policies/managed/` for Edge):
+
+```json
+{ "3rdparty": { "extensions": { "<extension id>": { "configurationLink": "https://settings.example.test/po-boost.json", "configurationKey": "POB1…" } } } }
+```
+
+`edge://policy` shows what the browser received. What PO Boost does with it:
+
+- **First start**: the link is filled in. The user chooses **Continue**, allows the site when the browser asks, reviews the settings and uses them. The key is not shown nor asked. PO Boost asks for the site through the browser: these two values do not allow it.
+- **Already set up another way**: a popup, and a note in *Settings & help → Organization*, propose the link. **Later** keeps the current settings; the popup returns after 30 days. Settings that moved to another link by themselves (`updates.link`) are not asked again.
+- **Key changed**: PO Boost tries the policy's key, after the ones it knows, on every link in use, and reads the links again as soon as the browser receives another one. Users have nothing to do.
+- **Policy removed**: PO Boost keeps its settings, its link and the last key that worked.
+
+A policy is not a safe: anyone using the computer can read the key in `edge://policy`. The owner's key file must never be put there.
+
 ### Services' pages, and services that move
 
 Settings a service gave from its page (1.75, `refreshSettings`: source *{service}'s page*) are read again only on **Refresh now**, through that service's signed-in tab, never anonymously; a service not connected then is named and keeps its last settings. A link on the site of a connected service that moves to another site (its `origin` changed, its `id` the same) follows it once the new settings are applied: same path, new site, said in the review (1.89.1, [a service that moves](companion.md#services-format-2-po-boost-174)).

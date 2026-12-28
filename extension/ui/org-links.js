@@ -7,14 +7,16 @@ import { ORG_KEY, storedOrgSettings, settingsLinkOf, contactHref } from '../lib/
 import { createOrgRefresh, linksOf, linksUsed, originsInUse, readUrl, LINKS_KEY } from '../lib/org-refresh.js';
 import { patternOf, reconcileOrigins } from '../lib/host-access.js';
 import { todayIso } from '../lib/format.js';
+import { policyOf, readPolicy, linkWaiting } from '../lib/org-policy.js';
 
 const permissions = () => globalThis.chrome?.permissions;
 const area = () => globalThis.chrome.storage.local;
+const managed = () => globalThis.chrome?.storage?.managed || null;
 export const appVersion = () => globalThis.chrome?.runtime?.getManifest?.()?.version || '';
 
 let refresh = null;
 export const orgRefresh = () => {
-  refresh ||= createOrgRefresh({ area: area(), permissions: permissions(), version: appVersion(), insecure: INSECURE });
+  refresh ||= createOrgRefresh({ area: area(), permissions: permissions(), managed: managed(), version: appVersion(), insecure: INSECURE });
   return refresh;
 };
 
@@ -22,19 +24,28 @@ export const orgRefresh = () => {
 
 // Kept up to date as the service worker writes it: read without waiting, a click must ask for the sites at once.
 let state = linksOf(null);
+// The link and key IT gave through the browser's policies (lib/org-policy.js), read ahead for the same reason.
+let policy = policyOf(null);
 let started = null;
 const watchers = new Set();
 export const linkState = () => state;
 export const onLinkState = (fn) => { watchers.add(fn); return () => watchers.delete(fn); };
+export const linkPolicy = () => policy;
+// The link IT gave, when the settings in use did not come from it: '' else.
+export const givenLink = (org) => linkWaiting(org, policy, state.policy);
 export function startLinkState() {
   started ||= (async () => {
-    globalThis.chrome?.storage?.onChanged?.addListener((changes, where) => {
-      if (where !== 'local' || !changes[LINKS_KEY]) return;
-      state = linksOf(changes[LINKS_KEY].newValue);
-      for (const fn of [...watchers]) fn(state);
+    const tell = () => { for (const fn of [...watchers]) fn(state); };
+    globalThis.chrome?.storage?.onChanged?.addListener(async (changes, where) => {
+      if (where === 'managed') policy = await readPolicy(managed(), { insecure: INSECURE });
+      else if (where === 'local' && changes[LINKS_KEY]) state = linksOf(changes[LINKS_KEY].newValue);
+      else return;
+      tell();
     });
-    state = linksOf((await area().get(LINKS_KEY).catch(() => ({})))?.[LINKS_KEY]);
-    for (const fn of [...watchers]) fn(state);
+    const [stored, given] = await Promise.all([area().get(LINKS_KEY).catch(() => ({})), readPolicy(managed(), { insecure: INSECURE })]);
+    state = linksOf(stored?.[LINKS_KEY]);
+    policy = given;
+    tell();
   })();
   return started;
 }
@@ -83,7 +94,8 @@ export async function letGoUnused(org = null, more = []) {
 // called this allows: no await may come before). Never a page of Talentia's or VDoc's applications, and never past a
 // redirect (1.64.4, lib/org-config.js settingsLinkOf): such a request could change data there, sent as the user. The site
 // stays reachable until letGoUnused(). `key`: typed in, or known already. Resolves to readUrl's answer (lib/org-refresh.js), with
-// `wasSigned` when this link used to give signed settings and no longer does.
+// `wasSigned` when this link used to give signed settings and no longer does, `keyUnused` when IT gave a key for it and it gives
+// clear ones.
 export function readSettingsLink(raw, { key = '' } = {}) {
   const { url, problem } = settingsLinkOf(raw, { insecure: INSECURE });
   if (problem) return Promise.resolve({ problems: [problem] });
@@ -92,8 +104,8 @@ export function readSettingsLink(raw, { key = '' } = {}) {
   const read = (async () => {
     if (!(await asked)) return { problems: [{ key: 'org.err.urlPermission', params: { host: url.host } }], url: link };
     const known = state.links[link];
-    const got = await readUrl(link, { keys: [key, ...(known?.keys || [])].filter(Boolean), role: 'any' }, orgRefresh().env);
-    return { ...got, url: link, wasSigned: !!got.raw && !got.signed && known?.signed === true };
+    const got = await readUrl(link, { keys: [key, ...(known?.keys || []), policy.key].filter(Boolean), role: 'any' }, orgRefresh().env);
+    return { ...got, url: link, wasSigned: !!got.raw && !got.signed && known?.signed === true, keyUnused: !!got.raw && !got.signed && !!policy.key && link === policy.link };
   })();
   linkReads.add(read);
   const done = () => linkReads.delete(read);

@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { createOrgRefresh, linksAfter, linksOf, loadedRecord, readContent, parseBase, LINKS_KEY, LAYERS_KEY, REFRESH_MS, RETRY_MS } from '../../../extension/lib/org-refresh.js';
 import { ORG_KEY, parseOrgSettings } from '../../../extension/lib/org-config.js';
 import { composeOrg, newSource } from '../../../extension/lib/org-merge.js';
+import { policyOf, linkWaiting } from '../../../extension/lib/org-policy.js';
 import { createKeys, readOwnerKey, sealSettings } from '../../../extension/lib/org-envelope.js';
 
 const LINK = 'https://settings.example.test/po-boost.json';
@@ -23,7 +24,7 @@ function linkOnly(settings = file(), more = []) {
 }
 
 // A browser with these settings stored, sites that answer `files` ({ url: text or status }) and the sites it may reach.
-function browser(stored, files, { sites = ['https://settings.example.test/*', 'https://new.example.test/*'], links = null, version = '1.96.0' } = {}) {
+function browser(stored, files, { sites = ['https://settings.example.test/*', 'https://new.example.test/*'], links = null, version = '1.96.0', policy = null } = {}) {
   const data = structuredClone({ ...stored, ...(links ? { [LINKS_KEY]: { version, nextAt: 0, links } } : {}) });
   const b = {
     data, files, now: NOW, asked: [], writes: [],
@@ -32,7 +33,7 @@ function browser(stored, files, { sites = ['https://settings.example.test/*', 'h
       set: async (v) => { b.writes.push(Object.keys(v)); Object.assign(data, structuredClone(v)); },
     },
     make: (v = version) => createOrgRefresh({
-      area: b.area, version: v, now: () => b.now, locks: null, permissions: { contains: async ({ origins }) => origins.every((o) => sites.includes(o)) },
+      area: b.area, managed: { get: async () => { if (!policy) throw new Error('no policy'); return policy; } }, version: v, now: () => b.now, locks: null, permissions: { contains: async ({ origins }) => origins.every((o) => sites.includes(o)) },
       fetch: async (url, options) => {
         b.asked.push(url);
         assert.equal(options.redirect, 'manual');
@@ -190,4 +191,33 @@ test('settings saved by the user keep the records of the links still used', () =
   org.sources[0].url = MOVED;
   assert.deepEqual(linksAfter(stored, org, { renamed: [{ from: LINK, to: MOVED }] }).links[MOVED].keys, ['K']);
   assert.deepEqual(linksOf({ links: 3 }).links, {});
+});
+
+test('the key IT gave opens a file encrypted anew, with nothing to do; it is kept only once it did', async () => {
+  const files = { [LINK]: await seal(file({ revision: 2, name: 'ACME 2' }), B) };
+  const links = { [LINK]: RECORD({ keys: [A.text], signed: true }) };
+  const without = browser(linkOnly(), files, { links });
+  await without.make().run({ force: true });
+  assert.deepEqual([without.record().need, without.record().keys], ['key', [A.text]]);
+  const b = browser(linkOnly(), files, { links, policy: { configurationLink: LINK, configurationKey: ` ${B.text} ` } });
+  await b.make().run({ force: true });
+  assert.deepEqual([b.name(), b.record().need, b.record().keys, b.data[LINKS_KEY].policy], ['ACME 2', '', [B.text], LINK]);
+});
+
+test('settings from the link IT gave stay so once they moved to another link; others wait for the user', async () => {
+  const policy = { configurationLink: LINK };
+  const b = browser(linkOnly(), { [LINK]: file({ revision: 2, updates: { link: MOVED } }), [MOVED]: file({ revision: 3 }) }, { policy });
+  await b.make().run({ force: true });
+  await b.make().run({ force: true });
+  const { [ORG_KEY]: org, [LINKS_KEY]: state } = b.data;
+  assert.equal(org.sources[0].url, MOVED);
+  assert.equal(linkWaiting(org, policyOf(policy), linksOf(state).policy), '');
+  assert.equal(linksAfter(state, org).policy, LINK, 'kept when settings are added on top');
+  // Other main settings chosen by the user, or none from that link before.
+  const other = linksAfter(state, org, { policy: '' });
+  assert.equal(linkWaiting(org, policyOf(policy), other.policy), LINK);
+  const typed = parseOrgSettings(file(), { source: { kind: 'manual' } }).settings;
+  assert.equal(linkWaiting(typed, policyOf(policy)), LINK);
+  for (const [o, p] of [[null, policy], [typed, null], [typed, { configurationLink: 'http://settings.example.test/a.json' }], [{ ...typed, demo: true }, policy]]) assert.equal(linkWaiting(o, policyOf(p)), '');
+  assert.deepEqual(policyOf({ configurationLink: 'not a link', configurationKey: 3 }), { given: 'not a link', link: '', key: '' });
 });

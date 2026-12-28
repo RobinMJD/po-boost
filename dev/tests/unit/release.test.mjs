@@ -227,7 +227,7 @@ describe('release', () => {
       }
       const manifest = JSON.parse(files.get('manifest.json').toString('utf8'));
       await writeFile(path.join(tmp, 'manifest.json'), JSON.stringify({
-        ...manifest, options_page: 'app.html', commands: {}, host_permissions: ['https://*/*'], optional_host_permissions: ['https://*/*', 'http://*/*'],
+        ...manifest, options_page: 'app.html', commands: {}, storage: { managed_schema: 'other.json' }, host_permissions: ['https://*/*'], optional_host_permissions: ['https://*/*', 'http://*/*'],
         permissions: manifest.permissions.filter((p) => p !== 'unlimitedStorage').concat('downloads'), optional_permissions: ['notifications', 'downloads'],
       }));
       await rm(path.join(tmp, 'org.js'));
@@ -237,7 +237,7 @@ describe('release', () => {
       await writeFile(path.join(tmp, '_locales/en_US/messages.json'), JSON.stringify({ description: { message: 'x'.repeat(133) } }));
       const { problems } = await checkRelease(tmp);
       assert.ok(english.description.message.length <= 132);
-      for (const expected of ['manifest.json: options_page is not expected', 'manifest.json: commands is not expected', 'manifest.json: host_permissions is not expected',
+      for (const expected of ['manifest.json: options_page is not expected', 'manifest.json: commands is not expected', 'manifest.json: storage is not managed-schema.json', 'manifest.json: host_permissions is not expected',
         '_locales/fr/messages.json: missing', '_locales/en_US/messages.json: no actionTitle', '_locales/en_US/messages.json: description over 132 characters',
         'manifest.json: optional host permissions are not https://*/*', 'org.js: missing',
         'manifest.json: permissions are not storage, unlimitedStorage, declarativeNetRequestWithHostAccess, cookies, tabGroups, alarms, scripting',

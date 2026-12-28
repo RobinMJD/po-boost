@@ -1,0 +1,15 @@
+{
+  "type": "object",
+  "properties": {
+    "configurationLink": {
+      "title": "Configuration link",
+      "description": "The https:// link of the organization's PO Boost settings file.",
+      "type": "string"
+    },
+    "configurationKey": {
+      "title": "Users' key",
+      "description": "The users' key of that file (it starts with POB1), when it is encrypted.",
+      "type": "string"
+    }
+  }
+}

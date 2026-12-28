@@ -35,8 +35,11 @@ export const promptShown = (value, ids, now = Date.now()) => ({ ...promptNoted(v
 // No other popup in the last day.
 export const promptFree = (value, now = Date.now()) => passed(promptsOf(value).at, GAP_MS, now);
 
+export const givenId = (link) => `given:${link}`;
+
 // The popup due: { kind, ids, links } or null. `links`: ui/org-links.js linksWithState()'s, [{ source, record }].
-export function linkPromptDue({ org, links, prompts, now = Date.now() }) {
+// `given`: the link IT gave and that is not used yet (lib/org-policy.js), proposed instead of the advice to ask for one.
+export function linkPromptDue({ org, links, prompts, given = '', now = Date.now() }) {
   if (!org || org.demo || !promptFree(prompts, now)) return null;
   const { shown } = promptsOf(prompts);
   for (const kind of NEEDS) {
@@ -45,5 +48,6 @@ export function linkPromptDue({ org, links, prompts, now = Date.now() }) {
     // A key opens one link's settings; the others are one question for all of them.
     if (due.length) return { kind, links: kind === 'key' ? due.slice(0, 1) : list, ids: (kind === 'key' ? due.slice(0, 1) : list).map((l) => `${kind}:${l.source.url}`) };
   }
+  if (given) return passed(shown[givenId(given)], NONE_MS, now) ? { kind: 'given', ids: [givenId(given)], links: [], link: given } : null;
   return withoutLink(org) && !linksUsed(org).some((s) => s.role === 'base') && passed(shown.none, NONE_MS, now) ? { kind: 'none', ids: ['none'], links: [] } : null;
 }

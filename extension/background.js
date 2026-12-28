@@ -192,7 +192,7 @@ async function showInstall() {
 // starts (an update installed by chrome.runtime.reload() fires no onInstalled). Only sites the user allowed are read;
 // what changes the sites PO Boost connects to waits for the user. Open pages follow (ui/org-links.js).
 const orgRefresh = createOrgRefresh({
-  area: chrome.storage.local, permissions: { contains: (asked) => chrome.permissions.contains(asked) }, version: chrome.runtime.getManifest().version, insecure: INSECURE,
+  area: chrome.storage.local, permissions: { contains: (asked) => chrome.permissions.contains(asked) }, managed: chrome.storage.managed, version: chrome.runtime.getManifest().version, insecure: INSECURE,
 });
 async function planRefresh() {
   const at = await orgRefresh.nextAt();
@@ -205,6 +205,8 @@ chrome.alarms.onAlarm.addListener((alarm) => {
 });
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area === 'local' && (changes[ORG_KEY] || changes[LINKS_KEY])) planRefresh().catch(() => {});
+  // Another key given by IT (lib/org-policy.js).
+  if (area === 'managed') orgRefresh.run({ force: true }).then(planRefresh).catch(() => {});
 });
 refreshSettings();
 

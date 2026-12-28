@@ -42,6 +42,9 @@
   "content_security_policy": {
     "extension_pages": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self' https:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types 'none'"
   },
+  "storage": {
+    "managed_schema": "managed-schema.json"
+  },
   "externally_connectable": {
     "ids": []
   },
