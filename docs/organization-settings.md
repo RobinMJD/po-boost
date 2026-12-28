@@ -50,6 +50,23 @@ The settings in use remember their sources, in this browser only: `{ id, kind: f
 
 **Check for updates** (*Settings & help → Organization*, shown when a source is a link or a service's page) reads every link again, in order (the base, then those added), the browser asked once for their sites, never through a redirect, never a page of Talentia's or VDoc's applications. The merged result is shown in **one** review (Apply / Keep current); a link that cannot be read is named and keeps its last settings. Settings a service gave from its page (1.75, `refreshSettings`: source *{service}'s page*) are read again through that service's signed-in tab, never anonymously; a service not connected then is named and keeps its last settings. A link on the site of a connected service that moves to another site (its `origin` changed, its `id` the same) follows it once the new settings are applied: same path, new site, said in the review (1.89.1, [a service that moves](companion.md#services-format-2-po-boost-174)). A file or pasted text cannot be read again: add it again to update it. Nothing is read in the background: only when the user clicks.
 
+## Settings not set up (1.95)
+
+`extension/lib/org-status.js` says what each setting turns on. A popup (`ui/org-notice.js`) announces, once, those missing whose features are **off** or **limited**; *Settings & help → Organization → What your settings turn on* shows them all.
+
+| Setting | Missing when | Without it |
+|---|---|---|
+| `vdoc` | no `vdoc` | **Off**: who must approve each PO and their comments, the VDoc PDF and budget of a PO in approval, the e-mail to supplier step, the POs waiting for you (and the icon's count), Team approvals by approver. |
+| `vdoc.tasksBlock` | `vdoc` without it | **Limited**: your own VDoc tasks are not read; links open the PO's page. |
+| `vdoc.approvedState`, `vdoc.mailWord` | `vdoc` with neither | **Limited**: approved POs still to e-mail to the supplier are not pointed out. |
+| `budgets.lineRef.pattern` | not given | **Limited**: a line's *Référence externe* is taken whole as its budget line ID. |
+| `invoiceLinks` | none | **Off**: no *Open in …* link on invoices under receipts. |
+| `articleGuide` | none | **Off**: no budget heading or category beside items, no search by heading, no *Budget categories* list. |
+| `receipts.fiscalYearStart`, `yearEndDay`, `validationDay` | not all given | **Default values** (not announced): fiscal year from January, accruals on day 1, the year's last month due day 15, or the user's own in *Settings → Receipts*. |
+| `lineLists` | none | **Default values** (not announced): Talentia's lists; codes of a nature with no PO yet are typed by hand. |
+
+`companion`, `services`, `name`, `revision`, `vdoc.labels`, `receipts.dayRateRange` and `receipts.askReason` (companion only) and `budgets.vdoc` (unused) are not listed. The ids announced are kept in `chrome.storage.local` (`orgNoticeSeen`): a later setting missing is announced once more.
+
 ## Receipts: a reason for a lowered quantity (1.76)
 
 `receipts.askReason` (`true` or `false`, optional, `false` unless said) decides whether a quantity lowered in a receipt plan's review asks why (*partial*, *correction*, *advance*). Without it, receiving less than was validated is routine: no warning, no question, the rest stays to receive, and the acknowledgment sent to the service says `partial`. It is read, merged field by field and shown with its source as the other receipt defaults (*Reason for a lowered quantity: Asked / Not asked*).

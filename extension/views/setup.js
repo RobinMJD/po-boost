@@ -48,7 +48,8 @@ export async function renderSetup() {
 // help), whose addresses PO Boost stops using once others are saved; with them, step 1 asks whether to replace them all
 // or add settings on top (lib/org-merge.js). `candidate`: settings to show at once (Check for updates), made of
 // `candidateLayers`; `failures`: the links that could not be read again then (their last settings kept).
-export function openSetup({ first = false, current = null, candidate = null, candidateLayers = null, failures = [], onSaved = null, onKept = null } = {}) {
+// `byHand` (1.95): the addresses of `current`, which has nothing else, to type VDoc's into.
+export function openSetup({ first = false, current = null, candidate = null, candidateLayers = null, failures = [], onSaved = null, onKept = null, byHand = false } = {}) {
   let saved = false;
   const m = openModal({ title: t('setup.title'), size: first ? 'lg welcome setup' : 'lg setup', dismissible: !first, testId: 'setup', onClose: () => { letGo(); if (!saved) onKept?.(); } });
   const canAdd = !first && !!current && !current.demo;
@@ -75,6 +76,13 @@ export function openSetup({ first = false, current = null, candidate = null, can
   let problems = [];
   let busy = false;
   let manual = null;
+  if (byHand && current && !current.demo) {
+    [step, branch, action] = ['input', 'myself', 'replace'];
+    manual = {
+      name: current.name || '', talentiaUrl: current.talentia.url, signInName: current.talentia.signInName || '',
+      vdoc: Object.fromEntries(VDOC_FIELDS.map((f) => [f, current.vdoc?.[f] || ''])), vdocOpen: true,
+    };
+  }
   let pasted = '';
   let focused = null;
   // The layers of the settings in use (lib/org-merge.js), to add on top of.
@@ -580,6 +588,17 @@ export function checkForUpdates(org, { silent = false } = {}) {
     return { settings: result.settings, layers: next, failures };
   })();
   return run;
+}
+
+// Check for updates, then the review of what changes (Settings & help → Organization and the popup about settings not set
+// up, 1.95): call it in the click's own task, checkForUpdates asks the browser at once. `review`: called before it opens.
+export async function reviewUpdates(org, { review = () => {} } = {}) {
+  const read = await checkForUpdates(org);
+  const failed = (read.failures || []).map((f) => `${t('org.updateFailed', { source: sourceLabel(f.source) })} ${f.problems.map(problemText).join(' ')}`);
+  if (read.problems) return void toast([...failed, ...read.problems.map(problemText)].join(' '), 'bad', 9000);
+  if (sameSettings(read.settings, org)) return void toast([t('org.upToDate'), ...failed].join(' '), failed.length ? 'bad' : 'info', failed.length ? 9000 : 5000);
+  review();
+  openSetup({ current: org, candidate: read.settings, candidateLayers: read.layers, failures: read.failures });
 }
 
 // The Talentia address the POs, names and owners kept in this browser were read from (never in backups).

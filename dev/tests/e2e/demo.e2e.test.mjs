@@ -18,7 +18,8 @@ const shot = async (name) => { if (shots) await app.screenshot({ path: path.join
 before(async () => {
   // A build for an address nothing listens on: the demo must not need one.
   ({ context, app, extId, close: closeBrowser } = await openPoBoost({
-    name: 'demo', build: { base: 'http://127.0.0.1:9', org: null }, errors: scriptErrors,
+    // orgNotice: nothing is seeded into the storage this test checks.
+    name: 'demo', build: { base: 'http://127.0.0.1:9', org: null }, errors: scriptErrors, orgNotice: true,
     ready: (browser) => browser.route((url) => !url.protocol.startsWith('chrome-extension'), (route) => { outside.push(route.request().url()); return route.abort(); }),
   }));
   if (process.env.E2E_MOTION) await app.emulateMedia({ reducedMotion: 'no-preference' });

@@ -26,8 +26,9 @@ import { notesMapOf } from '../lib/po-notes.js';
 import { followupsOf } from '../lib/followups.js';
 import { RENEW_BEFORE_DAYS, RENEW_AFTER_DAYS, RENEW_USED } from '../lib/renew.js';
 import { exportOrgSettings, formatOrgSettings, isTalentiaCloud, isVdocCloud } from '../lib/org-config.js';
-import { openSetup, orgRows, companionRows, problemText, checkForUpdates, sourceLabel } from './setup.js';
-import { readableSources, sameSettings } from '../lib/org-merge.js';
+import { openSetup, orgRows, companionRows, reviewUpdates } from './setup.js';
+import { readableSources } from '../lib/org-merge.js';
+import { orgStatusCard } from '../ui/org-notice.js';
 import { downloadBlob } from '../ui/exports.js';
 import { reconcileOrigins } from '../lib/host-access.js';
 import { MARKS_KEY } from '../lib/talentia/session-mark.js';
@@ -378,7 +379,9 @@ export function renderSettings(ctx, root) {
         onchange: busyChange((e) => setFeature(f.id, e.target.checked)),
       }),
       h('span', { class: 'view-icon' }, icon(f.icon, { size: 16 })),
-      h('span', { class: 'opt-text' }, h('b', null, t(`ft.${f.id}`)), h('span', null, t(`ft.${f.id}.text`))));
+      h('span', { class: 'opt-text' }, h('b', null, t(`ft.${f.id}`)), h('span', null, t(`ft.${f.id}.text`)),
+        f.id === 'approvals' && ctx.config.org && !ctx.config.org.demo && !ctx.config.org.vdoc
+          ? h('span', { class: 'warn-text', 'data-testid': 'feature-needs-vdoc' }, t('orgst.needsVdoc')) : null));
     const sections = GROUPS.map((g) => [g, FEATURES.filter((f) => f.group === g.id)]).filter(([, list]) => list.length);
     interfaceCard.replaceChildren(
       h('div', { class: 'st-card-head' }, h('h3', null, icon('grid'), t('vw.title')), h('p', { class: 'st-card-text' }, t('vw.text'))),
@@ -709,7 +712,7 @@ export function renderSettings(ctx, root) {
     receipts: panel('receipts', receiptsCard, iconCard, planCard),
     finance: panel('finance', financeCard),
     features: panel('features', interfaceCard),
-    org: panel('org', connCard, orgCard, companies.el, servicesCard(ctx, { connection: serviceConnection })),
+    org: panel('org', connCard, orgCard, orgStatusCard(ctx, { card, row }), companies.el, servicesCard(ctx, { connection: serviceConnection })),
     // Talentia's lists as read (1.79): each list and company, in full or not, and diagnostics to copy.
     data: panel('data', listReadsCard(ctx, { version: ctx.version }), profileSyncCard(ctx, { card, checkRow }).el, backupCard, resetCard),
     help: panel('help', guideCard(), newsCard, shortcutsCard, diagCard, aboutCard),
@@ -1108,14 +1111,7 @@ function organizationCard(ctx) {
   const links = org && !org.demo ? readableSources(org) : [];
   const updateBtn = h('button', {
     type: 'button', class: 'btn', 'data-testid': 'org-check-updates',
-    onclick: busyClick(async () => {
-      const read = await checkForUpdates(org);
-      const failed = (read.failures || []).map((f) => `${t('org.updateFailed', { source: sourceLabel(f.source) })} ${f.problems.map(problemText).join(' ')}`);
-      if (read.problems) return toast([...failed, ...read.problems.map(problemText)].join(' '), 'bad', 9000);
-      if (sameSettings(read.settings, org)) return toast([t('org.upToDate'), ...failed].join(' '), failed.length ? 'bad' : 'info', failed.length ? 9000 : 5000);
-      openSetup({ current: org, candidate: read.settings, candidateLayers: read.layers, failures: read.failures });
-      return undefined;
-    }),
+    onclick: busyClick(() => reviewUpdates(org)),
   }, icon('refresh', { size: 16 }), t('org.checkUpdates'));
   const changeBtn = h('button', { type: 'button', class: `btn${org?.demo ? ' primary' : ''}`, 'data-testid': 'org-change', onclick: () => openSetup({ current: org }) },
     icon(org?.demo ? 'building' : 'edit', { size: 16 }), t(org?.demo ? 'org.setUp' : 'org.addReplace'));

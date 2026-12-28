@@ -397,7 +397,7 @@ export function renderTeam(ctx, root) {
   function approvalsPanel(entries) {
     const groups = approvalsOf(entries);
     const vdoc = ctx.vdoc;
-    const note = !isOn(ctx.settings, 'approvals') || !vdoc?.enabled ? t('tm.vdocOff')
+    const note = !isOn(ctx.settings, 'approvals') || !vdoc?.enabled ? t(ctx.config.org && !ctx.config.org.vdoc ? 'tm.vdocNone' : 'tm.vdocOff')
       : ['signed_out', 'unavailable', 'error'].includes(vdoc.state.status) ? t('tm.vdocOut') : null;
     const parts = [];
     if (note) parts.push(h('div', { class: 'banner info', 'data-testid': 'team-vdoc-note' }, icon('info'), h('div', { class: 'grow' }, note)));

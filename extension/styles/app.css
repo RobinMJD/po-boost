@@ -402,6 +402,15 @@ body:has(> .modal-backdrop) .app :is(*, *::before, *::after) { animation-play-st
 }
 .chip b { font-family: var(--mono); font-weight: 600; font-size: 11.5px; }
 .chip.ok { background: var(--success-50); color: var(--success); border-color: color-mix(in srgb, var(--success) 25%, transparent); }
+.orgn-list .chip.warn, .orgst-card .chip.warn { background: var(--warning-50); color: var(--warning); border-color: color-mix(in srgb, var(--warning) 30%, transparent); }
+.orgn-list .chip.bad, .orgst-card .chip.bad { background: var(--danger-50); color: var(--danger); border-color: color-mix(in srgb, var(--danger) 30%, transparent); }
+/* Organization settings not set up (1.95, ui/org-notice.js). */
+.orgn-list { list-style: none; margin: 14px 0; padding: 0; display: flex; flex-direction: column; gap: 10px; font-size: 13px; }
+.orgn-list li { display: flex; gap: 10px; align-items: flex-start; }
+.orgn-list .icon { flex: none; margin-top: 3px; color: var(--muted); }
+.orgn-list li > span { display: flex; flex-direction: column; gap: 2px; }
+.orgn-list .orgn-name { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.orgst-card .head-actions { margin-top: 12px; }
 .address-card {
   display: flex; gap: 12px; padding: 12px 14px; border-radius: 12px; background: var(--surface-2); border: 1px dashed var(--border-strong);
 }
@@ -1287,6 +1296,7 @@ button.att-open:disabled { cursor: progress; color: var(--text-2); }
 .view-icon { flex: none; width: 30px; height: 30px; border-radius: 9px; display: grid; place-items: center; background: var(--surface-3); color: var(--primary); }
 .opt-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .opt-text > span { font-size: 12.5px; color: var(--muted); line-height: 1.4; }
+.opt-text > .warn-text { color: var(--warning); }
 .features { display: flex; flex-direction: column; gap: 8px; }
 .features.off .feature-opt { cursor: not-allowed; opacity: .6; }
 .features .help { margin: 0; font-size: 12.5px; color: var(--muted); }

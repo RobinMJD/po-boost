@@ -253,6 +253,7 @@ test('settings added on top (1.74): a service\'s file, its review with the sensi
   await card.waitFor();
   assert.deepEqual(await card.getByTestId('org-source-item').evaluateAll((els) => els.map((e) => e.dataset.kind)), ['file', 'link']);
   assert.match(await card.getByTestId('org-links-note').innerText(), /1 source is a link/);
+  assert.equal(await app.getByTestId('orgst-check').count(), 1, 'the settings card offers it too (1.95)');
   await card.getByTestId('org-check-updates').click();
   await app.locator('.toasts .toast', { hasText: 'The settings are up to date.' }).waitFor();
   mock.serve('/intranet/po-boost/tracker.json', JSON.stringify(serviceFile({ origin: 'https://tracker2.example.com' })));

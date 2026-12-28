@@ -230,6 +230,12 @@ async function tick(current) {
   }
 }
 
+// Whether a dialog opened now would disturb this page (ui/org-notice.js, 1.95).
+export async function pageInUse() {
+  const s = stateNow();
+  return s.busy || s.unsaved.length > 0 || !!document.querySelector('.modal-backdrop') || writing();
+}
+
 // The copy the store installed only: a local copy is reloaded from its files, the demo keeps to itself.
 export async function watchForUpdate({ demo = false } = {}) {
   if (demo || isLocal() || !globalThis.chrome?.runtime?.id) return;

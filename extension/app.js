@@ -59,6 +59,7 @@ import { watchIconBadge } from './ui/icon-badge.js';
 import { createFreshness } from './ui/freshness.js';
 import { mountExportChip, exportWaiting } from './ui/export-job.js';
 import { answerUpdateAsks, watchForUpdate } from './ui/update-prompt.js';
+import { watchForOrgNotice } from './ui/org-notice.js';
 import { unsavedNotes } from './ui/po-notes.js';
 import { unsavedSharedNotes } from './ui/shared-notes.js';
 import { isLocal } from './ui/install-mark.js';
@@ -1252,6 +1253,8 @@ answerUpdateAsks({
   watchServiceRequests(ctx).catch(() => {});
   // A newer version downloaded: offered in a popup (1.94).
   watchForUpdate({ demo: !!DEMO }).catch(() => {});
+  // Organization settings not set up yet (1.95): said once, once connected.
+  if (!DEMO) watchForOrgNotice(ctx);
   await ctx.connect();
 })();
 
