@@ -14,7 +14,9 @@ describe('features', () => {
   it('shows everything until the user chooses, then only what creating and receiving POs needs in the simplified view', () => {
     assert.equal(hasChosenView({}), false);
     assert.equal(viewOf({}), 'advanced');
-    assert.deepEqual(ids(visiblePages({})), ids(PAGES));
+    // The Invoices page only with one of its options turned on (off by default).
+    assert.deepEqual(ids(visiblePages({})), ids(PAGES).filter((id) => id !== 'invoices'));
+    assert.deepEqual(ids(visiblePages({ features: { payDelays: true } })), ids(PAGES));
     const simple = { view: 'simple' };
     assert.deepEqual(ids(visiblePages(simple)), ['home', 'new', 'orders', 'guide', 'settings', 'publish'], 'receipts are in Purchase orders; the Guide always shows');
     for (const f of FEATURES) assert.equal(isOn(simple, f.id), false, f.id);

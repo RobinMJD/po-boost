@@ -15,7 +15,7 @@ import { Phase, UNSAFE_TO_RESEND } from '../lib/talentia/service.js';
 import { matchSentRecords } from '../lib/lifecycle.js';
 import { STAGES, STAGE_FILTERS, STAGE_COLUMNS, stageOf, filtersOf, closedFiltersOf, routeOf, closedEntries, closedKey, orderFromLedger, closedLife, columnsOf, closedEntryOf, withColumns, attributeOfColumn } from '../lib/stages.js';
 import { financeOf, periodRange, PERIODS } from '../lib/insights.js';
-import { hrefOf, isOn } from '../lib/features.js';
+import { hrefOf, isOn, optInOn } from '../lib/features.js';
 import { checkJournalStatus } from './review.js';
 import { openPoDetails } from './po-details.js';
 import { openReceiptDialog, receivable, afterReceipt } from '../ui/receipt.js';
@@ -324,8 +324,12 @@ export function renderOrders(ctx, root) {
   const titleEl = h('h1', { title: t('or.subtitle') }, t('or.title'));
   // Active's main action at the end of the title's line (1.66), not alone on a line of the tools when they wrap.
   receiveMonthBtn.classList.add('orders-head-action');
-  // The page's actions (1.74.1): Refresh, Import receipt plan (Active), then its main one.
-  const headActions = h('div', { class: 'orders-head-actions' }, refreshBtn, planImport, receiveMonthBtn);
+  // The page's actions (1.74.1): Refresh, Invoices (1.98, while an option showing them is on), Import receipt plan
+  // (Active), then its main one.
+  const invoicesBtn = optInOn(ctx.settings, 'payToCheck') || optInOn(ctx.settings, 'payDelays')
+    ? h('a', { class: 'btn inv-btn', href: hrefOf('invoices'), 'data-testid': 'orders-invoices', title: t('pay.page.title') }, icon('wallet', { size: 16 }), h('span', null, t('nav.invoices')))
+    : null;
+  const headActions = h('div', { class: 'orders-head-actions' }, refreshBtn, invoicesBtn, planImport, receiveMonthBtn);
   const headEl = h('div', { class: 'orders-head' }, titleEl, tabsEl, headActions);
   root.append(headEl, toolbar, filterRow, advancedRow, notices, vdocBanner, bulkEl, body);
 
@@ -342,8 +346,10 @@ export function renderOrders(ctx, root) {
     receiveMonthBtn.classList.remove('compact');
     refreshBtn.classList.remove('rf-short', 'rf-icon-only');
     planImport?.classList.remove('compact');
+    invoicesBtn?.classList.remove('compact');
     // In turn, until they fit beside the stages: the stages' icons, Refresh's age (then in its tooltip), Receive this
-    // month's words, Import receipt plan's words (then its tooltip), Refresh's word. Still on a line of their own:
+    // month's words, Import receipt plan's words (then its tooltip), Invoices' word, Refresh's word. Still on a line of
+    // their own:
     // Refresh keeps its word there.
     const wraps = () => headActions.getBoundingClientRect().top > tabsEl.getBoundingClientRect().top + 4;
     if (wraps()) headEl.classList.add('tight');
@@ -353,6 +359,7 @@ export function renderOrders(ctx, root) {
       receiveMonthBtn.classList.add('compact');
     }
     if (planImport && !planImport.hidden && wraps()) planImport.classList.add('compact');
+    if (wraps()) invoicesBtn?.classList.add('compact');
     if (wraps()) refreshBtn.classList.add('rf-icon-only');
     if (wraps()) refreshBtn.classList.remove('rf-icon-only');
   };

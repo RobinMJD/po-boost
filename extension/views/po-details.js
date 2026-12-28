@@ -47,6 +47,7 @@ import { savedCopyBanner } from '../ui/saved-copy.js';
 import { entityLink } from '../ui/entity-link.js';
 import { poTabsOf } from '../lib/tab-order.js';
 import { ageOf } from '../lib/freshness.js';
+import { poPaymentsBlock, payOn } from '../ui/payments.js';
 
 // Dialogs open per PO: opening the same one again (a second click, a double click) shows the one already open.
 const openDialogs = new Map();
@@ -105,6 +106,7 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
   let bookedPending = false;
   // Its receipts (ui/receipt-history.js), once drawn.
   let receiptsBox = null;
+  let payBox = null;
   // Its units as remembered (lib/po-units.js), or as the PO PO Boost sent had them: the page counts in units at once,
   // while Talentia's lines are read again (1.49).
   const knownLines = () => (order ? linesOfUnits(ctx.poUnits?.[unitsKey(order)]) : null) || (record?.draft ? draftUnitsLines(record.draft) : null);
@@ -175,6 +177,7 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
       svcPoBox?.dispose?.();
       stopSvcRefresh?.();
       saved?.dispose();
+      payBox?.dispose();
     },
   });
   openDialogs.set(key, modal);
@@ -898,7 +901,7 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
   attributesBox = noteOrder && attributesOn(ctx) ? attributesPanel(ctx, noteOrder, { onCount: (n) => setCount('attributes', n) }) : null;
   // Its receipts (1.49): an approved PO's, Talentia's list or what PO Boost kept of it.
   receiptsBox = listed && (stage === 'active' || stage === 'closed')
-    ? receiptHistory(ctx, order, { units: () => unitsOf(unitLines()), onChanged: (r) => refreshAfterWrite(cancelText(r), { row: r?.row }), invoiced: stage !== 'closed', onCount: (n) => setCount('receipts', n), offered: () => cancelOn }) : null;
+    ? receiptHistory(ctx, order, { units: () => unitsOf(unitLines()), onChanged: (r) => refreshAfterWrite(cancelText(r), { row: r?.row }), invoiced: stage !== 'closed', onCount: (n) => setCount('receipts', n), offered: () => cancelOn, payment: (number) => payBox?.chipOf(number) ?? null }) : null;
   // The tabs (1.62): what each shows, by the PO's stage. Overview: its progress beside what matters most at that stage.
   const overviewSide = stage === 'approval' ? budgetBox : stage === 'record' ? sentBlock() : paceBox?.el || null;
   const overview = h('div', { class: 'pd-grid' }, progress, overviewSide);
@@ -908,8 +911,10 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
   // The budget line it is on (1.93, Budgets).
   budgetLine = order && ctx.budgets ? budgetLineBlock(ctx, order) : null;
   ctx.budgets?.addEventListener('change', onBudgets);
+  // Its invoices' payment status from VDoc's invoice table (1.98, off until turned on).
+  if (order?.number && payOn(ctx, 'payStatus')) payBox = poPaymentsBlock(ctx, order.number, { onChange: () => receiptsBox?.render() });
   const sections = {
-    overview: h('div', { class: 'pd-overview' }, overview, budgetLine?.el),
+    overview: h('div', { class: 'pd-overview' }, overview, budgetLine?.el, payBox?.el),
     receipts: receiptsBox ? h('div', { class: 'review-block', 'data-testid': 'po-receipts-block' }, receiptsBox.el) : null,
     lines: h('div', { class: 'review-block' }, linesBox),
     notes: notesBox?.el || null,

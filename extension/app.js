@@ -49,6 +49,7 @@ import { renderAttributes } from './views/attributes.js';
 import { renderBudgets } from './views/budgets.js';
 import { renderReports } from './views/reports.js';
 import { renderTeam } from './views/team.js';
+import { renderInvoices } from './views/invoices.js';
 import { renderGuide } from './views/guide.js';
 import { renderPublish } from './views/publish.js';
 import { renderPerson } from './views/person.js';
@@ -154,7 +155,7 @@ const ctx = {
 const RENDER = {
   home: renderHome, new: renderNewPo, orders: renderOrders, templates: renderTemplates, overview: renderOverview, analysis: renderAnalysis, budgets: renderBudgets, attributes: renderAttributes, reports: renderReports, settings: renderSettings,
   // Monitoring: the Team page and a person's summary (1.66).
-  team: renderTeam, person: renderPerson,
+  team: renderTeam, person: renderPerson, invoices: renderInvoices,
   // The Guide (1.78).
   guide: renderGuide,
   // The settings file users' links point to (1.96).

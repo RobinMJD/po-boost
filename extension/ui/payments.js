@@ -1,0 +1,163 @@
+// Invoice payments from VDoc's invoice table (1.98, lib/vdoc/payments.js): what the PO window, the invoices page and
+// Budgets show of them. The table is read once and kept (lib/vdoc/service.js), never per PO.
+import { t, getLanguage, errorText } from '../lib/i18n.js';
+import { displayMoney, displayNumber, todayIso } from '../lib/format.js';
+import { optInOn } from '../lib/features.js';
+import { invoiceState } from '../lib/vdoc/payments.js';
+import { vdocInvoices } from '../lib/vdoc/settings.js';
+import { h, icon } from './dom.js';
+import { busyClick } from './components.js';
+import { openExternal } from './open.js';
+import { connectVdoc } from './po-pdf.js';
+
+// VDoc can be read and the organization settings name the payment columns.
+export const paymentsReady = (ctx) => !!(ctx.vdoc?.canRead && vdocInvoices()?.payments);
+
+// An option of the Settings page ('payStatus', 'payToCheck', 'payDelays') turned on and able to work.
+export const payOn = (ctx, id) => paymentsReady(ctx) && optInOn(ctx.settings, id);
+
+export function amountText(amount, currency) {
+  if (amount == null) return '—';
+  if (/^[A-Z]{3}$/.test(currency)) return displayMoney(amount, getLanguage(), currency);
+  return `${displayNumber(amount, getLanguage(), 2)} ${currency || ''}`.trim();
+}
+
+const stamp = (ts) => `${todayIso(new Date(ts))} ${new Date(ts).toTimeString().slice(0, 5)}`;
+
+const TONES = { paid: 'ok', paymentDated: 'ok', overdue: 'bad', unknown: '', due: '', noDue: '' };
+
+export function stateText(state) {
+  if (state.kind === 'overdue') return t(state.days === 1 ? 'pay.state.overdue.one' : 'pay.state.overdue', { n: state.days, date: state.day });
+  return t(`pay.state.${state.kind}`, { date: state.day || '—' });
+}
+
+export const stateChip = (state) => h('span', { class: `chip pay-chip ${TONES[state.kind]}`.trim(), 'data-testid': 'pay-state', 'data-kind': state.kind }, stateText(state));
+
+// The invoice's page in VDoc, in a new tab.
+export function invoiceLink(ctx, row) {
+  const label = row.number || t('pay.invoiceNoNumber');
+  const url = ctx.vdoc?.invoiceUrl?.(row.path);
+  if (!url) return h('span', null, label);
+  return h('a', {
+    href: url, target: '_blank', rel: 'noopener noreferrer', 'data-testid': 'pay-invoice-link', title: t('pay.openInvoice'),
+    onclick: (e) => {
+      e.preventDefault();
+      openExternal(url);
+    },
+  }, label);
+}
+
+// What a figure covers: the fiscal years of the rows it is made of, and when VDoc's table was last read.
+export function coverageText({ rows, readAt }) {
+  const years = [...new Set((rows || []).map((r) => r.fy).filter(Boolean))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  const at = readAt ? stamp(readAt) : '—';
+  if (!years.length) return t('pay.coverage.none', { at });
+  return t(years.length > 1 ? 'pay.coverage.years' : 'pay.coverage', { years: years.join(', '), at });
+}
+
+// The invoices for one page: what was read before at once, then VDoc's table (its kept copy when recent; `force` reads
+// it again). `onChange(state)`: { status: 'reading' | 'ok' | 'signed_out' | …, rows, readAt }.
+export function createPayments(ctx, onChange) {
+  let state = { status: 'reading', rows: null, readAt: null };
+  let run = 0;
+  const set = (next) => {
+    state = next;
+    onChange(state);
+  };
+  async function load({ force = false } = {}) {
+    const mine = ++run;
+    const saved = await ctx.vdoc.savedPayments();
+    if (mine !== run) return;
+    const kept = { rows: saved?.rows ?? null, readAt: saved?.readAt ?? null };
+    set({ status: 'reading', ...kept });
+    const res = await ctx.vdoc.readPayments({ force });
+    if (mine !== run) return;
+    set(res.status === 'ok' ? res : { status: res.status, message: res.message, i18n: res.i18n, ...kept });
+  }
+  async function connect() {
+    if (await connectVdoc(ctx)) await load({ force: true });
+  }
+  return {
+    get state() { return state; },
+    load,
+    connect,
+    stop() { run += 1; },
+  };
+}
+
+// The invoices of one PO in VDoc's list, with their payment: the PO window's block, and the chip by each invoice of its
+// receipts (`chipOf(number)`, null until the list is there). `onChange` redraws what uses the chips.
+export function poPaymentsBlock(ctx, number, { onChange = () => {} } = {}) {
+  const po = String(number);
+  const body = h('div', { class: 'pay-body' });
+  const el = h('div', { class: 'review-block pay-block', 'data-testid': 'po-payments' }, h('h4', null, t('pay.title')), body);
+  let disposed = false;
+  const mine = () => (payments.state.rows || []).filter((r) => r.po === po);
+  const payments = createPayments(ctx, () => {
+    if (disposed) return;
+    draw();
+    onChange();
+  });
+
+  function draw() {
+    const { rows, status } = payments.state;
+    const list = mine();
+    const today = todayIso();
+    let content = null;
+    if (rows && !list.length && status !== 'reading') content = h('p', { class: 'muted', 'data-testid': 'pay-none' }, t('pay.none'));
+    else if (list.length) {
+      content = h('div', { class: 'table-scroll' }, h('table', { class: 'table compact' },
+        h('thead', null, h('tr', null, h('th', null, t('pay.col.invoice')), h('th', { class: 'num' }, t('pay.col.amount')), h('th', null, t('pay.col.state')))),
+        h('tbody', null, ...[...list].sort((a, b) => (a.due || '').localeCompare(b.due || '')).map((r) => h('tr', { 'data-testid': 'pay-row' },
+          h('td', null, invoiceLink(ctx, r)),
+          h('td', { class: 'num' }, amountText(r.amount, r.currency)),
+          h('td', null, stateChip(invoiceState(r, today))))))));
+    }
+    body.replaceChildren(...[content, paymentsStatus(ctx, payments)].filter(Boolean));
+  }
+
+  draw();
+  payments.load();
+  return {
+    el,
+    chipOf(invoiceNumber) {
+      const { rows } = payments.state;
+      if (!rows) return null;
+      const key = String(invoiceNumber || '').trim().toLocaleLowerCase();
+      const found = mine().filter((r) => r.number.trim().toLocaleLowerCase() === key);
+      if (!key || !found.length) return h('div', { class: 'sub', 'data-testid': 'pay-not-listed' }, t('pay.notListed'));
+      const today = todayIso();
+      const states = new Map(found.map((r) => [stateText(invoiceState(r, today)), invoiceState(r, today)]));
+      return h('div', { class: 'pay-chips' }, ...[...states.values()].map(stateChip));
+    },
+    dispose() {
+      disposed = true;
+      payments.stop();
+    },
+  };
+}
+
+// The line under the invoices: reading, signed out (with the way in), failed (with a retry), or what is covered.
+export function paymentsStatus(ctx, payments) {
+  const state = payments.state;
+  const has = state.rows != null;
+  if (state.status === 'reading') {
+    return h('div', { class: 'pay-status muted', role: 'status', 'data-testid': 'pay-reading' }, h('span', { class: 'spinner sm' }),
+      has ? t('pay.updating', { at: stamp(state.readAt) }) : t('pay.reading'));
+  }
+  if (state.status === 'ok') {
+    return h('div', { class: 'pay-status muted', 'data-testid': 'pay-coverage' }, h('span', null, coverageText(state)),
+      h('button', { type: 'button', class: 'btn ghost sm no-print', 'data-testid': 'pay-refresh', onclick: busyClick(() => payments.load({ force: true })) },
+        icon('refresh', { size: 14 }), t('pay.readAgain')));
+  }
+  const signedOut = state.status === 'signed_out';
+  const why = signedOut ? t('vd.signedOutShort') : errorText(state);
+  return h('div', { class: `banner ${signedOut ? 'info' : 'warn'} pay-banner`, role: 'status', 'data-testid': signedOut ? 'pay-signed-out' : 'pay-failed' },
+    icon(signedOut ? 'lock' : 'alert'),
+    h('div', { class: 'grow' }, why, has ? ` ${t('pay.savedCopy', { coverage: coverageText(state) })}` : ''),
+    signedOut
+      ? h('button', { type: 'button', class: 'btn primary sm no-print', 'data-testid': 'pay-connect', onclick: busyClick(() => payments.connect()) },
+        icon('login', { size: 14 }), t('vd.connect'))
+      : h('button', { type: 'button', class: 'btn sm no-print', 'data-testid': 'pay-retry', onclick: busyClick(() => payments.load({ force: true })) },
+        icon('refresh', { size: 14 }), t('pay.retry')));
+}

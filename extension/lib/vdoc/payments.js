@@ -168,11 +168,11 @@ export function supplierDelays(rows, today) {
 // Invoiced and paid on the budget lines, in `currency`: each PO's invoices shared over its lines as the PO is
 // (`allocate(fact)`, lib/budget-book.js), for the lines of fiscal year `fy`; `facts`: the POs counted. An invoice that
 // can't be placed on a line is counted in `unmatched`, never dropped: without a PO number, of a PO PO Boost does not
-// know, of a PO on no budget line, or in another currency.
+// know, of a PO on no budget line or on lines of another year only, or in another currency.
 export function budgetInvoices({ rows, facts, allocate, fy, today, currency = 'EUR' }) {
   const lines = new Map();
   const totals = { invoiced: 0, paid: 0, count: 0 };
-  const unmatched = { noPo: [], unknownPo: [], noLine: [], currency: [] };
+  const unmatched = { noPo: [], unknownPo: [], noLine: [], otherYear: [], currency: [] };
   const byNumber = new Map();
   for (const f of facts) {
     const n = String(f.number || '');
@@ -209,6 +209,7 @@ export function budgetInvoices({ rows, facts, allocate, fy, today, currency = 'E
       totals.paid += (paid * e.counted.share) / all;
     }
     if (here) totals.count += invoices.length;
+    else unmatched.otherYear.push(...invoices);
   }
   const round = (n) => Math.round(n * 100) / 100;
   for (const u of lines.values()) { u.invoiced = round(u.invoiced); u.paid = round(u.paid); }

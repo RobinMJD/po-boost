@@ -18,7 +18,8 @@ import { CSV_SEPARATORS } from '../lib/backup-settings.js';
 import { pageNow } from '../ui/page-choices.js';
 import { linkPolicy } from '../ui/org-links.js';
 import { INSECURE } from '../org.js';
-import { GROUPS, FEATURES, ESSENTIALS, viewOf, featuresOff, withFeature, isOn, pageOn, pageOf, hrefOf } from '../lib/features.js';
+import { GROUPS, FEATURES, ESSENTIALS, OPT_INS, viewOf, featuresOff, featuresOn, withFeature, isOn, pageOn, pageOf, hrefOf } from '../lib/features.js';
+import { paymentsReady } from '../ui/payments.js';
 import { financeOf, SCOPES, FINANCE_DEFAULTS, DORMANT_MONTHS } from '../lib/insights.js';
 import {
   validationDayOf, dayOfMonthText, alertDaysOf, validAlertDays, ALERT_DAYS, ALERT_LEVELS, yearEndDayOf, fyLastMonth,
@@ -383,6 +384,16 @@ export function renderSettings(ctx, root) {
         f.id === 'approvals' && ctx.config.org && !ctx.config.org.demo && !ctx.config.org.vdoc
           ? h('span', { class: 'warn-text', 'data-testid': 'feature-needs-vdoc' }, t('orgst.needsVdoc')) : null));
     const sections = GROUPS.map((g) => [g, FEATURES.filter((f) => f.group === g.id)]).filter(([, list]) => list.length);
+    // The payment options (1.98): off until turned on, and only with VDoc's invoice payments set up.
+    const ready = paymentsReady(ctx);
+    const chosen = new Set(featuresOn(ctx.settings));
+    const optIn = (f) => h('label', { class: 'feature-opt', 'data-feature': f.id },
+      h('input', {
+        type: 'checkbox', checked: ready && chosen.has(f.id), disabled: view === 'simple' || !ready, 'data-testid': `feature-${f.id}`,
+        onchange: busyChange((e) => setOption(f.id, e.target.checked)),
+      }),
+      h('span', { class: 'view-icon' }, icon(f.icon, { size: 16 })),
+      h('span', { class: 'opt-text' }, h('b', null, t(`ft.${f.id}`)), h('span', null, t(`ft.${f.id}.text`))));
     interfaceCard.replaceChildren(
       h('div', { class: 'st-card-head' }, h('h3', null, icon('grid'), t('vw.title')), h('p', { class: 'st-card-text' }, t('vw.text'))),
       h('div', { class: 'view-opts', role: 'radiogroup', 'aria-label': t('vw.title') }, viewOpt('simple', 'zap'), viewOpt('advanced', 'grid')),
@@ -390,7 +401,11 @@ export function renderSettings(ctx, root) {
         h('div', { class: 'features-head', id: 'vw-features' }, t('vw.features')),
         view === 'simple' ? h('p', { class: 'help', 'data-testid': 'features-simple' }, t('vw.featuresSimple')) : null,
         ...sections.map(([g, list]) => h('div', { class: 'feature-group', 'data-group': g.id },
-          sections.length > 1 ? h('div', { class: 'feature-group-name' }, t(g.label)) : null, ...list.map(feature)))),
+          sections.length > 1 ? h('div', { class: 'feature-group-name' }, t(g.label)) : null, ...list.map(feature))),
+        h('div', { class: 'feature-group', 'data-group': 'payments', 'data-testid': 'payment-options' },
+          h('div', { class: 'feature-group-name' }, t('vw.payments')),
+          ready ? null : h('p', { class: 'warn-text', 'data-testid': 'payments-needs-settings' }, t('vw.paymentsNeed')),
+          ...OPT_INS.map(optIn))),
       h('div', { class: 'always', 'data-testid': 'features-always' }, h('div', { class: 'features-head' }, icon('lock', { size: 13 }), t('vw.always')),
         h('ul', null, ...ESSENTIALS.map((id) => h('li', null, icon('check', { size: 13, cls: 'ok' }), h('span', null, t(`vw.has.${id}`)))))));
   }
@@ -403,6 +418,12 @@ export function renderSettings(ctx, root) {
     if (isOn(ctx.settings, id) === on) return;
     await ctx.saveSettings((s) => ({ features: withFeature(s, id, on).features }));
     toast(t(on ? 'vw.featureOn' : 'vw.featureOff', { name: t(`ft.${id}`) }), 'ok', 6000);
+  }
+
+  async function setOption(id, on) {
+    if (featuresOn(ctx.settings).includes(id) === on) return;
+    await ctx.saveSettings((s) => ({ features: withFeature(s, id, on).features }));
+    toast(t(on ? `vw.optionOn.${id}` : 'vw.featureOff', { name: t(`ft.${id}`) }), 'ok', 6000);
   }
 
   // Finance (lib/insights.js financeOf): the month the fiscal year starts in, whose POs the Finance pages show first,

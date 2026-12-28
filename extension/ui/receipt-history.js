@@ -57,7 +57,7 @@ export function settledCancel(entry, { history, order, readAt = Date.now() } = {
 // receipts Talentia keeps (those PO Boost cancelled left out), each time the list is drawn.
 // `offered()` (1.77.1): whether Talentia's menu for the PO, as its page last read it, offers "Réception Annulation" (null:
 // not known).
-export function receiptHistory(ctx, order, { units = () => null, onChanged = null, invoiced = true, onCount = null, offered = () => null } = {}) {
+export function receiptHistory(ctx, order, { units = () => null, onChanged = null, invoiced = true, onCount = null, offered = () => null, payment = () => null } = {}) {
   const lang = getLanguage();
   const money = (n) => displayMoney(n, lang);
   const company = () => order.company || ctx.service.company;
@@ -226,7 +226,7 @@ export function receiptHistory(ctx, order, { units = () => null, onChanged = nul
     return h('tr', { class: 'rh-inv', 'data-testid': 'rh-invoice', 'data-number': inv.number },
       h('td', { class: 'nowrap' }, h('span', { class: 'rh-inv-name' }, icon('fileText', { size: 13 }), t('rh.invoice', { number: inv.number })), h('div', { class: 'sub' }, displayDate(inv.day, lang))),
       h('td', { class: 'num' }, money(inv.amount)),
-      h('td', { class: 'muted' }, t('rh.invoiced')),
+      h('td', { class: 'muted' }, t('rh.invoiced'), payment(inv.number)),
       h('td', { class: 'rh-act' }, open));
   }
 

@@ -30,10 +30,12 @@ import { scopeCompanies } from '../lib/companies.js';
 import { financeOf } from '../lib/insights.js';
 import { budgetReport } from '../lib/reports.js';
 import { linesTable, linksTable } from '../lib/budget-import.js';
-import { idKey } from '../lib/budget-book.js';
+import { idKey, countsForBudget } from '../lib/budget-book.js';
 import { fold } from '../lib/org-config.js';
 import { orderKey, poKey } from '../lib/po-key.js';
-import { displayDate, displayNumber } from '../lib/format.js';
+import { displayDate, displayNumber, todayIso } from '../lib/format.js';
+import { budgetInvoices, totalsByCurrency } from '../lib/vdoc/payments.js';
+import { amountText, createPayments, paymentsReady, paymentsStatus } from '../ui/payments.js';
 
 const TABS = Object.freeze(['lines', 'toLink', 'hierarchy']);
 const CHECKS = Object.freeze(['over', 'alert', 'ordered']);
@@ -73,7 +75,12 @@ export function renderBudgets(ctx, root) {
     line: { type: 'text', value: (u) => u.line.id }, costCenter: { type: 'text', value: (u) => u.line.costCenter },
     budget: { type: 'number', value: (u) => u.budget }, forecast: { type: 'number', value: (u) => u.forecast },
     ordered: { type: 'number', value: (u) => u.ordered }, received: { type: 'number', value: (u) => u.received }, left: { type: 'number', value: (u) => u.left, first: 'asc' },
+    invoiced: { type: 'number', value: (u) => invoiced?.lines.get(u.line)?.invoiced ?? null },
   }, render);
+  // VDoc's invoices (1.98), beside the figures and never in place of them: read once lines are there.
+  const payments = paymentsReady(ctx) ? createPayments(ctx, () => render()) : null;
+  let paymentsAsked = false;
+  let invoiced = null;
   const linkSorter = createSorter('budget-to-link', {
     po: { type: 'text', value: (x) => x.fact.number }, supplier: { type: 'text', value: (x) => x.fact.supplier }, costCenter: { type: 'text', value: (x) => x.fact.costCenter },
     date: { type: 'date', value: (x) => x.fact.date }, amount: { type: 'number', value: (x) => x.entry.ordered + x.entry.approval },
@@ -98,9 +105,16 @@ export function renderBudgets(ctx, root) {
     const v = has ? viewOf(fy) : null;
     const tabs = tabsShown(v);
     tab = tabs.includes(wanted) ? wanted : tabs[0] || 'lines';
+    if (has && payments && !paymentsAsked) {
+      paymentsAsked = true;
+      payments.load();
+    }
+    invoiced = has && payments?.state.rows
+      ? budgetInvoices({ rows: payments.state.rows, facts: facts().filter(countsForBudget), allocate: budgets.factAllocation, fy, today: todayIso() })
+      : null;
     page.replaceChildren(...[
       head(v), notice(), progress(), has ? unread(v) : startCard(),
-      has ? kpis(v) : null, has ? chips(v) : null,
+      has ? kpis(v) : null, has ? invoicedNote() : null, has ? chips(v) : null,
       tabs.length > 1 ? tabBar(tabs, v) : null,
       has || tab === 'hierarchy' ? h('div', { id: 'bl-panel', class: 'bl-panel', ...(tabs.length > 1 ? { role: 'tabpanel', 'aria-labelledby': `bl-tab-${tab}` } : {}) }, panel(v)) : null,
     ].filter(Boolean));
@@ -278,6 +292,27 @@ export function renderBudgets(ctx, root) {
     type: 'button', class: 'btn', id: `bb-more-${id}`, 'data-testid': `bb-more-${id}`, onclick: () => { shown[id] += STEP; render(); },
   }, t('bb.more', { shown: shown[id], total }))) : null);
 
+  // ---------------------------------------------------------------- VDoc's invoices
+
+  // What VDoc's list says of these lines, what it covers, and every invoice it could not place on a line.
+  function invoicedNote() {
+    if (!payments) return null;
+    const parts = [paymentsStatus(ctx, payments)];
+    if (invoiced) {
+      const f = formats();
+      const { totals, unmatched } = invoiced;
+      const off = Object.keys(unmatched).filter((k) => unmatched[k].length);
+      const count = off.reduce((n, k) => n + unmatched[k].length, 0);
+      const sums = (list) => totalsByCurrency(list).map((s) => amountText(s.amount, s.currency)).join(', ');
+      parts.push(h('p', { class: 'bb-invoiced-total', 'data-testid': 'bb-invoiced-total', 'data-invoiced': String(totals.invoiced), 'data-paid': String(totals.paid) },
+        tn('pay.budget.total', totals.count, { invoiced: f.money(totals.invoiced), paid: f.money(totals.paid) }), ' ', t('pay.budget.tax')),
+      count ? h('details', { class: 'bb-unmatched', 'data-testid': 'bb-unmatched' }, h('summary', null, tn('pay.budget.unmatched', count)),
+        h('ul', null, ...off.map((k) => h('li', { 'data-why': k, 'data-count': String(unmatched[k].length) },
+          t(`pay.budget.why.${k}`, { n: unmatched[k].length, amounts: sums(unmatched[k]) }))))) : null);
+    }
+    return h('div', { class: 'bb-invoiced', 'data-testid': 'bb-invoiced' }, ...parts.filter(Boolean));
+  }
+
   // ---------------------------------------------------------------- budget lines
 
   function linesCard(v) {
@@ -286,7 +321,7 @@ export function renderBudgets(ctx, root) {
       && (!query || matches(query, u.line.id, u.line.name, u.line.costCenter, ...u.pos.map((p) => `${p.fact.number} ${p.fact.supplier}`)))));
     const forecast = v.lines.some((u) => u.forecast != null);
     const centre = v.lines.some((u) => u.line.costCenter);
-    const cols = 6 + (forecast ? 1 : 0) + (centre ? 1 : 0);
+    const cols = 6 + (forecast ? 1 : 0) + (centre ? 1 : 0) + (invoiced ? 1 : 0);
     const num = { class: 'num' };
     return h('section', { class: 'card bl-card' },
       h('div', { class: 'toolbar bb-toolbar no-print' }, searchBox('bb-search', t('bb.search'), (q) => { query = q; shown.lines = STEP; render(); }),
@@ -295,6 +330,7 @@ export function renderBudgets(ctx, root) {
         h('thead', null, h('tr', null, lineSorter.th('line', t('bb.line')), centre ? lineSorter.th('costCenter', t('bb.costCenter')) : null,
           lineSorter.th('budget', t('bb.budget'), num), forecast ? lineSorter.th('forecast', t('bb.forecast'), num) : null,
           lineSorter.th('ordered', t('bb.ordered'), num), lineSorter.th('received', t('bb.received'), num), lineSorter.th('left', t('bb.left'), num),
+          invoiced ? lineSorter.th('invoiced', t('pay.budget.invoiced'), num) : null,
           h('th', { class: 'no-print' }, h('span', { class: 'sr-only' }, t('bb.actions'))))),
         h('tbody', null, ...(rows.length ? rows.slice(0, shown.lines).flatMap((u) => [lineRow(u, { f, forecast, centre }), ...(open.has(idKey(u.line.id)) ? poRows(u, { f, forecast, centre, cols }) : [])])
           : [h('tr', null, h('td', { colspan: String(cols), class: 'empty' }, t('bb.none')))])))),
@@ -321,12 +357,18 @@ export function renderBudgets(ctx, root) {
         u.orderedOver ? h('span', { class: 'badge bl-tag warn', 'data-testid': 'bb-ordered-over', 'data-tip': t('bb.orderedOverTip') }, t('bb.orderedOver', { amount: f.money(u.orderedOver) })) : null),
       h('td', { class: 'num' }, f.money(u.received), u.assumed ? h('span', { class: 'sub', 'data-testid': 'bb-assumed', 'data-tip': t('bb.assumedTip') }, t('bb.assumed', { amount: f.money(u.assumed) })) : null),
       h('td', { class: `num${u.level === 'over' ? ' bad' : ''}`, 'data-testid': 'bb-left' }, u.left == null ? '—' : h('div', { class: 'bl-left-wrap' }, h('span', null, f.money(u.left)), bar(u, f))),
+      invoiced ? invoicedCell(line, f) : null,
       h('td', { class: 'actions no-print' }, rowMenu({ label: t('bb.actionsOf', { id: line.id }), testId: 'bb-row-menu', items: () => [
         { id: 'edit', iconName: 'edit', label: t('bb.edit'), onSelect: () => editBudgetLine(ctx, line, { facts, onSaved: render }) },
         'sep',
         { id: 'delete', iconName: 'trash', label: t('bb.deleteLine'), danger: true, onSelect: () => deleteBudgetLines(ctx, [line.id]) },
       ] })));
   }
+
+  const invoicedCell = (line, f) => {
+    const got = invoiced.lines.get(line);
+    return h('td', { class: 'num', 'data-testid': 'bb-line-invoiced' }, f.money(got?.invoiced || 0), h('span', { class: 'sub' }, t('pay.budget.paid', { amount: f.money(got?.paid || 0) })));
+  };
 
   // How much of the line is received: a share in words, the bar for the eye.
   const bar = (u, f) => (u.share == null ? null : h('div', { class: `bd-used bl-bar ${u.level}`, 'data-tip': t('bb.barTip', { pct: f.pct(u.share), what: t(`bb.${u.kind}`) }) },
@@ -346,6 +388,7 @@ export function renderBudgets(ctx, root) {
       h('td', { class: 'num' }, f.money(entry.ordered), entry.approval ? h('span', { class: 'sub' }, t('bb.awaiting', { amount: f.money(entry.approval) })) : null),
       h('td', { class: 'num' }, f.money(entry.received), entry.assumed ? h('span', { class: 'sub', 'data-tip': t('bb.assumedTip') }, t('bb.assumedShort')) : null),
       h('td', { class: 'bl-po-state' }, t(`ana.state.${fact.state}`)),
+      invoiced ? h('td') : null,
       h('td', { class: 'actions no-print' }, h('button', {
         type: 'button', class: 'btn sm ghost icon-only', title: t('bb.relink'), 'aria-label': t('bb.relinkOf', { n: fact.number }), 'data-testid': 'bb-po-link', onclick: () => linkPos([fact]),
       }, icon('link', { size: 15 }))))),
@@ -439,6 +482,11 @@ export function renderBudgets(ctx, root) {
   ctx.onSessionChange = render;
   budgets.addEventListener('change', render);
   budgets.addEventListener('reading', render);
+  // Signed in meanwhile (in VDoc's tab): the invoices are read.
+  const onVdoc = () => {
+    if (payments?.state.status === 'signed_out' && ctx.vdoc.state.status === 'ok') payments.load({ force: true });
+  };
+  ctx.vdoc?.addEventListener('change', onVdoc);
   render();
   load();
   hierarchyServices(ctx).then((list) => {
@@ -450,6 +498,8 @@ export function renderBudgets(ctx, root) {
     destroy() {
       destroyed = true;
       hy?.dispose();
+      payments?.stop();
+      ctx.vdoc?.removeEventListener('change', onVdoc);
       budgets.reading?.stop();
       budgets.removeEventListener('change', render);
       budgets.removeEventListener('reading', render);

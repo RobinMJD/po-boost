@@ -29,6 +29,8 @@ export const PAGES = Object.freeze([
   { id: 'home', icon: 'home', label: 'nav.home' },
   { id: 'new', icon: 'plus', label: 'nav.new', group: 'purchasing', menu: 'button' },
   { id: 'orders', icon: 'list', label: 'nav.orders', group: 'purchasing' },
+  // Invoices to check and payment delays by supplier (1.98), reached from Purchase orders: `anyOf`, one of these options on.
+  { id: 'invoices', icon: 'wallet', label: 'nav.invoices', group: 'purchasing', menu: false, parent: 'orders', anyOf: ['payToCheck', 'payDelays'] },
   { id: 'templates', icon: 'layers', label: 'nav.templates', group: 'purchasing', feature: 'templates', menu: false, parent: 'new' },
   // The attributes of POs (1.97): defined, given to several POs at once, and POs grouped by them.
   { id: 'attributes', icon: 'tag', label: 'nav.attributes', group: 'purchasing', feature: 'attributes' },
@@ -98,7 +100,12 @@ export function hrefOf(page, params = null) {
 
 export const isPage = (id) => pages.has(id);
 export const pageOf = (id) => pages.get(id) || null;
-export const pageOn = (settings, id) => pages.has(id) && (!pages.get(id).feature || isOn(settings, pages.get(id).feature));
+export const pageOn = (settings, id) => {
+  const page = pages.get(id);
+  if (!page) return false;
+  if (page.anyOf) return page.anyOf.some((f) => optInOn(settings, f));
+  return !page.feature || isOn(settings, page.feature);
+};
 export const visiblePages = (settings) => PAGES.filter((p) => pageOn(settings, p.id));
 // The menu's entries (the New purchase order button apart).
 export const menuPages = (settings) => visiblePages(settings).filter((p) => p.menu == null);

@@ -11,7 +11,7 @@ const looking = new Set();
 
 // VDoc's own sign-in (lib/vdoc/connect.js): true once VDoc answers, false once its tab is closed, null while it asks for
 // more than a sign-in (said at the top of the page).
-async function connect(ctx) {
+export async function connectVdoc(ctx) {
   let end = null;
   ctx.connectVdoc({ wait: true }).then((ok) => { end = !!ok; }, () => { end = false; });
   while (end === null && !ctx.vdocConnect.state?.need) await new Promise((resolve) => setTimeout(resolve, 300));
@@ -33,7 +33,7 @@ export async function openPoPdf(ctx, { number, company = '' }, { announce = fals
     let res = await ctx.vdoc.poPdf(po, { company });
     if (res.status === 'signed_out' && ctx.vdocConnect) {
       toast(t('vd.pdfConnecting'), 'info', 8000);
-      const connected = await connect(ctx);
+      const connected = await connectVdoc(ctx);
       if (connected === null) {
         toast(t('vd.pdfNeed'), 'bad', 9000);
         return;

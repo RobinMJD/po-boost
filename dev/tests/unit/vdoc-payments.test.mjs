@@ -76,16 +76,16 @@ describe("VDoc's invoice payments", () => {
     const line = { id: 'BL-00001' };
     const other = { id: 'BL-00002' };
     const entry = (l, share, fy = 2026) => ({ line: l, fy, share, counted: { share } });
-    const facts = [{ number: '999001' }, { number: '999002' }];
-    const allocate = (f) => ({ entries: f.number === '999001' ? [entry(line, 0.25), entry(other, 0.75)] : [entry(null, 1)] });
+    const facts = [{ number: '999001' }, { number: '999002' }, { number: '999003' }];
+    const allocate = (f) => ({ entries: f.number === '999001' ? [entry(line, 0.25), entry(other, 0.75)] : f.number === '999003' ? [entry(line, 1, 2025)] : [entry(null, 1)] });
     const out = budgetInvoices({
       rows: [
-        row({ amount: 400, paid: '2026-03-01' }), row({ amount: -40 }), row({ po: '999002' }), row({ po: '999009' }), row({ po: '' }), row({ currency: 'USD' }),
+        row({ amount: 400, paid: '2026-03-01' }), row({ amount: -40 }), row({ po: '999002' }), row({ po: '999003' }), row({ po: '999009' }), row({ po: '' }), row({ currency: 'USD' }),
       ],
       facts, allocate, fy: 2026, today: '2026-03-12',
     });
     assert.deepEqual([...out.lines], [[line, { invoiced: 90, paid: 100 }], [other, { invoiced: 270, paid: 300 }]]);
     assert.deepEqual(out.totals, { invoiced: 360, paid: 400, count: 2 });
-    assert.deepEqual(Object.values(out.unmatched).map((l) => l.length), [1, 1, 1, 1]);
+    assert.deepEqual(Object.values(out.unmatched).map((l) => l.length), [1, 1, 1, 1, 1]);
   });
 });
