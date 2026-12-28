@@ -1,7 +1,7 @@
 // lib/po-rates.js: a day rate the user enters for a PO whose lines have no number of days, to count it in estimated days.
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { withPoRate, rateOf, ratesMapOf, prunePoRates, compactPoRates, estimatedUnits, validRate, unitsOfPo, unitsText, MAX_RATES, MAX_RATE } from '../../../extension/lib/po-rates.js';
+import { withPoRate, rateOf, ratesMapOf, prunePoRates, compactPoRates, estimatedUnits, validRate, unitsOfPo, unitsText, ownUnitsText, MAX_RATES, MAX_RATE } from '../../../extension/lib/po-rates.js';
 
 const po = (number, company = '999001') => ({ number, company });
 
@@ -21,15 +21,30 @@ describe('day rates', () => {
     assert.equal(validRate('1250.5'), 1250.5);
   });
 
-  it('counts a PO in estimated days, one decimal', () => {
+  it('counts a PO in estimated days, two decimals at most, never rounded before shown', () => {
     const e = estimatedUnits(55000, 950);
     assert.equal(e.unit, 'J');
     assert.equal(e.estimated, true);
-    assert.equal(e.ordered, 57.9);
-    assert.equal(e.of(19000), 20);
-    assert.equal(e.of(36000), 37.9);
+    assert.equal(unitsText(e, e.ordered, 'en'), '≈ 57.89 J');
+    assert.equal(unitsText(e, e.of(19000), 'en'), '≈ 20 J', 'no padding');
+    assert.equal(unitsText(e, e.of(36000), 'en'), '≈ 37.89 J');
+    // Days counted in quarters, at 1,000 a day.
+    const q = estimatedUnits(55000, 1000);
+    const days = (amounts, lang) => amounts.map((a) => unitsText(q, q.of(a), lang));
+    assert.deepEqual(days([15750, 53250, 1750, 250, 18500], 'en'), ['≈ 15.75 J', '≈ 53.25 J', '≈ 1.75 J', '≈ 0.25 J', '≈ 18.5 J']);
+    assert.deepEqual(days([15750, 53250, 1750], 'fr'), ['≈ 15,75 J', '≈ 53,25 J', '≈ 1,75 J']);
+    // Half a hundredth, up: rounding the number first (1.005 × 100 = 100.4999…) would lose it.
+    assert.deepEqual(days([1005, 1015], 'en'), ['≈ 1.01 J', '≈ 1.02 J']);
     assert.equal(estimatedUnits(55000, null), null);
     assert.equal(estimatedUnits(55000, 0), null);
+  });
+
+  it('keeps every decimal of a quantity of the lines\' units, two at most for one worked out from an amount', () => {
+    const own = unitsOfPo([{ quantity: 10, unit: 'J', unitPrice: 720, amount: 7200 }], { amount: 7200 }, null);
+    assert.equal(ownUnitsText(own, 0.125, 'en'), '0.125 J');
+    assert.equal(unitsText(own, own.of(90), 'en'), '0.13 J');
+    const est = estimatedUnits(7200, 1000);
+    assert.equal(ownUnitsText(est, est.of(125), 'fr'), '≈ 0,13 J', 'an estimate is always worked out');
   });
 
   it('forgets POs Talentia\'s lists no longer show, keeps the latest set, and reads strictly', () => {

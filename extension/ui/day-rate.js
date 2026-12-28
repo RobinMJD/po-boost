@@ -4,7 +4,7 @@ import { h, icon } from './dom.js';
 import { openModal, toast } from './components.js';
 import { t, getLanguage } from '../lib/i18n.js';
 import { displayMoney, displayNumber, parseUserNumber } from '../lib/format.js';
-import { validRate, rateOf, estimatedUnits } from '../lib/po-rates.js';
+import { validRate, rateOf, estimatedUnits, workedOutNumber } from '../lib/po-rates.js';
 
 export function dayRateDialog(ctx, order, { onSaved = null } = {}) {
   const lang = getLanguage();
@@ -29,7 +29,7 @@ export function dayRateDialog(ctx, order, { onSaved = null } = {}) {
     problem.hidden = !typed || r != null;
     problem.textContent = t('dr.invalid');
     const est = r != null ? estimatedUnits(order.amount, r) : null;
-    preview.textContent = est ? t('dr.preview', { amount: displayMoney(order.amount, lang), days: displayNumber(est.ordered, lang, 1) }) : '';
+    preview.textContent = est ? t('dr.preview', { amount: displayMoney(order.amount, lang), days: workedOutNumber(est.ordered, lang) }) : '';
   }
 
   let busy = false;

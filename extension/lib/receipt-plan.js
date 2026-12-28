@@ -90,8 +90,9 @@ export function checkReceipt(plan, entries, lang) {
 }
 
 // A PO counted in units (1.48, its page's figures): when every line with a quantity or an amount counts the same unit at
-// the same unit price (days at one daily rate…), { unit, price, ordered, of(amount) } (`of`: an amount in units, three
-// decimals at most); otherwise null (lines by amount, mixed units or prices), and only percentages are shown.
+// the same unit price (days at one daily rate…), { unit, price, ordered, of(amount) } (`ordered`: the lines' quantities;
+// `of`: an amount in units, unrounded: rounded once, as shown); otherwise null (lines by amount, mixed units or prices),
+// and only percentages are shown.
 export function unitsOfLines(lines) {
   const used = (lines || []).filter((l) => Number(l?.amount) || Number(l?.quantity));
   const unit = String(used[0]?.unit || '');
@@ -99,5 +100,5 @@ export function unitsOfLines(lines) {
   if (!used.length || !unit || !(price > 0)) return null;
   if (used.some((l) => String(l.unit || '') !== unit || !(Number(l.quantity) > 0) || Math.abs(Number(l.unitPrice) - price) > 0.0005)) return null;
   const round = (n) => Math.round(n * 1000) / 1000;
-  return { unit, price, ordered: round(used.reduce((s, l) => s + Number(l.quantity), 0)), of: (amount) => round((Number(amount) || 0) / price) };
+  return { unit, price, ordered: round(used.reduce((s, l) => s + Number(l.quantity), 0)), of: (amount) => (Number(amount) || 0) / price };
 }

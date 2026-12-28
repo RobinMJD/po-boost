@@ -68,11 +68,11 @@ export function receiptLines(plan, { prefix = 'rd', po = null, last = null, empt
   const plain = (n, decimals) => numberFormat(localeOf(lang), { useGrouping: false, maximumFractionDigits: decimals }).format(n);
   // An amount in units, small, under it.
   const inUnits = (amount) => (units && Number(amount) > 0 ? h('div', { class: 'sub rd-units', 'data-testid': `${prefix}-units` }, unitsText(units, units.of(amount), lang)) : null);
-  // The days a line's amount comes to, in its days box (three decimals at most, as Talentia takes quantities).
+  // The days a line's amount comes to, in its days box (worked out: two decimals; days typed there stay as typed).
   function syncDays(r) {
     if (!r.days) return;
     const p = parseQuantity(r.input.value, lang, { amount: true });
-    r.days.value = !p.error && p.qty > 0 ? plain(Math.round((p.qty / units.price) * 1000) / 1000, 3) : '';
+    r.days.value = !p.error && p.qty > 0 ? plain(p.qty / units.price, 2) : '';
   }
 
   const rows = plan.lines.map((line) => {

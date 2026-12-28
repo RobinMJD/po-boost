@@ -32,6 +32,7 @@ import { saveTables } from './exports.js';
 import { lockConfirm } from './total-receipt.js';
 import { neverReceived } from '../lib/total-receipt.js';
 import { receiptPlan, unitsOfLines } from '../lib/receipt-plan.js';
+import { workedOutNumber } from '../lib/po-rates.js';
 
 let current = null;
 
@@ -378,7 +379,7 @@ export function openPlanReview(ctx, { orders, onDone = null, onWithout = null, l
       const read = reads.get(g.key) || {};
       const plan = rec?.plan || receiptPlan(g.order, read.lines || []);
       const never = neverReceived({ order: g.order, plan, taken: rec?.taken || [], units: unitsOfLines(read.lines || []) });
-      return { text: never.qty != null ? `${qty(never.qty)} ${never.unit} / ${displayMoney(never.amount, lang)}` : displayMoney(never.amount, lang), pct: never.pct };
+      return { text: never.qty != null ? `${workedOutNumber(never.qty, lang)} ${never.unit} / ${displayMoney(never.amount, lang)}` : displayMoney(never.amount, lang), pct: never.pct };
     };
     function paintFinals(sel) {
       const receipts = receiptsOf(r, sel, reads, finals);

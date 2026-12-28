@@ -72,6 +72,8 @@ test('a downloaded version is offered once no dialog is open, and asked again 10
   await pressHandled(app, 'Escape');
   await popup(app).waitFor({ timeout: 10000 });
   assert.equal(await popup(app).locator('h2').innerText(), 'PO Boost 9.9.9 is ready');
+  // The dialog takes the focus just after it is drawn.
+  await until(() => app.evaluate(() => !!document.querySelector('.modal')?.contains(document.activeElement)), { what: 'the popup focused' });
   assert.equal(await app.evaluate(() => document.activeElement?.dataset.testid), 'update-later', 'a stray Enter only asks again');
 
   const second = await context.newPage();

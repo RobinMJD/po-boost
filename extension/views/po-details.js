@@ -31,7 +31,7 @@ import { servicePoPanel } from '../ui/service-po.js';
 import { linksPanel } from '../ui/links.js';
 import { unitsOfLines } from '../lib/receipt-plan.js';
 import { linesOfUnits, unitsKey, draftUnitsLines } from '../lib/po-units.js';
-import { rateOf, estimatedUnits } from '../lib/po-rates.js';
+import { rateOf, estimatedUnits, unitsText, ownUnitsText } from '../lib/po-rates.js';
 import { dayRateDialog } from '../ui/day-rate.js';
 import { notesPanel } from '../ui/po-notes.js';
 import { followupBlock } from '../ui/followups.js';
@@ -378,11 +378,17 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
     const u = unitsOf(unitLines());
     return u ? u.text(u.of(amount)) : displayMoney(amount, lang);
   };
+  // In the lines' own units, what was just received is the quantity entered.
+  const receivedText = (r) => {
+    const u = unitsOf(unitLines());
+    if (!u || u.estimated || !r.taken?.length || r.taken.some((l) => l.byAmount)) return unitText(r.amount);
+    return u.own(Math.round(r.taken.reduce((s, l) => s + l.qty, 0) * 1000) / 1000);
+  };
   const leftOf = (now) => Math.max(0, Math.round(((Number(now.amount) || 0) - (Number(now.received) || 0)) * 100) / 100);
   const dayOf = (r) => displayDate(String(r?.receivedOn || r?.date || todayIso()).slice(0, 10), lang);
   const receiptText = (r) => (now) => {
     if (!['booked', 'left'].includes(r?.outcome)) return '';
-    const params = { amount: unitText(r.amount), date: dayOf(r) };
+    const params = { amount: receivedText(r), date: dayOf(r) };
     // Locked after it (1.77.1): what was released.
     if (r.locked && r.outcome === 'booked' && !r.listed) return t('pd.done.locked', { ...params, never: r.never || '' });
     if (!now) return t('pd.done.receiptShort', params);
@@ -574,7 +580,7 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
     const booked = units && lastBooked && String(lastBooked.date).slice(0, 10) === last;
     const qty = !booked ? 0 : units.estimated ? units.of(lastBooked.amount)
       : Object.values(lastBooked.quantities).reduce((s, q) => s + (Number(q) || 0), 0);
-    let sub = !known ? null : qty > 0 ? (by ? t('pd.fact.unitsBy', { units: units.text(qty), by }) : units.text(qty)) : by ? t('pd.fact.by', { by }) : null;
+    let sub = !known ? null : qty > 0 ? (by ? t('pd.fact.unitsBy', { units: units.own(qty), by }) : units.own(qty)) : by ? t('pd.fact.by', { by }) : null;
     // Its units may still come: a small turning icon before "by …" until the lines and the journal are read.
     if (known && !qty && wait) sub = h('span', null, wait(), ' ', sub || '');
     return h('div', { class: 'pd-fact', 'data-testid': 'po-fact-last' },
@@ -582,14 +588,13 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
       sub ? h('div', { class: 's' }, sub) : null);
   }
 
-  // The PO in units (lib/receipt-plan.js unitsOfLines), with `text(n)`: "12.5 J" (Talentia's unit code, as the lines
-  // show it). Without units in its lines, in estimated days at the day rate the user entered (1.50, lib/po-rates.js):
-  // "≈ 57.9 J". Null otherwise, and only percentages show.
+  // The PO in units (lib/receipt-plan.js unitsOfLines), with `text(n)`, units worked out from an amount ("12.5 J", Talentia's
+  // unit code, as the lines show it), and `own(n)`, quantities Talentia or the user gave (every decimal). Without units in
+  // its lines, in estimated days at the day rate the user entered (1.50, lib/po-rates.js): "≈ 57.89 J". Null otherwise,
+  // and only percentages show.
   function unitsOf(rows) {
-    const u = unitsOfLines(rows);
-    if (u) return { ...u, text: (n) => `${displayNumber(n, lang)} ${u.unit}` };
-    const e = order ? estimatedUnits(order.amount, rateOf(ctx.poRates, order)) : null;
-    return e && { ...e, text: (n) => `≈ ${displayNumber(n, lang, 1)} ${e.unit}` };
+    const u = unitsOfLines(rows) || (order ? estimatedUnits(order.amount, rateOf(ctx.poRates, order)) : null);
+    return u && { ...u, text: (n) => unitsText(u, n, lang), own: (n) => ownUnitsText(u, n, lang) };
   }
 
   // A PO whose lines have no units can be counted in days at a rate the user enters (1.50, ui/day-rate.js): offered
@@ -649,7 +654,7 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
     const rateable = listed && !!order?.number && amount > 0;
     const rate = rateParts(units, rateable);
     const unitsShown = units?.estimated && rateable ? rateButton(units.text(units.ordered), 'po-rate-edit', t('pd.rate.tip', { rate: money(units.price) }), false)
-      : units ? units.text(units.ordered)
+      : units ? units.own(units.ordered)
         : waitLines ? wait()
           : rateable && unitLines() ? rateButton(t('pd.rate.set'), 'po-rate-set', t('pd.rate.setTip'), true) : null;
     const orderedUnits = rate.toggle ? h('span', { class: 'pd-units' }, unitsShown, rate.toggle) : unitsShown;
@@ -676,7 +681,7 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
         ordered(),
         fact('received', t('rc.received'), money(received), receivedSub, received > 0 ? 'ok' : ''),
         fact('remaining', t('or.col.remaining'), money(Math.max(0, amount - received)),
-          pct != null ? withUnits(t('pd.fact.leftPct', { pct: Math.max(0, 100 - pct) }), units ? Math.max(0, units.ordered - receivedUnits) : 0) : null),
+          pct != null ? withUnits(t('pd.fact.leftPct', { pct: Math.max(0, 100 - pct) }), units ? units.of(Math.max(0, Math.round((amount - received) * 100) / 100)) : 0) : null),
         lastReceipt(units, waitLines || bookedPending ? wait : null),
       ];
     } else if (stage === 'closed') {

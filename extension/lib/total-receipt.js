@@ -99,9 +99,8 @@ export function neverReceived({ order, plan, taken = [], units = null }) {
     const got = now.get(l.index) || 0;
     return { index: l.index, description: l.description, left, now: got, never: left == null ? null : round(Math.max(0, left - got)) };
   });
-  const round3 = (v) => Math.round(v * 1000) / 1000;
   return {
     amount, pct: ordered > 0 ? Math.round((amount / ordered) * 100) : 0,
-    qty: units?.price > 0 ? round3(amount / units.price) : null, unit: units?.unit || null, lines,
+    qty: units?.price > 0 ? amount / units.price : null, unit: units?.unit || null, lines,
   };
 }

@@ -65,18 +65,22 @@ export function compactPoRates(value) {
   return Object.fromEntries(entries.sort((a, b) => b[1].at - a[1].at).slice(0, MAX_RATES));
 }
 
-// A PO of `ordered` € in estimated days at `rate` € a day, as lib/receipt-plan.js unitsOfLines gives units (one decimal:
-// an estimate); null without a rate.
+// A PO of `ordered` € in estimated days at `rate` € a day, as lib/receipt-plan.js unitsOfLines gives units; null without
+// a rate. Unrounded: rounded once, as shown.
 export function estimatedUnits(ordered, rate) {
   const price = validRate(rate);
   if (price == null) return null;
-  const round = (n) => Math.round(n * 10) / 10;
-  return { unit: DAY_UNIT, price, estimated: true, ordered: round((Number(ordered) || 0) / price), of: (amount) => round((Number(amount) || 0) / price) };
+  return { unit: DAY_UNIT, price, estimated: true, ordered: (Number(ordered) || 0) / price, of: (amount) => (Number(amount) || 0) / price };
 }
 
 // A PO in units (1.53): its lines' own (lib/receipt-plan.js unitsOfLines: one unit at one price), else estimated days at
 // the rate the user entered (`rate`: rateOf); null otherwise.
 export const unitsOfPo = (lines, order, rate) => unitsOfLines(lines) || (order ? estimatedUnits(order.amount, rate) : null);
 
-// `n` units as said next to an amount: "12 J", or "≈ 57.9 J" for an estimate (one decimal).
-export const unitsText = (u, n, lang) => `${u.estimated ? '≈ ' : ''}${displayNumber(n, lang, u.estimated ? 1 : 3)} ${u.unit}`;
+// A number of units worked out from an amount (÷ the day rate, or the lines' unit price): two decimals at most, no
+// padding (days are often counted in quarters).
+export const workedOutNumber = (n, lang) => displayNumber(n, lang, 2);
+// Such units as said next to an amount: "12 J", or "≈ 57.89 J" for an estimate.
+export const unitsText = (u, n, lang) => `${u.estimated ? '≈ ' : ''}${workedOutNumber(n, lang)} ${u.unit}`;
+// Units Talentia or the user gave as a quantity: every decimal (three). An estimate is always worked out.
+export const ownUnitsText = (u, n, lang) => (u.estimated ? unitsText(u, n, lang) : `${displayNumber(n, lang)} ${u.unit}`);

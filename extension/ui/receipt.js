@@ -3,10 +3,10 @@ import { autoReceived } from '../lib/auto-receipt.js';
 import { guideLink } from './guide-link.js';
 import { openModal, confirmDialog, toast, busyClick } from './components.js';
 import { t, getLanguage, errorText } from '../lib/i18n.js';
-import { displayMoney, displayDate, displayNumber, todayIso, roundMoney } from '../lib/format.js';
+import { displayMoney, displayDate, todayIso, roundMoney } from '../lib/format.js';
 import { receiptJournal, unconfirmedReceipt } from '../lib/receipts.js';
 import { receiptPlan, unitsOfLines } from '../lib/receipt-plan.js';
-import { rateOf, unitsOfPo, unitsText } from '../lib/po-rates.js';
+import { rateOf, unitsOfPo, unitsText, ownUnitsText, workedOutNumber } from '../lib/po-rates.js';
 import { receiptLines, receiptDateField, openLastMonth } from './receipt-lines.js';
 import { TalentiaError, ErrorKind } from '../lib/talentia/http.js';
 import { lockBanner } from './receipt-lock.js';
@@ -102,17 +102,21 @@ export function openReceiptDialog(ctx, order, { onDone = null, onClose = null } 
 
   const figures = h('div', { class: 'rd-kpis', 'data-testid': 'rd-totals' });
   function drawFigures(res) {
-    // Each figure with what it comes to in units, when known, small.
-    const fig = (id, label, value, cls = '') => h('div', { class: `rd-kpi ${cls}`.trim(), 'data-testid': `rd-total-${id}` },
+    // Each figure with what it comes to in units, when known, small. In the lines' own units, what was ordered and what
+    // this receipt takes are quantities (Talentia's, typed); the rest is worked out from the amounts.
+    const own = units && !units.estimated;
+    const taken = own ? Math.round(res.lines.reduce((s, l) => s + l.qty, 0) * 1000) / 1000 : null;
+    const fig = (id, label, value, cls = '', qty = null) => h('div', { class: `rd-kpi ${cls}`.trim(), 'data-testid': `rd-total-${id}` },
       h('div', { class: 'v' }, value == null ? '—' : money(value)),
-      units && value != null && Math.abs(value) > 0.005 ? h('div', { class: 'u', 'data-testid': 'rd-total-units' }, unitsText(units, units.of(value), lang)) : null,
+      units && value != null && Math.abs(value) > 0.005 ? h('div', { class: 'u', 'data-testid': 'rd-total-units' },
+        qty == null ? unitsText(units, units.of(value), lang) : ownUnitsText(units, qty, lang)) : null,
       h('div', { class: 'k' }, label));
     const after = roundMoney(plan.left - res.amount);
     figures.replaceChildren(
-      fig('ordered', t('rd.ordered'), Number(order.amount) || 0),
+      fig('ordered', t('rd.ordered'), Number(order.amount) || 0, '', own ? units.ordered : null),
       fig('before', t('rd.before'), Number(order.received) || 0),
       fig('expected', t('rd.expected'), plan.left),
-      fig('received', t('rd.thisReceipt'), res.amount, 'main'),
+      fig('received', t('rd.thisReceipt'), res.amount, 'main', taken),
       fig('remaining', t('rd.remaining'), after, after < -0.005 ? 'bad' : ''));
   }
 
@@ -175,7 +179,7 @@ export function openReceiptDialog(ctx, order, { onDone = null, onClose = null } 
   // What a lock after this receipt releases: over every line of the PO, what is not received after it.
   const releasedOf = (res) => {
     const never = neverReceived({ order, plan, taken: res?.lines || [], units: unitsOfLines(readLines) });
-    const text = never.qty != null ? `${displayNumber(never.qty, lang)} ${never.unit} / ${money(never.amount)}` : money(never.amount);
+    const text = never.qty != null ? `${workedOutNumber(never.qty, lang)} ${never.unit} / ${money(never.amount)}` : money(never.amount);
     return { text, pct: never.pct, amount: never.amount };
   };
   function paintLock(res) {
