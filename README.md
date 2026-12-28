@@ -4,7 +4,7 @@
 
 PO Boost is a Microsoft Edge extension for people who buy through Talentia Finance. It works through your own Talentia session and Talentia's own pages, with checks and shortcuts around them: the same work, just faster and nicer.
 
-Current version: **v1.95.0**
+Current version: **v1.96.0**
 
 ![PO Boost's purchase orders, by stage](store/assets/en/1-purchase-orders.png)
 
@@ -41,10 +41,9 @@ Screenshots use the built-in demo: every name, supplier and amount is made up.
 
 1. Install PO Boost in Microsoft Edge from its [Edge Add-ons listing](https://microsoftedge.microsoft.com/addons/detail/dpganijiingbehknahhmijpklbanpmaj) (or [load it from source](#build-and-load-locally)).
 2. Click its toolbar icon. PO Boost opens in a full browser tab.
-3. **Set it up for your organization** (asked once in three guided steps, changed later in *Settings & help → Organization*):
-   - **My organization gave me settings** (recommended): the `.json` file your organization gives you, a link to it (on your intranet for example), or its text pasted;
-   - **Try with made-up data**: a demo in which nothing is sent anywhere;
-   - **Set it up myself**: your Talentia Finance address and sign-in name, and VDoc's if your organization approves purchase orders there.
+3. **Set it up for your organization** (asked once in two steps, changed later in *Settings & help → Organization*):
+   - **Configuration link** (recommended): the link your organization gives you, with its key if the settings are encrypted. PO Boost then keeps the settings up to date by itself.
+   - **Other ways**: a settings file, copied text, your Talentia Finance (and VDoc) addresses typed in, or a demo with made-up data in which nothing is sent anywhere.
 
    PO Boost shows the settings before it uses them; your browser then asks to let it reach those addresses, and no others.
 4. Choose the simplified or the advanced view (and your role: creating and receiving, monitoring, or both), then **Sign in**: Talentia's sign-in opens in a background tab of a "PO Boost" group and closes once Talentia Finance answers.
@@ -65,18 +64,22 @@ Everything that ties PO Boost to one organization lives in its settings, never i
 | `vdoc` | Optional, for approvals in VDoc: its address (`url`), its purchase order application (`ordersApp`), process (`process`), lists (`listBlock`, `tasksBlock`) and their titles (`listTitle`, `tasksTitle`), the state once approved (`approvedState`), the state once sent to the supplier (`sentState`), and the word naming the e-mail step (`mailWord`). Its names (`ordersApp`, `process`, `listBlock`, `tasksBlock`) are never dots alone (`.`, `..`); `approvedState`, `sentState` and `mailWord` have at least 4 characters, and a PO is sent when its VDoc state is `sentState`, or starts with it followed by neither a letter nor a digit (accents, case and spacing aside). |
 | `lineLists` | Optional starter lists of categories, subcategories, items and units, offered before Talentia's own lists are read. |
 | `version`, `revision` | The format: `1`, or `2` (1.69) for settings with a companion service; `revision`, optional, an integer the organization raises with each change. |
+| `contact` | Optional (1.96): an e-mail address or an `https://` page to reach whoever manages the settings, behind the **Contact** buttons. |
+| `updates` | Optional (1.96), for the file at a configuration link: `link`, the new link when the settings move, and `nextKey`, the next key of encrypted settings. See [docs/organization-settings.md](docs/organization-settings.md#contact-new-link-and-next-key). |
 | `receipts` | Optional (format 2): the organization's defaults for three receipt settings, each optional: `fiscalYearStart` (1–12), `yearEndDay` (the fiscal year's last month's due day, 1–28, or 0 for its last day) and `validationDay` (finance's validation day, 1–28). They apply until a user chooses their own in *Settings & help → Receipts*. `askReason` (1.76, `true` or `false`, `false` unless said): whether lowering a quantity in a receipt plan's review asks for a reason. |
 | `budgets` | Optional (format 2, 1.80): how budget line IDs are written on PO lines, for *Budgets* (`lineRef`: `pattern`, a regular expression a whole *Référence externe* matches, and `searchLabels`, `true` to look in the lines' and the PO's labels too). `vdoc` is no longer used since 1.93 and still accepted. See [docs/organization-settings.md](docs/organization-settings.md#budgets-budget-line-ids-on-po-lines-180). |
 | `companion` | Optional (format 2): the organization's companion service, which PO Boost exchanges files with (a receipt plan imported, a snapshot in days exported): its name, address, API path, sign-in (kept for a later version), features and the companies and suppliers it may see. See [docs/companion.md](docs/companion.md). |
 | `articleGuide` | Optional (format 2, 1.88): the budget heading and category each Talentia article is for, as the organization's controlling team publishes them. Shown beside each article when a PO line's item is chosen and in *Budget categories* (New PO, *Finance → Budgets*). See [docs/organization-settings.md](docs/organization-settings.md#article-guide-budget-categories-of-the-articles-188). |
 | `services` | Optional (format 2, 1.74): the services the organization works with, 10 at most: each one's `id`, `name` (one text, or `{ "en", "fr" }`), `origin` (`https`, one site), `manifest` path, `channel` (`companion/1`), `auth` (`session`), `features` (each `allow` or `deny`, denied unless said) and `scope` (companies, suppliers). Shown in *Settings & help → Organization → Services*; since 1.75 a service with `channel` `companion/1` and `auth` `session` works through its own site once the user allows PO Boost there (the `companion/1` protocol). See [docs/companion.md](docs/companion.md). |
 
-See [`docs/organization-settings.sample.json`](docs/organization-settings.sample.json) for a complete example, with placeholder values. *Settings & help → Organization → Export the settings file* writes the file in use, ready for colleagues. Settings can also be pasted, and added on top of those in use (a service's settings, say), each link remembered and read again by *Check for updates* (1.74, [the rules](docs/organization-settings.md)). A link is read without following a redirect, and never from a page under `/talentiafinance/`, `/talentiaAdmin/`, `/talentiaAuth/` or `/vdoc/`, on any site: some of Talentia's and VDoc's pages change data when opened.
+See [`docs/organization-settings.sample.json`](docs/organization-settings.sample.json) for a complete example, with placeholder values. *Settings & help → Organization → Export the settings file* writes the file in use, ready for colleagues. Settings can also be pasted, and added on top of those in use (a service's settings, say; [the rules](docs/organization-settings.md)).
+
+**The configuration link (1.96).** Publish the settings file at an `https://` address and give your users that link. PO Boost reads it again every 6 hours, at browser start when needed and after each update of its own. New sites, and anything shared with them, wait for the user's confirmation. The file may be clear or encrypted and signed; *Settings & help → Organization → Prepare the settings file* (or `dev/scripts/settings-file.mjs`) creates the keys and the file. See [the configuration link](docs/organization-settings.md#updates-the-configuration-link-196). A link is read without following a redirect, and never from a page under `/talentiafinance/`, `/talentiaAdmin/`, `/talentiaAuth/` or `/vdoc/`, on any site: some of Talentia's and VDoc's pages change data when opened.
 
 ## Local-First By Design
 
 - PO Boost has no server of its own and no analytics, tracking or advertising.
-- It talks only to the addresses in your organization settings, through your own session, and to the address of a settings file when you load one from a link.
+- It talks only to the addresses in your organization settings, through your own session, and to the address of your configuration link, read again by itself (every 6 hours, at browser start when needed, after an update).
 - What it keeps (drafts, templates, purchase orders sent, receipts entered, notes, follow-ups, colleagues' names, preferences) stays in your browser. Backups are encrypted with a password you choose. *Sync between my computers* (1.85, off by default) brings your own settings and work, never what Talentia holds, to your other computers through your browser's own sync: no server, no sign-in of its own.
 - It never sees a password. It reads Talentia's session cookies only to keep a one-way digest of them, so that a receipt page left open after a crash is closed in the right session.
 - Every write to Talentia (a purchase order, a receipt, a cancellation, a file, a shared note, an owner) happens only after you confirm it, and is checked on Talentia's own lists afterwards. A few reads change Talentia's state as its own pages do, without asking, and save nothing: checking whether a locked purchase order still is (or reading its lines when Talentia offers no view of it) opens its receipt page and leaves it at once (*Abandonner*); a receipt page left open by a crash is left at the next start; opening a purchase order's view (for its lines, its notes or its owner, also ahead of time and in a gentle background scan) makes Talentia keep its shared notes there. [SECURITY.md](SECURITY.md) says when, and why.

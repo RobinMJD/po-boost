@@ -1,35 +1,39 @@
 // The setup (1.64): the organization settings PO Boost works with (lib/org-config.js), asked for at first start and
-// changed from Settings & help, in three guided steps (1.74): how to start (the organization's settings: a file, a link
-// or pasted text, an organization's page may offer "Copy settings for PO Boost"; the demo; the addresses typed in), the
-// settings, then what will be used. Settings may also be added on top of those in use (lib/org-merge.js) and read again
-// from their links (Check for updates). The settings are shown before they are used; the browser then asks to let PO
-// Boost reach those addresses (nothing else).
+// changed from Settings & help. Two steps (1.96): the configuration link, which keeps itself up to date, with every other way
+// folded under it (a file, pasted text, the addresses typed in, the demo), then what will be used. Encrypted settings ask
+// for their key in between. Settings may also be added on top of those in use (lib/org-merge.js). They are shown before
+// they are used, never as raw text; the browser then asks to let PO Boost reach those addresses (nothing else).
 import { h, icon, logo } from '../ui/dom.js';
 import { openModal, toast } from '../ui/components.js';
 import { t, tn, getLanguage, setLanguage } from '../lib/i18n.js';
 import * as store from '../lib/store.js';
 import {
-  ORG_KEY, MAX_ORG_BYTES, parseOrgSettings, storedOrgSettings, exportOrgSettings, addressOf, settingsLinkOf, isTalentiaCloud, isVdocCloud, orgOrigins,
+  ORG_KEY, parseOrgSettings, storedOrgSettings, exportOrgSettings, addressOf, isTalentiaCloud, isVdocCloud, orgOrigins,
   demoOrgSettings,
 } from '../lib/org-config.js';
+import { MAX_SEALED_BYTES, readUserKey } from '../lib/org-envelope.js';
+import { LAYERS_KEY, LINKS_KEY, readContent, linksAfter, loadedRecord, linkOrigins } from '../lib/org-refresh.js';
+import { orgStatus } from '../lib/org-status.js';
 import { INSECURE } from '../org.js';
-import { patternOf, reconcileOrigins } from '../lib/host-access.js';
-import { cappedText } from '../lib/talentia/http.js';
-import { dateFormat, localeOf, todayIso, displayNumber } from '../lib/format.js';
+import { patternOf } from '../lib/host-access.js';
+import { orgRefresh, startLinkState, readSettingsLink, letGoUnused, contactButton, savedHere, notSavedHere, appVersion, problemText, dayOf } from '../ui/org-links.js';
+import { dateFormat, localeOf, displayNumber } from '../lib/format.js';
 import { dayOfMonthText } from '../lib/receipt-months.js';
 import { guideLabels } from '../lib/article-guide.js';
 import { guideButton, openArticleGuide } from '../ui/article-guide.js';
 import { serviceRows, sourceLabel, scopeView } from '../ui/services.js';
-export { sourceLabel };
-import { servicesOf, serviceName, serviceHost, serviceChanges, companionAlias, allows } from '../lib/services.js';
+export { sourceLabel, problemText, LAYERS_KEY };
+import { servicesOf, serviceName, serviceHost, serviceChanges, companionAlias } from '../lib/services.js';
 import {
-  parseOrgAddition, composeOrg, addLayer, layersOf, newSource, linkSources, sensitiveOrgChanges, sameSettings, sourcesOfSection, followMovedServices,
+  composeOrg, addLayer, layersOf, newSource, sensitiveOrgChanges, sectionChanges, sameSettings, sourcesOfSection, followMovedServices,
 } from '../lib/org-merge.js';
 import { connectedServices, wantsPage } from '../lib/service-state.js';
-import { viaTab } from '../lib/service-client.js';
+import { PROMPTS_KEY, promptNoted, withoutLink } from '../lib/org-prompts.js';
 
 const VDOC_FIELDS = ['url', 'ordersApp', 'process', 'listBlock', 'listTitle', 'tasksBlock', 'tasksTitle', 'approvedState', 'sentState', 'mailWord'];
-const LOAD_TIMEOUT_MS = 15000;
+// Text typed in the paste field is read once it could be settings, and nothing more is typed for a moment.
+const PASTE_MIN = 20;
+const PASTE_WAIT_MS = 400;
 
 const permissions = () => globalThis.chrome?.permissions;
 
@@ -39,31 +43,38 @@ export async function renderSetup() {
   setLanguage(saved?.lang || (navigator.language?.startsWith('fr') ? 'fr' : 'en'));
   document.body.classList.add('setup-mode');
   document.documentElement.lang = getLanguage();
+  startLinkState();
   openSetup({ first: true });
 }
 
-// The setup's dialog, guided (1.74): 1 · how to start (the organization's settings, recommended; the demo; the addresses
-// typed in), 2 · the settings (a file, a link or pasted text, one at a time; or the addresses), 3 · what will be used, then
-// Start. `first`: nothing to go back to (it stays until settings are saved). `current`: the settings in use (Settings &
-// help), whose addresses PO Boost stops using once others are saved; with them, step 1 asks whether to replace them all
-// or add settings on top (lib/org-merge.js). `candidate`: settings to show at once (Check for updates), made of
-// `candidateLayers`; `failures`: the links that could not be read again then (their last settings kept).
-// `byHand` (1.95): the addresses of `current`, which has nothing else, to type VDoc's into.
-export function openSetup({ first = false, current = null, candidate = null, candidateLayers = null, failures = [], onSaved = null, onKept = null, byHand = false } = {}) {
+// The setup's dialog. `first`: nothing to go back to (it stays until settings are saved). `current`: the settings in use
+// (Settings & help), whose addresses PO Boost stops using once others are saved; with them, the review asks how the new
+// ones are used (lib/org-merge.js). `candidate`: settings to show at once (Refresh now), made of `candidateLayers`, with
+// what is known of their links (`candidateRecords`); `failures`: the links that could not be read again then (their last
+// settings kept). `byHand` (1.95): the addresses of `current`, which has nothing else, to type VDoc's into.
+export function openSetup({
+  first = false, current = null, candidate = null, candidateLayers = null, candidateRecords = null, failures = [], onSaved = null, onKept = null, byHand = false,
+} = {}) {
   let saved = false;
+  const using = current && !current.demo ? current : null;
   const m = openModal({ title: t('setup.title'), size: first ? 'lg welcome setup' : 'lg setup', dismissible: !first, testId: 'setup', onClose: () => { letGo(); if (!saved) onKept?.(); } });
-  const canAdd = !first && !!current && !current.demo;
-  let step = candidate ? 'review' : 'start';
-  let action = canAdd ? 'add' : 'replace';
-  let branch = 'org';
-  let how = 'file';
+  let step = candidate ? 'review' : 'input';
+  // What the first step shows: 'link' (and the other ways), 'manual' (the addresses typed in) or 'key'.
+  let view = 'link';
+  let otherOpen = false;
+  // Encrypted settings waiting for their key: { source, text, keyTried }.
+  let waiting = null;
+  // Settings read: { source, read } (read: readContent's), used as `action` says: 'replace' (alone), 'base' (instead of the
+  // main ones, those added on top kept) or 'add' (on top).
+  let got = null;
+  let action = 'replace';
   // The settings links that follow a service to its new site (1.89.1, lib/org-merge.js followMovedServices), said in the review.
   let moved = [];
   // Settings to review, made of `layers`: with the links on the former site of a service that moved read from its new one.
   function pend(settings, layers) {
     moved = [];
-    if (settings && !settings.demo && layers && current && !current.demo) {
-      const follow = followMovedServices(layers, current, settings);
+    if (settings && !settings.demo && layers && using) {
+      const follow = followMovedServices(layers, using, settings);
       const again = follow.moved.length ? composeOrg(follow.layers, { insecure: INSECURE }) : null;
       if (again?.settings) {
         moved = follow.moved;
@@ -76,53 +87,55 @@ export function openSetup({ first = false, current = null, candidate = null, can
   let problems = [];
   let busy = false;
   let manual = null;
-  if (byHand && current && !current.demo) {
-    [step, branch, action] = ['input', 'myself', 'replace'];
+  if (byHand && using) {
+    view = 'manual';
     manual = {
-      name: current.name || '', talentiaUrl: current.talentia.url, signInName: current.talentia.signInName || '',
-      vdoc: Object.fromEntries(VDOC_FIELDS.map((f) => [f, current.vdoc?.[f] || ''])), vdocOpen: true,
+      name: using.name || '', talentiaUrl: using.talentia.url, signInName: using.talentia.signInName || '',
+      vdoc: Object.fromEntries(VDOC_FIELDS.map((f) => [f, using.vdoc?.[f] || ''])), vdocOpen: true,
     };
   }
-  let pasted = '';
   let focused = null;
   // The layers of the settings in use (lib/org-merge.js), to add on top of.
-  let currentLayers = current && !current.demo ? layersOf(current, null) : [];
-  const layersRead = current && !current.demo
-    ? globalThis.chrome.storage.local.get(LAYERS_KEY).then((v) => { currentLayers = layersOf(current, v?.[LAYERS_KEY]); }, () => {})
+  let currentLayers = using ? layersOf(using, null) : [];
+  const layersRead = using
+    ? globalThis.chrome.storage.local.get(LAYERS_KEY).then((v) => { currentLayers = layersOf(using, v?.[LAYERS_KEY]); }, () => {})
     : Promise.resolve();
 
-  // Settings not used (Back from their review, or the dialog closed) leave only the sites of those in use reachable
-  // (1.64.1): a site a link's settings named is let go, once no link is being read (its site is needed until then). Those
-  // saved now, which another tab may have changed since this page started (1.64.4).
-  const letGo = () => Promise.allSettled([...linkReads]).then(async () => reconcileOrigins(await savedOrigins(orgOrigins(current))));
+  // Settings not used (Back from their review, or the dialog closed) leave only the sites of those in use reachable (1.64.1).
+  const letGo = () => letGoUnused(current);
 
   const fileInput = h('input', {
     type: 'file', accept: '.json,application/json', hidden: true, 'data-testid': 'setup-file-input',
     onchange: () => { const f = fileInput.files?.[0]; fileInput.value = ''; if (f) loadFile(f); },
   });
   const urlInput = h('input', {
-    type: 'url', class: 'input', id: 'setup-url', placeholder: 'https://', autocomplete: 'url', spellcheck: 'false', 'data-testid': 'setup-url',
+    type: 'url', class: 'input setup-link-input', id: 'setup-url', placeholder: 'https://', autocomplete: 'url', spellcheck: 'false', 'data-testid': 'setup-url',
     'aria-describedby': 'setup-url-help', onkeydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); loadUrl(); } },
   });
+  // Never kept nor filled in by the browser: the key opens every settings file of the organization.
+  const keyInput = h('textarea', {
+    class: 'input setup-key-input', id: 'setup-key', rows: 3, spellcheck: 'false', autocomplete: 'off', autocapitalize: 'off', 'data-testid': 'setup-key', 'aria-describedby': 'setup-key-help',
+    onkeydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); openWithKey(); } },
+  });
 
-  // Which of the three steps each is, and whether the demo skipped the second.
-  const STEPS = ['start', 'input', 'review'];
-  const skipped = () => branch === 'demo' && action === 'replace';
+  const STEPS = ['input', 'review'];
 
   function draw() {
     m.setTitle(step === 'review' ? t('setup.review.title') : t('setup.title'));
-    const body = step === 'review' ? review() : step === 'input' ? input() : start();
-    m.setContent(h('div', { class: 'wl setup-body', 'data-step': step, 'data-branch': branch, 'data-action': action }, top(), steps(), problemsBox(), body, fileInput));
-    // Each new step: its heading has the focus (read first by a screen reader); a redraw in the same step keeps it.
-    if (focused !== step) {
-      focused = step;
-      queueMicrotask(() => m.el.querySelector('[data-testid="setup-step-title"]')?.focus());
+    const body = step === 'review' ? review() : view === 'manual' ? manualForm() : view === 'key' ? keyPane() : linkPane();
+    m.setContent(h('div', { class: 'wl setup-body', 'data-step': step, 'data-view': view, 'data-action': action }, top(), steps(), problemsBox(), body, fileInput));
+    // Each new screen: its heading has the focus (read first by a screen reader), or its only field; a redraw keeps it.
+    const now = `${step} ${view}`;
+    if (focused !== now) {
+      focused = now;
+      queueMicrotask(() => (now === 'input link' ? urlInput : now === 'input key' ? keyInput : m.el.querySelector('[data-testid="setup-step-title"]'))?.focus());
     }
   }
 
-  const top = () => h('div', { class: 'wl-top' }, logo(44),
+  // What PO Boost is, for who is not set up yet.
+  const top = () => (current && !current.demo ? null : h('div', { class: 'wl-top' }, logo(44),
     h('div', { class: 'grow' }, h('p', { class: 'wl-lead' }, t('setup.lead')), h('p', { class: 'wl-text' }, t(step === 'review' ? 'setup.review.text' : 'setup.text'))),
-    first ? h('div', { class: 'seg', role: 'group', 'aria-label': t('st.language') }, langBtn('en', 'English'), langBtn('fr', 'Français')) : null);
+    first ? h('div', { class: 'seg', role: 'group', 'aria-label': t('st.language') }, langBtn('en', 'English'), langBtn('fr', 'Français')) : null));
 
   const langBtn = (code, label) => h('button', {
     type: 'button', 'aria-pressed': String(getLanguage() === code), lang: code, 'data-testid': `setup-lang-${code}`,
@@ -135,104 +148,99 @@ export function openSetup({ first = false, current = null, candidate = null, can
     },
   }, label);
 
-  // 1 · 2 · 3, the current one said so (aria-current), the demo's skipped second one too.
+  // 1 · 2, the current one said so (aria-current).
   function steps() {
     const at = STEPS.indexOf(step);
     return h('ol', { class: 'setup-steps', 'data-testid': 'setup-steps', 'aria-label': t('setup.steps') }, ...STEPS.map((id, i) => {
-      const state = i === 1 && skipped() && at === 2 ? 'skipped' : i < at ? 'done' : i === at ? 'current' : 'todo';
+      const state = i < at ? 'done' : i === at ? 'current' : 'todo';
       return h('li', { class: `setup-step ${state}`, 'data-step': String(i + 1), 'data-state': state, 'aria-current': state === 'current' ? 'step' : null },
         h('span', { class: 'setup-step-n', 'aria-hidden': 'true' }, state === 'done' ? icon('check', { size: 12 }) : String(i + 1)),
-        h('span', { class: 'setup-step-label' }, h('span', { class: 'sr-only' }, `${t('setup.stepN', { n: i + 1, of: STEPS.length })} `), t(`setup.step.${id}`),
-          state === 'skipped' ? h('span', { class: 'sr-only' }, ` (${t('setup.skipped')})`) : null));
+        h('span', { class: 'setup-step-label' }, h('span', { class: 'sr-only' }, `${t('setup.stepN', { n: i + 1, of: STEPS.length })} `), t(`setup.step.${id}`)));
     }));
   }
 
   const stepTitle = (text, sub) => [h('h3', { class: 'setup-step-title', tabindex: '-1', 'data-testid': 'setup-step-title' }, text), sub ? h('p', { class: 'muted setup-step-sub' }, sub) : null];
 
   const problemsBox = () => (problems.length ? h('div', { class: 'banner bad setup-problems', role: 'alert', 'data-testid': 'setup-problems' }, icon('alert'),
-    h('ul', null, ...problems.map((p) => h('li', null, problemText(p))))) : null);
+    problems.length === 1 ? h('span', { class: 'grow' }, problemText(problems[0])) : h('ul', null, ...problems.map((p) => h('li', null, problemText(p))))) : null);
 
   const foot = (...buttons) => h('div', { class: 'modal-foot setup-foot' }, ...buttons);
-  const backBtn = (to) => h('button', { type: 'button', class: 'btn', 'data-testid': 'setup-back', disabled: busy, onclick: () => go(to) }, icon('arrowLeft', { size: 16 }), t('setup.back'));
+  const backBtn = (to = 'link') => h('button', { type: 'button', class: 'btn', 'data-testid': 'setup-back', disabled: busy, onclick: () => go(to) }, icon('arrowLeft', { size: 16 }), t('setup.back'));
   const nextBtn = (onclick, label = t('setup.next')) => h('button', { type: 'button', class: 'btn primary', 'data-testid': 'setup-next', disabled: busy, onclick },
-    label, icon('chevronRight', { size: 16 }));
+    label, busy ? h('span', { class: 'spinner' }) : icon('chevronRight', { size: 16 }));
 
+  // Back to the first step, on one of its views.
   function go(to) {
     problems = [];
-    if (to !== 'review') { pending = null; pendingLayers = null; moved = []; }
-    step = to;
+    pending = null;
+    pendingLayers = null;
+    moved = [];
+    got = null;
+    waiting = null;
+    keyInput.value = '';
+    step = 'input';
+    view = to;
     draw();
-    if (to !== 'review') letGo();
+    letGo();
   }
 
-  // ---- 1 · how to start
-  function start() {
-    const choice = (id, iconName, { badge = null } = {}) => h('button', {
-      type: 'button', class: `wl-choice setup-choice${branch === id ? ' selected' : ''}`, 'data-choice': id, 'data-testid': `setup-choice-${id}`,
-      'aria-pressed': String(branch === id), 'aria-describedby': `setup-choice-${id}-text`, disabled: busy,
-      onclick: () => { branch = id; next(); },
-    },
-    badge ? h('span', { class: 'chip ok setup-badge' }, badge) : null,
-    h('span', { class: 'wl-choice-head' }, h('span', { class: 'wl-icon' }, icon(iconName, { size: 20 })), h('span', { class: 'setup-choice-title' }, t(`setup.choice.${id}`))),
-    h('span', { class: 'wl-plus', id: `setup-choice-${id}-text` }, t(`setup.choice.${id}.text`)));
-    const actions = canAdd ? h('div', { class: 'setup-actions', role: 'radiogroup', 'aria-labelledby': 'setup-action-label' },
-      h('div', { class: 'k', id: 'setup-action-label' }, t('setup.action')),
-      ...['add', 'replace'].map((id) => h('label', { class: `setup-action${action === id ? ' selected' : ''}`, 'data-testid': `setup-action-${id}` },
-        h('input', { type: 'radio', name: 'setup-action', value: id, checked: action === id || null, onchange: () => { action = id; draw(); } }),
-        h('span', null, h('b', null, t(`setup.action.${id}`)), h('span', { class: 'muted' }, t(`setup.action.${id}.text`)))))) : null;
-    const choices = action === 'add'
-      ? h('p', { class: 'banner info setup-add-note', 'data-testid': 'setup-add-note' }, icon('info'), h('span', { class: 'grow' }, t('setup.addNote')))
-      : h('div', { class: 'wl-choices setup-choices' },
-        choice('org', 'file', { badge: t('setup.recommended') }), choice('demo', 'sparkles'), choice('myself', 'edit'));
-    return h('div', { class: 'setup-start' },
-      ...stepTitle(canAdd ? t('setup.q.change') : t('setup.q.start')),
-      actions, choices,
-      h('p', { class: 'wl-foot' }, icon('info', { size: 14 }), h('span', null, t('setup.foot'))),
-      foot(nextBtn(() => next())));
+  function show(list) {
+    problems = list;
+    busy = false;
+    draw();
+    m.el.querySelector('[data-testid="setup-problems"]')?.scrollIntoView?.({ block: 'nearest' });
   }
 
-  function next() {
-    if (busy) return;
-    if (action === 'replace' && branch === 'demo') return void startDemo();
-    if (action === 'add') branch = 'org';
-    go('input');
-  }
-
-  // ---- 2 · the settings
-  function input() {
-    if (branch === 'myself') return manualForm();
-    const seg = h('div', { class: 'seg setup-how', role: 'group', 'aria-label': t('setup.how') }, ...['file', 'url', 'paste'].map((id) => h('button', {
-      type: 'button', 'aria-pressed': String(how === id), 'data-testid': `setup-how-${id}`, disabled: busy,
-      onclick: () => { if (how === id) return; how = id; problems = []; draw(); m.el.querySelector(`[data-testid="setup-how-${id}"]`)?.focus(); },
-    }, icon({ file: 'file', url: 'globe', paste: 'clipboard' }[id], { size: 14 }), t(`setup.how.${id}`))));
-    let box;
-    let onNext;
-    if (how === 'file') {
-      // One way to choose it (the button below), or dropped here.
-      box = h('div', { class: 'setup-drop', 'data-testid': 'setup-drop', ondragover: (e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; }, ondrop: onDrop },
-        icon('upload', { size: 22 }), h('p', { class: 'help' }, t('setup.file.text')), h('span', { class: 'muted' }, t('setup.file.dropHere')));
-      onNext = () => fileInput.click();
-    } else if (how === 'url') {
-      box = h('div', { class: 'field' }, h('label', { for: 'setup-url' }, t('setup.url.label')), urlInput,
-        h('div', { class: 'help', id: 'setup-url-help' }, t(action === 'add' ? 'setup.url.textAdd' : 'setup.url.text')));
-      onNext = loadUrl;
-    } else {
-      // Pasted (1.74): the same parser and review as a file's.
-      const pasteBox = h('textarea', {
-        class: 'input setup-paste', id: 'setup-paste-text', rows: 8, spellcheck: 'false', autocomplete: 'off', 'data-testid': 'setup-paste', placeholder: '{ "format": "po-boost-organization", … }',
-        'aria-describedby': 'setup-paste-help',
-      });
-      pasteBox.value = pasted;
-      pasteBox.addEventListener('input', () => { pasted = pasteBox.value; });
-      box = h('div', { class: 'field' }, h('label', { for: 'setup-paste-text' }, t('setup.paste.label')), pasteBox,
-        h('div', { class: 'help', id: 'setup-paste-help' }, t('setup.paste.hint')));
-      onNext = () => loadText(pasted);
-    }
+  // ---- 1 · the configuration link, and the other ways
+  function linkPane() {
+    const way = (id, iconName, text, control) => h('div', { class: 'setup-way', 'data-testid': `setup-way-${id}` },
+      h('span', { class: 'wl-icon' }, icon(iconName, { size: 18 })),
+      h('div', { class: 'grow' }, h('b', null, t(`setup.${id}.title`)), h('p', { class: 'help' }, text)), control);
+    // The text itself is not shown: what it holds is (settings recognised, or their key asked for).
+    const paste = h('textarea', {
+      class: 'input setup-paste', id: 'setup-paste-text', rows: 2, spellcheck: 'false', autocomplete: 'off', 'data-testid': 'setup-paste', placeholder: t('cfg.pasteHere'), 'aria-label': t('setup.paste.title'), disabled: busy,
+      onpaste: (e) => {
+        const text = e.clipboardData?.getData('text/plain') || '';
+        e.preventDefault();
+        paste.value = '';
+        loadText(text);
+      },
+    });
+    let timer = null;
+    paste.addEventListener('input', () => {
+      clearTimeout(timer);
+      if (paste.value.trim().length < PASTE_MIN) return;
+      timer = setTimeout(() => {
+        const text = paste.value;
+        paste.value = '';
+        if (paste.isConnected) loadText(text);
+      }, PASTE_WAIT_MS);
+    });
+    const known = got?.source.kind === 'paste' ? got.read : null;
+    const file = way('file', 'file', t('setup.file.text'), h('button', { type: 'button', class: 'btn', 'data-testid': 'setup-file-btn', disabled: busy, onclick: () => fileInput.click() }, icon('upload', { size: 16 }), t('setup.file.btn')));
+    file.classList.add('setup-drop');
+    file.dataset.testid = 'setup-drop';
+    file.addEventListener('dragover', (e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; });
+    file.addEventListener('drop', onDrop);
+    const pasteWay = way('paste', 'clipboard', t('setup.paste.text'), null);
+    pasteWay.querySelector('.grow').append(paste, ...(known ? [h('div', { class: 'banner ok setup-recognised', role: 'status', 'data-testid': 'setup-recognised' }, icon('checkCircle'),
+      h('span', { class: 'grow' }, t('cfg.recognised'), ' ', h('b', null, nameOf(known.raw))),
+      h('button', { type: 'button', class: 'btn primary sm', 'data-testid': 'setup-paste-next', onclick: () => toReview() }, t('setup.next'), icon('chevronRight', { size: 16 })))] : []));
     return h('div', { class: 'setup-input' },
-      ...stepTitle(t(action === 'add' ? 'setup.q.add' : 'setup.q.org'), t(action === 'add' ? 'setup.q.addText' : 'setup.q.orgText')),
-      seg, box,
-      foot(backBtn('start'), nextBtn(onNext, how === 'file' ? t('setup.file.btn') : t('setup.next'))));
+      ...stepTitle(t(using ? 'cfg.link.titleChange' : 'cfg.link.title'), t('cfg.link.text')),
+      h('div', { class: 'field setup-link' }, h('label', { for: 'setup-url' }, t('cfg.link.label')), urlInput,
+        h('div', { class: 'help', id: 'setup-url-help' }, t('cfg.link.help'))),
+      foot(nextBtn(loadUrl)),
+      h('details', { class: 'setup-other', 'data-testid': 'setup-other', open: otherOpen || null, ontoggle: (e) => { otherOpen = e.target.open; } },
+        h('summary', { 'data-testid': 'setup-other-toggle' }, icon('chevronRight', { size: 16 }), h('span', null, h('b', null, t('cfg.other')), ' ', h('span', { class: 'muted' }, t('cfg.other.text')))),
+        file, pasteWay,
+        way('manual', 'edit', t('setup.manual.text'), h('button', { type: 'button', class: 'btn', 'data-testid': 'setup-choice-myself', disabled: busy, onclick: () => go('manual') }, t('setup.manual.btn'))),
+        way('demo', 'sparkles', t('setup.demo.text'), h('button', { type: 'button', class: 'btn', 'data-testid': 'setup-choice-demo', disabled: busy, onclick: startDemo }, t('setup.demo.btn')))),
+      h('p', { class: 'wl-foot', 'data-testid': 'setup-foot' }, icon('info', { size: 14 }), h('span', null, t('setup.foot')), contactButton(using, { testId: 'setup-contact', cls: 'link-btn' })));
   }
+
+  // "ACME, revision 4" for settings read.
+  const nameOf = (raw) => [raw.name || t('cfg.noName'), raw.revision != null ? t('cfg.revision', { n: raw.revision }) : null].filter(Boolean).join(', ');
 
   // The demo's settings come from its copy of Talentia, read from the package (lib/demo/engine.js).
   async function startDemo() {
@@ -246,6 +254,7 @@ export function openSetup({ first = false, current = null, candidate = null, can
     busy = false;
     if (!pending) return show([{ key: 'org.err.read' }]);
     pendingLayers = null;
+    got = null;
     moved = [];
     problems = [];
     step = 'review';
@@ -260,7 +269,7 @@ export function openSetup({ first = false, current = null, candidate = null, can
 
   async function loadFile(file) {
     if (busy) return;
-    if (file.size > MAX_ORG_BYTES) return show([{ key: 'org.err.tooLarge' }]);
+    if (file.size > MAX_SEALED_BYTES) return show([{ key: 'org.err.tooLarge' }]);
     let content;
     try {
       content = await file.text();
@@ -270,57 +279,106 @@ export function openSetup({ first = false, current = null, candidate = null, can
     await take(content, newSource('file', { label: file.name }));
   }
 
-  // Settings pasted (1.74): as large as a file may be.
+  // Settings pasted (1.74): as large as a file may be. Recognised first (their name), then reviewed.
   async function loadText(value) {
     if (busy) return;
-    const s = String(value ?? '');
-    if (!s.trim()) return show([{ key: 'org.err.pasteEmpty' }]);
-    if (new TextEncoder().encode(s).length > MAX_ORG_BYTES) return show([{ key: 'org.err.tooLarge' }]);
-    await take(s, newSource('paste'));
+    otherOpen = true;
+    got = null;
+    if (!value.trim()) return show([{ key: 'org.err.pasteEmpty' }]);
+    if (new TextEncoder().encode(value).length > MAX_SEALED_BYTES) return show([{ key: 'org.err.tooLarge' }]);
+    await take(value, newSource('paste'), { wait: true });
   }
 
   async function loadUrl() {
     if (busy) return;
+    // No await before: the browser asks for the site as the click allows (ui/org-links.js).
+    const reading = readSettingsLink(urlInput.value.trim());
     busy = true;
+    problems = [];
+    got = null;
     draw();
-    // No await before: the browser asks for the site as the click allows (readOrgLink).
-    const read = await readOrgLink(urlInput.value, { keep: orgOrigins(current), parse: action === 'add' ? parseAdded : parseBase });
+    const read = await reading;
     busy = false;
+    if (!m.open) return;
+    const source = read.url ? newSource('link', { label: new URL(read.url).host, url: read.url }) : null;
+    if (read.need === 'key') return askKey(source, read);
     if (read.problems) return show(read.problems);
-    await use2(read.raw, newSource('link', { label: read.url.host, url: read.url.toString() }));
+    got = { source, read };
+    await toReview();
   }
 
-  // Settings read (a file's or pasted text): whole ones to replace those in use, or some to add on top.
-  async function take(content, source) {
-    const read = action === 'add' ? parseAdded(content) : parseBase(content);
+  // Settings read (a file's or pasted text): their key asked for, else reviewed.
+  async function take(content, source, { wait = false } = {}) {
+    const read = await readContent(content, { role: 'any', insecure: INSECURE });
+    if (!m.open) return undefined;
+    if (read.need === 'key') return askKey(source, read);
     if (read.problems) return show(read.problems);
-    return use2(read.raw, source);
+    got = { source, read };
+    problems = [];
+    return wait ? draw() : toReview();
   }
 
-  // The settings to review: these alone (Replace all), or those in use with these on top (Add on top).
-  async function use2(raw, source) {
+  // ---- 1b · the key of encrypted settings
+  function askKey(source, { text }) {
+    waiting = { source, text };
+    problems = [];
+    keyInput.value = '';
+    view = 'key';
+    draw();
+  }
+
+  function keyPane() {
+    const { source } = waiting;
+    const from = t(`cfg.key.from.${source.kind}`, { name: source.label || '' });
+    return h('div', { class: 'setup-input', 'data-testid': 'setup-key-pane' },
+      ...stepTitle(t('cfg.key.title'), t('cfg.key.text', { from })),
+      h('div', { class: 'field' }, h('label', { for: 'setup-key' }, t('cfg.key.label')), keyInput, h('div', { class: 'help', id: 'setup-key-help' }, t('cfg.key.help'))),
+      h('p', { class: 'wl-foot' }, icon('lock', { size: 14 }), h('span', null, t(source.kind === 'link' ? 'cfg.key.kept' : 'cfg.key.once'))),
+      foot(backBtn(), nextBtn(openWithKey)));
+  }
+
+  async function openWithKey() {
+    if (busy) return;
+    const typed = await readUserKey(keyInput.value);
+    if (typed.problem) return show([typed.problem]);
+    const { source, text } = waiting;
+    const read = await readContent(text, { keys: [typed.key.text], role: 'any', insecure: INSECURE });
+    if (read.problems) return show(read.problems);
+    got = { source, read };
+    keyInput.value = '';
+    await toReview();
+  }
+
+  // Settings read, to review as `action` uses them: alone, or with those in use.
+  async function toReview() {
+    await layersRead;
+    const onTop = currentLayers.length > 1;
+    action = got.read.role === 'added' ? 'add' : using && onTop ? 'base' : 'replace';
+    const list = compose();
+    if (list) return show(list);
+    problems = [];
+    step = 'review';
+    return draw();
+  }
+
+  // The settings to review; the problems when they cannot be made.
+  function compose() {
+    const { source, read } = got;
     let result;
     if (action === 'add') {
-      await layersRead;
-      result = addLayer(currentLayers, { source: { ...source, role: 'added' }, raw }, { insecure: INSECURE });
+      if (!using) return [{ key: 'org.err.partialBase' }];
+      result = addLayer(currentLayers, { source: { ...source, role: 'added' }, raw: read.role === 'added' ? read.raw : read.addition }, { insecure: INSECURE });
     } else {
-      const layers = [{ source: { ...source, role: 'base', id: 'base' }, raw }];
+      const base = { source: { ...source, role: 'base', id: 'base' }, raw: read.raw };
+      // The same link is not read twice: the main settings replace those it gave on top.
+      const kept = action === 'base' ? currentLayers.slice(1).filter((l) => !(l.source.kind === 'link' && l.source.url === source.url)) : [];
+      const layers = [base, ...kept];
       result = composeOrg(layers, { insecure: INSECURE });
       if (result.settings) result.layers = layers;
     }
-    if (result.problems) return show(result.problems);
-    problems = [];
+    if (result.problems) return result.problems;
     [pending, pendingLayers] = pend(result.settings, result.layers);
-    step = 'review';
-    draw();
-    return undefined;
-  }
-
-  function show(list) {
-    problems = list;
-    busy = false;
-    draw();
-    m.el.querySelector('[data-testid="setup-problems"]')?.scrollIntoView?.({ block: 'nearest' });
+    return null;
   }
 
   // ---- typed in
@@ -353,7 +411,7 @@ export function openSetup({ first = false, current = null, candidate = null, can
     }, { type: 'url', placeholder: 'https://yourcompany.finance.talentiacloud.com', hint: t('org.f.talentiaHelp') }),
     field('signin', t('org.f.signInName'), manual.signInName, (v) => { manual.signInName = v; }, { hint: t('org.f.signInHelp') }),
     vdocBox,
-    foot(backBtn('start'), h('button', { type: 'submit', class: 'btn primary', 'data-testid': 'setup-next' }, t('setup.next'), icon('chevronRight', { size: 16 }))));
+    foot(backBtn(), h('button', { type: 'submit', class: 'btn primary', 'data-testid': 'setup-next' }, t('setup.next'), icon('chevronRight', { size: 16 }))));
   }
 
   function checkManual() {
@@ -362,13 +420,15 @@ export function openSetup({ first = false, current = null, candidate = null, can
       name: manual.name, talentia: { url: manual.talentiaUrl, signInName: manual.signInName }, vdoc: vdocGiven ? manual.vdoc : null,
     }, { source: { kind: 'manual' }, insecure: INSECURE });
     if (read.problems) return void show(read.problems);
-    use2(exportOrgSettings(read.settings), newSource('manual'));
+    const raw = exportOrgSettings(read.settings);
+    got = { source: newSource('manual'), read: { raw, addition: raw, role: 'base', signed: false } };
+    toReview();
   }
 
-  // ---- 3 · shown before used
+  // ---- 2 · shown before used
   function review() {
     const s = pending;
-    const before = current && !current.demo ? current : null;
+    const before = using;
     // Every value, those that would change the settings in use marked (1.64.4); the sensitive ones in red (1.74).
     const rows = s.demo ? [h('div', { class: 'k' }, t('org.k.talentia')), h('div', { class: 'v', 'data-testid': 'setup-r-talentia' }, t('org.demo')), ...companionRows(s, { ids: 'setup-r-' }),
       ...serviceRows(s, { ids: 'setup-r-' })]
@@ -376,35 +436,126 @@ export function openSetup({ first = false, current = null, candidate = null, can
     const warnings = s.demo ? [] : [
       !isTalentiaCloud(s.talentia.url) ? t('org.warn.talentia', { host: new URL(s.talentia.url).host }) : null,
       s.vdoc && !isVdocCloud(s.vdoc.url) ? t('org.warn.vdoc', { host: new URL(s.vdoc.url).host }) : null,
+      got?.read.wasSigned ? t('cfg.wasSigned') : null,
+      before?.revision != null && s.revision != null && s.revision < before.revision ? t('cfg.older', { current: before.revision, revision: s.revision }) : null,
     ].filter(Boolean);
-    const sensitive = before ? [...sensitiveOrgChanges(before, s), ...serviceChanges(before, s).filter((c) => c.sensitive).map((c) => `services.${c.id}`)] : [];
+    const sensitive = before ? sensitiveList(before, s) : [];
     const changing = !!before && !sameSettings(before, s);
     const primary = s.demo ? t('setup.demo.use') : current ? t('setup.apply') : t('setup.start');
     return h('div', { class: 'setup-review', 'data-testid': 'setup-review' },
       ...stepTitle(t('setup.q.review')),
-      summary(s),
+      identity(s, before),
+      howUsed(),
       failures.length ? h('div', { class: 'banner warn', role: 'status', 'data-testid': 'setup-failures' }, icon('alert'),
         h('ul', { class: 'grow' }, ...failures.map((f) => h('li', null, t('org.updateFailed', { source: sourceLabel(f.source) }), ' ', f.problems.map(problemText).join(' '))))) : null,
       before && !changing ? h('div', { class: 'banner info', 'data-testid': 'setup-same' }, icon('info'), h('span', { class: 'grow' }, t('setup.same'))) : null,
-      sensitive.length ? h('div', { class: 'banner bad', role: 'alert', 'data-testid': 'setup-sensitive' }, icon('alert'),
-        h('span', { class: 'grow' }, tn('setup.sensitive', sensitive.length))) : null,
+      sensitive.length ? h('div', { class: 'banner bad setup-sensitive', role: 'alert', 'data-testid': 'setup-sensitive' }, icon('alert'),
+        h('div', { class: 'grow' }, h('b', null, tn('setup.sensitive', sensitive.length)), h('ul', null, ...sensitive.map((x) => h('li', { 'data-field': x.field }, h('b', null, x.label), x.value ? [getLanguage() === 'fr' ? '\u00a0: ' : ': ', x.value] : null))))) : null,
+      ...warnings.map((w) => h('div', { class: 'banner warn', 'data-testid': 'setup-warning' }, icon('alert'), h('div', { class: 'grow' }, w))),
       moved.length ? h('div', { class: 'banner info', role: 'status', 'data-testid': 'setup-moved' }, icon('info'),
         h('ul', { class: 'grow' }, ...moved.map((x) => h('li', { 'data-testid': 'setup-moved-link' },
           t('setup.movedLink', { service: movedName(s, x.service), from: x.from, to: x.to }))))) : null,
-      h('details', { class: 'setup-details', 'data-testid': 'setup-details', open: changing || null },
-        h('summary', null, t(changing ? 'setup.details.changes' : 'setup.details')), h('div', { class: 'kv' }, ...rows)),
-      ...warnings.map((w) => h('div', { class: 'banner warn', 'data-testid': 'setup-warning' }, icon('alert'), h('div', { class: 'grow' }, w))),
-      h('p', { class: 'wl-foot' }, icon(s.demo ? 'info' : 'shield', { size: 14 }), h('span', null, s.demo ? t('setup.demo.note') : t('setup.permission', { hosts: orgOrigins(s).map((o) => new URL(o).host).join(', ') }))),
+      changing ? changesBox(before, s) : null,
+      summary(s),
+      s.demo || before ? null : turnsOn(s),
+      h('details', { class: 'setup-details', 'data-testid': 'setup-details' },
+        h('summary', null, t(changing ? 'setup.details.changes' : 'setup.details')), h('div', { class: 'kv' }, ...rows,
+          ...(s.demo ? [] : [h('div', { class: 'k' }, t('setup.s.sources')), h('div', { class: 'v' }, sourcesBox(s, { ids: 'setup-r-' }))]))),
+      h('p', { class: 'wl-foot' }, icon(s.demo ? 'info' : 'shield', { size: 14 }), h('span', null, s.demo ? t('setup.demo.note') : t('setup.permission', { hosts: [...new Set([...orgOrigins(s), ...linkOrigins(s)])].map((o) => new URL(o).host).join(', ') }))),
       foot(
-        candidate && !first ? null : backBtn(s.demo ? 'start' : 'input'),
+        candidate && !first ? null : backBtn(got?.source.kind === 'manual' ? 'manual' : 'link'),
         // Settings in use (1.74): kept as they are, nothing changed.
         current && !first ? h('button', { type: 'button', class: 'btn', 'data-testid': 'setup-keep', disabled: busy, onclick: () => m.close() }, t('setup.keep')) : null,
         h('button', { type: 'button', class: 'btn primary', 'data-testid': 'setup-use', disabled: busy, onclick: use }, icon('check', { size: 16 }), primary)));
   }
 
+  // Whose settings, which revision, from where, whether they are protected and keep themselves up to date.
+  function identity(s, before) {
+    if (s.demo) return null;
+    const was = before?.revision;
+    const revision = s.revision == null ? null : was != null && was !== s.revision ? t('cfg.revisionFrom', { from: was, n: s.revision }) : t('cfg.revision', { n: s.revision });
+    const from = got ? t(`cfg.from.${got.source.kind}`, { name: got.source.label || '' }) : null;
+    // Settings read from a link keep themselves up to date; others do not.
+    const link = got ? got.source.kind === 'link' : !!pendingLayers?.some((l) => l.source.kind === 'link' && l.source.url);
+    return h('div', { class: 'setup-identity', 'data-testid': 'setup-identity' },
+      h('span', { class: 'wl-icon' }, icon('building', { size: 20 })),
+      h('div', { class: 'grow' },
+        h('div', { class: 'setup-identity-name' }, h('b', { 'data-testid': 'setup-s-name' }, s.name || t('cfg.noName')),
+          got && got.source.kind !== 'manual' ? h('span', { class: `chip${got.read.signed ? ' ok' : ''}`, 'data-testid': 'setup-protected' }, icon(got.read.signed ? 'lock' : 'eye', { size: 12 }), t(got.read.signed ? 'cfg.sealed' : 'cfg.clear')) : null),
+        h('div', { class: 'muted', 'data-testid': 'setup-s-from' }, [revision, from].filter(Boolean).join(' · ')),
+        link || got ? h('div', { class: 'help', 'data-testid': 'setup-s-updates' }, t(link ? 'cfg.updates.auto' : 'cfg.updates.none')) : null));
+  }
+
+  // Whole settings read while others are in use: what becomes of those.
+  function howUsed() {
+    if (!using || !got || got.read.role !== 'base') return null;
+    const ids = [currentLayers.length > 1 ? 'base' : null, 'replace', got.read.addition ? 'add' : null].filter(Boolean);
+    if (ids.length < 2) return null;
+    return h('div', { class: 'setup-actions', role: 'radiogroup', 'aria-labelledby': 'setup-action-label' },
+      h('div', { class: 'k', id: 'setup-action-label' }, t('cfg.how')),
+      ...ids.map((id) => h('label', { class: `setup-action${action === id ? ' selected' : ''}`, 'data-testid': `setup-action-${id}` },
+        h('input', { type: 'radio', name: 'setup-action', value: id, checked: action === id || null, onchange: () => choose(id) }),
+        h('span', null, h('b', null, t(`cfg.how.${id}`)), h('span', { class: 'muted' }, t(`cfg.how.${id}.text`))))));
+  }
+  function choose(id) {
+    const last = action;
+    action = id;
+    problems = compose() || [];
+    if (problems.length) action = last;
+    draw();
+    m.el.querySelector(`input[name="setup-action"][value="${action}"]`)?.focus();
+  }
+
+  // The sites PO Boost connects to and what it shares with them, before and after.
+  function sensitiveList(before, s) {
+    const lang = getLanguage();
+    const change = (a, b) => `${a || '—'} → ${b || '—'}`;
+    const values = {
+      'talentia.url': () => change(before.talentia?.url, s.talentia?.url),
+      'vdoc.url': () => change(before.vdoc?.url, s.vdoc?.url),
+      'companion.url': () => change(before.companion?.url, s.companion?.url),
+      invoiceLinks: () => change(...[before, s].map((x) => (x.invoiceLinks || []).flatMap((l) => l.hosts).join(', '))),
+    };
+    const labels = { 'talentia.url': 'org.k.talentia', 'vdoc.url': 'org.k.vdoc', 'companion.url': 'org.k.companion', 'companion.scope': 'org.f.companion.scope', invoiceLinks: 'org.k.invoiceLinks' };
+    return [
+      ...sensitiveOrgChanges(before, s).map((field) => ({ field, label: t(labels[field]), value: values[field]?.() || '' })),
+      ...serviceChanges(before, s).filter((c) => c.sensitive).map((c) => {
+        const sites = c.changes.find((x) => x.field === 'origin');
+        const sv = servicesOf(s).find((x) => x.id === c.id);
+        return {
+          field: `services.${c.id}`, label: c.name?.[lang] || c.name?.en || c.id,
+          value: c.kind === 'added' ? t('cfg.newService', { host: sv ? serviceHost(sv) : '' }) : sites ? change(sites.before, sites.after) : c.changes.filter((x) => x.sensitive).map((x) => t(`svc.f.${x.field}`)).join(', '),
+        };
+      }),
+    ];
+  }
+
+  // What these settings add, change or take out, a line for each part.
+  function changesBox(before, s) {
+    const lang = getLanguage();
+    const parts = sectionChanges(before, s).filter((x) => x.section !== 'services' && !(x.section === 'companion' && companionAlias(s)))
+      .map((x) => ({ id: x.section, state: x.state, label: t(`cfg.part.${x.section}`) }));
+    const services = serviceChanges(before, s).map((c) => ({ id: `services.${c.id}`, state: { added: 'new', removed: 'removed', changed: 'changed' }[c.kind], label: c.name?.[lang] || c.name?.en || c.id }));
+    const list = [...parts, ...services];
+    return h('div', { class: 'setup-changes', 'data-testid': 'setup-changes' }, h('h4', null, t('cfg.changes')),
+      list.length ? h('ul', null, ...list.map((x) => h('li', { 'data-part': x.id, 'data-state': x.state },
+        h('span', { class: `chip${{ new: ' ok', removed: ' bad' }[x.state] || ' warn'}` }, t(`cfg.state.${x.state}`)), x.label))) : h('p', { class: 'muted' }, t('cfg.changes.other')));
+  }
+
+  // At first start: what these settings turn on, and what stays off.
+  function turnsOn(s) {
+    const items = orgStatus(s);
+    const names = (list) => list.map((x) => t(`orgst.${x.id}.name`));
+    const on = [...names(items.filter((x) => x.status === 'on')), ...servicesOf(s).map((x) => serviceName(x, getLanguage()))];
+    const off = names(items.filter((x) => x.status === 'off' || x.status === 'limited'));
+    return h('div', { class: 'setup-changes', 'data-testid': 'setup-on' }, h('h4', null, t('cfg.turnsOn')),
+      h('ul', null, ...[t('cfg.turnsOn.orders'), ...on].map((x) => h('li', null, icon('check', { size: 14 }), x))),
+      off.length ? h('p', { class: 'help', 'data-testid': 'setup-off' }, t('cfg.staysOff', { list: off.join(', ') })) : null);
+  }
+
   const movedName = (s, id) => { const x = servicesOf(s).find((y) => y.id === id); return x ? serviceName(x, getLanguage()) : id; };
 
-  // What will be used, in a few lines: the organization, Talentia, VDoc, the services, the receipts' defaults, the lists.
+  // The sites PO Boost will work with.
   function summary(s) {
     const lang = getLanguage();
     const item = (id, k, v) => [h('div', { class: 'k' }, k), h('div', { class: 'v', 'data-testid': `setup-s-${id}` }, v)];
@@ -414,24 +565,19 @@ export function openSetup({ first = false, current = null, candidate = null, can
     }
     const list = servicesOf(s);
     return h('div', { class: 'kv setup-summary', 'data-testid': 'setup-summary' },
-      ...item('name', t('org.k.name'), s.name || '—'),
       ...item('talentia', t('org.k.talentia'), `${s.talentia.url} · ${s.talentia.signInName}`),
       ...item('vdoc', t('org.k.vdoc'), s.vdoc ? s.vdoc.url : t('org.vdocNone')),
-      ...item('services', t('setup.s.services'), list.length ? list.map((x) => `${serviceName(x, lang)} (${serviceHost(x)})`).join(', ') : t('setup.s.none')),
-      ...item('receipts', t('org.k.receipts'), s.receipts ? t('setup.s.receiptsSet', { n: Object.keys(s.receipts).length }) : t('setup.s.receiptsNone')),
-      ...item('lists', t('org.k.lists'), s.lineLists.length ? listsText(s) : t('setup.s.none')),
-      ...(s.articleGuide ? item('article-guide', t('org.k.articleGuide'), articleGuideText(s.articleGuide)) : []),
-      ...item('made', t('setup.s.sources'), sourcesBox(s, { ids: 'setup-s-' })));
+      ...item('services', t('setup.s.services'), list.length ? list.map((x) => `${serviceName(x, lang)} (${serviceHost(x)})`).join(', ') : t('setup.s.none')));
   }
 
-  // Saved once the browser lets PO Boost reach the addresses (asked as the click allows); the page then starts with them.
-  // The dialog stays open meanwhile (closing it lets go of the sites being asked for).
+  // Saved once the browser lets PO Boost reach the addresses, and the links to read them again from (asked as the click
+  // allows); the page then starts with them. The dialog stays open meanwhile (closing it lets go of the sites being asked for).
   async function use() {
     if (busy || !pending) return;
     const s = pending;
     busy = true;
     m.setDismissible(false);
-    const origins = s.demo ? [] : orgOrigins(s);
+    const origins = s.demo ? [] : [...new Set([...orgOrigins(s), ...linkOrigins(s)])];
     const secure = origins.filter((o) => o.startsWith('https:'));
     let granted = true;
     if (secure.length) {
@@ -443,34 +589,50 @@ export function openSetup({ first = false, current = null, candidate = null, can
     }
     const fail = (key) => { m.setDismissible(!first); return show([{ key }]); };
     if (!granted) return fail('org.err.permission');
-    // Another Talentia (1.66): the POs PO Boost kept of the one before are not its (the ledger, in all its keys), nor its
-    // people's names (lib/people.js), nor the owners its texts gave (KEYS.ownerCache; those kept in this browser only,
-    // the user's own, stay).
-    const before = storedOrgSettings((await globalThis.chrome.storage.local.get(ORG_KEY).catch(() => ({})))?.[ORG_KEY], { insecure: INSECURE });
+    const area = globalThis.chrome.storage.local;
+    let before = null;
+    let kept = null;
+    savedHere();
     try {
-      // The settings, and the layers they are made of (1.74: to add on top of, and read again from their links).
-      if (s.demo || !pendingLayers) {
-        await globalThis.chrome.storage.local.set({ [ORG_KEY]: s });
-        await globalThis.chrome.storage.local.remove(LAYERS_KEY);
-      } else await globalThis.chrome.storage.local.set({ [ORG_KEY]: s, [LAYERS_KEY]: pendingLayers });
+      // One at a time with a refresh from the links (lib/org-refresh.js), which would put its own settings back.
+      await orgRefresh().inTurn(async () => {
+        const stored = await area.get([ORG_KEY, LINKS_KEY, DATA_ORIGIN_KEY, PROMPTS_KEY]);
+        before = storedOrgSettings(stored[ORG_KEY], { insecure: INSECURE });
+        kept = stored[DATA_ORIGIN_KEY] || null;
+        // The settings, and the layers they are made of (1.74: to add on top of, and read again from their links).
+        if (s.demo || !pendingLayers) {
+          await area.set({ [ORG_KEY]: s });
+          await area.remove([LAYERS_KEY, LINKS_KEY]);
+          return;
+        }
+        const links = linksAfter(stored[LINKS_KEY], s, { added: recordsRead(), renamed: moved, version: appVersion() });
+        // Settings another tab saved meanwhile, or a new link given by these: the links are read again right away.
+        if (got?.read.updates?.link || (before && using && !sameSettings(before, using))) links.nextAt = 0;
+        await area.set({
+          [ORG_KEY]: s, [LAYERS_KEY]: pendingLayers, [LINKS_KEY]: links,
+          // Set up without a link: the advice to ask for one waits (lib/org-prompts.js).
+          ...(!withoutLink(s) ? {} : { [PROMPTS_KEY]: promptNoted(stored[PROMPTS_KEY], ['none']) }),
+        });
+      });
     } catch {
+      notSavedHere();
       return fail('org.err.save');
     }
-    // The Talentia those were kept for is remembered (DATA_ORIGIN_KEY), the demo in between or not: organization A, the
-    // demo, then organization B clears A's too.
-    const kept = (await globalThis.chrome.storage.local.get(DATA_ORIGIN_KEY).catch(() => ({})))?.[DATA_ORIGIN_KEY] || null;
+    // Another Talentia (1.66): the POs PO Boost kept of the one before are not its (the ledger, in all its keys), nor its
+    // people's names (lib/people.js), nor the owners its texts gave (KEYS.ownerCache; those kept in this browser only,
+    // the user's own, stay). The Talentia those were kept for is remembered (DATA_ORIGIN_KEY), the demo in between or not:
+    // organization A, the demo, then organization B clears A's too.
     const keptFor = kept || (before && !before.demo ? before.talentia.url : null);
     if (!s.demo) {
       if (keptFor && keptFor !== s.talentia.url) {
-        await globalThis.chrome.storage.local.remove([...store.LEDGER_STORAGE_KEYS, store.KEYS.people, store.KEYS.peopleRead, store.KEYS.ownerCache, store.KEYS.exportCache]).catch(() => {});
+        await area.remove([...store.LEDGER_STORAGE_KEYS, store.KEYS.people, store.KEYS.peopleRead, store.KEYS.ownerCache, store.KEYS.exportCache]).catch(() => {});
       }
-      await globalThis.chrome.storage.local.set({ [DATA_ORIGIN_KEY]: s.talentia.url }).catch(() => {});
+      await area.set({ [DATA_ORIGIN_KEY]: s.talentia.url }).catch(() => {});
     } else if (!kept && keptFor) {
-      await globalThis.chrome.storage.local.set({ [DATA_ORIGIN_KEY]: keptFor }).catch(() => {});
+      await area.set({ [DATA_ORIGIN_KEY]: keptFor }).catch(() => {});
     }
-    // Every other site is let go: those of the settings no longer used, and any a settings link left (1.64.1). Those saved
-    // now too, should another tab have saved others since (1.64.4).
-    await reconcileOrigins([...new Set([...origins, ...(await savedOrigins(origins))])]);
+    // Every other site is let go: those of the settings no longer used, and any a settings link left (1.64.1).
+    await letGoUnused(s, origins);
     saved = true;
     await Promise.resolve(onSaved?.()).catch(() => {});
     if (!first) toast(t('setup.saved'), 'ok', 4000);
@@ -482,6 +644,14 @@ export function openSetup({ first = false, current = null, candidate = null, can
     if (missing.length) return connectStep(missing);
     location.reload();
     return undefined;
+  }
+
+  // What is known of the links just read, by address, the ones that followed a service to its new site included.
+  function recordsRead() {
+    const records = { ...(candidateRecords || {}) };
+    if (got?.source.kind === 'link') records[got.source.url] = loadedRecord(got.read);
+    for (const { from, to } of moved) if (records[from]) records[to] = records[from];
+    return records;
   }
 
   // "Allow PO Boost on {host}?" for the services just added: Allow (the browser asks), or Later. Then PO Boost starts again.
@@ -514,171 +684,10 @@ export function openSetup({ first = false, current = null, candidate = null, can
   return m;
 }
 
-// The layers the settings in use are made of (1.74, lib/org-merge.js): each source's settings, to add on top of and to
-// read again from their links. Never in backups (as the settings).
-export const LAYERS_KEY = 'orgLayers';
-
-// Whole settings read (a file's, a link's, pasted, typed in): { raw } as a settings file holds them, or { problems }. Those
-// that name no Talentia (only services, say) are said to be added on top.
-export function parseBase(content) {
-  const read = parseOrgSettings(content, { insecure: INSECURE });
-  if (read.settings) return { raw: exportOrgSettings(read.settings) };
-  const part = parseOrgAddition(content);
-  if (part.raw && part.raw.talentia == null) return { problems: [{ key: 'org.err.partialBase' }] };
-  return read;
-}
-// Settings to add on top: { raw } or { problems }.
-export const parseAdded = (content) => parseOrgAddition(content);
-
-// "Check for updates" (Settings & help → Organization, 1.74): every link the settings were made of read again, in order
-// (the base, then those added), the browser asked once for their sites as the click allows (no await before); a link that
-// fails keeps its last settings and is named. Resolves to { settings, layers, failures } (settings: the result, merged
-// and checked) or { problems }.
-// `silent` (1.76: when a service's request opens PO Boost): nothing asked of the browser; a link whose site PO Boost may
-// not reach now is left as it is.
-export function checkForUpdates(org, { silent = false } = {}) {
-  const links = linkSources(org);
-  const origins = [...new Set(links.map((l) => settingsLinkOf(l.url, { insecure: INSECURE }).url).filter((u) => u && u.protocol === 'https:').map((u) => u.origin))];
-  let asked = Promise.resolve(true);
-  if (silent && origins.length) asked = Promise.resolve(permissions()?.contains({ origins: origins.map(patternOf) })).then((v) => v === true, () => false);
-  // Asked at once, in the click's own task: before any await.
-  else if (origins.length) {
-    try {
-      asked = Promise.resolve(permissions().request({ origins: origins.map(patternOf) })).catch(() => false);
-    } catch {
-      asked = Promise.resolve(false);
-    }
-  }
-  const run = (async () => {
-    const granted = await asked;
-    const layers = layersOf(org, (await globalThis.chrome.storage.local.get(LAYERS_KEY).catch(() => ({})))?.[LAYERS_KEY]);
-    const keep = [...orgOrigins(org), ...origins];
-    const failures = [];
-    const next = [];
-    for (const layer of layers) {
-      if (layer.source.kind === 'service' && layer.source.url) {
-        // Settings a service gave (1.75): read again through its own signed-in tab, never anonymously.
-        const sv = connectedServices(org).find((x) => x.id === layer.source.service);
-        if (sv && !allows(sv, 'settingsRefresh')) {
-          failures.push({ source: layer.source, problems: [{ key: 'org.refreshOff' }] });
-          next.push(layer);
-          continue;
-        }
-        const answer = sv ? await viaTab(sv, { method: 'GET', path: layer.source.url, max: 512 * 1024 }) : { problem: { key: 'svc.err.noTab' } };
-        const read = answer.problem ? { problems: [{ key: answer.problem.key, params: { service: sv ? serviceName(sv, getLanguage()) : layer.source.label, status: answer.status ?? '' } }] } : parseAdded(answer.text || '');
-        if (read.problems) {
-          failures.push({ source: layer.source, problems: read.problems });
-          next.push(layer);
-        } else next.push({ source: { ...layer.source, at: new Date().toISOString() }, raw: read.raw });
-        continue;
-      }
-      if (layer.source.kind !== 'link' || !layer.source.url) { next.push(layer); continue; }
-      const read = await readOrgLink(layer.source.url, { keep, parse: layer.source.role === 'base' ? parseBase : parseAdded, asked: granted });
-      if (read.problems) {
-        failures.push({ source: layer.source, problems: read.problems });
-        next.push(layer);
-      } else next.push({ source: { ...layer.source, at: new Date().toISOString() }, raw: read.raw });
-    }
-    // The links' sites let go again, but those the settings need.
-    const needed = new Set(await savedOrigins(orgOrigins(org)));
-    const extra = origins.filter((o) => !needed.has(o));
-    if (extra.length) await permissions()?.remove({ origins: extra.map(patternOf) }).catch(() => {});
-    const result = composeOrg(next, { insecure: INSECURE });
-    if (result.problems) return { problems: result.problems, failures };
-    return { settings: result.settings, layers: next, failures };
-  })();
-  return run;
-}
-
-// Check for updates, then the review of what changes (Settings & help → Organization and the popup about settings not set
-// up, 1.95): call it in the click's own task, checkForUpdates asks the browser at once. `review`: called before it opens.
-export async function reviewUpdates(org, { review = () => {} } = {}) {
-  const read = await checkForUpdates(org);
-  const failed = (read.failures || []).map((f) => `${t('org.updateFailed', { source: sourceLabel(f.source) })} ${f.problems.map(problemText).join(' ')}`);
-  if (read.problems) return void toast([...failed, ...read.problems.map(problemText)].join(' '), 'bad', 9000);
-  if (sameSettings(read.settings, org)) return void toast([t('org.upToDate'), ...failed].join(' '), failed.length ? 'bad' : 'info', failed.length ? 9000 : 5000);
-  review();
-  openSetup({ current: org, candidate: read.settings, candidateLayers: read.layers, failures: read.failures });
-}
-
 // The Talentia address the POs, names and owners kept in this browser were read from (never in backups).
 const DATA_ORIGIN_KEY = 'orgDataOrigin';
 
-// Settings links being read: the sites they need stay reachable until they are read.
-const linkReads = new Set();
-
-// The origins of the settings saved in this browser now, which another tab may have changed since this page read them
-// (1.64.4); `fallback` when they cannot be read.
-async function savedOrigins(fallback = []) {
-  try {
-    const saved = (await globalThis.chrome.storage.local.get(ORG_KEY))?.[ORG_KEY] ?? null;
-    const s = storedOrgSettings(saved, { insecure: INSECURE });
-    // The services' sites (1.75) the user allowed stay too, as long as the settings name them.
-    return [...orgOrigins(s), ...connectedServices(s).map((x) => x.origin)];
-  } catch {
-    return fallback;
-  }
-}
-
-// A settings file at a link: read once the browser let PO Boost reach that site (asked first, as the click that called
-// this allows: no await may come before; or `asked`, the answer of a request already made for several links), with the
-// user's own session there (an intranet page). Never a page of Talentia's or VDoc's applications, and never past a
-// redirect (1.64.4, lib/org-config.js settingsLinkOf): such a request could change data there, sent as the user. The site
-// is let go again unless the settings read, `keep` (the origins of the settings in use) or those saved meanwhile name it.
-// `parse(text)`: { raw } or { problems } (parseBase, whole settings; parseAdded, settings to add on top). Resolves to
-// { raw, url } or { problems }.
-export function readOrgLink(raw, { keep = [], parse = parseBase, asked = null } = {}) {
-  const read = readLink(raw, keep, parse, asked);
-  linkReads.add(read);
-  const done = () => linkReads.delete(read);
-  read.then(done, done);
-  return read;
-}
-
-async function readLink(raw, keep, parse, asked) {
-  const { url, problem } = settingsLinkOf(raw, { insecure: INSECURE });
-  if (problem) return { problems: [problem] };
-  let granted = false;
-  try {
-    granted = INSECURE && url.protocol === 'http:' ? true : asked != null ? asked === true : await permissions().request({ origins: [patternOf(url.origin)] });
-  } catch {
-    granted = false;
-  }
-  if (!granted) return { problems: [{ key: 'org.err.urlPermission', params: { host: url.host } }] };
-  let result;
-  try {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), LOAD_TIMEOUT_MS);
-    // A redirect is not followed (1.64.4): its target could be any page. 'manual' rather than 'error', to say so.
-    // The timeout covers the body too, and the body is read up to MAX_ORG_BYTES only (1.81), with or without Content-Length.
-    const text = await (async () => {
-      const res = await fetch(url.toString(), { credentials: 'include', cache: 'no-store', redirect: 'manual', signal: ctrl.signal });
-      if (res.type === 'opaqueredirect' || res.redirected || (res.url && new URL(res.url).origin !== url.origin)) throw Object.assign(new Error('redirect'), { redirect: true });
-      if (!res.ok) throw Object.assign(new Error('http'), { status: res.status });
-      return cappedText(res, MAX_ORG_BYTES);
-    })().finally(() => clearTimeout(timer));
-    if (text == null) throw Object.assign(new Error('large'), { large: true });
-    result = parse(text);
-    if (result.raw) result.url = url;
-  } catch (err) {
-    result = {
-      problems: [err?.redirect ? { key: 'org.err.urlRedirect' } : err?.large ? { key: 'org.err.tooLarge' } : [401, 403].includes(err?.status) ? { key: 'org.err.signIn', params: { status: err.status } } : err?.status ? { key: 'org.err.fetch', params: { status: err.status } } : { key: 'org.err.fetchNet' }],
-    };
-  }
-  const named = result.raw ? [result.raw.talentia?.url, result.raw.vdoc?.url].filter((o) => typeof o === 'string') : [];
-  const needed = [...keep, ...named];
-  if (url.protocol === 'https:' && !needed.includes(url.origin) && !(await savedOrigins(keep)).includes(url.origin)) {
-    await permissions()?.remove({ origins: [patternOf(url.origin)] }).catch(() => {});
-  }
-  return result;
-}
-
-// A problem of the settings as the user reads it (a field by its label).
-export const problemText = (p) => t(p.key, { ...(p.params || {}), path: p.path || '', ...(p.params?.field ? { field: t(`org.f.vdoc.${p.params.field}`) } : {}) });
-
 const listsText = (s) => tn('org.lists', s.lineLists.length, { values: s.lineLists.reduce((n, l) => n + l.items.length, 0) });
-
-
 
 // The sources settings are made of (1.74): one line each, its role (the base, or added on top), where it came from and
 // when (yyyy-MM-dd), and whether it can be read again.
@@ -689,10 +698,9 @@ export function sourcesBox(s, { ids } = {}) {
     const kind = src.kind === 'url' ? 'link' : src.kind;
     return t(`org.src.what.${['file', 'link', 'paste', 'manual', 'demo', 'build', 'service'].includes(kind) ? kind : 'manual'}`, { name: src.label || '', url: src.url || '' });
   };
-  const day = (iso) => (iso && !Number.isNaN(Date.parse(iso)) ? todayIso(new Date(iso)) : '');
   const note = (src) => t(`org.src.note.${src.kind === 'link' || src.kind === 'url' ? 'link' : src.kind === 'service' ? 'service' : src.kind === 'file' ? 'file' : src.kind === 'paste' ? 'paste' : 'other'}`, { name: src.label || '' });
   return h('ol', { class: 'org-sources', 'data-testid': `${ids}sources` }, ...list.map((src, i) => h('li', { 'data-testid': `${ids}source-item`, 'data-id': src.id, 'data-kind': src.kind },
-    h('span', { 'data-testid': `${ids}source-line` }, `${i + 1}. `, t(src.role === 'added' ? 'org.src.line.added' : 'org.src.line.base', { what: what(src) }), day(src.at) ? ` · ${day(src.at)}` : ''),
+    h('span', { 'data-testid': `${ids}source-line` }, `${i + 1}. `, t(src.role === 'added' ? 'org.src.line.added' : 'org.src.line.base', { what: what(src) }), dayOf(src.at) ? ` · ${dayOf(src.at)}` : ''),
     h('div', { class: 'help', 'data-testid': `${ids}source-note` }, note(src)))));
 }
 
@@ -721,6 +729,7 @@ export function orgRows(s, { ids, before = null } = {}) {
     h('div', { class: `v${sub ? ' sub' : ''}${changed ? ' changed' : ''}${changed && sensitive ? ' sensitive' : ''}`, 'data-testid': `${ids}${id}`, 'data-changed': changed ? 'true' : null }, v, from ? fromChip(s, from) : null));
   const differs = (a, b) => !!before && (a || '') !== (b || '');
   if (s.name || before?.name) row(t('org.k.name'), s.name || '—', 'name', { changed: differs(s.name, before?.name), from: 'name' });
+  if (s.contact || before?.contact) row(t('cfg.part.contact'), s.contact || '—', 'contact', { changed: differs(s.contact, before?.contact) });
   row(t('org.k.talentia'), s.talentia.url, 'talentia', { changed: differs(s.talentia.url, before?.talentia?.url), sensitive: true, from: 'talentia' });
   row(t('org.k.signIn'), s.talentia.signInName, 'signin', { changed: differs(s.talentia.signInName, before?.talentia?.signInName) });
   row(t('org.k.vdoc'), s.vdoc ? s.vdoc.url : t('org.vdocNone'), 'vdoc', { changed: differs(s.vdoc?.url, before?.vdoc?.url), sensitive: true, from: 'vdoc' });

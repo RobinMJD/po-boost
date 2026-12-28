@@ -16,7 +16,7 @@ describe('features', () => {
     assert.equal(viewOf({}), 'advanced');
     assert.deepEqual(ids(visiblePages({})), ids(PAGES));
     const simple = { view: 'simple' };
-    assert.deepEqual(ids(visiblePages(simple)), ['home', 'new', 'orders', 'guide', 'settings'], 'receipts are in Purchase orders; the Guide always shows');
+    assert.deepEqual(ids(visiblePages(simple)), ['home', 'new', 'orders', 'guide', 'settings', 'publish'], 'receipts are in Purchase orders; the Guide always shows');
     for (const f of FEATURES) assert.equal(isOn(simple, f.id), false, f.id);
     assert.equal(isOn(simple, 'new'), true, 'what is not optional always shows');
   });

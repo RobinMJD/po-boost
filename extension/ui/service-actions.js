@@ -21,7 +21,7 @@ import {
 } from '../lib/service-client.js';
 import { wantsPage } from '../lib/service-state.js';
 import { parsePlan, manualResultsOf, withClosedPeriod } from '../lib/companion-plan.js';
-import { parseOrgAddition, addLayer, sameSettings, newSource, layersOf } from '../lib/org-merge.js';
+import { parseOrgAddition, addLayer, composeOrg, sameSettings, newSource, layersOf } from '../lib/org-merge.js';
 import { monthName } from './companion.js';
 import { exportDialog } from './export-job.js';
 import { EXPORT_SCHEMA, LIVE_FALLBACK_SCHEMA, SCOPED_SCHEMA } from '../lib/companion-snapshot.js';
@@ -185,19 +185,20 @@ export async function runRequest(ctx, req) {
   return undefined;
 }
 
-// The organization settings read again from their links and services' pages, without asking anything (1.76): at most
-// every 30 minutes per tab, when a service's request opens PO Boost; only a change is said (a message: Review, once no
-// dialog is open), shown then in the same before/after review as Check for updates.
+// The settings services' pages gave read again, without asking anything (1.76; the links are read in the background since
+// 1.96): at most every 30 minutes per tab, when a service's request opens PO Boost; only a change is said (a message:
+// Review, once no dialog is open), shown then before it is used.
 let quietAt = 0;
 export async function quietSettingsCheck(ctx, { now = Date.now() } = {}) {
   const org = ctx.config?.org;
   if (!org || org.demo || now - quietAt < 30 * 60e3) return null;
   quietAt = now;
-  const { checkForUpdates, openSetup } = await import('../views/setup.js');
-  const { readableSources } = await import('../lib/org-merge.js');
-  if (!readableSources(org).length) return null;
-  const read = await checkForUpdates(org, { silent: true });
-  if (read.problems || !read.settings || sameSettings(read.settings, org)) return null;
+  if (!org.sources?.some((s) => s.kind === 'service' && s.url)) return null;
+  const [{ readServiceLayers }, { openSetup }] = await Promise.all([import('./org-updates.js'), import('../views/setup.js')]);
+  const stored = layersOf(org, (await globalThis.chrome.storage.local.get(LAYERS_KEY).catch(() => ({})))?.[LAYERS_KEY]);
+  const { layers } = await readServiceLayers(org, stored);
+  const read = composeOrg(layers, { insecure: INSECURE });
+  if (read.problems || sameSettings(read.settings, org)) return null;
   // Said once the user is done with what they opened (a dialog clears such messages): never in the middle of a review.
   await new Promise((resolve) => {
     const start = Date.now();
@@ -209,7 +210,7 @@ export async function quietSettingsCheck(ctx, { now = Date.now() } = {}) {
     }, 500);
   });
   toast(t('svc.settingsNew'), 'info', 20000, {
-    action: { label: t('svc.settingsReview'), testId: 'svc-settings-review', run: () => openSetup({ current: org, candidate: read.settings, candidateLayers: read.layers, failures: [] }) },
+    action: { label: t('svc.settingsReview'), testId: 'svc-settings-review', run: () => openSetup({ current: org, candidate: read.settings, candidateLayers: layers }) },
   });
   return read;
 }
@@ -1000,7 +1001,7 @@ async function refreshSettings(ctx, service, req) {
   return undefined;
 }
 
-// Settings read through the service's tab (refreshSettings, and Check for updates of settings it gave): { raw } or
+// Settings read through the service's tab (refreshSettings, and Refresh now of settings it gave): { raw } or
 // { problem, answer }.
 export async function readSettingsVia(service, path, { tabId = null } = {}) {
   const answer = await viaTab(service, { method: 'GET', path, max: 512 * 1024 }, { tabId });

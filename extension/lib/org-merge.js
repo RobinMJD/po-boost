@@ -3,7 +3,7 @@
 // checked as strictly as any settings (lib/org-config.js parseOrgSettings), each value remembering which source set it.
 //
 // The rules, in order of the layers (the base first, then each addition):
-//   - `name`, `revision`, `invoiceLinks` (1.81): replaced as a whole when the addition sets them;
+//   - `name`, `revision`, `invoiceLinks` (1.81), `contact` (1.96): replaced as a whole when the addition sets them;
 //   - `articleGuide` (1.88): replaced as a whole when the addition sets it: a mapping is one version its controllers
 //     publish, never rows of two versions mixed;
 //   - `talentia`, `vdoc`, `receipts`: field by field, only the fields the addition sets (`vdoc.labels`, 1.81, replaced as
@@ -16,13 +16,13 @@
 //   - anything else: ignored.
 // An addition may be partial (only `services`, say); a base never is (it must name Talentia).
 import {
-  ORG_FORMAT, ORG_VERSION, MAX_ORG_BYTES, parseOrgSettings, exportOrgSettings, SOURCE_KINDS, sourceRecordOf,
+  ORG_FORMAT, ORG_VERSION, MAX_ORG_BYTES, parseOrgSettings, exportOrgSettings, SOURCE_KINDS, sourceRecordOf, updatesOf,
 } from './org-config.js';
 import { companionAlias, servicesOf } from './services.js';
 
 // How many sources settings may be made of (the base and its additions).
 export const MAX_SOURCES = 10;
-const SECTIONS = ['name', 'revision', 'talentia', 'vdoc', 'receipts', 'companion', 'lineLists', 'services', 'budgets', 'invoiceLinks', 'articleGuide'];
+const SECTIONS = ['name', 'revision', 'talentia', 'vdoc', 'receipts', 'companion', 'lineLists', 'services', 'budgets', 'invoiceLinks', 'articleGuide', 'contact'];
 const FIELD_SECTIONS = ['talentia', 'vdoc', 'receipts', 'companion', 'budgets'];
 const isMap = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
 const given = (v) => v !== undefined && v !== null;
@@ -34,8 +34,8 @@ const originKey = (v) => { try { return typeof v === 'string' && v ? new URL(v.t
 export const listKey = (l) => [l?.company, l?.nature, l?.field, l?.category || '', l?.subcategory || ''].map((v) => String(v ?? '').trim()).join('|');
 
 // Settings to add on top (a file, a link, pasted text): JSON text or its object. Resolves to { raw } (only the sections PO
-// Boost knows, each of the right kind: checked fully once merged) or { problems } (i18n keys, as parseOrgSettings's).
-export function parseOrgAddition(input) {
+// Boost knows, each of the right kind: checked fully once merged), with { updates } when it gives some (1.96), or { problems } (i18n keys, as parseOrgSettings's).
+export function parseOrgAddition(input, { insecure = false } = {}) {
   let raw = input;
   if (typeof input === 'string') {
     if (input.length > MAX_ORG_BYTES) return { problems: [{ key: 'org.err.tooLarge' }] };
@@ -65,11 +65,12 @@ export function parseOrgAddition(input) {
   if (raw.invoiceLinks != null && !Array.isArray(raw.invoiceLinks)) problems.push({ key: 'org.err.invoiceLinks', path: 'invoiceLinks', params: { max: 5 } });
   if (raw.services != null && !Array.isArray(raw.services)) problems.push({ key: 'org.err.services', path: 'services', params: { max: 10 } });
   if (Array.isArray(raw.services) && raw.services.some((s) => !isMap(s) || typeof s.id !== 'string')) problems.push({ key: 'org.err.serviceId', path: 'services' });
+  const updates = updatesOf(raw.updates, problems, { insecure });
   if (problems.length) return { problems };
   const out = { format: ORG_FORMAT, version: raw.version ?? 1 };
   for (const section of SECTIONS) if (given(raw[section])) out[section] = raw[section];
   if (!SECTIONS.some((s) => s in out)) return { problems: [{ key: 'org.err.addEmpty' }] };
-  return { raw: out };
+  return { raw: out, ...(updates ? { updates } : {}) };
 }
 
 // `base` (whole settings, as a file holds them) with `added` on top, by the rules above; `who` the addition's source id,
@@ -80,7 +81,7 @@ export function mergeOrgRaw(base, added, { who = null, from = null } = {}) {
   const mark = (key) => { if (who) sources[key] = who; };
   out.format = ORG_FORMAT;
   out.version = Math.max(Number(base.version) || 1, Number(added.version) || 1);
-  for (const section of ['name', 'revision', 'invoiceLinks', 'articleGuide']) {
+  for (const section of ['name', 'revision', 'invoiceLinks', 'articleGuide', 'contact']) {
     if (given(added[section])) { out[section] = structuredClone(added[section]); mark(section); }
   }
   for (const section of FIELD_SECTIONS) {
@@ -130,7 +131,7 @@ export function mergeOrgRaw(base, added, { who = null, from = null } = {}) {
 // What a base sets, as value sources: each section's fields, each list, each service, all `who`'s.
 function baseSources(raw, who) {
   const out = {};
-  for (const section of ['name', 'revision', 'articleGuide']) if (given(raw[section]) && raw[section] !== '') out[section] = who;
+  for (const section of ['name', 'revision', 'articleGuide', 'contact']) if (given(raw[section]) && raw[section] !== '') out[section] = who;
   for (const section of FIELD_SECTIONS) if (isMap(raw[section])) for (const [f, v] of Object.entries(raw[section])) if (given(v)) out[`${section}.${f}`] = who;
   for (const l of Array.isArray(raw.lineLists) ? raw.lineLists : []) out[`lineLists.${listKey(l)}`] = who;
   for (const s of Array.isArray(raw.services) ? raw.services : []) if (s?.id) out[`services.${s.id}`] = who;
@@ -234,7 +235,7 @@ export function sourcesOfSection(settings, section) {
   return (settings?.sources || []).filter((s) => ids.has(s.id));
 }
 
-// The links among the sources, in order (base first): what "Check for updates" reads again.
+// The links among the sources, in order (base first): what a refresh reads again (lib/org-refresh.js).
 export const linkSources = (settings) => (settings?.sources || []).filter((s) => s.kind === 'link' && s.url);
 // A source that can be read again: a link, or (1.75) settings a service gave through its tab.
 const readable = (s) => (s?.kind === 'link' || s?.kind === 'service') && !!s.url;
@@ -255,6 +256,15 @@ export function sensitiveOrgChanges(before, after) {
   // A companion block that is now a service's legacy alias (1.74): that service's changes say it (serviceChanges).
   const aliased = !!companionAlias(after);
   return Object.entries(pairs).filter(([field, [a, b]]) => !(aliased && field.startsWith('companion.')) && JSON.stringify(a ?? null) !== JSON.stringify(b ?? null)).map(([field]) => field);
+}
+
+// What `after` adds, changes or takes out of `before`, by section of a settings file: [{ section, state: 'new' | 'changed' |
+// 'removed' }] (1.96: the review's list).
+export function sectionChanges(before, after) {
+  const [a, b] = [before, after].map((x) => exportOrgSettings(x));
+  return [...new Set([...Object.keys(b), ...Object.keys(a)])].filter((k) => !['format', 'version', 'revision'].includes(k))
+    .map((section) => ({ section, state: a[section] == null ? 'new' : b[section] == null ? 'removed' : JSON.stringify(a[section]) === JSON.stringify(b[section]) ? '' : 'changed' }))
+    .filter((x) => x.state);
 }
 
 // Whether two settings are the same for what PO Boost does (where they came from aside).

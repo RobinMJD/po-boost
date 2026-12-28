@@ -5,7 +5,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
-import { openPoBoost } from '../helpers/e2e.mjs';
+import { openPoBoost, otherWays } from '../helpers/e2e.mjs';
 
 let app;
 let closeBrowser;
@@ -18,7 +18,7 @@ before(async () => {
   if (process.env.E2E_MOTION) await app.emulateMedia({ reducedMotion: 'no-preference' });
   await app.setViewportSize({ width: 1600, height: 1000 });
   const setup = app.getByTestId('setup');
-  await setup.getByTestId('setup-choice-demo').click();
+  await (await otherWays(setup)).getByTestId('setup-choice-demo').click();
   await setup.getByTestId('setup-use').click();
   await app.getByTestId('welcome').waitFor({ timeout: 20000 });
   await app.getByTestId('welcome-advanced').click();

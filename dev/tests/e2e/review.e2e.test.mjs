@@ -10,7 +10,7 @@ import { mkdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { startMockTalentia } from '../../mock-talentia/server.mjs';
 import { mockOrganization } from '../../mock-talentia/organization.mjs';
-import { openPoBoost, localDay, localMonth, until, planGeneratedAt } from '../helpers/e2e.mjs';
+import { openPoBoost, localDay, localMonth, until, planGeneratedAt, otherWays, pasteSettings } from '../helpers/e2e.mjs';
 
 let mock;
 let app;
@@ -110,22 +110,19 @@ test('new settings pasted (Replace all): refused when not understood; shown befo
   await app.getByTestId('nav-settings').click();
   await app.getByTestId('settings-tab-org').click();
   const card = app.getByTestId('org-card');
-  // Replace all, from pasted text (1.74: the guided setup).
+  // Whole settings pasted replace all, unless added on top (1.96: asked in the review).
   await card.getByTestId('org-change').click();
   const setup = app.getByTestId('setup');
-  await setup.getByTestId('setup-action-replace').click();
-  await setup.getByTestId('setup-choice-org').click();
-  await setup.getByTestId('setup-how-paste').click();
-  assert.match(await setup.getByTestId('setup-paste').locator('xpath=..').innerText(), /Copy settings for PO Boost/);
-  await setup.getByTestId('setup-paste').fill('{ not json');
-  await setup.getByTestId('setup-next').click();
-  assert.match(await setup.getByTestId('setup-problems').innerText(), /JSON|read/i);
+  await otherWays(setup);
+  assert.match(await setup.getByTestId('setup-way-paste').innerText(), /copied from a page or a message/);
+  await setup.getByTestId('setup-paste').fill('{ "format": "not json');
+  await setup.getByTestId('setup-problems').filter({ hasText: /These are not PO Boost settings/ }).waitFor();
   const changed = mockOrganization(mock.url, {
     revision: 5, services: [{ ...SERVICE, origin: 'https://tracker2.example.com', features: { ...SERVICE.features, settingsRefresh: 'allow' }, scope: { companies: ['999001', '999002'], suppliers: ['SUP-TEST-1'] } }],
   });
-  await setup.getByTestId('setup-paste').fill(JSON.stringify(changed));
-  await setup.getByTestId('setup-next').click();
-  await setup.getByTestId('setup-review').waitFor();
+  await pasteSettings(setup, changed);
+  assert.equal(await setup.getByTestId('setup-action-replace').locator('input').isChecked(), true);
+  await setup.getByTestId('setup-details').locator('summary').first().click();
   const row = setup.getByTestId('setup-r-service-example-tracker');
   assert.equal(await row.getAttribute('data-changed'), 'true');
   const change = (field) => row.locator(`[data-testid="svc-change"][data-field="${field}"]`);
@@ -141,12 +138,7 @@ test('new settings pasted (Replace all): refused when not understood; shown befo
   assert.equal(await app.evaluate(async () => (await chrome.storage.local.get('orgSettings')).orgSettings?.services?.[0]?.origin ?? null), null, 'the build\'s settings, untouched');
   // The source says pasted.
   await card.getByTestId('org-change').click();
-  await setup.getByTestId('setup-action-replace').click();
-  await setup.getByTestId('setup-choice-org').click();
-  await setup.getByTestId('setup-how-paste').click();
-  await setup.getByTestId('setup-paste').fill(JSON.stringify(changed));
-  await setup.getByTestId('setup-next').click();
-  await setup.getByTestId('setup-review').waitFor();
+  await pasteSettings(setup, changed);
   assert.match(await setup.getByTestId('setup-r-source').textContent(), /^1\. Base: pasted text · /);
   await setup.getByTestId('modal-close').click();
   await setup.waitFor({ state: 'detached' });

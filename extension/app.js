@@ -47,6 +47,7 @@ import { renderBudgets } from './views/budgets.js';
 import { renderReports } from './views/reports.js';
 import { renderTeam } from './views/team.js';
 import { renderGuide } from './views/guide.js';
+import { renderPublish } from './views/publish.js';
 import { renderPerson } from './views/person.js';
 import { withGone } from './lib/followups.js';
 import { renderSupplier } from './views/supplier.js';
@@ -60,6 +61,7 @@ import { createFreshness } from './ui/freshness.js';
 import { mountExportChip, exportWaiting } from './ui/export-job.js';
 import { answerUpdateAsks, watchForUpdate } from './ui/update-prompt.js';
 import { watchForOrgNotice } from './ui/org-notice.js';
+import { followSettings } from './ui/org-updates.js';
 import { unsavedNotes } from './ui/po-notes.js';
 import { unsavedSharedNotes } from './ui/shared-notes.js';
 import { isLocal } from './ui/install-mark.js';
@@ -149,12 +151,14 @@ const RENDER = {
   team: renderTeam, person: renderPerson,
   // The Guide (1.78).
   guide: renderGuide,
+  // The settings file users' links point to (1.96).
+  publish: renderPublish,
   // A supplier's page, department scorecards and one department's (1.66).
   supplier: renderSupplier, departments: renderDepartments, department: renderDepartment,
 };
 // How wide each page goes (1.86.1, styles/app.css --page-read): forms, settings and the guide keep a reading width;
 // every other page (lists, tables, dashboards) takes all the width there is.
-const PAGE_WIDTH = Object.freeze({ new: 'read', templates: 'read', settings: 'read', guide: 'read' });
+const PAGE_WIDTH = Object.freeze({ new: 'read', templates: 'read', settings: 'read', guide: 'read', publish: 'read' });
 
 let currentView = null;
 // The welcome dialog, while it asks for a view (ui/welcome.js).
@@ -1253,8 +1257,11 @@ answerUpdateAsks({
   watchServiceRequests(ctx).catch(() => {});
   // A newer version downloaded: offered in a popup (1.94).
   watchForUpdate({ demo: !!DEMO }).catch(() => {});
-  // Organization settings not set up yet (1.95): said once, once connected.
-  if (!DEMO) watchForOrgNotice(ctx);
+  // Settings read again in the background (1.96), then what is not set up yet or a link needs (1.95): one popup at a time.
+  if (!DEMO) {
+    followSettings(ctx);
+    watchForOrgNotice(ctx);
+  }
   await ctx.connect();
 })();
 

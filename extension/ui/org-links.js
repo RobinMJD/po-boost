@@ -1,0 +1,144 @@
+// The configuration links on PO Boost's pages (1.96): the refresh the service worker runs too (lib/org-refresh.js), what is
+// known of each link, and the browser's permission for their sites, which only a click on a page may ask for.
+import { h, icon } from './dom.js';
+import { t } from '../lib/i18n.js';
+import { INSECURE } from '../org.js';
+import { ORG_KEY, storedOrgSettings, settingsLinkOf, contactHref } from '../lib/org-config.js';
+import { createOrgRefresh, linksOf, linksUsed, originsInUse, readUrl, LINKS_KEY } from '../lib/org-refresh.js';
+import { patternOf, reconcileOrigins } from '../lib/host-access.js';
+import { todayIso } from '../lib/format.js';
+
+const permissions = () => globalThis.chrome?.permissions;
+const area = () => globalThis.chrome.storage.local;
+export const appVersion = () => globalThis.chrome?.runtime?.getManifest?.()?.version || '';
+
+let refresh = null;
+export const orgRefresh = () => {
+  refresh ||= createOrgRefresh({ area: area(), permissions: permissions(), version: appVersion(), insecure: INSECURE });
+  return refresh;
+};
+
+// ---------------------------------------------------------------- what is known of each link
+
+// Kept up to date as the service worker writes it: read without waiting, a click must ask for the sites at once.
+let state = linksOf(null);
+let started = null;
+const watchers = new Set();
+export const linkState = () => state;
+export const onLinkState = (fn) => { watchers.add(fn); return () => watchers.delete(fn); };
+export function startLinkState() {
+  started ||= (async () => {
+    globalThis.chrome?.storage?.onChanged?.addListener((changes, where) => {
+      if (where !== 'local' || !changes[LINKS_KEY]) return;
+      state = linksOf(changes[LINKS_KEY].newValue);
+      for (const fn of [...watchers]) fn(state);
+    });
+    state = linksOf((await area().get(LINKS_KEY).catch(() => ({})))?.[LINKS_KEY]);
+    for (const fn of [...watchers]) fn(state);
+  })();
+  return started;
+}
+
+// The links of `org`, in order: { source, record } (record: null until one was read by 1.96).
+export const linksWithState = (org) => linksUsed(org).map((source) => ({ source, record: state.links[source.url] || null }));
+
+// ---------------------------------------------------------------- their sites
+
+// Asks the browser for the sites of `urls`: call it in the click's own task, before any await. Resolves to whether it agreed.
+export function askSites(urls) {
+  const origins = [...new Set(urls.map((u) => settingsLinkOf(u, { insecure: INSECURE }).url).filter((u) => u?.protocol === 'https:').map((u) => u.origin))];
+  if (!origins.length) return Promise.resolve(true);
+  try {
+    return Promise.resolve(permissions().request({ origins: origins.map(patternOf) })).then((v) => v === true, () => false);
+  } catch {
+    return Promise.resolve(false);
+  }
+}
+// Those of the links in use, and of the new links they gave.
+export const linkUrls = (org) => linksUsed(org).flatMap((s) => [s.url, state.links[s.url]?.move].filter(Boolean));
+
+// Links being read: the sites they need stay reachable until they are.
+const linkReads = new Set();
+
+// The sites to keep: those the settings saved in this browser need now, which another tab may have changed since this page
+// read them (1.64.4), and the new links' not read yet; `org`'s when they cannot be read.
+async function neededOrigins(org) {
+  try {
+    const stored = await area().get([ORG_KEY, LINKS_KEY]);
+    const saved = storedOrgSettings(stored?.[ORG_KEY] ?? null, { insecure: INSECURE });
+    const known = linksOf(stored?.[LINKS_KEY]).links;
+    const moves = linksUsed(saved).map((s) => settingsLinkOf(known[s.url]?.move || '', { insecure: INSECURE }).url?.origin).filter(Boolean);
+    return [...originsInUse(saved), ...moves];
+  } catch {
+    return originsInUse(org);
+  }
+}
+// Every other site is let go (1.64.1), once no link is being read. `more`: origins to keep as well.
+export async function letGoUnused(org = null, more = []) {
+  await Promise.allSettled([...linkReads]);
+  return reconcileOrigins([...new Set([...(await neededOrigins(org)), ...more])]);
+}
+
+// A settings file at a link the user gave: read once the browser let PO Boost reach its site (asked first, as the click that
+// called this allows: no await may come before). Never a page of Talentia's or VDoc's applications, and never past a
+// redirect (1.64.4, lib/org-config.js settingsLinkOf): such a request could change data there, sent as the user. The site
+// stays reachable until letGoUnused(). `key`: typed in, or known already. Resolves to readUrl's answer (lib/org-refresh.js), with
+// `wasSigned` when this link used to give signed settings and no longer does.
+export function readSettingsLink(raw, { key = '' } = {}) {
+  const { url, problem } = settingsLinkOf(raw, { insecure: INSECURE });
+  if (problem) return Promise.resolve({ problems: [problem] });
+  const link = url.toString();
+  const asked = askSites([link]);
+  const read = (async () => {
+    if (!(await asked)) return { problems: [{ key: 'org.err.urlPermission', params: { host: url.host } }], url: link };
+    const known = state.links[link];
+    const got = await readUrl(link, { keys: [key, ...(known?.keys || [])].filter(Boolean), role: 'any' }, orgRefresh().env);
+    return { ...got, url: link, wasSigned: !!got.raw && !got.signed && known?.signed === true };
+  })();
+  linkReads.add(read);
+  const done = () => linkReads.delete(read);
+  read.then(done, done);
+  // Not read: its site is let go at once.
+  read.then((got) => { if (got.problems && got.need !== 'key') letGoUnused(); }, () => {});
+  return read;
+}
+
+// ---------------------------------------------------------------- said to the user
+
+// yyyy-MM-dd HH:mm, in this computer's time; '' for none.
+export function stampOf(at) {
+  const d = new Date(at || NaN);
+  return Number.isNaN(d.getTime()) ? '' : `${todayIso(d)} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+export const dayOf = (at) => stampOf(at).slice(0, 10);
+
+// A problem of the settings as the user reads it (a field by its label).
+export const problemText = (p) => t(p.key, { ...(p.params || {}), path: p.path || '', ...(p.params?.field ? { field: t(`org.f.vdoc.${p.params.field}`) } : {}) });
+
+// The owner's own contact, when the settings give one: a button, or null.
+export function contactButton(org, { testId = 'org-contact', cls = 'btn' } = {}) {
+  const href = contactHref(org?.contact);
+  return href ? h('a', { class: cls, href, 'data-testid': testId, ...(href.startsWith('https:') ? { target: '_blank', rel: 'noopener noreferrer' } : {}) }, icon('send', { size: 16 }), t('orgl.contact')) : null;
+}
+
+// ---------------------------------------------------------------- settings saved by this page
+
+// Settings this page saves itself: it starts again on its own, and needs no "Reload" (ui/org-updates.js).
+let own = false;
+export const savedHere = () => { own = true; };
+// A refresh from this page that put nothing in use.
+export const notSavedHere = () => { own = false; };
+export const isSavedHere = () => own;
+
+// A message for after PO Boost starts again.
+const SAID_KEY = 'poBoostOrgSaid';
+export const sayAfterReload = (key) => { try { sessionStorage.setItem(SAID_KEY, key); } catch { /* no page storage */ } };
+export function takeSaid() {
+  try {
+    const key = sessionStorage.getItem(SAID_KEY);
+    sessionStorage.removeItem(SAID_KEY);
+    return key || '';
+  } catch {
+    return '';
+  }
+}

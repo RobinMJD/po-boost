@@ -45,6 +45,8 @@ export const PAGES = Object.freeze([
   { id: 'reports', icon: 'download', label: 'nav.reports', group: 'finance', feature: 'reports' },
   { id: 'guide', icon: 'book', label: 'nav.guide', group: 'help' },
   { id: 'settings', icon: 'sliders', label: 'nav.settings', last: true },
+  // Preparing the settings file users' links point to (1.96), from Settings & help → Organization.
+  { id: 'publish', icon: 'lock', label: 'nav.publish', menu: false, parent: 'settings' },
 ]);
 
 // Optional features, in the order Settings lists them, by section.

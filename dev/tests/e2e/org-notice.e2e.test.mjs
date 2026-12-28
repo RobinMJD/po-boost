@@ -55,7 +55,7 @@ test('the popup waits for the welcome screen, is shown once, again for a setting
     await app.getByTestId('welcome-advanced').click();
     await popup.waitFor({ timeout: 10000 });
     assert.deepEqual(await ids(popup), ['vdocTasks', 'vdocMail', 'budgetIds', 'invoiceLinks', 'articleGuide']);
-    assert.match(await popup.innerText(), /New options to set up[\s\S]*ask whoever manages PO Boost in your organization for a new configuration link/);
+    assert.match(await popup.innerText(), /New options to set up[\s\S]*ask whoever manages PO Boost in your organization\./);
     assert.equal(await popup.getByTestId('org-notice-check').count(), 0, 'no link to read again');
     await shot(app, 'org-notice-en');
     await popup.getByTestId('org-notice-close').click();
@@ -67,10 +67,11 @@ test('the popup waits for the welcome screen, is shown once, again for a setting
     // French, and a setting missing that was never announced: shown again.
     await app.getByTestId('lang-fr').click();
     await until(async () => (await app.evaluate(async () => (await chrome.storage.local.get('settings')).settings?.lang)) === 'fr');
-    await app.evaluate(() => chrome.storage.local.set({ orgNoticeSeen: ['vdocTasks', 'vdocMail', 'budgetIds', 'invoiceLinks'] }));
+    // (A day later: 1.96 shows no two popups about the settings within a day.)
+    await app.evaluate(() => chrome.storage.local.set({ orgNoticeSeen: ['vdocTasks', 'vdocMail', 'budgetIds', 'invoiceLinks'], orgPrompts: { at: Date.now() - 25 * 3600e3 } }));
     await app.reload();
     await popup.waitFor({ timeout: 20000 });
-    assert.match(await popup.innerText(), /pas encore configurées ici[\s\S]*nouveau lien de configuration/);
+    assert.match(await popup.innerText(), /pas encore configurées ici[\s\S]*personne qui gère PO Boost dans votre organisation/);
     await shot(app, 'org-notice-fr');
     await popup.getByTestId('org-notice-open').click();
     const card = app.getByTestId('org-status-card');

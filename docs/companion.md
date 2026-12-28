@@ -87,7 +87,7 @@ A `companion` block (1.69) is still read and shown as a service of id `companion
 
 *Settings & help → Organization → Services* shows each service and each value with its source: *Built-in* (PO Boost's default, e.g. a feature not given: `deny`) or *Organization settings (rev N)*; its connection (1.75) shows *Not allowed yet* (**Allow PO Boost on {host}**), *Allowed · Open {service} and sign in*, or *Connected: signed in as {name}* with *Options from {service} (rev N)*. New settings (file, link or **paste**, replacing those in use or added on top of them: [settings in layers](organization-settings.md#settings-in-layers)) show, before they are used, what changes in the services: added, removed, `origin`, features, scope; changes of `origin`, `auth` or `scope` are marked sensitive, in red.
 
-**A service that moves to a new site (1.89.1).** A service keeps its `id` and gives its new address in `origin` (and in the companion's `url` when it has that legacy alias); its paths (`manifest`, `apiBase`, each action's endpoint) stay as they are. The new settings come through its `refreshSettings` action, *Check for updates* or a file. Their review shows the new `origin` as sensitive and any new name. Once applied:
+**A service that moves to a new site (1.89.1).** A service keeps its `id` and gives its new address in `origin` (and in the companion's `url` when it has that legacy alias); its paths (`manifest`, `apiBase`, each action's endpoint) stay as they are. The new settings come through its `refreshSettings` action, *Refresh now* or a file. Their review shows the new `origin` as sensitive and any new name. Once applied:
 
 - a settings **link** on the service's old site (a link's origin equal to the old `origin`, no longer used by Talentia, VDoc, the companion or another service) is read from the new site from then on, same path and query; the review lists it (*{service} moved to another site: the settings link … will be read from …*);
 - the browser is asked once for the new site (**Allow PO Boost on {host}**, or **Later**: then *Settings & help → Services* and the popup offer it), the old site's permission is let go and the page script registered for the new site only;
@@ -281,7 +281,7 @@ The [snapshot](#snapshot-po-boost--companion) built as for the file (days only, 
 
 ### refreshSettings
 
-`GET` the action's path through the tab → the [same before/after review](organization-settings.md#settings-in-layers) as settings added on top, its source *{service}'s page*. **Check for updates** reads it again **through the service's tab** (never anonymously).
+`GET` the action's path through the tab → the [same before/after review](organization-settings.md#settings-in-layers) as settings added on top, its source *{service}'s page*. **Refresh now** reads it again **through the service's tab** (never anonymously).
 
 ### openPage
 
@@ -340,7 +340,7 @@ On a tab whose origin is an allowed service's, PO Boost's toolbar icon opens its
 - **More**: *Update the tracker from Talentia* (the snapshot's dry run, then apply or discard), never suggested after receiving.
 - Footer: icons for Talentia and PO Boost. **Disconnect** is in Settings & help → Services only.
 
-It writes nothing: each action opens PO Boost on its review, where the user checks and confirms. When a service's request opens PO Boost, the organization settings' links and services' pages are read again silently too (every 30 minutes at most); only a change is said, once no dialog is open (**Review**: the same before/after review as *Check for updates*).
+It writes nothing: each action opens PO Boost on its review, where the user checks and confirms. When a service's request opens PO Boost, the organization settings' links and services' pages are read again silently too (every 30 minutes at most); only a change is said, once no dialog is open (**Review**: the same before/after review as *Refresh now*).
 
 ### Errors
 

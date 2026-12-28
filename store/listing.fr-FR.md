@@ -30,6 +30,6 @@ PO Boost crée, suit et réceptionne vos commandes (engagements) Talentia Financ
 - Un guide intégré : tout sur les commandes, pas à pas, avec des schémas, une recherche et une version à imprimer ; les commandes réceptionnées automatiquement à leur facture sont signalées et jamais comptées parmi les réceptions à faire.
 - En anglais et en français.
 
-Au premier démarrage, PO Boost se configure pour votre organisation : depuis un fichier ou un lien de paramètres fourni par votre organisation, en saisissant les adresses de son Talentia (et de VDoc), ou en démonstration avec des données fictives. Votre navigateur demande ensuite d’autoriser PO Boost à accéder à ces adresses, et à aucune autre.
+Au premier démarrage, PO Boost se configure pour votre organisation : depuis le lien de configuration (ou le fichier de paramètres) fourni par votre organisation, en saisissant les adresses de son Talentia (et de VDoc), ou en démonstration avec des données fictives. Votre navigateur demande ensuite d’autoriser PO Boost à accéder à ces adresses, et à aucune autre.
 
 PO Boost nécessite un compte Talentia Finance. Il n’a aucun serveur : ce qu’il conserve reste dans votre navigateur, et il ne communique qu’avec le Talentia et le VDoc de votre organisation, et avec les services nommés dans ses paramètres une fois PO Boost autorisé sur leurs sites. Ni statistiques, ni suivi, ni publicité. PO Boost est un projet indépendant, sans lien avec Talentia Software.

@@ -1,64 +1,71 @@
-// End-to-end test of linked POs (1.70, ui/links.js, lib/po-links.js) and technical notes: a PO's Linked POs tab (a PO
-// split in three, each link written on both POs in Talentia, one removed), the Notes tab hiding PO Boost's texts unless
-// asked (remembered for every PO), a renewal linked to its PO when sent, and a new PO made from another one asking
-// whether it continues it, advised by what changed. Against the local Talentia mock (signed in), in Chrome for Testing.
-// Run: node --test --test-concurrency=1 tests/e2e/links.e2e.test.mjs   (from po-boost/dev). Screenshots go to $E2E_SHOTS.
+// End-to-end test of the configuration link (1.96): encrypted settings opened with their key, kept up to date by the service
+// worker while PO Boost is open, a key change with and without the next key, a new link followed, the popup for settings
+// without a link, and the owner's page that prepares the file. Against the local Talentia mock, in Chrome for Testing. Its
+// keys are made for each run.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir } from 'node:fs/promises';
-import path from 'node:path';
+import { readFile } from 'node:fs/promises';
 import { startMockTalentia } from '../../mock-talentia/server.mjs';
-import { openPoBoost, until } from '../helpers/e2e.mjs';
+import { mockOrganization } from '../../mock-talentia/organization.mjs';
+import { createKeys, readOwnerKey, sealSettings, sealedOf } from '../../../extension/lib/org-envelope.js';
+import { checkFile } from '../../../extension/lib/org-publish.js';
+import { openPoBoost, otherWays, until } from '../helpers/e2e.mjs';
 
+const PATH = '/settings/po-boost.json';
+const NEW_PATH = '/settings/v2/po-boost.json';
+const SERVICE = {
+  id: 'example-tracker', name: { en: 'Example tracker', fr: 'Suivi exemple' }, origin: 'https://tracker.example.com', manifest: '/po-boost/manifest.json',
+  channel: 'companion/1', auth: 'session', features: { receivePlan: 'allow' }, scope: { companies: ['999001'], suppliers: ['F000001'] },
+};
 let mock;
 let app;
+let extId;
 let closeBrowser;
+let first;
+let second;
+let third;
 const scriptErrors = [];
-const shots = process.env.E2E_SHOTS;
-const shot = async (name) => {
-  if (!shots) return;
-  await mkdir(shots, { recursive: true });
-  await app.screenshot({ path: path.join(shots, `${name}.png`) });
+
+const keys = async () => { const made = await createKeys(); return { user: made.user, owner: (await readOwnerKey(made.owner)).key }; };
+const settings = (more = {}) => ({ ...mockOrganization(mock.url), name: 'ACME', revision: 1, contact: 'settings@example.com', ...more });
+// The settings put at the link: encrypted for `pairs`, or in clear text without.
+const publish = async (more, pairs, at = PATH) => mock.serve(at, pairs ? await sealSettings(JSON.stringify(settings(more)), pairs.map((x) => x.owner)) : JSON.stringify(settings(more)));
+const stored = (...names) => app.evaluate((list) => chrome.storage.local.get(list), names);
+const revision = async () => (await stored('orgSettings')).orgSettings?.revision;
+const link = async () => Object.values((await stored('orgLinks')).orgLinks.links)[0];
+const connected = () => app.waitForFunction(() => document.querySelector('[data-testid="session-pill"]')?.dataset.status === 'connected', null, { timeout: 30000 });
+const openCard = async () => {
+  await app.goto(`chrome-extension://${extId}/app.html#settings?tab=org`);
+  const card = app.getByTestId('org-card');
+  await card.waitFor({ timeout: 20000 });
+  return card;
 };
-
-const now = new Date();
-const quarter = `Q${Math.floor(now.getMonth() / 3) + 1} ${now.getFullYear()}`;
-const approved = (n, libelle, fields = {}) => ({
-  numeroEngagement: n, libelle, statusEngagement: '2', fkFournisseur: 'SUP-TEST-1', raisonSocialeTiers: 'NORTHWIND IT', fkCodeService: 'TEST-ENTITY', fkNature: 'AUTRE',
-  montantEngage: 7000, montantReception: 0, lines: [{ libelle, quantite: 10, prixUnitaire: 700, fkUniteOeuvre: 'J' }], ...fields,
-});
-const ORDERS = [
-  approved('97601', `Platform run - ${quarter}`),
-  approved('97602', 'Broad consulting'),
-  approved('97603', 'Scoped consulting - security'),
-  approved('97604', 'Scoped consulting - network'),
-  approved('97605', 'Scoped consulting - cloud'),
-];
-const LINKS_TITLE = 'PO Boost · Commandes liées / Linked POs';
-const linkText = (po) => (mock.state.orders.find((o) => o.raw.numeroEngagement === po)?.texts || []).find((x) => x.name === LINKS_TITLE)?.textAttachment || null;
-const table = () => app.getByTestId('talentia-table');
-
-async function openPo(po) {
-  await app.getByTestId('nav-orders').click();
-  await app.getByTestId('stage-active').click();
-  await table().locator(`tr[data-po="${po}"]`).waitFor({ timeout: 30000 });
-  await table().locator(`tr[data-po="${po}"]`).getByTestId('po-open').click();
-  const page = app.getByTestId('po-details');
-  await page.waitFor();
-  return page;
+// PO Boost opened again on its home page, no popup shown lately.
+async function openHome(orgPrompts = {}) {
+  await app.evaluate((v) => chrome.storage.local.set({ orgPrompts: v }), orgPrompts);
+  await app.goto(`chrome-extension://${extId}/app.html#home`);
+  const loaded = app.waitForEvent('load');
+  await app.reload();
+  await loaded;
 }
-async function closeAll() {
-  for (let i = 0; i < 5 && await app.locator('.modal-backdrop').count(); i++) await app.keyboard.press('Escape');
+// The service worker's own check, now: due, and its alarm rung (planned again as the date changes, then moved up).
+async function backgroundCheck() {
+  const from = Date.now();
+  await app.evaluate(async () => {
+    const { orgLinks } = await chrome.storage.local.get('orgLinks');
+    await chrome.alarms.clear('org-refresh');
+    await chrome.storage.local.set({ orgLinks: { ...orgLinks, nextAt: 1 } });
+  });
+  await until(() => app.evaluate(async () => !!(await chrome.alarms.get('org-refresh'))), { what: 'the next check planned' });
+  await app.evaluate(() => chrome.alarms.create('org-refresh', { when: Date.now() }));
+  await until(async () => (await stored('orgLinks')).orgLinks.nextAt > from, { what: 'the link read in the background' });
 }
 
 before(async () => {
   mock = await startMockTalentia({ port: 0, autoSignedIn: true });
-  await mock.setScenario({ orders: ORDERS });
-  ({ app, close: closeBrowser } = await openPoBoost({ name: 'links', build: { base: mock.url }, errors: scriptErrors }));
+  [first, second, third] = [await keys(), await keys(), await keys()];
+  ({ app, extId, close: closeBrowser } = await openPoBoost({ name: 'links', build: { base: mock.url, org: null }, launch: { acceptDownloads: true }, errors: scriptErrors }));
   if (process.env.E2E_MOTION) await app.emulateMedia({ reducedMotion: 'no-preference' });
-  await app.getByTestId('welcome').waitFor({ timeout: 20000 });
-  await app.getByTestId('welcome-advanced').click();
-  await app.waitForFunction(() => document.querySelector('[data-testid="session-pill"]')?.dataset.status === 'connected', null, { timeout: 30000 });
 });
 
 after(async () => {
@@ -66,141 +73,227 @@ after(async () => {
   await mock?.close();
 });
 
-test('a PO split in three: linked from its Linked POs tab, written on both POs, the chain shown, one link removed', async () => {
-  let page = await openPo('97602');
-  await page.getByTestId('pd-tab-links').click();
-  const panel = page.getByTestId('po-links');
-  await panel.getByTestId('lk-next-none').waitFor();
-  for (const po of ['97603', '97604', '97605']) {
-    await panel.getByTestId('lk-add').click();
-    const dialog = app.getByTestId('lk-dialog');
-    await dialog.waitFor();
-    assert.equal(await dialog.getByTestId('lk-side-next').isChecked(), true, 'as its next one by default');
-    await dialog.getByTestId('lk-query').fill(po);
-    await dialog.locator(`[data-testid="lk-pick"][data-po="${po}"]`).click();
-    await dialog.waitFor({ state: 'detached' });
-    await panel.locator(`[data-testid="lk-item"][data-po="${po}"]`).waitFor();
-  }
-  // Written on both POs in Talentia.
-  await until(() => /Next : 97603, 97604, 97605\r\n/.test(linkText('97602') || '') && ['97603', '97604', '97605'].every((po) => /Previous : 97602\r\n/.test(linkText(po) || '')), { timeout: 30000 });
-  await until(async () => (await panel.getByTestId('lk-state').evaluateAll((els) => els.map((e) => e.dataset.state))).every((s) => s === 'both'), { timeout: 30000 });
-  assert.equal(await page.getByTestId('po-linked').innerText(), '3 linked POs');
-  assert.equal(await page.getByTestId('pd-tab-links-count').innerText(), '3');
-  await shot('k1-linked-split');
-  // Its page from one of them: the previous one.
-  await closeAll();
-  page = await openPo('97603');
-  await page.getByTestId('pd-tab-links').click();
-  assert.deepEqual(await page.getByTestId('lk-previous').getByTestId('lk-item').evaluateAll((els) => els.map((e) => [e.dataset.po, e.dataset.depth])), [['97602', '1']]);
-  await closeAll();
-  // Removed from both texts, after a confirmation.
-  page = await openPo('97602');
-  await page.getByTestId('pd-tab-links').click();
-  await page.locator('[data-testid="lk-item"][data-po="97605"]').getByTestId('lk-remove').click();
-  await app.getByTestId('confirm-ok').click();
-  await until(() => /Next : 97603, 97604\r\n/.test(linkText('97602') || '') && linkText('97605') === null, { timeout: 30000 });
-  await page.locator('[data-testid="lk-item"][data-po="97605"]').waitFor({ state: 'detached' });
-  assert.equal(await page.getByTestId('po-linked').innerText(), '2 linked POs');
-  await closeAll();
-  // The list says it.
-  await until(async () => (await table().locator('tr[data-po="97602"]').getByTestId('row-linked').innerText()) === '2', { timeout: 10000 });
+test('an encrypted link at first start: its key asked for, a wrong one refused, then kept on this computer only', async () => {
+  await publish({}, [first]);
+  const setup = app.getByTestId('setup');
+  await setup.getByTestId('setup-url').fill(`${mock.url}${PATH}`);
+  await setup.getByTestId('setup-next').click();
+  const key = setup.getByTestId('setup-key');
+  await key.waitFor();
+  await app.waitForFunction(() => document.activeElement?.dataset.testid === 'setup-key');
+  await key.fill('POB1 not a key');
+  await setup.getByTestId('setup-next').click();
+  await setup.getByTestId('setup-problems').waitFor();
+  const said = await setup.getByTestId('setup-problems').innerText();
+  await key.fill(second.user);
+  await setup.getByTestId('setup-next').click();
+  await until(async () => (await setup.getByTestId('setup-problems').innerText()) !== said, { what: 'another settings\' key told from a mistyped one' });
+  // Copied from a message: spaces and lower case do not matter.
+  await key.fill(first.user.toLowerCase().replace(/(.{5})/g, '$1 '));
+  await setup.getByTestId('setup-next').click();
+  const review = setup.getByTestId('setup-review');
+  await review.waitFor();
+  assert.equal(await review.getByTestId('setup-protected').innerText(), 'Encrypted and signed');
+  assert.match(await review.getByTestId('setup-s-from').innerText(), /revision 1/i);
+  const loaded = app.waitForEvent('load');
+  await review.getByTestId('setup-use').click();
+  await loaded;
+  await app.getByTestId('welcome-advanced').click();
+  await connected();
+
+  const card = await openCard();
+  assert.equal(await card.getByTestId('org-link-protected').innerText(), 'Encrypted and signed');
+  assert.match(await card.getByTestId('org-link-loaded').innerText(), /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}/);
+  assert.equal(await card.getByTestId('org-no-link').count(), 0);
+  // The key: with the link's record, nowhere else on this computer, in the browser's sync, on screen or in the export.
+  const local = await app.evaluate(() => chrome.storage.local.get(null));
+  assert.deepEqual(Object.keys(local).filter((name) => JSON.stringify(local[name]).includes(first.user)), ['orgLinks']);
+  assert.equal(JSON.stringify(await app.evaluate(() => chrome.storage.sync.get(null))).includes(first.user), false);
+  assert.equal((await app.content()).includes(first.user), false);
+  const [download] = await Promise.all([app.waitForEvent('download'), card.getByTestId('org-export').click()]);
+  assert.equal((await readFile(await download.path(), 'utf8')).includes(first.user), false);
   assert.deepEqual(scriptErrors, []);
 });
 
-test('technical notes: hidden in the Notes tab unless shown, one choice for every PO, remembered', async () => {
-  let page = await openPo('97602');
-  await page.getByTestId('pd-tab-notes').click();
-  const shared = page.getByTestId('po-shared-notes');
-  await shared.getByTestId('po-shared-technical-toggle').waitFor({ timeout: 20000 });
-  assert.equal(await shared.getByTestId('po-shared-technical-toggle').isChecked(), false, 'off by default');
-  assert.equal(await shared.getByTestId('po-shared-note').count(), 0);
-  assert.equal(await shared.getByTestId('po-shared-technical-hidden').innerText(), '(1 hidden)');
-  assert.equal(await page.getByTestId('pd-tab-notes-count').isHidden(), true, 'no notes said');
-  await shared.getByTestId('po-shared-technical-toggle').check();
-  await shared.locator('[data-testid="po-shared-note"][data-technical="links"]').waitFor();
-  assert.equal(await shared.getByTestId('po-shared-technical').innerText(), 'Technical: linked POs');
-  await shot('k2-technical-notes');
-  await closeAll();
-  // Remembered: after a reload, on another PO.
-  await app.reload();
-  await app.waitForFunction(() => document.querySelector('[data-testid="session-pill"]')?.dataset.status === 'connected', null, { timeout: 30000 });
-  page = await openPo('97604');
-  await page.getByTestId('pd-tab-notes').click();
-  await page.getByTestId('po-shared-technical-toggle').waitFor({ timeout: 20000 });
-  assert.equal(await page.getByTestId('po-shared-technical-toggle').isChecked(), true);
-  await page.locator('[data-testid="po-shared-note"][data-technical="links"]').waitFor({ timeout: 20000 });
-  await page.getByTestId('po-shared-technical-toggle').uncheck();
-  await page.locator('[data-testid="po-shared-note"]').first().waitFor({ state: 'detached' });
-  assert.equal(await app.evaluate(async () => (await chrome.storage.local.get('settings')).settings.technicalNotes), false);
-  await closeAll();
+test('checked in the background: an ordinary change used without a question and an open page told; another site waits for an agreement; an unprotected or older file refused', async () => {
+  // Something being filled in: the page is not started again under it.
+  await app.goto(`chrome-extension://${extId}/app.html#new`);
+  await app.evaluate(() => { window.__samePage = true; });
+  await publish({ name: 'ACME 2', revision: 2 }, [first]);
+  await backgroundCheck();
+  assert.equal(await revision(), 2);
+  await app.locator('.toasts .toast', { hasText: 'New organization settings are ready' }).waitFor();
+  assert.equal(await app.evaluate(() => window.__samePage), true);
+  const loaded = app.waitForEvent('load');
+  await app.getByTestId('org-reload').click();
+  await loaded;
+
+  // A service added: PO Boost would share receipts' figures with another site.
+  await publish({ name: 'ACME 3', revision: 3, services: [SERVICE] }, [first]);
+  await backgroundCheck();
+  assert.equal(await revision(), 2, 'not without an agreement');
+  assert.equal((await link()).need, 'confirm');
+  await openHome();
+  const popup = app.getByTestId('org-prompt-confirm');
+  await popup.waitFor({ timeout: 20000 });
+  await popup.getByTestId('org-prompt-confirm-go').click();
+  const setup = app.getByTestId('setup');
+  await setup.getByTestId('setup-sensitive').waitFor();
+  assert.equal(await setup.getByTestId('setup-sensitive').locator('li').getAttribute('data-field'), 'services.example-tracker');
+  await setup.getByTestId('setup-keep').click();
+  await setup.waitFor({ state: 'detached' });
+  assert.equal(await revision(), 2);
+
+  // The same link giving a clear file, then an older one: refused, said in Settings, the settings in use kept.
+  await publish({ name: 'Someone else', revision: 9 }, null);
+  await backgroundCheck();
+  let card = await openCard();
+  assert.match(await card.getByTestId('org-link-problem').innerText(), /no longer encrypted and signed/);
+  await publish({ name: 'ACME', revision: 1 }, [first]);
+  await backgroundCheck();
+  await card.getByTestId('org-link-problem').filter({ hasText: /revision 1, older than the one in use \(2\)/ }).waitFor();
+  assert.deepEqual([(await stored('orgSettings')).orgSettings.name, await revision()], ['ACME 2', 2]);
+  // Right again: used, and nothing left to say.
+  await publish({ name: 'ACME 4', revision: 4 }, [first]);
+  await backgroundCheck();
+  card = await openCard();
+  assert.equal(await card.getByTestId('org-link-problem').count(), 0);
+  assert.equal(await revision(), 4);
+  assert.deepEqual(scriptErrors, []);
 });
 
-test('a renewal sent is linked to its PO (the box ticked by default)', async () => {
-  await app.getByTestId('nav-orders').click();
-  await app.getByTestId('stage-active').click();
-  await table().locator('tr[data-po="97601"]').getByTestId('row-menu').click();
-  await app.getByTestId('row-menu-list').getByTestId('row-menu-renew').click();
-  await app.waitForFunction(() => window.__poBoost.draft?.copiedFrom?.kind === 'renewal', null, { timeout: 30000 });
-  await app.waitForFunction(() => !document.querySelector('[data-testid="review-button"]')?.disabled, null, { timeout: 30000 });
-  await app.getByTestId('review-button').click();
-  const review = app.getByTestId('review-modal');
-  await review.getByTestId('review-link').waitFor();
-  assert.equal(await review.getByTestId('review-link-box').isChecked(), true);
-  assert.match(await review.getByTestId('review-link').innerText(), /Link to PO 97601 \(previous\)/);
-  await shot('k3-renewal-review');
-  await review.getByTestId('confirm-checkbox').check();
-  if (await review.getByTestId('duplicate-ack').count()) await review.getByTestId('duplicate-ack').check();
-  await until(async () => !(await review.getByTestId('send-button').isDisabled()), { timeout: 30000 });
-  await review.getByTestId('send-button').click();
-  await review.getByTestId('send-result').waitFor({ timeout: 60000 });
-  const created = (await review.getByTestId('po-number').innerText()).trim().match(/\d+/)[0];
-  // The renewed PO (approved) says it at once; the new one (in approval) waits in this browser.
-  await until(() => new RegExp(`Next : ${created}\\r\\n`).test(linkText('97601') || ''), { timeout: 30000 });
-  // The renewed PO's side leaves this browser's waiting links once written there: waited for.
-  const waiting = () => app.evaluate(() => Object.keys(window.__poBoost.links.pending));
-  await until(async () => (await waiting()).length === 1, { timeout: 30000, what: 'only the new PO waiting' });
-  assert.deepEqual(await waiting(), [`999001|${created}`]);
-  await closeAll();
+test('the key changed: nothing asked when the next one came with the settings; else a popup says why, and takes the new one', async () => {
+  // Both keys open it, the new one inside; then the new one alone.
+  await publish({ revision: 5, updates: { nextKey: second.user } }, [first, second]);
+  await backgroundCheck();
+  assert.equal(JSON.stringify((await stored('orgSettings', 'orgLayers'))).includes(second.user), false, 'the next key kept out of the settings');
+  await publish({ revision: 6 }, [second]);
+  await backgroundCheck();
+  assert.equal(await revision(), 6);
+  assert.equal((await link()).need, '');
+
+  // Another key, not announced.
+  await publish({ revision: 7 }, [third]);
+  await backgroundCheck();
+  assert.equal(await revision(), 6);
+  await openHome();
+  const popup = app.getByTestId('org-key');
+  await popup.waitFor({ timeout: 20000 });
+  assert.match(await popup.innerText(), /were encrypted with a new key/);
+  assert.match(await popup.getByTestId('org-key-impact').innerText(), /keeps working with your current settings, but they no longer update/);
+  assert.match(await popup.getByTestId('org-contact').getAttribute('href'), /^mailto:settings@example\.com/);
+  await popup.getByTestId('org-key-input').fill(first.user);
+  await popup.getByTestId('org-key-save').click();
+  await popup.getByTestId('org-key-problem').waitFor();
+  await popup.getByTestId('org-key-input').fill(third.user);
+  const loaded = app.waitForEvent('load');
+  await popup.getByTestId('org-key-save').click();
+  await loaded;
+  await connected();
+  assert.equal(await revision(), 7);
+  assert.equal(await popup.count(), 0);
+  assert.deepEqual(scriptErrors, []);
 });
 
-test('a new PO made from another one asks whether it continues it: Yes advised when alike, nothing chosen when not', async () => {
-  await app.getByTestId('nav-orders').click();
-  await app.getByTestId('stage-active').click();
-  await table().locator('tr[data-po="97603"]').getByTestId('row-menu').click();
-  await app.getByTestId('row-menu-list').getByTestId('row-menu-use').click();
-  await app.waitForFunction(() => window.__poBoost.draft?.copiedFrom?.from?.number === '97603', null, { timeout: 30000 });
-  await app.waitForFunction(() => !document.querySelector('[data-testid="review-button"]')?.disabled, null, { timeout: 30000 });
-  await app.getByTestId('review-button').click();
-  let review = app.getByTestId('review-modal');
-  await review.getByTestId('review-link').waitFor();
-  assert.equal(await review.getByTestId('review-link').getAttribute('data-verdict'), 'continuation');
-  assert.equal(await review.getByTestId('review-link-yes').isChecked(), true);
-  assert.match(await review.getByTestId('review-link-advice').innerText(), /probably a continuation/);
-  await review.getByTestId('review-cancel').click();
-  // Another supplier and description: different; nothing chosen, and the answer needed before sending.
-  if (await app.getByTestId('create-mode-page').count()) await app.getByTestId('create-mode-page').click();
-  const box = app.getByTestId('supplier');
-  await box.waitFor();
-  await box.getByTestId('supplier-selected').click();
-  await box.getByTestId('supplier-input').click();
-  await box.getByTestId('supplier-input').fill('contoso');
-  await box.locator('.combo-opt[data-code="SUP-TEST-2"]').click({ timeout: 15000 });
-  if (await app.getByTestId('confirm-ok').count()) await app.getByTestId('confirm-ok').click();
-  await app.getByTestId('description').fill('Penetration test - portal');
-  await app.waitForFunction(() => window.__poBoost.draft?.supplier?.code === 'SUP-TEST-2', null, { timeout: 10000 });
-  await app.waitForFunction(() => !document.querySelector('[data-testid="review-button"]')?.disabled, null, { timeout: 30000 });
-  await app.getByTestId('review-button').click();
-  review = app.getByTestId('review-modal');
-  await review.getByTestId('review-link').waitFor();
-  assert.equal(await review.getByTestId('review-link').getAttribute('data-verdict'), 'different');
-  assert.deepEqual([await review.getByTestId('review-link-yes').isChecked(), await review.getByTestId('review-link-no').isChecked()], [false, false]);
-  assert.match(await review.getByTestId('review-link-changes').innerText(), /Supplier changed: SUP-TEST-1 → SUP-TEST-2/);
-  await review.getByTestId('confirm-checkbox').check();
-  await until(async () => /link-answer/.test(await review.getByTestId('send-button').getAttribute('data-blockers')));
-  await review.getByTestId('review-link-needed').waitFor();
-  await shot('k4-based-on-review');
-  await review.getByTestId('review-link-no').check();
-  await until(async () => !/link-answer/.test(await review.getByTestId('send-button').getAttribute('data-blockers')));
-  await review.getByTestId('review-cancel').click();
+test('a new link in the settings: followed only once it can be read, with nothing to do', async () => {
+  const updates = { link: `${mock.url}${NEW_PATH}` };
+  await publish({ revision: 8, updates }, [third]);
+  await backgroundCheck();
+  assert.deepEqual([(await stored('orgLayers')).orgLayers[0].source.url, await revision()], [`${mock.url}${PATH}`, 8], 'nothing at the new link yet');
+  await publish({ revision: 9 }, [third], NEW_PATH);
+  await backgroundCheck();
+  assert.deepEqual([(await stored('orgLayers')).orgLayers[0].source.url, await revision()], [`${mock.url}${NEW_PATH}`, 9]);
+  mock.unserve(PATH);
+  await publish({ revision: 10 }, [third], NEW_PATH);
+  await openHome({ at: Date.now() });
+  const card = await openCard();
+  assert.equal(await card.getByTestId('org-link-url').innerText(), `${mock.url}${NEW_PATH}`);
+  const loaded = app.waitForEvent('load');
+  await card.getByTestId('org-check-updates').click();
+  await loaded;
+  assert.equal(await revision(), 10);
+  assert.deepEqual(scriptErrors, []);
+});
+
+test('the owner\'s page: keys made and saved, the file encrypted, checked and saved; the users\' key opens it', async () => {
+  await app.goto(`chrome-extension://${extId}/app.html#publish`);
+  const page = app.getByTestId('publish');
+  await page.waitFor();
+  await page.getByTestId('publish-f-revision').fill('11');
+  const [keyFile] = await Promise.all([app.waitForEvent('download'), page.getByTestId('publish-keys-new').click()]);
+  const ownerFile = await readFile(await keyFile.path(), 'utf8');
+  const owner = await readOwnerKey(ownerFile);
+  const user = (await page.getByTestId('publish-user-key').inputValue()).replace(/\s/g, '');
+  assert.equal(user, owner.key.user);
+  await page.getByTestId('publish-check').click();
+  await page.getByTestId('publish-ready').waitFor();
+  const [saved] = await Promise.all([app.waitForEvent('download'), page.getByTestId('publish-save').click()]);
+  const text = await readFile(await saved.path(), 'utf8');
+  assert.ok(sealedOf(text));
+  assert.equal(text.includes('ACME'), false);
+  const read = await checkFile(text, { keys: [user], insecure: true });
+  assert.equal(read.problems, undefined);
+  // The owner's own keys are never kept by PO Boost.
+  const all = JSON.stringify(await app.evaluate(() => chrome.storage.local.get(null)));
+  assert.equal(all.includes(user) || all.includes(JSON.stringify(JSON.parse(ownerFile).sign)), false);
+
+  // Put at a link: the setup asks for that key, and shows the revision it was given.
+  mock.serve(PATH, text);
+  const card = await openCard();
+  await card.getByTestId('org-change').click();
+  const setup = app.getByTestId('setup');
+  await setup.getByTestId('setup-url').fill(`${mock.url}${PATH}`);
+  await setup.getByTestId('setup-next').click();
+  await setup.getByTestId('setup-key').fill(user);
+  await setup.getByTestId('setup-next').click();
+  await setup.getByTestId('setup-review').waitFor();
+  assert.match(await setup.getByTestId('setup-s-from').innerText(), /11/);
+  await setup.getByTestId('setup-keep').click();
+  assert.deepEqual(scriptErrors, []);
+});
+
+test('settings from a file: told to ask for the link, once, never right after another popup; the note stays in Settings', async () => {
+  let card = await openCard();
+  await card.getByTestId('org-change').click();
+  const setup = app.getByTestId('setup');
+  await otherWays(setup);
+  // An encrypted file asks for the key too, used once: a file does not update by itself.
+  await setup.getByTestId('setup-file-input').setInputFiles({ name: 'acme.json', mimeType: 'application/json', buffer: Buffer.from(await sealSettings(JSON.stringify(settings({ revision: 12 })), [third.owner])) });
+  await setup.getByTestId('setup-key').fill(third.user);
+  await setup.getByTestId('setup-next').click();
+  await setup.getByTestId('setup-review').waitFor();
+  const loaded = app.waitForEvent('load');
+  await setup.getByTestId('setup-use').click();
+  await loaded;
+  await connected();
+  card = await openCard();
+  assert.match(await card.getByTestId('org-no-link').innerText(), /do not update by themselves/);
+  assert.equal(await card.getByTestId('org-check-updates').count(), 0);
+  assert.equal(JSON.stringify(await app.evaluate(() => chrome.storage.local.get(null))).includes(third.user), false, 'its key not kept');
+
+  const none = app.getByTestId('org-prompt-none');
+  // Another popup less than a day ago: not now.
+  const start = async (orgPrompts) => {
+    await openHome(orgPrompts);
+    await connected();
+  };
+  await start({ at: Date.now() - 3600e3, shown: {} });
+  await app.waitForTimeout(4000);
+  assert.equal(await none.count(), 0);
+  await start({ at: Date.now() - 25 * 3600e3, shown: {} });
+  await none.waitFor({ timeout: 20000 });
+  assert.equal(await app.getByTestId('org-notice').count(), 0, 'one popup at a time');
+  assert.match(await none.getByTestId('org-contact').getAttribute('href'), /^mailto:/);
+  await none.getByTestId('org-prompt-later').click();
+  const { orgPrompts } = await stored('orgPrompts');
+  assert.ok(orgPrompts.shown.none > Date.now() - 60e3, 'its date kept: not again for 30 days');
+  await start({ at: Date.now() - 2 * 86400e3, shown: orgPrompts.shown });
+  await app.waitForTimeout(4000);
+  assert.equal(await none.count(), 0);
+  // Its button opens the setup on the link.
+  await start({ at: 0, shown: { none: Date.now() - 31 * 86400e3 } });
+  await none.waitFor({ timeout: 20000 });
+  await none.getByTestId('org-prompt-add').click();
+  await setup.getByTestId('setup-url').waitFor();
   assert.deepEqual(scriptErrors, []);
 });

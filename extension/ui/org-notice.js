@@ -1,20 +1,22 @@
-// Organization settings not set up (1.95, lib/org-status.js): a popup once per set of missing settings, after Talentia is
-// connected, never over a dialog, a form being filled in or something being done; and Settings → Organization's card of
-// what each setting turns on.
+// The popups about the organization settings: those not set up (1.95, lib/org-status.js), once per set of missing settings,
+// after Talentia is connected, and what the configuration link needs (1.96, ui/org-updates.js). One at a time, never over a
+// dialog, a form being filled in or something being done. And Settings → Organization's card of what each setting turns on.
 import { h, icon } from './dom.js';
 import { openModal, busyClick } from './components.js';
 import { t } from '../lib/i18n.js';
 import { hrefOf } from '../lib/features.js';
 import { orgStatus, missingSettings, hasOrgExtras, noticeDue, noticeSeen } from '../lib/org-status.js';
 import { readableSources } from '../lib/org-merge.js';
-import { openSetup, reviewUpdates } from '../views/setup.js';
+import { openSetup } from '../views/setup.js';
+import { PROMPTS_KEY, linkPromptDue, promptFree, promptShown, withoutLink } from '../lib/org-prompts.js';
+import { startLinkState, onLinkState, linksWithState, contactButton } from './org-links.js';
+import { reviewUpdates, openLinkPrompt } from './org-updates.js';
 import { pageInUse } from './update-prompt.js';
+import { formInUse, watchForms } from './form-use.js';
 
 export const ORG_NOTICE_KEY = 'orgNoticeSeen'; // the ids of the settings already announced
 const LOCK = 'po-boost-org-notice';
 const POLL_MS = 1500;
-const TYPING_MS = 3000;
-const FIELDS = 'textarea, [contenteditable="true"], input:not([type=search], [type=checkbox], [type=radio], [type=range], [type=file])';
 const BADGE = { on: 'chip ok', off: 'chip bad', limited: 'chip warn', default: 'chip' };
 
 const badge = (status) => h('span', { class: `${BADGE[status]} st-badge` }, t(`orgst.state.${status}`));
@@ -41,21 +43,32 @@ function openNotice(org, missing) {
         icon(x.icon, { size: 16 }),
         h('span', null, h('span', { class: 'orgn-name' }, h('b', null, t(`orgst.${x.id}.name`)), ' ', badge(x.status)),
           h('span', { class: 'muted' }, t(`orgst.${x.id}.miss`)))))),
-      h('p', { class: 'upd-text', 'data-testid': 'org-notice-advice' }, links.length ? `${t('orgn.checkFirst')} ` : '', t('orgn.advice')),
+      h('p', { class: 'upd-text', 'data-testid': 'org-notice-advice' }, links.length ? `${t('orgn.checkFirst')} ` : '', t(org.contact ? 'orgn.adviceContact' : 'orgn.advice'), withoutLink(org) ? ` ${t('orgn.adviceLink')}` : ''),
       h('p', { class: 'help' }, t('orgn.where'))),
-    footer: [close, open, check].filter(Boolean),
+    footer: [close, contactButton(org), open, check].filter(Boolean),
   });
 }
 
-// One tab shows it, once: the settings announced are kept as it opens.
-async function announce(org, missing) {
+// The popup due now, if any: about the configuration link (1.96, lib/org-prompts.js), or the settings not set up, whose
+// popup carries the advice about the link too. One tab shows it, once: kept as it opens. Resolves to false to ask again.
+async function announce(org, missing, connected) {
   const area = globalThis.chrome.storage.local;
   const run = async () => {
-    const { [ORG_NOTICE_KEY]: seen } = await area.get(ORG_NOTICE_KEY);
-    if (!noticeDue(missing, seen)) return true;
-    if (await pageInUse()) return false;
-    openNotice(org, missing);
-    await area.set({ [ORG_NOTICE_KEY]: noticeSeen(missing, seen) });
+    const { [ORG_NOTICE_KEY]: seen, [PROMPTS_KEY]: prompts } = await area.get([ORG_NOTICE_KEY, PROMPTS_KEY]);
+    if (!promptFree(prompts)) return true;
+    const notice = noticeDue(missing, seen);
+    const due = linkPromptDue({ org, links: linksWithState(org), prompts });
+    if (!due && !notice) return true;
+    const advice = !due || due.kind === 'none';
+    // What stops the settings from being read again does not wait for Talentia (its address may be what changed).
+    if ((advice && !connected()) || await pageInUse()) return false;
+    if (advice && notice) {
+      openNotice(org, missing);
+      await area.set({ [ORG_NOTICE_KEY]: noticeSeen(missing, seen), [PROMPTS_KEY]: promptShown(prompts, withoutLink(org) ? ['none'] : []) });
+    } else {
+      openLinkPrompt(org, due);
+      await area.set({ [PROMPTS_KEY]: promptShown(prompts, due.ids) });
+    }
     return true;
   };
   const locks = globalThis.navigator?.locks;
@@ -64,31 +77,22 @@ async function announce(org, missing) {
 
 export function watchForOrgNotice(ctx) {
   const org = ctx.config.org;
+  if (!org || org.demo || !globalThis.chrome?.storage?.local) return;
   const missing = missingSettings(org);
-  if (!missing.length || org.demo || !globalThis.chrome?.storage?.local) return;
-  let lastTyped = 0;
-  const edited = new Set();
-  const onInput = (e) => {
-    lastTyped = Date.now();
-    if (e.target.matches?.(FIELDS)) edited.add(e.target);
-  };
-  document.addEventListener('input', onInput, true);
-  const formInUse = () => ctx.route === 'new'
-    || (Date.now() - lastTyped < TYPING_MS && !!document.activeElement?.matches?.('input, textarea, [contenteditable="true"]'))
-    || [...edited].some((el) => {
-      if (!el.isConnected) return !edited.delete(el);
-      return !!String(el.isContentEditable ? el.textContent : el.value).trim();
-    });
+  watchForms();
+  const connected = () => ctx.service.state.status === 'connected';
+  // Looked at as the page opens, then each time a link was read.
+  let look = false;
   let working = false;
-  const timer = setInterval(async () => {
-    if (working || ctx.service.state.status !== 'connected' || document.visibilityState !== 'visible' || formInUse()) return;
+  startLinkState().then(() => { look = true; });
+  onLinkState(() => { look = true; });
+  setInterval(async () => {
+    if (!look || working || document.visibilityState !== 'visible' || formInUse(ctx)) return;
     working = true;
+    look = false;
     try {
-      if (await announce(org, missing)) {
-        clearInterval(timer);
-        document.removeEventListener('input', onInput, true);
-      }
-    } catch { /* storage or lock refused: next time */ } finally {
+      if (!(await announce(org, missing, connected))) look = true;
+    } catch { look = true; /* storage or lock refused: next time */ } finally {
       working = false;
     }
   }, POLL_MS);

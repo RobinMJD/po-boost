@@ -37,12 +37,26 @@ export async function openPoBoost({ name, build, launch = {}, errors, ready = nu
     });
     if (!app.url().includes(extId)) await app.goto(`chrome-extension://${extId}/app.html`);
     // Seeded once the page is open: before, it changes which tab is taken and left active.
-    if (!orgNotice) await worker.evaluate((ids) => chrome.storage.local.set({ orgNoticeSeen: ids }), ORG_ITEMS.map((x) => x.id));
+    if (!orgNotice) await worker.evaluate((ids) => chrome.storage.local.set({ orgNoticeSeen: ids, orgPrompts: { at: Date.now() } }), ORG_ITEMS.map((x) => x.id));
     return { context, app, extId, close };
   } catch (err) {
     await close().catch(() => {});
     throw err;
   }
+}
+
+// The setup's "Other ways" (1.96), open: a file, copied text, the addresses typed in, the demo.
+export async function otherWays(setup) {
+  await setup.getByTestId('setup-other').waitFor();
+  if (!(await setup.getByTestId('setup-other').evaluate((e) => e.open))) await setup.getByTestId('setup-other-toggle').click();
+  return setup;
+}
+// Settings given as text, up to their review.
+export async function pasteSettings(setup, settings) {
+  await otherWays(setup);
+  await setup.getByTestId('setup-paste').fill(typeof settings === 'string' ? settings : JSON.stringify(settings));
+  await setup.getByTestId('setup-paste-next').click();
+  await setup.getByTestId('setup-review').waitFor();
 }
 
 // Runs `act` (keys pressed or let go), then waits until the page has handled its last key: its keyup seen, and the task

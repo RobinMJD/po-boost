@@ -1,13 +1,14 @@
-// End-to-end test of the setup (1.64): a PO Boost without organization settings asks for them at first start (a settings
-// file, a link, the addresses typed in, or the demo), shows them before using them, then starts with them; Settings &
-// help shows them, exports them for colleagues and changes them. Against the local Talentia mock, in Chrome for Testing.
+// End-to-end test of the setup (1.64): a PO Boost without organization settings asks for them at first start (the
+// configuration link, else a file, copied text, the addresses typed in, or the demo), shows them before using them, then
+// starts with them; Settings & help shows them, exports them for colleagues and changes them. Against the local Talentia
+// mock, in Chrome for Testing.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { startMockTalentia } from '../../mock-talentia/server.mjs';
 import { mockOrganization } from '../../mock-talentia/organization.mjs';
-import { openPoBoost, pressHandled } from '../helpers/e2e.mjs';
+import { openPoBoost, pressHandled, otherWays, pasteSettings } from '../helpers/e2e.mjs';
 
 let mock;
 let app;
@@ -48,7 +49,7 @@ after(async () => {
   await mock?.close();
 });
 
-test('first start without organization settings: the guided setup, step by step, says what is wrong, shows them, then PO Boost starts with them', async () => {
+test('first start without organization settings: the link first, other ways below it, says what is wrong, shows them, then PO Boost starts with them', async () => {
   const setup = app.getByTestId('setup');
   await setup.waitFor();
   assert.equal(await app.locator('.app').isVisible(), false, 'nothing else before the settings');
@@ -56,40 +57,26 @@ test('first start without organization settings: the guided setup, step by step,
   await pressHandled(app, 'Escape');
   assert.equal(await setup.count(), 1);
   assert.equal(await setup.getByTestId('modal-close').isVisible(), false);
-  // Step 1 of 3: one question, three choices, the organization's recommended; the focus on the step's heading.
+  // Step 1 of 2: the link, with the focus; everything else folded.
   const stepsNow = () => setup.getByTestId('setup-steps').locator('li').evaluateAll((els) => els.map((e) => e.dataset.state));
-  assert.deepEqual(await stepsNow(), ['current', 'todo', 'todo']);
+  assert.deepEqual(await stepsNow(), ['current', 'todo']);
   assert.equal(await setup.locator('[aria-current="step"]').getAttribute('data-step'), '1');
-  assert.deepEqual(await setup.locator('[data-choice]').evaluateAll((els) => els.map((e) => e.dataset.choice)), ['org', 'demo', 'myself']);
-  assert.match(await setup.getByTestId('setup-choice-org').innerText(), /Recommended[\s\S]*My organization gave me settings/);
-  await app.waitForFunction(() => document.activeElement?.dataset.testid === 'setup-step-title');
-  assert.equal(await app.evaluate(() => document.activeElement.textContent), 'How do you want to start?');
+  await app.waitForFunction(() => document.activeElement?.dataset.testid === 'setup-url');
+  for (const id of ['setup-drop', 'setup-paste', 'setup-choice-myself', 'setup-choice-demo']) assert.equal(await setup.getByTestId(id).isVisible(), false, id);
   // In French, then English again.
   await setup.getByTestId('setup-lang-fr').click();
   await setup.getByText('Configurer PO Boost').waitFor();
-  await setup.getByText('Essayer avec des données fictives').waitFor();
+  await setup.getByText('Autres moyens').waitFor();
   await setup.getByTestId('setup-lang-en').click();
   await setup.getByText('Set up PO Boost').waitFor();
   await app.setViewportSize({ width: 1440, height: 1000 });
-  await shot('v174-setup-1');
-
-  // Next goes on with the recommended choice: step 2, one input at a time (a file first).
-  await setup.getByTestId('setup-next').click();
-  await app.waitForFunction(() => document.activeElement?.textContent === 'Where are your settings?');
-  assert.deepEqual(await stepsNow(), ['done', 'current', 'todo']);
-  assert.equal(await setup.getByTestId('setup-how-file').getAttribute('aria-pressed'), 'true');
-  assert.equal(await setup.getByTestId('setup-url').count(), 0);
-  await setup.getByTestId('setup-how-url').click();
-  assert.equal(await setup.getByTestId('setup-drop').count(), 0);
-  await setup.getByTestId('setup-url').waitFor();
-  await setup.getByTestId('setup-how-paste').click();
-  await setup.getByTestId('setup-paste').waitFor();
-  await setup.getByTestId('setup-how-file').click();
-  await shot('v174-setup-2-org');
+  await otherWays(setup);
+  for (const id of ['setup-drop', 'setup-paste', 'setup-choice-myself', 'setup-choice-demo']) assert.equal(await setup.getByTestId(id).isVisible(), true, id);
+  await shot('v196-setup-1');
 
   // A file that is not settings: said, nothing used.
   await setup.getByTestId('setup-file-input').setInputFiles({ name: 'notes.json', mimeType: 'application/json', buffer: Buffer.from('{oops') });
-  assert.match(await setup.getByTestId('setup-problems').innerText(), /This file is not readable JSON\./);
+  assert.match(await setup.getByTestId('setup-problems').innerText(), /These are not PO Boost settings, or they are not complete\./);
   await setup.getByTestId('setup-file-input').setInputFiles({ name: 'other.json', mimeType: 'application/json', buffer: Buffer.from('{"talentia":{"url":"ftp://x"}}') });
   // The file is read after it is chosen: the first one's problem shows until then.
   await setup.getByTestId('setup-problems').filter({ hasText: /address is missing/ }).waitFor();
@@ -97,13 +84,16 @@ test('first start without organization settings: the guided setup, step by step,
   // A service's settings alone: to add on top, not to start from.
   const settings = mockOrganization(mock.url);
   const serviceOnly = { format: 'po-boost-organization', version: 2, services: [SERVICE] };
-  await setup.getByTestId('setup-how-paste').click();
   await setup.getByTestId('setup-paste').fill(JSON.stringify(serviceOnly));
-  await setup.getByTestId('setup-next').click();
+  await setup.getByTestId('setup-paste-next').click();
   await setup.getByTestId('setup-problems').filter({ hasText: /name no Talentia Finance/ }).waitFor();
 
+  // Settings pasted: recognised by their name, their text never shown.
+  await setup.getByTestId('setup-paste').fill(JSON.stringify(settings));
+  await setup.getByTestId('setup-recognised').filter({ hasText: 'ACME (mock)' }).waitFor();
+  assert.equal(await setup.getByTestId('setup-paste').inputValue(), '');
+
   // A link: one that answers 404 is said; the organization's, read.
-  await setup.getByTestId('setup-how-url').click();
   await setup.getByTestId('setup-url').fill(`${mock.url}/intranet/missing.json`);
   await setup.getByTestId('setup-next').click();
   await setup.getByTestId('setup-problems').filter({ hasText: /404/ }).waitFor();
@@ -112,20 +102,22 @@ test('first start without organization settings: the guided setup, step by step,
   await setup.getByTestId('setup-next').click();
   const review = setup.getByTestId('setup-review');
   await review.waitFor();
-  assert.deepEqual(await stepsNow(), ['done', 'done', 'current']);
+  assert.deepEqual(await stepsNow(), ['done', 'current']);
   await app.waitForFunction(() => document.activeElement?.textContent === 'What PO Boost will use');
   assert.equal(await review.getByTestId('setup-s-name').innerText(), 'ACME (mock)');
   assert.equal(await review.getByTestId('setup-s-talentia').innerText(), `${mock.url} · acme`);
   assert.equal(await review.getByTestId('setup-s-vdoc').innerText(), mock.url);
   assert.equal(await review.getByTestId('setup-s-services').innerText(), 'None');
   assert.match(await review.getByTestId('setup-r-source').textContent(), new RegExp(`^1\\. Base: link ${mock.url}/intranet/po-boost/acme\\.json · \\d{4}-\\d{2}-\\d{2}`));
+  assert.equal(await review.getByTestId('setup-details').evaluate((e) => e.open), false, 'every value, folded');
+  assert.match(await review.getByTestId('setup-protected').innerText(), /not encrypted/i);
+  assert.match(await review.getByTestId('setup-on').innerText(), /Approvals in VDoc/);
   assert.equal(await review.getByTestId('setup-use').innerText(), 'Start');
-  // Back: the same input again; then typed in, from step 1.
+  // Back: the link again; then typed in.
   await setup.getByTestId('setup-back').click();
-  await setup.getByTestId('setup-url').waitFor();
-  await setup.getByTestId('setup-back').click();
-  await setup.getByTestId('setup-choice-myself').click();
-  assert.deepEqual(await stepsNow(), ['done', 'current', 'todo']);
+  assert.equal(await setup.getByTestId('setup-url').inputValue(), `${mock.url}/intranet/po-boost/acme.json`);
+  await (await otherWays(setup)).getByTestId('setup-choice-myself').click();
+  assert.deepEqual(await stepsNow(), ['current', 'todo']);
   // Typed in: a sign-in link pasted gives the sign-in name too; shown before used, with a warning for a host that is not
   // Talentia's cloud.
   await setup.getByTestId('setup-f-talentia').fill(`${mock.url}/talentiaAuth/sso/acme/login?url=x`);
@@ -141,12 +133,11 @@ test('first start without organization settings: the guided setup, step by step,
   await setup.getByTestId('setup-back').click();
 
   // The organization's settings file: its addresses, VDoc and where it came from; then PO Boost starts with them.
-  await setup.getByTestId('setup-choice-org').click();
   await setup.getByTestId('setup-file-input').setInputFiles({ name: 'acme.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(settings)) });
   await review.waitFor();
   assert.equal(await review.getByTestId('setup-s-name').innerText(), 'ACME (mock)');
   assert.match(await review.getByTestId('setup-r-source').textContent(), /^1\. Base: file acme\.json · \d{4}-/);
-  await shot('v174-setup-3-review');
+  await shot('v196-setup-2-review');
   await review.getByTestId('setup-use').click();
   await app.getByTestId('welcome').waitFor({ timeout: 20000 });
   await app.getByTestId('welcome-advanced').click();
@@ -160,7 +151,7 @@ test('Settings & help shows the organization settings, exports them for colleagu
   await card.waitFor();
   assert.equal(await card.getByTestId('org-talentia').innerText(), mock.url);
   assert.equal(await card.getByTestId('org-signin').innerText(), 'acme');
-  assert.match(await card.getByTestId('org-source').innerText(), /^1\. Base: file acme\.json · \d{4}-\d{2}-\d{2}[\s\S]*A file cannot be read again/);
+  assert.match(await card.getByTestId('org-source').innerText(), /^1\. Base: file acme\.json · \d{4}-\d{2}-\d{2}[\s\S]*A file does not update by itself/);
   const [download] = await Promise.all([app.waitForEvent('download'), card.getByTestId('org-export').click()]);
   assert.equal(download.suggestedFilename(), 'po-boost-organization.json');
   const exported = JSON.parse(await readFile(await download.path(), 'utf8'));
@@ -177,7 +168,7 @@ test('Settings & help shows the organization settings, exports them for colleagu
   assert.deepEqual(scriptErrors, []);
 });
 
-test('settings added on top (1.74): a service\'s file, its review with the sensitive changes in red, Keep current, and Check for updates of a link', async () => {
+test('settings added on top (1.74): a service\'s file, its review with the sensitive changes in red, Keep current, and Refresh now of a link', async () => {
   await app.goto(`chrome-extension://${extId}/app.html#settings?tab=org`);
   const card = app.getByTestId('org-card');
   await card.waitFor();
@@ -186,11 +177,6 @@ test('settings added on top (1.74): a service\'s file, its review with the sensi
     await card.getByTestId('org-change').click();
     const setup = app.getByTestId('setup');
     await setup.waitFor();
-    // Step 1: add on top (the default) or replace all.
-    assert.equal(await setup.getByTestId('setup-action-add').locator('input').isChecked(), true);
-    await setup.getByTestId('setup-add-note').waitFor();
-    await setup.getByTestId('setup-next').click();
-    await app.waitForFunction(() => document.activeElement?.textContent === 'Settings to add on top');
     return setup;
   };
   const file = (name, json) => ({ name, mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(json)) });
@@ -201,13 +187,14 @@ test('settings added on top (1.74): a service\'s file, its review with the sensi
   await setup.getByTestId('setup-file-input').setInputFiles(file('tracker.json', serviceFile()));
   let review = setup.getByTestId('setup-review');
   await review.waitFor();
+  assert.equal(await review.getByTestId('setup-action-replace').count(), 0, 'only some parts: always on top');
   assert.equal(await review.getByTestId('setup-s-services').innerText(), 'Example tracker (tracker.example.com)');
-  assert.match(await review.getByTestId('setup-s-sources').innerText(), /^1\. Base: file acme\.json · [\s\S]*2\. Added: file tracker\.json · /);
+  assert.match(await review.getByTestId('setup-r-sources').first().textContent(), /^1\. Base: file acme\.json · [\s\S]*2\. Added: file tracker\.json · /);
   assert.match(await review.getByTestId('setup-sensitive').innerText(), /1 sensitive change/);
   assert.equal(await review.getByTestId('setup-r-service-example-tracker').getAttribute('data-changed'), 'true');
   assert.equal(await review.getByTestId('setup-r-talentia').getAttribute('data-changed'), null, 'Talentia unchanged');
   assert.equal(await review.getByTestId('setup-use').innerText(), 'Apply');
-  await shot('v174-add-review');
+  await shot('v196-add-review');
   let offered = false;
   await applyAndLoad(review.getByTestId('setup-use'), {
     connect: async (step) => {
@@ -219,17 +206,14 @@ test('settings added on top (1.74): a service\'s file, its review with the sensi
   assert.equal(offered, true, 'a service added: its connection offered at once (1.75)');
   await card.waitFor();
   assert.deepEqual(await card.getByTestId('org-source-item').evaluateAll((els) => els.map((e) => [e.dataset.id, e.dataset.kind])), [['base', 'file'], ['add-1', 'file']]);
-  assert.match(await card.getByTestId('org-source-note').nth(1).innerText(), /A file cannot be read again/);
+  assert.match(await card.getByTestId('org-source-note').nth(1).innerText(), /A file does not update by itself/);
   assert.match(await card.locator('[data-testid="org-from"][data-section="services.example-tracker"]').innerText(), /from the file tracker\.json/);
   assert.match(await app.locator('[data-testid="svc-example-tracker-origin"] [data-testid="svc-source"]').innerText(), /the file tracker\.json/);
 
   // Its address changed in another file: sensitive, in red; Keep current changes nothing.
   setup = await addOnTop();
-  await setup.getByTestId('setup-how-paste').click();
-  await setup.getByTestId('setup-paste').fill(JSON.stringify(serviceFile({ origin: 'https://elsewhere.example.com' })));
-  await setup.getByTestId('setup-next').click();
+  await pasteSettings(setup, serviceFile({ origin: 'https://elsewhere.example.com' }));
   review = setup.getByTestId('setup-review');
-  await review.waitFor();
   const origin = review.locator('[data-testid="svc-change"][data-field="origin"]');
   assert.equal(await origin.getAttribute('data-sensitive'), 'true');
   assert.match(await origin.getAttribute('class'), /sensitive/);
@@ -239,20 +223,20 @@ test('settings added on top (1.74): a service\'s file, its review with the sensi
   const stored = () => app.evaluate(() => chrome.storage.local.get(['orgSettings', 'orgLayers']));
   assert.equal((await stored()).orgSettings.services[0].origin, 'https://tracker.example.com');
 
-  // From a link: remembered, read again by Check for updates; a link that fails is named and keeps its last settings.
+  // From a link: remembered, read again by Refresh now; a link that fails is named and keeps its last settings.
   mock.serve('/intranet/po-boost/tracker.json', JSON.stringify(serviceFile({ features: { receivePlan: 'allow', sendReceipts: 'allow' } })));
   setup = await addOnTop();
-  await setup.getByTestId('setup-how-url').click();
   await setup.getByTestId('setup-url').fill(`${mock.url}/intranet/po-boost/tracker.json`);
   await setup.getByTestId('setup-next').click();
   review = setup.getByTestId('setup-review');
   await review.waitFor();
   // The first file set nothing any more: the settings are made of the base and the link.
-  assert.match(await review.getByTestId('setup-s-sources').innerText(), new RegExp(`^1\\. Base: file acme\\.json · [\\s\\S]*2\\. Added: link ${mock.url}/intranet/po-boost/tracker\\.json · `));
+  assert.match(await review.getByTestId('setup-r-sources').first().textContent(), new RegExp(`^1\\. Base: file acme\\.json · [\\s\\S]*2\\. Added: link ${mock.url}/intranet/po-boost/tracker\\.json · `));
   await applyAndLoad(review.getByTestId('setup-use'));
   await card.waitFor();
   assert.deepEqual(await card.getByTestId('org-source-item').evaluateAll((els) => els.map((e) => e.dataset.kind)), ['file', 'link']);
-  assert.match(await card.getByTestId('org-links-note').innerText(), /1 source is a link/);
+  assert.match(await card.getByTestId('org-links-note').innerText(), /every 6 hours/);
+  assert.equal(await card.getByTestId('org-link-url').innerText(), `${mock.url}/intranet/po-boost/tracker.json`);
   assert.equal(await app.getByTestId('orgst-check').count(), 1, 'the settings card offers it too (1.95)');
   await card.getByTestId('org-check-updates').click();
   await app.locator('.toasts .toast', { hasText: 'The settings are up to date.' }).waitFor();
@@ -267,7 +251,7 @@ test('settings added on top (1.74): a service\'s file, its review with the sensi
   await card.waitFor();
   assert.equal((await stored()).orgSettings.services[0].origin, 'https://tracker2.example.com');
   await card.scrollIntoViewIfNeeded();
-  await shot('v174-org-card');
+  await shot('v196-org-card');
   mock.unserve('/intranet/po-boost/tracker.json');
   await card.getByTestId('org-check-updates').click();
   await app.locator('.toasts .toast', { hasText: /could not be read again; its last settings are kept/ }).waitFor();
@@ -285,10 +269,9 @@ test('a companion block and a service for the same tracker (1.74.1): one service
   // The organization's file, with its companion block: replaces all.
   await card.getByTestId('org-change').click();
   let setup = app.getByTestId('setup');
-  await setup.getByTestId('setup-action-replace').click();
-  await setup.getByTestId('setup-choice-org').click();
   await setup.getByTestId('setup-file-input').setInputFiles({ name: 'po-boost-organization-x.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(mockOrganization(mock.url, { companion: legacy }))) });
   await setup.getByTestId('setup-review').waitFor();
+  await setup.getByTestId('setup-action-replace').click();
   await applyAndLoad(setup.getByTestId('setup-use'));
   await card.waitFor();
   // Then the tracker's "Copy settings for PO Boost": its service and its companion block, added on top.
@@ -300,12 +283,9 @@ test('a companion block and a service for the same tracker (1.74.1): one service
   };
   await card.getByTestId('org-change').click();
   setup = app.getByTestId('setup');
-  await setup.getByTestId('setup-next').click();
-  await setup.getByTestId('setup-how-paste').click();
-  await setup.getByTestId('setup-paste').fill(JSON.stringify(paste));
-  await setup.getByTestId('setup-next').click();
+  await pasteSettings(setup, paste);
   const review = setup.getByTestId('setup-review');
-  await review.waitFor();
+  await review.getByTestId('setup-details').locator('summary').first().click();
   // One service in the summary and the details: it replaces the companion, not added beside it.
   assert.equal(await review.getByTestId('setup-s-services').innerText(), 'Consumption tracker (tracker.example.com)');
   assert.equal(await review.locator('[data-testid^="setup-r-service-"][data-testid$="tracker"]').count(), 1);
@@ -313,8 +293,8 @@ test('a companion block and a service for the same tracker (1.74.1): one service
   assert.equal(await review.getByTestId('setup-r-service-added').count(), 0);
   assert.equal(await review.getByTestId('setup-r-companion').count(), 0);
   assert.doesNotMatch(await review.innerText(), /\/api\/po-boost\/v1/);
-  assert.match(await review.getByTestId('setup-s-source-line').nth(1).innerText(), /^2\. Added: pasted text · \d{4}-\d{2}-\d{2}$/);
-  assert.equal(await review.getByTestId('setup-s-source-note').nth(1).innerText(), 'Pasted text cannot be read again.');
+  assert.match(await review.getByTestId('setup-r-source-line').nth(1).innerText(), /^2\. Added: pasted text · \d{4}-\d{2}-\d{2}$/);
+  assert.equal(await review.getByTestId('setup-r-source-note').nth(1).innerText(), 'Pasted text does not update by itself.');
   await shot('v1741-add-review');
   await applyAndLoad(review.getByTestId('setup-use'));
   await card.waitFor();
@@ -329,7 +309,7 @@ test('a companion block and a service for the same tracker (1.74.1): one service
   const lines = await card.getByTestId('org-source-line').allInnerTexts();
   assert.match(lines[0], /^1\. Base: file po-boost-organization-x\.json · \d{4}-\d{2}-\d{2}$/);
   assert.match(lines[1], /^2\. Added: pasted text · \d{4}-\d{2}-\d{2}$/);
-  assert.deepEqual(await card.getByTestId('org-source-note').allInnerTexts(), ['A file cannot be read again: add it again to update.', 'Pasted text cannot be read again.']);
+  assert.deepEqual(await card.getByTestId('org-source-note').allInnerTexts(), ['A file does not update by itself.', 'Pasted text does not update by itself.']);
   await card.scrollIntoViewIfNeeded();
   await shot('v1741-settings-org');
   // The Services card: one service; the companion's file exchange said where it fills what the service does not name.
@@ -360,15 +340,14 @@ test('another Talentia, the demo in between: what PO Boost kept of the first one
   };
   // To the demo: nothing of the organization's is cleared, its address remembered.
   let setup = await change();
-  await setup.getByTestId('setup-action-replace').click();
-  await setup.getByTestId('setup-choice-demo').click();
+  await (await otherWays(setup)).getByTestId('setup-choice-demo').click();
   await setup.getByTestId('setup-review').waitFor();
   await applyAndLoad(setup.getByTestId('setup-use'));
   let now = await kept();
   assert.deepEqual([!!now.poOwnerCache, !!now.peopleRead, now.orgDataOrigin], [true, true, mock.url]);
   // From the demo to another Talentia: cleared.
   setup = await change();
-  await setup.getByTestId('setup-choice-myself').click();
+  await (await otherWays(setup)).getByTestId('setup-choice-myself').click();
   const other = mock.url.replace('127.0.0.1', 'localhost');
   await setup.getByTestId('setup-f-talentia').fill(`${other}/talentiaAuth/sso/acme/login?url=x`);
   await setup.getByTestId('setup-next').click();

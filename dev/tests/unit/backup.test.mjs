@@ -5,6 +5,7 @@ import {
 } from '../../../extension/lib/backup.js';
 import { newDraft, fingerprint } from '../../../extension/lib/model.js';
 import { updateMany } from '../../../extension/lib/store.js';
+import { DATA_KEYS } from '../../../extension/lib/profile-sync-data.js';
 import { exportMarks, matchFingerprints, marksOf, resolvePending, deleteTag } from '../../../extension/lib/marks.js';
 
 const NOW = Date.UTC(2026, 10, 27, 2, 30);
@@ -106,6 +107,14 @@ describe('export', () => {
     assert.ok(!('expectedDeliveryDate' in file.templates[0].purchaseOrder), 'a template has no date: using it starts today');
     assert.deepEqual(file.recentValues, { supplier: [{ code: 'SUP-TEST-1', label: 'NORTHWIND IT' }], 'category:AUTRE': [{ code: 'HONORAIRE', label: 'Honoraires' }] });
     assert.deepEqual(file.preferences, { language: 'fr' });
+  });
+
+  it('leaves out the configuration links and the key that opens their settings (1.96); sync leaves out both too', () => {
+    const key = `POB1${'A'.repeat(160)}`;
+    const stored = { settings: { lang: 'fr' }, orgLinks: { links: { 'https://example.test/s.json': { keys: [key] } } }, orgSettings: { name: 'ACME' }, orgLayers: [] };
+    const text = toJsonText(buildBackup(stored, { now: NOW }).file);
+    assert.doesNotMatch(text, /POB1|example\.test|ACME/);
+    assert.ok(!DATA_KEYS.includes('orgLinks'));
   });
 
   it('shared templates carry no company, no ids and nothing only this browser knows', () => {

@@ -4,7 +4,7 @@
 // updates and by the service's own "Send settings" (its address in red, its name, the link said to follow it), applied
 // once: the browser asked for the new site, the page script there only, the link and the companion moved too, what PO
 // Boost keeps for the service (its confirmed options, its results waiting) kept by its id. At the new site afterwards:
-// its options, Check for updates, a plan received and its results sent, the results kept before, a snapshot, a PO's
+// its options, Refresh now, a plan received and its results sent, the results kept before, a snapshot, a PO's
 // figures and its page, the budget lines' tree; nothing more asked of the former site. Against the local Talentia mock
 // (signed in), in Chrome for Testing; made-up POs dated from today.
 // Run: node --test --test-concurrency=1 tests/e2e/services-move.e2e.test.mjs   (from po-boost/dev).
@@ -113,12 +113,12 @@ async function checkReview(review) {
   assert.match(await review.getByTestId('setup-sensitive').innerText(), /1 sensitive change/);
   const origin = review.locator('[data-testid="svc-change"][data-field="origin"]');
   assert.equal(await origin.getAttribute('data-sensitive'), 'true');
-  assert.match(await origin.innerText(), new RegExp(host(moved).replace('.', '\\.')));
+  assert.match(await origin.textContent(), new RegExp(host(moved).replace('.', '\\.')));
   assert.equal(await review.locator('[data-testid="svc-change"][data-field="name"]').count(), 1);
   assert.equal(await review.getByTestId('setup-moved-link').innerText(),
     `New tracker moved to another site: the settings link ${former.origin}${SETTINGS_PATH} will be read from ${moved.origin}${SETTINGS_PATH}.`);
   assert.match(await review.getByTestId('setup-s-services').innerText(), new RegExp(`^New tracker \\(${host(moved)}\\)$`));
-  assert.match(await review.getByTestId('setup-s-sources').innerText(), new RegExp(`1\\. Base: link ${moved.origin}${SETTINGS_PATH} · `));
+  assert.match(await review.getByTestId('setup-details').textContent(), new RegExp(`1\\. Base: link ${moved.origin}${SETTINGS_PATH} · `));
 }
 
 before(async () => {
@@ -167,9 +167,6 @@ test('before the move: the settings read from a link on the service\'s site; a r
   const card = await orgCard();
   await card.getByTestId('org-change').click();
   const setup = app.getByTestId('setup');
-  await setup.getByTestId('setup-action-replace').click();
-  await setup.getByTestId('setup-choice-org').click();
-  await setup.getByTestId('setup-how-url').click();
   await setup.getByTestId('setup-url').fill(`${former.origin}${SETTINGS_PATH}`);
   await setup.getByTestId('setup-next').click();
   const review = setup.getByTestId('setup-review');
@@ -190,10 +187,10 @@ test('before the move: the settings read from a link on the service\'s site; a r
   assert.deepEqual(scriptErrors, []);
 });
 
-test('the move: shown by Check for updates and by the service\'s own button (its address in red, its name, the link following it); applied once, the new site asked for', async () => {
+test('the move: shown by Refresh now and by the service\'s own button (its address in red, its name, the link following it); applied once, the new site asked for', async () => {
   former.setSettings(settingsAt(moved, 'New tracker', 8));
   moved.setSettings(settingsAt(moved, 'New tracker', 8));
-  // Check for updates: the link read on the former site; kept as they are this time.
+  // Refresh now: the link read on the former site; kept as they are this time.
   let card = await orgCard();
   await card.getByTestId('org-check-updates').click();
   let setup = app.getByTestId('setup');
@@ -254,7 +251,7 @@ test('the move: shown by Check for updates and by the service\'s own button (its
   assert.deepEqual(scriptErrors, []);
 });
 
-test('at its new site: its options, Check for updates, a plan received and its results sent, those kept before, a snapshot, a PO\'s figures and page, the tree; nothing asked of the former site', async () => {
+test('at its new site: its options, Refresh now, a plan received and its results sent, those kept before, a snapshot, a PO\'s figures and page, the tree; nothing asked of the former site', async () => {
   const formerCalls = apiCalls(former).length;
   const formerSettingsReads = former.callsTo(SETTINGS_PATH).length;
   page = await openTracker(moved);
@@ -265,7 +262,7 @@ test('at its new site: its options, Check for updates, a plan received and its r
   assert.equal(await p.getByTestId('pp-review-options').count(), 0, 'its options still confirmed');
   await p.close();
 
-  // Check for updates: the link and the service's own settings, both read at the new site.
+  // Refresh now: the link and the service's own settings, both read at the new site.
   const reads = moved.callsTo(SETTINGS_PATH).length;
   const card = await orgCard();
   await card.getByTestId('org-check-updates').click();

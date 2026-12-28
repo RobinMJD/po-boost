@@ -8,7 +8,7 @@ PO Boost is a browser extension that creates, follows and receives purchase orde
 
 PO Boost may process the following data in your browser profile:
 
-- The organization settings you load or type in: Talentia Finance's address and sign-in name, VDoc's address and the names of its purchase order application, and optional starter lists of categories, items and units.
+- The organization settings you load or type in: Talentia Finance's address and sign-in name, VDoc's address and the names of its purchase order application, and optional starter lists of categories, items and units. With a configuration link (1.96): the link, when it was last read, and, for encrypted settings, the key that opens them. That key stays in this browser profile's local storage: it is never in a backup, an export, the browser's sync or a message.
 - The purchase orders you prepare and send: supplier, description, amounts, analytic codes, notes, and the files you attach.
 - The receipts you enter or cancel: quantities, amounts and dates, and Talentia's words when it refuses a cancellation; the day rates you enter to count a purchase order in days.
 - Your own notes on purchase orders, and the shared notes on them (Talentia's texts of a purchase order), which PO Boost shows, and adds, changes or deletes in Talentia when you ask.
@@ -44,7 +44,7 @@ What PO Boost reads of Talentia and VDoc (purchase orders, owners, colleagues' n
 ## Data Sharing
 
 - PO Boost sends data only to the Talentia Finance and VDoc addresses in your organization settings, through your own session, when you use the feature concerned.
-- When you load organization settings from a link, PO Boost reads that one file, with your session on that site, without following a redirect, and never from a page of Talentia's or VDoc's applications; your browser asks you first.
+- When your organization settings come from a configuration link, PO Boost reads that one file, with your session on that site, without following a redirect, and never from a page of Talentia's or VDoc's applications; your browser asks you first. Since 1.96 it reads it again by itself: every 6 hours while the browser is open, at browser start when the last check is older, and after an update of PO Boost. Nothing about you or your work is sent with it. Settings that add a site, or share more with one, wait for your confirmation.
 - *Run diagnostics* (*Settings & help → Help*) shows its checks on screen only. **Copy report** puts a report for support on your clipboard, only when you click it, for you to give to whom you choose; PO Boost sends it nowhere. It says how each check went (outcome, time, counts, an error's kind and status), Talentia's product version, your browser's and PO Boost's versions, PO Boost's recent requests by name (never their address), the times of the recent connections and whether Finance's session changed at each, and whether Talentia and VDoc are on Talentia's cloud: no address, name, code, number or text of Talentia's.
 - An owner you save in Talentia is a text of the purchase order: everyone who can open the purchase order in Talentia reads it. So are linked purchase orders (1.70): their numbers, who linked them (code and name) and the day, written on each purchase order linked.
 - A chase message goes only where you paste or send it: its e-mail draft opens in your e-mail program without a recipient.
@@ -61,10 +61,10 @@ What PO Boost reads of Talentia and VDoc (purchase orders, owners, colleagues' n
 - `declarativeNetRequestWithHostAccess`: sets the Origin and Referer headers of PO Boost's own requests to Talentia and VDoc, so that they accept them as they accept their own pages. No web page's request is changed.
 - `cookies`: reads, in the browser, Talentia Finance's session cookies only to compute the one-way digest above.
 - `tabGroups`: puts the sign-in tabs PO Boost opens into a collapsed "PO Boost" group, in the background.
-- `alarms`: refreshes the counts on PO Boost's toolbar icon when they may change (a new day, counts growing old) and, only if you turn the reminder on, wakes PO Boost once a day at the time you chose; only if you turn sync between computers on, syncs once a day.
+- `alarms`: refreshes the counts on PO Boost's toolbar icon when they may change (a new day, counts growing old) and, only if you turn the reminder on, wakes PO Boost once a day at the time you chose; only if you turn sync between computers on, syncs once a day; with a configuration link, reads it again every 6 hours.
 - `notifications` (optional): asked for only when you turn that reminder on, and given back when you turn it off; it shows the reminder, built from the counts already in your browser; never in the demo. Nothing is sent anywhere.
 - `scripting` (1.75): runs PO Boost's page script on the sites of the services in your organization settings that you allowed, and only there (it needs that site's access below too). It runs on no other site.
-- Optional access to websites (`https://*/*`): asked, address by address, only for the Talentia and VDoc addresses of your organization settings, for a settings file's address while it is read, and (1.75) for a service's address when you click **Allow PO Boost on …** (you may decline; **Disconnect** gives it back). PO Boost has access to no website until you grant it.
+- Optional access to websites (`https://*/*`): asked, address by address, only for the Talentia and VDoc addresses of your organization settings, for the address of your configuration link, kept while that link is in use (1.96) and given back once it is replaced or removed, and (1.75) for a service's address when you click **Allow PO Boost on …** (you may decline; **Disconnect** gives it back). PO Boost has access to no website until you grant it.
 
 ## Sign-In
 
@@ -72,7 +72,7 @@ PO Boost never sees your passwords. To sign you in, it opens Talentia's or VDoc'
 
 ## User Control
 
-- *Settings & help → Organization* shows the organization settings in use and what they are made of, exports them, adds to or replaces them, and reads their links again (*Check for updates*, only when you click it).
+- *Settings & help → Organization* shows the organization settings in use and what they are made of, exports them, adds to or replaces them, says when their link was last read, and reads it again (**Refresh now**).
 - *Settings & help → Receipts* turns the counts on PO Boost's icon (on by default) and the reminder (off by default) on or off.
 - *Settings & help → Data & backups → Delete all PO Boost data* deletes everything PO Boost keeps, what the demo kept for the browser session included. Removing the extension deletes it too.
 - *Settings & help → Help → Run diagnostics → Copy report* copies the report above only when you click it, and only to your clipboard.

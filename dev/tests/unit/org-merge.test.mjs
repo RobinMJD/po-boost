@@ -4,7 +4,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseOrgSettings, exportOrgSettings, storedOrgSettings } from '../../../extension/lib/org-config.js';
 import {
-  parseOrgAddition, mergeOrgRaw, composeOrg, addLayer, layersOf, newSource, listKey, sourcesOfSection, linkSources, readableSources, sensitiveOrgChanges, sameSettings, MAX_SOURCES, followMovedServices,
+  parseOrgAddition, mergeOrgRaw, composeOrg, addLayer, layersOf, newSource, listKey, sourcesOfSection, linkSources, readableSources, sensitiveOrgChanges, sectionChanges, sameSettings, MAX_SOURCES, followMovedServices,
 } from '../../../extension/lib/org-merge.js';
 
 const base = {
@@ -221,5 +221,16 @@ describe('a service moved to another site (1.89.1)', () => {
     const stillUsed = settings({ ...at('https://new-tracker.example.com'), services: [{ ...base.services[0], origin: 'https://new-tracker.example.com' }, { ...service('other'), origin: 'https://tracker.example.com' }] });
     assert.deepEqual(followMovedServices(layers, before, stillUsed).moved, []);
     assert.deepEqual(followMovedServices(layers, before, settings({ ...base, services: [] })).moved, [], 'a service removed is not moved');
+  });
+});
+
+describe('what changes, part by part (1.96)', () => {
+  it('names each part added, changed or taken out, and nothing for a new revision alone', () => {
+    const settings = (over) => parseOrgSettings({ name: 'ACME', talentia: { url: 'https://acme.finance.talentiacloud.com', signInName: 'acme' }, ...over }, {}).settings;
+    const before = settings({ revision: 1, contact: 'settings@example.com' });
+    assert.deepEqual(sectionChanges(before, settings({ revision: 2, contact: 'settings@example.com' })), []);
+    const after = settings({ name: 'ACME Test', lineLists: [{ company: '999001', nature: 'OTHER', field: 'category', items: [{ code: 'C', label: 'Category' }] }] });
+    const found = Object.fromEntries(sectionChanges(before, after).map((x) => [x.section, x.state]));
+    assert.deepEqual(found, { name: 'changed', lineLists: 'new', contact: 'removed' });
   });
 });

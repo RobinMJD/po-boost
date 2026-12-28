@@ -4,13 +4,14 @@ PO Boost works from one set of **organization settings** (the format: [README](.
 
 ## Where settings come from
 
-At first start, and from *Settings & help → Organization → Add or replace settings…*, the setup asks in three steps:
+At first start, and from *Settings & help → Organization → Add or replace settings…*, the setup has two steps (1.96):
 
-1. **Start**: *My organization gave me settings* (recommended), *Try with made-up data* (the demo) or *Set it up myself* (the addresses typed in). From Settings & help, with settings in use, it first asks **Add on top** (the default) or **Replace all**.
-2. **Settings**: a **file**, a **link** or **pasted text** (512 KB at most each), one at a time; or the addresses typed in.
-3. **Check**: a summary of what will be used, every value below it, what would change marked (sensitive changes in red), then **Start** (first start), **Apply** or **Keep current** (Settings & help).
+1. **Settings**: the **configuration link** (`https://`), the main way. Under **Other ways**: a file, copied text (512 KB at most each), the addresses typed in, or the demo. Encrypted settings, wherever they come from, ask for their key next.
+2. **Check**: the organization and revision, whether the settings are encrypted and signed and whether they update by themselves, the addresses used, what turns on (first start) or what changes, with every value folded under *All the details*. Then **Start** (first start), **Apply** or **Keep current** (Settings & help).
 
-Nothing is used before step 3 is confirmed, and the browser is asked for the Talentia and VDoc addresses only then.
+With settings in use, the review offers **Replace all** or **Add on top** for whole settings; settings holding only some parts (a service's, say) are always added on top. PO Boost never shows the settings' raw text: pasted text says what was recognised, or what is wrong.
+
+Nothing is used before the review is confirmed, and the browser is asked for the Talentia and VDoc addresses only then.
 
 ## Settings in layers
 
@@ -18,7 +19,7 @@ Nothing is used before step 3 is confirmed, and the browser is asked for the Tal
 
 | Part | Rule |
 |---|---|
-| `name`, `revision`, `invoiceLinks` (1.81), `articleGuide` (1.88) | Replaced as a whole when the added settings give them. An article guide is one published version: rows of two versions are never mixed, the latest source giving it wins. |
+| `name`, `revision`, `contact` (1.96), `invoiceLinks` (1.81), `articleGuide` (1.88) | Replaced as a whole when the added settings give them. An article guide is one published version: rows of two versions are never mixed, the latest source giving it wins. |
 | `talentia`, `vdoc`, `receipts` | Field by field: only the fields the added settings give replace those in use (`talentia.signInName` alone, say). `vdoc.labels` (1.81) is replaced as a whole. |
 | `budgets` (1.80) | Field by field at its first level: `lineRef`, `vdoc`, each replaced as a whole when given. |
 | `companion` | Field by field at its first level: `protocol`, `name`, `url`, `apiBase`, `auth`, `features`, `scope`, each replaced as a whole when given. |
@@ -46,9 +47,107 @@ Shown in red in the review, counted above it, before anything is used: Talentia'
 
 The settings in use remember their sources, in this browser only: `{ id, kind: file | link | paste | manual | demo | service, label, url (a link's, or a service's path), service (a service's id), role: base | added, at }`, and which source set each value (each Talentia, VDoc, receipts and companion field, each starter list, each service). *Settings & help → Organization* lists them (**Made of**, numbered, each with its date in `yyyy-MM-dd` and whether it can be checked for updates, as the setup's summary does), says beside each part which file or link it came from once there are several, and *Settings & help → Organization → Services* names the source of each service's values. **Export the settings file** writes the result as one file, without its sources.
 
-## Updates
+## Updates: the configuration link (1.96)
 
-**Check for updates** (*Settings & help → Organization*, shown when a source is a link or a service's page) reads every link again, in order (the base, then those added), the browser asked once for their sites, never through a redirect, never a page of Talentia's or VDoc's applications. The merged result is shown in **one** review (Apply / Keep current); a link that cannot be read is named and keeps its last settings. Settings a service gave from its page (1.75, `refreshSettings`: source *{service}'s page*) are read again through that service's signed-in tab, never anonymously; a service not connected then is named and keeps its last settings. A link on the site of a connected service that moves to another site (its `origin` changed, its `id` the same) follows it once the new settings are applied: same path, new site, said in the review (1.89.1, [a service that moves](companion.md#services-format-2-po-boost-174)). A file or pasted text cannot be read again: add it again to update it. Nothing is read in the background: only when the user clicks.
+PO Boost reads every link of the settings in use again by itself, in order (the base, then those added on top):
+
+- **every 6 hours** while the browser is open (after 30 minutes when the network failed);
+- **when the browser starts**, if the last check is older than that;
+- **after each PO Boost update**, because a new version may know settings the previous one skipped;
+- on **Refresh now** (*Settings & help → Organization*).
+
+One refresh runs at a time, whatever the number of tabs. Links are read with the user's session on their site, never through a redirect, never from a page of Talentia's or VDoc's applications. Only what came from that link is replaced: settings added on top stay. A link that cannot be read keeps its last settings.
+
+PO Boost keeps the browser's permission for the sites of the links in use, and gives it back once a link is replaced or removed. A link added before 1.96 no longer has that permission: a popup asks for one click to allow it.
+
+### What applies by itself
+
+| Read from the link | What happens |
+|---|---|
+| A change that adds no address and shares nothing more | Applied. Open pages say *New organization settings are ready* with **Reload**; a page left hidden for 5 minutes with nothing being typed or done reloads itself. Nothing reloads under a form, a dialog or work in progress. |
+| Another address for Talentia or VDoc, another site for invoice links, a service or companion added, or changed in its address, sign-in, features or scope | Not applied: the user reviews and confirms it. Until then the settings in use stay as they are. |
+| A lower `revision` than the one in use | Not applied by itself; **Refresh now** offers it for review. |
+| A clear file where a signed one was read before | Refused. Adding the link again by hand accepts it, with a warning. |
+| A file no kept key opens | A popup asks for the new key, says why, and that the settings in use keep working but no longer update without it. |
+
+*Settings & help → Organization* shows for each link when its settings were last loaded, when it was last checked, the next check, what went wrong and what to do.
+
+Settings from a file, copied text or typed addresses cannot be read again. PO Boost suggests asking for the link (and its key), at most once every 30 days, and *Settings & help → Organization* says it permanently.
+
+Popups about the link come one at a time, never within a day of another one (the one about [settings not set up](#settings-not-set-up-195) included, which then carries the advice about the link), and come back after 7 days while something is still needed.
+
+### Contact, new link and next key
+
+Three optional fields help whoever manages the settings:
+
+```json
+{
+  "version": 2,
+  "revision": 12,
+  "contact": "settings@example.com",
+  "updates": {
+    "link": "https://settings.example.com/po-boost.json",
+    "nextKey": "POB1…"
+  }
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `contact` | An e-mail address or an `https://` page: popups then show a **Contact** button instead of *ask whoever manages PO Boost*. |
+| `updates.link` | The settings moved: PO Boost reads the new link, and switches to it only once that worked. Until then the present link stays in use. A new link on another site needs one click, because the browser requires it. Publish the settings at the new link first, then add this field at the old one, and leave the old file there until everyone has moved. |
+| `updates.nextKey` | The users' key of the next key pair, for encrypted settings only: see below. |
+
+`updates` belongs to the file at the link: it is never shown, exported or merged.
+
+### Encrypted settings
+
+A settings file is either clear JSON, as before, or encrypted **and** signed. PO Boost tells them apart by itself.
+
+- **Your key file** (`po-boost-owner-key`) encrypts and signs. Keep it safe and share it with nobody. Without it you cannot publish with that key again.
+- **The users' key** (`POB1…`, one line of 164 characters) opens the settings and checks who signed them. It cannot sign: someone who has it cannot publish settings PO Boost would accept. Give it with the link, by another way if you can.
+
+The users' key is asked once per computer and kept in this browser's local storage only (`orgLinks`). It is never in a backup, an exported settings file, the sync between computers, a log or a message. Encryption protects the file where it is published. It does not protect the settings from someone who can use the computer.
+
+**Changing the key without asking anyone.** Publish the file for the current and the next key pair, with the next users' key inside (*Create the next key*, or `--next`). Each PO Boost keeps the next key when it refreshes. Once everyone has refreshed, publish for the next pair only. Someone who missed that period is asked for the new key.
+
+**Cutting a key off at once** (it leaked): publish for a new pair only. Every user is asked for the new key, and keeps the current settings meanwhile.
+
+### Preparing the file
+
+*Settings & help → Organization → Prepare the settings file* makes it in the browser and sends nothing: start from the settings in use or a file, set the revision, contact and new link, choose *Encrypted and signed* or *Clear text*, create or open your keys, then **Make and check the file**, which opens the result as users will before it is saved.
+
+For automated publishing, the same from the command line (Node.js 24):
+
+```bash
+node dev/scripts/settings-file.mjs keys  --out <folder>
+node dev/scripts/settings-file.mjs seal  --in settings.json --owner <owner key file> --out po-boost.json --revision 12
+node dev/scripts/settings-file.mjs seal  --in settings.json --owner <owner key file> --next <next owner key file> --out po-boost.json
+node dev/scripts/settings-file.mjs clear --in settings.json --out po-boost.json
+node dev/scripts/settings-file.mjs check --in po-boost.json --key <users' key file>
+```
+
+`--owner env:NAME` reads the owner key from an environment variable, for a pipeline's secret. `--contact` and `--link` set those fields (an empty value removes them). Keys are written to files, never printed. The link must answer the file itself, without a redirect.
+
+### The encrypted file's format
+
+```json
+{
+  "format": "po-boost-sealed-settings",
+  "version": 1,
+  "cipher": "ECDH-P256+HKDF-SHA-256+AES-256-GCM",
+  "signature": "ECDSA-P256-SHA-256",
+  "iv": "…",
+  "data": "…",
+  "keys": [{ "id": "…", "epk": "…", "iv": "…", "key": "…", "sig": "…" }]
+}
+```
+
+The settings are encrypted once with a random AES-256 key. That key is encrypted for each key pair (1 to 10) with a one-time ECDH key. Each pair signs the whole file but the signatures, checked before anything is decrypted. An unknown `version` or algorithm is refused. Everything uses the browser's own WebCrypto (`lib/org-envelope.js`), no library. Values are in base64url; the pair's `id` is the first 8 bytes of the SHA-256 of its signature-checking key.
+
+### Services' pages, and services that move
+
+Settings a service gave from its page (1.75, `refreshSettings`: source *{service}'s page*) are read again only on **Refresh now**, through that service's signed-in tab, never anonymously; a service not connected then is named and keeps its last settings. A link on the site of a connected service that moves to another site (its `origin` changed, its `id` the same) follows it once the new settings are applied: same path, new site, said in the review (1.89.1, [a service that moves](companion.md#services-format-2-po-boost-174)).
 
 ## Settings not set up (1.95)
 

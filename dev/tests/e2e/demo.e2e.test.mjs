@@ -4,7 +4,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
-import { openPoBoost } from '../helpers/e2e.mjs';
+import { openPoBoost, otherWays } from '../helpers/e2e.mjs';
 
 let context;
 let app;
@@ -32,7 +32,7 @@ after(async () => {
 test('the demo: made-up purchase orders from the built-in copy of Talentia and VDoc, said everywhere, nothing sent anywhere', async () => {
   const setup = app.getByTestId('setup');
   await setup.waitFor();
-  await setup.getByTestId('setup-choice-demo').click();
+  await (await otherWays(setup)).getByTestId('setup-choice-demo').click();
   const review = setup.getByTestId('setup-review');
   await review.waitFor();
   assert.equal(await review.getByTestId('setup-s-talentia').innerText(), 'Demo with made-up data');

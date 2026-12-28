@@ -5,7 +5,8 @@
 // Format 2 (1.69) adds the settings' `revision` and an optional companion service (`companion`, docs/companion.md): the
 // organization's own service PO Boost exchanges receipt plans and snapshots with, as files for now. Format 1 stays valid
 // and means no companion. 1.74 adds `services[]` (lib/services.js): the services PO Boost may work with, each with what it
-// is allowed to do; the 1.69 `companion` block is read as one of them.
+// is allowed to do; the 1.69 `companion` block is read as one of them. 1.96 adds `contact` (who to ask about the settings)
+// and `updates` (where the next settings are, and the key that opens them), which is never part of the settings kept.
 import { servicesFrom, exportService } from './services.js';
 import { riskyPattern } from './safe-regex.js';
 import { validDayRateRange } from './companion-days.js';
@@ -16,6 +17,10 @@ export const ORG_FORMAT = 'po-boost-organization';
 export const ORG_VERSION = 2;
 // A settings file is small: larger is not one.
 export const MAX_ORG_BYTES = 512 * 1024;
+
+// The users' key (1.96, lib/org-envelope.js), as `updates.nextKey` holds it.
+const USER_KEY_RE = /^POB1[A-Z2-7]{160}$/;
+const MAIL_RE = /^[^\s@<>()[\]\\,;:"?&%#/]{1,64}@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$/;
 
 const NAME_RE = /^[A-Za-z0-9._-]{1,80}$/;
 const SIGN_IN_RE = /^[A-Za-z0-9._-]{1,40}$/;
@@ -98,6 +103,44 @@ export function settingsLinkOf(raw, { insecure = false } = {}) {
   }
   if (APP_ROOTS.has(appRootOf(url.pathname))) return { problem: { key: 'org.err.urlApp' } };
   return { url };
+}
+
+// Who to ask about the settings (1.96): an e-mail address, or an https page or chat. Null when not given.
+function contactOf(raw, problems) {
+  if (raw == null || raw === '') return null;
+  const value = text(raw, 500);
+  if (value && contactHref(value)) return value;
+  problems.push({ key: 'org.err.contact', path: 'contact' });
+  return null;
+}
+export function contactHref(value) {
+  const v = String(value ?? '');
+  if (MAIL_RE.test(v)) return `mailto:${v}`;
+  try {
+    const u = new URL(v);
+    return u.protocol === 'https:' && !u.username && !u.password && plainHost(u.hostname) ? u.toString() : '';
+  } catch {
+    return '';
+  }
+}
+
+// What a settings file says of the ones after it (1.96): `link`, the link that replaces the one it was read from; `nextKey`,
+// the users' key that will open the files to come. Read by the refresh only (lib/org-refresh.js): never kept with the
+// settings, nor in what users export. Null when not given.
+export function updatesOf(raw, problems, { insecure = false } = {}) {
+  if (raw == null) return null;
+  if (typeof raw !== 'object' || Array.isArray(raw)) return problems.push({ key: 'org.err.updates', path: 'updates' }), null;
+  const out = {};
+  if (raw.link != null && raw.link !== '') {
+    const { url, problem } = settingsLinkOf(raw.link, { insecure });
+    if (problem || url.toString().length > 2000) problems.push({ key: 'org.err.updatesLink', path: 'updates.link' });
+    else out.link = url.toString();
+  }
+  if (raw.nextKey != null && raw.nextKey !== '') {
+    if (typeof raw.nextKey === 'string' && USER_KEY_RE.test(raw.nextKey)) out.nextKey = raw.nextKey;
+    else problems.push({ key: 'org.err.updatesKey', path: 'updates.nextKey' });
+  }
+  return out.link || out.nextKey ? out : null;
 }
 
 // Compared as people read them: accents, case and spacing aside (VDoc's states, lib/vdoc/settings.js).
@@ -197,7 +240,7 @@ function vdocOf(raw, problems, insecure) {
 }
 
 // `input`: the settings as a file or a link gives them (JSON text or the parsed object). `insecure`: http allowed
-// (development). Resolves to { settings } (normalized: what is stored) or { problems: [{ key, path, params }] } (i18n keys).
+// (development). Resolves to { settings } (normalized: what is stored), with { updates } when the file gives some, or { problems: [{ key, path, params }] } (i18n keys).
 export function parseOrgSettings(input, { source = null, insecure = false } = {}) {
   let raw = input;
   if (typeof input === 'string') {
@@ -237,6 +280,8 @@ export function parseOrgSettings(input, { source = null, insecure = false } = {}
   const budgets = budgetsOf(raw.budgets, problems, vdoc);
   const invoiceLinks = invoiceLinksOf(raw.invoiceLinks, problems, [address?.origin, vdoc?.url]);
   const articleGuide = articleGuideOf(raw.articleGuide, problems);
+  const contact = contactOf(raw.contact, problems);
+  const updates = updatesOf(raw.updates, problems, { insecure });
   const services = servicesFrom(raw.services, problems, {
     addressOf: (v) => addressOf(v, { insecure }), pathOf: apiBaseOf, scopeOf: scopeFrom, companion: raw.companion != null,
     forbidden: [address?.origin, vdoc?.url].filter(Boolean),
@@ -248,8 +293,9 @@ export function parseOrgSettings(input, { source = null, insecure = false } = {}
       format: ORG_FORMAT, version: v2 ? 2 : 1, name: name || '', talentia: { url: address.origin, signInName }, vdoc, lineLists,
       ...(revision != null ? { revision } : {}), ...(companion ? { companion } : {}), ...(receipts ? { receipts } : {}), ...(services ? { services } : {}),
       ...(budgets ? { budgets } : {}), ...(invoiceLinks ? { invoiceLinks } : {}),
-      ...(articleGuide ? { articleGuide } : {}), source: sourceOf(source),
+      ...(articleGuide ? { articleGuide } : {}), ...(contact ? { contact } : {}), source: sourceOf(source),
     },
+    ...(updates ? { updates } : {}),
   };
 }
 
@@ -608,6 +654,7 @@ export function exportOrgSettings(settings) {
   const out = { format: ORG_FORMAT, version: v2 ? 2 : 1 };
   if (settings.revision != null) out.revision = settings.revision;
   if (settings.name) out.name = settings.name;
+  if (settings.contact) out.contact = settings.contact;
   out.talentia = { url: settings.talentia.url, signInName: settings.talentia.signInName };
   if (settings.vdoc) out.vdoc = Object.fromEntries(Object.entries(settings.vdoc).filter(([, v]) => v !== ''));
   if (settings.lineLists?.length) {

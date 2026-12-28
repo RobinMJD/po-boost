@@ -284,3 +284,26 @@ describe('the article guide (1.88)', () => {
     assert.equal(bad(guide({ articles: Array.from({ length: 50 }, () => row('')) })).length, 10, 'a few problems said, not every row');
   });
 });
+
+describe('the owner contact and what a file says of the next ones (1.96)', () => {
+  const paths = (r) => (r.problems || []).map((p) => `${p.key} ${p.path}`);
+  const KEY = `POB1${'A'.repeat(160)}`;
+  it('reads an address or an https page, and keeps the contact in what is exported', () => {
+    for (const contact of ['owner@example.com', 'https://chat.example.test/po-boost']) {
+      const { settings } = parseOrgSettings({ ...minimal, contact });
+      assert.equal(settings.contact, contact);
+      assert.equal(exportOrgSettings(settings).contact, contact);
+    }
+    for (const contact of ['Someone', 'http://chat.example.test', 'javascript:alert(1)', 'https://u:p@example.com', ['a@example.com']]) {
+      assert.deepEqual(paths(parseOrgSettings({ ...minimal, contact })), ['org.err.contact contact']);
+    }
+  });
+
+  it('gives the new link and the next key beside the settings, never in them', () => {
+    const read = parseOrgSettings({ ...minimal, updates: { link: 'https://new.example.test/s.json', nextKey: KEY } });
+    assert.deepEqual(read.updates, { link: 'https://new.example.test/s.json', nextKey: KEY });
+    assert.ok(!JSON.stringify([read.settings, exportOrgSettings(read.settings)]).includes('POB1'));
+    assert.deepEqual(paths(parseOrgSettings({ ...minimal, updates: 'x' })), ['org.err.updates updates']);
+    assert.deepEqual(paths(parseOrgSettings({ ...minimal, updates: { link: 'https://vdoc.example.test/vdoc/easysite/x', nextKey: 'POB1' } })), ['org.err.updatesLink updates.link', 'org.err.updatesKey updates.nextKey']);
+  });
+});

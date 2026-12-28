@@ -466,7 +466,7 @@ test('new settings from the service\'s page: reviewed before and after, recorded
   await page.getByTestId('trk-send-settings').click();
   const setup = app.getByTestId('setup');
   await setup.getByTestId('setup-review').waitFor({ timeout: 20000 });
-  assert.match(await setup.getByTestId('setup-s-source-line').nth(1).innerText(), /^2\. Added: Example tracker's page · \d{4}-\d{2}-\d{2}$/);
+  assert.match(await setup.getByTestId('setup-details').getByTestId('setup-r-source-line').nth(1).textContent(), /^2\. Added: Example tracker's page · \d{4}-\d{2}-\d{2}$/);
   await setup.getByTestId('setup-use').click();
   await page.waitForFunction(() => document.body.dataset.result === 'done:Settings applied', null, { timeout: 20000 });
   await app.waitForLoadState('load');

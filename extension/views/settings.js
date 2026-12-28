@@ -26,8 +26,8 @@ import { notesMapOf } from '../lib/po-notes.js';
 import { followupsOf } from '../lib/followups.js';
 import { RENEW_BEFORE_DAYS, RENEW_AFTER_DAYS, RENEW_USED } from '../lib/renew.js';
 import { exportOrgSettings, formatOrgSettings, isTalentiaCloud, isVdocCloud } from '../lib/org-config.js';
-import { openSetup, orgRows, companionRows, reviewUpdates } from './setup.js';
-import { readableSources } from '../lib/org-merge.js';
+import { openSetup, orgRows, companionRows } from './setup.js';
+import { linksBlock } from '../ui/org-updates.js';
 import { orgStatusCard } from '../ui/org-notice.js';
 import { downloadBlob } from '../ui/exports.js';
 import { reconcileOrigins } from '../lib/host-access.js';
@@ -1091,8 +1091,8 @@ export function renderSettings(ctx, root) {
   };
 }
 
-// The organization settings in use (lib/org-config.js, 1.64): shown, given to colleagues as a file, loaded again from
-// their link, or changed through the setup (views/setup.js).
+// The organization settings in use (lib/org-config.js, 1.64): shown, kept up to date from their link (ui/org-updates.js),
+// given to colleagues as a file, or changed through the setup (views/setup.js).
 function organizationCard(ctx) {
   const org = ctx.config.org;
   const card = h('div', { class: 'card', 'data-testid': 'org-card' });
@@ -1106,21 +1106,16 @@ function organizationCard(ctx) {
       toast(t('org.exported'), 'ok', 7000);
     },
   }, icon('download', { size: 16 }), t('org.export'));
-  // Check for updates (1.74): every link the settings were made of read again (the browser asked as this click allows: no
-  // await before), one review of what changes.
-  const links = org && !org.demo ? readableSources(org) : [];
-  const updateBtn = h('button', {
-    type: 'button', class: 'btn', 'data-testid': 'org-check-updates',
-    onclick: busyClick(() => reviewUpdates(org)),
-  }, icon('refresh', { size: 16 }), t('org.checkUpdates'));
   const changeBtn = h('button', { type: 'button', class: `btn${org?.demo ? ' primary' : ''}`, 'data-testid': 'org-change', onclick: () => openSetup({ current: org }) },
     icon(org?.demo ? 'building' : 'edit', { size: 16 }), t(org?.demo ? 'org.setUp' : 'org.addReplace'));
   card.append(...[
     h('h3', null, icon('building'), t('st.org')),
     h('p', null, t(org?.demo ? 'st.orgDemo' : 'st.orgText')),
+    // The configuration links first (1.96): when they were read, what they need, Refresh now.
+    org && !org.demo ? linksBlock(org) : null,
     rows.length ? h('div', { class: 'kv', 'data-testid': 'org-kv' }, ...rows) : null,
-    links.length ? h('p', { class: 'help', 'data-testid': 'org-links-note' }, tn('org.linksNote', links.length)) : null,
-    h('div', { class: 'bk-actions' }, links.length ? updateBtn : null, changeBtn, org && !org.demo ? exportBtn : null),
+    h('div', { class: 'bk-actions' }, changeBtn, org && !org.demo ? exportBtn : null,
+      org && !org.demo ? h('a', { class: 'btn ghost', href: '#publish', 'data-testid': 'org-publish' }, icon('lock', { size: 16 }), t('pub.open')) : null),
   ].filter(Boolean));
   return card;
 }

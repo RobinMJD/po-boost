@@ -3,11 +3,14 @@
 import { describe, it, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { patternOf, reconcileOrigins } from '../../../extension/lib/host-access.js';
-import { parseOrgSettings, MAX_ORG_BYTES } from '../../../extension/lib/org-config.js';
+import { MAX_SEALED_BYTES } from '../../../extension/lib/org-envelope.js';
 
-// The setup's link reading (views/setup.js), which imports PO Boost's start (org.js): read without settings here.
-const { readOrgLink, checkForUpdates } = await import('../../../extension/views/setup.js');
-const { newSource } = await import('../../../extension/lib/org-merge.js');
+// The links' reading (ui/org-links.js, ui/org-updates.js), which imports PO Boost's start (org.js): read without settings here.
+const { readSettingsLink, letGoUnused } = await import('../../../extension/ui/org-links.js');
+const { readServiceLayers } = await import('../../../extension/ui/org-updates.js');
+// A site let go after a refusal is, once the answer is given.
+const settled = async (reading) => { const read = await reading; await new Promise((r) => { setTimeout(r, 5); }); return read; };
+const { newSource, composeOrg } = await import('../../../extension/lib/org-merge.js');
 
 // chrome.permissions as the browser answers: `granted` the patterns allowed, `required` those of the manifest.
 function fakeChrome({ granted = [], required = [], refuse = [] } = {}) {
@@ -86,10 +89,12 @@ describe('host access: a settings link', () => {
     calls = { requested: [], removed: [], fetched: [] };
     globalThis.chrome = {
       permissions: {
+        contains: async ({ origins }) => origins.every((o) => calls.requested.includes(o)),
+        getAll: async () => ({ origins: calls.requested.filter((o) => !calls.removed.includes(o)) }),
         request: async ({ origins }) => { calls.requested.push(...origins); return grant; },
         remove: async ({ origins }) => { calls.removed.push(...origins); return true; },
       },
-      storage: { local: { get: async (key) => (saved ? { [key]: saved } : {}) } },
+      storage: { local: { get: async () => (saved ? { orgSettings: saved } : {}) } },
     };
     globalThis.fetch = async (url, init) => { calls.fetched.push([url, init]); return answer(url, init); };
   }
@@ -103,23 +108,23 @@ describe('host access: a settings link', () => {
   it('refuses a page of Talentia or VDoc on any site, or a wildcard, before asking for anything', async () => {
     fakeBrowser({ answer: () => ok(file()) });
     for (const raw of ['https://acme.finance.talentiacloud.com/talentiafinance/x?cancel=1', 'https://intranet.example.com/VDoc/x', 'https://intranet.example.com/%74alentiaAdmin/']) {
-      assert.deepEqual((await readOrgLink(raw)).problems.map((p) => p.key), ['org.err.urlApp'], raw);
+      assert.deepEqual((await settled(readSettingsLink(raw))).problems.map((p) => p.key), ['org.err.urlApp'], raw);
     }
-    assert.deepEqual((await readOrgLink('https://*.example.com/s.json')).problems.map((p) => p.key), ['org.err.url']);
+    assert.deepEqual((await settled(readSettingsLink('https://*.example.com/s.json'))).problems.map((p) => p.key), ['org.err.url']);
     assert.deepEqual(calls, { requested: [], removed: [], fetched: [] });
   });
 
   it('never follows a redirect, says so, and lets the site go', async () => {
     fakeBrowser({ answer: () => ({ type: 'opaqueredirect', ok: false, status: 0, redirected: false, url: LINK, headers: new Headers(), text: async () => '' }) });
-    assert.deepEqual((await readOrgLink(LINK)).problems.map((p) => p.key), ['org.err.urlRedirect']);
+    assert.deepEqual((await settled(readSettingsLink(LINK))).problems.map((p) => p.key), ['org.err.urlRedirect']);
     assert.equal(calls.fetched[0][1].redirect, 'manual');
     assert.equal(calls.fetched[0][1].credentials, 'include', 'an intranet page, with the user\'s session there');
     assert.deepEqual([calls.requested, calls.removed], [[`${SITE}/*`], [`${SITE}/*`]]);
     // Whatever the browser did: an answer from elsewhere is not the file's.
     fakeBrowser({ answer: () => ok(file(), 'https://acme.finance.talentiacloud.com/talentiafinance/x') });
-    assert.deepEqual((await readOrgLink(LINK)).problems.map((p) => p.key), ['org.err.urlRedirect']);
+    assert.deepEqual((await settled(readSettingsLink(LINK))).problems.map((p) => p.key), ['org.err.urlRedirect']);
     fakeBrowser({ answer: () => ({ ...ok(file()), redirected: true }) });
-    assert.deepEqual((await readOrgLink(LINK)).problems.map((p) => p.key), ['org.err.urlRedirect']);
+    assert.deepEqual((await settled(readSettingsLink(LINK))).problems.map((p) => p.key), ['org.err.urlRedirect']);
   });
 
   it('reads no more of an answer than settings can be, Content-Length said or not (1.81)', async () => {
@@ -130,40 +135,35 @@ describe('host access: a settings link', () => {
       cancel() { cancelled = true; },
     }));
     fakeBrowser({ answer: endless });
-    assert.deepEqual((await readOrgLink(LINK)).problems.map((p) => p.key), ['org.err.tooLarge']);
+    assert.deepEqual((await settled(readSettingsLink(LINK))).problems.map((p) => p.key), ['org.err.tooLarge']);
     assert.equal(cancelled, true, 'the rest is not read');
-    assert.ok(pulled <= MAX_ORG_BYTES + 3 * 64 * 1024, `read ${pulled} bytes`);
+    assert.ok(pulled <= MAX_SEALED_BYTES + 3 * 64 * 1024, `read ${pulled} bytes`);
   });
 
   it('a link that needs signing in (401, 403) says to save the file and load it; other errors stay as they were (1.72)', async () => {
     for (const status of [401, 403]) {
       fakeBrowser({ answer: () => ({ type: 'basic', ok: false, status, redirected: false, url: LINK, headers: new Headers(), text: async () => '' }) });
-      assert.deepEqual((await readOrgLink(LINK)).problems, [{ key: 'org.err.signIn', params: { status } }], String(status));
+      assert.deepEqual((await settled(readSettingsLink(LINK))).problems, [{ key: 'org.err.signIn', params: { status } }], String(status));
     }
     fakeBrowser({ answer: () => ({ type: 'basic', ok: false, status: 404, redirected: false, url: LINK, headers: new Headers(), text: async () => '' }) });
-    assert.deepEqual((await readOrgLink(LINK)).problems.map((p) => p.key), ['org.err.fetch']);
+    assert.deepEqual((await settled(readSettingsLink(LINK))).problems.map((p) => p.key), ['org.err.fetch']);
   });
 
-  it('reads the file, then lets its site go unless settings name it, the ones saved since by another tab too', async () => {
+  it('reads the file and keeps its site until the choice is made, then only for the links and settings in use (1.96)', async () => {
     fakeBrowser({ answer: () => ok(file()) });
-    const read = await readOrgLink(LINK);
-    // As a settings file holds them (1.74: the layers settings are made of), with the link they came from.
+    const read = await settled(readSettingsLink(LINK));
     assert.equal(read.raw.talentia.url, 'https://acme.finance.talentiacloud.com');
-    assert.equal(read.url.toString(), LINK);
-    assert.deepEqual(calls.removed, [`${SITE}/*`]);
+    assert.equal(read.url, LINK);
+    assert.deepEqual(calls.removed, [], 'being reviewed');
+    await letGoUnused();
+    assert.deepEqual(calls.removed, [`${SITE}/*`], 'not used');
 
-    fakeBrowser({ answer: () => ok(file()) });
-    await readOrgLink(LINK, { keep: [SITE] });
-    assert.deepEqual(calls.removed, [], 'the settings in use');
-
-    fakeBrowser({ answer: () => ok(file(SITE)) });
-    await readOrgLink(LINK);
-    assert.deepEqual(calls.removed, [], 'the settings read');
-
-    const saved = parseOrgSettings(file(SITE)).settings;
+    // Settings saved from this link, by another tab too: its site is what the refresh in the background needs.
+    const saved = composeOrg([{ source: newSource('link', { role: 'base', url: LINK }), raw: JSON.parse(file()) }]).settings;
     fakeBrowser({ answer: () => ok(file()), saved });
-    await readOrgLink(LINK, { keep: ['https://old.example.com'] });
-    assert.deepEqual(calls.removed, [], 'the settings another tab saved meanwhile');
+    await settled(readSettingsLink(LINK));
+    await letGoUnused();
+    assert.deepEqual(calls.removed, []);
   });
 });
 
@@ -182,7 +182,8 @@ describe('Check for updates and a service whose settings refresh is denied (1.93
       tabs: { query: async () => { asked.push('tabs'); return []; }, get: async () => null },
       permissions: { contains: async () => true, request: async () => true, remove: async () => true },
     };
-    const read = await checkForUpdates({ sources: layers.map((l) => l.source), services: [service] }, { silent: true });
+    const read = await readServiceLayers({ services: [service] }, layers);
+    assert.deepEqual(read.layers, layers);
     assert.deepEqual(read.failures.map((f) => f.problems.map((p) => p.key)), [['org.refreshOff']]);
     assert.deepEqual(asked, []);
   });

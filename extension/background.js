@@ -13,6 +13,7 @@ import {
 } from './lib/service-state.js';
 import { createProfileSync } from './lib/profile-sync-run.js';
 import { UPDATE_KEYS, staleKeys } from './lib/update.js';
+import { createOrgRefresh, LINKS_KEY, REFRESH_ALARM } from './lib/org-refresh.js';
 
 const APP_URL = chrome.runtime.getURL('app.html');
 const INSECURE = CONFIG.environment === 'development' || CONFIG.insecure === true;
@@ -169,8 +170,10 @@ chrome.permissions.onRemoved.addListener(() => {
 
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area !== 'local') return;
-  // Other organization settings, or the demo: the counts were of another Talentia (the app counts again).
-  if (changes[ORG_KEY] && changes[ORG_KEY].oldValue !== undefined && !changes[BADGE_KEY]) chrome.storage.local.remove(BADGE_KEY).catch(() => {});
+  // Another Talentia, or the demo: the counts were not its (the app counts again). Other settings of the same one, read
+  // again from their link (1.96), leave them.
+  const talentiaOf = (v) => `${v?.demo === true} ${v?.talentia?.url || ''}`;
+  if (changes[ORG_KEY] && changes[ORG_KEY].oldValue !== undefined && talentiaOf(changes[ORG_KEY].oldValue) !== talentiaOf(changes[ORG_KEY].newValue) && !changes[BADGE_KEY]) chrome.storage.local.remove(BADGE_KEY).catch(() => {});
   if (changes[BADGE_KEY] || changes[SETTINGS_KEY] || changes[ORG_KEY]) followBadge();
 });
 
@@ -183,6 +186,27 @@ const installed = chrome.management.getSelf().then((info) => variantOf(info.inst
 async function showInstall() {
   if ((await installed) === 'local') await chrome.action.setIcon({ path: { ...LOCAL_ICONS } }).catch(() => {});
 }
+
+// ---------- the settings read again from their links (1.96, lib/org-refresh.js) ----------
+// Every 6 hours, as the browser starts when that is due, and after an update of PO Boost: checked each time this worker
+// starts (an update installed by chrome.runtime.reload() fires no onInstalled). Only sites the user allowed are read;
+// what changes the sites PO Boost connects to waits for the user. Open pages follow (ui/org-links.js).
+const orgRefresh = createOrgRefresh({
+  area: chrome.storage.local, permissions: { contains: (asked) => chrome.permissions.contains(asked) }, version: chrome.runtime.getManifest().version, insecure: INSECURE,
+});
+async function planRefresh() {
+  const at = await orgRefresh.nextAt();
+  if (at == null) await chrome.alarms.clear(REFRESH_ALARM);
+  else await chrome.alarms.create(REFRESH_ALARM, { when: Math.max(at, Date.now() + 60e3) });
+}
+const refreshSettings = () => orgRefresh.run().then(planRefresh).catch(() => {});
+chrome.alarms.onAlarm.addListener((alarm) => {
+  if (alarm.name === REFRESH_ALARM) refreshSettings();
+});
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === 'local' && (changes[ORG_KEY] || changes[LINKS_KEY])) planRefresh().catch(() => {});
+});
+refreshSettings();
 
 reopenAfterReload().catch(() => {});
 dropStaleUpdate().catch(() => {});
