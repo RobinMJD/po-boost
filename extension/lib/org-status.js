@@ -4,6 +4,9 @@
 // announcing it twice.
 // Status: 'on' configured; 'off' the features don't work; 'limited' they work partly; 'default' PO Boost's own values or
 // Talentia's lists apply (never announced).
+// `feature`: the feature it serves; `onlyWith`: announced only while the user has that one on (the others serve more
+// than their feature: VDoc also gives the PO PDF with approvals off).
+import { isOn } from './features.js';
 
 // The receipt defaults a user sees (askReason and dayRateRange serve the companion's receipt plans only).
 const RECEIPT_FIELDS = ['fiscalYearStart', 'yearEndDay', 'validationDay'];
@@ -15,7 +18,7 @@ export const ORG_ITEMS = Object.freeze([
   // The invoices table (1.95): the PO PDF of POs VDoc's order list does not show.
   { id: 'vdocInvoices', icon: 'fileText', feature: 'approvals', needs: 'vdoc', status: (org) => (org.vdoc.invoices ? 'on' : 'limited') },
   // What that table says of payments (1.98): invoiced and paid in Budgets, and the payment options of Settings.
-  { id: 'vdocPayments', icon: 'wallet', needs: 'vdoc', status: (org) => (org.vdoc.invoices?.payments ? 'on' : 'off') },
+  { id: 'vdocPayments', icon: 'wallet', needs: 'vdoc', onlyWith: 'budgets', status: (org) => (org.vdoc.invoices?.payments ? 'on' : 'off') },
   { id: 'budgetIds', icon: 'target', status: (org) => (org.budgets?.lineRef?.pattern ? 'on' : 'limited') },
   { id: 'invoiceLinks', icon: 'external', status: (org) => (org.invoiceLinks?.length ? 'on' : 'off') },
   { id: 'articleGuide', icon: 'book', status: (org) => (org.articleGuide?.articles?.length ? 'on' : 'off') },
@@ -31,7 +34,8 @@ export function orgStatus(org) {
   return ORG_ITEMS.filter((item) => !item.needs || org[item.needs]).map((item) => ({ ...item, status: item.status(org) }));
 }
 
-export const missingSettings = (org) => orgStatus(org).filter((x) => x.status === 'off' || x.status === 'limited');
+export const missingSettings = (org, settings) => orgStatus(org)
+  .filter((x) => (x.status === 'off' || x.status === 'limited') && (!x.onlyWith || isOn(settings, x.onlyWith)));
 
 // Whether these settings have anything beyond Talentia's address.
 export const hasOrgExtras = (org) => !!(org?.vdoc || org?.budgets || org?.invoiceLinks?.length || org?.articleGuide || org?.attributes || org?.receipts

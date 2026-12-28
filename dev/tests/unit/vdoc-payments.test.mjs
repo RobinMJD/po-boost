@@ -19,6 +19,7 @@ const row = (over = {}) => ({ po: '999001', number: 'INV-TEST-1', path: '', supp
 describe("VDoc's invoice payments", () => {
   it('reads amounts and dates as the table writes them', () => {
     assert.deepEqual(['1 234,56', '1,234.56', '1.234.567', '(12.50)', '-3', 'EUR 9', 'n/a', ''].map(paymentNumber), [1234.56, 1234.56, 1234567, -12.5, -3, 9, null, null]);
+    assert.deepEqual(['1,234', '12.345', '(1,234)', '19 440,00', '0,500', '1234,567', 1234.567].map(paymentNumber), [1234, 12345, -1234, 19440, 0.5, 1234.567, 1234.567]);
     assert.deepEqual(['05/01/2026', '31/02/2026', '2026-01-05', ''].map(paymentDate), ['2026-01-05', null, null, null]);
   });
 
@@ -81,11 +82,28 @@ describe("VDoc's invoice payments", () => {
     const out = budgetInvoices({
       rows: [
         row({ amount: 400, paid: '2026-03-01' }), row({ amount: -40 }), row({ po: '999002' }), row({ po: '999003' }), row({ po: '999009' }), row({ po: '' }), row({ currency: 'USD' }),
+        row({ amount: null }),
       ],
       facts, allocate, fy: 2026, today: '2026-03-12',
     });
     assert.deepEqual([...out.lines], [[line, { invoiced: 90, paid: 100 }], [other, { invoiced: 270, paid: 300 }]]);
     assert.deepEqual(out.totals, { invoiced: 360, paid: 400, count: 2 });
-    assert.deepEqual(Object.values(out.unmatched).map((l) => l.length), [1, 1, 1, 1, 1]);
+    assert.deepEqual(Object.values(out.unmatched).map((l) => l.length), [1, 1, 1, 1, 1, 1]);
+  });
+
+  it("shares each invoice over its PO's lines of the invoice's own fiscal year", () => {
+    const line = { id: 'BL-00001' };
+    const later = { id: 'BL-00002' };
+    const allocate = () => ({ entries: [[line, 2026], [later, 2027]].map(([l, fy]) => ({ line: l, fy, share: 0.5, counted: { share: 0.5 } })) });
+    const read = (fy, rows, fyStart = 1) => budgetInvoices({ rows, facts: [{ number: '999001' }], allocate, fy, fyStart, today: '2026-03-12' });
+    const rows = [row({ amount: 300 }), row({ amount: 100, paid: '2026-03-01' })];
+    assert.deepEqual([...read(2026, rows).lines], [[line, { invoiced: 400, paid: 100 }]]);
+    const next = read(2027, rows);
+    assert.deepEqual([[...next.lines], next.unmatched.otherYear.length], [[], 2]);
+    // "2026/27" for a year from April; a year the table's form can't tell is shared over the whole PO, as is one
+    // the PO has no line for.
+    assert.deepEqual(read(2026, [row({ fy: '2026/27' })], 4).totals.invoiced, 100);
+    assert.deepEqual(read(2026, [row({ fy: '2027' })], 4).totals.invoiced, 50);
+    assert.deepEqual(read(2026, [row({ fy: '2025' })]).totals.invoiced, 50);
   });
 });

@@ -46,6 +46,9 @@ test('VDoc set up without its task table or approved step: limited, and listed',
   const without = read({ ...full, vdoc: { ...vdoc, invoices: noPayments } });
   assert.equal(statusOf(without).vdocPayments, 'off');
   assert.ok(ids(missingSettings(without)).includes('vdocPayments'), 'announced as missing');
+  for (const settings of [{ view: 'simple' }, { features: { budgets: false } }]) {
+    assert.ok(!ids(missingSettings(without, settings)).includes('vdocPayments'), 'not without Budgets');
+  }
   assert.equal(statusOf(read({ ...full, vdoc: { ...vdoc, mailWord: 'mail' } })).vdocMail, 'on');
 });
 

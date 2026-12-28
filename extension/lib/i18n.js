@@ -2226,7 +2226,8 @@ const en = {
   'pay.budget.why.unknownPo': '{n} of a PO that PO Boost does not know or count, or whose number two companies use ({amounts})',
   'pay.budget.why.noLine': '{n} of a PO on no budget line ({amounts})',
   'pay.budget.why.otherYear': '{n} of a PO on budget lines of another year ({amounts})',
-  'pay.budget.why.currency': '{n} in another currency or without an amount ({amounts})',
+  'pay.budget.why.currency': '{n} in another currency ({amounts})',
+  'pay.budget.why.amount': '{n} whose amount PO Boost cannot read',
 
   's.connecting': 'Connecting to Talentia…',
   's.connected': 'Connected to Talentia',
@@ -7029,7 +7030,8 @@ const fr = {
   'pay.budget.why.unknownPo': '{n} d’une commande que PO Boost ne connaît pas ou ne compte pas, ou dont deux sociétés utilisent le numéro ({amounts})',
   'pay.budget.why.noLine': '{n} d’une commande sur aucune ligne budgétaire ({amounts})',
   'pay.budget.why.otherYear': '{n} d’une commande sur des lignes budgétaires d’une autre année ({amounts})',
-  'pay.budget.why.currency': '{n} dans une autre devise ou sans montant ({amounts})',
+  'pay.budget.why.currency': '{n} dans une autre devise ({amounts})',
+  'pay.budget.why.amount': '{n} dont PO Boost ne peut pas lire le montant',
 
   's.connecting': 'Connexion à Talentia…',
   's.connected': 'Connecté à Talentia',

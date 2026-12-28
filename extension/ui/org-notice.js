@@ -82,7 +82,6 @@ async function announce(org, missing, connected) {
 export function watchForOrgNotice(ctx) {
   const org = ctx.config.org;
   if (!org || org.demo || !globalThis.chrome?.storage?.local) return;
-  const missing = missingSettings(org);
   watchForms();
   const connected = () => ctx.service.state.status === 'connected';
   // Looked at as the page opens, then each time a link was read.
@@ -95,7 +94,7 @@ export function watchForOrgNotice(ctx) {
     working = true;
     look = false;
     try {
-      if (!(await announce(org, missing, connected))) look = true;
+      if (!(await announce(org, missingSettings(org, ctx.settings), connected))) look = true;
     } catch { look = true; /* storage or lock refused: next time */ } finally {
       working = false;
     }

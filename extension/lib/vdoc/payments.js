@@ -12,16 +12,19 @@ const REQUIRED = ['supplierColumn', 'amountColumn', 'currencyColumn', 'dueDateCo
 
 const cellText = (v) => stripTags(String(v ?? '')).slice(0, 200);
 
-// "1 234,56", "1,234.56", "1.234.567" or "(12.50)": with both marks the last one is the decimal one, and a mark given
-// more than once separates thousands. Null when it is not a number.
+// "1 234,56", "1,234.56", "1.234.567", "1,234" or "(12.50)": with both marks the last one is the decimal one; a mark
+// given more than once, or once between 1 to 3 digits and exactly 3, separates thousands. A JSON number is kept as it
+// is. Null when it is not a number.
 export function paymentNumber(raw) {
+  if (typeof raw === 'number') return Number.isFinite(raw) ? raw : null;
   let s = cellText(raw).replace(/[\s\u00a0\u202f']|€|\$|£|[A-Za-z]{3}/g, '');
   const negative = /^\(.*\)$/.test(s) || s.startsWith('-') || s.endsWith('-');
   s = s.replace(/^[(-]+|[)-]+$/g, '');
   if (!/^\d[\d.,]*$/.test(s)) return null;
   const last = Math.max(s.lastIndexOf(','), s.lastIndexOf('.'));
   const mark = s[last];
-  const decimal = last >= 0 && (s.includes(mark === ',' ? '.' : ',') || s.indexOf(mark) === last) ? last : s.length;
+  const thousands = /^[1-9]\d{0,2}[.,]\d{3}$/.test(s);
+  const decimal = last >= 0 && !thousands && (s.includes(mark === ',' ? '.' : ',') || s.indexOf(mark) === last) ? last : s.length;
   const n = Number(`${s.slice(0, decimal).replace(/[.,]/g, '')}.${s.slice(decimal + 1) || 0}`);
   return Number.isFinite(n) ? (negative ? -n : n) : null;
 }
@@ -165,14 +168,26 @@ export function supplierDelays(rows, today) {
   return { suppliers: suppliers.sort((a, b) => b.average - a.average || b.count - a.count), count, left };
 }
 
-// Invoiced and paid on the budget lines, in `currency`: each PO's invoices shared over its lines as the PO is
-// (`allocate(fact)`, lib/budget-book.js), for the lines of fiscal year `fy`; `facts`: the POs counted. An invoice that
-// can't be placed on a line is counted in `unmatched`, never dropped: without a PO number, of a PO PO Boost does not
-// know, of a PO on no budget line or on lines of another year only, or in another currency.
-export function budgetInvoices({ rows, facts, allocate, fy, today, currency = 'EUR' }) {
+// An invoice's fiscal year as budgets name it (its first calendar year), `fyStart` being the first month of theirs:
+// "2026" for a January year, "2026/27" or "2026-2027" for another. Null when it can't be told (a single year of a year
+// spanning two may name either).
+export function invoiceYear(value, fyStart = 1) {
+  const s = String(value || '');
+  const pair = /(?<!\d)(20\d{2})\s*[/\-–]\s*(?:20)?(\d{2})(?!\d)/.exec(s);
+  if (pair) return fyStart > 1 && Number(pair[2]) === (Number(pair[1]) + 1) % 100 ? Number(pair[1]) : null;
+  const numbers = s.match(/\d+/g);
+  return fyStart === 1 && numbers?.length === 1 && /^20\d{2}$/.test(numbers[0]) ? Number(numbers[0]) : null;
+}
+
+// Invoiced and paid on the budget lines, in `currency`, for the lines of fiscal year `fy`; `facts`: the POs counted.
+// Each invoice is shared as its PO is (`allocate(fact)`, lib/budget-book.js) over the PO's entries of the invoice's own
+// fiscal year, or over all of them when it has none. An invoice that can't be placed on a line is counted in
+// `unmatched`, never dropped: without a readable amount or a PO number, of a PO PO Boost does not know, of a PO on no
+// budget line or on lines of another year only, or in another currency.
+export function budgetInvoices({ rows, facts, allocate, fy, fyStart = 1, today, currency = 'EUR' }) {
   const lines = new Map();
   const totals = { invoiced: 0, paid: 0, count: 0 };
-  const unmatched = { noPo: [], unknownPo: [], noLine: [], otherYear: [], currency: [] };
+  const unmatched = { noPo: [], unknownPo: [], noLine: [], otherYear: [], currency: [], amount: [] };
   const byNumber = new Map();
   for (const f of facts) {
     const n = String(f.number || '');
@@ -180,7 +195,8 @@ export function budgetInvoices({ rows, facts, allocate, fy, today, currency = 'E
   }
   const perPo = new Map();
   for (const r of rows) {
-    if (r.currency !== currency || r.amount == null) unmatched.currency.push(r);
+    if (r.amount == null) unmatched.amount.push(r);
+    else if (r.currency !== currency) unmatched.currency.push(r);
     else if (!r.po) unmatched.noPo.push(r);
     else if (!byNumber.get(r.po)) unmatched.unknownPo.push(r);
     else {
@@ -190,26 +206,31 @@ export function budgetInvoices({ rows, facts, allocate, fy, today, currency = 'E
   }
   for (const [po, invoices] of perPo) {
     const entries = allocate(byNumber.get(po)).entries;
-    const all = entries.reduce((n, e) => n + e.counted.share, 0);
-    if (!entries.some((e) => e.line) || !(all > 0)) {
-      unmatched.noLine.push(...invoices);
-      continue;
+    for (const r of invoices) {
+      const year = invoiceYear(r.fy, fyStart);
+      const own = year == null ? [] : entries.filter((e) => e.fy === year);
+      const over = own.length ? own : entries;
+      const all = over.reduce((n, e) => n + e.counted.share, 0);
+      if (!over.some((e) => e.line) || !(all > 0)) {
+        unmatched.noLine.push(r);
+        continue;
+      }
+      const here = over.filter((e) => e.fy === fy && e.line);
+      if (!here.length) {
+        unmatched.otherYear.push(r);
+        continue;
+      }
+      const paid = r.paid && r.paid <= today ? r.amount : 0;
+      for (const e of here) {
+        const u = lines.get(e.line) || { invoiced: 0, paid: 0 };
+        u.invoiced += (r.amount * e.share) / all;
+        u.paid += (paid * e.share) / all;
+        lines.set(e.line, u);
+        totals.invoiced += (r.amount * e.counted.share) / all;
+        totals.paid += (paid * e.counted.share) / all;
+      }
+      totals.count += 1;
     }
-    const invoiced = invoices.reduce((n, r) => n + r.amount, 0);
-    const paid = invoices.reduce((n, r) => n + (r.paid && r.paid <= today ? r.amount : 0), 0);
-    let here = false;
-    for (const e of entries) {
-      if (e.fy !== fy || !e.line) continue;
-      here = true;
-      const u = lines.get(e.line) || { invoiced: 0, paid: 0 };
-      u.invoiced += (invoiced * e.share) / all;
-      u.paid += (paid * e.share) / all;
-      lines.set(e.line, u);
-      totals.invoiced += (invoiced * e.counted.share) / all;
-      totals.paid += (paid * e.counted.share) / all;
-    }
-    if (here) totals.count += invoices.length;
-    else unmatched.otherYear.push(...invoices);
   }
   const round = (n) => Math.round(n * 100) / 100;
   for (const u of lines.values()) { u.invoiced = round(u.invoiced); u.paid = round(u.paid); }

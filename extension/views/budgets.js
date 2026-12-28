@@ -110,7 +110,9 @@ export function renderBudgets(ctx, root) {
       payments.load();
     }
     invoiced = has && payments?.state.rows
-      ? budgetInvoices({ rows: payments.state.rows, facts: facts().filter(countsForBudget), allocate: budgets.factAllocation, fy, today: todayIso() })
+      ? budgetInvoices({
+        rows: payments.state.rows, facts: facts().filter(countsForBudget), allocate: budgets.factAllocation, fy, fyStart: financeOf(ctx.settings).fyStart, today: todayIso(),
+      })
       : null;
     page.replaceChildren(...[
       head(v), notice(), progress(), has ? unread(v) : startCard(),
