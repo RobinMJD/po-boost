@@ -57,7 +57,7 @@ A text that fails its signature is **not verified**: its values are not shown no
 | `text` | contains, does not contain, exactly, starts with, a pattern |
 | `number` | between, equals, is not, at least, at most |
 | `date` | between, on, on or after, on or before; today, this week, month, quarter, year or fiscal year, last or next days, past, future |
-| `period` | covers, covers all of, does not cover, within, starts in, ends in, exactly, ends before, starts after; running now, finished, not started; within one calendar year or over several |
+| `period` | includes, includes all of, does not include any of, within, starts in, ends in, exactly, ends before, starts after; running now, finished, not started; within one calendar year or over several |
 | `yesno` | yes, no, not set |
 
 All have *empty* and *filled in*, then *not read yet* and *not verified*. A PO not read yet or not verified is never counted as empty, and only its own choice shows it. Periods are compared by their months, whatever the spelling: `2026 Q4` and `2026 Oct - 2026 Dec` are the same. See the [user guide](user-guide.md) for each choice, and for patterns.

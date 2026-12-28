@@ -288,6 +288,15 @@ test('every choice: a name, a filter that opens as the same choice, a sentence, 
   const say = (f) => filterSentence(ctx, cleanFilter(f), { env: { today: '2026-11-18', fyStart: 1 } }).replace(/\u00a0/g, ' ');
   assert.equal(say({ field: 'department', op: 'in', values: ['IT-01', 'IT-02'] }), 'Department is IT-01 or IT-02');
   assert.equal(say({ field: 'attr:period', op: 'touch', values: ['@quarter', '2027 Q1'] }).toLowerCase().includes('this quarter (2026 q4)'), true);
+  // A period's sentence starts with the words of its choice, which never repeat its field's name ("Period covered covers").
+  for (const [lang, verbs] of [['en', { touch: /^includes/, cover: /^includes all of/, notTouch: /^does not include/ }], ['fr', { touch: /^comprend/, cover: /^comprend en entier/, notTouch: /^ne comprend/ }]]) {
+    setLanguage(lang);
+    for (const [op, verb] of Object.entries(verbs)) {
+      assert.match(choiceLabel('attr:period', null, op), verb);
+      assert.match(filterSentence(ctx, cleanFilter({ field: 'attr:period', op, values: ['2027'] }), { label: '', env: { today: '2026-11-18', fyStart: 1 } }).trim(), verb);
+    }
+  }
+  setLanguage('en');
 }));
 
 test('kept before 1.97: the same filters, the same rows', () => {

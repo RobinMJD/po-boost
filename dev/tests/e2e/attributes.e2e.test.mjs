@@ -313,7 +313,7 @@ test('lists: a column by attribute, the POs not read said, read after a warning,
   await pickFrom(T('af-values'), ['@year', '@year+1']);
   await T('af-apply').click();
   const today = Number(localDay().slice(0, 4));
-  assert.match((await app.locator('[data-testid="af-chip"][data-field="attr:period"]').textContent()).replace(/\u00a0/g, ' '), new RegExp(`covers this year \\(${today}\\) or next year \\(${today + 1}\\)`));
+  assert.match((await app.locator('[data-testid="af-chip"][data-field="attr:period"]').textContent()).replace(/\u00a0/g, ' '), new RegExp(`^Period covered includes this year \\(${today}\\) or next year \\(${today + 1}\\)`));
   await T('af-remove-attr:period').click();
 });
 

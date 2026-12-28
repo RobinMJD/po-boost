@@ -128,8 +128,8 @@ export function choiceLabel(field, kind, id) {
   return t(`af.op.${(as === 'period' && AS_PERIOD[id]) || id}`);
 }
 
-// A filter as a sentence: "Department is IT-01 or IT-02", "Amount is at least 1,000", "Period covers this quarter (2026
-// Q4)". `label`: its field's name.
+// A filter as a sentence: "Department is IT-01 or IT-02", "Amount is at least 1,000", "Period includes this quarter
+// (2026 Q4)". `label`: its field's name.
 export function filterSentence(ctx, f, { max = 3, label = fieldLabel(f.field), env = filterEnv(ctx) } = {}) {
   const say = (key, params) => t(`af.s.${key}`, { field: label, ...params });
   if (problemOf(f) === 'unknown') return say('unknown');
