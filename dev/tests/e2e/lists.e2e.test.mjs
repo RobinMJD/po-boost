@@ -63,6 +63,10 @@ test('typing finds a word of the name or the code, accents and case aside, marke
   assert.deepEqual(await shown('one'), ['V-2'], 'a word of the name and one of the code');
   await T('one-find').fill('oeuvre');
   assert.deepEqual(await shown('one'), ['V-3']);
+  await T('one-find').fill('second alpha');
+  assert.deepEqual(await shown('one'), []);
+  await T('one-find').fill('second 299');
+  assert.deepEqual(await T('one-list').locator('.lp-group-t mark').allTextContents(), ['Second'], 'a word of the group is marked in its title');
   await T('one-find').fill('nothing like it');
   assert.match(await T('one-list').innerText(), /nothing like it/);
   assert.deepEqual(await shown('one'), []);

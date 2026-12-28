@@ -61,7 +61,7 @@ function listBody({ id, testId, multiple, label, isOn, onPick, owner, empty }) {
         const last = el.lastElementChild;
         into = last?.dataset.group === o.group ? last : null;
         if (!into) {
-          into = h('div', { class: 'lp-group', role: 'group', 'aria-label': o.group, 'data-group': o.group }, h('div', { class: 'lp-group-t', 'aria-hidden': 'true' }, o.group));
+          into = h('div', { class: 'lp-group', role: 'group', 'aria-label': o.group, 'data-group': o.group }, h('div', { class: 'lp-group-t', 'aria-hidden': 'true' }, marked(o.group, query)));
           el.append(into);
         }
       }

@@ -205,7 +205,7 @@ export function renderAttributes(ctx, root) {
     const { value } = what;
     if (def.kind === 'number') return cleanFilter({ field, kind: def.kind, op: 'between', min: Number(value), max: Number(value) });
     if (def.kind === 'date') return cleanFilter({ field, kind: def.kind, op: 'between', from: value, to: value });
-    if (def.kind === 'text') return cleanFilter({ field, kind: def.kind, op: 'has', text: value });
+    if (def.kind === 'text') return cleanFilter({ field, kind: def.kind, op: 'is', text: value });
     return cleanFilter({ field, kind: def.kind, op: 'in', values: [value] });
   }
   function show(def, what) {

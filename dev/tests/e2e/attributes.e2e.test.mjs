@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { startMockTalentia } from '../../mock-talentia/server.mjs';
-import { openPoBoost, until, pickFrom } from '../helpers/e2e.mjs';
+import { openPoBoost, until, pickFrom, localDay } from '../helpers/e2e.mjs';
 import { saved, csvLines } from '../helpers/exports.mjs';
 import { mockOrganization } from '../../../extension/lib/demo/organization.js';
 import { DEMO_ATTRIBUTES } from '../../../extension/lib/org-config.js';
@@ -299,6 +299,21 @@ test('lists: a column by attribute, the POs not read said, read after a warning,
   await T('af-apply').click();
   await until(async () => /2026 Q4 → 2027 Q1/.test((await app.locator('[data-testid="af-chip"][data-field="attr:period"]').textContent()).replace(/\u00a0/g, ' ')));
   assert.deepEqual(await order(), ['97606']);
+  // Compared with other periods, or with today's: each value with the POs it finds, another one typed.
+  await T('af-edit-attr:period').click();
+  await pickFrom(T('af-op'), 'within');
+  await T('af-values-clear').click();
+  await pickFrom(T('af-values'), ['2027 Q1'], { type: '2027 q1' });
+  await until(async () => (await T('af-count').getAttribute('data-n')) === '0');
+  await pickFrom(T('af-values'), ['2026 Q4'], { type: 'q4 2026' });
+  await until(async () => (await T('af-count').getAttribute('data-n')) === '1');
+  await shot('n8-period-filter');
+  await pickFrom(T('af-op'), 'touch');
+  await T('af-values-clear').click();
+  await pickFrom(T('af-values'), ['@year', '@year+1']);
+  await T('af-apply').click();
+  const today = Number(localDay().slice(0, 4));
+  assert.match((await app.locator('[data-testid="af-chip"][data-field="attr:period"]').textContent()).replace(/\u00a0/g, ' '), new RegExp(`covers this year \\(${today}\\) or next year \\(${today + 1}\\)`));
   await T('af-remove-attr:period').click();
 });
 

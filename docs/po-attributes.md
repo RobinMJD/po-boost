@@ -46,6 +46,22 @@ A new set is written whole beside the one before it, read back, and only then is
 
 A text that fails its signature is **not verified**: its values are not shown nor used. Setting the attributes again from the PO's page replaces it, once the user has ticked that they agree.
 
+## Filtering by attribute
+
+**Advanced filters**, on Purchase orders, has every attribute, with the choices of its kind:
+
+| Kind | Choices |
+|---|---|
+| `list` | any of, none of, all of (when it takes several values), contains, does not contain, a pattern |
+| `person` | the same but all of, with **Me** |
+| `text` | contains, does not contain, exactly, starts with, a pattern |
+| `number` | between, equals, is not, at least, at most |
+| `date` | between, on, on or after, on or before; today, this week, month, quarter, year or fiscal year, last or next days, past, future |
+| `period` | covers, covers all of, does not cover, within, starts in, ends in, exactly, ends before, starts after; running now, finished, not started; within one calendar year or over several |
+| `yesno` | yes, no, not set |
+
+All have *empty* and *filled in*, then *not read yet* and *not verified*. A PO not read yet or not verified is never counted as empty, and only its own choice shows it. Periods are compared by their months, whatever the spelling: `2026 Q4` and `2026 Oct - 2026 Dec` are the same. See the [user guide](user-guide.md) for each choice, and for patterns.
+
 ## Two people changing the same PO
 
 Talentia cannot lock a text. PO Boost does this for every change:

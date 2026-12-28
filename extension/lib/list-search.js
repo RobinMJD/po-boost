@@ -13,10 +13,17 @@ export const wordsOf = (query) => [...new Set(foldText(query).split(/\s+/).filte
 // Whether `text` (already folded) has every one of `words`.
 export const hasWords = (folded, words) => words.every((w) => folded.includes(w));
 
+// What an option is found by, folded once: a list can hold thousands, and is searched at each letter.
+const found = new WeakMap();
+function foldedOf(o) {
+  if (!found.has(o)) found.set(o, foldText([o.label, o.code, o.hint, o.words, o.group].filter(Boolean).join(' ')));
+  return found.get(o);
+}
+
 // `options` found by `query`, in their order. An option: { label, code, hint, group, words (more text it is found by) }.
 export function findOptions(options, query) {
   const words = wordsOf(query);
-  return words.length ? options.filter((o) => hasWords(foldText([o.label, o.code, o.hint, o.words, o.group].filter(Boolean).join(' ')), words)) : options;
+  return words.length ? options.filter((o) => hasWords(foldedOf(o), words)) : options;
 }
 
 // `text` in parts, [[string, found]], the parts that are one of the words typed marked: as written, whatever the accents.

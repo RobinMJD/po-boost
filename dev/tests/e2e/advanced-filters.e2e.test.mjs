@@ -1,5 +1,5 @@
 // End-to-end test of Purchase orders' advanced filters (1.92, ui/advanced-filters.js): by department first, then each kind of
-// filter, together, on the whole list (well past the 100 rows drawn), the counts, the ticked rows and both exports following
+// filter, together (1.97: the choices of each kind, relative ones, patterns, one of a newer version), on the whole list (well past the 100 rows drawn), the counts, the ticked rows and both exports following
 // them; a tab without the field; a view saved; Reset filters; the keyboard; French. Against the local Talentia mock (signed
 // in), in Chrome for Testing; made-up POs dated from today.
 // Run: node --test --test-concurrency=1 tests/e2e/advanced-filters.e2e.test.mjs   (from po-boost/dev). Screenshots go to $E2E_SHOTS.
@@ -102,11 +102,11 @@ test('by department: the values of the whole list with their counts, then the ta
   assert.equal(await rowsShown(), 80);
   assert.deepEqual([await tabCount('active'), await tabCount('approval'), await tabCount('closed'), await tabCount('all')], [80, 32, 48, 160]);
   assert.equal(await id('orders-advanced').innerText(), 'Advanced filters\n1');
-  assert.equal(await id('af-chips').locator('.af-chip').innerText(), 'Department: IT-01, IT-02');
+  assert.equal(await id('af-chips').locator('.af-chip').innerText(), 'Department is IT-01 or IT-02');
   await shot('advanced-filters-2-department');
   const file = await exported();
   assert.deepEqual([file.xlsx, file.csv], [80, 80]);
-  assert.ok(file.words.includes('Department: IT-01, IT-02'), file.words.join(' | '));
+  assert.ok(file.words.includes('Department: IT-01 or IT-02'), file.words.join(' | '));
 });
 
 test('several filters together: values, amounts, dates, people, text, empty; ticked rows exported', { timeout: 120000 }, async () => {
@@ -211,7 +211,94 @@ test('kept over a reload, in a saved view, and cleared by Reset filters', { time
   assert.equal(await app.evaluate(() => /view=/.test(location.hash)), false);
   await app.evaluate((h) => { location.hash = h; }, view);
   await until(async () => (await rowsShown()) === n, { what: 'the view opened again' });
-  assert.equal(await id('af-chips').locator('.af-chip').innerText(), 'Cost centre: CC-TEST-1');
+  assert.equal(await id('af-chips').locator('.af-chip').innerText(), 'Cost centre is CC-TEST-1');
+  await id('orders-reset-filters').click();
+});
+
+test('each kind its own choices (1.97): relative days, a number equal to, the user, a pattern checked as one types', { timeout: 120000 }, async () => {
+  await open();
+  // The fields by part, each part by name; found by typing.
+  const field = dialog().getByTestId('af-field');
+  await field.click();
+  const list = app.locator(`[id="${await field.getAttribute('aria-controls')}"]`);
+  assert.deepEqual(await list.locator('.lp-group-t').allInnerTexts().then((x) => x.map((y) => y.toLowerCase())), ['the po', 'people', 'amounts', 'dates']);
+  await app.keyboard.type('desc');
+  await app.keyboard.press('Enter');
+  const text = block('description');
+  await pickFrom(text.getByTestId('af-op'), 're');
+  const typed = text.getByTestId('af-text');
+  await typed.fill('^service (1|2)\\d$');
+  const like = (o) => /^service (1|2)\d$/i.test(o.libelle);
+  await matching(nOf(ACTIVE, like));
+  assert.match(await text.getByTestId('af-re-found').innerText(), /Service 12 · Service 14 · Service 16/);
+  await text.getByTestId('af-re-help').locator('summary').click();
+  await shot('advanced-filters-7-pattern');
+  await text.getByTestId('af-case').check();
+  await matching(0);
+  await text.getByTestId('af-case').uncheck();
+  // Not a pattern: said in words, the count waits, and Apply goes to it.
+  await typed.fill('service (1|2');
+  assert.match(await text.getByTestId('af-re-error').innerText(), /parenthes|bracket|group/i);
+  assert.equal(await typed.getAttribute('aria-invalid'), 'true');
+  await until(async () => (await id('af-count').getAttribute('data-n')) === '', { what: 'the count waiting' });
+  await id('af-apply').click();
+  assert.equal(await dialog().isVisible(), true);
+  assert.equal(await typed.evaluate((el) => el === document.activeElement), true);
+  await shot('advanced-filters-8-pattern-refused');
+  // Slow with the browser's own engine: answered at once here.
+  await typed.fill('a*a*a*a*a*a*a*b');
+  await matching(0);
+  await typed.fill('^service (1|2)\\d$');
+  await id('af-add').click();
+  const date = await choose('date');
+  await pickFrom(date.getByTestId('af-op'), 'rel-last');
+  await date.getByTestId('af-days').fill('0');
+  assert.equal(await date.getByTestId('af-days').getAttribute('aria-invalid'), 'true');
+  await date.getByTestId('af-days').fill('32');
+  assert.match(await date.getByTestId('af-relative').innerText(), /\d{4}/);
+  await id('af-add').click();
+  const who = await choose('createdBy');
+  await pickFrom(who.getByTestId('af-values'), ['@me']);
+  const want = nOf(ACTIVE, (o) => like(o) && o.dateEngagement >= daysAgo(31));
+  assert.ok(want > 0 && want < nOf(ACTIVE, like));
+  await matching(want);
+  assert.equal(await text.getByTestId('af-re-found').getAttribute('data-n'), '10', 'what the pattern finds by itself');
+  await shot('advanced-filters-9-kinds');
+  await apply();
+  assert.equal(await rowsShown(), want);
+  assert.deepEqual((await id('af-chips').locator('.af-chip').allInnerTexts()).sort(), ['Created by is me', 'Date is in the last 32 days', 'Description matches the pattern ^service (1|2)\\d$'].sort());
+  await id('af-edit-date').click();
+  await pickFrom(block('date').getByTestId('af-op'), 'between');
+  await block('date').getByTestId('af-remove').click();
+  await id('af-add').click();
+  const amount = await choose('amount');
+  await pickFrom(amount.getByTestId('af-op'), 'eq');
+  await amount.getByTestId('af-one').fill('200');
+  await matching(nOf(ACTIVE, (o) => like(o) && o.montantEngage === 200));
+  await id('af-cancel').click();
+  await id('orders-reset-filters').click();
+});
+
+test('a view with a filter this version does not know, or a pattern it refuses: shown, not applied, never lost (1.97)', { timeout: 90000 }, async () => {
+  const strange = [{ field: 'department', op: 'in', values: ['IT-01'] }, { field: 'description', op: 're', text: '(a' }, { field: 'weather', op: 'has', text: 'rain' }];
+  const kept = () => app.evaluate(() => window.__poBoost.settings.savedViews.find((v) => v.id === 'v_newer1').state.advanced.map((f) => f.field).sort().join());
+  await app.evaluate((advanced) => window.__poBoost.saveSettings((s) => ({ savedViews: [...(s.savedViews || []), { id: 'v_newer1', name: 'Newer', pinned: false, state: { stage: 'active', advanced } }] })), strange);
+  await app.evaluate(() => { location.hash = '#orders?view=v_newer1'; });
+  await until(async () => (await rowsShown()) === 40, { what: 'the filter that is known applied alone' });
+  const chip = (field) => id('af-chips').locator(`.af-chip[data-field="${field}"]`);
+  assert.equal(await chip('weather').getAttribute('data-problem'), 'unknown');
+  assert.match(await chip('description').innerText(), /not applied/i);
+  assert.ok((await chip('description').getByTestId('af-edit-description').getAttribute('title')).length > 40);
+  await shot('advanced-filters-10-not-applied');
+  assert.equal(await kept(), 'department,description,weather');
+  await open();
+  assert.equal(await dialog().getByTestId('af-off').getAttribute('data-field'), 'weather');
+  await block('description').getByTestId('af-text').fill('(a)');
+  await matching(0);
+  await block('description').getByTestId('af-remove').click();
+  await apply();
+  assert.deepEqual(await id('af-chips').locator('.af-chip').evaluateAll((els) => els.map((e) => e.dataset.field)), ['department', 'weather']);
+  await id('af-remove-weather').click();
   await id('orders-reset-filters').click();
 });
 
@@ -243,7 +330,7 @@ test('with the keyboard, in French', { timeout: 90000 }, async () => {
   await app.keyboard.press('Enter');
   await dialog().waitFor({ state: 'detached' });
   assert.equal(await rowsShown(), 40);
-  assert.equal(await id('af-chips').locator('.af-chip').innerText(), 'Service : HR-01'.replace(' :', '\u00a0:'));
+  assert.equal(await id('af-chips').locator('.af-chip').innerText(), 'Service est HR-01');
   assert.equal(await app.evaluate(() => document.activeElement?.dataset.testid), 'orders-advanced');
   await app.keyboard.press('Enter');
   await dialog().waitFor();

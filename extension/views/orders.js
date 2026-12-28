@@ -52,8 +52,8 @@ import { outboxDialog, waitingResults } from '../ui/service-actions.js';
 import { serviceName } from '../lib/services.js';
 import { personMatch, posOfParam } from '../lib/service-popup.js';
 import { linksCount, linkedText } from '../ui/links.js';
-import { cleanFilters, filterTest, appliesTo } from '../lib/po-filters.js';
-import { openAdvancedFilters, advancedChips, fieldReader, fieldLabel, filterText } from '../ui/advanced-filters.js';
+import { cleanFilters, filterTest, appliesTo, problemOf } from '../lib/po-filters.js';
+import { openAdvancedFilters, advancedChips, fieldReader, filterEnv, fieldLabel, filterText } from '../ui/advanced-filters.js';
 
 // Purchase orders (1.24): every PO in one place, by stage (lib/stages.js), each stage showing what matters there.
 //   Drafts       started in PO Boost, not sent yet (this browser)
@@ -539,14 +539,17 @@ export function renderOrders(ctx, root) {
     const inCompanies = pickTest(companiesOn());
     if (inCompanies) shown = shown.filter((r) => inCompanies(r.o.company));
     if (dated && periodOn(id)) shown = shown.filter(inPeriod);
-    const passes = filters === advanced ? advancedTest(id) : filterTest(filters, id, fieldReader(ctx));
+    const passes = filters === advanced ? advancedTest(id) : filterTest(filters, id, fieldReader(ctx), filterEnv(ctx));
     return passes ? shown.filter(passes) : shown;
   };
   function advancedTest(id) {
     if (!advanced.length) return null;
-    if (advancedSeen?.of !== advanced || advancedSeen.owners !== ctx.owners) advancedSeen = { of: advanced, owners: ctx.owners, stages: new Map() };
+    // "This quarter" and "me" are read anew when the day, the fiscal year or the user changes.
+    const env = filterEnv(ctx);
+    const on = `${env.today} ${env.fyStart} ${ctx.service.state.requester || ''}`;
+    if (advancedSeen?.of !== advanced || advancedSeen.owners !== ctx.owners || advancedSeen.on !== on) advancedSeen = { of: advanced, owners: ctx.owners, on, stages: new Map() };
     if (!advancedSeen.stages.has(id)) {
-      const test = filterTest(advanced, id, fieldReader(ctx));
+      const test = filterTest(advanced, id, fieldReader(ctx), env);
       const seen = new WeakMap();
       advancedSeen.stages.set(id, test && ((r) => {
         if (!seen.has(r)) seen.set(r, test(r));
@@ -556,7 +559,7 @@ export function renderOrders(ctx, root) {
     return advancedSeen.stages.get(id);
   }
   // Those that apply on the tab shown.
-  const advancedOn = () => (stage === 'drafts' ? [] : advanced.filter((f) => appliesTo(f, stage)));
+  const advancedOn = () => (stage === 'drafts' ? [] : advanced.filter((f) => appliesTo(f, stage) && !problemOf(f)));
   const keepAdvanced = (next) => {
     advanced = next;
     if (next.length) sessionStorage.setItem('orders.advanced', JSON.stringify(next));

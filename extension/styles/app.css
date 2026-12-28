@@ -2869,6 +2869,22 @@ button.ov-lead-stat:not(:disabled):hover { border-color: var(--primary); }
 .af-hint:empty { display: none; }
 .af-range { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .af-range .field { margin: 0; }
+.af-one { margin: 0; max-width: 320px; }
+.af-chip.bad { border-color: var(--warning); color: var(--warning); }
+.af-chip.bad .af-chip-edit { display: inline-flex; align-items: center; gap: 6px; }
+.af-re-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.af-re-row .af-pattern { flex: 1 1 260px; min-width: 0; font-family: var(--mono, ui-monospace, monospace); }
+.af-re-row label { display: inline-flex; align-items: center; gap: 7px; font-size: 13.5px; cursor: pointer; }
+.af-re-row input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--primary); }
+.af-editor > .error { margin: 6px 0 0; color: var(--danger); font-size: 12.5px; }
+.af-editor > .error[hidden] { display: none; }
+.af-hint { overflow-wrap: anywhere; }
+.af-re-help { margin-top: 8px; font-size: 12.5px; color: var(--text-2); }
+.af-re-help summary { cursor: pointer; font-weight: 600; width: max-content; max-width: 100%; }
+.af-re-help p { margin: 6px 0; }
+.af-re-help dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 0; }
+.af-re-help dt code { padding: 1px 6px; border-radius: 6px; background: var(--surface-2); font-family: var(--mono, ui-monospace, monospace); }
+.af-re-help dd { margin: 0; }
 .af-off[hidden] { display: none; }
 .af-off-row { display: flex; align-items: center; gap: 8px; padding: 6px 0 6px 12px; border-top: 1px solid var(--border); font-size: 13px; }
 .af-count { margin-right: auto; color: var(--text-2); font-size: 13.5px; font-weight: 600; font-variant-numeric: tabular-nums; }

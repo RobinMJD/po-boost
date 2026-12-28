@@ -49,9 +49,15 @@ export function attributeRead(order, key) {
   const x = attributeOf(order, key);
   if (unknownAttribute(x)) return { v: '', unread: x.state };
   const kind = attributeDef(key)?.kind;
-  if (kind === 'list') return { v: splitValues(x.value), words: attributeText(key, x.value) };
+  if (kind === 'list') {
+    const v = splitValues(x.value);
+    return { v, words: v.map((y) => attributeText(key, y)) };
+  }
   if (kind === 'number') return { v: x.value ? Number(x.value) : null };
-  if (kind === 'person') return { v: x.value, words: personIn(x.value).name };
+  if (kind === 'person') {
+    const { name, login } = personIn(x.value);
+    return { v: x.value, words: [name, login].filter(Boolean) };
+  }
   return { v: x.value };
 }
 
