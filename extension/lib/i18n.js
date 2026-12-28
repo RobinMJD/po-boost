@@ -4,6 +4,7 @@ import { BUDGETS_EN, BUDGETS_FR } from './i18n-budgets.js';
 import { ORG_EN, ORG_FR } from './i18n-org.js';
 import { DEMO_EN, DEMO_FR } from './i18n-demo.js';
 import { ATTRIBUTES_EN, ATTRIBUTES_FR } from './i18n-attributes.js';
+import { LISTS_EN, LISTS_FR } from './i18n-lists.js';
 import { PROFILE_SYNC_EN, PROFILE_SYNC_FR } from './i18n-profile-sync.js';
 
 const en = {
@@ -1691,16 +1692,7 @@ const en = {
   'af.from': 'From',
   'af.to': 'To',
   'af.badNumber': 'Enter a number.',
-  'af.find': 'Find a value…',
-  'af.findIn': 'Find a value: {field}',
-  'af.all': 'Tick all',
-  'af.allFound': 'Tick the {n} found',
-  'af.none': 'Untick all',
-  'af.noValue': 'No value found.',
   'af.noValues': 'No PO shown has a value here.',
-  'af.ticked.one': '{n} ticked',
-  'af.ticked.other': '{n} ticked',
-  'af.moreValues': '{n} more: type to find them',
   'af.without.one': '{n} PO has none',
   'af.without.other': '{n} POs have none',
   'af.hint.empty': 'POs with nothing in this field, or whose value PO Boost does not know (some old POs, POs not found in Talentia\'s lists).',
@@ -6439,16 +6431,7 @@ const fr = {
   'af.from': 'Du',
   'af.to': 'Au',
   'af.badNumber': 'Saisissez un nombre.',
-  'af.find': 'Chercher une valeur…',
-  'af.findIn': 'Chercher une valeur\u00a0: {field}',
-  'af.all': 'Tout cocher',
-  'af.allFound': 'Cocher les {n} trouvées',
-  'af.none': 'Tout décocher',
-  'af.noValue': 'Aucune valeur trouvée.',
   'af.noValues': 'Aucune commande affichée n’a de valeur ici.',
-  'af.ticked.one': '{n} cochée',
-  'af.ticked.other': '{n} cochées',
-  'af.moreValues': '{n} de plus\u00a0: tapez pour les trouver',
   'af.without.one': '{n} commande n’en a pas',
   'af.without.other': '{n} commandes n’en ont pas',
   'af.hint.empty': 'Les commandes sans rien dans ce champ, ou dont PO Boost ne connaît pas la valeur (certaines anciennes commandes, celles absentes des listes de Talentia).',
@@ -9510,8 +9493,8 @@ Object.assign(fr, PROFILE_SYNC_FR);
 Object.assign(en, ORG_EN);
 Object.assign(fr, ORG_FR);
 // Attributes of POs (1.97).
-Object.assign(en, ATTRIBUTES_EN);
-Object.assign(fr, ATTRIBUTES_FR);
+Object.assign(en, ATTRIBUTES_EN, LISTS_EN);
+Object.assign(fr, ATTRIBUTES_FR, LISTS_FR);
 
 const dictionaries = { en, fr };
 let current = 'en';

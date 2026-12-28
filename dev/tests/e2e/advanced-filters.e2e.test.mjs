@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { startMockTalentia } from '../../mock-talentia/server.mjs';
-import { openPoBoost, until, localDay } from '../helpers/e2e.mjs';
+import { openPoBoost, until, localDay, pickFrom, optionsOf } from '../helpers/e2e.mjs';
 import { saved, xlsxRows, csvRows } from '../helpers/exports.mjs';
 
 let mock;
@@ -52,8 +52,8 @@ const matching = async (n) => until(async () => (await id('af-count').getAttribu
 const apply = async () => { await id('af-apply').click(); await dialog().waitFor({ state: 'detached' }); };
 const open = async () => { await id('orders-advanced').click(); await dialog().waitFor(); };
 // The block without a field yet: its field chosen.
-const choose = async (field) => { await dialog().locator('[data-testid="af-block"][data-field=""] [data-testid="af-field"]').selectOption(field); return block(field); };
-const tick = (field, value) => block(field).locator(`[data-testid="af-value"][data-value="${value}"]`).check();
+const choose = async (field) => { await pickFrom(dialog().locator('[data-testid="af-block"][data-field=""] [data-testid="af-field"]'), field); return block(field); };
+const tick = (field, ...values) => pickFrom(block(field).getByTestId('af-values'), values);
 
 // The list's export, Excel then CSV: the POs in each, and what its dialog says of the filters.
 async function exported(button = 'orders-export') {
@@ -94,10 +94,9 @@ test('by department: the values of the whole list with their counts, then the ta
   await shot('advanced-filters-1-empty');
   const dep = await choose('department');
   // 40 POs a department, 40 without one: counted past the 100 rows drawn.
-  assert.deepEqual(await dep.locator('.af-value').evaluateAll((els) => els.map((el) => [el.querySelector('input').dataset.value, el.querySelector('.n').textContent])), [['FAC-01', '40'], ['HR-01', '40'], ['IT-01', '40'], ['IT-02', '40']]);
+  assert.deepEqual((await optionsOf(dep.getByTestId('af-values'))).map((o) => [o.value, o.count]), [['FAC-01', '40'], ['HR-01', '40'], ['IT-01', '40'], ['IT-02', '40']]);
   assert.match(await dep.getByTestId('af-values-note').innerText(), /^40 POs have none$/);
-  await tick('department', 'IT-01');
-  await tick('department', 'IT-02');
+  await tick('department', 'IT-01', 'IT-02');
   await matching(80);
   await apply();
   assert.equal(await rowsShown(), 80);
@@ -125,19 +124,19 @@ test('several filters together: values, amounts, dates, people, text, empty; tic
   await (await choose('date')).getByTestId('af-from').fill(daysAgo(50));
   await id('af-add').click();
   const who = await choose('requester');
-  await who.getByTestId('af-op').selectOption('has');
+  await pickFrom(who.getByTestId('af-op'), 'has');
   await who.getByTestId('af-text').fill('jdo');
   await id('af-add').click();
   const nature = await choose('nature');
-  await nature.getByTestId('af-op').selectOption('notIn');
+  await pickFrom(nature.getByTestId('af-op'), 'notIn');
   await tick('nature', '615200');
   await id('af-add').click();
-  await (await choose('lastReceipt')).getByTestId('af-op').selectOption('empty');
+  await pickFrom((await choose('lastReceipt')).getByTestId('af-op'), 'empty');
   const want = nOf(ACTIVE, (o) => inDept(o) && o.dateEngagement >= daysAgo(50) && o.fkDemandeur === 'jdoe' && o.fkNature !== '615200');
   assert.ok(want > 3 && want < 80);
   await matching(want);
   // A field already used is not offered twice.
-  assert.equal(await nature.locator('option[value="amount"]').isDisabled(), true);
+  assert.equal((await optionsOf(nature.getByTestId('af-field'))).find((o) => o.value === 'amount').disabled, true);
   await shot('advanced-filters-3-several');
   await apply();
   assert.equal(await rowsShown(), want);
@@ -157,7 +156,7 @@ test('each removed on its own, the focus kept beside it; what hides every PO sai
   assert.equal(await app.evaluate(() => document.activeElement?.dataset.testid), 'af-remove-lastReceipt');
   await id('af-edit-lastReceipt').click();
   await dialog().waitFor();
-  await block('lastReceipt').getByTestId('af-op').selectOption('notEmpty');
+  await pickFrom(block('lastReceipt').getByTestId('af-op'), 'notEmpty');
   await matching(0);
   await apply();
   assert.match(await app.locator('.orders-body').innerText(), /Your advanced filters hide 200 POs here\./);
@@ -170,7 +169,7 @@ test('a filter on a field another tab does not have hides nothing there, and say
   await id('stage-approval').click();
   await open();
   const waiting = await choose('waiting');
-  await waiting.getByTestId('af-op').selectOption('empty');
+  await pickFrom(waiting.getByTestId('af-op'), 'empty');
   await until(async () => (await id('af-count').getAttribute('data-n')) != null, { what: 'the count' });
   await apply();
   const chip = id('af-chips').locator('.af-chip');
@@ -223,12 +222,24 @@ test('with the keyboard, in French', { timeout: 90000 }, async () => {
   await app.keyboard.press('Enter');
   await dialog().waitFor();
   await app.waitForTimeout(450);
-  await dialog().getByTestId('af-field').selectOption('department');
-  const box = block('department').locator('[data-testid="af-value"][data-value="HR-01"]');
-  await box.focus();
-  await app.keyboard.press('Space');
+  // Everything typed: the field found by the start of its name, then the value; Escape closes the list, not the dialog.
+  await app.keyboard.type('serv');
+  assert.equal(await dialog().getByTestId('af-field-find').inputValue(), 'serv');
+  await app.keyboard.press('Enter');
+  await block('department').waitFor();
+  assert.equal(await app.evaluate(() => document.activeElement?.dataset.testid), 'af-field');
+  await app.keyboard.press('Tab');
+  await app.keyboard.press('Tab');
+  await app.keyboard.press('Tab');
+  await app.keyboard.press('ArrowDown');
+  await app.keyboard.type('hr');
+  await app.keyboard.press('Enter');
+  await app.keyboard.press('Escape');
+  assert.equal(await dialog().isVisible(), true, 'the dialog stays');
+  assert.equal(await app.evaluate(() => document.activeElement?.dataset.testid), 'af-values');
   await matching(40);
   await shot('advanced-filters-6-french');
+  await id('af-apply').focus();
   await app.keyboard.press('Enter');
   await dialog().waitFor({ state: 'detached' });
   assert.equal(await rowsShown(), 40);

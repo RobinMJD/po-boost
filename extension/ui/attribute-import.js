@@ -2,6 +2,7 @@
 // already in it), the file, its columns, what it says that cannot be used and why. What it says goes on to the review every
 // change of several POs does (ui/attributes.js): nothing is written before. The file is read in this browser.
 import { h, icon, clear } from './dom.js';
+import { pickList } from './list-field.js';
 import { openModal, toast, busyClick } from './components.js';
 import { t, tn, getLanguage } from '../lib/i18n.js';
 import { displayNumber } from '../lib/format.js';
@@ -100,7 +101,7 @@ export function importAttributes(ctx, { orders, offered = [], onDone = null }) {
   };
   function draw() {
     const select = (id, value, options, onChange, label) => h('div', { class: 'field' }, h('label', { for: `at-map-${id}` }, label),
-      h('select', { class: 'input', id: `at-map-${id}`, 'data-testid': `at-map-${id}`, onchange: (e) => onChange(e.target.value) }, ...options.map(([v, words]) => h('option', { value: v, selected: v === value }, words))));
+      pickList({ id: `at-map-${id}`, testId: `at-map-${id}`, value, onChange, options: options.map(([v, words]) => ({ value: v, label: words })) }).el);
     const columns = table.headers.map((x, i) => [String(i), x]);
     const sheet = file.sheets.length > 1 ? select('sheet', String(file.sheet), file.sheets.map((x, i) => [String(i), x]), (v) => read(Number(v)), t('bb.imp.sheet')) : null;
     const headings = select('header', String(header), file.rows.slice(0, FILE_LIMITS.headerRows).map((r, i) => [String(i), t('bb.imp.headerRow', { n: r.n, text: r.cells.filter(Boolean).slice(0, 3).join(' · ').slice(0, 60) })]),

@@ -1,7 +1,7 @@
 // The organization's article guide on screen (1.88, lib/article-guide.js): the budget heading and category beside an
 // article where one is picked, and the whole guide to read, by heading, searchable. Read only; text only (never HTML).
 import { h, icon, clear, debounce } from './dom.js';
-import { highlight } from './combobox.js';
+import { marked } from './list-field.js';
 import { openModal } from './components.js';
 import { t, tn } from '../lib/i18n.js';
 import { guideGroups } from '../lib/article-guide.js';
@@ -14,8 +14,8 @@ const tagOf = (category) => (category ? h('span', { class: 'ag-tag', 'data-testi
 export function guideOption(entry, query = '') {
   if (!entry) return null;
   const el = h('span', { class: 'ag-opt', 'data-testid': 'ag-opt' },
-    h('span', { class: 'ag-line' }, h('span', { class: 'ag-heading' }, ...highlight(entry.heading, query)), tagOf(entry.category)),
-    entry.description ? h('span', { class: 'ag-desc' }, ...highlight(entry.description, query)) : null);
+    h('span', { class: 'ag-line' }, h('span', { class: 'ag-heading' }, marked(entry.heading, query)), tagOf(entry.category)),
+    entry.description ? h('span', { class: 'ag-desc' }, marked(entry.description, query)) : null);
   return { el, title: entry.description ? `${entry.heading}: ${entry.description}` : entry.heading };
 }
 
@@ -54,13 +54,13 @@ export function openArticleGuide(guide, { labels = new Map(), query = '' } = {})
     if (!n) { list.append(h('p', { class: 'muted ag-empty' }, t('ag.none'))); return; }
     for (const g of groups) {
       list.append(h('section', { class: 'ag-group', 'data-testid': 'ag-group' },
-        h('h3', null, h('span', null, ...highlight(g.heading, q)), h('span', { class: 'ag-n' }, tn('ag.count', g.rows.length))),
+        h('h3', null, h('span', null, marked(g.heading, q)), h('span', { class: 'ag-n' }, tn('ag.count', g.rows.length))),
         h('ul', { class: 'ag-rows' }, ...g.rows.map((r) => h('li', { class: 'ag-row', 'data-testid': 'ag-row', 'data-article': r.article },
-          h('span', { class: 'ag-code mono' }, ...highlight(r.article, q)),
+          h('span', { class: 'ag-code mono' }, marked(r.article, q)),
           h('span', { class: 'ag-text' },
-            r.label ? h('span', { class: 'ag-label' }, ...highlight(r.label, q)) : null,
-            r.description ? h('span', { class: 'ag-desc-full' }, ...highlight(r.description, q)) : null),
-          r.category ? h('span', { class: 'ag-tag' }, ...highlight(r.category, q)) : h('span'))))));
+            r.label ? h('span', { class: 'ag-label' }, marked(r.label, q)) : null,
+            r.description ? h('span', { class: 'ag-desc-full' }, marked(r.description, q)) : null),
+          r.category ? h('span', { class: 'ag-tag' }, marked(r.category, q)) : h('span'))))));
     }
   }
   search.addEventListener('input', debounce(render, 120));

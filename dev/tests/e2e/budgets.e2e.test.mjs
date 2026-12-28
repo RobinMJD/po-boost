@@ -7,7 +7,7 @@ import { test, before, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { openPoBoost, localDay, until } from '../helpers/e2e.mjs';
+import { openPoBoost, localDay, until, pickFrom } from '../helpers/e2e.mjs';
 
 let app;
 let closeBrowser;
@@ -222,9 +222,9 @@ test('a PO linked from its page, split over two lines, by hand over its referenc
   await until(async () => /BL-00031/.test(await poRow('96410').getByTestId('po-budget-line').innerText()), { what: 'both POs linked' });
   await shot('v193-orders-column');
   await id('orders-advanced').click();
-  await app.locator('[data-testid="af-block"][data-field=""] [data-testid="af-field"]').selectOption('budgetLine');
+  await pickFrom(app.locator('[data-testid="af-block"][data-field=""] [data-testid="af-field"]'), 'budgetLine');
   const block31 = app.locator('[data-testid="af-block"][data-field="budgetLine"]');
-  await block31.locator('.af-value', { hasText: 'BL-00031' }).locator('input').check();
+  await pickFrom(block31.getByTestId('af-values'), ['BL-00031']);
   await id('af-apply').click();
   await until(async () => (await app.locator('tr[data-po]').count()) === 2, { what: 'the POs of that line alone' });
   await id('af-remove-budgetLine').click();

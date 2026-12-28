@@ -3,6 +3,7 @@
 // several POs goes through before anything is written (tagging, import, suggestions), the question asked when someone
 // changed the same attribute meanwhile, and the user's own attributes.
 import { h, icon, debounce } from './dom.js';
+import { pickList, textList } from './list-field.js';
 import { openModal, confirmDialog, toast, busyClick, dataWait } from './components.js';
 import { t, tn, getLanguage, errorText } from '../lib/i18n.js';
 import { ATTRIBUTE_KINDS, ATTRIBUTE_LIMITS, nameIn, valueFor, shownValue, splitValues, joinValues, foldValue, periodRangeOf, periodText, periodLine, ownAttribute, personValue } from '../lib/attribute-defs.js';
@@ -36,22 +37,22 @@ export function attributeField(ctx, def, value = '', { onInput = () => {} } = {}
     const input = h('input', { ...attrs, autocomplete: 'off', value, oninput: onInput, ...props });
     return { el: input, input, read: () => valueFor(def, input.value) };
   };
-  const options = (values) => values.map((v) => ({ value: v.value, label: v[lang === 'fr' ? 'fr' : 'en'] || v.value }));
-  const suggestions = (items) => h('datalist', { id: `${id}-l` }, ...items.map((x) => h('option', { value: x })));
+  // Text with suggestions; the value itself is checked by valueFor.
+  const suggested = (values, { shown = value, placeholder, max }) => {
+    const field = textList({ id, testId, label: attrs['aria-label'], value: shown, placeholder, options: values, attrs: { maxlength: String(max) } });
+    field.input.addEventListener('input', onInput);
+    return { el: field.el, input: field.input, read: () => valueFor(def, field.value) };
+  };
+  const options = (values) => values.map((v) => ({ value: v.value, label: v[lang === 'fr' ? 'fr' : 'en'] || v.value, words: `${v.value} ${v.en || ''} ${v.fr || ''}` }));
 
   if (def.kind === 'yesno') {
-    const input = h('select', { ...attrs, onchange: onInput }, h('option', { value: '' }, t('at.f.none')), h('option', { value: 'yes' }, t('rp.yes')), h('option', { value: 'no' }, t('rp.no')));
-    input.value = value;
-    return { el: input, input, read: () => ({ value: input.value }) };
+    const field = pickList({ id, testId, label: attrs['aria-label'], value, placeholder: t('at.f.none'), clearable: true, onChange: onInput, options: [{ value: 'yes', label: t('rp.yes') }, { value: 'no', label: t('rp.no') }] });
+    return { el: field.el, input: field.field, read: () => ({ value: field.value }) };
   }
   if (def.kind === 'date') return plain({ type: 'date' });
   if (def.kind === 'number') return plain({ inputmode: 'decimal' });
   if (def.kind === 'text') return plain({ maxlength: String(ATTRIBUTE_LIMITS.text) });
-  if (def.kind === 'person') {
-    const people = peopleOffered(ctx);
-    const field = plain({ list: `${id}-l`, maxlength: String(ATTRIBUTE_LIMITS.text), placeholder: t('at.f.person') });
-    return { ...field, el: h('div', null, field.input, suggestions(people)) };
-  }
+  if (def.kind === 'person') return suggested(() => peopleOffered(ctx).map((x) => ({ value: x, label: x })), { placeholder: t('at.f.person'), max: ATTRIBUTE_LIMITS.text });
   if (def.kind === 'period') {
     const range = periodRangeOf(value);
     const said = h('span', { class: 'at-period-said', 'data-testid': `${testId}-said`, 'aria-live': 'polite' });
@@ -68,57 +69,27 @@ export function attributeField(ctx, def, value = '', { onInput = () => {} } = {}
     say();
     return { el: h('div', { class: 'at-period' }, h('span', { class: 'muted' }, t('at.f.from')), from, h('span', { class: 'muted' }, t('at.f.to')), to, said), input: from, read };
   }
-  // A list: one value, or several as chips with a way to add one; typed in freely where the attribute takes other values.
+  // A list: one value, or several; others than those offered where the attribute takes them.
   const known = options(def.values || []);
-  const labelOf = (v) => known.find((x) => foldValue(x.value) === foldValue(v))?.label || v;
-  if (!def.multiple) {
-    if (known.length && !def.allowOther) {
-      const other = value && !known.some((x) => foldValue(x.value) === foldValue(value));
-      const input = h('select', { ...attrs, onchange: onInput }, h('option', { value: '' }, t('at.f.none')),
-        ...known.map((x) => h('option', { value: x.value }, x.label)), other ? h('option', { value }, t('at.f.offList', { value })) : null);
-      input.value = other ? value : known.find((x) => foldValue(x.value) === foldValue(value))?.value || '';
-      return { el: input, input, read: () => ({ value: input.value }) };
-    }
-    const field = plain({ list: `${id}-l`, maxlength: String(ATTRIBUTE_LIMITS.value), value: value ? labelOf(value) : '', placeholder: t('at.f.pickOrType') });
-    return { ...field, el: h('div', null, field.input, suggestions(known.map((x) => x.label))) };
+  const same = (v) => known.find((x) => foldValue(x.value) === foldValue(v));
+  if (!def.multiple && (!known.length || def.allowOther)) {
+    return suggested(known.map((x) => ({ ...x, value: x.label })), { shown: value ? same(value)?.label || value : '', placeholder: t('at.f.pickOrType'), max: ATTRIBUTE_LIMITS.value });
   }
-  let chosen = splitValues(value);
-  const chips = h('div', { class: 'at-chips', 'data-testid': `${testId}-chips` });
-  const add = (raw) => {
-    const v = String(raw || '').trim();
-    if (!v) return true;
-    // A value kept although it is no longer in the list stays: only what is added is checked.
-    const r = valueFor(def, v);
-    if (r.problem) return r;
-    for (const x of splitValues(r.value)) if (!chosen.some((c) => foldValue(c) === foldValue(x))) chosen.push(x);
-    draw();
-    onInput();
-    return true;
-  };
-  const input = known.length && !def.allowOther
-    ? h('select', { ...attrs, onchange: () => { add(input.value); input.value = ''; } })
-    : h('input', {
-      ...attrs, list: `${id}-l`, autocomplete: 'off', placeholder: t('at.f.addValue'),
-      onkeydown: (e) => { if (e.key === 'Enter' && input.value.trim()) { e.preventDefault(); if (add(input.value) === true) input.value = ''; } },
-      onchange: () => { if (add(input.value) === true) input.value = ''; },
-      oninput: onInput,
-    });
-  const draw = () => {
-    chips.replaceChildren(...chosen.map((v) => h('span', { class: 'chip', 'data-value': v }, labelOf(v),
-      h('button', { type: 'button', class: 'at-chip-x', title: t('at.f.remove', { value: labelOf(v) }), 'aria-label': t('at.f.remove', { value: labelOf(v) }), onclick: () => { chosen = chosen.filter((x) => x !== v); draw(); onInput(); input.focus(); } }, icon('x', { size: 11 })))));
-    chips.hidden = !chosen.length;
-    if (input.tagName === 'SELECT') input.replaceChildren(h('option', { value: '' }, t('at.f.addValue')), ...known.filter((x) => !chosen.includes(x.value)).map((x) => h('option', { value: x.value }, x.label)));
-  };
-  draw();
+  // A value kept although it is no longer in the list stays, and can be chosen again: only what is added is checked.
+  const kept = (def.multiple ? splitValues(value) : [value].filter(Boolean)).map((v) => same(v)?.value || v);
+  const gone = kept.filter((v) => !same(v)).map((v) => ({ value: v, label: def.allowOther || !known.length ? v : t('at.f.offList', { value: v }) }));
+  const field = pickList({
+    id, testId, label: attrs['aria-label'], multiple: def.multiple === true, value: def.multiple ? kept : kept[0] || '', clearable: true, onChange: onInput,
+    placeholder: t(def.multiple ? 'at.f.addValue' : 'at.f.none'), options: [...known, ...gone], empty: t('at.f.typeFirst'),
+    custom: def.multiple && (def.allowOther || !known.length) ? (text) => {
+      const r = valueFor(def, text);
+      return r.problem || !r.value ? null : { value: r.value, values: splitValues(r.value), label: t('lf.add', { text: r.value }) };
+    } : null,
+  });
   return {
-    el: h('div', { class: 'at-multi' }, chips, input, input.tagName === 'SELECT' ? null : suggestions(known.map((x) => x.label))), input,
+    el: field.el, input: field.field,
     read: () => {
-      // What is typed and not added yet counts too.
-      const typed = input.tagName === 'SELECT' ? '' : input.value.trim();
-      const more = typed ? valueFor(def, typed) : { value: '' };
-      if (more.problem) return more;
-      const all = [...chosen, ...splitValues(more.value).filter((x) => !chosen.some((c) => foldValue(c) === foldValue(x)))];
-      const out = joinValues(all);
+      const out = def.multiple ? joinValues(field.value) : field.value;
       return out.length > ATTRIBUTE_LIMITS.written ? { problem: 'tooLong', params: { max: ATTRIBUTE_LIMITS.written } } : { value: out };
     },
   };
@@ -528,8 +499,7 @@ export function reviewChanges(ctx, { title, rows: given, keep: keepFirst = true,
 export function openOwnAttribute(ctx, def = null, { onDone = null } = {}) {
   const lang = getLanguage();
   const name = h('input', { class: 'input', id: 'at-own-name', maxlength: String(ATTRIBUTE_LIMITS.name), value: def ? nameIn(def, lang) : '', autocomplete: 'off', 'data-testid': 'at-own-name' });
-  const kind = h('select', { class: 'input', id: 'at-own-kind', disabled: !!def, 'data-testid': 'at-own-kind', onchange: () => fit() }, ...ATTRIBUTE_KINDS.map((k) => h('option', { value: k }, t(`at.kind.${k}`))));
-  kind.value = def?.kind || 'list';
+  const kind = pickList({ id: 'at-own-kind', testId: 'at-own-kind', disabled: !!def, value: def?.kind || 'list', onChange: () => fit(), options: ATTRIBUTE_KINDS.map((k) => ({ value: k, label: t(`at.kind.${k}`) })) });
   const several = h('input', { type: 'checkbox', checked: def?.multiple === true, 'data-testid': 'at-own-multiple' });
   const values = h('textarea', { class: 'input', id: 'at-own-values', rows: '5', 'data-testid': 'at-own-values' });
   values.value = (def?.values || []).map((v) => v.value).join('\n');
@@ -562,7 +532,7 @@ export function openOwnAttribute(ctx, def = null, { onDone = null } = {}) {
     title: t(def ? 'at.own.change' : 'at.own.add'), size: 'md', testId: 'at-own-dialog',
     content: h('form', { class: 'at-own', onsubmit: (e) => { e.preventDefault(); submit(); } },
       h('div', { class: 'field' }, h('label', { for: 'at-own-name' }, t('at.own.name')), name),
-      h('div', { class: 'field' }, h('label', { for: 'at-own-kind' }, t('at.own.kind')), kind, def ? h('div', { class: 'help' }, t('at.own.kindFixed')) : null),
+      h('div', { class: 'field' }, h('label', { for: 'at-own-kind' }, t('at.own.kind')), kind.el, def ? h('div', { class: 'help' }, t('at.own.kindFixed')) : null),
       listPart, problem, h('p', { class: 'help' }, t('at.own.help')), h('button', { type: 'submit', hidden: true })),
     footer: [h('button', { type: 'button', class: 'btn', onclick: () => m.close() }, t('g.cancel')), h('button', { type: 'button', class: 'btn primary', 'data-testid': 'at-own-save', onclick: busyClick(submit) }, t('g.save'))],
   });

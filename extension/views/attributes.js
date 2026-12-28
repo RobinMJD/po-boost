@@ -7,6 +7,8 @@
 // Attributes are read PO by PO: the strip on top says how many are not read yet and reads them once the user agrees
 // (ui/attribute-job.js). Importing them from a file: ui/attribute-import.js.
 import { h, icon, keepFocus, debounce } from '../ui/dom.js';
+import { pickList } from '../ui/list-field.js';
+import { afterList } from '../ui/list-panel.js';
 import { confirmDialog, toast } from '../ui/components.js';
 import { exportButton } from '../ui/exports.js';
 import { t, tn, getLanguage } from '../lib/i18n.js';
@@ -47,7 +49,8 @@ export function renderAttributes(ctx, root) {
   const page = h('div', { class: 'at-page', 'data-testid': 'attributes' });
   root.append(page);
   const draw = () => { if (!destroyed) keepFocus(page, paint); };
-  const redraw = debounce(draw, 120);
+  // Waits while a list is open: drawn anew under it, it would close on the user.
+  const redraw = debounce(() => afterList(page, draw), 120);
 
   // ---------------------------------------------------------------- the POs
 
@@ -128,8 +131,10 @@ export function renderAttributes(ctx, root) {
       h('div', { class: 'seg', role: 'group', 'aria-label': t('ov.scope'), 'data-testid': 'at-scope' }, ...['mine', 'all'].map((id) => h('button', {
         type: 'button', id: `at-scope-${id}`, 'data-testid': `at-scope-${id}`, 'aria-pressed': String(scope === id), onclick: () => { scope = id; set('scope', id); },
       }, t(`ov.scope.${id}`)))),
-      h('select', { class: 'input', id: 'at-state', 'data-testid': 'at-state', 'aria-label': t('at.page.state'), onchange: (e) => { state = e.target.value; set('state', state); } },
-        ...STATES.map((id) => h('option', { value: id, selected: id === state }, t(id === 'all' ? 'at.page.everyState' : `or.stage.${id}`)))));
+      pickList({
+        id: 'at-state', testId: 'at-state', label: t('at.page.state'), value: state, onChange: (v) => { state = v; set('state', v); },
+        options: STATES.map((id) => ({ value: id, label: t(id === 'all' ? 'at.page.everyState' : `or.stage.${id}`) })),
+      }).el);
   }
 
   // ---------------------------------------------------------------- the attributes
@@ -232,8 +237,10 @@ export function renderAttributes(ctx, root) {
       }],
     });
     return h('section', { class: 'list-card' },
-      controls(h('label', { class: 'at-group-by' }, h('span', null, t('at.group.by')), h('select', { class: 'input', id: 'at-group-by', 'data-testid': 'at-group-by', onchange: (e) => { group = e.target.value; remember('attributes.group', group); draw(); } },
-        ...attributes.defs.map((d) => h('option', { value: d.key, selected: d.key === def.key }, nameIn(d, lang()))))), exportButton(ctx, { build: exported, testId: 'at-group-export' })),
+      controls(h('label', { class: 'at-group-by' }, h('span', null, t('at.group.by')), pickList({
+        id: 'at-group-by', testId: 'at-group-by', value: def.key, onChange: (v) => { group = v; remember('attributes.group', v); draw(); },
+        options: attributes.defs.map((d) => ({ value: d.key, label: nameIn(d, lang()), hint: t(`at.kind.${d.kind}`) })),
+      }).el), exportButton(ctx, { build: exported, testId: 'at-group-export' })),
       g.unread.length ? h('div', { class: 'banner info', 'data-testid': 'at-group-unread' }, icon('info'), h('div', { class: 'grow' }, tn('at.group.unread', g.unread.length))) : null,
       h('div', { class: 'table-scroll' }, h('table', { class: 'table', 'data-testid': 'at-groups' },
         h('thead', null, h('tr', null, h('th', null, nameIn(def, lang())), ...['at.def.pos', 'or.col.amount', 'or.col.received', 'or.col.remaining'].map((k) => h('th', { class: 'num' }, t(k))))),

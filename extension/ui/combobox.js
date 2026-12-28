@@ -1,18 +1,12 @@
 // Accessible async combobox. Only values returned by Talentia (or explicitly allowed codes)
 // can be selected: free text is never accepted as a value.
 import { h, icon, clear, debounce } from './dom.js';
+import { listPanel } from './list-panel.js';
+import { marked } from './list-field.js';
+import { foldText, wordsOf, hasWords } from '../lib/list-search.js';
 import { t } from '../lib/i18n.js';
 
 let uid = 0;
-
-export function highlight(text, query) {
-  const s = String(text ?? '');
-  const q = (query || '').trim();
-  if (!q) return [s];
-  const idx = s.toLowerCase().indexOf(q.toLowerCase());
-  if (idx < 0) return [s];
-  return [s.slice(0, idx), h('mark', null, s.slice(idx, idx + q.length)), s.slice(idx + q.length)];
-}
 
 export function createCombobox(opts) {
   const {
@@ -21,17 +15,8 @@ export function createCombobox(opts) {
   } = opts;
   // (1.88) `searchText(item)`: more text an item is found by; `decorate(item, query)`: { el, title } drawn under its label
   // (null: none), the option as before.
-  const haystack = (it) => `${it.code} ${it.label} ${searchText?.(it) || ''}`.toLowerCase();
-  // With more text to find an item by, every word of the query anywhere in it, accents aside ("fees it" finds "Fees, IT").
-  const fold = (v) => v.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-  const found = (it, ql) => {
-    if (!ql) return true;
-    const hay = haystack(it);
-    if (hay.includes(ql)) return true;
-    if (!searchText) return false;
-    const folded = fold(hay);
-    return fold(ql).split(/\s+/).filter(Boolean).every((w) => folded.includes(w));
-  };
+  // Found as in every list (lib/list-search.js): each word typed, anywhere in it, case and accents aside.
+  const found = (it, q) => hasWords(foldText(`${it.code} ${it.label} ${searchText?.(it) || ''}`), wordsOf(q));
   const id = `cb${++uid}`;
   let value = opts.value || null;
   let disabled = !!opts.disabled;
@@ -49,8 +34,11 @@ export function createCombobox(opts) {
   });
   const status = h('span', { class: 'combo-status' });
   const box = h('div', { class: 'combo-box' });
-  const pop = h('div', { class: 'combo-pop', id: `${id}-list`, role: 'listbox', hidden: true, 'data-testid': testId ? `${testId}-list` : null });
-  const root = h('div', { class: 'combo', 'data-testid': testId || null }, box, pop);
+  const pop = h('div', { class: 'combo-pop', id: `${id}-list`, role: 'listbox', 'data-testid': testId ? `${testId}-list` : null });
+  const root = h('div', { class: 'combo', 'data-testid': testId || null }, box);
+  const panel = listPanel({ root, anchor: box, onAway: () => leave() });
+  panel.el.append(pop);
+  root.append(panel.el);
 
   function renderBox() {
     clear(box);
@@ -79,7 +67,8 @@ export function createCombobox(opts) {
 
   function setOpen(next) {
     open = next;
-    pop.hidden = !next;
+    if (next) panel.open();
+    else panel.close();
     input.setAttribute('aria-expanded', String(next));
     if (!next) {
       active = -1;
@@ -89,6 +78,7 @@ export function createCombobox(opts) {
 
   function renderMessage(text, { spinner = false, retry = null } = {}) {
     clear(pop);
+    queueMicrotask(() => panel.place());
     pop.append(h('div', { class: 'combo-msg' }, spinner ? h('span', { class: 'spinner' }) : icon('info', { size: 16 }), h('span', null, text),
       retry ? h('button', { type: 'button', class: 'btn sm', 'aria-label': t('s.retry'), title: t('s.retry'), onmousedown: (e) => e.preventDefault(), onclick: retry }, icon('refresh', { size: 14 })) : null));
   }
@@ -96,17 +86,18 @@ export function createCombobox(opts) {
   function renderItems(list, query, { group, custom } = {}) {
     items = list;
     clear(pop);
+    queueMicrotask(() => panel.place());
     if (group) pop.append(h('div', { class: 'combo-group' }, group));
     list.forEach((it, i) => {
       const deco = decorate?.(it, query) || null;
-      const label = h('span', { class: 'main-l' }, ...highlight(it.label, query));
+      const label = h('span', { class: 'main-l' }, marked(it.label, query));
       pop.append(h('div', {
         class: `combo-opt${deco ? ' decorated' : ''}`, role: 'option', id: `${id}-opt-${i}`, 'aria-selected': String(i === active),
         'data-code': it.code, title: deco?.title || null,
         onmousedown: (e) => e.preventDefault(),
         onclick: () => choose(it),
       }, deco ? h('span', { class: 'opt-text' }, label, deco.el) : label, it.hint ? h('span', { class: 'muted mono' }, it.hint) : null,
-      h('span', { class: 'code' }, ...highlight(it.code, query))));
+      h('span', { class: 'code' }, marked(it.code, query))));
     });
     if (custom) {
       const i = list.length;
@@ -141,8 +132,7 @@ export function createCombobox(opts) {
           allCache = await loadAll();
           if (my !== seq) return;
         }
-        const ql = q.toLowerCase();
-        const list = (allCache.items || allCache).filter((it) => found(it, ql));
+        const list = (allCache.items || allCache).filter((it) => found(it, q));
         if (allCache.unavailable && !list.length) return renderFallback(q);
         active = list.length ? 0 : -1;
         return renderItems(list.slice(0, 50), q);
@@ -175,8 +165,7 @@ export function createCombobox(opts) {
 
   async function renderFallback(q) {
     const rec = recent ? await recent() : [];
-    const ql = q.toLowerCase();
-    const list = rec.filter((it) => found(it, ql));
+    const list = rec.filter((it) => found(it, q));
     const custom = allowCustomCode && allowCustomCode() && q && /^[\w.-]{1,15}$/.test(q) && !list.some((i) => i.code.toUpperCase() === q.toUpperCase())
       ? { code: q.toUpperCase(), label: q.toUpperCase(), unverified: true } : null;
     active = list.length || custom ? 0 : -1;
@@ -228,18 +217,24 @@ export function createCombobox(opts) {
       }
       if (open && active >= 0 && items[active]) { e.preventDefault(); choose(items[active]); }
     } else if (e.key === 'Escape') {
+      // The list closes, not the dialog around it.
+      if (open) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
       setOpen(false);
       renderBox();
     }
   });
+  function leave() {
+    if (!open) return;
+    debounced.cancel();
+    seq++;
+    setOpen(false);
+    renderBox();
+  }
   input.addEventListener('blur', () => {
-    setTimeout(() => {
-      if (root.contains(document.activeElement)) return;
-      debounced.cancel();
-      seq++;
-      setOpen(false);
-      renderBox();
-    }, 120);
+    setTimeout(() => { if (!root.contains(document.activeElement)) leave(); }, 120);
   });
 
   renderBox();

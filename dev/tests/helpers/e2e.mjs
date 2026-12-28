@@ -80,6 +80,30 @@ export async function until(check, { timeout = 20000, what = String(check) } = {
   }
 }
 
+// Chooses in a list of PO Boost (ui/list-field.js) as a person does: opens `field` (its locator), types when the list has a
+// search box (or `type` says what to type), clicks each of `values`; a list of several is closed with Escape.
+export async function pickFrom(field, values, { type = null } = {}) {
+  const page = field.page();
+  await field.click();
+  const list = page.locator(`[id="${await field.getAttribute('aria-controls')}"]`);
+  await list.waitFor();
+  if (type != null) await page.keyboard.type(type);
+  for (const v of [values].flat()) await list.locator(`[role="option"][data-value="${v}"]`).click();
+  if (Array.isArray(values)) await page.keyboard.press('Escape');
+  await list.waitFor({ state: 'hidden' });
+}
+// The options of a list as it offers them ([value, count, disabled]), opened then closed.
+export async function optionsOf(field) {
+  const page = field.page();
+  await field.click();
+  const list = page.locator(`[id="${await field.getAttribute('aria-controls')}"]`);
+  await list.waitFor();
+  const out = await list.locator('[role="option"]').evaluateAll((els) => els.map((el) => ({ value: el.dataset.value, text: el.querySelector('.lp-l').textContent, count: el.querySelector('.lp-n')?.textContent ?? null, disabled: el.getAttribute('aria-disabled') === 'true' })));
+  await page.keyboard.press('Escape');
+  await list.waitFor({ state: 'hidden' });
+  return out;
+}
+
 const two = (n) => String(n).padStart(2, '0');
 // `d`'s day (YYYY-MM-DD) and month (YYYY-MM), in this computer's time zone, as PO Boost counts them.
 // When a test receipt plan was made: `minutes` before now, never in the future, whatever the time of day the tests run.

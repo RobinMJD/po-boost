@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { startMockTalentia } from '../../mock-talentia/server.mjs';
-import { openPoBoost, until } from '../helpers/e2e.mjs';
+import { openPoBoost, until, pickFrom } from '../helpers/e2e.mjs';
 import { saved, csvLines } from '../helpers/exports.mjs';
 import { mockOrganization } from '../../../extension/lib/demo/organization.js';
 import { DEMO_ATTRIBUTES } from '../../../extension/lib/org-config.js';
@@ -108,14 +108,19 @@ test('set on a PO\'s page: written in its texts, with a period from its two mont
   const panel = await openPo('97601');
   const dialog = await edit(panel);
   assert.equal(await dialog.getByTestId('at-save').isDisabled(), true, 'nothing to save yet');
-  await dialog.getByTestId('at-field-purchase-type').selectOption('Consulting');
-  await dialog.getByTestId('at-field-team').selectOption('Team Alpha');
+  await pickFrom(dialog.getByTestId('at-field-purchase-type'), 'Consulting');
+  await pickFrom(dialog.getByTestId('at-field-team'), 'Team Alpha');
   await dialog.getByTestId('at-field-period-from').fill('2026-09');
   await dialog.getByTestId('at-field-period-to').fill('2027-03');
   assert.equal(await dialog.getByTestId('at-field-period-said').innerText(), '= 2026\u00a0Sept\u00a0→\u00a02027\u00a0Mar');
-  await dialog.getByTestId('at-field-project').fill('PRJ-01001');
-  await dialog.getByTestId('at-field-project').press('Enter');
-  await dialog.getByTestId('at-field-project').fill('PRJ-01003');
+  // Several values: one ticked, one typed and left there (added when the list closes).
+  await dialog.getByTestId('at-field-project').click();
+  await app.keyboard.type('01001');
+  await app.keyboard.press('Enter');
+  await T('at-field-project-find').fill('PRJ-01003');
+  await app.keyboard.press('Enter');
+  await app.keyboard.press('Escape');
+  assert.equal(await dialog.getByTestId('at-field-project').getAttribute('data-n'), '2');
   await dialog.getByTestId('at-save').click();
   await dialog.waitFor({ state: 'detached' });
   assert.deepEqual(await held('97601'), { 'purchase-type': 'Consulting', period: '2026 Sep - 2027 Mar', team: 'Team Alpha', project: 'PRJ-01001; PRJ-01003' });
@@ -145,7 +150,7 @@ test('two people: a change to another attribute is kept, the same one is asked a
   // The same one: asked. Cancelled, then saved again: asked again, nothing written over in between.
   dialog = await edit(panel);
   await colleague('97601', { team: 'Team Beta', contract: 'CT-1234' });
-  await dialog.getByTestId('at-field-team').selectOption('Team Gamma');
+  await pickFrom(dialog.getByTestId('at-field-team'), 'Team Gamma');
   await dialog.getByTestId('at-save').click();
   const ask = T('at-conflict-dialog');
   await ask.waitFor();
@@ -166,7 +171,7 @@ test('two people: a change to another attribute is kept, the same one is asked a
   assert.equal((await held('97601')).team, 'Team Beta', 'theirs kept');
   dialog = await edit(panel);
   await colleague('97601', { team: 'Team Alpha', contract: 'CT-1234' });
-  await dialog.getByTestId('at-field-team').selectOption('Team Gamma');
+  await pickFrom(dialog.getByTestId('at-field-team'), 'Team Gamma');
   await dialog.getByTestId('at-save').click();
   await ask.waitFor();
   await ask.getByTestId('at-conflict-mine').check();
@@ -179,7 +184,7 @@ test('two people: a change to another attribute is kept, the same one is asked a
 test('an answer that is not known: said, kept, never sent again by itself', async () => {
   const panel = await openPo('97605');
   const dialog = await edit(panel);
-  await dialog.getByTestId('at-field-team').selectOption('Team Beta');
+  await pickFrom(dialog.getByTestId('at-field-team'), 'Team Beta');
   mock.state.scenario.textSave = 'lost';
   mock.state.scenario.textForm500 = false;
   await dialog.getByTestId('at-save').click();
@@ -203,7 +208,7 @@ test('an answer that is not known: said, kept, never sent again by itself', asyn
 test('a PO in approval: its values wait here, are shown as waiting, and are written once it is approved', async () => {
   let panel = await openPo('97606', 'approval');
   const dialog = await edit(panel);
-  await dialog.getByTestId('at-field-team').selectOption('Team Alpha');
+  await pickFrom(dialog.getByTestId('at-field-team'), 'Team Alpha');
   await dialog.getByTestId('at-field-period-from').fill('2026-10');
   await dialog.getByTestId('at-field-period-to').fill('2027-03');
   await dialog.getByTestId('at-save').click();
@@ -227,8 +232,8 @@ test('several POs tagged together: checked first, then one after another with a 
   await T('stage-active').click();
   for (const po of ['97601', '97603', '97604']) await T('talentia-table').locator(`tr[data-po="${po}"] input[type=checkbox]`).check();
   await T('bulk-attributes').click();
-  await T('at-field-team').selectOption('Team Alpha');
-  await T('at-field-run-project').selectOption('Run');
+  await pickFrom(T('at-field-team'), 'Team Alpha');
+  await pickFrom(T('at-field-run-project'), 'Run');
   await T('at-tag-next').click();
   const review = T('at-review-dialog');
   await review.waitFor();
@@ -272,8 +277,8 @@ test('lists: a column by attribute, the POs not read said, read after a warning,
   const order = () => table.locator('tbody tr[data-po]').evaluateAll((els) => els.map((e) => e.dataset.po));
   await until(async () => (await order()).at(-1) === '97602');
   await T('orders-advanced').click();
-  await T('af-field').selectOption('attr:team');
-  await T('af-values').locator('[data-testid="af-value"][data-value="Team Alpha"]').check();
+  await pickFrom(T('af-field'), 'attr:team');
+  await pickFrom(T('af-values'), ['Team Alpha']);
   await T('af-apply').click();
   await until(async () => (await order()).sort().join() === '97603,97604,97606');
   await shot('n7-list');
@@ -288,9 +293,9 @@ test('lists: a column by attribute, the POs not read said, read after a warning,
   await T('af-remove-attr:team').click();
   // A period in a filter: on one line, the year first.
   await T('orders-advanced').click();
-  await T('af-field').selectOption('attr:period');
-  await T('af-op').selectOption('in');
-  await T('af-values').locator('[data-testid="af-value"][data-value="2026 Q4 - 2027 Q1"]').check();
+  await pickFrom(T('af-field'), 'attr:period');
+  await pickFrom(T('af-op'), 'in');
+  await pickFrom(T('af-values'), ['2026 Q4 - 2027 Q1']);
   await T('af-apply').click();
   await until(async () => /2026 Q4 → 2027 Q1/.test((await app.locator('[data-testid="af-chip"][data-field="attr:period"]').textContent()).replace(/\u00a0/g, ' ')));
   assert.deepEqual(await order(), ['97606']);
@@ -300,7 +305,7 @@ test('lists: a column by attribute, the POs not read said, read after a warning,
 test('grouped by a value on the Attributes page, a group opened in the list', async () => {
   await T('nav-attributes').click();
   await T('at-tab-groups').click();
-  await T('at-group-by').selectOption('team');
+  await pickFrom(T('at-group-by'), 'team');
   await until(async () => (await T('at-group').evaluateAll((els) => els.map((e) => e.dataset.value))).join() === 'Team Alpha,Team Beta,Team Gamma,empty');
   await T('at-groups').locator('tr[data-value="Team Beta"]').getByTestId('at-group-show').click();
   await until(async () => (await T('talentia-table').locator('tbody tr[data-po]').evaluateAll((els) => els.map((e) => e.dataset.po))).join() === '97605');
@@ -356,12 +361,12 @@ test('an attribute the user adds: set on a PO, readable in Talentia without PO B
   await T('at-tab-defs').click();
   await T('at-add').click();
   await T('at-own-name').fill('Cost review done');
-  await T('at-own-kind').selectOption('yesno');
+  await pickFrom(T('at-own-kind'), 'yesno');
   await T('at-own-save').click();
   await T('attributes').locator('[data-testid="at-def"][data-source="own"]').waitFor();
   const panel = await openPo('97604');
   const dialog = await edit(panel);
-  await dialog.getByTestId('at-field-x-cost-review-done').selectOption('yes');
+  await pickFrom(dialog.getByTestId('at-field-x-cost-review-done'), 'yes');
   await dialog.getByTestId('at-save').click();
   await dialog.waitFor({ state: 'detached' });
   assert.match(texts('97604')[0].textAttachment, /Cost review done \[x-cost-review-done, yesno\] : Oui \/ Yes/);
@@ -383,19 +388,19 @@ test('a text changed by hand in Talentia: not verified, its values not used, sav
   await closeAll();
   for (const po of ['97603', '97605']) await T('talentia-table').locator(`tr[data-po="${po}"] input[type=checkbox]`).check();
   await T('bulk-attributes').click();
-  await T('at-field-team').selectOption('Team Gamma');
+  await pickFrom(T('at-field-team'), 'Team Gamma');
   await T('at-tag-next').click();
   assert.equal(await T('at-review-dialog').locator('tr[data-po="97603"]').getAttribute('data-what'), 'unverified');
   assert.equal(await T('at-review-save').innerText(), 'Save 1 PO');
   await closeAll();
   await T('nav-attributes').click();
   await T('at-tab-groups').click();
-  await T('at-group-by').selectOption('team');
+  await pickFrom(T('at-group-by'), 'team');
   assert.equal(await T('at-groups').locator('tr[data-value="unverified"]').getByTestId('at-group-show').innerText(), '1');
   assert.equal(await T('at-group-unread').count(), 0);
   panel = await openPo('97603');
   const dialog = await edit(panel);
-  await dialog.getByTestId('at-field-team').selectOption('Team Beta');
+  await pickFrom(dialog.getByTestId('at-field-team'), 'Team Beta');
   assert.equal(await dialog.getByTestId('at-save').isDisabled(), true);
   await dialog.getByTestId('at-accept').check();
   await dialog.getByTestId('at-save').click();
