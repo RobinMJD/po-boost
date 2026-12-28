@@ -16,12 +16,21 @@ const NOW = Date.UTC(2026, 11, 1, 9);
 const PO = '999001|96101';
 const draft = (id) => ({ ...newDraft({ company: '999001' }), id, createdAt: NOW - 5000, updatedAt: NOW - 4000, description: 'Office chairs' });
 
+// The advanced filters of 1.97 a saved view holds: attributes, relative choices, a pattern, and those kept without being applied
+// (a refused pattern, a filter of a later version).
+const FILTERS = [
+  { field: 'description', op: 're', text: '^CC-TEST' }, { field: 'supplier', op: 're', text: '(' }, { field: 'date', op: 'rel', when: 'month' },
+  { field: 'attr:period', op: 'touch', kind: 'period', values: ['2027 Q1', '@quarter'] }, { field: 'attr:team', op: 'in', kind: 'list', values: ['Team Alpha'] },
+  { field: 'nope', op: 'later', text: 'x' },
+];
+
 // Every setting the user can choose (Settings & help, the lists' columns, the views saved…), each with another value than PO
 // Boost's own.
 const SETTINGS = {
   lang: 'fr', startPage: 'orders', view: 'simple', features: { templates: false }, createMode: 'page', role: 'monitor',
   columns: { active: ['number', 'description', 'lastReceiptBy', 'month'] }, exportColumns: { active: { ids: ['supplierCode', 'remaining', 'number'], use: 'chosen' } },
-  savedViews: [{ id: 'v_abc123', name: 'Due this month', pinned: true, state: { stage: 'active', filter: 'due', scope: 'all', search: '', columns: null, period: 'all', sort: null, marks: { covered: [], favorites: false, managed: false, tags: [] } } }],
+  savedViews: [{ id: 'v_abc123', name: 'Due this month', pinned: true, state: { stage: 'active', filter: 'due', scope: 'all', search: '', columns: null, period: 'all', sort: null, marks: { covered: [], favorites: false, managed: false, tags: [] } } },
+    { id: 'v_def456', name: 'Covered now', pinned: false, state: { stage: 'active', filter: null, scope: 'all', search: '', columns: null, period: 'all', sort: null, marks: { covered: [], favorites: false, managed: false, tags: [] }, advanced: FILTERS } }],
   technicalNotes: true, colleagues: true, csvSeparator: 'tab', receiptReminder: { on: true, days: 3, time: '08:30' },
   receiptAlertDays: { prepare: 20, soon: 12, urgent: 6 }, renewSuggest: false, iconCounts: false, receiptYearEndDay: 9, receiptValidationDay: 4,
   userSet: ['fyStart', 'yearEndDay', 'validationDay'], dense: true, covering: ['asmith', 'bdurand'], companies: ['999001'],
@@ -43,6 +52,7 @@ const IN_BACKUP = {
   poNotes: { [PO]: { text: 'Ask for the serial numbers', at: NOW - 100 } },
   poFollowups: { [PO]: { chases: [{ at: NOW - 100, to: { login: 'jdoe', name: '' }, kind: 'receive' }], next: '2026-12-20', at: NOW - 100 } },
   poOwners: { [PO]: { login: 'jdoe', name: '', at: NOW - 100, by: { login: 'jdoe', name: '' }, on: '' } },
+  poAttributeDefs: [{ key: 'x-site', name: { en: 'Site', fr: 'Site' }, kind: 'list', values: [{ en: 'North', fr: 'North' }] }],
   budgetBook: { v: 1, lines: [{ id: 'BL-1', name: 'Run', years: { 2026: { budget: 1000 } } }] },
   budgetLinks: { v: 1, pos: { [PO]: { parts: [{ id: 'BL-1', share: 1 }], at: NOW - 100 } } },
   poRates: { [PO]: { r: 650.5, at: NOW - 100 }, '999001|96102': { r: 700, at: NOW - 90 } },
@@ -64,8 +74,9 @@ const TECHNICAL = 'how PO Boost runs on this computer';
 const LEFT_OUT = {
   activeDraftId: 'the draft open in this browser; the drafts themselves are in the backup',
   lineLists: TALENTIA, vdocDocs: TALENTIA, poLedger: TALENTIA, 'poLedger:meta': TALENTIA, poUnits: TALENTIA, poOwnerCache: TALENTIA, listSnapshot: TALENTIA,
-  listSnapshotFull: TALENTIA, people: TALENTIA, peopleRead: TALENTIA, poLinkCache: TALENTIA, companyChoices: TALENTIA, companionExportCache: TALENTIA,
+  listSnapshotFull: TALENTIA, people: TALENTIA, peopleRead: TALENTIA, poLinkCache: TALENTIA, poAttributeCache: TALENTIA, companyChoices: TALENTIA, companionExportCache: TALENTIA,
   attachmentChecks: CHECK, receipts: CHECK, receiptLocks: CHECK, poLinkPending: `${CHECK}: never written a second time from another computer`, poCloseJournal: CHECK,
+  poAttributeWaiting: 'written from the computer where they were given once the PO is approved: never written a second time from another computer',
   'po-boost.openReceipts': CHECK,
   companionPlan: SERVICE, serviceOutbox: SERVICE, serviceManifests: SERVICE, svcRequest: SERVICE, svcBusy: SERVICE, svcTabs: SERVICE, svcReady: SERVICE, svcRates: SERVICE,
   svcPopupPlans: SERVICE,
@@ -93,8 +104,8 @@ function keysOfCode() {
   }
   return found;
 }
-// A service's key, in the code; one of the choices kept in poBoost.prefs.
-const NOT_STORED = new Set(['rIQobooK1vzZGO42wdAjaP59Y0wIMMsuPQX9MMCdt3Y', 'finance.covered']);
+// A service's key, in the code; the key of the budget IDs shown among attributes; one of the choices kept in poBoost.prefs.
+const NOT_STORED = new Set(['rIQobooK1vzZGO42wdAjaP59Y0wIMMsuPQX9MMCdt3Y', 'finance.covered', 'budget']);
 
 test('every key PO Boost stores is in the backup, or left out for a written reason', () => {
   const listed = [...Object.keys(IN_BACKUP), ...IN_ACCESS, ...Object.keys(LEFT_OUT)];
@@ -109,7 +120,7 @@ test('every key PO Boost stores is in the backup, or left out for a written reas
 });
 
 const everything = (plan) => ({
-  templates: new Set(plan.templates.map((x) => x.key)), drafts: true, sent: true, marks: true, budgets: true, notes: true, followups: true, owners: true, rates: true, renewals: true,
+  templates: new Set(plan.templates.map((x) => x.key)), drafts: true, sent: true, marks: true, budgets: true, notes: true, followups: true, owners: true, attributes: true, rates: true, renewals: true,
   choices: true, recent: true, language: true, startPage: true, interface: true,
 });
 async function restore(stored, page = null) {
@@ -127,7 +138,7 @@ test('each of them comes back on a new computer', async () => {
     else if (['poMarks', 'poPeriods', 'receiptMonths'].includes(key)) assert.equal(updates.poMarks.pending.length, 1, key);
     else if (key === 'journals') assert.equal(updates.history.length, 1, 'a send to check comes back as sent, to check');
     else if (['settings', 'poRates', 'renewHidden', 'serviceOff', 'poNotes', 'poFollowups', 'poOwners'].includes(key)) assert.deepEqual(updates[key], value, key);
-    else assert.equal(JSON.stringify(updates[key]).includes({ drafts: 'Office chairs', templates: 'Chairs', history: '96100', recentValues: 'SUP-TEST-1', budgetBook: 'BL-1', budgetLinks: 'BL-1' }[key]), true, key);
+    else assert.equal(JSON.stringify(updates[key]).includes({ drafts: 'Office chairs', templates: 'Chairs', history: '96100', recentValues: 'SUP-TEST-1', budgetBook: 'BL-1', budgetLinks: 'BL-1', poAttributeDefs: 'x-site' }[key]), true, key);
   }
 });
 

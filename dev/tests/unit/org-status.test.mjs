@@ -13,8 +13,8 @@ const ids = (list) => list.map((x) => x.id);
 
 test('the address alone: features off or limited, the defaults not announced, VDoc’s own parts not listed', () => {
   const org = read({ format: full.format, version: 1, talentia: full.talentia });
-  assert.deepEqual(statusOf(org), { vdoc: 'off', budgetIds: 'limited', invoiceLinks: 'off', articleGuide: 'off', receipts: 'default', lineLists: 'default' });
-  assert.deepEqual(ids(missingSettings(org)), ['vdoc', 'budgetIds', 'invoiceLinks', 'articleGuide']);
+  assert.deepEqual(statusOf(org), { vdoc: 'off', budgetIds: 'limited', invoiceLinks: 'off', articleGuide: 'off', attributes: 'limited', receipts: 'default', lineLists: 'default' });
+  assert.deepEqual(ids(missingSettings(org)), ['vdoc', 'budgetIds', 'invoiceLinks', 'articleGuide', 'attributes']);
   assert.equal(hasOrgExtras(org), false);
 });
 
@@ -22,9 +22,11 @@ test('each setting given turns its own entry on', () => {
   const org = read({
     ...full, budgets: { lineRef: { pattern: 'BL-[0-9]{5}' } }, receipts: { fiscalYearStart: 4, yearEndDay: 20, validationDay: 2 },
     articleGuide: { articles: [{ article: 'ACME1', heading: 'CC-TEST', category: 'C1' }] },
+    attributes: { list: [{ key: 'team', name: 'Team', kind: 'list', values: ['Team Alpha'] }] },
   });
   const status = statusOf(org);
   assert.equal(status.articleGuide, 'on');
+  assert.equal(status.attributes, 'on');
   assert.equal(status.budgetIds, 'on');
   assert.equal(status.receipts, 'on');
   assert.deepEqual(ids(missingSettings(org)), []);

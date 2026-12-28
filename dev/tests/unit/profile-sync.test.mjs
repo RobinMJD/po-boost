@@ -6,6 +6,7 @@ import {
 } from '../../../extension/lib/profile-sync.js';
 import { collectionNamed, combineNotes, LEAVE_OUT, COLLECTIONS, DATA_KEYS, SYNC_KEYS } from '../../../extension/lib/profile-sync-data.js';
 import { KEYS } from '../../../extension/lib/store.js';
+import { savedViewsOf } from '../../../extension/lib/saved-views.js';
 import { exchangePage } from '../../../extension/lib/profile-sync-page.js';
 import { usePrefsStorage, PREFS_KEY } from '../../../extension/lib/prefs-memory.js';
 import { deviceNameOf, stateOf } from '../../../extension/lib/profile-sync-run.js';
@@ -288,6 +289,15 @@ describe('profile sync: what is synced', () => {
 
   const own = (key, name, more = {}) => ({ key, name: { en: name, fr: name }, kind: 'text', multiple: false, values: [], ...more });
   const list = (key, name, values) => own(key, name, { kind: 'list', values });
+
+  it('the advanced filters of saved views, with those that are not applied (1.97)', () => {
+    const advanced = [{ field: 'description', op: 're', text: '(' }, { field: 'attr:period', op: 'touch', kind: 'period', values: ['@quarter'] }, { field: 'nope', op: 'later', text: 'x' }];
+    const savedViews = [{ id: 'v_abc123', name: 'Now', pinned: false, state: { stage: 'active', advanced } }];
+    const col = collectionNamed('prefs');
+    const next = { [KEYS.settings]: { lang: 'fr' } };
+    col.write(next, { apply: JSON.parse(JSON.stringify(col.read({ [KEYS.settings]: { savedViews } }).items)), env: {} });
+    assert.deepEqual(savedViewsOf(next[KEYS.settings])[0].state.advanced, advanced);
+  });
 
   it('the attributes the user added, one item each; one that cannot be read leaves the one here as it is (1.97)', () => {
     const col = collectionNamed('attributes');

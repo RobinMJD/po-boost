@@ -210,6 +210,7 @@ Settings a service gave from its page (1.75, `refreshSettings`: source *{service
 | `budgets.lineRef.pattern` | not given | **Limited**: a line's *Référence externe* is taken whole as its budget line ID. |
 | `invoiceLinks` | none | **Off**: no *Open in …* link on invoices under receipts. |
 | `articleGuide` | none | **Off**: no budget heading or category beside items, no search by heading, no *Budget categories* list. |
+| `attributes` | none | **Limited**: no common list; people only have the attributes they add themselves, and those already on POs. |
 | `receipts.fiscalYearStart`, `yearEndDay`, `validationDay` | not all given | **Default values** (not announced): fiscal year from January, accruals on day 1, the year's last month due day 15, or the user's own in *Settings → Receipts*. |
 | `lineLists` | none | **Default values** (not announced): Talentia's lists; codes of a nature with no PO yet are typed by hand. |
 

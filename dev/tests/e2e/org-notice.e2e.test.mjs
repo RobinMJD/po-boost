@@ -54,7 +54,7 @@ test('the popup waits for the welcome screen, is shown once, again for a setting
     assert.equal(await popup.count(), 0, 'not over the welcome screen');
     await app.getByTestId('welcome-advanced').click();
     await popup.waitFor({ timeout: 10000 });
-    assert.deepEqual(await ids(popup), ['vdocTasks', 'vdocMail', 'vdocInvoices', 'budgetIds', 'invoiceLinks', 'articleGuide']);
+    assert.deepEqual(await ids(popup), ['vdocTasks', 'vdocMail', 'vdocInvoices', 'budgetIds', 'invoiceLinks', 'articleGuide', 'attributes']);
     assert.match(await popup.innerText(), /New options to set up[\s\S]*ask whoever manages PO Boost in your organization\./);
     assert.equal(await popup.getByTestId('org-notice-check').count(), 0, 'no link to read again');
     await shot(app, 'org-notice-en');
@@ -78,7 +78,7 @@ test('the popup waits for the welcome screen, is shown once, again for a setting
     await card.waitFor();
     assert.equal(await popup.count(), 0);
     assert.deepEqual(await statuses(card), {
-      vdoc: 'on', vdocTasks: 'limited', vdocMail: 'limited', vdocInvoices: 'limited', budgetIds: 'limited', invoiceLinks: 'off', articleGuide: 'off', receipts: 'default', lineLists: 'on',
+      vdoc: 'on', vdocTasks: 'limited', vdocMail: 'limited', vdocInvoices: 'limited', budgetIds: 'limited', invoiceLinks: 'off', articleGuide: 'off', attributes: 'limited', receipts: 'default', lineLists: 'on',
     });
     assert.equal(await card.getByTestId('orgst-vdoc-hand').count(), 0, 'addresses typed would replace the settings');
     assert.equal(await card.getByTestId('orgst-receipts-hand').count(), 1);
@@ -104,7 +104,7 @@ test('with Talentia’s address alone: worded as nothing new, and VDoc can be ty
     await app.getByTestId('welcome-advanced').click({ timeout: 20000 });
     const popup = app.getByTestId('org-notice');
     await popup.waitFor({ timeout: 20000 });
-    assert.deepEqual(await ids(popup), ['vdoc', 'budgetIds', 'invoiceLinks', 'articleGuide']);
+    assert.deepEqual(await ids(popup), ['vdoc', 'budgetIds', 'invoiceLinks', 'articleGuide', 'attributes']);
     assert.doesNotMatch(await popup.innerText(), /New options/);
     await shot(app, 'org-notice-address-only-en');
     await popup.getByTestId('org-notice-open').click();

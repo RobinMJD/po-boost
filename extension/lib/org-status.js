@@ -17,6 +17,8 @@ export const ORG_ITEMS = Object.freeze([
   { id: 'budgetIds', icon: 'target', status: (org) => (org.budgets?.lineRef?.pattern ? 'on' : 'limited') },
   { id: 'invoiceLinks', icon: 'external', status: (org) => (org.invoiceLinks?.length ? 'on' : 'off') },
   { id: 'articleGuide', icon: 'book', status: (org) => (org.articleGuide?.articles?.length ? 'on' : 'off') },
+  // The common list of attributes (1.97): without it, only those people add themselves.
+  { id: 'attributes', icon: 'tag', feature: 'attributes', status: (org) => (org.attributes?.list?.length ? 'on' : 'limited') },
   { id: 'receipts', icon: 'calendar', status: (org) => (RECEIPT_FIELDS.every((k) => org.receipts?.[k] != null) ? 'on' : 'default') },
   { id: 'lineLists', icon: 'layers', status: (org) => (org.lineLists?.length ? 'on' : 'default') },
 ]);
@@ -30,7 +32,7 @@ export function orgStatus(org) {
 export const missingSettings = (org) => orgStatus(org).filter((x) => x.status === 'off' || x.status === 'limited');
 
 // Whether these settings have anything beyond Talentia's address.
-export const hasOrgExtras = (org) => !!(org?.vdoc || org?.budgets || org?.invoiceLinks?.length || org?.articleGuide || org?.receipts
+export const hasOrgExtras = (org) => !!(org?.vdoc || org?.budgets || org?.invoiceLinks?.length || org?.articleGuide || org?.attributes || org?.receipts
   || org?.lineLists?.length || org?.companion || org?.services?.length);
 
 // Once per set: the popup is due only when a missing setting was never announced. `seen`: the ids announced before.
