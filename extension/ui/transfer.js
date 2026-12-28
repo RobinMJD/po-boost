@@ -462,6 +462,7 @@ function summary(added, language) {
 // An interface in a few words: its view, how many features are off, the list preferences on, the role (1.66).
 function interfaceText(v) {
   return [v.view ? t(`vw.${v.view}`) : null, v.featuresOff.length ? tn('im.featuresOff', v.featuresOff.length) : t('im.featuresAll'),
+    ...(v.featuresOn || []).map((id) => t(`ft.${id}`)),
     v.includeColleagues ? t('st.colleagues') : null, v.compactLists ? t('st.dense') : null, v.createMode === 'page' ? t('st.createPage') : null,
     v.role ? t(`role.${v.role}`) : null].filter(Boolean).join(' · ');
 }

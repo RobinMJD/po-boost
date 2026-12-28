@@ -3,7 +3,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   PAGES, FEATURES, isOn, pageOn, visiblePages, menuPages, menuIdOf, withFeature, viewOf, hasChosenView, hrefOf, featuresOff, sameInterface, interfaceOf,
-  withInterface,
+  withInterface, OPT_INS, featuresOn, optInOn,
 } from '../../../extension/lib/features.js';
 import { showOf } from '../../../extension/lib/lifecycle.js';
 import { startPageOf, START_PAGES } from '../../../extension/lib/store.js';
@@ -49,8 +49,8 @@ describe('features', () => {
     assert.deepEqual(featuresOff(off), ['templates', 'pace'], 'in the order Settings lists them');
     assert.equal(sameInterface(base, off), false);
     const chosen = interfaceOf({ ...off, colleagues: true });
-    assert.deepEqual(chosen, { view: 'advanced', featuresOff: ['templates', 'pace'], includeColleagues: true, compactLists: false, columns: null, createMode: null, covering: null, exportColumns: null, role: null, savedViews: null, technicalNotes: null, companies: null });
-    assert.deepEqual(interfaceOf({}), { view: null, featuresOff: [], includeColleagues: false, compactLists: false, columns: null, createMode: null, covering: null, exportColumns: null, role: null, savedViews: null, technicalNotes: null, companies: null });
+    assert.deepEqual(chosen, { view: 'advanced', featuresOff: ['templates', 'pace'], featuresOn: [], includeColleagues: true, compactLists: false, columns: null, createMode: null, covering: null, exportColumns: null, role: null, savedViews: null, technicalNotes: null, companies: null });
+    assert.deepEqual(interfaceOf({}), { view: null, featuresOff: [], featuresOn: [], includeColleagues: false, compactLists: false, columns: null, createMode: null, covering: null, exportColumns: null, role: null, savedViews: null, technicalNotes: null, companies: null });
     // The role (1.66): kept when PO Boost knows it, and comes back with the interface.
     assert.deepEqual([interfaceOf({ role: 'monitor' }).role, interfaceOf({ role: 'boss' }).role], ['monitor', null]);
     assert.deepEqual([withInterface({}, { ...interfaceOf({}), role: 'both' }).role, withInterface({ role: 'create' }, { ...interfaceOf({}), role: 'boss' }).role], ['both', 'create']);
@@ -60,6 +60,21 @@ describe('features', () => {
     const elsewhere = withInterface({ lang: 'en', company: '999001' }, { ...chosen, featuresOff: ['pace', 'forecasts'] });
     assert.deepEqual(elsewhere, { lang: 'en', company: '999001', view: 'advanced', features: { pace: false }, colleagues: true, dense: false },
       'the other settings kept; a feature this PO Boost does not know is left out');
+  });
+
+  it('keeps the payment options off until turned on, on a new or an existing profile (1.98)', () => {
+    const existing = { view: 'advanced', features: { templates: false }, role: 'both', lang: 'fr' };
+    for (const settings of [{}, existing, { view: 'simple' }]) assert.deepEqual(featuresOn(settings), []);
+    for (const f of OPT_INS) assert.equal(optInOn(existing, f.id), false, f.id);
+    const on = withFeature(withFeature(existing, 'payDelays', true), 'payStatus', true);
+    assert.deepEqual(featuresOn(on), ['payStatus', 'payDelays'], 'in the order Settings lists them');
+    assert.deepEqual(featuresOff(on), ['templates'], 'the other features are kept as they were');
+    assert.equal(sameInterface(existing, on), false);
+    assert.equal(optInOn({ ...on, view: 'simple' }, 'payStatus'), false, 'not in the simplified view');
+    assert.deepEqual(withFeature(on, 'payStatus', false).features, { templates: false, payDelays: true });
+    // A backup of a profile with none on (every backup before 1.98) leaves this one's choice.
+    assert.deepEqual(featuresOn(withInterface(on, { ...interfaceOf(existing), featuresOn: null })), ['payStatus', 'payDelays']);
+    assert.deepEqual(featuresOn(withInterface({}, interfaceOf(on))), ['payStatus', 'payDelays']);
   });
 
   it('opens on Home unless the user chose another start page, and addresses a page with what it shows first', () => {

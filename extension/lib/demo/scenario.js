@@ -35,6 +35,7 @@ export function demoOrders(now = new Date()) {
       lines: [{ libelle: 'Collaboration suite - users', quantite: 12, prixUnitaire: 1050, montantHT: 12600, montantReceptionne: 3150, quantiteReceptionne: 3 }] },
     { numeroEngagement: '95970', libelle: 'Run 2026 - Backup service', statusEngagement: '2', montantEngage: 40000, montantReception: 30000,
       raisonSocialeTiers: 'FABRIKAM', libelleTiersCourt: 'FABRIKAM', fkFournisseur: 'SUP-TEST-3', dateEngagement: daysAgo(300), dateValidation: daysAgo(298), dateReception: lastMonth(30), receptionBy: 'jdoe',
+      vdocInvoices: [{ number: 'INV-2026-0009', date: daysAgo(60), amount: 30000, paid: daysAgo(21) }],
       lines: [{ libelle: 'Backup operations - days', quantite: 50, prixUnitaire: 800, montantHT: 40000, montantReceptionne: 30000, quantiteReceptionne: 37.5 }] },
     { numeroEngagement: '95983', libelle: 'Penetration test - customer portal', statusEngagement: '2', montantEngage: 9800, montantReception: 0,
       raisonSocialeTiers: 'CONTOSO SECURITY', libelleTiersCourt: 'CONTOSO SECURITY', fkFournisseur: 'SUP-TEST-2', dateEngagement: daysAgo(40), dateValidation: daysAgo(38),
@@ -56,11 +57,14 @@ export function demoOrders(now = new Date()) {
       receipts: [{ amount: 9600, date: daysAgo(10), by: 'SYSTEM' }] }),
     // Received in full (status 3) and closed (isSolde) POs, this year and last (1.65): Talentia's "Tous" list shows them.
     received({ numeroEngagement: '95946', libelle: 'PRJ-01003 - Firewall audit', montantEngage: 14500, montantFacture: 14500, ...CONTOSO,
+      vdocInvoices: [{ number: 'INV-2026-0038', date: daysAgo(28), amount: 14500 }],
       dateEngagement: daysAgo(100), dateValidation: daysAgo(98), dateReception: daysAgo(30), lines: [{ libelle: 'Firewall audit - days', quantite: 10, prixUnitaire: 1450, montantHT: 14500 }] }),
     received({ numeroEngagement: '95938', libelle: 'Licences - design tools', montantEngage: 6200, montantFacture: 6200, ...FABRIKAM, isSolde: 'true', dateSolde: daysAgo(15),
+      vdocInvoices: [{ number: 'INV-2026-0021', date: daysAgo(48), amount: 6200, paid: daysAgo(20) }],
       dateEngagement: daysAgo(90), dateValidation: daysAgo(89), dateReception: daysAgo(50), lines: [{ libelle: 'Design tools - users', quantite: 8, prixUnitaire: 775, montantHT: 6200 }] }),
     { numeroEngagement: '95921', libelle: 'PRJ-01001 - Data Analyst - B. LEROY', statusEngagement: '2', montantEngage: 21600, montantReception: 16200,
       montantFacture: 16200, isSolde: 'true', dateSolde: daysAgo(25), dateEngagement: daysAgo(130), dateValidation: daysAgo(128), dateReception: daysAgo(40), receptionBy: 'jdoe',
+      vdocInvoices: [{ number: 'INV-2026-0017', date: daysAgo(38), amount: 16200, paid: daysAgo(8) }],
       lines: [{ libelle: 'Data Analyst - days', quantite: 30, prixUnitaire: 720, montantHT: 21600 }] },
     received({ numeroEngagement: '95874', libelle: 'Backup service - first year', montantEngage: 36000, montantFacture: 36000, ...FABRIKAM, isSolde: 'true',
       dateEngagement: lastYear(2, 10), dateValidation: lastYear(2, 12), dateReception: lastYear(12, 18), dateSolde: lastYear(12, 30),
@@ -77,7 +81,7 @@ export function demoOrders(now = new Date()) {
       montantReception: 23400, montantFacture: 20800, nombreFacture: '1', isBloque: 'true', ...CONTOSO, dateEngagement: daysAgo(150), dateValidation: daysAgo(148),
       dateReception: daysAgo(20), receptionBy: 'jdoe', lines: [{ libelle: 'Security operations - days', quantite: 26, prixUnitaire: 1000, montantHT: 26000, quantiteReceptionne: 23.4, montantReceptionne: 23400 }],
       receipts: [{ amount: 20800, date: daysAgo(60), by: 'jdoe' }, { amount: 2600, date: daysAgo(20), by: 'jdoe' }],
-      invoices: [{ number: 'INV-2026-0042', date: daysAgo(40), amount: 20800, receipt: 1, link: null }] },
+      invoices: [{ number: 'INV-2026-0042', date: daysAgo(40), amount: 20800, receipt: 1, link: null, paid: daysAgo(8) }] },
     // Two other companies the user may use (1.71): PO Boost lists them all. One label pasted with a tab (Talentia sends it
     // as it is); one PO in another currency than its company's.
     { numeroEngagement: '96410', fkSociete: '999002', libelle: 'Office move - project management', statusEngagement: '2', montantEngage: 18000, montantReception: 6300,
@@ -87,6 +91,7 @@ export function demoOrders(now = new Date()) {
       lines: [{ libelle: 'Catering - quarters', quantite: 4, prixUnitaire: 600, montantHT: 2400 }] },
     { numeroEngagement: '96720', fkSociete: '999003', libelle: 'Cloud subscription - US region', statusEngagement: '2', montantEngage: 11000, montantReception: 2750,
       fkCodeDevise: 'USD', montantHTDevise: 12000, ...FABRIKAM, dateEngagement: daysAgo(45), dateValidation: daysAgo(44), dateReception: lastMonth(25), receptionBy: 'jdoe',
+      vdocInvoices: [{ number: 'INV-US-0007', date: daysAgo(20), amount: 2750 }],
       lines: [{ libelle: 'Cloud subscription - months', quantite: 12, fkUniteOeuvre: 'M', prixUnitaire: 916.67, montantHT: 11000, montantReceptionne: 2750, quantiteReceptionne: 3 }] },
   ];
 }
@@ -203,6 +208,12 @@ export async function withDemoAttributes(orders, { company, now = new Date() } =
 export function demoWaiting({ company, now = new Date() } = {}) {
   const changes = Object.fromEntries([[TYPE, 'Managed service'], [PERIOD, String(now.getFullYear() + 1)], [TEAM, 'Team Alpha']].map(([d, value]) => [d.key, { kind: d.kind, name: d.name, value }]));
   return withWaiting({}, { company, number: '95984' }, changes, { by: { login: 'jdoe', name: 'John DOE' }, now: now.getTime() });
+}
+
+// Invoices of VDoc's table without a PO number (1.98), as of `now`.
+export function demoLooseInvoices(now = new Date()) {
+  const daysAgo = (n) => todayIso(new Date(now.getTime() - n * 86400000));
+  return [{ piece: '690001', number: 'INV-2026-0060', supplier: 'FABRIKAM', date: daysAgo(33), amount: 480 }];
 }
 
 const CONTOSO = Object.freeze({ raisonSocialeTiers: 'CONTOSO SECURITY', libelleTiersCourt: 'CONTOSO SECURITY', fkFournisseur: 'SUP-TEST-2' });

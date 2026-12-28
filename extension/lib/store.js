@@ -29,7 +29,6 @@ const area = () => (areaName === 'memory' ? memory : globalThis.chrome?.storage?
 const DEMO_KEPT = 'demo.';
 // VDoc's invoice table, kept for the browser session (1.95, lib/vdoc/service.js).
 export const VDOC_INVOICES_KEPT = 'vdocInvoices';
-
 // A storage area in this page, as chrome.storage's (get, set, clear), telling onChange of each change. `seed`: what it
 // starts with. `kept`: keys also kept for the browser session (the demo's language and view), read back on the next start.
 export async function useDemoArea({ seed = {}, kept = [] } = {}) {
@@ -99,6 +98,8 @@ export const KEYS = Object.freeze({
   lineLists: 'lineLists',
   // PO number → its VDoc document ({ docId, state, at }), so POs VDoc no longer lists can still be followed.
   vdocDocs: 'vdocDocs',
+  // The invoices read from VDoc's table, with their payment, by fiscal year (1.98, lib/vdoc/payments.js).
+  vdocInvoiceRows: 'vdocInvoiceRows',
   // "company|PO number" → the period the user set for that PO ({ start, end, at, desc }), to compare receipts with time.
   periods: 'poPeriods',
   // Favorites and tags of POs (lib/marks.js).

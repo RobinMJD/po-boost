@@ -56,7 +56,7 @@ export function mockOrganization(origin, {
     vdoc: {
       url: origin, ordersApp: VDOC.app.split('/').pop(), process: VDOC.process, listBlock: VDOC.listBlock, tasksBlock: VDOC.tasksBlock,
       listTitle: VDOC.listTitle, tasksTitle: VDOC.tasksTitle, approvedState: VDOC_STATES.mail, sentState: VDOC_STATES.sent, mailWord: 'mail',
-      ...(invoices ? { invoices: (({ scope, table, poColumn, linkColumn }) => ({ scope, table, poColumn, linkColumn }))(VDOC_INVOICES) } : {}),
+      ...(invoices ? { invoices: (({ scope, table, poColumn, linkColumn, payments }) => ({ scope, table, poColumn, linkColumn, payments: { ...payments } }))(VDOC_INVOICES) } : {}),
     },
     lineLists,
     ...(companion ? { companion } : {}),

@@ -99,7 +99,7 @@ import { utf8, textOf, randomBytes, hex, base64, concat, indexOf, block, sameTex
 import { crc32 } from '../zip.js';
 import { zonedMidnight, zonedDay } from '../days.js';
 import { VDOC, vdocRecord, renderVdocList, renderVdocTasks, renderVdocOtherPage, renderVdocDocument, renderVdocSignedOut, renderIdpSignIn, pdfKey, MOCK_PDF, documentPath,
-  VDOC_INVOICES, invoicePath, vdocInvoiceTable, renderVdocInvoice } from './vdoc.js';
+  VDOC_INVOICES, invoicePath, vdocInvoiceTable, vdocInvoicesOf, renderVdocInvoice } from './vdoc.js';
 import { MOCK_SIGN_IN } from './organization.js';
 import { talentiaNameOf, DEMO_PEOPLE, demoUserRows } from './people.js';
 
@@ -326,7 +326,7 @@ function seedOrder(state) {
 // Scenario order: list-row fields over the sample PO; `lines` items over its line.
 function makeOrder(state, spec = {}) {
   const today = dateParts();
-  const { lines, vdoc, receipts, invoices, texts, ...fields } = spec;
+  const { lines, vdoc, receipts, invoices, vdocInvoices, texts, ...fields } = spec;
   const raw = D.capturedOrderRaw(today);
   raw.id = String(fields.id ?? fields.entityId ?? state.counters.nextId++);
   raw.numeroEngagement = String(fields.numeroEngagement ?? state.counters.nextPoNumber++);
@@ -350,6 +350,8 @@ function makeOrder(state, spec = {}) {
   });
   const order = { raw, lines: orderLines, docId: String(state.counters.nextDocId++), vdoc, invoices: (invoices || []).map((inv) => makeInvoice(state, inv)) };
   if (receipts) order.receiptStack = receipts.map((r) => ({ amount: Number(r.amount) || 0, date: r.date || '', by: r.by || '', lines: [] }));
+  // Invoices VDoc's table knows that Talentia's history does not (1.98).
+  if (vdocInvoices) order.vdocInvoices = vdocInvoices.map((inv) => makeInvoice(state, inv));
   order.texts = (texts || []).map((x) => makeText(state, order, x));
   return order;
 }
@@ -379,7 +381,7 @@ function makeText(state, order, { name = 'Note', text = '', from, until = null, 
 
 // An invoice of a PO's history: an accounting document whose one attachment is a link to the made-up invoice capture
 // service the mock's settings name (lib/org-config.js DEMO_INVOICE_LINKS), as Talentia holds one in place of the file.
-function makeInvoice(state, { number, date, amount, receipt = 1, link } = {}) {
+function makeInvoice(state, { number, date, amount, receipt = 1, link, due, paid } = {}) {
   state.counters.nextInvoiceId ??= 34000;
   state.counters.nextPieceId ??= 670000;
   state.counters.nextAttachmentId ??= 71000;
@@ -388,7 +390,7 @@ function makeInvoice(state, { number, date, amount, receipt = 1, link } = {}) {
   const href = link === undefined ? `https://invoices.demo.invalid/document/view/${base64(utf8(JSON.stringify({ applicationId: 'mock', fileId: Number(piece), checksum: id })))}` : link;
   const at = `${date || '2026-01-01'}T14:40:22.767+0000`;
   return {
-    id, number: String(number ?? `000000${id}`.slice(-10)), date: date || '', amount: Number(amount) || 0, receipt, piece,
+    id, number: String(number ?? `000000${id}`.slice(-10)), date: date || '', amount: Number(amount) || 0, receipt, piece, ...(due ? { due } : {}), ...(paid ? { paid } : {}),
     attachments: href ? [{
       creationDate: at, createdBy: 'lchen', lastModifiedDate: at, lastModifiedBy: 'lchen', id: state.counters.nextAttachmentId++, attachment: href,
       name: href.slice(0, 100), entityId: piece, entityType: 'PieceComptable', delSrcFile: false, mimeType: 'text/plain', size: 0, locked: false, metadata: null,
@@ -744,9 +746,9 @@ function vdoc(ctx) {
   if (ctx.path === '/vdoc/navigation/sql') {
     const known = ctx.query.get('scopeURI') === VDOC_INVOICES.scope && ctx.query.get('commandId') === VDOC_INVOICES.table;
     // Observed: an unknown table answers HTTP 200 with an error.
-    return json(ctx, known ? vdocInvoiceTable(state.orders) : { error: { message: 'Unknown command' } });
+    return json(ctx, known ? vdocInvoiceTable(state.orders, state.looseInvoices) : { error: { message: 'Unknown command' } });
   }
-  const invoiced = ctx.path.startsWith(invoicePath('')) ? state.orders.find((o) => vdocRecord(o) && (o.invoices || []).some((i) => invoicePath(i.piece) === ctx.path)) : null;
+  const invoiced = ctx.path.startsWith(invoicePath('')) ? state.orders.find((o) => vdocRecord(o) && vdocInvoicesOf(o).some((i) => invoicePath(i.piece) === ctx.path)) : null;
   if (invoiced) return html(ctx, 200, renderVdocInvoice({ origin: ctx.origin, order: invoiced }));
   if (ctx.path === '/vdoc/navigation' && ctx.query.get('Controller') === 'DownloadDBFile') {
     const order = state.orders.find((o) => pdfKey(o) === ctx.query.get('key'));

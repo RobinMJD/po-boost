@@ -24,7 +24,7 @@ import { LIMITS, SPLITS, draftTotal, draftSignature, fingerprint, isEmptyDraft, 
 import { todayIso, isValidIso } from './format.js';
 import { Phase, UNSAFE_TO_RESEND } from './talentia/service.js';
 import { KEYS, START_PAGES, startPageOf, startPageId } from './store.js';
-import { FEATURES, VIEWS, interfaceOf, withInterface } from './features.js';
+import { FEATURES, OPT_INS, VIEWS, interfaceOf, withInterface } from './features.js';
 import { CREATE_MODES } from './wizard.js';
 import { coveringOf } from './cover.js';
 import { roleSetting } from './roles.js';
@@ -340,6 +340,7 @@ function interfaceOut(settings) {
   return {
     ...(now.view ? { view: now.view } : {}),
     ...(now.view || now.featuresOff.length ? { featuresOff: now.featuresOff } : {}),
+    ...(now.featuresOn.length ? { featuresOn: now.featuresOn } : {}),
     ...(typeof s.colleagues === 'boolean' ? { includeColleagues: s.colleagues } : {}),
     ...(typeof s.dense === 'boolean' ? { compactLists: s.dense } : {}),
     ...(now.columns ? { listColumns: now.columns } : {}),
@@ -566,9 +567,11 @@ const readStartPage = (prefs) => (isObj(prefs) && START_PAGES.includes(startPage
 function readInterface(prefs) {
   if (!isObj(prefs)) return null;
   const off = Array.isArray(prefs.featuresOff) && prefs.featuresOff.length <= 100 ? prefs.featuresOff : null;
+  const on = Array.isArray(prefs.featuresOn) && prefs.featuresOn.length <= 100 ? OPT_INS.map((f) => f.id).filter((id) => prefs.featuresOn.includes(id)) : null;
   const out = {
     view: VIEWS.includes(prefs.view) ? prefs.view : null,
     featuresOff: off ? FEATURES.map((f) => f.id).filter((id) => off.includes(id)) : null,
+    featuresOn: on?.length ? on : null,
     includeColleagues: typeof prefs.includeColleagues === 'boolean' ? prefs.includeColleagues : null,
     compactLists: typeof prefs.compactLists === 'boolean' ? prefs.compactLists : null,
     columns: columnsSetting(prefs.listColumns),

@@ -219,6 +219,17 @@ function vdocLabelsOf(given) {
   return kept;
 }
 
+// The columns of that table saying what each invoice's payment is (1.98, optional `payments`): all of these, and the type
+// column when there is one.
+const PAYMENT_COLUMNS = ['supplierColumn', 'amountColumn', 'currencyColumn', 'dueDateColumn', 'paymentDateColumn', 'fiscalYearColumn'];
+function vdocPaymentsOf(raw) {
+  if (typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const out = Object.fromEntries(PAYMENT_COLUMNS.map((k) => [k, text(raw[k], 120)]));
+  const type = text(raw.typeColumn, 120);
+  if (type) out.typeColumn = type;
+  return type != null && PAYMENT_COLUMNS.every((k) => out[k]) ? out : null;
+}
+
 // VDoc's table of invoices (1.95), through which a PO its order list does not show is found: `scope` and `table` name it
 // (as its page asks for it), `poColumn` and `linkColumn` its columns for the PO number and the invoice's page. All four.
 function vdocInvoicesOf(raw) {
@@ -270,6 +281,13 @@ function vdocOf(raw, problems, insecure) {
     const invoices = vdocInvoicesOf(raw.invoices);
     if (!invoices) problems.push({ key: 'org.err.vdocInvoices', path: 'vdoc.invoices' });
     out.invoices = invoices;
+    if (invoices && raw.invoices.payments != null) {
+      invoices.payments = vdocPaymentsOf(raw.invoices.payments);
+      if (!invoices.payments) {
+        problems.push({ key: 'org.err.vdocPayments', path: 'vdoc.invoices.payments' });
+        out.invoices = null;
+      }
+    }
   }
   if (Object.values(out).some((v) => v == null)) return null;
   // What PO Boost cannot do without: recognise the orders list, the end of the flow, and the tasks list when there is one.

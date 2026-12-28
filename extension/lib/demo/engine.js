@@ -34,7 +34,7 @@ const LATENCY_MS = 60;
 export async function startDemo({ origin = DEMO_ORIGIN } = {}) {
   await loadFixtures();
   const { createState, handle } = await import('./talentia.js');
-  const { demoOrders, withDemoOwners, withDemoLinks, withDemoAttributes, demoWaiting, demoPlan } = await import('./scenario.js');
+  const { demoOrders, withDemoOwners, withDemoLinks, withDemoAttributes, demoWaiting, demoPlan, demoLooseInvoices } = await import('./scenario.js');
   const { COMPANIES } = await import('./data.js');
   // Two of them with an owner text (1.66), signed for the demo's company.
   const orders = await withDemoLinks(await withDemoOwners(demoOrders(), { company: COMPANIES[0].ukCode }), { company: COMPANIES[0].ukCode });
@@ -48,6 +48,7 @@ export async function startDemo({ origin = DEMO_ORIGIN } = {}) {
   // No log of the requests: the demo never reads it (1.64.1).
   // Three companies the user may use (1.71): PO Boost lists them all.
   const state = createState({ autoSignedIn: true, latencyMs: LATENCY_MS, vdoc: 'ok', orders, companyChoices: COMPANIES.slice(0, 3).map((c) => c.ukCode) }, { log: false });
+  state.looseInvoices = demoLooseInvoices();
   const jar = new Map();
 
   async function answer(url, init) {

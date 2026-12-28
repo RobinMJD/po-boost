@@ -37,17 +37,43 @@ export const VDOC_INVOICES = Object.freeze({
   table: 'InvoiceFollowUp',
   poColumn: 'PO Number',
   linkColumn: 'Invoice Number',
+  // What the table says of each invoice's payment (1.98).
+  payments: Object.freeze({
+    supplierColumn: 'Supplier Name', amountColumn: 'Amount', currencyColumn: 'Currency', dueDateColumn: 'Due Date',
+    paymentDateColumn: 'Payment Date', fiscalYearColumn: 'Fiscal Year', typeColumn: 'Type',
+  }),
 });
 export const invoicePath = (piece) => `${VDOC_INVOICES.app}/${VDOC_INVOICES.process}/edit-document/${piece}`;
+export const vdocInvoicesOf = (order) => [...(order.invoices || []), ...(order.vdocInvoices || [])];
 
-// The table as VDoc answers it: each invoice matched to a PO it keeps, the link to its page in its cell.
-export function vdocInvoiceTable(orders) {
+const dayPlus = (iso, days) => {
+  const d = new Date(`${iso}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+};
+
+// The table as VDoc answers it: each invoice matched to a PO it keeps, the link to its page in its cell; `loose` are
+// invoices without a PO number. Due 30 days after the invoice unless it says; one fiscal year, the current one.
+export function vdocInvoiceTable(orders, loose = []) {
+  const { poColumn, linkColumn, payments: columns } = VDOC_INVOICES;
+  const year = dateParts().iso.slice(0, 4);
+  const row = (po, i, supplier, currency) => ({
+    [poColumn]: po,
+    [linkColumn]: `<a href='${invoicePath(i.piece)}'>${escapeHtml(i.number)}</a>`,
+    [columns.supplierColumn]: supplier,
+    [columns.amountColumn]: frAmount(i.amount),
+    [columns.currencyColumn]: currency,
+    [columns.dueDateColumn]: isoToFr(i.due || (i.date ? dayPlus(i.date, 30) : '')),
+    [columns.paymentDateColumn]: isoToFr(i.paid || ''),
+    [columns.fiscalYearColumn]: year,
+    [columns.typeColumn]: 'Invoice',
+  });
   return {
     definition: {},
-    rows: orders.filter((o) => vdocRecord(o)).flatMap((o) => (o.invoices || []).map((i) => ({
-      [VDOC_INVOICES.poColumn]: String(o.raw.numeroEngagement),
-      [VDOC_INVOICES.linkColumn]: `<a href='${invoicePath(i.piece)}'>${escapeHtml(i.number)}</a>`,
-    }))),
+    rows: [
+      ...orders.filter((o) => vdocRecord(o)).flatMap((o) => vdocInvoicesOf(o).map((i) => row(String(o.raw.numeroEngagement), i, o.raw.raisonSocialeTiers || '', o.raw.fkCodeDevise || 'EUR'))),
+      ...loose.map((i) => row('', i, i.supplier, i.currency || 'EUR')),
+    ],
   };
 }
 

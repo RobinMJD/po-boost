@@ -5,6 +5,7 @@
 //   state.status: idle | loading | ok | signed_out | unavailable (VDoc answered, but not the expected page) | error
 import { createTransport, ErrorKind, TalentiaError } from '../talentia/http.js';
 import { parseVdocOrderList, parseVdocDocument, parseVdocTasks, parseVdocInvoices, vdocPoOfInvoice, isVdocSignInPage } from './parse.js';
+import { parsePaymentRows, mergePayments, savedRows } from './payments.js';
 import { vdocSettings, vdocAppPath, vdocListPath, vdocListBlock, vdocTasksBlock, vdocDocumentPath, vdocInvoices, isFinalVdocState, isMailVdocStage } from './settings.js';
 
 // The application, its lists, its process and the states its workflow ends on come from the organization settings
@@ -96,14 +97,15 @@ function findEither(listed, invoiced) {
 export class VdocService extends EventTarget {
   // known: { get(): Promise<{ [poNumber]: { docId, state, at } }>, merge(updates) } remembers each PO's VDoc document
   // (merge only writes the given POs, see pruneKnown). kept: { get(), set(value) } keeps the invoice table for the
-  // browser session (1.95).
-  constructor({ baseUrl, fetchImpl, log, known, kept = null } = {}) {
+  // browser session (1.95). ledger: { get(), update(change) } keeps the invoices read for their payment (1.98).
+  constructor({ baseUrl, fetchImpl, log, known, kept = null, ledger = null } = {}) {
     super();
     this.enabled = !!baseUrl && !!vdocSettings();
     this.http = this.enabled ? createTransport({ baseUrl, fetchImpl, log, name: 'VDoc' }) : null;
     this.origin = baseUrl ? new URL(baseUrl).origin : '';
     this.known = known || { get: async () => ({}), merge: async () => {} };
     this.kept = kept;
+    this.ledger = ledger;
     this.state = { status: 'idle', at: 0, message: '', user: '', categories: [], partial: false };
     this.approvals = new Map();
     this.asked = new Set();
@@ -420,38 +422,85 @@ export class VdocService extends EventTarget {
     return { status: 'ok', found: false, partial: this.state.partial };
   }
 
-  // Invoice page paths by PO number (null without the invoices table in the organization settings): one read shared by
-  // the callers, kept INVOICES_MS for the browser session; a failed one is not kept.
-  invoiceTable() {
+  // The invoices table (null without it in the organization settings): invoice page paths by PO number (`pages`) and,
+  // with the payment columns, its invoices (`rows`, 1.98). One read shared by the callers, kept INVOICES_MS for the
+  // browser session; a failed one is not kept. `force`: read it now.
+  invoiceData({ force = false } = {}) {
     const source = vdocInvoices();
     if (!source) return Promise.resolve(null);
     const key = JSON.stringify([this.origin, source]);
-    if (this.invoiceRead?.key === key && Date.now() - this.invoiceRead.at < INVOICES_MS) return this.invoiceRead.pages;
-    const entry = { key, at: Date.now(), pages: null };
-    entry.pages = this.loadInvoices(source, entry).catch((err) => {
+    const last = this.invoiceRead;
+    if (last?.key === key && (!last.done || (!force && Date.now() - last.at < INVOICES_MS))) return last.data;
+    const entry = { key, at: Date.now(), data: null, done: false };
+    entry.data = this.loadInvoices(source, entry, force).then((data) => {
+      entry.done = true;
+      return data;
+    }, (err) => {
       if (this.invoiceRead === entry) this.invoiceRead = null;
       throw err;
     });
     this.invoiceRead = entry;
-    return entry.pages;
+    return entry.data;
   }
 
-  async loadInvoices(source, entry) {
-    const kept = this.kept ? await this.kept.get().catch(() => null) : null;
+  invoiceTable() {
+    return this.invoiceData().then((data) => data?.pages ?? null);
+  }
+
+  async loadInvoices(source, entry, force) {
+    const kept = !force && this.kept ? await this.kept.get().catch(() => null) : null;
     if (kept?.key === entry.key && Date.now() - kept.at < INVOICES_MS && Array.isArray(kept.pages)) {
       entry.at = kept.at;
-      return new Map(kept.pages);
+      return { pages: new Map(kept.pages), rows: kept.rows || null, at: kept.at };
     }
-    const pages = await this.readInvoices(source);
-    if (this.kept) await this.kept.set({ key: entry.key, at: entry.at, pages: [...pages] }).catch(() => {});
-    return pages;
+    const { pages, rows } = await this.readInvoices(source);
+    const at = entry.at;
+    if (this.kept) await this.kept.set({ key: entry.key, at, pages: [...pages], rows }).catch(() => {});
+    if (rows && this.ledger) {
+      await this.ledger.update((saved) => mergePayments(saved, rows, at, this.paymentsTable(source))).catch(() => {});
+    }
+    return { pages, rows, at };
   }
 
-  async readInvoices({ scope, table, ...columns }) {
+  async readInvoices(source) {
+    const { scope, table, payments, ...columns } = source;
     const body = await this.page('/vdoc/navigation/sql', { scopeURI: scope, commandId: table }, 'VDoc invoices', { accept: 'json', ajax: true });
     const pages = parseVdocInvoices(body, columns, this.origin);
     if (!pages) throw new TalentiaError(ErrorKind.PROTOCOL, 'VDoc did not show its invoice list as expected.', { i18n: { key: 'err.vdocInvoices' } });
-    return pages;
+    return { pages, rows: payments ? parsePaymentRows(body, source, this.origin) : null };
+  }
+
+  paymentsTable({ scope, table }) {
+    return JSON.stringify([this.origin, scope, table]);
+  }
+
+  // The invoices read before, kept on this device: { readAt, rows } (see savedRows), or null. No request to VDoc.
+  async savedPayments() {
+    const source = vdocInvoices();
+    if (!source?.payments || !this.ledger) return null;
+    const saved = await this.ledger.get().catch(() => null);
+    return saved?.table === this.paymentsTable(source) ? { readAt: saved.readAt, rows: savedRows(saved) } : null;
+  }
+
+  // The invoices with their payment (1.98), read now unless read in the last INVOICES_MS (`force`: read now):
+  //   { status: 'ok', readAt, rows } | { status: 'signed_out' | 'unavailable' | 'error' | 'disabled', message?, i18n? }
+  async readPayments({ force = false } = {}) {
+    const source = vdocInvoices();
+    if (!source?.payments || !this.canRead) return { status: 'disabled' };
+    let data;
+    try {
+      data = await this.invoiceData({ force });
+      if (!data?.rows) throw new TalentiaError(ErrorKind.PROTOCOL, 'VDoc’s invoice list lacks the payment columns.', { i18n: { key: 'err.vdocPayments' } });
+    } catch (err) {
+      return this.failure(err);
+    }
+    const saved = await this.ledger?.get().catch(() => null);
+    const merged = mergePayments(saved, data.rows, data.at, this.paymentsTable(source));
+    return { status: 'ok', readAt: merged.readAt, rows: savedRows(merged) };
+  }
+
+  invoiceUrl(path) {
+    return typeof path === 'string' && path.startsWith('/') && !path.startsWith('//') ? `${this.origin}${path}` : null;
   }
 
   // The PO's page through one of its invoices: found, checked like any other; an unexpected one when its invoices lead

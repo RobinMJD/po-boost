@@ -697,6 +697,10 @@ ctx.vdoc = new VdocService({
     get: async () => (await chrome.storage.session.get(store.VDOC_INVOICES_KEPT))[store.VDOC_INVOICES_KEPT],
     set: (value) => chrome.storage.session.set({ [store.VDOC_INVOICES_KEPT]: value }),
   },
+  ledger: {
+    get: () => store.get(store.KEYS.vdocInvoiceRows),
+    update: (change) => store.update(store.KEYS.vdocInvoiceRows, change),
+  },
 });
 // How old what PO Boost shows is, in the top bar, with a Refresh of each source (1.66, ui/freshness.js).
 ctx.freshness = createFreshness(ctx);

@@ -385,6 +385,37 @@ describe('VdocService', () => {
     }
   });
 
+  it('reads the invoices with their payment from the same table, keeping them on this device (1.98)', async () => {
+    find('96002').invoices = [{ number: 'INV-TEST-1', piece: '600001', amount: 100 }];
+    let saved;
+    const ledger = { get: async () => structuredClone(saved), update: async (change) => { saved = structuredClone(change(structuredClone(saved))); } };
+    const service = () => new VdocService({ baseUrl: mock.url, fetchImpl: createCookieFetch().fetch, known: memoryKnown(), ledger });
+    try {
+      assert.equal((await service().readPayments()).status, 'disabled', 'without the settings');
+      assert.equal(await service().savedPayments(), null);
+      const org = mockOrganization(mock.url, { invoices: true }).vdoc;
+      setVdocSettings(org);
+      const vdoc = service();
+      const from = mock.state.requests.length;
+      const [read, window] = await Promise.all([vdoc.readPayments(), vdoc.details('96002')]);
+      assert.equal(window.found, true);
+      assert.equal(sqlReads(from), 1, 'the PO window and the payments share one read');
+      const mine = read.rows.find((r) => r.po === '96002');
+      assert.deepEqual([read.status, mine.number, mine.amount, mine.stale], ['ok', 'INV-TEST-1', 100, false]);
+      assert.equal(vdoc.invoiceUrl(mine.path), `${mock.url}${mine.path}`);
+      assert.equal(vdoc.invoiceUrl('//evil.example.test/x'), null);
+      const offline = service();
+      const before = mock.state.requests.length;
+      assert.equal((await offline.savedPayments()).rows.length, read.rows.length);
+      assert.equal(mock.state.requests.length, before, 'kept rows: no request');
+      setVdocSettings({ ...org, invoices: { ...org.invoices, table: 'Unknown' } });
+      assert.equal((await service().readPayments()).status, 'unavailable');
+      assert.equal(await service().savedPayments(), null, 'another table: its rows are not these');
+    } finally {
+      setVdocSettings(mockOrganization(mock.url).vdoc);
+    }
+  });
+
   // A fetch that answers after a moment (or as `answer` says), noting what was asked at the same time.
   function slowFetch(answer = async () => null) {
     const inner = createCookieFetch().fetch;

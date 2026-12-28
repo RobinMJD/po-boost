@@ -110,12 +110,25 @@ const isMap = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
 // The optional features turned off for the advanced view, in Settings' order (whatever the view shown now).
 export const featuresOff = (settings) => FEATURES.filter((f) => isMap(settings?.features) && settings.features[f.id] === false).map((f) => f.id);
 
+// The options turned off until the user turns them on (1.98: VDoc's payment information), advanced view only. Kept in
+// settings.features too, so that backups and sync treat them as they treat the other features.
+export const OPT_INS = Object.freeze([
+  { id: 'payStatus', icon: 'check' },
+  { id: 'payToCheck', icon: 'alert' },
+  { id: 'payDelays', icon: 'clock' },
+]);
+const optIns = new Set(OPT_INS.map((f) => f.id));
+export const featuresOn = (settings) => OPT_INS.filter((f) => isMap(settings?.features) && settings.features[f.id] === true).map((f) => f.id);
+export const optInOn = (settings, id) => viewOf(settings) !== 'simple' && featuresOn(settings).includes(id);
+
 // Whether two settings show the same pages and features, and Home the same (the role, 1.66): otherwise the menu and the
 // page are drawn again.
-export const sameInterface = (a, b) => viewOf(a) === viewOf(b) && featuresOff(a).join() === featuresOff(b).join() && roleOf(a) === roleOf(b);
+export const sameInterface = (a, b) => viewOf(a) === viewOf(b) && featuresOff(a).join() === featuresOff(b).join() && featuresOn(a).join() === featuresOn(b).join()
+  && roleOf(a) === roleOf(b);
 
 // The `features` setting with only `ids` turned off (the ones PO Boost knows: a backup of a newer PO Boost may name others).
 const featuresWithOff = (ids) => Object.fromEntries(FEATURES.filter((f) => (ids || []).includes(f.id)).map((f) => [f.id, false]));
+const featuresWithOn = (ids) => Object.fromEntries(OPT_INS.filter((f) => (ids || []).includes(f.id)).map((f) => [f.id, true]));
 
 // The interface chosen, as a backup holds it (lib/backup.js): the view (null until chosen), the features turned off for
 // the advanced view, the list preferences (colleagues' POs shown when a list opens, compact lists, the columns each
@@ -126,6 +139,8 @@ const featuresWithOff = (ids) => Object.fromEntries(FEATURES.filter((f) => (ids 
 export const interfaceOf = (settings) => ({
   view: hasChosenView(settings) ? settings.view : null,
   featuresOff: featuresOff(settings),
+  // The options turned on (1.98, OPT_INS).
+  featuresOn: featuresOn(settings),
   includeColleagues: settings?.colleagues === true,
   compactLists: settings?.dense === true,
   columns: columnsSetting(settings?.columns),
@@ -144,7 +159,7 @@ export const interfaceOf = (settings) => ({
 export const withInterface = (settings, value) => ({
   ...(isMap(settings) ? settings : {}),
   ...(VIEWS.includes(value.view) ? { view: value.view } : {}),
-  features: featuresWithOff(value.featuresOff),
+  features: { ...featuresWithOff(value.featuresOff), ...featuresWithOn(Array.isArray(value.featuresOn) ? value.featuresOn : featuresOn(settings)) },
   colleagues: value.includeColleagues === true,
   dense: value.compactLists === true,
   ...(columnsSetting(value.columns) ? { columns: columnsSetting(value.columns) } : {}),
@@ -161,7 +176,10 @@ export const withInterface = (settings, value) => ({
 export function withFeature(settings, id, on) {
   const base = settings && typeof settings === 'object' ? settings : {};
   const features = { ...(base.features && typeof base.features === 'object' ? base.features : {}) };
-  if (on) delete features[id];
+  if (optIns.has(id)) {
+    if (on) features[id] = true;
+    else delete features[id];
+  } else if (on) delete features[id];
   else features[id] = false;
   return { ...base, features };
 }

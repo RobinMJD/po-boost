@@ -857,7 +857,7 @@ export function orgRows(s, { ids, before = null } = {}) {
     row(t('org.k.vdocLabels'), labelsOf(s.vdoc) || '—', 'vdoc-labels', { sub: true, changed: differs(labelsOf(s.vdoc), labelsOf(before?.vdoc)), from: 'vdoc' });
   }
   if (s.vdoc?.invoices || before?.vdoc?.invoices) {
-    const invoicesOf = (v) => (v?.invoices ? [v.invoices.table, v.invoices.poColumn, v.invoices.linkColumn].join(' · ') : '');
+    const invoicesOf = (v) => (v?.invoices ? [v.invoices.table, v.invoices.poColumn, v.invoices.linkColumn, ...Object.values(v.invoices.payments || {})].join(' · ') : '');
     const all = (v) => JSON.stringify(v?.invoices || null);
     row(t('org.k.vdocInvoices'), invoicesOf(s.vdoc) || '—', 'vdoc-invoices', { sub: true, changed: !!before && all(s.vdoc) !== all(before.vdoc), from: 'vdoc' });
   }

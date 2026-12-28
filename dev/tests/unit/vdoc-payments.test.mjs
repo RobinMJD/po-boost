@@ -1,0 +1,91 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  paymentNumber, paymentDate, parsePaymentRows, mergePayments, savedRows, invoiceState, totalsByCurrency, invoicesToCheck, supplierDelays, budgetInvoices,
+} from '../../../extension/lib/vdoc/payments.js';
+
+const ORIGIN = 'https://vdoc.example.test';
+const SOURCE = {
+  linkColumn: 'Invoice', poColumn: 'PO',
+  payments: { supplierColumn: 'Supplier', amountColumn: 'Amount', currencyColumn: 'Currency', dueDateColumn: 'Due', paymentDateColumn: 'Paid', fiscalYearColumn: 'FY', typeColumn: 'Type' },
+};
+const invoiceRow = (n, over = {}) => ({
+  PO: '999001', Invoice: `<a href='${ORIGIN}/vdoc/easysite/workplace/applications/test/invoices/edit-document/${n}'>INV-TEST-${n}</a>`,
+  Supplier: 'SUP-TEST-1', Amount: '1 200,50', Currency: 'eur', Due: '15/03/2026', Paid: '', FY: '2026', Type: 'Invoice', ...over,
+});
+const table = (rows, extra = {}) => JSON.stringify({ rows, definition: { columns: Object.keys(invoiceRow(1)).map((name) => ({ name })) }, ...extra });
+const row = (over = {}) => ({ po: '999001', number: 'INV-TEST-1', path: '', supplier: 'ACME', amount: 100, currency: 'EUR', due: '2026-03-10', paid: null, fy: '2026', type: '', ...over });
+
+describe("VDoc's invoice payments", () => {
+  it('reads amounts and dates as the table writes them', () => {
+    assert.deepEqual(['1 234,56', '1,234.56', '1.234.567', '(12.50)', '-3', 'EUR 9', 'n/a', ''].map(paymentNumber), [1234.56, 1234.56, 1234567, -12.5, -3, 9, null, null]);
+    assert.deepEqual(['05/01/2026', '31/02/2026', '2026-01-05', ''].map(paymentDate), ['2026-01-05', null, null, null]);
+  });
+
+  it('reads one row per invoice, and refuses a table without the payment columns', () => {
+    const rows = parsePaymentRows(table([invoiceRow(1), invoiceRow(1), invoiceRow(2, { PO: '', Paid: '14/03/2026' })]), SOURCE, ORIGIN);
+    assert.equal(rows.length, 2);
+    assert.deepEqual(rows[0], {
+      po: '999001', number: 'INV-TEST-1', path: '/vdoc/easysite/workplace/applications/test/invoices/edit-document/1', supplier: 'SUP-TEST-1', amount: 1200.5, currency: 'EUR',
+      due: '2026-03-15', paid: null, fy: '2026', type: 'Invoice',
+    });
+    assert.deepEqual([rows[1].po, rows[1].paid], ['', '2026-03-14']);
+    assert.equal(parsePaymentRows(JSON.stringify({ error: { message: 'unknown table' } }), SOURCE, ORIGIN), null);
+    const bare = invoiceRow(3);
+    delete bare.Due;
+    assert.equal(parsePaymentRows(JSON.stringify({ rows: [bare] }), SOURCE, ORIGIN), null);
+  });
+
+  it('keeps the rows of earlier years, marked as no longer listed', () => {
+    const first = mergePayments(null, [row({ fy: '2025', number: 'INV-TEST-0' })], 1000, 't');
+    const next = mergePayments(first, [row()], 2000, 't');
+    const saved = savedRows(next);
+    assert.deepEqual(saved.map((r) => [r.number, r.stale]).sort(), [['INV-TEST-0', true], ['INV-TEST-1', false]]);
+    assert.deepEqual(savedRows(mergePayments(next, [row()], 3000, 'other table')).map((r) => r.number), ['INV-TEST-1']);
+  });
+
+  it('gives each invoice one state', () => {
+    const today = '2026-03-12';
+    const kinds = [
+      row({ paid: '2026-03-01' }), row({ paid: '2026-04-01' }), row(), row({ due: '2026-03-20' }), row({ due: null }), row({ stale: true }),
+    ].map((r) => invoiceState(r, today));
+    assert.deepEqual(kinds.map((s) => s.kind), ['paid', 'paymentDated', 'overdue', 'due', 'noDue', 'unknown']);
+    assert.deepEqual([kinds[2].days, kinds[3].days], [2, 8]);
+  });
+
+  it('lists the invoices to check and never mixes currencies', () => {
+    const rows = [
+      row({ number: 'A', due: '2026-03-01' }), row({ number: 'B', due: '2026-03-20', currency: 'USD', amount: 40 }),
+      row({ number: 'C', due: '2026-06-01' }), row({ number: 'D', po: '', paid: '2026-03-02' }), row({ number: 'E', stale: true, po: '' }),
+    ];
+    const check = invoicesToCheck(rows, '2026-03-12');
+    assert.deepEqual([check.overdue, check.dueSoon, check.noPo].map((list) => list.map((x) => x.row.number)), [['A'], ['B'], ['D']]);
+    assert.deepEqual(totalsByCurrency(rows.slice(0, 2)), [{ currency: 'EUR', amount: 100, count: 1, noAmount: 0 }, { currency: 'USD', amount: 40, count: 1, noAmount: 0 }]);
+  });
+
+  it('averages payment delays by supplier from the invoices with both dates', () => {
+    const out = supplierDelays([
+      row({ paid: '2026-03-14' }), row({ paid: '2026-03-08' }), row({ paid: '2026-03-12', supplier: 'CONTOSO' }),
+      row(), row({ due: null, paid: '2026-03-01' }), row({ paid: '2026-05-01' }),
+    ], '2026-03-20');
+    assert.deepEqual([out.count, out.left], [3, 3]);
+    assert.deepEqual(out.suppliers, [{ supplier: 'CONTOSO', count: 1, late: 1, average: 2 }, { supplier: 'ACME', count: 2, late: 1, average: 1 }]);
+  });
+
+  it('shares invoiced and paid over budget lines, and counts what it cannot place', () => {
+    const line = { id: 'BL-00001' };
+    const other = { id: 'BL-00002' };
+    const entry = (l, share, fy = 2026) => ({ line: l, fy, share, counted: { share } });
+    const facts = [{ number: '999001' }, { number: '999002' }];
+    const allocate = (f) => ({ entries: f.number === '999001' ? [entry(line, 0.25), entry(other, 0.75)] : [entry(null, 1)] });
+    const out = budgetInvoices({
+      rows: [
+        row({ amount: 400, paid: '2026-03-01' }), row({ amount: -40 }), row({ po: '999002' }), row({ po: '999009' }), row({ po: '' }), row({ currency: 'USD' }),
+      ],
+      facts, allocate, fy: 2026, today: '2026-03-12',
+    });
+    assert.deepEqual([...out.lines], [[line, { invoiced: 90, paid: 100 }], [other, { invoiced: 270, paid: 300 }]]);
+    assert.deepEqual(out.totals, { invoiced: 360, paid: 400, count: 2 });
+    assert.deepEqual(Object.values(out.unmatched).map((l) => l.length), [1, 1, 1, 1]);
+  });
+});

@@ -14,6 +14,8 @@ export const ORG_ITEMS = Object.freeze([
   { id: 'vdocMail', icon: 'send', feature: 'approvals', needs: 'vdoc', status: (org) => (org.vdoc.approvedState || org.vdoc.mailWord ? 'on' : 'limited') },
   // The invoices table (1.95): the PO PDF of POs VDoc's order list does not show.
   { id: 'vdocInvoices', icon: 'fileText', feature: 'approvals', needs: 'vdoc', status: (org) => (org.vdoc.invoices ? 'on' : 'limited') },
+  // What that table says of payments (1.98): invoiced and paid in Budgets, and the payment options of Settings.
+  { id: 'vdocPayments', icon: 'wallet', needs: 'vdoc', status: (org) => (org.vdoc.invoices?.payments ? 'on' : 'off') },
   { id: 'budgetIds', icon: 'target', status: (org) => (org.budgets?.lineRef?.pattern ? 'on' : 'limited') },
   { id: 'invoiceLinks', icon: 'external', status: (org) => (org.invoiceLinks?.length ? 'on' : 'off') },
   { id: 'articleGuide', icon: 'book', status: (org) => (org.articleGuide?.articles?.length ? 'on' : 'off') },

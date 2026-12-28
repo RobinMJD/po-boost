@@ -565,14 +565,14 @@ describe('import', () => {
     const file = roundTrip(buildBackup({ settings }, { now: NOW }).file);
     assert.deepEqual(file.preferences, { language: 'en', view: 'advanced', featuresOff: ['templates'], includeColleagues: true });
     assert.deepEqual(roundTrip(buildBackup({ settings: { lang: 'en' } }, { now: NOW }).file).preferences, { language: 'en' }, 'none chosen, none written');
-    const value = { view: 'advanced', featuresOff: ['templates'], includeColleagues: true, compactLists: false, columns: null, createMode: null, covering: null, exportColumns: null, role: null, savedViews: null, technicalNotes: null, companies: null };
+    const value = { view: 'advanced', featuresOff: ['templates'], featuresOn: [], includeColleagues: true, compactLists: false, columns: null, createMode: null, covering: null, exportColumns: null, role: null, savedViews: null, technicalNotes: null, companies: null };
     assert.deepEqual(planImport(file, {}, { now: NOW, unlocked: true }).interface, { value, suggested: true });
     assert.deepEqual(planImport(file, { settings: { view: 'simple' } }, { now: NOW, unlocked: true }).interface, { value, suggested: false });
     assert.equal(planImport(file, { settings }, { now: NOW, unlocked: true }).interface, null, 'the same here: not offered');
     // What the file does not say stays as it is here; what this PO Boost does not know is left out.
     const partial = { format: 'po-boost-backup', formatVersion: 1, preferences: { language: 'en', featuresOff: ['pace', 'cockpit'], view: 'expert' } };
     assert.deepEqual(planImport(partial, { settings: { view: 'simple', dense: true } }, { now: NOW, unlocked: true }).interface.value,
-      { view: 'simple', featuresOff: ['pace'], includeColleagues: false, compactLists: true, columns: null, createMode: null, covering: null, exportColumns: null, role: null, savedViews: null, technicalNotes: null, companies: null });
+      { view: 'simple', featuresOff: ['pace'], featuresOn: [], includeColleagues: false, compactLists: true, columns: null, createMode: null, covering: null, exportColumns: null, role: null, savedViews: null, technicalNotes: null, companies: null });
     const current = { settings: { lang: 'en', view: 'simple', startPage: 'new', dense: true } };
     const plan = planImport(file, current, { language: 'en', now: NOW, unlocked: true });
     assert.deepEqual(applyImport(plan, { templates: new Set(), interface: false }, current, { now: NOW }).updates, {}, 'not ticked: nothing written');
@@ -596,6 +596,11 @@ describe('import', () => {
     const coverPlan = planImport(covering, { settings }, { now: NOW, unlocked: true });
     assert.deepEqual(coverPlan.interface.value.covering, ['asmith', 'bdurand']);
     assert.deepEqual(applyImport(coverPlan, { templates: new Set(), interface: true }, { settings }, { now: NOW }).updates.settings.covering, ['asmith', 'bdurand']);
+    // The payment options turned on (1.98) travel with it too.
+    const paid = roundTrip(buildBackup({ settings: { ...settings, features: { templates: false, payToCheck: true } } }, { now: NOW }).file);
+    assert.deepEqual(paid.preferences.featuresOn, ['payToCheck']);
+    assert.deepEqual(applyImport(planImport(paid, { settings }, { now: NOW, unlocked: true }), { templates: new Set(), interface: true }, { settings }, { now: NOW }).updates.settings.features,
+      { templates: false, payToCheck: true });
     // The columns each stage of Purchase orders shows (1.25) travel with it, cleaned of what this PO Boost does not know.
     const columns = { active: ['number', 'description', 'lastReceiptBy', 'month', 'bogus'] };
     const withColumns = roundTrip(buildBackup({ settings: { ...settings, columns } }, { now: NOW }).file);

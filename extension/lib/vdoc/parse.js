@@ -99,15 +99,21 @@ export function parseVdocInvoices(json, { poColumn, linkColumn }, origin) {
   const pages = new Map();
   for (const row of data.rows) {
     const po = String(row?.[poColumn] ?? '').trim();
-    const href = /\bhref\s*=\s*(?:'([^']*)'|"([^"]*)")/i.exec(String(row?.[linkColumn] ?? ''));
-    if (!/^\d+$/.test(po) || !href) continue;
-    let url;
-    try { url = new URL(decodeEntities(href[1] ?? href[2]), origin); } catch { continue; }
-    if (url.origin !== origin || !INVOICE_PAGE_PATH.test(url.pathname)) continue;
+    const path = /^\d+$/.test(po) && vdocInvoicePath(row?.[linkColumn], origin);
+    if (!path) continue;
     if (!pages.has(po)) pages.set(po, []);
-    if (!pages.get(po).includes(url.pathname)) pages.get(po).push(url.pathname);
+    if (!pages.get(po).includes(path)) pages.get(po).push(path);
   }
   return pages;
+}
+
+// The invoice page a cell of that table links to, when it is one of VDoc's own; else ''.
+export function vdocInvoicePath(cell, origin) {
+  const href = /\bhref\s*=\s*(?:'([^']*)'|"([^"]*)")/i.exec(String(cell ?? ''));
+  if (!href) return '';
+  let url;
+  try { url = new URL(decodeEntities(href[1] ?? href[2]), origin); } catch { return ''; }
+  return url.origin === origin && INVOICE_PAGE_PATH.test(url.pathname) ? url.pathname : '';
 }
 
 // The PO's document an invoice's page links to, in the order application (`appPath`). VDoc writes that address unquoted
