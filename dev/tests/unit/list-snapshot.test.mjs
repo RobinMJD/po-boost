@@ -4,7 +4,8 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { snapshotOf, listsOf, withLists, withClosed, compactSnapshot, compactSnapshots, splitSnapshot, joinSnapshot, packSnapshot, fullListDue, SNAPSHOT_COMPANIES, FULL_LIST_MAX_AGE } from '../../../extension/lib/list-snapshot.js';
 import { recordOrders } from '../../../extension/lib/ledger.js';
-import { shownLists, fullListReadAt, fullListRecent } from '../../../extension/ui/last-lists.js';
+import { shownLists, fullListReadAt, fullListRecent, noteLeft } from '../../../extension/ui/last-lists.js';
+import { readFullList } from '../../../extension/ui/full-list.js';
 
 const NOW = Date.parse('2026-12-08T09:12:00Z');
 const HOUR = 3600e3;
@@ -96,6 +97,34 @@ describe('the lists as last read', () => {
     assert.deepEqual([fullListReadAt(ctx, '999001', { ledger }), fullListRecent(ctx, '999001', { ledger })], [now - 2 * HOUR, true], 'the ledger\'s');
     ctx.ledgerFullAt = { 999001: now - 5 * HOUR };
     assert.equal(fullListRecent(ctx, '999001'), true, 'as seen when PO Boost connected');
+  });
+
+  it('counts it as due everywhere once a PO left the usual lists since it was read (1.95)', async () => {
+    const now = Date.now();
+    const company = '999001';
+    const recorded = (ledger, orders, at, lists) => recordOrders(ledger, orders, { company, complete: true, lists, now: at });
+    const listed = recorded(null, [po('90100'), po('90101', { source: 'reception' })], now - 5 * HOUR);
+    const gone = recorded(listed, [po('90100')], now - HOUR);
+    const keptAt = (at) => ({ service: { closedOrders: null }, keptLists: withClosed(null, { origin: ORIGIN, company, closed: { ok: true, complete: true, at, orders: [] }, now }) });
+    assert.equal(fullListRecent(keptAt(now - 2 * HOUR), company, { ledger: gone }), false, 'read before 90101 left');
+    assert.equal(fullListRecent(keptAt(now - 60e3), company, { ledger: gone }), true, 'read since');
+    assert.equal(fullListRecent(keptAt(now - 2 * HOUR), company, { ledger: listed }), true, 'none left');
+    // Told by the lists read in this page, for a page without the ledger.
+    const ctx = keptAt(now - 2 * HOUR);
+    noteLeft(ctx, company, gone);
+    assert.equal(fullListRecent(ctx, company), false);
+    // The full list read in this page minutes ago does not hold it back either; one Talentia did not show still waits.
+    let reads = 0;
+    const service = { scope: company, state: { status: 'connected' }, closedOrders: { company, at: now - 2 * 60e3, ok: true, complete: true, orders: [] },
+      loadClosedOrders: async () => { reads += 1; } };
+    const here = { service, leftAt: { [company]: now - 60e3 } };
+    await readFullList(here);
+    assert.equal(reads, 1);
+    service.closedOrders = { ...service.closedOrders, ok: false };
+    assert.equal(readFullList(here), null, 'not again for 10 minutes after a failure');
+    // Read since it left, held by it or not: no loop.
+    service.closedOrders = { company, at: now, ok: true, complete: true, orders: [] };
+    assert.equal(readFullList(here), null);
   });
 
   it('reads the full list again when an earlier version cut the ledger (1.92), however recent the lists kept', () => {

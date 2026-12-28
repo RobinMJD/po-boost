@@ -1471,6 +1471,32 @@ describe('what a PO\'s page reads, kept for the page (1.66)', () => {
   });
 });
 
+describe('a PO no list PO Boost holds shows (1.95, findOrder)', () => {
+  // As its page knows it from PO Boost's own copy: its number and company, no id.
+  const kept = (number) => ({ id: '', number, company: '999001', raw: {} });
+  const full = approved({ numeroEngagement: '96321', montantEngage: 1000, statusEngagement: '3', valueSatut: 'Réceptionné', montantReception: 1000 });
+
+  it('is looked for in "Tous" and told alone while the full list was not read; null when no list holds it', async (t) => {
+    const { service } = await connectedService(t, { orders: [full] });
+    service.closedOrders = null;
+    service.rowAfterTotal = async () => null;
+    let told = null;
+    service.addEventListener('closed-row', (e) => { told = e.detail; });
+    const now = await service.findOrder(kept('96321'));
+    assert.deepEqual([now.number, now.source, now.received > 0], ['96321', 'received', true]);
+    assert.ok(now.id, 'its id, read');
+    assert.equal(told, now, 'for the ledger');
+    assert.equal(await service.findOrder(kept('99999')), null);
+  });
+
+  it('throws when a list could not be read: not "no list holds it"', async (t) => {
+    const { service } = await connectedService(t, { orders: [full] });
+    service.rowAfterTotal = async () => null;
+    service.readModeList = async () => ({ orders: [], complete: false, ok: false, error: new TalentiaError(ErrorKind.NETWORK, 'TEST - no answer') });
+    await assert.rejects(service.findOrder(kept('96321')), /TEST - no answer/);
+  });
+});
+
 describe('a PO\'s page\'s Refresh (1.83, refreshOrder)', () => {
   it('forgets what was kept of the PO (a read under way is not kept either), reads it again and applies it to the lists', async (t) => {
     const { mock, service } = await connectedService(t, { orders: [approved({ numeroEngagement: '96311', libelle: 'TEST - before', montantEngage: 1000 })] });

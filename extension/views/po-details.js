@@ -39,6 +39,7 @@ import { personEl, nameOfLogin } from '../ui/people.js';
 import { renewalReason, periodText, remindLaterDialog, hideRenewalDialog } from '../ui/renew.js';
 import { orderKey } from '../lib/po-key.js';
 import { ownerPanel } from '../ui/owner.js';
+import { savedCopyBanner } from '../ui/saved-copy.js';
 import { entityLink } from '../ui/entity-link.js';
 import { poTabsOf } from '../lib/tab-order.js';
 import { ageOf } from '../lib/freshness.js';
@@ -167,9 +168,25 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
       linksBox?.dispose();
       svcPoBox?.dispose?.();
       stopSvcRefresh?.();
+      saved?.dispose();
     },
   });
   openDialogs.set(key, modal);
+  // Known only from what PO Boost kept (ui/saved-copy.js): looked for in Talentia. Found, the page opens as the normal
+  // one, on the same tab, never over what the user is typing or a dialog above it.
+  let typed = false;
+  if (archived) modal.el.addEventListener('input', () => { typed = true; });
+  const busyHere = () => childOpen || typed || (modal.el.contains(document.activeElement) && document.activeElement.matches('input, textarea, select'))
+    || [...document.querySelectorAll('.modal-backdrop')].at(-1) !== modal.el.parentElement;
+  const saved = archived && order?.ledger ? savedCopyBanner(ctx, order, {
+    busy: busyHere,
+    show: (now) => {
+      if (!modal.open) return;
+      const tab = current;
+      modal.close();
+      openPoDetails(ctx, now, { sent: record, onUseAgain, onCheck, onRenew, renewal, focus: tab });
+    },
+  }) : null;
   // Talentia's lines, read once; their session then opens the PO's attachments without opening another.
   const linesRead = listed ? ctx.service.orderLines(order) : null;
   linesPending = !!linesRead;
@@ -986,7 +1003,7 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
   // Received automatically by Talentia when invoiced (1.78): said once, with what it means.
   const autoNote = order && autoReceived(order) ? h('div', { class: 'banner info pd-auto', 'data-testid': 'po-auto-note' }, icon('zap'),
     h('div', { class: 'grow' }, h('b', null, t('auto.short')), ' ', t('auto.help'), ' ', guideLink('auto', { dialog: true }))) : null;
-  modal.setContent(h('div', { class: 'pd', 'data-stage': stage }, updatingLine, doneLine, refreshLine, head, autoNote, lockBox, missingBox, planSlot, svcPoBox?.el || null, facts, renewNote, ownerBox?.el || null, main));
+  modal.setContent(h('div', { class: 'pd', 'data-stage': stage }, updatingLine, doneLine, refreshLine, saved?.el || null, head, autoNote, lockBox, missingBox, planSlot, svcPoBox?.el || null, facts, renewNote, ownerBox?.el || null, main));
   footer = [
     onUseAgain ? h('button', { type: 'button', class: 'btn', 'data-testid': 'po-details-use', onclick: () => { modal.close(); onUseAgain(); } }, icon('copy', { size: 16 }), t('or.useAgain')) : null,
     onRenew && stage === 'active' ? h('button', { type: 'button', class: 'btn', 'data-testid': 'po-details-renew', title: t('rn.renewTipShort'), onclick: () => { modal.close(); onRenew(); } }, icon('calendar', { size: 16 }), t('rn.renew')) : null,

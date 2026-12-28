@@ -1539,7 +1539,7 @@ export class TalentiaService extends EventTarget {
     const company = String(row.company || '');
     const same = (o) => sameOrder(o, row) && String(o.company || '') === company;
     const before = (this.orders || []).find(same) || (this.closedOrders?.orders || []).find(same) || null;
-    const source = listedAsOf(row.raw) || (String(row.status) === '2' ? 'reception' : before?.source || 'reception');
+    const source = listedAsOf(row.raw) || (String(row.status) === '2' ? 'reception' : before?.source || 'entry');
     const now = { ...(before || {}), ...row, source, mine: before?.mine ?? isMine(row, this.state.requester) };
     this.forgetDetails(now);
     this.rowsAt.set(this.detailKey(now), Date.now());
@@ -1554,8 +1554,29 @@ export class TalentiaService extends EventTarget {
       const others = this.closedOrders.orders.filter((o) => !same(o));
       this.closedOrders = { ...this.closedOrders, orders: open ? others : [...others, now] };
       this.dispatchEvent(new CustomEvent('closed', { detail: this.closedOrders }));
+    } else if (!open) {
+      // The full list not read: the row told alone, so the ledger follows it.
+      this.dispatchEvent(new CustomEvent('closed-row', { detail: now }));
     }
     return now;
+  }
+
+  // A PO no list PO Boost holds shows (its page opened from what PO Boost kept): looked for as refreshOrder does, then in
+  // the receipts function's "Tous" (its POs received in full and closed; without it, those two lists). The row applied,
+  // null when no list holds it; a list not read in full is thrown.
+  async findOrder(order) {
+    const row = await this.refreshOrder(order);
+    if (row || this.state.receptions === false) return row;
+    const company = String(order.company || this.company);
+    let lists = [await this.readModeList('all', company)];
+    if (!lists[0].ok && lists[0].error?.kind === ErrorKind.PROTOCOL) {
+      lists = await Promise.all([this.readModeList('received', company), this.readModeList('closed', company)]);
+    }
+    const now = lists.flatMap((l) => l.orders).find((o) => sameOrder(o, order) && (!o.company || String(o.company) === company));
+    if (now) return this.applyRow(now);
+    const failed = lists.find((l) => !l.ok || !l.complete);
+    if (failed) throw failed.error || new TalentiaError(ErrorKind.SERVER, 'Talentia did not show the list of POs asked for.', { i18n: { key: 'err.listMode' } });
+    return null;
   }
 
   // `order` read again from Talentia now (1.77, a PO's page after a write): `row` when a write just read it, else its row

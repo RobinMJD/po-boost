@@ -34,7 +34,7 @@ import { bulkBar } from '../ui/bulk.js';
 import { openBatchReceipt } from '../ui/receipt-batch.js';
 import { coveringOf, coveredFor, colleaguesOf, withCovering, coveredPeople, matchesWhose } from '../lib/cover.js';
 import { poKey, orderKey } from '../lib/po-key.js';
-import { shownLists, asOfMark, asOfTime, fullListRecent } from '../ui/last-lists.js';
+import { shownLists, asOfMark, asOfTime, fullListRecent, leftSince } from '../ui/last-lists.js';
 import { tabHidden, onShown } from '../lib/visibility.js';
 import { recall, remember, forget, remembers } from '../lib/prefs-memory.js';
 import { scopeCompanies, companyPicks, picksIn, pickTest, pickedScope } from '../lib/companies.js';
@@ -621,7 +621,8 @@ export function renderOrders(ctx, root) {
     if (!force && tabHidden()) return null;
     const known = service.closedOrders;
     // One that failed in the last 10 minutes is not tried again by itself (no loop).
-    const tried = known && known.company === service.scope && Date.now() - known.at < 10 * 60e3;
+    const tried = known && known.company === service.scope && Date.now() - known.at < 10 * 60e3
+      && (known.ok === false || !leftSince(ctx, service.scope, known.at, { ledger: local?.ledger }));
     if (!service.closedLoading && !force && (tried || fullListRecent(ctx, service.scope, { ledger: local?.ledger }))) return null;
     closedReading = true;
     if (local) paint();

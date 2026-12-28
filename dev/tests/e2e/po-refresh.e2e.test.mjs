@@ -270,6 +270,113 @@ test('received, its lines then not read: what was done said, and that they were 
   assert.deepEqual(scriptErrors, []);
 });
 
+// `n` leaves the lists PO Boost holds while its full list, read "after" that, does not hold it: its ledger copy is what
+// PO Boost has (as when a PO leaves and the full list was not read since). `change`: what Talentia says of it now.
+async function leftLists(n, change) {
+  await app.getByTestId('stage-active').click();
+  await activeRow(n).waitFor({ timeout: 30000 });
+  await app.evaluate(() => {
+    const ctx = window.__poBoost;
+    ctx.keptLists = { v: 1, origin: '', companies: {} };
+    ctx.service.closedOrders = { company: ctx.service.scope, at: Date.now() + 3600e3, ok: true, complete: true, orders: [] };
+  });
+  change(mock.state.orders.find((o) => o.raw.numeroEngagement === n));
+  await app.evaluate(() => window.__poBoost.service.refreshOrders());
+  await activeRow(n).waitFor({ state: 'detached', timeout: 30000 });
+  await app.getByTestId('stage-closed').click();
+  const row = app.getByTestId('talentia-table').locator(`tr[data-po="${n}"]`);
+  await row.and(app.locator('[data-kind="ledger"]')).waitFor({ timeout: 30000 });
+  return row;
+}
+const receivedInFull = (o) => Object.assign(o.raw, { statusEngagement: '3', valueSatut: 'Réceptionné', montantReception: 16000, montantFacture: 16000, dateReception: daysAgo(0) });
+
+test('left the lists (1.95): its saved copy at once, said as such, then its normal page once Talentia is asked', async () => {
+  const row = await leftLists('97826', receivedInFull);
+  await holdReread();
+  await row.getByTestId('po-open').click();
+  const page = app.getByTestId('po-details');
+  const saved = page.getByTestId('po-saved');
+  await until(async () => (await saved.getAttribute('data-state')) === 'reading', { what: 'being looked for' });
+  assert.match(await saved.innerText(), /PO Boost's saved copy, from \d{4}-\d{2}-\d{2}|PO Boost's saved copy, from \d{2} \w{3} \d{4}/);
+  assert.equal(await page.getByTestId('po-refresh-btn').count(), 0);
+  await shot('v195-po-saved-reading');
+  await app.evaluate(() => window.__reread.release());
+  await page.getByTestId('po-refresh-btn').waitFor({ timeout: 30000 });
+  await page.getByTestId('pd-tab-receipts').waitFor();
+  await page.getByTestId('pd-tab-files').waitFor();
+  assert.equal(await page.getByTestId('po-saved').count(), 0);
+  await page.getByTestId('po-details-close').click();
+  await page.waitFor({ state: 'detached' });
+  assert.deepEqual(scriptErrors, []);
+});
+
+test('left the lists (1.95), something typed on its saved copy: not drawn over, shown when asked, the text kept', async () => {
+  const row = await leftLists('97825', receivedInFull);
+  await holdReread();
+  await row.getByTestId('po-open').click();
+  const page = app.getByTestId('po-details');
+  await page.getByTestId('pd-tab-notes').click();
+  await page.getByTestId('po-note-add').click();
+  await page.getByTestId('po-note-input').fill('TEST - kept while looked for');
+  await until(async () => (await app.evaluate(() => window.__reread.calls)) === 1, { what: 'looked for' });
+  await app.evaluate(() => window.__reread.release());
+  await until(async () => (await page.getByTestId('po-saved').getAttribute('data-state')) === 'ready', { what: 'found, not shown' });
+  assert.equal(await page.getByTestId('po-note-input').inputValue(), 'TEST - kept while looked for');
+  assert.equal(await page.getByTestId('po-refresh-btn').count(), 0);
+  await page.getByTestId('po-saved-show').click();
+  await page.getByTestId('po-refresh-btn').waitFor({ timeout: 30000 });
+  assert.equal(await page.getByTestId('pd-tab-notes').getAttribute('aria-selected'), 'true');
+  assert.equal(await page.getByTestId('po-note-input').inputValue(), 'TEST - kept while looked for');
+  await page.getByTestId('po-note-cancel').click();
+  await page.getByTestId('po-details-close').click();
+  await page.waitFor({ state: 'detached' });
+  assert.deepEqual(scriptErrors, []);
+});
+
+test('left the lists (1.95), held by no list, not read, or signed out: each said on its saved copy, with a way to try again', async () => {
+  const row = await leftLists('97824', (o) => { mock.state.orders.splice(mock.state.orders.indexOf(o), 1); });
+  const open = async () => {
+    await row.getByTestId('po-open').click();
+    return app.getByTestId('po-details');
+  };
+  let page = await open();
+  const state = () => page.getByTestId('po-saved').getAttribute('data-state');
+  await until(async () => (await state()) === 'missing', { what: 'no list holds it' });
+  assert.match(await page.getByTestId('po-saved').innerText(), /None of Talentia's lists holds this PO\./);
+  assert.match(await page.getByTestId('po-saved').innerText(), /its amounts may have changed since/);
+  await shot('v195-po-saved-missing');
+  await app.evaluate(() => {
+    const service = window.__poBoost.service;
+    window.__find = service.findOrder;
+    service.findOrder = async () => { throw new Error('TEST - Talentia did not answer'); };
+  });
+  await page.getByTestId('po-saved-retry').click();
+  await until(async () => (await state()) === 'failed', { what: 'not read' });
+  assert.match(await page.getByTestId('po-saved').innerText(), /could not be read/);
+  await app.evaluate(() => { window.__poBoost.service.findOrder = window.__find; });
+  await page.getByTestId('po-saved-retry').click();
+  await until(async () => (await state()) === 'missing', { what: 'tried again' });
+  await page.getByTestId('po-details-close').click();
+  await page.waitFor({ state: 'detached' });
+  await app.evaluate(() => window.__poBoost.changeLanguage('fr'));
+  page = await open();
+  await until(async () => (await state()) === 'missing', { what: 'no list holds it (FR)' });
+  assert.match(await page.getByTestId('po-saved').innerText(), /Aucune liste de Talentia ne contient cette commande\./);
+  await shot('v195-po-saved-missing-fr');
+  await page.getByTestId('po-details-close').click();
+  await page.waitFor({ state: 'detached' });
+  await app.evaluate(() => window.__poBoost.changeLanguage('en'));
+  await app.evaluate(() => window.__poBoost.service.setState({ status: 'signed_out' }));
+  page = await open();
+  await until(async () => (await state()) === 'signedOut', { what: 'signed out' });
+  await page.getByTestId('po-saved-signin').waitFor();
+  await app.evaluate(() => window.__poBoost.service.setState({ status: 'connected' }));
+  await until(async () => (await state()) === 'missing', { what: 'looked for once signed in again' });
+  await page.getByTestId('po-details-close').click();
+  await page.waitFor({ state: 'detached' });
+  assert.deepEqual(scriptErrors, []);
+});
+
 test('approved while its page is open: after Refresh, Renew offered (1.93.1)', async () => {
   await app.getByTestId('stage-approval').click();
   await app.getByTestId('talentia-table').locator('tr[data-po="97827"]').getByTestId('po-open').click();

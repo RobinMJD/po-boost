@@ -11,7 +11,7 @@ import { displayDateTime } from '../lib/format.js';
 import { STATE_FILTERS } from '../lib/insights.js';
 import { tabHidden } from '../lib/visibility.js';
 import { recall } from '../lib/prefs-memory.js';
-import { fullListRecent } from './last-lists.js';
+import { fullListRecent, leftSince } from './last-lists.js';
 
 export const FULL_LIST_FRESH = 10 * 60e3;
 
@@ -29,9 +29,9 @@ const quietOf = (run) => {
 // When a read begun here threw (a sign-out), by service: not tried again by itself for 10 minutes (no loop).
 const failed = new WeakMap();
 
-// Reads it when signed in and this company's last read in full is older than 6 hours or not known (1.66, `ledger`: the
-// page's, else as seen when PO Boost connected; `force`: anyway), unless a read is on its way (that one is waited for).
-// One that Talentia answered with a failure is not read again by itself for 10 minutes. Resolves once it ends (false: it
+// Reads it when signed in and this company's last read in full is older than 6 hours, not known, or from before a PO left
+// the usual lists (1.66, `ledger`: the page's, else as seen since PO Boost connected; `force`: anyway), unless a read is on
+// its way (that one is waited for). One that Talentia answered with a failure is not read again by itself for 10 minutes. Resolves once it ends (false: it
 // failed); null when nothing is read. A failure thrown (a sign-out) is said once; one Talentia answered is said where
 // the figures say what they cover. Not by itself while PO Boost's tab is hidden (1.66): the page is drawn again as it
 // shows, and reads it then.
@@ -41,7 +41,8 @@ export function readFullList(ctx, { force = false, ledger = null } = {}) {
   if (reading(service)) return quietOf(service.closedLoading);
   if (!force && tabHidden()) return null;
   const known = knownOf(service);
-  if (!force && ((known && Date.now() - known.at < FULL_LIST_FRESH) || fullListRecent(ctx, service.scope, { ledger }))) return null;
+  const tried = known && Date.now() - known.at < FULL_LIST_FRESH && (known.ok === false || !leftSince(ctx, service.scope, known.at, { ledger }));
+  if (!force && (tried || fullListRecent(ctx, service.scope, { ledger }))) return null;
   const last = failed.get(service);
   if (!force && last && last.company === service.scope && Date.now() - last.at < FULL_LIST_FRESH) return null;
   const company = service.scope;

@@ -72,7 +72,7 @@ import { createLinks } from './lib/talentia/links.js';
 import { knownName as knownPersonName } from './lib/people.js';
 import { tagOwners, mineOf } from './lib/owner.js';
 import { withMine } from './lib/ledger.js';
-import { installLastLists } from './ui/last-lists.js';
+import { installLastLists, noteLeft } from './ui/last-lists.js';
 import { whenShown, everyWhileShown } from './lib/visibility.js';
 import { usePrefsStorage } from './lib/prefs-memory.js';
 import { savedViewsNav } from './ui/saved-views.js';
@@ -817,6 +817,11 @@ ctx.service.addEventListener('closed', (e) => {
   if (!ok || !company) return;
   store.update(store.KEYS.ledger, (stored) => recordOrders(stored, orders, { company, complete, lists: 'closed' }) || stored, null).catch(() => {});
 });
+// One PO received in full or closed, read while the full list was not (1.95, TalentiaService.applyRow).
+ctx.service.addEventListener('closed-row', (e) => {
+  const row = e.detail;
+  store.update(store.KEYS.ledger, (stored) => recordOrders(stored, [row], { company: row.company, lists: 'closed' }) || stored, null).catch(() => {});
+});
 // Its read beginning and ending (1.66: it follows the approved POs after connecting): the pages say it is on its way.
 ctx.service.addEventListener('closed-loading', () => ctx.onOrdersChange?.());
 ctx.service.addEventListener('orders', () => {
@@ -838,7 +843,9 @@ ctx.service.addEventListener('orders', () => {
   // Follow-ups (1.66): a PO no longer listed is forgotten 90 days later (lib/followups.js).
   if (complete) store.update(store.KEYS.followups, (v) => withGone(v, orders, company, todayIso()), {}).catch(() => {});
   if (orders.length || complete) {
-    store.update(store.KEYS.ledger, (stored) => recordOrders(stored, orders, { company, complete }) || stored, null).catch(() => {});
+    // A PO gone from the lists makes the full list due again (ui/last-lists.js leftSince).
+    ctx.ledgerWrite = store.update(store.KEYS.ledger, (stored) => recordOrders(stored, orders, { company, complete }) || stored, null)
+      .then((ledger) => noteLeft(ctx, company, ledger)).catch(() => {});
   }
 });
 // What Home counts, on PO Boost's icon (1.66, ui/icon-badge.js): counted again as these lists and VDoc change; never the demo's.

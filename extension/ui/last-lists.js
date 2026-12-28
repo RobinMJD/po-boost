@@ -6,7 +6,7 @@
 // What is kept is never what a write starts from: pages offer no receipt on a row shown from it, and every write reads
 // Talentia first, as always.
 import * as store from '../lib/store.js';
-import { snapshotOf, withLists, withClosed, fullListDue, splitSnapshot, joinSnapshot, FULL_LIST_MAX_AGE } from '../lib/list-snapshot.js';
+import { snapshotOf, withLists, withClosed, fullListDue, lastLeftAt, splitSnapshot, joinSnapshot, FULL_LIST_MAX_AGE } from '../lib/list-snapshot.js';
 import { fullListAt, fullListCut } from '../lib/ledger.js';
 import { onShown } from '../lib/visibility.js';
 import { dateFormat, localeOf } from '../lib/format.js';
@@ -47,6 +47,7 @@ export async function installLastLists(ctx, { origin = '' } = {}) {
     const ledger = await store.get(store.KEYS.ledger, null).catch(() => null);
     ctx.ledgerFullAt = { ...ctx.ledgerFullAt, [company]: fullListAt(ledger, company) };
     ctx.ledgerCut = { ...ctx.ledgerCut, [company]: fullListCut(ledger, company) };
+    noteLeft(ctx, company, ledger);
     const complete = service.ordersComplete === true && service.receptionListOk === true;
     const kept = before && company === service.scope ? before : ctx.keptLists.companies[company] || null;
     return fullListDue({ company, ledger, kept, live: service.orders, complete }) != null;
@@ -156,11 +157,21 @@ export function fullListReadAt(ctx, company, { ledger = null } = {}) {
   return times.length ? Math.max(...times) : null;
 }
 
+// Kept in memory for the pages opened after the ledger is written (ctx.ledgerFullAt's way).
+export function noteLeft(ctx, company, ledger) {
+  ctx.leftAt = { ...ctx.leftAt, [company]: Math.max(ctx.leftAt?.[company] || 0, lastLeftAt(ledger, company)) };
+}
+
+// Whether a PO of `company` left the usual lists after `at` (lib/list-snapshot.js lastLeftAt).
+export function leftSince(ctx, company, at, { ledger = null } = {}) {
+  return Math.max(ctx.leftAt?.[company] || 0, ledger ? lastLeftAt(ledger, company) : 0) > at;
+}
+
 // Whether it is recent enough not to be read again as a page opens (1.66: FULL_LIST_MAX_AGE, the rule PO Boost connects
-// by): it is shown "as of" its time; Refresh reads it always.
+// by) and no PO left the usual lists since: it is shown "as of" its time; Refresh reads it always.
 export function fullListRecent(ctx, company, options) {
   const at = fullListReadAt(ctx, company, options);
-  return at != null && Date.now() - at <= FULL_LIST_MAX_AGE;
+  return at != null && Date.now() - at <= FULL_LIST_MAX_AGE && !leftSince(ctx, company, at, options);
 }
 
 // When something was read, as said beside it: its time today, else its day and time.

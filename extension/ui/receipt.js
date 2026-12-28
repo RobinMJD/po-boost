@@ -14,6 +14,8 @@ import { orderKey } from '../lib/po-key.js';
 import { nameOfLogin } from './people.js';
 import { lockConfirm } from './total-receipt.js';
 import { neverReceived } from '../lib/total-receipt.js';
+import { leftSince, fullListReadAt } from './last-lists.js';
+import { readFullList } from './full-list.js';
 
 // Entering a receipt of an approved PO (1.36). Its lines come from Talentia's view (read-only); PO Boost checks the
 // quantities itself as they are typed, and nothing is sent to Talentia meanwhile: opening Talentia's receipt page locks
@@ -297,13 +299,21 @@ export const receivable = (o) => o?.source === 'reception' && String(o.status) =
 export const afterReceipt = (ctx) => () => listsAfterWrite(ctx);
 
 // After any write to a PO (1.77): Talentia's lists read again (its full list too, when it was read: the PO may now be
-// there), the pages and counts following them; the popup's counts on a service's tab forgotten (read again when it opens).
+// there; else when a PO left the usual lists, behind them), the pages and counts following them; the popup's counts on a
+// service's tab forgotten (read again when it opens).
 // The plan kept, read again from its service too (1.82, quietly: ui/service-actions.js refreshKeptPlan).
 export function listsAfterWrite(ctx) {
   globalThis.chrome?.storage?.session?.remove?.('svcPopupPlans')?.catch?.(() => {});
   const lists = ctx.service.refreshOrders().catch(() => {});
   const full = ctx.service.closedOrders ? ctx.service.loadClosedOrders?.().catch(() => {}) : null;
+  if (!ctx.service.closedOrders) lists.then(() => readIfLeft(ctx)).catch(() => {});
   if (ctx.companionPlan?.live) import('./service-actions.js').then((m) => m.refreshKeptPlan(ctx)).catch(() => {});
   return Promise.all([lists, full]).then(() => ctx.onOrdersChange?.());
+}
+
+async function readIfLeft(ctx) {
+  await ctx.ledgerWrite;
+  const company = ctx.service.scope;
+  if (leftSince(ctx, company, fullListReadAt(ctx, company) || 0)) await readFullList(ctx);
 }
 
