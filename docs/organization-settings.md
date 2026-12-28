@@ -244,7 +244,7 @@ Each field is optional and checked (a pattern that is not a regular expression, 
 
 ## VDoc invoice table (optional)
 
-With `vdoc.invoices` (1.97), the **PO PDF** button also finds a PO the VDoc order list does not show, through one of its invoices: VDoc's invoice table, then an invoice's page, then the PO's page it links to. All four fields are needed; the values below are made up:
+With `vdoc.invoices` (1.97), a PO the VDoc order list does not show is also found through one of its invoices: VDoc's invoice table, then an invoice's page, then the PO's page it links to. That serves the **PO PDF** button and the VDoc history on the PO's page. All four fields are needed; the values below are made up:
 
 ```json
 "vdoc": {
@@ -257,7 +257,7 @@ With `vdoc.invoices` (1.97), the **PO PDF** button also finds a PO the VDoc orde
 }
 ```
 
-`scope` is the `scopeURI` of the table's address and `table` its `commandId` (`/vdoc/navigation/sql?scopeURI=…&commandId=…`); `poColumn` is the column holding the PO number, `linkColumn` the one holding each invoice's link. PO Boost reads it only on a click that needs it, never on its own, and only with `GET`. A PO with no invoice in the table is not found that way.
+`scope` is the `scopeURI` of the table's address and `table` its `commandId` (`/vdoc/navigation/sql?scopeURI=…&commandId=…`); `poColumn` is the column holding the PO number, `linkColumn` the one holding each invoice's link. PO Boost reads it only when you open, or ask the PDF of, a PO it has not found in VDoc yet (at the same time as the order list), never on its own and only with `GET`, and keeps it for the browser session, 30 minutes at most. A PO with no invoice in the table is not found that way.
 
 ## VDoc labels: how its pages are read (1.81)
 

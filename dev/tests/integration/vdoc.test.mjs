@@ -24,6 +24,7 @@ const vdocRequests = (from = 0) => mock.state.requests.slice(from).filter((r) =>
 const listReads = (from) => vdocRequests(from).filter((r) => r.path.includes('/index?block=OrdersList')).length;
 const taskReads = (from) => vdocRequests(from).filter((r) => r.path.includes('/index?block=MyTasks')).length;
 const docReads = (from) => vdocRequests(from).filter((r) => r.path.includes('/edit-document/')).length;
+const sqlReads = (from) => vdocRequests(from).filter((r) => r.path.startsWith('/vdoc/navigation/sql')).length;
 const find = (po) => mock.state.orders.find((o) => o.raw.numeroEngagement === po);
 
 describe('VdocService', () => {
@@ -158,7 +159,9 @@ describe('VdocService', () => {
     const from = mock.state.requests.length;
     const st = await vdoc.refresh({ poNumbers: ['96001'], force: true });
     assert.equal(st.status, 'signed_out');
-    assert.deepEqual(vdocRequests(from).map((r) => [r.status, r.path.split('?')[0]]), [[200, '/vdoc/easysite/workplace/applications/purchase-orders-1/index']]);
+    // The list and the tasks, asked together (1.97): nothing after their answers.
+    assert.deepEqual(vdocRequests(from).map((r) => [r.status, r.path.split('?')[0]]), Array(2).fill([200, '/vdoc/easysite/workplace/applications/purchase-orders-1/index']));
+    assert.deepEqual([listReads(from), taskReads(from), docReads(from)], [1, 1, 0]);
     assert.deepEqual(vdoc.approval('96001').waitingFor, ['Jane ROE'], 'the last read stays until VDoc answers again');
     const details = await vdoc.details('96001');
     assert.deepEqual([details.status, details.found], ['signed_out', false]);
@@ -326,33 +329,120 @@ describe('VdocService', () => {
     assert.equal((await vdoc.poPdf('96001')).status, 'signed_out');
   });
 
-  it('a PO the order list does not show is found through its invoice, on click (1.97, optional settings)', async () => {
+  it('a PO the order list does not show is found through its invoice (1.97, optional settings)', async () => {
     // 96002 is sent: not in the state the list shows.
     find('96002').invoices = [{ number: 'INV-TEST-1', piece: '600001' }, { number: 'INV-TEST-2', piece: '600002' }];
-    const sql = (from) => vdocRequests(from).filter((r) => r.path.startsWith('/vdoc/navigation/sql')).length;
     assert.equal((await makeService().vdoc.poPdf('96002')).status, 'not_found', 'without the settings');
+    assert.equal((await makeService().vdoc.details('96002')).found, false, 'without the settings');
     const org = mockOrganization(mock.url, { invoices: true }).vdoc;
     try {
       setVdocSettings(org);
       const { vdoc, known } = makeService();
-      const details = await vdoc.details('96002');
-      assert.equal(details.found, false, 'opening the PO window reads no invoice');
       let from = mock.state.requests.length;
+      const details = await vdoc.details('96002');
+      assert.deepEqual([details.found, details.docId], [true, find('96002').docId]);
+      assert.match(details.pdfUrl, /&inline=true$/);
+      assert.equal(sqlReads(from), 1);
+      assert.equal(known.peek()['96002'].docId, find('96002').docId, 'remembered');
+      from = mock.state.requests.length;
       const res = await vdoc.poPdf('96002');
       assert.deepEqual([res.status, res.name], ['ok', 'CDE_96002.pdf']);
-      assert.match(res.url, /&inline=true$/);
-      assert.equal(known.peek()['96002'].docId, find('96002').docId, 'remembered');
-      assert.equal(sql(from), 1);
+      assert.deepEqual([listReads(from), sqlReads(from), docReads(from)], [0, 0, 1], 'remembered: one page');
       const none = await vdoc.poPdf('96003');
       assert.deepEqual([none.status, none.invoices], ['not_found', true]);
-      assert.equal(sql(from), 1, 'one read of the invoice table for every PO');
-      from = mock.state.requests.length;
-      assert.equal((await vdoc.poPdf('96002')).status, 'ok');
-      assert.deepEqual([listReads(from), sql(from), docReads(from)], [0, 0, 1], 'remembered: one page');
+      assert.equal(sqlReads(from), 0, 'one read of the invoice table for every PO');
+      const window = await vdoc.details('96003');
+      assert.deepEqual([window.status, window.found, window.invoices], ['ok', false, true]);
       setVdocSettings({ ...org, invoices: { ...org.invoices, table: 'Unknown' } });
       const bad = await makeService().vdoc.poPdf('96002');
       assert.deepEqual([bad.status, bad.i18n?.key], ['unavailable', 'err.vdocInvoices'], 'an error answer is not "no invoice"');
     } finally {
+      setVdocSettings(mockOrganization(mock.url).vdoc);
+    }
+  });
+
+  it('keeps the invoice table for the browser session and shares one read of it (1.97)', async () => {
+    find('96002').invoices = [{ number: 'INV-TEST-1', piece: '600001' }];
+    let stored;
+    const kept = { get: async () => structuredClone(stored), set: async (value) => { stored = structuredClone(value); } };
+    const service = () => new VdocService({ baseUrl: mock.url, fetchImpl: createCookieFetch().fetch, known: memoryKnown(), kept });
+    try {
+      setVdocSettings(mockOrganization(mock.url, { invoices: true }).vdoc);
+      let from = mock.state.requests.length;
+      const first = service();
+      const both = await Promise.all([first.poPdf('96002'), first.poPdf('96003')]);
+      assert.deepEqual(both.map((r) => r.status), ['ok', 'not_found']);
+      assert.equal(sqlReads(from), 1);
+      // Another page of PO Boost, the same browser session.
+      from = mock.state.requests.length;
+      assert.equal((await service().poPdf('96002')).status, 'ok');
+      assert.equal(sqlReads(from), 0);
+      stored.at -= 31 * 60 * 1000;
+      assert.equal((await service().poPdf('96002')).status, 'ok');
+      assert.equal(sqlReads(from), 1, 'too old: read again');
+    } finally {
+      setVdocSettings(mockOrganization(mock.url).vdoc);
+    }
+  });
+
+  // A fetch that answers after a moment (or as `answer` says), noting what was asked at the same time.
+  function slowFetch(answer = async () => null) {
+    const inner = createCookieFetch().fetch;
+    const active = new Set();
+    const seen = { documents: 0, listWithTasks: false, asked: [] };
+    const fetchImpl = async (url, init) => {
+      const request = { url: String(url) };
+      active.add(request);
+      seen.asked.push(request.url);
+      const now = [...active].map((r) => r.url);
+      seen.documents = Math.max(seen.documents, now.filter((u) => u.includes('/edit-document/')).length);
+      seen.listWithTasks ||= now.some((u) => u.includes('block=OrdersList')) && now.some((u) => u.includes('block=MyTasks'));
+      try {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        return await answer(request.url) || await inner(url, init);
+      } finally {
+        active.delete(request);
+      }
+    };
+    return { fetchImpl, seen };
+  }
+
+  const followed = () => Object.fromEntries(Array.from({ length: 8 }, (_, i) => [`9700${i}`, { docId: String(7000 + i), state: '' }]));
+  const signInPage = () => new Response('<input type="password">', { status: 200, headers: { 'content-type': 'text/html' } });
+
+  it('reads the list with the tasks, and PO pages three at a time, none after a sign-in answer (1.97)', async () => {
+    const known = memoryKnown(followed());
+    const open = slowFetch();
+    await new VdocService({ baseUrl: mock.url, fetchImpl: open.fetchImpl, known }).refresh({ poNumbers: Object.keys(followed()) });
+    assert.equal(open.seen.listWithTasks, true);
+    assert.equal(open.seen.documents, 3);
+    assert.equal(open.seen.asked.filter((u) => u.includes('/edit-document/')).length, 8);
+    const out = slowFetch(async (url) => (url.includes('/edit-document/') ? signInPage() : null));
+    const vdoc = new VdocService({ baseUrl: mock.url, fetchImpl: out.fetchImpl, known: memoryKnown(followed()) });
+    await vdoc.refresh({ poNumbers: Object.keys(followed()) });
+    assert.equal(vdoc.state.status, 'signed_out');
+    assert.equal(out.seen.asked.filter((u) => u.includes('/edit-document/')).length, 3, 'those already asked, no more');
+  });
+
+  it('opening a PO reads its page once, and does not wait for the order list when its invoice leads there (1.97)', async () => {
+    const { vdoc } = makeService();
+    let from = mock.state.requests.length;
+    assert.equal((await vdoc.details('96001')).found, true);
+    assert.equal(docReads(from), 1, 'the page the list read is not read again');
+    find('96002').invoices = [{ number: 'INV-TEST-1', piece: '600001' }];
+    let release;
+    const held = new Promise((resolve) => { release = resolve; });
+    const slow = slowFetch(async (url) => { if (url.includes('block=OrdersList')) await held; return null; });
+    try {
+      setVdocSettings(mockOrganization(mock.url, { invoices: true }).vdoc);
+      const other = new VdocService({ baseUrl: mock.url, fetchImpl: slow.fetchImpl, known: memoryKnown() });
+      const details = await other.details('96002');
+      assert.deepEqual([details.found, other.state.status], [true, 'loading']);
+      release();
+      await other.refresh({ poNumbers: ['96002'] });
+      assert.equal(other.approval('96002').docId, find('96002').docId, 'kept by the list read that ends after');
+    } finally {
+      release();
       setVdocSettings(mockOrganization(mock.url).vdoc);
     }
   });

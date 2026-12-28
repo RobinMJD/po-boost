@@ -26,6 +26,8 @@ const area = () => (areaName === 'memory' ? memory : globalThis.chrome?.storage?
 
 // What the demo keeps for the browser session (chrome.storage.session): `demo.` and the key.
 const DEMO_KEPT = 'demo.';
+// VDoc's invoice table, kept for the browser session (1.97, lib/vdoc/service.js).
+export const VDOC_INVOICES_KEPT = 'vdocInvoices';
 
 // A storage area in this page, as chrome.storage's (get, set, clear), telling onChange of each change. `seed`: what it
 // starts with. `kept`: keys also kept for the browser session (the demo's language and view), read back on the next start.
@@ -337,6 +339,7 @@ export function resetAll() {
       forgetAllPrefs();
       // What a demo kept for the browser session goes too, in the demo or after it (1.64.4).
       await forgetDemoSession();
+      await globalThis.chrome?.storage?.session?.remove(VDOC_INVOICES_KEPT).catch(() => {});
       await area().set({ [GENERATION]: generation });
       adopted = generation;
     }, { mode: 'exclusive' });
