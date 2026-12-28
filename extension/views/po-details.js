@@ -16,6 +16,8 @@ import { budgetLineBlock } from '../ui/budget-link.js';
 import { paceCard, lineMeter } from '../ui/pace.js';
 import { wholePct } from '../lib/pace.js';
 import { markEditor, managedSwitch } from '../ui/marks.js';
+import { canOpenPoPdf, openPoPdf } from '../ui/po-pdf.js';
+import { openExternal } from '../ui/open.js';
 import { attachmentsBlock } from '../ui/attachments.js';
 import { createSorter } from '../ui/sort.js';
 import { isOn } from '../lib/features.js';
@@ -283,6 +285,15 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
       toast(t('tp.saved'));
     }),
   }, icon('save', { size: 14 }), t('np.saveTemplate')) : null;
+  // The PO's own PDF in VDoc (1.97): at any stage, the saved copy too; the page VDoc was read on, else found on click.
+  const pdfCompany = order?.company || record?.draft?.company || record?.company || '';
+  const pdfBtn = canOpenPoPdf(ctx, po) ? h('button', {
+    type: 'button', class: 'btn sm', 'data-testid': 'po-pdf',
+    onclick: busyClick(async () => {
+      if (vdoc?.found && vdoc.pdfUrl) openExternal(vdoc.pdfUrl);
+      else await openPoPdf(ctx, { number: po, company: pdfCompany });
+    }),
+  }, icon('file', { size: 14 }), t('vd.pdf')) : null;
 
   const head = h('div', { class: 'pd-head' });
   const facts = h('div', { class: 'pd-facts', 'data-testid': 'po-facts', 'data-stage': stage });
@@ -582,7 +593,7 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
         receiveBtn && receivable(order) ? receiveBtn : null,
         receiveBtn && receivable(order) && moreShown() ? moreReceive : null,
         found?.url ? linkButton({ href: found.url, label: t('vd.openDoc'), testId: 'po-approval-open' }) : null,
-        found?.pdfUrl ? linkButton({ href: found.pdfUrl, label: t('vd.pdf'), iconName: 'file', testId: 'po-approval-pdf' }) : null));
+        pdfBtn));
     renderFacts(life);
     renderVdocBox();
   }
@@ -775,7 +786,7 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
     budgetBox.hidden = !vdocBudget;
     fitOverview();
     renderProgress();
-    const res = await ctx.vdoc.details(order.number).catch((err) => ({ status: 'error', found: false, message: err?.message || String(err), i18n: err?.i18n || null }));
+    const res = await ctx.vdoc.details(order.number, { company: order.company }).catch((err) => ({ status: 'error', found: false, message: err?.message || String(err), i18n: err?.i18n || null }));
     if (mine !== generation || !modal.open) return;
     vdoc = res;
     const budget = res.found ? budgetView(res.doc) : null;

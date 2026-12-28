@@ -13,6 +13,7 @@ import { addMonths, monthsOfOrder, inValidationWindow, validationDayOf } from '.
 import { poTables } from '../lib/reports.js';
 import { saveTables } from './exports.js';
 import { chaseMenuItems } from './chase.js';
+import { poPdfItem } from './po-pdf.js';
 
 // `open(focus)`: its details (focus 'attachments' shows those first); `useAgain()`: a new draft from it (with its tip);
 // `renew()`: its Renew entry (ui/renew.js renewItem; null without a period);
@@ -89,6 +90,7 @@ export function poMenu(ctx, o, { sent = null, open, useAgain = null, useTip = ''
         marks ? { id: 'favorite', iconName: favorite ? 'starFilled' : 'star', label: t(favorite ? 'mk.unfavorite' : 'mk.favorite'), onSelect: () => toggleFavorite(o) } : null,
         managedItem(o, managedMarks),
         { id: 'attachments', iconName: 'paperclip', label: t('ra.attachments'), onSelect: () => open('attachments') },
+        poPdfItem(ctx, o),
         vdocUrl ? { id: 'vdoc', iconName: 'external', label: t('vd.openDoc'), onSelect: () => openExternal(vdocUrl) } : null,
         'sep',
         onSupplier && supplier ? { id: 'supplier', iconName: 'filter', label: t('ra.supplierPos', { supplier }), onSelect: () => onSupplier(o) } : null,

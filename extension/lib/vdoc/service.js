@@ -14,10 +14,11 @@ export { vdocDocumentPath, isFinalVdocState, isMailVdocStage };
 export const VDOC_SIGN_IN = '/vdoc/navigation/openid-connect-auth';
 const VDOC_PLUGIN = '/vdoc/easysite/workplace/plugin:sys.process/edit-document/';
 const MAX_DOCUMENTS = 12;
-const KEEP_MS = 180 * 24 * 3600 * 1000;
+// A PO's document does not change: remembered long, for its PDF (1.97: 180 days and 500 POs before).
+const KEEP_MS = 5 * 365 * 24 * 3600 * 1000;
 // A listed PO's document is remembered again when its document or state changed, or once a day (1.64.1): not every read.
 const RECALL_MS = 24 * 3600 * 1000;
-const MAX_KNOWN = 500;
+const MAX_KNOWN = 5000;
 
 // Two spellings of one person ("DOE John" in Talentia, "John DOE" in VDoc).
 export function samePerson(a, b) {
@@ -58,6 +59,17 @@ function withTask(entry, task, user) {
 
 const statusOf = (err) => (err?.kind === ErrorKind.SIGNED_OUT ? 'signed_out'
   : [ErrorKind.NETWORK, ErrorKind.TIMEOUT].includes(err?.kind) ? 'error' : 'unavailable');
+
+// Whether a page VDoc showed is this PO's: its number, and its company when both sides give a numeric code
+// ("999100 - ACME" on the page).
+function isPageOf(doc, po, company) {
+  if (!doc?.ok || doc.poNumber !== po) return false;
+  const theirs = String(doc.details?.company || '').split(' - ')[0].trim();
+  const mine = String(company || '').trim();
+  return !(/^\d+$/.test(theirs) && /^\d+$/.test(mine) && Number(theirs) !== Number(mine));
+}
+
+const unexpectedPage = () => ({ status: 'unavailable', found: false, message: 'VDoc did not show this PO as expected.', i18n: { key: 'err.vdocPo' } });
 
 export class VdocService extends EventTarget {
   // known: { get(): Promise<{ [poNumber]: { docId, state, at } }>, merge(updates) } remembers each PO's VDoc document
@@ -101,8 +113,14 @@ export class VdocService extends EventTarget {
     return this.enabled ? `${this.origin}${VDOC_SIGN_IN}?url=${encodeURIComponent(`${this.origin}${vdocListPath()}?block=${vdocListBlock()}`)}` : null;
   }
 
+  // `inline`: shown in the tab rather than downloaded.
   fileUrl(key) {
-    return /^[\w:.-]+$/.test(String(key ?? '')) ? `${this.origin}/vdoc/navigation?Controller=DownloadDBFile&key=${key}` : null;
+    return /^[\w:.-]+$/.test(String(key ?? '')) ? `${this.origin}/vdoc/navigation?Controller=DownloadDBFile&key=${key}&inline=true` : null;
+  }
+
+  // Whether VDoc can be read at all (the organization names it), approvals shown or not.
+  get canRead() {
+    return !!this.http;
   }
 
   changed(patch) {
@@ -112,8 +130,9 @@ export class VdocService extends EventTarget {
 
   // Reads VDoc again when a PO was never asked, when the last read is older than maxAgeMs, or when forced. A read
   // covers every PO asked so far, so what is shown never mixes reads; POs asked during a read are read right after.
-  refresh({ poNumbers = [], force = false, maxAgeMs = 60000 } = {}) {
-    if (!this.enabled) return Promise.resolve(this.state);
+  // `always`: asked by the user (a PO's PDF, connecting): read even with approvals turned off.
+  refresh({ poNumbers = [], force = false, maxAgeMs = 60000, always = false } = {}) {
+    if (!this.enabled && !(always && this.http)) return Promise.resolve(this.state);
     const asked = poNumbers.map(String).filter((po) => /^\d+$/.test(po));
     const added = asked.filter((po) => !this.asked.has(po));
     const fresh = !force && this.readAt && Date.now() - this.readAt < maxAgeMs && !added.length;
@@ -254,29 +273,17 @@ export class VdocService extends EventTarget {
   // Everything VDoc shows for one PO (PO details):
   //   { status: 'ok', found: true, docId, doc, url, taskUrl, pdfUrl, waitingFor } | { status, found: false, message }
   // `taskUrl`: the user's own task on it, as the last read found it (null without one).
-  async details(poNumber) {
+  async details(poNumber, { company = '' } = {}) {
     if (!this.enabled) return { status: 'disabled', found: false };
     const po = String(poNumber);
-    const docIdOf = async () => this.approvals.get(po)?.docId || (await this.known.get().catch(() => ({})))[po]?.docId || null;
-    let docId = await docIdOf();
-    // Asked from here on; a PO never asked is looked for by a read of its own (1.64.1: asked first, the read would have
-    // found nothing new to read).
-    if (docId) this.asked.add(po);
-    else {
-      await this.refresh({ poNumbers: [po] });
-      if (this.state.status !== 'ok') return { status: this.state.status, found: false, message: this.state.message, i18n: this.state.i18n || null };
-      docId = await docIdOf();
-      if (!docId) return { status: 'ok', found: false, partial: this.state.partial };
-    }
-    let doc;
+    let page;
     try {
-      doc = await this.readDocument(docId);
+      page = await this.findPage(po, company);
     } catch (err) {
-      const status = statusOf(err);
-      if (status === 'signed_out') this.changed({ status, message: err.message, i18n: err.i18n || null, at: Date.now() });
-      return { status, found: false, message: err?.message || String(err), i18n: err?.i18n || null };
+      return this.failure(err);
     }
-    if (!doc?.ok || doc.poNumber !== po) return { status: 'unavailable', found: false, message: 'VDoc did not show this PO as expected.', i18n: { key: 'err.vdocPo' } };
+    if (!page.found) return page;
+    const { doc, docId } = page;
     // Who it waits for: VDoc's own list column when it describes this same state, else the approver of the step.
     const listed = this.approvals.get(po);
     const fromList = listed?.source === 'list' && listed.state === doc.state && listed.waitingFor.length > 0;
@@ -292,6 +299,63 @@ export class VdocService extends EventTarget {
       status: 'ok', found: true, docId, doc, url: this.documentUrl(docId), taskUrl: this.taskUrl(entry.task, docId),
       pdfUrl: doc.pdf ? this.fileUrl(doc.pdf.key) : null, waitingFor: entry.waitingFor,
     };
+  }
+
+  // The PO's own PDF (1.97), read on click:
+  //   { status: 'ok', url, name } | { status: 'not_found' | 'no_pdf' | 'signed_out' | 'unavailable' | 'error' | 'disabled' }
+  async poPdf(poNumber, { company = '' } = {}) {
+    if (!this.canRead) return { status: 'disabled' };
+    const po = String(poNumber);
+    if (!/^\d+$/.test(po)) return { status: 'not_found' };
+    let page;
+    try {
+      page = await this.findPage(po, company, { always: true });
+    } catch (err) {
+      return this.failure(err);
+    }
+    if (!page.found) return page.status === 'ok' ? { status: 'not_found', partial: !!page.partial } : page;
+    const { doc, docId } = page;
+    const prev = (await this.known.get().catch(() => ({})))[po];
+    await this.known.merge({ [po]: { ...prev, docId, state: doc.state, at: Date.now() } }).catch(() => {});
+    const url = doc.pdf ? this.fileUrl(doc.pdf.key) : null;
+    return url ? { status: 'ok', url, name: doc.pdf.name } : { status: 'no_pdf' };
+  }
+
+  failure(err) {
+    const status = statusOf(err);
+    if (status === 'signed_out') this.changed({ status, message: err.message, i18n: err.i18n || null, at: Date.now() });
+    return { status, found: false, message: err?.message || String(err), i18n: err?.i18n || null };
+  }
+
+  // PO → its VDoc document: as this session saw it, else as remembered.
+  async docIdOf(po) {
+    return this.approvals.get(po)?.docId || (await this.known.get().catch(() => ({})))[po]?.docId || null;
+  }
+
+  // The PO's page in VDoc, checked to be this PO's: the document remembered for it, else found by a read of the lists.
+  // A remembered one that turns out to be another's is forgotten and looked for again.
+  //   { status: 'ok', found: true, docId, doc } | { status, found: false, partial?, message? }
+  async findPage(po, company, { always = false } = {}) {
+    const remembered = await this.docIdOf(po);
+    if (remembered) {
+      // Asked from here on; a PO never asked is looked for by a read of its own (1.64.1: asked first, the read would have
+      // found nothing new to read).
+      this.asked.add(po);
+      const doc = await this.readDocument(remembered);
+      if (isPageOf(doc, po, company)) return { status: 'ok', found: true, docId: remembered, doc };
+      if (!doc?.ok) return unexpectedPage();
+      this.approvals.delete(po);
+      await this.known.merge({ [po]: null }).catch(() => {});
+    }
+    await this.refresh({ poNumbers: [po], force: !!remembered, always });
+    if (this.state.status !== 'ok') return { status: this.state.status, found: false, message: this.state.message, i18n: this.state.i18n || null };
+    const docId = await this.docIdOf(po);
+    if (!docId) return { status: 'ok', found: false, partial: this.state.partial };
+    // VDoc's list still names the page that was not this PO's.
+    if (docId === remembered) return unexpectedPage();
+    const doc = await this.readDocument(docId);
+    if (isPageOf(doc, po, company)) return { status: 'ok', found: true, docId, doc };
+    return unexpectedPage();
   }
 }
 

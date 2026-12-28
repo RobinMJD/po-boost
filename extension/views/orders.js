@@ -3,6 +3,7 @@ import { partialBanner } from '../ui/list-reads.js';
 import { toast, confirmDialog, busyClick, progressPanel, connectPanel, copyText, attachMenu, menuItem, dataWait } from '../ui/components.js';
 import { rowMenu, rowOpener, followRowMenu } from '../ui/row-menu.js';
 import { poMenu, managedItem } from '../ui/po-actions.js';
+import { poPdfItem } from '../ui/po-pdf.js';
 import { t, tn, getLanguage, relativeTime, errorText } from '../lib/i18n.js';
 import { ageOf } from '../lib/freshness.js';
 import { draftTotal, cloneAsNewDraft, isEmptyDraft, copiedFromOrder } from '../lib/model.js';
@@ -850,6 +851,7 @@ export function renderOrders(ctx, root) {
         return [
           { id: 'details', iconName: 'file', label: t('ra.details'), onSelect: () => openRow(r) },
           again ? { id: 'use', iconName: 'copy', label: t('or.useAgain'), title: again.tip, onSelect: again.run } : null,
+          poPdfItem(ctx, o),
           'sep',
           { id: 'copy-number', iconName: 'hash', label: t('ra.copyNumber'), onSelect: () => copyText(o.number, t('ra.copiedNumber', { po: o.number })) },
           { id: 'copy-summary', iconName: 'clipboard', label: t('ra.copySummary'), title: t('ra.copySummaryTip'), onSelect: () => copyText(poSummary(o, { status }), t('ra.copiedSummary')) },
@@ -875,6 +877,7 @@ export function renderOrders(ctx, root) {
       items: () => [
         { id: 'details', iconName: 'file', label: t('ra.details'), onSelect: () => openRow(r) },
         again ? { id: 'use', iconName: 'copy', label: t('or.useAgain'), title: again.tip, onSelect: again.run } : null,
+        poPdfItem(ctx, { number: e.poNumber, company: e.draft?.company || e.company || '' }),
         'sep',
         e.poNumber ? { id: 'copy-number', iconName: 'hash', label: t('ra.copyNumber'), onSelect: () => copyText(e.poNumber, t('ra.copiedNumber', { po: e.poNumber })) } : null,
         { id: 'check', iconName: 'refresh', label: t('or.check'), onSelect: () => checkSent(e) },

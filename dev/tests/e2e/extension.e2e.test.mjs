@@ -1784,6 +1784,48 @@ test('waiting for Talentia shows each step live, the time spent and placeholder 
 
 // ---------------------------------------------------------------- approvals from VDoc
 
+test('a PO\'s own PDF from VDoc (1.97): from its page or its ⋮ menu, any stage, read on click; signed out, VDoc\'s sign-in first; said when VDoc has none', async () => {
+  await closeDialogs(app);
+  await app.bringToFront();
+  await mock.setScenario({ latencyMs: 0, vdoc: 'ok', orders: [
+    { numeroEngagement: '97701', libelle: 'Received in full', statusEngagement: '3', valueSatut: 'Réceptionné', montantEngage: 2400, montantReception: 2400 },
+    { numeroEngagement: '97702', libelle: 'Not in VDoc', statusEngagement: '2', montantEngage: 900, montantReception: 0, vdoc: null },
+  ] });
+  mock.expire('vdoc');
+  await app.getByTestId('nav-orders').click();
+  await app.getByTestId('stage-all').click();
+  await app.getByTestId('orders-refresh').click();
+  const table = app.getByTestId('talentia-table');
+  const row = (po) => table.locator(`tr[data-po="${po}"]`);
+  await row('97701').waitFor({ timeout: 20000 });
+  // PDFs asked of the browser are recorded, not opened; VDoc's own sign-in tab opens as usual.
+  await app.evaluate(() => {
+    window.__opened = [];
+    window.__create = chrome.tabs.create;
+    chrome.tabs.create = (options) => (options.url.includes('DownloadDBFile') ? (window.__opened.push(options.url), Promise.resolve({ id: 0 })) : window.__create.call(chrome.tabs, options));
+  });
+  const opened = (n) => app.waitForFunction((count) => window.__opened.length === count, n, { timeout: 30000 })
+    .then(() => app.evaluate(() => window.__opened.at(-1)));
+  const pdfUrl = (po) => `${mock.url}/vdoc/navigation?Controller=DownloadDBFile&key=${mock.state.orders.find((o) => o.raw.numeroEngagement === po).docId}:-mockpdf${po}&inline=true`;
+  try {
+    await row('97701').getByTestId('po-open').click();
+    const details = app.getByTestId('po-details');
+    await details.getByTestId('po-pdf').click();
+    assert.equal(await opened(1), pdfUrl('97701'));
+    await shot(app, '28-po-pdf');
+    await app.keyboard.press('Escape');
+    await rowAction(row('97701'), 'po-pdf');
+    assert.equal(await opened(2), pdfUrl('97701'));
+    await row('97702').getByTestId('po-open').click();
+    await details.getByTestId('po-pdf').click();
+    await app.locator('.toast').filter({ hasText: /VDoc[\s\S]*97702|97702[\s\S]*VDoc/ }).waitFor({ timeout: 20000 });
+    assert.equal(await app.evaluate(() => window.__opened.length), 2, 'no file rather than a wrong one');
+    await app.keyboard.press('Escape');
+  } finally {
+    await app.evaluate(() => { chrome.tabs.create = window.__create; });
+  }
+});
+
 const cell = (table, po) => table.locator(`tr[data-po="${po}"]`).getByTestId('lc');
 const docPath = (po) => `/vdoc/easysite/workplace/applications/purchase-orders-1/PurchaseProcess/edit-document/${mock.state.orders.find((o) => o.raw.numeroEngagement === po).docId}`;
 // The user's task on a PO, as VDoc's task list links it (the mock's activity ids: 700000 + document id).
@@ -1989,7 +2031,7 @@ test('rows: a click opens a PO; its ⋮ menu copies its number, a summary or an 
   const list = app.getByTestId('row-menu-list');
   await list.waitFor();
   assert.deepEqual(await list.locator('[role="menuitem"]').evaluateAll((els) => els.map((e) => e.dataset.testid.replace('row-menu-', ''))),
-    ['details', 'chase-approve', 'use', 'copy-number', 'copy-summary', 'copy-row', 'export', 'favorite', 'attachments', 'vdoc', 'supplier', 'spend']);
+    ['details', 'chase-approve', 'use', 'copy-number', 'copy-summary', 'copy-row', 'export', 'favorite', 'attachments', 'po-pdf', 'vdoc', 'supplier', 'spend']);
   assert.equal(await app.evaluate(() => document.activeElement?.dataset.testid), 'row-menu-details', 'the first action has the focus');
   await app.keyboard.press('ArrowUp');
   assert.equal(await app.evaluate(() => document.activeElement?.dataset.testid), 'row-menu-spend', 'up from the first: the last');
@@ -2063,7 +2105,17 @@ test('VDoc: PO details show the whole timeline: each approval level with its com
   assert.equal(await details.getByTestId('po-approval-categories').locator('tr.over').count(), 1);
   const docId = mock.state.orders.find((o) => o.raw.numeroEngagement === '95982').docId;
   assert.equal(await details.getByTestId('po-approval-open').getAttribute('href'), `${mock.url}${docPath('95982')}`);
-  assert.match(await details.getByTestId('po-approval-pdf').getAttribute('href'), new RegExp(`^${mock.url.replace(/[.]/g, '\\.')}/vdoc/navigation\\?Controller=DownloadDBFile&key=${docId}:-mockpdf95982$`));
+  // The PO's own PDF, not the annex before it (1.97): shown in a tab, from the page VDoc was just read on.
+  const pdfUrl = `${mock.url}/vdoc/navigation?Controller=DownloadDBFile&key=${docId}:-mockpdf95982&inline=true`;
+  await app.evaluate(() => {
+    window.__opened = [];
+    window.__create = chrome.tabs.create;
+    chrome.tabs.create = (options) => { window.__opened.push(options.url); return Promise.resolve({ id: 0 }); };
+  });
+  const from = mock.state.requests.length;
+  await details.getByTestId('po-pdf').click();
+  assert.deepEqual(await app.evaluate(() => { chrome.tabs.create = window.__create; return window.__opened; }), [pdfUrl]);
+  assert.equal(mock.state.requests.slice(from).filter((r) => r.path.startsWith('/vdoc/')).length, 0, 'already read');
   assert.equal(await details.getByTestId('po-approval-open').getAttribute('rel'), 'noopener');
   await shot(app, '24-vdoc-budget');
   await app.keyboard.press('Escape');

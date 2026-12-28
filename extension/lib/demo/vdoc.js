@@ -56,8 +56,9 @@ export function vdocRecord(order) {
   const request = { decision: 'Demande de validation', by: 'System Administrator', at: `${date} 18:34`, as: 'Utilisateur' };
   let base;
   if (status === '8') base = { state: VDOC_STATES.pending, step: 'Validation Niveau 1', waitingFor: [DIRECT_REPORT], validators: [], history: [request] };
-  else if (status === '2') {
-    // As observed on an approved PO's page: the approval is not in the history, the requester's mail is; the step reads "Terminé".
+  else if (status === '2' || status === '3') {
+    // As observed on an approved PO's page: the approval is not in the history, the requester's mail is; the step reads
+    // "Terminé". VDoc keeps the POs received in full.
     base = {
       state: VDOC_STATES.sent, step: 'Terminé', waitingFor: [], validators: [DIRECT_REPORT],
       history: [request, { decision: 'Envoyer le mail', by: VDOC_USER, at: `${date} 19:02`, as: 'Utilisateur' }],
@@ -216,7 +217,7 @@ export function renderVdocDocument({ origin, order, user = VDOC_USER }) {
     AMOUNT_TEXT: amountText, COST_CENTER_PROJECT: e(`${rec.costCenter} / ${rec.project}`), LINES: lines,
     BUDGET_GLOBAL: rec.budget.global.map((b) => budgetRow(b, false)).join(''), BUDGET_CATEGORIES: rec.budget.categories.map((b) => budgetRow(b, true)).join(''),
     CIRCUIT: circuit, HEADER_NOTE: e(raw.texteEntete || ''), COMMENT_1: e(rec.comments[1] || ''), DETAILS: details, HISTORY: history,
-    PDF_KEY: pdfKey(order), PDF_NAME: `CDE_${e(raw.numeroEngagement)}.pdf (12,0 Ko)`,
+    PDF_KEY: pdfKey(order), PDF_NAME: `CDE_${e(raw.numeroEngagement)}.pdf (12,0 Ko)`, ANNEX_KEY: `${rec.docId}:-mockannex${e(raw.numeroEngagement)}`,
   });
 }
 

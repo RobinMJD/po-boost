@@ -48,6 +48,7 @@ export const VDOC_LABELS = Object.freeze({
   'doc.approver': 'Valideur Niveau',
   'doc.approverComments': 'Commentaires Valideur Niveau',
   'doc.lines': 'Détail des lignes de commande',
+  'doc.annexes': 'Documents Annexes',
   'doc.budgetGlobal': 'Budget Global',
   'doc.budgetCategories': 'Avancement budgétaire par catégorie',
   // The budget tables' columns: by default, a column named "Budget", and those whose names hold "Committed", "used"

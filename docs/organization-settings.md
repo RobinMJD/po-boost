@@ -299,6 +299,7 @@ Each value is a text of 120 characters at most, never empty; a key PO Boost does
 | `doc.approver` | Valideur Niveau |
 | `doc.approverComments` | Commentaires Valideur Niveau |
 | `doc.lines` | Détail des lignes de commande |
+| `doc.annexes` | Documents Annexes |
 | `doc.budgetGlobal` | Budget Global |
 | `doc.budgetCategories` | Avancement budgétaire par catégorie |
 | `budget.budget` | Budget |

@@ -9,7 +9,8 @@ import { vdocLabel as L, vdocLabelGiven } from './labels.js';
 const text = (html) => stripTags(String(html || '').replace(/<br\s*\/?>/gi, ', ')).replace(/^,\s*|,\s*$/g, '').trim();
 const names = (html) => text(html).split(/\s*[,;]\s*/).map((s) => s.trim()).filter(Boolean);
 const DOC_RE = /\/vdoc\/easysite\/workplace\/plugin:sys\.process\/edit-document\/(\d+)/;
-const FILE_RE = /href="[^"]*\/vdoc\/navigation\?Controller=DownloadDBFile&(?:amp;)?key=([\w:.-]+)"[^<>]*>([^<]*\.pdf[^<]*)</i;
+const FILE_RE = /href="[^"]*\/vdoc\/navigation\?Controller=DownloadDBFile&(?:amp;)*key=([\w:.-]+)(?:&[^"]*)?"[^<>]*>([^<]*\.pdf[^<]*)</gi;
+const PREVIEW_RE = /\bdata="[^"]*\/vdoc\/navigation\?Controller=DownloadDBFile&(?:amp;)*key=([\w:.-]+)/i;
 const ENTITY = { é: 'eacute', è: 'egrave', ê: 'ecirc', à: 'agrave', ç: 'ccedil', ù: 'ugrave', '°': 'deg' };
 // A task's link: its document and the task itself (the workplace's task list, 2026-11-27).
 const TASK_RE = /\/vdoc\/easysite\/workplace\/plugin:sys\.process\/edit-document\/(\d+)\?(?:[^"'<>\s]*?&(?:amp;)?)?activity=(\d+)/;
@@ -42,11 +43,46 @@ export function vdocNumber(raw) {
   return Number.isFinite(n) ? n : null;
 }
 
-function pdfOf(html) {
-  const m = FILE_RE.exec(html);
-  if (!m) return null;
-  const label = decodeEntities(m[2]).trim();
-  return { key: m[1], name: label.replace(/\s*\([^)]*\)\s*$/, ''), size: (/\(([^)]*)\)\s*$/.exec(label) || [])[1] || '' };
+// The page's own document viewer: a PO's page shows the PO's PDF in it.
+function previewKey(html) {
+  for (const [tag] of html.matchAll(/<object\b[^<>]*>/gi)) {
+    const key = /\bclass="[^"]*\bpdf-preview\b/i.test(tag) && (PREVIEW_RE.exec(tag) || [])[1];
+    if (key) return key;
+  }
+  return '';
+}
+
+// Where the page lists annexes: from that title to the end of its table.
+function annexRanges(html) {
+  const title = new RegExp(`>(?:\\s|&nbsp;)*${accented(L('doc.annexes'))}(?:\\s|&nbsp;|:)*<`, 'g');
+  return [...html.matchAll(title)].map((m) => {
+    const end = html.indexOf('</table>', m.index);
+    return [m.index, end < 0 ? html.length : end];
+  });
+}
+
+// A file named after the PO number and nothing else ("Cde_95223.pdf").
+const isPoFile = (name, po) => /^\d+$/.test(po) && new RegExp(`^(?:(?:cde|commande|bdc|po)[\\s_.-]*)?0*${po}\\.pdf$`, 'i').test(name.trim());
+
+// The PO's own PDF (1.97), never an annex: the one in the page's preview, or the one file named after the PO number.
+// Neither: none, rather than a guess (a page may list an annex before the PO's file).
+function pdfOf(html, po) {
+  const annexes = annexRanges(html);
+  const annexKeys = new Set();
+  const files = new Map();
+  for (const m of html.matchAll(FILE_RE)) {
+    if (annexes.some(([from, to]) => m.index >= from && m.index < to)) annexKeys.add(m[1]);
+    else if (!files.has(m[1])) {
+      const label = decodeEntities(m[2]).trim();
+      files.set(m[1], { key: m[1], name: label.replace(/\s*\([^)]*\)\s*$/, ''), size: (/\(([^)]*)\)\s*$/.exec(label) || [])[1] || '' });
+    }
+  }
+  for (const key of annexKeys) files.delete(key);
+  const named = [...files.values()].filter((f) => isPoFile(f.name, po));
+  const key = previewKey(html);
+  const shown = key && !annexKeys.has(key) ? files.get(key) || { key, name: '', size: '' } : null;
+  if (shown && (!named.length || isPoFile(shown.name, po))) return shown;
+  return named.length === 1 ? named[0] : null;
 }
 
 // The orders list of the organization's VDoc application (lib/vdoc/settings.js: its block and title).
@@ -77,7 +113,7 @@ export function parseVdocOrderList(html) {
       waitingFor: names(cells[L('list.waitingFor')]),
       // Empty while the level is pending (an order at level 1, 2026-11-26): Inferred to name who validated.
       validators: [1, 2, 3].map((level) => ({ level, name: text(cells[L(`list.approver${level}`)]) })).filter((a) => a.name),
-      pdf: pdfOf(cells[L('list.pdf')] || ''),
+      pdf: pdfOf(cells[L('list.pdf')] || '', poNumber),
     });
   }
   const range = /éléments\s+(\d+)\s*-\s*(\d+)\s*\/\s*(\d+)/.exec(decodeEntities(page));
@@ -206,10 +242,11 @@ export function parseVdocDocument(html) {
   const lines = tableRows(tableAfter(page, L('doc.lines'))).slice(1).filter((r) => r.length >= 6).map((r) => ({
     costCenterProject: text(r[0]), heading: text(r[1]), reference: text(r[2]), label: text(r[3]), date: text(r[4]), amount: vdocNumber(text(r[5])),
   }));
+  const poNumber = details[L('doc.poNumber')] || (orderNumberRe().exec(title) || [])[1] || '';
   return {
     ok,
     user: userOf(page),
-    poNumber: details[L('doc.poNumber')] || (orderNumberRe().exec(title) || [])[1] || '',
+    poNumber,
     reference: span('document-label-reference'), step: span('document-label-task'), process: span('document-label-process-name'),
     state: details[L('doc.state')] || '',
     details: {
@@ -232,6 +269,6 @@ export function parseVdocDocument(html) {
       const [decision = '', by = '', at = '', as = ''] = [...blocks(m.inner, /<strong>/, '</strong>')].map((s) => text(s.inner));
       return { decision, by, at, as };
     }),
-    pdf: pdfOf(page),
+    pdf: pdfOf(page, poNumber),
   };
 }

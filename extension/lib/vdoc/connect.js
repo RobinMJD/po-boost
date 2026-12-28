@@ -83,7 +83,7 @@ export function createVdocConnect({
   function check(f) {
     f.queue = f.queue.then(async () => {
       if (flow !== f) return;
-      const st = await vdoc.refresh({ force: true });
+      const st = await vdoc.refresh({ force: true, always: true });
       if (flow !== f) return;
       if (st.status === 'ok') await end(f, true);
       else await need(f, 'refused');

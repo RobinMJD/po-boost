@@ -154,6 +154,21 @@ describe('VDoc pages (the mock\'s templates, as observed on 2026-11-26)', () => 
     assert.deepEqual(waitingFromDocument(doc), ['Max POE'], 'the approver of the current level');
   });
 
+  it('the PO PDF is the PO\'s own file, never an annex (1.97)', () => {
+    const page = renderVdocDocument({ origin: ORIGIN, order: order('96001', '8') });
+    const link = (key, name) => `<a href="/vdoc/navigation?Controller=DownloadDBFile&amp;key=${key}">${name} (1,0 Ko)</a>`;
+    const preview = (key) => `<object class="pdf-preview " type="application/pdf" data="/vdoc/navigation?Controller=DownloadDBFile&amp;key=${key}&amp;inline=true"></object>`;
+    const annexes = (...links) => `<div class="title">Documents Annexes</div><table><tr><td>${links.join('')}</td></tr></table>`;
+    const pdfFor = (files) => parseVdocDocument(page.replace(/<div class="title">Documents Annexes<\/div>[\s\S]*?<div class="attachment">[\s\S]*?<\/div>/, files)).pdf?.name ?? null;
+
+    assert.equal(parseVdocDocument(page).pdf.name, 'CDE_96001.pdf', 'the annex comes first on the page');
+    assert.equal(pdfFor(annexes(link('1:-a', 'Quote.pdf')) + link('1:-b', 'Cde_96001.pdf')), 'Cde_96001.pdf');
+    assert.equal(pdfFor(annexes(link('1:-a', 'Cde_96001.pdf')) + preview('1:-a')), null, 'an annex, whatever its name');
+    assert.equal(pdfFor(link('1:-a', 'Terms.pdf') + link('1:-b', 'Cde_96001.pdf') + preview('1:-a')), 'Cde_96001.pdf', 'the preview shows something else');
+    assert.equal(pdfFor(link('1:-a', 'Terms.pdf') + preview('1:-a')), 'Terms.pdf', 'what VDoc previews, no file being named after the PO');
+    assert.equal(pdfFor(link('1:-a', 'Terms.pdf') + link('1:-b', 'Cde_96002.pdf')), null, 'no guess');
+  });
+
   it('an order page is not an order list, and a list is not an order page', () => {
     assert.equal(parseVdocDocument(renderVdocList({ origin: ORIGIN, orders: [order('96001', '8')] })).ok, false);
     assert.equal(parseVdocDocument('').ok, false);
@@ -289,9 +304,10 @@ describe('VDoc helpers', () => {
       96001: { docId: '93001', state: 'x', at: now },
       96002: { docId: '93002/../x', state: 'x', at: now },
       abc: { docId: '93003', at: now },
-      96004: { docId: '93004', at: now - 400 * 24 * 3600 * 1000 },
+      96004: { docId: '93004', at: now - 6 * 365 * 24 * 3600 * 1000 },
+      96005: { docId: '93005', at: now - 400 * 24 * 3600 * 1000 },
     });
-    assert.deepEqual(Object.keys(kept), ['96001']);
+    assert.deepEqual(Object.keys(kept), ['96001', '96005']);
     assert.equal(isFinalVdocState('Mail Commande envoyé'), true);
     assert.equal(isFinalVdocState('Attente Validation Direct Report'), false);
   });

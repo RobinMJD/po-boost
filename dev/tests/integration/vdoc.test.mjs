@@ -303,4 +303,26 @@ describe('VdocService', () => {
     assert.equal(vdoc.fileUrl('a b'), null);
     assert.equal(vdoc.fileUrl('1:-x&Controller=Other'), null);
   });
+
+  it('a PO\'s own PDF, shown in the tab: read on click, its number and company checked (1.97)', async () => {
+    find('96001').raw.fkSociete = '999100';
+    const known = memoryKnown({ 96001: { docId: find('96004').docId, at: Date.now() } });
+    const { vdoc } = makeService(known);
+    vdoc.enabled = false; // approvals turned off: the PDF is still read when asked
+    assert.equal(vdoc.canRead, true);
+    // The remembered page is another PO's: forgotten, and this one looked for again.
+    const res = await vdoc.poPdf('96001', { company: '999100' });
+    assert.deepEqual([res.status, res.name], ['ok', 'CDE_96001.pdf']);
+    assert.match(res.url, /&inline=true$/);
+    assert.equal((await fetch(res.url)).headers.get('content-type'), 'application/pdf');
+    assert.equal(known.peek()['96001'].docId, find('96001').docId);
+    // Remembered now: one page read.
+    const from = mock.state.requests.length;
+    assert.equal((await vdoc.poPdf('96001')).status, 'ok');
+    assert.deepEqual([listReads(from), docReads(from)], [0, 1]);
+    assert.equal((await vdoc.poPdf('96001', { company: '999200' })).status, 'unavailable', 'another company\'s page');
+    assert.equal((await vdoc.poPdf('96003')).status, 'not_found');
+    mock.expire('vdoc');
+    assert.equal((await vdoc.poPdf('96001')).status, 'signed_out');
+  });
 });
