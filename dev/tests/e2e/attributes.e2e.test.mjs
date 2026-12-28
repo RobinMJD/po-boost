@@ -112,15 +112,20 @@ test('set on a PO\'s page: written in its texts, with a period from its two mont
   await dialog.getByTestId('at-field-team').selectOption('Team Alpha');
   await dialog.getByTestId('at-field-period-from').fill('2026-09');
   await dialog.getByTestId('at-field-period-to').fill('2027-03');
-  assert.equal(await dialog.getByTestId('at-field-period-said').innerText(), '= Sep 2026-Mar 2027');
+  assert.equal(await dialog.getByTestId('at-field-period-said').innerText(), '= 2026\u00a0Sept\u00a0→\u00a02027\u00a0Mar');
   await dialog.getByTestId('at-field-project').fill('PRJ-01001');
   await dialog.getByTestId('at-field-project').press('Enter');
   await dialog.getByTestId('at-field-project').fill('PRJ-01003');
   await dialog.getByTestId('at-save').click();
   await dialog.waitFor({ state: 'detached' });
-  assert.deepEqual(await held('97601'), { 'purchase-type': 'Consulting', period: 'Sep 2026-Mar 2027', team: 'Team Alpha', project: 'PRJ-01001; PRJ-01003' });
+  assert.deepEqual(await held('97601'), { 'purchase-type': 'Consulting', period: '2026 Sep - 2027 Mar', team: 'Team Alpha', project: 'PRJ-01001; PRJ-01003' });
   await until(async () => (await valueOf(panel, 'team').innerText()) === 'Team Alpha');
   assert.equal(await T('pd-tab-attributes-count').innerText(), '4');
+  // A range: its first period above its last one, each on one line, read aloud as a sentence.
+  const period = valueOf(panel, 'period').getByTestId('period');
+  assert.equal((await period.textContent()).replace(/\u00a0/g, ' '), '2026 Sept to 2027 Mar');
+  const ends = await period.locator('.period-end').evaluateAll((els) => els.map((e) => { const r = e.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, left: r.left, lines: e.getClientRects().length }; }));
+  assert.ok(ends.length === 2 && ends[1].top >= ends[0].bottom - 1 && Math.abs(ends[0].left - ends[1].left) < 1 && ends.every((e) => e.lines === 1), JSON.stringify(ends));
   await shot('n1-po-attributes');
   // A technical text: hidden in the Notes tab.
   await T('pd-tab-notes').click();
@@ -132,11 +137,11 @@ test('two people: a change to another attribute is kept, the same one is asked a
   const panel = await openPo('97601');
   // Another attribute: both kept, nothing asked.
   let dialog = await edit(panel);
-  await colleague('97601', { 'purchase-type': 'Licences', period: 'Sep 2026-Mar 2027', team: 'Team Alpha', project: 'PRJ-01001; PRJ-01003' });
+  await colleague('97601', { 'purchase-type': 'Licences', period: '2026 Sep - 2027 Mar', team: 'Team Alpha', project: 'PRJ-01001; PRJ-01003' });
   await dialog.getByTestId('at-field-contract').fill('CT-1234');
   await dialog.getByTestId('at-save').click();
   await dialog.waitFor({ state: 'detached' });
-  assert.deepEqual(await held('97601'), { 'purchase-type': 'Licences', period: 'Sep 2026-Mar 2027', team: 'Team Alpha', project: 'PRJ-01001; PRJ-01003', contract: 'CT-1234' });
+  assert.deepEqual(await held('97601'), { 'purchase-type': 'Licences', period: '2026 Sep - 2027 Mar', team: 'Team Alpha', project: 'PRJ-01001; PRJ-01003', contract: 'CT-1234' });
   // The same one: asked. Cancelled, then saved again: asked again, nothing written over in between.
   dialog = await edit(panel);
   await colleague('97601', { team: 'Team Beta', contract: 'CT-1234' });
@@ -199,6 +204,8 @@ test('a PO in approval: its values wait here, are shown as waiting, and are writ
   let panel = await openPo('97606', 'approval');
   const dialog = await edit(panel);
   await dialog.getByTestId('at-field-team').selectOption('Team Alpha');
+  await dialog.getByTestId('at-field-period-from').fill('2026-10');
+  await dialog.getByTestId('at-field-period-to').fill('2027-03');
   await dialog.getByTestId('at-save').click();
   await dialog.waitFor({ state: 'detached' });
   await panel.locator('[data-testid="at-panel-state"][data-state="waiting-approval"]').waitFor();
@@ -279,6 +286,15 @@ test('lists: a column by attribute, the POs not read said, read after a warning,
   assert.ok(lines.slice(1).every((l) => l.includes('Team Alpha')));
   await closeAll();
   await T('af-remove-attr:team').click();
+  // A period in a filter: on one line, the year first.
+  await T('orders-advanced').click();
+  await T('af-field').selectOption('attr:period');
+  await T('af-op').selectOption('in');
+  await T('af-values').locator('[data-testid="af-value"][data-value="2026 Q4 - 2027 Q1"]').check();
+  await T('af-apply').click();
+  await until(async () => /2026 Q4 → 2027 Q1/.test((await app.locator('[data-testid="af-chip"][data-field="attr:period"]').textContent()).replace(/\u00a0/g, ' ')));
+  assert.deepEqual(await order(), ['97606']);
+  await T('af-remove-attr:period').click();
 });
 
 test('grouped by a value on the Attributes page, a group opened in the list', async () => {
@@ -306,7 +322,7 @@ test('suggestions from the descriptions: checked before anything is saved, a val
   for (const key of ['contract', 'period']) await review.locator(`tr[data-po="97602"][data-key="${key}"]`).getByTestId('at-review-row').check();
   await review.getByTestId('at-review-save').click();
   await T('at-job-close').click({ timeout: 60000 });
-  assert.deepEqual(await held('97602'), { period: 'Q4 2026', contract: 'CT-1027' });
+  assert.deepEqual(await held('97602'), { period: '2026 Q4', contract: 'CT-1027' });
 });
 
 test('import: the template, a file read and mapped, what is wrong said, the rest checked and saved', async () => {
@@ -330,7 +346,7 @@ test('import: the template, a file read and mapped, what is wrong said, the rest
   assert.equal(await review.locator('tr[data-po="97602"][data-key="period"]').getAttribute('data-what'), 'kept', 'Talentia\'s value stays unless asked');
   await review.getByTestId('at-review-save').click();
   await T('at-job-close').click({ timeout: 60000 });
-  assert.deepEqual(await held('97602'), { period: 'Q4 2026', contract: 'CT-1027', team: 'Team Beta', 'purchase-type': 'Licences' });
+  assert.deepEqual(await held('97602'), { period: '2026 Q4', contract: 'CT-1027', team: 'Team Beta', 'purchase-type': 'Licences' });
   assert.equal((await held('97603')).period, '2027');
   await closeAll();
 });

@@ -2,6 +2,8 @@
 // a byte order mark (Excel then reads UTF-8), lines ending in CR LF, the separator and the decimal mark of the language
 // (French: ";" and ","; English: "," and "."), dates as YYYY-MM-DD, shares as percentages, amounts with 2 decimals and
 // quantities with 2 or 3 (Talentia takes 3).
+//   A period (type 'period') that is one month ("2026 Nov") has a no-break space: Excel would make it a date, and show
+// "Nov-26". Read back, both spaces are the same.
 //   Text a spreadsheet would take for a formula (starting with = + - @, a tab, a carriage return or a line feed) gets an
 // apostrophe first (OWASP, CSV injection): a PO's description comes from Talentia and could hold anything.
 
@@ -32,7 +34,8 @@ function valueText(type, value, decimal) {
     if (type === 'percent') return `${(Math.round(n * 1000) / 10).toFixed(1).replace('.', decimal)}%`;
   }
   if (type === 'date') return /^\d{4}-\d{2}-\d{2}/.test(String(value)) ? String(value).slice(0, 10) : guardFormula(String(value));
-  return guardFormula(String(value).replace(/\r\n?/g, '\n'));
+  const text = guardFormula(String(value).replace(/\r\n?/g, '\n'));
+  return type === 'period' ? text.replace(/^(20\d{2}) ([A-Z][a-z]{2})$/, '$1\u00a0$2') : text;
 }
 
 // A cell as CSV writes it: in quotes (inner ones doubled) when it holds the separator, a quote, a line break, or spaces

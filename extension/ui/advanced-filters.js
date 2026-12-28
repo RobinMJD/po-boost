@@ -10,7 +10,7 @@ import { manualReceiptOf } from '../lib/auto-receipt.js';
 import { budgetIdsOf, budgetNameOf } from './budgets-state.js';
 import { COLUMNS, columnLabel } from './po-columns.js';
 import { attributeOfColumn, attributeKindOf } from '../lib/stages.js';
-import { personIn, periodRangeOf } from '../lib/attribute-defs.js';
+import { personIn, periodRangeOf, periodLine } from '../lib/attribute-defs.js';
 import { attributeRead, attributeText, attributeDef } from './attributes-state.js';
 import { companyText } from './companies.js';
 import { nameOfLogin } from './people.js';
@@ -68,7 +68,7 @@ function valueText(ctx, field, value, attributeKind = null) {
   const attribute = attributeOfColumn(field);
   if (attribute) {
     if (isYesNo(field, attributeKind)) return t(value === 'yes' ? 'rp.yes' : 'rp.no');
-    return attributeDef(attribute) ? attributeText(attribute, value) : attributeKind === 'person' ? personIn(value).name : value;
+    return attributeDef(attribute) ? attributeText(attribute, value) : attributeKind === 'person' ? personIn(value).name : attributeKind === 'period' ? periodLine(value, getLanguage()) : value;
   }
   const kind = fieldKind(field);
   if (kind === 'state') return stateText(value);
@@ -290,7 +290,7 @@ export function openAdvancedFilters(ctx, { stage, filters, rowsFor, onApply, fie
           const label = valueText(ctx, d.field, x.value, d.kind);
           const person = fieldKind(d.field) === 'person';
           const extra = person ? (valueKey(label) === valueKey(x.value) ? '' : x.value) : d.field === 'supplierCode' ? x.words : '';
-          return { ...x, label: person && x.words ? x.words : label, extra, first: ticked.has(valueKey(x.value)), text: `${label} ${x.value} ${x.words}`.toLowerCase() };
+          return { ...x, label: person && x.words ? x.words : label, extra, first: ticked.has(valueKey(x.value)), text: `${label} ${x.value} ${x.words}`.replace(/\u00a0/g, ' ').toLowerCase() };
         }).sort((a, b) => b.first - a.first || monthsOf(a).localeCompare(monthsOf(b)) || a.label.localeCompare(b.label, lang, { numeric: true }));
       }
       const found = () => (q ? items.filter((x) => x.text.includes(q)) : items);

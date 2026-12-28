@@ -14,7 +14,7 @@
 // A field a row does not hold (a send not found in Talentia's lists, an old PO kept in short) counts as empty: only
 // "empty", "none of" and "does not contain" show it.
 import { STAGE_COLUMNS, offeredColumns, attributeOfColumn, attributeKindOf, stageHas } from './stages.js';
-import { ATTRIBUTE_KINDS, periodRangeOf } from './attribute-defs.js';
+import { ATTRIBUTE_KINDS, periodRangeOf, periodValue } from './attribute-defs.js';
 
 export const FIELD_KINDS = Object.freeze({
   number: 'text', description: 'text',
@@ -73,7 +73,7 @@ export function cleanFilter(f) {
     return text ? { ...at, op, text } : null;
   }
   if (op === 'in' || op === 'notIn') {
-    const values = [...new Set((Array.isArray(f.values) ? f.values : []).filter((v) => typeof v === 'string' && v.trim() && v.length <= FILTER_LIMITS.value))].sort();
+    const values = [...new Set((Array.isArray(f.values) ? f.values : []).filter((v) => typeof v === 'string' && v.trim() && v.length <= FILTER_LIMITS.value).map((v) => (own === 'period' ? periodValue(v) : v)))].sort();
     return values.length ? { ...at, op, values } : null;
   }
   const kind = fieldKind(field, own);
@@ -102,6 +102,8 @@ export const tooLong = (filters) => JSON.stringify(filters).length > FILTER_LIMI
 const lower = (v) => String(v ?? '').toLowerCase();
 // Whatever case Talentia writes a login or a code in, the same one.
 export const valueKey = (v) => String(v ?? '').trim().toLowerCase();
+// A value of a field filtered as `kind`: the same period written two ways is one.
+const keyAs = (kind) => (kind === 'period' ? (v) => valueKey(periodValue(v)) : valueKey);
 // Several PO numbers at once ("5000012, 5000014"): any of them.
 export const numbersOf = (text) => String(text).split(/[\s,;]+/).filter(Boolean);
 
@@ -119,8 +121,9 @@ function knownTest(f) {
   if (f.op === 'empty') return ({ v }) => blank(v);
   if (f.op === 'notEmpty') return ({ v }) => !blank(v);
   if (f.op === 'in' || f.op === 'notIn') {
-    const wanted = new Set(f.values.map(valueKey));
-    const any = ({ v }) => (Array.isArray(v) ? v.some((x) => wanted.has(valueKey(x))) : !blank(v) && wanted.has(valueKey(v)));
+    const key = keyAs(kind);
+    const wanted = new Set(f.values.map(key));
+    const any = ({ v }) => (Array.isArray(v) ? v.some((x) => wanted.has(key(x))) : !blank(v) && wanted.has(key(v)));
     return f.op === 'in' ? any : (x) => !any(x);
   }
   if (f.op === 'has' || f.op === 'hasNot') {
@@ -156,6 +159,7 @@ export function filterTest(filters, stage, read) {
 // n }], none, unread (those not known) }. The first way a value is written is kept (its case differs between lists).
 export function valuesOf(rows, field, read) {
   const seen = new Map();
+  const keyOf = keyAs(fieldKind(field));
   let none = 0;
   let unread = 0;
   let unverified = 0;
@@ -169,7 +173,7 @@ export function valuesOf(rows, field, read) {
     const list = (Array.isArray(v) ? v : [v]).filter((x) => x != null && x !== '');
     if (!list.length) none += 1;
     for (const x of list) {
-      const key = valueKey(x);
+      const key = keyOf(x);
       const e = seen.get(key);
       if (e) e.n += 1;
       else seen.set(key, { value: String(x).trim(), words: (list.length === 1 && words) || '', n: 1 });

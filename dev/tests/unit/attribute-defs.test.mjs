@@ -3,7 +3,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  attributesOf, attributesForFile, ownAttribute, ownAttributesOf, allAttributes, periodText, periodRangeOf, valueFor, readValue, writtenValue,
+  attributesOf, attributesForFile, ownAttribute, ownAttributesOf, allAttributes, periodText, periodRangeOf, periodValue, periodEnds, periodLine, valueFor, readValue, writtenValue,
   shownValue, sortValue, suggestedValue,
 } from '../../../extension/lib/attribute-defs.js';
 
@@ -26,9 +26,9 @@ const def = (key) => defs().list.find((d) => d.key === key);
 describe('periods', () => {
   // from, to, the one spelling
   const PERIODS = [
-    ['2027-01', '2027-12', '2027'], ['2027-01', '2029-12', '2027-2029'], ['2026-10', '2026-12', 'Q4 2026'], ['2027-01', '2027-06', 'H1 2027'],
-    ['2027-07', '2027-12', 'H2 2027'], ['2026-04', '2026-09', 'Q2-Q3 2026'], ['2026-01', '2026-09', 'Q1-Q3 2026'], ['2026-10', '2027-03', 'Q4 2026-Q1 2027'],
-    ['2026-09', '2026-09', 'Sep 2026'], ['2026-02', '2026-03', 'Feb-Mar 2026'], ['2026-09', '2027-03', 'Sep 2026-Mar 2027'],
+    ['2027-01', '2027-12', '2027'], ['2027-01', '2029-12', '2027 - 2029'], ['2026-10', '2026-12', '2026 Q4'], ['2027-01', '2027-06', '2027 H1'],
+    ['2027-07', '2027-12', '2027 H2'], ['2026-04', '2026-09', '2026 Q2 - 2026 Q3'], ['2027-01', '2027-09', '2027 Q1 - 2027 Q3'], ['2026-10', '2027-03', '2026 Q4 - 2027 Q1'],
+    ['2026-11', '2026-11', '2026 Nov'], ['2026-02', '2026-03', '2026 Feb - 2026 Mar'], ['2026-09', '2027-03', '2026 Sep - 2027 Mar'],
   ];
   it('writes each one way, and reads it back', () => {
     for (const [from, to, text] of PERIODS) {
@@ -39,15 +39,35 @@ describe('periods', () => {
   });
   it('reads other spellings, in English and French, into the same one', () => {
     const typed = (s) => valueFor({ kind: 'period' }, s).value;
-    assert.equal(typed('T4 2026'), 'Q4 2026');
-    assert.equal(typed('2026-09 - 2027-03'), 'Sep 2026-Mar 2027');
-    assert.equal(typed('2026-10 → 2026-12'), 'Q4 2026');
-    assert.equal(typed('Jan 2027 - Dec 2027'), '2027');
+    const SAME = {
+      '2026 Q4': ['Q4 2026', 'T4 2026', '2026 T4', '2026-10 → 2026-12', '2026 Oct - 2026 Dec'],
+      '2026 Q4 - 2027 Q1': ['Q4 2026-Q1 2027', '2026\u00a0T4\u00a0→\u00a02027\u00a0T1', '2026 T4 à 2027 T1', '2026 Q4 to 2027 Q1'],
+      '2027 Q1 - 2027 Q3': ['Q1-Q3 2027', '2027 Q1-Q3', '2027 T1 → 2027 T3'],
+      '2026 Sep - 2027 Mar': ['Sep 2026-Mar 2027', '2026-09 - 2027-03', '2026 sept. → 2027 mars', 'sept. 2026 à mars 2027'],
+      '2026 Feb - 2026 Mar': ['Feb-Mar 2026', '2026 Feb-Mar', '2026 févr. → 2026 mars'],
+      '2026 Nov': ['Nov 2026', '2026\u00a0Nov', '2026-11', 'Nov-26', 'nov.-26'],
+      '2027 H1': ['H1 2027', 'S1 2027', '2027 S1'],
+      '2027 - 2029': ['2027-2029', '2027 → 2029', '2027 to 2029'],
+      2027: ['Jan 2027 - Dec 2027', '2027 Q1 - 2027 Q4'],
+    };
+    for (const [one, others] of Object.entries(SAME)) for (const s of others) assert.deepEqual([typed(s), periodValue(s)], [one, one], s);
+    assert.equal(periodValue('not a period'), 'not a period');
     assert.deepEqual(valueFor({ kind: 'period' }, 'next year'), { problem: 'period' });
   });
+  it('shows the year first and the rest in the user’s language, from the value kept', () => {
+    // the value, its line in English, in French
+    const SHOWN = [
+      ['2027', '2027', '2027'], ['2027 - 2029', '2027 → 2029', '2027 → 2029'], ['2027 H1', '2027 H1', '2027 S1'], ['2026 Q4', '2026 Q4', '2026 T4'],
+      ['2027 Q1 - 2027 Q3', '2027 Q1 → 2027 Q3', '2027 T1 → 2027 T3'], ['Q4 2026-Q1 2027', '2026 Q4 → 2027 Q1', '2026 T4 → 2027 T1'],
+      ['2026 Sep', '2026 Sept', '2026 sept.'], ['2026 Sep - 2027 Mar', '2026 Sept → 2027 Mar', '2026 sept. → 2027 mars'],
+    ];
+    for (const [value, en, fr] of SHOWN) assert.deepEqual([periodLine(value, 'en'), periodLine(value, 'fr')], [en, fr].map((x) => x.replaceAll(' ', '\u00a0')), value);
+    assert.deepEqual(periodEnds('2027 Q1 - 2027 Q3', 'fr'), [{ year: '2027', part: 'T1' }, { year: '2027', part: 'T3' }], 'the year on both lines');
+    assert.deepEqual([periodEnds('2027'), periodEnds('soon')], [[{ year: '2027', part: '' }], null]);
+  });
   it('sorts by date, not by letter', () => {
-    const sorted = ['2027', 'Q4 2026', 'Apr 2026', 'Q4 2026-Q1 2027'].sort((a, b) => (sortValue('period', a) < sortValue('period', b) ? -1 : 1));
-    assert.deepEqual(sorted, ['Apr 2026', 'Q4 2026', 'Q4 2026-Q1 2027', '2027']);
+    const sorted = ['2027', '2026 Q4', '2026 Apr', 'Q4 2026-Q1 2027'].sort((a, b) => (sortValue('period', a) < sortValue('period', b) ? -1 : 1));
+    assert.deepEqual(sorted, ['2026 Apr', '2026 Q4', 'Q4 2026-Q1 2027', '2027']);
   });
 });
 
@@ -110,7 +130,7 @@ describe('suggestions from a title', () => {
     assert.equal(suggestedValue(def('purchase-type'), 'Licences and consulting'), null);
     assert.equal(suggestedValue(def('purchase-type'), 'Sublicences'), null, 'whole words only');
     assert.equal(suggestedValue(def('project'), 'North and South').value, 'North; South');
-    assert.equal(suggestedValue(def('period'), 'Backup service - Q4 2026').value, 'Q4 2026');
+    assert.equal(suggestedValue(def('period'), 'Backup service - Q4 2026').value, '2026 Q4');
     assert.equal(suggestedValue(def('contract'), 'Renewal CT-1234 - ACME').value, 'CT-1234');
     assert.equal(suggestedValue(def('contract'), 'Renewal - ACME'), null);
   });

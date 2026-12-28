@@ -5,13 +5,14 @@
 import { h, icon, debounce } from './dom.js';
 import { openModal, confirmDialog, toast, busyClick, dataWait } from './components.js';
 import { t, tn, getLanguage, errorText } from '../lib/i18n.js';
-import { ATTRIBUTE_KINDS, ATTRIBUTE_LIMITS, nameIn, valueFor, shownValue, splitValues, joinValues, foldValue, periodRangeOf, periodText, ownAttribute, personValue } from '../lib/attribute-defs.js';
+import { ATTRIBUTE_KINDS, ATTRIBUTE_LIMITS, nameIn, valueFor, shownValue, splitValues, joinValues, foldValue, periodRangeOf, periodText, periodLine, ownAttribute, personValue } from '../lib/attribute-defs.js';
 import { canHoldOwnerText } from '../lib/owner.js';
 import { displayDateTime } from '../lib/format.js';
 import { orderKey } from '../lib/po-key.js';
 import { colleaguesOf } from '../lib/cover.js';
 import { personName } from './people.js';
-import { attributeOf, attributeDef, attributeLabel, attributeText, unknownAttribute, unknownText, unreadAttributes } from './attributes-state.js';
+import { valueNode } from './period.js';
+import { attributeOf, attributeDef, attributeLabel, attributeNode, unknownAttribute, unknownText, unreadAttributes } from './attributes-state.js';
 import { budgetIdsOf, budgetNameOf } from './budgets-state.js';
 import { openBudgetLink, linkItemOf } from './budget-link.js';
 import { readAttributes, writeAttributes, jobBusy, outcomeOf, paceOf, minutesText } from './attribute-job.js';
@@ -21,7 +22,6 @@ let seq = 0;
 
 export const problemText = (p) => t(`at.v.${p.problem}`, p.params || {});
 const changeOf = (def, value) => ({ kind: def.kind, name: { ...def.name }, value });
-const shown = (def, value) => shownValue(def, value, getLanguage());
 
 // ---------------------------------------------------------------- a field for each kind
 
@@ -64,7 +64,7 @@ export function attributeField(ctx, def, value = '', { onInput = () => {} } = {}
       const text = periodText(from.value || to.value, to.value || from.value);
       return text ? { value: text } : { problem: 'period' };
     };
-    const say = () => { const r = read(); said.textContent = r.value ? `= ${r.value}` : r.problem ? t('at.v.periodOrder') : ''; };
+    const say = () => { const r = read(); said.textContent = r.value ? `= ${periodLine(r.value, lang)}` : r.problem ? t('at.v.periodOrder') : ''; };
     say();
     return { el: h('div', { class: 'at-period' }, h('span', { class: 'muted' }, t('at.f.from')), from, h('span', { class: 'muted' }, t('at.f.to')), to, said), input: from, read };
   }
@@ -179,9 +179,9 @@ function askConflict(order, conflicts, { by, on, others }) {
       const def = attributeDef(c.key) || { key: c.key, kind: c.kind, name: c.name, values: [] };
       const choice = (which, value, label) => h('label', { class: 'at-choice' },
         h('input', { type: 'radio', name: `at-conflict-${i}`, 'data-testid': `at-conflict-${which}`, 'data-key': c.key, onchange: () => { picks[c.key] = which; save.disabled = Object.keys(picks).length < conflicts.length; } }),
-        h('span', null, h('span', { class: 'at-choice-who' }, label), h('b', { 'data-testid': `at-conflict-${which}-value` }, value ? shown(def, value) : nothing())));
+        h('span', null, h('span', { class: 'at-choice-who' }, label), h('b', { 'data-testid': `at-conflict-${which}-value` }, value ? valueNode(def, value) : nothing())));
       return h('fieldset', { class: 'at-conflict', 'data-testid': 'at-conflict', 'data-key': c.key }, h('legend', null, nameIn(def, getLanguage())),
-        h('p', { class: 'help' }, t('at.conflict.before'), ' ', c.base ? shown(def, c.base) : nothing()),
+        h('p', { class: 'help' }, t('at.conflict.before'), ' ', c.base ? shownValue(def, c.base, getLanguage()) : nothing()),
         choice('mine', c.mine, t('at.conflict.mine')), choice('theirs', c.theirs, by ? t('at.conflict.theirsBy', { name: by.name || by.login, date: on }) : t('at.conflict.theirs')));
     };
     const m = openModal({
@@ -356,7 +356,7 @@ export function attributesPanel(ctx, order, { onCount = null } = {}) {
     // One a colleague added shows where it is used, not on every PO.
     const rows = ctx.attributes.defs.filter((def) => def.source !== 'seen' || known.entries.some((e) => e.key === def.key) || known.waiting?.changes?.[def.key]).map((def) => {
       const x = attributeOf(order, def.key);
-      const value = unknownAttribute(x) ? h('span', { class: 'muted' }, unknownText(x)) : x.value ? h('span', null, attributeText(def.key, x.value)) : h('span', { class: 'muted' }, x.state === 'waiting' ? t('at.wait.removed') : '—');
+      const value = unknownAttribute(x) ? h('span', { class: 'muted' }, unknownText(x)) : x.value ? h('span', null, attributeNode(def.key, x.value)) : h('span', { class: 'muted' }, x.state === 'waiting' ? t('at.wait.removed') : '—');
       return h('div', { class: 'at-row', 'data-key': def.key, 'data-state': x.state }, h('dt', null, nameIn(def, getLanguage())),
         h('dd', { 'data-testid': 'at-value' }, value, x.state === 'waiting' ? h('span', { class: 'chip wait' }, icon('clock', { size: 12 }), t('at.wait.chip')) : null));
     });
@@ -493,8 +493,8 @@ export function reviewChanges(ctx, { title, rows: given, keep: keepFirst = true,
         h('td', { class: 'sel' }, h('input', { type: 'checkbox', checked: takes(r), disabled: fixed, 'data-testid': 'at-review-row', 'aria-label': t('at.review.row', { po: r.order.number, name: attributeLabel(r.key) }), onchange: (e) => { if (e.target.checked) off.delete(r.id); else off.add(r.id); draw(); } })),
         h('td', null, h('b', null, r.order.number), h('div', { class: 'sub' }, r.order.description || '')),
         h('td', null, attributeLabel(r.key)),
-        h('td', null, unknownAttribute(x) ? h('span', { class: 'muted' }, unknownText(x)) : x.value ? attributeText(r.key, x.value) : h('span', { class: 'muted' }, '—')),
-        h('td', null, r.value ? h('b', null, attributeText(r.key, r.value)) : h('span', { class: 'muted' }, t('at.review.removed')), fixed || what === 'replace' ? h('div', { class: 'sub' }, t(`at.review.what.${what}`)) : null),
+        h('td', null, unknownAttribute(x) ? h('span', { class: 'muted' }, unknownText(x)) : x.value ? attributeNode(r.key, x.value) : h('span', { class: 'muted' }, '—')),
+        h('td', null, r.value ? h('b', null, attributeNode(r.key, r.value)) : h('span', { class: 'muted' }, t('at.review.removed')), fixed || what === 'replace' ? h('div', { class: 'sub' }, t(`at.review.what.${what}`)) : null),
         why ? h('td', { class: 'muted' }, r.because ? t('at.review.quote', { text: asWritten(r.order.description, r.because) }) : '') : null);
     }))), ...(rows.length > limit ? [h('button', { type: 'button', class: 'btn sm', 'data-testid': 'at-review-more', onclick: () => { limit += ROWS_SHOWN; draw(); } }, t('at.review.more', { n: rows.length - limit }))] : []));
     save.textContent = tn('at.review.save', list.length);

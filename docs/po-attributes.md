@@ -12,7 +12,7 @@ Title: `PO Boost · Attributs / Attributes`. Text, one attribute per line:
 
 ```
 Type d'achat / Type of purchase [purchase-type, list] : Licences
-Period [period, period] : Q4 2026-Q1 2027
+Period [period, period] : 2026 Q4 - 2027 Q1
 OK [x-ok, yesno] : Oui / Yes
 Défini par / Set by : John SMITH (jsmith), 2026-12-28
 Géré par PO Boost : modifiez-les depuis PO Boost. / Managed by PO Boost: change them from PO Boost.
@@ -32,9 +32,11 @@ Géré par PO Boost : modifiez-les depuis PO Boost. / Managed by PO Boost: chang
 | `text` | One line, 200 characters at most |
 | `number` | `1234.5` |
 | `date` | `2026-09-30` |
-| `period` | One spelling per period: `2027`, `2027-2029`, `Q4 2026`, `H1 2027`, `Q2-Q3 2026`, `Q4 2026-Q1 2027`, `Sep 2026`, `Feb-Mar 2026`, `Sep 2026-Mar 2027`. It is always two whole months, a first and a last, which it is sorted and filtered by. |
+| `period` | One spelling per period, the year first, whatever the language: `2027`, `2027 - 2029`, `2026 Q4 - 2027 Q1`, `2027 Q1 - 2027 Q3`, `2027 H1`, `2026 Sep - 2027 Mar`, `2026 Nov`. It is always two whole months, a first and a last, which it is sorted and filtered by. |
 | `person` | `First LAST (login)`, or a name alone |
 | `yesno` | `Oui / Yes` or `Non / No` |
+
+PO Boost shows a period in the user's language (*2026 T4*, *2027 S1* in French), a range as its first period above its last one, or on one line where only one fits (*2026 Q4 → 2027 Q1*). Files get the spelling above; in a CSV, the space of a single month (*2026 Nov*) is a no-break one, so that Excel does not turn it into a date. When it reads a period, typed, in a file or in a PO's text, PO Boost also takes other spellings, in English and French (`Q4 2026-Q1 2027`, `T4 2026`, `sept. 2026 à mars 2027`, `2026-09 - 2027-03`), and treats them as the same period.
 
 ### Several texts
 

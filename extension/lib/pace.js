@@ -85,6 +85,10 @@ const SEP = "[\\s\\-/'.,_]*";
 const YEAR = "(20\\d{2}|(?<=['\\-/])\\d{2}|(?<=\\s)\\d{2}(?=[\\s\\u0000]*$))";
 const MONTH_YEAR = "(20\\d{2}|(?<=['\\-/])\\d{2})";
 const END = '(?![0-9])';
+// Between a year written first and its month ("2026 Nov", "2026-Nov"), but not "2026 - Nov": two things there.
+const NEAR = '(?:\\s+|[\\-/._])';
+// A range that has its year in front ("2026 Q1-Q3"), not one more at its end.
+const NO_YEAR = "(?![\\s\\-/'.,_]*\\d)";
 // Between the two ends of a range.
 const TO = "\\s*(?:-|/|\\+|&|->|→|>|a|au|to|et|and|until|jusqu'?(?:a|au))\\s*";
 const TO_DATE = "\\s*(?:-|->|→|>|a|au|to|until|jusqu'?(?:a|au))\\s*";
@@ -121,6 +125,8 @@ const days = (d1, m1, y1, d2, m2, y2) => {
   return [day(d1, m1, start), day(d2, m2, end)];
 };
 
+const inOrder = (a, b) => a < b;
+
 // A list ("Nov, Dec, Jan 2027") as [first year, first, last year, last]; null for two items without a comma (a range).
 // Items out of order ("Q3, Q1") are all in the year written.
 const listed = (list, items, y, inYear) => {
@@ -156,6 +162,11 @@ const RULES = [
   listRule('[sh][12](?![a-z0-9])', YEAR, (s) => Number(s[1]), 2, (y1, a, y2, b) => [half(y1, a)[0], half(y2, b)[1]]),
   [new RegExp(`${B}${MONTH}${SEP}${MONTH_YEAR}${TO}${MONTH}${SEP}${MONTH_YEAR}${END}`, 'gd'),
     (m) => months(yearOf(m[2]), monthOf(m[1]), yearOf(m[4]), monthOf(m[3])), ['M0', 'y0', 'M1', 'y1']],
+  // The year first (1.97: "2026 Sep - 2027 Mar"), before "Sep - 2027" is read as one month.
+  [new RegExp(`(?<![0-9])(20\\d{2})${NEAR}${MONTH}${TO}(20\\d{2})${NEAR}${MONTH}`, 'gd'),
+    (m) => months(Number(m[1]), monthOf(m[2]), Number(m[3]), monthOf(m[4])), ['y0', 'M0', 'y1', 'M1']],
+  [new RegExp(`(?<![0-9])(20\\d{2})${NEAR}${MONTH}${TO}${MONTH}${NO_YEAR}`, 'gd'),
+    (m) => inOrder(monthOf(m[2]), monthOf(m[3])) && months(Number(m[1]), monthOf(m[2]), Number(m[1]), monthOf(m[3])), ['y0', 'M0', 'M1']],
   [new RegExp(`${B}${MONTH}${TO}${MONTH}${SEP}${MONTH_YEAR}${END}`, 'gd'), (m) => {
     const [a, b, y] = [monthOf(m[1]), monthOf(m[2]), yearOf(m[3])];
     return months(wrap(a, b, y), a, y, b);
@@ -168,6 +179,8 @@ const RULES = [
   [new RegExp(`${B}${MONTH}\\s*\\d{1,2}(?:st|nd|rd|th)?(?:,?\\s*20\\d{2})?(?![a-z0-9])`, 'gd'), null],
   [new RegExp(`(?<![0-9])(20\\d{2})${SEP}[qt]([1-4])${TO}(20\\d{2})${SEP}[qt]([1-4])(?![a-z0-9])`, 'gd'),
     (m) => [quarter(Number(m[1]), Number(m[2]))[0], quarter(Number(m[3]), Number(m[4]))[1]], ['y0', 'q0', 'y1', 'q1']],
+  [new RegExp(`(?<![0-9])(20\\d{2})${NEAR}[qt]([1-4])${TO}[qt]([1-4])(?![a-z0-9])${NO_YEAR}`, 'gd'),
+    (m) => inOrder(Number(m[2]), Number(m[3])) && [quarter(Number(m[1]), Number(m[2]))[0], quarter(Number(m[1]), Number(m[3]))[1]], ['y0', 'q0', 'q1']],
   [new RegExp(`${B}[qt]([1-4])${SEP}(20\\d{2}|(?<=['\\-/])\\d{2})${TO}[qt]([1-4])${SEP}${YEAR}${END}`, 'gd'),
     (m) => [quarter(yearOf(m[2]), Number(m[1]))[0], quarter(yearOf(m[4]), Number(m[3]))[1]], ['q0', 'y0', 'q1', 'y1']],
   [new RegExp(`${B}[qt]([1-4])${TO}[qt]([1-4])${SEP}${YEAR}${END}`, 'gd'), (m) => {
@@ -189,6 +202,7 @@ const RULES = [
   [new RegExp(`(?<![0-9])(20\\d{2})${SEP}[sh]([12])(?![a-z0-9])`, 'gd'), (m) => half(Number(m[1]), Number(m[2])), ['y0', 'h0']],
   [new RegExp(`${B}([12])${ORDINAL}(?:semestre|semester|half)\\s*(?:de\\s+|of\\s+)?(20\\d{2})${END}`, 'gd'), (m) => half(Number(m[2]), Number(m[1])), ['h0', 'y0']],
   [new RegExp(`${B}${MONTH}${SEP}${MONTH_YEAR}${END}`, 'gd'), (m) => months(yearOf(m[2]), monthOf(m[1]), yearOf(m[2]), monthOf(m[1])), ['M0', 'y0']],
+  [new RegExp(`(?<![0-9])(20\\d{2})${NEAR}${MONTH}(?![\\s\\-/.]\\d)`, 'gd'), (m) => months(Number(m[1]), monthOf(m[2]), Number(m[1]), monthOf(m[2])), ['y0', 'M0']],
   [new RegExp(`(?<![0-9/.\\-])(0?[1-9]|1[0-2])[/.\\-](20\\d{2})(?![0-9/.\\-])`, 'gd'), (m) => months(Number(m[2]), Number(m[1]), Number(m[2]), Number(m[1])), ['m0', 'y0']],
   [new RegExp(`(?<![0-9/.\\-])(20\\d{2})-(0[1-9]|1[0-2])(?![0-9/.\\-])`, 'gd'), (m) => months(Number(m[1]), Number(m[2]), Number(m[1]), Number(m[2])), ['y0', 'm0']],
 ];

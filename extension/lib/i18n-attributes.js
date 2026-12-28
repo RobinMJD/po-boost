@@ -100,7 +100,7 @@ export const ATTRIBUTES_EN = Object.freeze({
   'at.v.one': 'Only one value.',
   'at.v.number': 'Enter a number.',
   'at.v.date': 'Enter a date, as in 2026-10-01.',
-  'at.v.period': 'Enter a period, as in Q4 2026 or Sep 2026-Mar 2027.',
+  'at.v.period': 'Enter a period, as in 2026 Q4 or 2026 Sep - 2027 Mar.',
   'at.v.yesno': 'Enter yes or no.',
   'at.v.periodOrder': 'The end is before the start.',
   'at.f.none': 'No value',
@@ -295,10 +295,11 @@ export const ATTRIBUTES_EN = Object.freeze({
   'at.tpl.about.text': 'A text, 200 characters at most.',
   'at.tpl.about.number': 'A number.',
   'at.tpl.about.date': 'A date, as yyyy-MM-dd.',
-  'at.tpl.about.period': 'A period: 2027, H1 2027, Q4 2026, Q4 2026-Q1 2027, Sep 2026, Sep 2026-Mar 2027.',
+  'at.tpl.about.period': 'A period: 2027, 2027 H1, 2026 Q4, 2026 Q4 - 2027 Q1, 2026 Sep, 2026 Sep - 2027 Mar.',
   'at.tpl.about.person': 'A name, with the login in brackets if known.',
   'at.tpl.about.yesno': 'Yes or no.',
   'at.tpl.ex.text': 'CT-0001',
+  'at.period.to': 'to',
 });
 
 export const ATTRIBUTES_FR = Object.freeze({
@@ -399,7 +400,7 @@ export const ATTRIBUTES_FR = Object.freeze({
   'at.v.one': 'Une seule valeur.',
   'at.v.number': 'Saisissez un nombre.',
   'at.v.date': 'Saisissez une date, comme 2026-10-01.',
-  'at.v.period': 'Saisissez une période, comme Q4 2026 ou Sep 2026-Mar 2027.',
+  'at.v.period': 'Saisissez une période, comme 2026 Q4 ou 2026 Sep - 2027 Mar.',
   'at.v.yesno': 'Saisissez oui ou non.',
   'at.v.periodOrder': 'La fin est avant le début.',
   'at.f.none': 'Aucune valeur',
@@ -594,8 +595,9 @@ export const ATTRIBUTES_FR = Object.freeze({
   'at.tpl.about.text': 'Un texte, 200 caractères au plus.',
   'at.tpl.about.number': 'Un nombre.',
   'at.tpl.about.date': 'Une date, au format yyyy-MM-dd.',
-  'at.tpl.about.period': 'Une période\u00a0: 2027, H1 2027, Q4 2026, Q4 2026-Q1 2027, Sep 2026, Sep 2026-Mar 2027.',
+  'at.tpl.about.period': 'Une période\u00a0: 2027, 2027 H1, 2026 Q4, 2026 Q4 - 2027 Q1, 2026 Sep, 2026 Sep - 2027 Mar.',
   'at.tpl.about.person': 'Un nom, avec l’identifiant entre parenthèses s’il est connu.',
   'at.tpl.about.yesno': 'Oui ou non.',
   'at.tpl.ex.text': 'CT-0001',
+  'at.period.to': 'à',
 });

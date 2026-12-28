@@ -2,6 +2,7 @@
 // (a value, none, or not read yet: never the two confused), and the columns and filters the lists offer for them. Kept
 // here for what draws a row without its page's context (columns, filters), as ui/budgets-state.js does.
 import { t, getLanguage } from '../lib/i18n.js';
+import { valueNode } from './period.js';
 import { nameIn, shownValue, sortValue, splitValues, personIn } from '../lib/attribute-defs.js';
 import { showAttributeColumns } from '../lib/stages.js';
 import { isOn } from '../lib/features.js';
@@ -40,6 +41,8 @@ export const unknownText = (x) => t(x.state === 'unverified' ? 'at.state.unverif
 
 // A value in words, for its attribute as known now.
 export const attributeText = (key, value) => shownValue(attributeDef(key), value, getLanguage());
+// The same as a node, for a cell or a row: a range of periods on two lines.
+export const attributeNode = (key, value) => valueNode(attributeDef(key), value);
 
 // For lib/po-filters.js: { v, words, unread }. `unread` says why it is not known: 'unread' or 'unverified'.
 export function attributeRead(order, key) {
@@ -58,14 +61,14 @@ export function attributeSort(order, key) {
 }
 
 // An attribute's value for a file: a number or a date as itself, a PO not read yet said as such, never blank.
-const EXPORT_AS = { number: 'number', date: 'date' };
+const EXPORT_AS = { number: 'number', date: 'date', period: 'period' };
 export const attributeExportType = (key) => EXPORT_AS[attributeDef(key)?.kind] || 'text';
 export function attributeExport(order, key) {
   const x = attributeOf(order, key);
   if (unknownAttribute(x)) return unknownText(x);
   const kind = attributeDef(key)?.kind;
   if (!x.value) return '';
-  return kind === 'number' ? Number(x.value) : kind === 'date' ? x.value : attributeText(key, x.value);
+  return kind === 'number' ? Number(x.value) : kind === 'date' || kind === 'period' ? x.value : attributeText(key, x.value);
 }
 
 // Among `orders`: those whose attributes Talentia can be asked for and are not known, and those it cannot be asked for (it

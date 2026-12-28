@@ -44,6 +44,8 @@ describe('a description renewed', () => {
   });
 
   test('is left as it was when the new period cannot be written alike, or none is named', () => {
+    assert.equal(again('Support 2026 Q4', Q4), 'Support 2027 Q1');
+    assert.equal(again('Support 2026 Oct - 2026 Dec', Q4), 'Support 2027 Jan - 2027 Mar', 'the year first');
     const mixed = renewText('Q4 2026 + Jan 2027', nextPeriod({ start: '2026-10-01', end: '2027-01-31' }).shift, { year: 2026 });
     assert.deepEqual(mixed, { text: 'Q4 2026 + Jan 2027', named: true, changed: false }, 'a quarter moved by four months is no quarter');
     assert.deepEqual(renewText('PRJ-01001 - Data Engineer', { months: 3 }, { year: 2026 }), { text: 'PRJ-01001 - Data Engineer', named: false, changed: false });

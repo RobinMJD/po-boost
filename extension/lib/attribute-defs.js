@@ -3,11 +3,11 @@
 // those colleagues added are read from the POs that hold them (lib/po-attributes.js): a value on a PO always carries its
 // attribute's name and kind. Pure: no DOM, no storage. Values are kept as one text each, whatever their kind:
 //   list    'A' or 'A; B' (in the list's order)      date    '2026-09-30'
-//   text    as typed, on one line                    period  'Q4 2026-Q1 2027' (periodText)
+//   text    as typed, on one line                    period  '2026 Q4 - 2027 Q1' (periodText)
 //   number  '1234.5'                                 person  'First LAST (login)', or a name alone
 //   yesno   'yes' or 'no'
 import { periodFromText } from './pace.js';
-import { isValidIso } from './format.js';
+import { isValidIso, dateFormat, localeOf } from './format.js';
 import { riskyPattern } from './safe-regex.js';
 
 export const ATTRIBUTE_KINDS = Object.freeze(['list', 'text', 'number', 'date', 'period', 'person', 'yesno']);
@@ -213,30 +213,34 @@ const monthOf = (v) => {
   return m ? { y: Number(m[1]), m: Number(m[2]) } : null;
 };
 
-// The one spelling of the months `from` to `to` (both 'yyyy-MM', both included): whole years, else a half, else whole
-// quarters, else months; null when they are not a period.
-export function periodText(from, to) {
+// The months `from` to `to` (both 'yyyy-MM', both included) as its first and last period, or only one: whole years, else a
+// half, else whole quarters, else months. [{ y, unit ('y', 'h', 'q' or 'm'), n }], or null when they are not a period.
+function endsOf(from, to) {
   const a = monthOf(from);
   const b = monthOf(to);
   if (!a || !b || to < from) return null;
-  if (a.m === 1 && b.m === 12) return a.y === b.y ? `${a.y}` : `${a.y}-${b.y}`;
+  const ends = (unit, n1, n2) => (a.y === b.y && n1 === n2 ? [{ y: a.y, unit, n: n1 }] : [{ y: a.y, unit, n: n1 }, { y: b.y, unit, n: n2 }]);
+  if (a.m === 1 && b.m === 12) return ends('y', 0, 0);
   if (a.m % 3 === 1 && b.m % 3 === 0) {
     const [q1, q2] = [(a.m + 2) / 3, b.m / 3];
-    if (a.y !== b.y) return `Q${q1} ${a.y}-Q${q2} ${b.y}`;
-    if (q1 === q2) return `Q${q1} ${a.y}`;
-    if (q2 === q1 + 1 && q1 !== 2) return `H${q1 === 1 ? 1 : 2} ${a.y}`;
-    return `Q${q1}-Q${q2} ${a.y}`;
+    return a.y === b.y && q2 === q1 + 1 && q1 !== 2 ? [{ y: a.y, unit: 'h', n: q1 === 1 ? 1 : 2 }] : ends('q', q1, q2);
   }
-  if (a.y !== b.y) return `${MONTHS[a.m - 1]} ${a.y}-${MONTHS[b.m - 1]} ${b.y}`;
-  return a.m === b.m ? `${MONTHS[a.m - 1]} ${a.y}` : `${MONTHS[a.m - 1]}-${MONTHS[b.m - 1]} ${a.y}`;
+  return ends('m', a.m, b.m);
+}
+const PLAIN = { y: () => '', h: (n) => ` H${n}`, q: (n) => ` Q${n}`, m: (n) => ` ${MONTHS[n - 1]}` };
+// The one spelling of the months `from` to `to`, whatever the language: '2027', '2027 - 2029', '2026 Q4 - 2027 Q1',
+// '2027 H1', '2026 Sep - 2027 Mar'. What Talentia, the files and the backups hold; null when they are not a period.
+export function periodText(from, to) {
+  return endsOf(from, to)?.map((e) => `${e.y}${PLAIN[e.unit](e.n)}`).join(' - ') || null;
 }
 
 const pad = (n) => String(n).padStart(2, '0');
 const month = (y, m) => `${y}-${pad(m)}`;
-const YEARS = /^(20\d{2})(?: ?- ?(20\d{2}))?$/;
+const YEARS = /^(20\d{2})(?:(?: ?[-→] ?| to | a | au )(20\d{2}))?$/;
 const MONTH_RANGE = /^(20\d{2}-(?:0[1-9]|1[0-2])) ?(?:-|to|a|au|→|\/) ?(20\d{2}-(?:0[1-9]|1[0-2]))$/;
-// A period as written, in PO Boost's spelling or any other it knows, in English or French ("T4 2026", "sept. 2026 à mars
-// 2027", "2026-09 - 2027-03"): { from, to } in months, or null. Only when the whole text is the period.
+// A period as written, in PO Boost's spelling or any other it knows, the year first or last, in English or French ("T4
+// 2026", "sept. 2026 à mars 2027", "2026-09 - 2027-03"): { from, to } in months, or null. Only when the whole text is the
+// period.
 export function periodRangeOf(text) {
   const s = foldValue(text);
   if (!s) return null;
@@ -251,6 +255,30 @@ export function periodRangeOf(text) {
   if (!found || foldValue(found.label) !== s) return null;
   return { from: found.start.slice(0, 7), to: found.end.slice(0, 7) };
 }
+// A period kept before in another spelling ("Q4 2026-Q1 2027": a text, this browser, a saved filter), in the one spelling;
+// anything else as it is.
+const spelled = new Map();
+export function periodValue(value) {
+  if (!value) return '';
+  if (!spelled.has(value)) {
+    const r = periodRangeOf(value);
+    if (spelled.size > 5000) spelled.clear();
+    spelled.set(value, (r && periodText(r.from, r.to)) || value);
+  }
+  return spelled.get(value);
+}
+// How a period shows in `lang`: its first and last period, or only one, as [{ year, part }] (`part`: '' for a whole year,
+// else "Q4", "T4", "H1", "S1", or the month as the app's dates write it); null when `value` is not a period.
+export function periodEnds(value, lang = 'en') {
+  const r = periodRangeOf(value);
+  const ends = r && endsOf(r.from, r.to);
+  if (!ends) return null;
+  const letter = lang === 'fr' ? { h: 'S', q: 'T' } : { h: 'H', q: 'Q' };
+  const monthName = (n) => dateFormat(localeOf(lang), { month: 'short' }).format(new Date(2026, n - 1, 1));
+  return ends.map((e) => ({ year: String(e.y), part: e.unit === 'y' ? '' : e.unit === 'm' ? monthName(e.n) : `${letter[e.unit]}${e.n}` }));
+}
+// On one line, never cut: "2026 Q4 → 2027 Q1".
+export const periodLine = (value, lang) => periodEnds(value, lang)?.map((e) => (e.part ? `${e.year}\u00a0${e.part}` : e.year)).join('\u00a0→\u00a0') || String(value ?? '');
 
 // ---------------------------------------------------------------- values
 
@@ -348,6 +376,7 @@ export function shownValue(def, value, lang = 'en') {
   }
   if (def?.kind === 'number') return new Intl.NumberFormat(lang === 'fr' ? 'fr-FR' : 'en-GB', { maximumFractionDigits: 6 }).format(Number(value));
   if (def?.kind === 'person') return PERSON.exec(value)?.[1] || value;
+  if (def?.kind === 'period') return periodLine(value, lang);
   return value;
 }
 export const personValue = (p) => (p?.name && p?.login ? `${cleanValue(p.name).replace(/[()]/g, '')} (${p.login})` : cleanValue(p?.name || p?.login || ''));

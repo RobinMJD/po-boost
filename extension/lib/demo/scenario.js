@@ -191,11 +191,11 @@ export async function withDemoAttributes(orders, { company, now = new Date() } =
     const { texts } = await attributeTexts({ company, number }, { entries: values.map(([def, value]) => ({ ...def, value })), by, on });
     order.texts = [...(order.texts || []), ...texts.map(({ title, text }) => ({ name: title, text: edit(text), from: on, at: now.getTime() - 12 * 86400000 }))];
   };
-  await add('90100', john, [[TYPE, 'Consulting'], [PERIOD, `Sep ${y}-Mar ${y + 1}`], [TEAM, 'Team Alpha'], [PROJECT, 'PRJ-01001'], [RUN, 'Project']]);
+  await add('90100', john, [[TYPE, 'Consulting'], [PERIOD, `${y} Sep - ${y + 1} Mar`], [TEAM, 'Team Alpha'], [PROJECT, 'PRJ-01001'], [RUN, 'Project']]);
   await add('95975', jane, [[TYPE, 'Licences'], [PERIOD, String(y + 1)], [TEAM, 'Team Beta'], [RUN, 'Run'], [CONTRACT, 'CT-1027']]);
-  await add('95929', jane, [[TYPE, 'Consulting'], [PERIOD, `H2 ${y}`], [TEAM, 'Team Gamma'], [PROJECT, 'PRJ-00995; PRJ-01003'], [RUN, 'Project'], [COST, 'yes']]);
-  await add('95946', john, [[TYPE, 'Consulting'], [PERIOD, `Q4 ${y}`], [TEAM, 'Team Gamma'], [PROJECT, 'PRJ-01003']]);
-  await add('95977', john, [[TYPE, 'Managed service'], [PERIOD, `Q4 ${y}-Q1 ${y + 1}`], [TEAM, 'Team Beta'], [RUN, 'Run']]);
+  await add('95929', jane, [[TYPE, 'Consulting'], [PERIOD, `${y} H2`], [TEAM, 'Team Gamma'], [PROJECT, 'PRJ-00995; PRJ-01003'], [RUN, 'Project'], [COST, 'yes']]);
+  await add('95946', john, [[TYPE, 'Consulting'], [PERIOD, `${y} Q4`], [TEAM, 'Team Gamma'], [PROJECT, 'PRJ-01003']]);
+  await add('95977', john, [[TYPE, 'Managed service'], [PERIOD, `${y} Q4 - ${y + 1} Q1`], [TEAM, 'Team Beta'], [RUN, 'Run']]);
   await add('95970', john, [[TYPE, 'Managed service'], [PERIOD, String(y)], [TEAM, 'Team Alpha']], (text) => text.replace('Team Alpha', 'Team Delta'));
   return orders;
 }

@@ -21,7 +21,7 @@ import { coveringOf, coveredFor } from '../lib/cover.js';
 import { remember, recall, forget } from '../lib/prefs-memory.js';
 import { orderKey } from '../lib/po-key.js';
 import { openFact } from '../ui/entity-drill.js';
-import { attributeOf, attributeText, unknownAttribute, unreadAttributes } from '../ui/attributes-state.js';
+import { attributeOf, attributeText, attributeNode, unknownAttribute, unreadAttributes } from '../ui/attributes-state.js';
 import { openOwnAttribute, reviewChanges } from '../ui/attributes.js';
 import { readAttributes } from '../ui/attribute-job.js';
 import { importAttributes } from '../ui/attribute-import.js';
@@ -215,17 +215,17 @@ export function renderAttributes(ctx, root) {
     const def = groupDef();
     if (!def) return h('div', { class: 'empty' }, h('p', null, t('at.def.none')));
     const g = groupsOf(def, orders);
-    const line = (cls, label, list, what) => {
+    const line = (cls, label, list, what, cell = label) => {
       const { amount, received } = amountsOf(list);
       return h('tr', { class: cls, 'data-testid': 'at-group', 'data-value': what.op || what.value },
-        h('td', null, label), h('td', { class: 'num' }, list.length ? h('button', { type: 'button', class: 'link-btn', 'data-testid': 'at-group-show', 'aria-label': t('at.group.show', { value: label }), onclick: () => show(def, what) }, displayNumber(list.length, lang())) : '0'),
+        h('td', null, cell), h('td', { class: 'num' }, list.length ? h('button', { type: 'button', class: 'link-btn', 'data-testid': 'at-group-show', 'aria-label': t('at.group.show', { value: label }), onclick: () => show(def, what) }, displayNumber(list.length, lang())) : '0'),
         ...[amount, received, Math.max(0, amount - received)].map((v) => h('td', { class: 'num' }, displayMoney(v, lang()))));
     };
     const exported = async () => ({
       name: t('at.group.file', { name: nameIn(def, lang()) }),
       tables: [{
-        name: nameIn(def, lang()).slice(0, 31), columns: [{ header: nameIn(def, lang()), type: 'text', width: 32 }, { header: t('at.def.pos'), type: 'number' }, ...['amount', 'received', 'remaining'].map((c) => ({ header: t(`or.col.${c}`), type: 'money' }))],
-        rows: [...g.rows.map((r) => [r.label, r.orders]), [t('at.group.none'), g.none], [t('at.state.unread'), g.unread], [t('at.state.unverified'), g.unverified]].filter(([, list]) => list.length).map(([label, list]) => {
+        name: nameIn(def, lang()).slice(0, 31), columns: [{ header: nameIn(def, lang()), type: def.kind === 'period' ? 'period' : 'text', width: 32 }, { header: t('at.def.pos'), type: 'number' }, ...['amount', 'received', 'remaining'].map((c) => ({ header: t(`or.col.${c}`), type: 'money' }))],
+        rows: [...g.rows.map((r) => [def.kind === 'period' ? r.value : r.label, r.orders]), [t('at.group.none'), g.none], [t('at.state.unread'), g.unread], [t('at.state.unverified'), g.unverified]].filter(([, list]) => list.length).map(([label, list]) => {
           const { amount, received } = amountsOf(list);
           return [label, list.length, amount, received, Math.max(0, amount - received)];
         }),
@@ -237,7 +237,7 @@ export function renderAttributes(ctx, root) {
       g.unread.length ? h('div', { class: 'banner info', 'data-testid': 'at-group-unread' }, icon('info'), h('div', { class: 'grow' }, tn('at.group.unread', g.unread.length))) : null,
       h('div', { class: 'table-scroll' }, h('table', { class: 'table', 'data-testid': 'at-groups' },
         h('thead', null, h('tr', null, h('th', null, nameIn(def, lang())), ...['at.def.pos', 'or.col.amount', 'or.col.received', 'or.col.remaining'].map((k) => h('th', { class: 'num' }, t(k))))),
-        h('tbody', null, ...g.rows.map((r) => line(null, r.label, r.orders, { value: r.value })),
+        h('tbody', null, ...g.rows.map((r) => line(null, r.label, r.orders, { value: r.value }, attributeNode(def.key, r.value))),
           g.none.length ? line('at-quiet', t('at.group.none'), g.none, { op: 'empty' }) : null, g.unread.length ? line('at-quiet', t('at.state.unread'), g.unread, { op: 'unread' }) : null,
           g.unverified.length ? line('at-quiet', t('at.state.unverified'), g.unverified, { op: 'unverified' }) : null))),
       h('p', { class: 'foot-note' }, def.multiple ? `${t('at.group.several')} ` : '', t('at.group.note')));
@@ -273,7 +273,7 @@ export function renderAttributes(ctx, root) {
         h('tbody', null, ...list.map(({ def, rows: found }) => h('tr', { 'data-key': def.key, 'data-found': String(found.length), class: found.length ? null : 'at-quiet' },
           h('td', { class: 'sel' }, h('input', { type: 'checkbox', id: `at-suggest-${def.key}`, checked: found.length > 0 && !without.has(def.key), disabled: !found.length, 'data-testid': 'at-suggest-use', 'aria-label': t('at.suggest.useOne', { name: nameIn(def, lang()) }), onchange: (e) => { if (e.target.checked) without.delete(def.key); else without.add(def.key); draw(); } })),
           h('td', null, h('b', null, nameIn(def, lang()))), h('td', { class: 'num' }, displayNumber(found.length, lang())),
-          h('td', null, ...found.slice(0, SAMPLES).map((r) => h('div', { class: 'at-sample' }, h('b', null, attributeText(def.key, r.value)), ' ', h('span', { class: 'muted' }, `${r.order.number} · ${r.order.description}`)))))))))
+          h('td', null, ...found.slice(0, SAMPLES).map((r) => h('div', { class: 'at-sample' }, h('b', null, attributeNode(def.key, r.value)), ' ', h('span', { class: 'muted' }, `${r.order.number} · ${r.order.description}`)))))))))
         : h('div', { class: 'empty' }, h('p', null, t('at.suggest.noRules'))),
       h('div', { class: 'at-foot' }, h('span', { class: 'muted grow' }, t('at.suggest.note')),
         h('button', { type: 'button', class: 'btn primary', id: 'at-suggest-review', 'data-testid': 'at-suggest-review', disabled: !rows.length, onclick: () => reviewChanges(ctx, { title: t('at.suggest.review'), intro: t('at.suggest.intro'), rows, keep: true, ask: false, onDone: draw }) },

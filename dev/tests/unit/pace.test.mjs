@@ -65,6 +65,16 @@ describe('the period a description names', () => {
     assert.deepEqual(range('Maintenance 2026, livraison 15/10/2026'), ['2026-01-01', '2026-12-31'], 'the day is read, then left alone');
   });
 
+  it('reads a period whose year comes first (1.97), months included', () => {
+    assert.deepEqual(periodFromText('Support 2026 Sep - 2027 Mar', { year: 2026 }), { start: '2026-09-01', end: '2027-03-31', label: '2026 Sep - 2027 Mar' });
+    assert.deepEqual(range('Run 2026 Q4 - 2027 Q1 - Cloud'), ['2026-10-01', '2027-03-31']);
+    assert.deepEqual(range('Run 2026 Q1-Q3'), ['2026-01-01', '2026-09-30']);
+    assert.deepEqual(range('Run 2026 sept. à déc.'), ['2026-09-01', '2026-12-31']);
+    assert.deepEqual(range('Licences 2026 Nov'), ['2026-11-01', '2026-11-30']);
+    assert.deepEqual(range('Licences 2026 Nov 2027', 2027), ['2027-11-01', '2027-11-30'], 'the month beside its year');
+    assert.deepEqual(range('Licences 2026 - Mars'), ['2026-01-01', '2026-12-31'], 'two things, not a month');
+  });
+
   it('finds none in references, names, days or far years', () => {
     for (const text of ['PRJ-01001 - Data Engineer - A. MARTIN', 'TEST-002 - Data Engineer - A. MARTIN', 'PRJ-2026-001', 'Maintenance serveurs',
       'Livraison 01/10/2026', 'Livraison 15 octobre 2026', 'Delivery Oct 15, 2026', 'Lot 2 mars 2026', 'Q4 FY26', 'Oct 26', 'Q1 25 jours',

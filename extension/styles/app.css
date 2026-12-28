@@ -1372,7 +1372,7 @@ button.att-open:disabled { cursor: progress; color: var(--text-2); }
 /* Sortable lists (ui/sort.js): each header a button, an arrow for the order chosen. */
 .table th .th-sort {
   display: inline-flex; align-items: center; gap: 5px; padding: 0; border: 0; background: none; font: inherit; color: inherit;
-  text-transform: inherit; letter-spacing: inherit; cursor: pointer; border-radius: 4px;
+  text-align: inherit; text-transform: inherit; letter-spacing: inherit; cursor: pointer; border-radius: 4px;
 }
 .table th .th-sort:hover { color: var(--text); }
 .table th .th-sort:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
@@ -3209,6 +3209,19 @@ tr.at-quiet td { color: var(--muted); }
 .at-unread, .at-wait { color: var(--muted); font-style: italic; }
 .at-wait { margin-left: 5px; }
 .at-wait svg { vertical-align: -2px; }
+.period { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.period-part { color: var(--muted); }
+.period.range { position: relative; display: inline-grid; padding-left: 16px; vertical-align: middle; line-height: 1.45; }
+.period.range::before { content: ''; position: absolute; left: 2.75px; top: .72em; bottom: .72em; width: 1.5px; background: var(--border-strong); }
+.period-end { position: relative; }
+.period-end::before { content: ''; position: absolute; box-sizing: border-box; left: -16px; top: calc(.725em - 3.5px); width: 7px; height: 7px; border-radius: 50%; background: var(--primary); }
+.period-end:first-child::before { background: var(--surface); border: 1.5px solid var(--primary); }
+.period.range + .at-wait { vertical-align: middle; }
+@media (forced-colors: active) {
+  .period.range::before { background: CanvasText; }
+  .period-end::before { forced-color-adjust: none; background: CanvasText; }
+  .period-end:first-child::before { background: Canvas; border-color: CanvasText; }
+}
 .chip.wait { background: var(--primary-50); border-color: var(--primary-100); }
 .at-fields { display: grid; gap: 14px; }
 .at-period { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }

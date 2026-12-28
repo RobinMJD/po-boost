@@ -1,7 +1,7 @@
 // A PO's attributes in Talentia (1.97, lib/attribute-defs.js says what an attribute and its value are): signed texts on
 // the PO, readable in Talentia without PO Boost, one attribute a line with its name, its key, its kind and its value:
 //   Type d'achat / Type of purchase [purchase-type, list] : Licences
-//   Période / Period [period, period] : Q4 2026-Q1 2027
+//   Période / Period [period, period] : 2026 Q4 - 2027 Q1
 //   Défini par / Set by : John DOE (jdoe), 2026-12-28
 //   Géré par PO Boost : ... / Managed by PO Boost: ...
 //   [PO Boost attributes v1 · 1/2 · mjr0k2abq1z · signature]
@@ -14,7 +14,7 @@ import { signedPayload, personOf } from './owner.js';
 import { MAX_TEXT, cleanText, sentLength } from './shared-notes.js';
 import { poKey, isPoKey } from './po-key.js';
 import { isValidIso } from './format.js';
-import { ATTRIBUTE_KINDS, ATTRIBUTE_LIMITS, BUDGET_KEY, isAttributeKey, nameOf, readValue, writtenValue } from './attribute-defs.js';
+import { ATTRIBUTE_KINDS, ATTRIBUTE_LIMITS, BUDGET_KEY, cleanValue, isAttributeKey, nameOf, readValue, writtenValue, periodValue } from './attribute-defs.js';
 
 export const ATTRIBUTES_VERSION = 1;
 export const ATTRIBUTES_TITLE = 'PO Boost · Attributs / Attributes';
@@ -69,12 +69,13 @@ export function withChanges(entries, changes) {
 // mine, theirs }), left as Talentia holds it. Everything else someone changed is kept.
 export function mergeChanges(theirs, changes, base) {
   const now = valuesOf(theirs);
+  const spelling = (kind, value) => (kind === 'period' ? periodValue(value) : value || '');
   const conflicts = [];
   const take = {};
   for (const [key, c] of Object.entries(changes || {})) {
-    const held = now[key] || '';
-    if (held === c.value) continue;
-    const seen = base ? base[key] || '' : '';
+    const held = spelling(c.kind, now[key]);
+    if (held === spelling(c.kind, c.value)) continue;
+    const seen = base ? spelling(c.kind, base[key]) : '';
     if (held !== seen && !(base === null && !held)) conflicts.push({ key, kind: c.kind, name: c.name, base: seen, mine: c.value, theirs: held });
     else take[key] = c;
   }
@@ -133,10 +134,12 @@ const SP = '[ \\t\\u00a0\\u202f]*';
 const SIGNATURE = new RegExp(`^${SP}\\[${SP}PO Boost attributes v1${SP}·${SP}(\\d{1,2})${SP}/${SP}(\\d{1,2})${SP}·${SP}([a-z0-9]{10,12})${SP}·${SP}([\\w-]{0,64})${SP}\\]${SP}$`, 'im');
 const SET_BY = new RegExp(`^${SP}D[ée]fini par / Set by${SP}:${SP}(.*?)${SP},${SP}(\\d{4}-\\d{2}-\\d{2})${SP}$`, 'im');
 const ENTRY = new RegExp(`^${SP}(.+?)${SP}\\[${SP}([a-z0-9-]{1,32})${SP},${SP}([a-z]+)${SP}\\]${SP}:${SP}(.*?)${SP}$`, 'i');
+const DASH = /[\u2010-\u2015\u2212]/g;
 const PERSON = /^(.*?)\s*\(([^()\s]+)\)$/;
 
 // One text as read: { set, part, parts, entries, by, on, signature }, or null when it is not one of PO Boost's attribute
-// texts. A line it cannot read is left out (`lost`: how many).
+// texts. A line it cannot read is left out (`lost`: how many). `written`: the entries with their periods as the text spells
+// them, when it was written with another spelling than today's; null when it was not.
 export function parseAttributesText(note) {
   const text = cleanText(note?.text).normalize('NFC');
   const sign = SIGNATURE.exec(text);
@@ -145,21 +148,25 @@ export function parseAttributesText(note) {
   const who = set ? PERSON.exec(set[1]) : null;
   const by = set ? personOf(who ? { login: who[2], name: who[1] } : { login: set[1], name: '' }) : null;
   const entries = [];
+  const written = [];
   let lost = 0;
   for (const line of text.slice(0, set ? set.index : sign.index).split('\n')) {
     if (!line.trim()) continue;
     const m = ENTRY.exec(line);
     const names = m ? m[1].split(' / ') : [];
     const entry = m ? entryOf({ key: m[2].toLowerCase(), kind: m[3].toLowerCase(), name: names.length === 2 ? { fr: names[0], en: names[1] } : m[1], value: readValue(m[3].toLowerCase(), m[4]) }) : null;
-    if (entry && !entries.some((e) => e.key === entry.key)) entries.push(entry);
-    else lost += 1;
+    if (entry && !entries.some((e) => e.key === entry.key)) {
+      entries.push(entry);
+      written.push(entry.kind === 'period' ? { ...entry, value: cleanValue(m[4]).replace(DASH, '-') } : entry);
+    } else lost += 1;
   }
-  return { set: sign[3].toLowerCase(), part: Number(sign[1]), parts: Number(sign[2]), entries, by, on: set?.[2] || '', signature: sign[4], lost };
+  return { set: sign[3].toLowerCase(), part: Number(sign[1]), parts: Number(sign[2]), entries, by, on: set?.[2] || '', signature: sign[4], lost, written: written.some((e, i) => e.value !== entries[i].value) ? written : null };
 }
 
 async function verify(parsed, order, options) {
   if (!parsed.by || parsed.lost || !isValidIso(parsed.on)) return false;
-  return parsed.signature === await signedPayload(payload(order, parsed.set, parsed.part, parsed.parts, parsed.by, parsed.on, parsed.entries), options);
+  const signs = async (entries) => parsed.signature === await signedPayload(payload(order, parsed.set, parsed.part, parsed.parts, parsed.by, parsed.on, entries), options);
+  return await signs(parsed.entries) || (!!parsed.written && signs(parsed.written));
 }
 
 // `order`'s attributes among its texts: { state, entries, by, on, set, parts, missing, notes, others, unread }.
@@ -213,7 +220,8 @@ const STATES = ['none', 'ok', 'incomplete', 'unverified'];
 // not read yet: said so, never shown as empty.
 function cached(v) {
   if (!isMap(v) || !STATES.includes(v.state) || !(Number(v.readAt) > 0)) return null;
-  const entries = (Array.isArray(v.entries) ? v.entries : []).filter((e) => isMap(e) && isAttributeKey(e.key) && ATTRIBUTE_KINDS.includes(e.kind) && typeof e.value === 'string' && e.value && isMap(e.name));
+  const entries = (Array.isArray(v.entries) ? v.entries : []).filter((e) => isMap(e) && isAttributeKey(e.key) && ATTRIBUTE_KINDS.includes(e.kind) && typeof e.value === 'string' && e.value && isMap(e.name))
+    .map((e) => (e.kind === 'period' ? { ...e, value: periodValue(e.value) } : e));
   return {
     state: v.state, entries, by: personOf(v.by), on: isValidIso(v.on) ? v.on : '', set: SET_ID.test(v.set) ? v.set : '',
     missing: Array.isArray(v.missing) ? v.missing.filter(Number.isInteger) : [], readAt: Number(v.readAt),

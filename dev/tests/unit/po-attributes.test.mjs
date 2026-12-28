@@ -56,6 +56,23 @@ describe('the texts', () => {
     const cut = await attributeNotesOf([{ ...note, text: 'A [a, text] : one', cut: true }], ORDER);
     assert.deepEqual([cut.state, cut.unread], ['none', true]);
   });
+  it('checks a text whose period is in the earlier spelling, and reads it as the same period', async () => {
+    // As written before the year came first.
+    const texts = [{ title: 'PO Boost · Attributs / Attributes', text: [
+      'PERIOD [period, period] : Q4 2026-Q1 2027',
+      'A [a, text] : one',
+      'Défini par / Set by : J. SMITH (jsmith), 2026-12-28',
+      'Géré par PO Boost : modifiez-les depuis PO Boost. / Managed by PO Boost: change them from PO Boost.',
+      '[PO Boost attributes v1 · 1/1 · my7sadqwpw8 · ZIXSKHS2heorrt9c13F9-CWT]',
+    ].join('\n') }];
+    const found = await attributeNotesOf(asNotes(texts), ORDER);
+    assert.deepEqual([found.state, valuesOf(found.entries)], ['ok', { period: '2026 Q4 - 2027 Q1', a: 'one' }]);
+    const [note] = asNotes(texts);
+    assert.equal((await attributeNotesOf([{ ...note, text: note.text.replace('Q1 2027', 'Q2 2027') }], ORDER)).state, 'unverified');
+    const said = change('2026 Q4 - 2027 Q1', 'period');
+    assert.deepEqual(mergeChanges([entry('period', 'Q4 2026-Q1 2027', 'period')], { period: said }, { period: '2026' }).conflicts, [], 'two people, one period');
+    assert.equal(mergeChanges(found.entries, { period: change('2027', 'period') }, { period: 'Q4 2026-Q1 2027' }).conflicts.length, 0, 'not changed since');
+  });
   it('orders sets even from a computer whose clock is late', () => {
     const theirs = newSetId({ now: 2000000000000 });
     assert.ok(setTime(newSetId({ now: 1000000000000, after: theirs })) > setTime(theirs));

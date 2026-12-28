@@ -73,7 +73,7 @@ describe('exports: Excel', () => {
     assert.match(sheet, /<row r="4"><c r="A4" s="3" t="inlineStr"><is><t>Total<\/t><\/is><\/c><c r="C4" s="5"><v>-6765.5<\/v><\/c>/, 'the total in bold');
     assert.doesNotMatch(files['xl/worksheets/sheet2.xml'], /<row r="4">/);
     assert.match(files['xl/styles.xml'], /<numFmt numFmtId="166" formatCode="#,##0\.00#"\/>/, 'quantities: a third decimal when they have one (1.64.1)');
-    assert.match(files['xl/styles.xml'], /<cellXfs count="14">(<xf [^>]*\/>){6}<xf numFmtId="166" /, 'the style of a quantity');
+    assert.match(files['xl/styles.xml'], /<cellXfs count="16">(<xf [^>]*\/>){6}<xf numFmtId="166" /, 'the style of a quantity');
   });
 
   it('counts dates, columns and sheet names as Excel does', () => {

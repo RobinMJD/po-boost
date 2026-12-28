@@ -1,7 +1,7 @@
 // Excel workbooks (Office Open XML, SpreadsheetML), written from tables without any library: what PO Boost's exports
 // and reports save. A table: { name, columns: [{ header, type, width? }], rows: [[value]], total?: [value] }; `type`:
-// 'text', 'money' (€, 2 decimals), 'number' (2 or 3 decimals: a quantity), 'int', 'percent' (a share: 0.94 is 94 %) or
-// 'date' ('YYYY-MM-DD'). Text is written as inline strings, never as formulas. Each sheet: a bold header row kept in view,
+// 'text', 'money' (€, 2 decimals), 'number' (2 or 3 decimals: a quantity), 'int', 'percent' (a share: 0.94 is 94 %),
+// 'date' ('YYYY-MM-DD') or 'period' ("2026 Nov": its whole column set as text, so that Excel makes no date of one typed there). Text is written as inline strings, never as formulas. Each sheet: a bold header row kept in view,
 // filters on it (unless `filter: false`), columns as wide as their content, and the total row in bold.
 import { zip } from './zip.js';
 
@@ -17,8 +17,8 @@ const INVALID = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]|[\uD800-\u
 export const xmlText = (v) => String(v ?? '').replace(INVALID, '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
 // Number formats per type (164 and on: PO Boost's own), and the styles: 0 default, 1 header, then each type plain and bold.
-const TYPES = ['text', 'money', 'number', 'int', 'percent', 'date'];
-const FORMAT = { text: 0, money: 164, number: 166, int: 3, percent: 9, date: 165 };
+const TYPES = ['text', 'money', 'number', 'int', 'percent', 'date', 'period'];
+const FORMAT = { text: 0, money: 164, number: 166, int: 3, percent: 9, date: 165, period: 49 };
 const styleOf = (type, bold = false) => 2 + TYPES.indexOf(TYPES.includes(type) ? type : 'text') * 2 + (bold ? 1 : 0);
 const STYLES = `${HEAD}<styleSheet xmlns="${MAIN}">`
   + '<numFmts count="3"><numFmt numFmtId="164" formatCode="#,##0.00\\ &quot;€&quot;"/><numFmt numFmtId="165" formatCode="yyyy\\-mm\\-dd"/>'
@@ -51,13 +51,13 @@ export function excelDate(iso) {
 
 function cellXml(ref, type, value, bold) {
   if (value == null || value === '') return '';
-  if (type !== 'text') {
+  if (type !== 'text' && type !== 'period') {
     const n = type === 'date' ? excelDate(value) : typeof value === 'number' ? value : null;
     if (n != null && Number.isFinite(n)) return `<c r="${ref}" s="${styleOf(type, bold)}"><v>${n}</v></c>`;
   }
   const text = xmlText(String(value).slice(0, MAX_TEXT));
   const space = /^\s|\s$|\n/.test(text) ? ' xml:space="preserve"' : '';
-  return `<c r="${ref}" s="${styleOf('text', bold)}" t="inlineStr"><is><t${space}>${text}</t></is></c>`;
+  return `<c r="${ref}" s="${styleOf(type === 'period' ? type : 'text', bold)}" t="inlineStr"><is><t${space}>${text}</t></is></c>`;
 }
 
 // Characters a value takes once shown (an estimate, for column widths).
@@ -86,7 +86,7 @@ function sheetXml(table) {
     + `<dimension ref="A1:${last}${rows.length + 1 + (table.total ? 1 : 0)}"/>`
     + '<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/><selection pane="bottomLeft"/></sheetView></sheetViews>'
     + '<sheetFormatPr defaultRowHeight="15"/>'
-    + `<cols>${widths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join('')}</cols>`
+    + `<cols>${widths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"${columns[i]?.type === 'period' ? ` style="${styleOf('period')}"` : ''}/>`).join('')}</cols>`
     + `<sheetData>${body.join('')}</sheetData>`
     + (rows.length && table.filter !== false ? `<autoFilter ref="A1:${last}${rows.length + 1}"/>` : '')
     + '<pageMargins left="0.7" right="0.7" top="0.75" bottom="0.75" header="0.3" footer="0.3"/></worksheet>';

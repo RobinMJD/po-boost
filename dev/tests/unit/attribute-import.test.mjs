@@ -4,6 +4,9 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { attributesOf } from '../../../extension/lib/attribute-defs.js';
 import { attributeTemplateCsv, attributeTemplateXlsx, guessAttributeMapping, planAttributes } from '../../../extension/lib/attribute-import.js';
+import { buildCsv } from '../../../extension/lib/csv.js';
+import { buildXlsx } from '../../../extension/lib/xlsx.js';
+import { readXlsxRows } from '../../../extension/lib/xlsx-read.js';
 import { t, setLanguage } from '../../../extension/lib/i18n.js';
 
 globalThis.document ??= { documentElement: {} };
@@ -38,8 +41,28 @@ describe('importing attributes', () => {
 
   it('reads values as PO Boost writes them, whatever the language of the file', () => {
     const out = plan(table(['PO', 'Team', 'Period covered'], ['90001', 'assistance', 'Oct 2026 - Dec 2026'], ['90002', '', '']));
-    assert.deepEqual(out.rows.map((r) => [r.order.number, r.key, r.value]), [['90001', 'team', 'Support'], ['90001', 'period', 'Q4 2026']]);
+    assert.deepEqual(out.rows.map((r) => [r.order.number, r.key, r.value]), [['90001', 'team', 'Support'], ['90001', 'period', '2026 Q4']]);
     assert.deepEqual([out.pos, out.blank, out.skipped], [1, 1, []], 'an empty cell removes nothing');
+  });
+
+  it('gives back the periods and the dates of its own files, a month never made a date', async () => {
+    const PERIODS = ['2027', '2027 - 2029', '2026 Nov', '2026 Q4 - 2027 Q1', '2026 Sep - 2027 Mar', '2027 H1'];
+    const defs = attributesOf({ list: [{ key: 'period', name: 'Period', kind: 'period' }, { key: 'end', name: 'End', kind: 'date' }] }, []).list;
+    const orders = PERIODS.map((_, i) => ({ company: '999001', number: String(90001 + i) }));
+    const file = { name: 'x', columns: [{ header: 'PO', type: 'text' }, { header: 'Period', type: 'period' }, { header: 'End', type: 'date' }], rows: PERIODS.map((p, i) => [orders[i].number, p, `2026-11-0${i + 1}`]) };
+    const back = (tbl) => planAttributes(tbl, guessAttributeMapping(tbl, defs), defs, { find: (po) => orders.filter((o) => o.number === po) });
+    const wanted = PERIODS.flatMap((p, i) => [['period', p], ['end', `2026-11-0${i + 1}`]]);
+    const csv = (await new Blob([buildCsv(file, { separator: ';', decimal: ',' })]).text()).replace(/^\uFEFF/, '');
+    assert.match(csv, /90003;2026\u00a0Nov;/, 'one Excel would make a date');
+    const lines = csv.trim().split(/\r?\n/).map((l) => l.split(';'));
+    const sheet = await readXlsxRows(new Uint8Array(await new Blob([await buildXlsx([file])]).arrayBuffer()));
+    for (const [head, ...rows] of [lines, sheet]) {
+      const out = back(table(head, ...rows));
+      assert.deepEqual([out.rows.map((r) => [r.key, r.value]), out.skipped], [wanted, []]);
+    }
+    // A month typed in Excel in a cell of its own: that month's first day, as a number.
+    const typed = back(table(['PO', 'Period'], ['90001', '46327'], ['90002', '46328']));
+    assert.deepEqual([typed.rows.map((r) => r.value), typed.skipped.map((s) => s.reason)], [['2026 Nov'], ['value']]);
   });
 
   it('never takes "not read yet" or "not verified" of its own export for a value', () => {

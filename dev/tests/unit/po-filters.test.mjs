@@ -111,6 +111,8 @@ test('a PO\'s attributes (1.97): filtered as their kind asks; not read yet is ne
   assert.ok(filterFields('all').includes('attr:team'));
   assert.equal(left({ field: 'attr:period', op: 'between', from: '2027-02-15' }), 'a', 'a month in between is enough');
   assert.equal(left({ field: 'attr:period', op: 'between', from: '2026-01-01', to: '2026-12-31' }), 'ab');
+  for (const said of ['Q4 2026-Q1 2027', '2026 Q4 - 2027 Q1']) assert.equal(left({ field: 'attr:period', op: 'in', values: [said] }), 'a', 'one period, whichever way it is written');
+  assert.deepEqual(cleanFilters([{ field: 'attr:period', op: 'in', values: ['Q4 2026', '2026 Q4'] }])[0].values, ['2026 Q4']);
   assert.equal(left({ field: 'attr:team', op: 'in', values: ['Team Alpha'] }), 'a');
   assert.equal(left({ field: 'attr:team', op: 'notIn', values: ['Team Alpha'] }), 'bc');
   assert.equal(left({ field: 'attr:team', op: 'empty' }), 'c');

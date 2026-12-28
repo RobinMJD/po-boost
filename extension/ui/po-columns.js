@@ -22,7 +22,7 @@ import { ownerOf, ownersOf, ownerLabel, sameUser } from '../lib/owner.js';
 import { personEl, nameOfLogin, knownName, namedOwner } from './people.js';
 import { companyText } from './companies.js';
 import { budgetIdsOf, budgetNameOf } from './budgets-state.js';
-import { attributeOf, attributeDef, attributeLabel, attributeText, attributeSort, attributeExport, attributeExportType, unknownAttribute, unknownText } from './attributes-state.js';
+import { attributeOf, attributeDef, attributeLabel, attributeNode, attributeSort, attributeExport, attributeExportType, unknownAttribute, unknownText } from './attributes-state.js';
 
 const day = (v) => String(v || '').slice(0, 10);
 // What a PO in another currency amounts to in it (1.71), or null.
@@ -237,7 +237,7 @@ function attributeColumnDef(key) {
       const x = attributeOf(r.o, key);
       const attrs = { 'data-testid': 'po-attribute', 'data-attribute': key, 'data-state': x.state, class: kind === 'number' ? 'num' : null };
       if (unknownAttribute(x)) return h('td', attrs, h('span', { class: 'muted at-unread' }, unknownText(x)));
-      return h('td', attrs, x.value ? attributeText(key, x.value) : muted(),
+      return h('td', attrs, x.value ? attributeNode(key, x.value) : muted(),
         x.state === 'waiting' ? h('span', { class: 'at-wait', title: t('at.wait.tip') }, icon('clock', { size: 12 }), h('span', { class: 'sr-only' }, t('at.wait.tip'))) : null);
     },
     export: { type: attributeExportType(key), value: (r) => attributeExport(r.o, key) },
