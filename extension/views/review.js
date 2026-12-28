@@ -725,7 +725,7 @@ export function openReview(ctx, draft, { onFinished, onUseAgain }) {
         supplierCode: draft.supplier?.code || '', supplier: draft.supplier?.label || '', department: draft.department?.code || '', costCenter: axis(0) || '', project: axis(1) || '',
         nature: draft.nature?.code || '', date: today, description: draft.description || '',
       },
-      parts: draft.lines.map((l, i) => ({ reference: lineReference(l, draft, itemLabel(i)), label: l.description || '', amount: lineTotal(l.quantity, l.unitPrice), date: draft.realizationDate || today })),
+      parts: draft.lines.map((l, i) => ({ reference: lineReference(l, draft, itemLabel(i)), label: l.description || '', amount: lineTotal(l.quantity, l.unitPrice), date: draft.realizationDate })),
     });
     if (state.view === 'review') renderReview();
   }

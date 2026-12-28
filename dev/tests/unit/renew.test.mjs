@@ -60,8 +60,8 @@ describe('a renewal draft', () => {
   };
   const order = { number: '96304', company: '999001', date: '2026-09-20', realizationDate: '2026-12-31' };
 
-  test('keeps the purchase and moves its texts, budget years and expected delivery date to the next period', () => {
-    const { draft, next, text } = renewDraft(source, { order, period: Q4, today: '2026-11-28' });
+  test('keeps the purchase and moves its texts and budget years to the next period, its expected delivery date left to choose', () => {
+    const { draft, next, text } = renewDraft(source, { order, period: Q4 });
     assert.deepEqual(next, { start: '2027-01-01', end: '2027-03-31', shift: { months: 3 } });
     assert.equal(text, 'updated');
     const { basis, from, ...copied } = draft.copiedFrom;
@@ -71,17 +71,15 @@ describe('a renewal draft', () => {
     assert.equal(draft.description, 'Run Q1 2027 - Cloud licences');
     assert.equal(draft.headerNote, 'Licences Q1 2027');
     assert.deepEqual(draft.lines.map((l) => [l.budgetYear, l.reference, l.quantity, l.unitPrice]), [['2027', 'Q1 2027 seats', 10, 300], ['2028', null, 2, 300]]);
-    assert.equal(draft.realizationDate, '2027-03-31');
+    assert.equal(draft.realizationDate, '');
     assert.equal(draft.supplier.code, 'F1');
   });
 
-  test('says when its description still needs the new period, and never dates it in the past', () => {
-    const { draft, text } = renewDraft({ ...source, description: 'Q4 2026 + Jan 2027' }, { order: { ...order, realizationDate: '' }, period: { start: '2026-10-01', end: '2027-01-31' }, today: '2027-06-01' });
+  test('says when its description still needs the new period', () => {
+    const { draft, text } = renewDraft({ ...source, description: 'Q4 2026 + Jan 2027' }, { order, period: { start: '2026-10-01', end: '2027-01-31' } });
     assert.equal(text, 'kept');
     assert.equal(draft.description, 'Q4 2026 + Jan 2027');
-    assert.equal(draft.realizationDate, '2027-06-01');
-    const outside = renewDraft(source, { order: { ...order, realizationDate: '2027-02-15' }, period: Q4, today: '2026-11-28' }).draft;
-    assert.equal(outside.realizationDate, '2027-03-31', 'a date outside the old period: the new period\'s last day');
+    assert.equal(draft.realizationDate, '');
   });
 });
 

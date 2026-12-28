@@ -343,6 +343,9 @@ test('fills a purchase order with live Talentia lookups', async () => {
   await pick(app, 'supplier', 'north', 'SUP-TEST-1');
   await app.getByTestId('supplier-address').getByText('1, rue de la Gare').waitFor();
   await app.getByTestId('description').fill('TEST-002 - Data Engineer - A. MARTIN');
+  // The expected delivery date is the user's to choose (1.97): empty until then.
+  assert.equal(await app.getByTestId('realizationDate').inputValue(), '');
+  await app.getByTestId('realizationDate').fill(localDay());
   await pick(app, 'department', 'entity', 'TEST-ENTITY');
   await app.getByTestId('department-axes').getByText('CC-TEST').waitFor();
   await pick(app, 'nature', '', 'AUTRE');
@@ -448,6 +451,11 @@ test('sent PO is listed in Talentia\'s list, tagged PO Boost, and can be reused 
   await app.getByTestId('copied-banner').getByText(/PO 95962/).waitFor();
   assert.equal(await app.locator('.toast').filter({ hasText: /Reading PO 95962|Lecture de la commande 95962/ }).count(), 0, 'exactly what was sent: nothing read from Talentia');
   assert.equal(await app.getByTestId('description').inputValue(), 'TEST-002 - Data Engineer - A. MARTIN');
+  // All but its expected delivery date, which the new PO asks for (1.97).
+  assert.equal(await app.getByTestId('realizationDate').inputValue(), '');
+  assert.match(await app.getByTestId('checklist').locator('li.todo').first().innerText(), /Expected delivery date/);
+  assert.equal(await app.getByTestId('review-button').isDisabled(), true);
+  await app.getByTestId('realizationDate').fill(localDay());
   await app.getByTestId('review-button').click();
   await app.getByTestId('review-modal').getByTestId('duplicate-warning').waitFor({ timeout: 20000 });
   await app.keyboard.press('Escape');
@@ -562,6 +570,7 @@ test('a header Talentia never confirmed: the POs that could be it are shown, and
   await app.getByTestId('locked-banner').getByRole('button', { name: /Make a copy|Faire une copie/ }).click();
   await app.getByTestId('copied-banner').waitFor();
   await app.getByTestId('description').fill('TEST-004b - header not confirmed');
+  await app.getByTestId('realizationDate').fill(localDay());
   await mock.setScenario({ headerOutcome: '500' });
   await app.getByTestId('review-button').click();
   const modal = app.getByTestId('review-modal');
@@ -591,6 +600,7 @@ test('a second PO Boost tab locks the draft as soon as the first tab sends it', 
   await app.getByTestId('locked-banner').getByRole('button', { name: /Make a copy|Faire une copie/ }).click();
   await app.getByTestId('copied-banner').waitFor();
   await app.getByTestId('description').fill('TEST-005 - two tabs');
+  await app.getByTestId('realizationDate').fill(localDay());
   // Saved (a moment after typing), as the draft being edited: what the second tab opens.
   await waitUntil(app, async () => {
     const { drafts = {}, activeDraftId } = await chrome.storage.local.get(['drafts', 'activeDraftId']);
@@ -758,6 +768,7 @@ test('a purchase order with two lines: add a line, review both and send', async 
   await startOver(app);
   await pick(app, 'supplier', 'north', 'SUP-TEST-1');
   await app.getByTestId('description').fill('TEST-006 - two lines');
+  await app.getByTestId('realizationDate').fill(localDay());
   await pick(app, 'department', 'entity', 'TEST-ENTITY');
   await pick(app, 'nature', '', 'AUTRE');
   await pick(app, 'category', 'honor', 'HONORAIRE');
@@ -1134,6 +1145,7 @@ async function draftFromSentPo() {
   await rowAction(app.locator('[data-testid="talentia-table"] tr[data-poboost="1"]').first(), 'use');
   await app.waitForFunction(() => location.hash === '#new');
   const review = app.getByTestId('review-button');
+  await app.getByTestId('realizationDate').fill(localDay());
   await app.waitForFunction(() => !document.querySelector('[data-testid="review-button"]')?.disabled, null, { timeout: 30000 });
   return review;
 }
@@ -1347,6 +1359,44 @@ test('a page left never writes its draft back: a PO used as a starting point sta
       delete ctx.savedIds;
     });
   }
+});
+
+test('drafts begun before 1.97 lose the date they started with, once; any other date stays', async () => {
+  const today = localDay();
+  const kept = await app.evaluate(async (day) => {
+    const { drafts = {} } = await chrome.storage.local.get('drafts');
+    const { dateOwn, ...draft } = { ...window.__poBoost.draft, description: 'E2E old draft', createdAt: Date.now(), realizationDate: day };
+    await chrome.storage.local.set({ drafts: { ...drafts, d_old: { ...draft, id: 'd_old' }, d_dated: { ...draft, id: 'd_dated', realizationDate: '2027-03-31' } } });
+    return dateOwn;
+  }, today);
+  assert.equal(kept, true, 'a draft of this version is marked');
+  const dates = () => app.evaluate(async () => {
+    const { drafts } = await chrome.storage.local.get('drafts');
+    return ['d_old', 'd_dated'].map((id) => drafts[id].realizationDate);
+  });
+  const start = async () => {
+    const page = await context.newPage();
+    await page.goto(`chrome-extension://${extId}/app.html#home`);
+    await page.waitForSelector('[data-testid="session-pill"]');
+    await page.close();
+  };
+  await start();
+  assert.deepEqual(await dates(), ['', '2027-03-31']);
+  // That very day, picked by the user since: theirs, at the next start too.
+  await app.evaluate(async (day) => {
+    const { drafts } = await chrome.storage.local.get('drafts');
+    drafts.d_old.realizationDate = day;
+    await chrome.storage.local.set({ drafts });
+  }, today);
+  await start();
+  assert.deepEqual(await dates(), [today, '2027-03-31']);
+  await app.evaluate(async () => {
+    const { drafts } = await chrome.storage.local.get('drafts');
+    delete drafts.d_old;
+    delete drafts.d_dated;
+    await chrome.storage.local.set({ drafts });
+  });
+  await app.bringToFront();
 });
 
 test('a page whose draft was replaced (Start over) writes nothing more before it is drawn again: the new draft stays', async () => {
@@ -5320,6 +5370,7 @@ test('renew and like last time: a PO whose period ends soon is offered for renew
   await app.waitForFunction((want) => document.querySelector('[data-testid="description"]')?.value === want, `Run ${nextMonth} - Cloud`);
   const d = await app.evaluate(() => window.__poBoost.draft);
   assert.deepEqual([d.copiedFrom.label, d.copiedFrom.text, d.supplier?.code, d.lines[0].quantity, d.lines[0].unitPrice], ['PO 96901', 'updated', 'SUP-TEST-1', 1, 3000]);
+  assert.equal(await app.getByTestId('realizationDate').inputValue(), '', 'to be chosen, not moved with the period (1.97)');
   await shot(app, '95-renewed-draft');
   // Renewed: no longer to renew; any active PO with a period can still be renewed from its menu.
   await app.getByTestId('nav-orders').click();
@@ -5368,6 +5419,7 @@ test('the quote with the PO: chosen while creating it, listed in the review, att
   await app.getByTestId('like-last').getByTestId('like-last-use').click();
   await app.waitForFunction(() => window.__poBoost.draft?.copiedFrom?.kind === 'like', null, { timeout: 30000 });
   await app.getByTestId('description').fill('E2E quote attached');
+  await app.getByTestId('realizationDate').fill(localDay());
   await app.getByTestId('quantity').fill('2');
   // The quote, chosen with the PO: listed, removable, and a file chosen twice is kept once.
   const quote = { name: 'Quote 2026-118.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4 quote 2026-118') };

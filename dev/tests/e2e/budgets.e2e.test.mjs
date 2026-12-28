@@ -7,7 +7,7 @@ import { test, before, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { openPoBoost, until } from '../helpers/e2e.mjs';
+import { openPoBoost, localDay, until } from '../helpers/e2e.mjs';
 
 let app;
 let closeBrowser;
@@ -387,6 +387,9 @@ test('a new PO: the line picked goes in the external reference, before the item\
   await goTo('orders');
   await poRow('95977').getByTestId('po-open').click({ timeout: 30000 });
   await id('po-details').getByText('New PO from this one').click();
+  // It opens on the step that lacks something: the date, never filled in for the user.
+  await id('realizationDate').fill(localDay());
+  await id('wizard-step-lines').click();
   await id('lines-split-year').click({ timeout: 20000 });
   await id('budget-line-input').fill('00019');
   await app.keyboard.press('Enter');
@@ -418,6 +421,8 @@ test('a company picked in the Finance filter: a budget line has the same figures
     await until(async () => /left|over/.test(await entry.innerText()), { what: 'what is left, on the PO page' });
     page.po = await entry.innerText();
     await id('po-details').getByText('New PO from this one').click();
+    await id('realizationDate').fill(localDay());
+    await id('wizard-step-lines').click();
     await id('lines-split-year').click({ timeout: 20000 });
     await id('reference').fill('BL-00011 - Support');
     await id('review-button').click();

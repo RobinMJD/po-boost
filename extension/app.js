@@ -12,7 +12,8 @@ import { marksOf, matchFingerprints, resolvePending, withDescriptions } from './
 import { createVdocConnect } from './lib/vdoc/connect.js';
 import * as store from './lib/store.js';
 import { setLanguage, getLanguage, setDemoTexts, t, tn, errorText } from './lib/i18n.js';
-import { newDraft, isEmptyDraft } from './lib/model.js';
+import { newDraft, isEmptyDraft, settleDraftDate, settleDraftDates } from './lib/model.js';
+import { sentDraftIds } from './lib/profile-sync-data.js';
 import { h, icon, logo, clear, debounce } from './ui/dom.js';
 import { toast, busyClick, openModal, confirmDialog } from './ui/components.js';
 import { openExternal } from './ui/open.js';
@@ -236,7 +237,7 @@ ctx.setActiveDraft = async (draft) => {
 ctx.startNewDraft = async (source = null, { notifyKept = true } = {}) => {
   // A new PO's company: the user's own in Talentia (1.71), else the one connected to.
   const company = ctx.service.state.user?.company || ctx.service.company || ctx.settings.company || '';
-  const draft = source || newDraft({ company });
+  const draft = source ? await datedByUser(source) : newDraft({ company });
   if (!draft.company) draft.company = company;
   const previous = ctx.draft;
   await ctx.setActiveDraft(draft);
@@ -257,7 +258,20 @@ ctx.deleteDraft = async (id) => {
   }, {});
 };
 
+// Drafts begun before 1.97 started with their creation day as expected delivery date, chosen or not: that date is taken
+// out once (lib/model.js settleDraftDate), of those kept at start, and of one another computer's sync brought since.
+const sentDrafts = async () => sentDraftIds({
+  [store.KEYS.history]: await store.get(store.KEYS.history, []), [store.KEYS.journals]: await store.get(store.KEYS.journals, {}),
+});
+const datedByUser = async (draft) => (draft.dateOwn ? draft : settleDraftDate(draft, { sent: (await sentDrafts()).has(draft.id) }));
+async function settleKeptDrafts() {
+  if (Object.values(await store.get(store.KEYS.drafts, {})).every((d) => d?.dateOwn)) return;
+  const sent = await sentDrafts();
+  await store.update(store.KEYS.drafts, (all) => settleDraftDates(all, sent), {});
+}
+
 async function loadActiveDraft() {
+  await settleKeptDrafts();
   const drafts = await store.get(store.KEYS.drafts, {});
   const id = await store.get(store.KEYS.activeDraft, null);
   if (id && drafts[id]) ctx.draft = drafts[id];

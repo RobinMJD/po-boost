@@ -165,7 +165,7 @@ export const CHAPTERS = [
           ['steps', [
             '**Démarrer.** **Partir de zéro**, reprendre un brouillon, ou **Réutiliser un achat** (vos modèles, vos commandes, celles envoyées avec PO Boost).',
             '**Fournisseur.** Trouvez-le par son nom ou son code.',
-            '**Commande.** **Libellé de la commande**, **Service**, **Nature**, son **Analytique** (axes budgétaires), **Date de réalisation**, un **Texte d’entête** facultatif, et des fichiers comme le devis.',
+            '**Commande.** **Libellé de la commande**, **Service**, **Nature**, son **Analytique** (axes budgétaires), **Date de réalisation** (vide tant que vous ne la choisissez pas, y compris sur une copie ou un renouvellement), un **Texte d’entête** facultatif, et des fichiers comme le devis.',
             '**Lignes.** Pour chaque ligne : **Catégorie**, **Sous-catégorie**, **Article**, **Libellé de la ligne**, **Quantité**, **Unité**, **Prix unitaire HT**, et l’**Année budgétaire** si elle est demandée.',
             '**Vérifier et envoyer.** PO Boost vérifie tout, puis crée la commande dans Talentia et la soumet à validation (*Valider l’engagement* de Talentia).',
           ]],

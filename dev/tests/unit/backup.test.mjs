@@ -104,7 +104,7 @@ describe('export', () => {
       [['h_1', '95962', 'done', null], ['h_d_locked', '95990', 'needs_attention', 'after_header']], 'a send known only by its record is kept, to check');
     assert.equal(file.sentPurchaseOrders[0].lastSeen.at, '2026-11-27T01:30:00.000Z');
     assert.equal(file.templates[0].purchaseOrder.company, '999001');
-    assert.ok(!('expectedDeliveryDate' in file.templates[0].purchaseOrder), 'a template has no date: using it starts today');
+    assert.ok(!('expectedDeliveryDate' in file.templates[0].purchaseOrder), 'a template has no date');
     assert.deepEqual(file.recentValues, { supplier: [{ code: 'SUP-TEST-1', label: 'NORTHWIND IT' }], 'category:AUTRE': [{ code: 'HONORAIRE', label: 'Honoraires' }] });
     assert.deepEqual(file.preferences, { language: 'fr' });
   });
@@ -147,6 +147,18 @@ describe('export', () => {
 });
 
 describe('import', () => {
+  it('brings a draft back with the date its user chose, and no other (1.97)', () => {
+    const createdAt = new Date(2026, 10, 20, 12).getTime();
+    const dateFrom = (appVersion, realizationDate) => {
+      const { file } = buildBackup({ drafts: { d_1: po({ id: 'd_1', createdAt, realizationDate }) } }, { appVersion, now: NOW });
+      return planImport(roundTrip(file), {}, { now: NOW, unlocked: true }).drafts.add[0].realizationDate;
+    };
+    assert.equal(dateFrom('1.97.0', ''), '', 'none chosen: none made up');
+    assert.equal(dateFrom('1.96.0', '2026-11-20'), '', 'its creation day was the default before 1.97');
+    assert.equal(dateFrom('1.96.0', '2026-12-01'), '2026-12-01');
+    assert.equal(dateFrom('1.97.0', '2026-11-20'), '2026-11-20', 'chosen since');
+  });
+
   it('brings a backup back as it was, with codes only', () => {
     const stored = {
       templates: [tpl('t_1', 'Data Engineer')],

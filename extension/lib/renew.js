@@ -168,10 +168,10 @@ export function renewText(text, shift, { year = new Date().getFullYear(), lang =
 
 // A new draft for the period after `period` (the PO's, lib/pace.js poPeriod) from `source` (what was sent, or the PO as
 // Talentia gives it): same supplier, department, nature, lines, quantities and prices; its description, header note and
-// lines' names saying the new period where they said the old one; budget years and expected delivery date moved alike.
-// `order`: the PO renewed (its number, company, date, expected delivery date). Returns { draft, next, text }: `text`
+// lines' names saying the new period where they said the old one; budget years moved alike.
+// The expected delivery date is left empty, for the user to choose (1.97). `order`: the PO renewed (its number, company, date). Returns { draft, next, text }: `text`
 // 'updated' (the description says the new period), 'kept' (it names one PO Boost could not rewrite) or 'none'.
-export function renewDraft(source, { order, period, today = todayIso(), lang = 'en', copiedFrom = {} } = {}) {
+export function renewDraft(source, { order, period, lang = 'en', copiedFrom = {} } = {}) {
   const next = nextPeriod(period);
   const year = Number((isoDay(order?.date) || period.start).slice(0, 4));
   const again = (text) => renewText(text, next.shift, { year, lang, within: period });
@@ -192,10 +192,6 @@ export function renewDraft(source, { order, period, today = todayIso(), lang = '
     const ownYear = /^20\d\d$/.test(String(sourceLines[i]?.budgetYear ?? '')) ? String(Math.min(Number(sourceLines[i].budgetYear) + years, 2099)) : l.budgetYear;
     return { ...l, budgetYear: ownYear, description: again(l.description).text, reference: l.reference == null ? null : again(l.reference).text };
   });
-  // The expected delivery date moves with the period when it was inside it; else it is the new period's last day.
-  const due = isoDay(order?.realizationDate) || isoDay(source.realizationDate);
-  const date = due && due >= period.start && due <= period.end ? shiftDay(due, next.shift) : next.end;
-  draft.realizationDate = date < today ? today : date;
   return { draft, next, text };
 }
 

@@ -171,7 +171,7 @@ export const CHAPTERS = [
           ['steps', [
             '**Start.** **Start from scratch**, continue a draft, or **Reuse a purchase** (your templates, your POs, those sent with PO Boost).',
             '**Supplier.** Find it by name or code.',
-            '**Order.** **PO description**, **Department**, **Nature**, its **Analytics** (budget axes), **Expected delivery date**, an optional **Header note**, and files such as the quote.',
+            '**Order.** **PO description**, **Department**, **Nature**, its **Analytics** (budget axes), **Expected delivery date** (empty until you choose it, also on a copy or a renewal), an optional **Header note**, and files such as the quote.',
             '**Lines.** For each line: **Category**, **Subcategory**, **Item**, **Line description**, **Quantity**, **Unit**, **Unit price excl. tax**, and the **Budget year** when asked.',
             '**Review & send.** PO Boost checks everything, then creates the PO in Talentia and submits it for approval (Talentia\'s *Valider l\'engagement*).',
           ]],

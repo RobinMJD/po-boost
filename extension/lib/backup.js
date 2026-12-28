@@ -20,7 +20,7 @@
 // review show Talentia's names); a draft that was sent is never brought back, as it would look unsent and could be sent
 // a second time.
 import { companiesSetting } from './companies.js';
-import { LIMITS, SPLITS, draftTotal, draftSignature, fingerprint, isEmptyDraft, normalizeText, ownReference } from './model.js';
+import { LIMITS, SPLITS, draftTotal, draftSignature, fingerprint, isEmptyDraft, normalizeText, ownReference, settleDraftDate } from './model.js';
 import { todayIso, isValidIso } from './format.js';
 import { Phase, UNSAFE_TO_RESEND } from './talentia/service.js';
 import { KEYS, START_PAGES, startPageOf, startPageId } from './store.js';
@@ -466,7 +466,7 @@ function draftOf(po, { id, createdAt, updatedAt = createdAt, copiedFrom = null }
   return {
     id, createdAt, updatedAt, copiedFrom,
     company: po.company, supplier: po.supplier, description: po.description, department: po.department, nature: po.nature,
-    realizationDate: po.realizationDate || todayIso(), headerNote: po.headerNote, linesSplit: po.linesSplit, lines: po.lines,
+    realizationDate: po.realizationDate || '', headerNote: po.headerNote, linesSplit: po.linesSplit, lines: po.lines,
   };
 }
 
@@ -489,12 +489,14 @@ function readTemplate(x, where, now, { company }) {
   return { name, createdAt, importedAt, draft: draftOf(po, { id: 'd_template', createdAt }) };
 }
 
-function readDraft(x, where, now) {
+// `before`: from a backup of PO Boost before 1.97, whose drafts started with their creation day as their date.
+function readDraft(x, where, now, { before = false } = {}) {
   if (!isObj(x)) fail(where);
   const id = readId(x.id, where);
   const createdAt = readDate(x.createdAt, where, now) ?? now;
   const updatedAt = readDate(x.updatedAt, where, now) ?? createdAt;
-  return draftOf(readPo(x.purchaseOrder, where, { date: true }), { id, createdAt, updatedAt, copiedFrom: readCopiedFrom(x.copiedFrom) });
+  const draft = draftOf(readPo(x.purchaseOrder, where, { date: true }), { id, createdAt, updatedAt, copiedFrom: readCopiedFrom(x.copiedFrom) });
+  return settleDraftDate(draft, { sent: !before });
 }
 
 // A purchase order sent with PO Boost.
@@ -624,6 +626,12 @@ function list(v, part, max) {
 
 const about = (v) => (typeof v === 'string' ? v.replace(INVISIBLE, '').replace(/\s+/g, ' ').trim().slice(0, 60) : '');
 
+// Whether a file's drafts started with a date nobody chose: saved by PO Boost before 1.97, or by an unknown version.
+function datedAtCreation(exportedWith) {
+  const [, major, minor] = /(\d+)\.(\d+)/.exec(exportedWith) || [];
+  return !major || Number(major) < 1 || (Number(major) === 1 && Number(minor) < 97);
+}
+
 function readCurrent(file, now) {
   const backup = isBackupFormat(file.format);
   const head = {
@@ -635,7 +643,7 @@ function readCurrent(file, now) {
   if (!backup) return { ...head, drafts: [], sent: [], marks: null, budgets: [], budgetFile: null, budgetBook: [], budgetLinks: {}, notes: [], followups: [], owners: [], recent: {}, language: null, startPage: null, interface: null, rates: {}, renewals: {}, choices: null, access: null };
   return {
     ...head,
-    drafts: list(file.drafts, 'drafts', MAX.drafts).map((x, i) => readDraft(x, { part: 'drafts', index: i + 1 }, now)),
+    drafts: list(file.drafts, 'drafts', MAX.drafts).map((x, i) => readDraft(x, { part: 'drafts', index: i + 1 }, now, { before: datedAtCreation(head.exportedWith) })),
     sent: list(file.sentPurchaseOrders, 'sent', MAX.sent).map((x, i) => readSent(x, { part: 'sent', index: i + 1 }, now)),
     marks: readMarksSection(file.poMarks, { fail, readDate: (v, where) => readDate(v, where, now) }),
     budgets: readBudgetLines(file.budgetLines, { fail }),

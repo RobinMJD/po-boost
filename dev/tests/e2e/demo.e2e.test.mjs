@@ -4,7 +4,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
-import { openPoBoost } from '../helpers/e2e.mjs';
+import { openPoBoost, localDay } from '../helpers/e2e.mjs';
 
 let context;
 let app;
@@ -167,6 +167,7 @@ test('the demo: made-up purchase orders from the built-in copy of Talentia and V
   await app.getByTestId('supplier').waitFor();
   await pick('supplier', 'north', 'SUP-TEST-1');
   await app.getByTestId('description').fill('PRJ-01004 - Data Engineer - Q1');
+  await app.getByTestId('realizationDate').fill(localDay());
   await pick('department', 'entity', 'TEST-ENTITY');
   await pick('nature', '', 'AUTRE');
   await pick('category', '', 'HONORAIRE');

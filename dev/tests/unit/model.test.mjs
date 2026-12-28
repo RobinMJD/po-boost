@@ -2,7 +2,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  validateDraft, blockingIssues, fingerprint, findPossibleDuplicates, draftTotal, draftSignature, isEmptyDraft, cloneAsNewDraft, newDraft, newLine, LIMITS,
+  validateDraft, blockingIssues, fingerprint, findPossibleDuplicates, draftTotal, draftSignature, isEmptyDraft, cloneAsNewDraft, newDraft, settleDraftDate, settleDraftDates, newLine, LIMITS,
   lineReference, referenceToSend, withBudgetYears, currentYear,
 } from '../../../extension/lib/model.js';
 import { formatTalentiaNumber, fmtMoney, fmtQty, parseUserNumber, isoToFr, frToIso, isoToDash, isValidIso, lineTotal } from '../../../extension/lib/format.js';
@@ -240,6 +240,28 @@ describe('validateDraft', () => {
   it('rejects invalid and far-future realization dates', () => {
     assert.deepEqual(issues(draft({ realizationDate: '2026-02-30' })), [{ field: 'realizationDate', code: 'v.date' }]);
     assert.deepEqual(issues(draft({ realizationDate: '2032-11-20' })), [{ field: 'realizationDate', code: 'v.tooFar' }]);
+  });
+
+  it('starts with no realization date, copied or not, and says to choose one (1.97)', () => {
+    const fresh = newDraft({ company: '999001' });
+    assert.deepEqual([fresh.realizationDate, isEmptyDraft(fresh)], ['', true]);
+    assert.equal(cloneAsNewDraft(draft()).realizationDate, '', 'the date of the PO copied is not the new one\'s');
+    assert.deepEqual(issues(draft({ realizationDate: '' })), [{ field: 'realizationDate', code: 'v.dateChoose' }]);
+  });
+
+  it('takes the old default date out of a draft kept, once (1.97)', () => {
+    const createdAt = new Date(2026, 10, 20, 23, 30).getTime();
+    const old = { ...draft({ realizationDate: '2026-11-20' }), createdAt };
+    const settled = settleDraftDate(old);
+    assert.equal(settled.realizationDate, '');
+    const chosen = { ...settled, realizationDate: '2026-11-20' };
+    assert.equal(settleDraftDate(chosen), chosen, 'that day then picked by the user stays');
+    assert.equal(settleDraftDate({ ...old, realizationDate: '2026-11-21' }).realizationDate, '2026-11-21', 'any other date is the user\'s');
+    assert.equal(settleDraftDate(old, { sent: true }).realizationDate, '2026-11-20', 'as sent');
+
+    const all = settleDraftDates({ a: old, b: old, c: chosen }, new Set(['b']));
+    assert.deepEqual(['a', 'b', 'c'].map((id) => all[id].realizationDate), ['', '2026-11-20', '2026-11-20']);
+    assert.equal(settleDraftDates(all), all, 'nothing left to do: nothing written');
   });
 
   it('requires a company and at least one line', () => {

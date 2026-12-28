@@ -13,6 +13,7 @@ export const LIMITS = Object.freeze({
   maxLines: 20,
 });
 
+// The expected delivery date starts empty, however the PO starts (1.97): only the user sets it.
 export function newDraft(defaults = {}) {
   const now = Date.now();
   return {
@@ -25,11 +26,29 @@ export function newDraft(defaults = {}) {
     description: '',
     department: null,
     nature: null,
-    realizationDate: todayIso(),
+    realizationDate: '',
+    dateOwn: true,
     headerNote: '',
     linesSplit: null,
     lines: [newLine()],
   };
+}
+
+// Before 1.97 a draft started with its creation day as its expected delivery date, chosen or not. Such a draft loses that
+// day once, for the user to choose; `dateOwn` then says any date it holds is theirs, that day included. `sent`: the draft
+// was sent, or may have been: its date stays as sent.
+export function settleDraftDate(draft, { sent = false } = {}) {
+  if (!draft || draft.dateOwn) return draft;
+  const created = new Date(draft.createdAt);
+  const old = !sent && draft.realizationDate && draft.createdAt && !Number.isNaN(created.getTime()) && draft.realizationDate === todayIso(created);
+  return { ...draft, ...(old ? { realizationDate: '' } : {}), dateOwn: true };
+}
+
+// The same for every draft kept; the very same object when there is nothing to do. `sentIds`: the drafts sent.
+export function settleDraftDates(drafts, sentIds = new Set()) {
+  const old = Object.entries(drafts || {}).filter(([, d]) => d && typeof d === 'object' && !d.dateOwn);
+  if (!old.length) return drafts;
+  return { ...drafts, ...Object.fromEntries(old.map(([id, d]) => [id, settleDraftDate(d, { sent: sentIds.has(id) })])) };
 }
 
 export function isEmptyDraft(d) {
@@ -112,7 +131,7 @@ function shiftedYears(lines, year = currentYear()) {
 // A fresh draft built from a previous one (template, sent PO or Talentia PO). Made from a PO (`copiedFrom.from`: its
 // company and number, 1.70), it keeps what that PO's key attributes were (`basis`, lib/continuation.js): its review asks
 // whether the new PO continues it, to link them (lib/po-links.js).
-export function cloneAsNewDraft(source, { copiedFrom = null, keepDates = false } = {}) {
+export function cloneAsNewDraft(source, { copiedFrom = null } = {}) {
   const base = newDraft({ company: source.company });
   return {
     ...base,
@@ -121,7 +140,6 @@ export function cloneAsNewDraft(source, { copiedFrom = null, keepDates = false }
     description: source.description || '',
     department: source.department ? { ...source.department } : null,
     nature: source.nature ? { ...source.nature } : null,
-    realizationDate: keepDates && source.realizationDate ? source.realizationDate : base.realizationDate,
     headerNote: source.headerNote || '',
     linesSplit: SPLITS.includes(source.linesSplit) ? source.linesSplit : null,
     lines: copiedLines(source),
@@ -174,7 +192,8 @@ export function validateDraft(draft, { today = todayIso() } = {}) {
   else if (desc.length > LIMITS.description) add('description', 'v.tooLong', { max: LIMITS.description });
   if (!hasCode(draft.department)) add('department', 'v.pickFromList');
   if (!hasCode(draft.nature)) add('nature', 'v.pickFromList');
-  if (!isValidIso(draft.realizationDate)) add('realizationDate', 'v.date');
+  if (!draft.realizationDate) add('realizationDate', 'v.dateChoose');
+  else if (!isValidIso(draft.realizationDate)) add('realizationDate', 'v.date');
   else {
     if (daysBetween(today, draft.realizationDate) < 0) add('realizationDate', 'v.inPast', undefined, 'warning');
     if (daysBetween(today, draft.realizationDate) > LIMITS.maxFutureDays) add('realizationDate', 'v.tooFar');
