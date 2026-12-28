@@ -398,6 +398,54 @@ describe('sync between two computers (1.85)', () => {
     for (const id of six('b')) assert.ok(b.local.data[KEYS.settings].covering.includes(id), id);
   });
 
+  it('attributes added on two computers reach both; one removed does not come back from the other (1.97)', async () => {
+    const sync = fakeSync();
+    const clock = { t: Date.UTC(2026, 11, 28, 9) };
+    const def = (key, name, more = {}) => ({ key, name: { en: name, fr: name }, kind: 'text', multiple: false, values: [], ...more });
+    const a = computer(sync, { [KEYS.attributeDefs]: [def('x-site', 'Site'), def('x-stage', 'Stage', { kind: 'list', values: ['Pilot'] })] }, clock, 'Chrome · macOS');
+    const b = computer(sync, { [KEYS.attributeDefs]: [def('x-stage', 'Stage', { kind: 'list', values: ['Live'] })], poAttributeWaiting: { [PO]: { made: 'up' } } }, clock, 'Edge · Windows');
+    const defs = (c) => Object.fromEntries((c.local.data[KEYS.attributeDefs] || []).map((d) => [d.key, d]));
+    const turn = async (c) => { clock.t += H; await c.ps.run('now'); };
+    await a.ps.turnOn();
+    clock.t += H;
+    await b.ps.turnOn();
+    await turn(a);
+    assert.deepEqual(Object.keys(defs(b)).sort(), ['x-site', 'x-stage']);
+    for (const c of [a, b]) assert.deepEqual(defs(c)['x-stage'].values.map((v) => v.value ?? v).sort(), ['Live', 'Pilot']);
+    // Removed on A; B, not synced since, renames it later.
+    clock.t += H;
+    a.local.data[KEYS.attributeDefs] = a.local.data[KEYS.attributeDefs].filter((d) => d.key !== 'x-site');
+    await a.ps.run('now');
+    clock.t += H;
+    b.local.data[KEYS.attributeDefs] = b.local.data[KEYS.attributeDefs].map((d) => (d.key === 'x-site' ? def('x-site', 'Place') : d));
+    await b.ps.stampLocal();
+    await turn(b);
+    await turn(a);
+    await turn(b);
+    for (const c of [a, b]) assert.deepEqual(Object.keys(defs(c)), ['x-stage']);
+    const { writes } = sync;
+    await turn(a);
+    assert.equal(sync.writes, writes, 'nothing more to write');
+  });
+
+  it('more attributes than one computer keeps: said, and none deleted from the others (1.97)', async () => {
+    const sync = fakeSync();
+    const clock = { t: Date.UTC(2026, 11, 28, 9) };
+    const many = (from, n) => Array.from({ length: n }, (_, i) => ({ key: `x-made-${from + i}`, name: { en: `Made ${from + i}`, fr: `Made ${from + i}` }, kind: 'text', multiple: false, values: [] }));
+    const a = computer(sync, { [KEYS.attributeDefs]: many(100, 20) }, clock, 'Chrome · macOS');
+    const b = computer(sync, { [KEYS.attributeDefs]: many(200, 20) }, clock, 'Edge · Windows');
+    await a.ps.turnOn();
+    clock.t += H;
+    const status = await b.ps.turnOn();
+    assert.ok(status.lastSync.kept.includes('attributes'));
+    for (let i = 0; i < 2; i += 1) for (const c of [a, b]) { clock.t += H; await c.ps.run('now'); }
+    const keys = (c) => c.local.data[KEYS.attributeDefs].map((d) => d.key);
+    assert.equal(keys(a).length, 30);
+    assert.equal(keys(b).length, 30);
+    assert.ok(many(100, 20).every((d) => keys(a).includes(d.key)));
+    assert.ok(many(200, 20).every((d) => keys(b).includes(d.key)));
+  });
+
   it('a copy too big for both: written in turn at most once a day, not each time the other syncs', async () => {
     const sync = fakeSync();
     const clock = { t: Date.UTC(2026, 10, 2, 9) };

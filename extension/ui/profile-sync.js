@@ -6,6 +6,7 @@ import { t, tn } from '../lib/i18n.js';
 import { toast, busyClick, confirmDialog } from './components.js';
 import * as store from '../lib/store.js';
 import { SYNC_KEYS } from '../lib/profile-sync-data.js';
+import { ATTRIBUTE_LIMITS } from '../lib/attribute-defs.js';
 
 // "2026-11-27 14:05", in this computer's time.
 export function syncTimeText(ts) {
@@ -49,6 +50,7 @@ export function profileSyncCard(ctx, { card, checkRow }) {
       items.push(['alert', t('psync.leftOut', { list: s.lastSync.leftOut.map((c) => t(`psync.col.${c}`)).join(', ') })]);
     }
     if (s.on && s.lastSync?.kept?.includes('org')) items.push(['info', t('psync.orgKept')]);
+    if (s.on && s.lastSync?.kept?.includes('attributes')) items.push(['info', t('psync.attributesFull', { max: ATTRIBUTE_LIMITS.own })]);
     if (s.on && s.device) items.push(['monitor', t('psync.device', { device: s.device })]);
     clear(notes).append(...items.map(([name, text]) => h('p', { class: 'help st-note' }, icon(name, { size: 14 }), h('span', null, text))));
   }

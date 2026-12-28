@@ -14,7 +14,8 @@
 // Rules:
 //   - the newest version wins; a version stamped as sync was turned on (m) loses to any real change, and between two of
 //     those the older wins, so a computer that joins adopts what the others already synced;
-//   - a deletion leaves a tombstone, kept 90 days (a sent draft's, a year), so an older computer never brings it back;
+//   - a deletion leaves a tombstone, kept 90 days (a sent draft's, a year; a collection may say longer), so an older
+//     computer never brings it back; a collection may have it win over a change made elsewhere before both synced;
 //   - sets (companies, covered people, marks…) are one item per element: a union, removals as tombstones;
 //   - a collection may combine both sides when both changed since the last sync (notes: both texts kept).
 
@@ -130,6 +131,7 @@ export function stamp(ledger, local, { now = Date.now(), device }) {
 
 // One collection: this computer's ledger and values with the synced copy's items. `rule.combine(local, remote, env)`
 // (optional): when both sides changed since the last sync, the value to keep (or undefined: the newest wins).
+// `rule.removalWins`: an item both sides knew, deleted on one and changed on the other since, is deleted, whichever is newer.
 // `rule.settle(items)` (optional): the items as agreed, tidied before they are kept.
 // `written`: when this computer's last write found in the copy was made; a later one never got there.
 // Returns { items (the collection as synced now), apply ({ key: value | undefined (deleted) }: what changes here), ledger }.
@@ -158,8 +160,12 @@ export function mergeCollection({ ledger = {}, values = {}, remote = {}, rule = 
       // Never agreed, yet the copy's value was written under this computer's name: sync was turned off, then on.
       const again = base === undefined && r.d === device && !r.s && !l.s;
       const both = localChanged && remoteChanged && (r.d !== device || again) && !r.s && !l.s;
-      const combined = both && typeof rule.combine === 'function' ? rule.combine(l, r, env, key) : undefined;
-      if (combined !== undefined) {
+      const removed = !!rule.removalWins && both && base !== undefined && !!l.z !== !!r.z;
+      const combined = both && !removed && typeof rule.combine === 'function' ? rule.combine(l, r, env, key) : undefined;
+      if (removed) {
+        out = { t: Math.max(l.t, Number(r.t) || 0) + 1, d: [l.d, String(r.d || '')].sort()[0], z: 1 };
+        if (!l.z) apply[key] = undefined;
+      } else if (combined !== undefined) {
         out = { t: Math.max(l.t, Number(r.t) || 0) + 1, d: [l.d, String(r.d || '')].sort()[0], x: combined };
         if (itemHash(out) !== itemHash(l)) apply[key] = combined;
       } else if (again && !l.z) out = { t: Math.max(l.t, Number(r.t) || 0) + 1, d: device, x: l.x };
@@ -183,12 +189,12 @@ export function mergeCollection({ ledger = {}, values = {}, remote = {}, rule = 
   return { items: settled, apply, ledger: nextLedger };
 }
 
-// Tombstones older than they are kept, dropped (from a collection's items or ledger entries).
-export function dropExpired(items, now = Date.now()) {
+// Tombstones older than they are kept (`days`, a sent draft's a year), dropped (from a collection's items or ledger entries).
+export function dropExpired(items, now = Date.now(), days = TOMB_DAYS) {
   let changed = false;
   const out = {};
   for (const [key, it] of Object.entries(items || {})) {
-    if (it?.z && now - (Number(it.t) || 0) > (it.s ? SENT_TOMB_DAYS : TOMB_DAYS) * DAY_MS) { changed = true; continue; }
+    if (it?.z && now - (Number(it.t) || 0) > (it.s ? SENT_TOMB_DAYS : days) * DAY_MS) { changed = true; continue; }
     out[key] = it;
   }
   return changed ? out : items;

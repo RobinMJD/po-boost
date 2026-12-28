@@ -5,12 +5,12 @@
 const COLS_EN = {
   prefs: 'your preferences', cover: 'the colleagues you cover for', companies: 'the companies listed', page: 'hidden amounts and company filters',
   notes: 'PO notes', followups: 'follow-ups', owners: 'PO owners you set', rates: 'exchange rates you set', periods: 'service periods', renew: 'renewals hidden',
-  marks: 'favorites and tags', templates: 'templates', drafts: 'drafts', budgetBook: 'budget lines', budgetLinks: 'the POs linked to budget lines', org: 'your own organization settings',
+  marks: 'favorites and tags', templates: 'templates', drafts: 'drafts', budgetBook: 'budget lines', budgetLinks: 'the POs linked to budget lines', attributes: 'the attributes you added', org: 'your own organization settings',
 };
 const COLS_FR = {
   prefs: 'vos préférences', cover: 'les collègues que vous remplacez', companies: 'les sociétés affichées', page: 'les montants masqués et les filtres de société',
   notes: 'les notes des commandes', followups: 'les relances', owners: 'les responsables de commande choisis', rates: 'les taux de change saisis', periods: 'les périodes de service', renew: 'les renouvellements masqués',
-  marks: 'les favoris et étiquettes', templates: 'les modèles', drafts: 'les brouillons', budgetBook: 'les lignes budgétaires', budgetLinks: 'les commandes rattachées aux lignes budgétaires', org: 'vos propres paramètres d’organisation',
+  marks: 'les favoris et étiquettes', templates: 'les modèles', drafts: 'les brouillons', budgetBook: 'les lignes budgétaires', budgetLinks: 'les commandes rattachées aux lignes budgétaires', attributes: 'les attributs que vous avez ajoutés', org: 'vos propres paramètres d’organisation',
 };
 const cols = (prefix, map) => Object.fromEntries(Object.entries(map).map(([k, v]) => [`${prefix}${k}`, v]));
 
@@ -35,6 +35,7 @@ export const PROFILE_SYNC_EN = Object.freeze({
   'psync.unavailable': 'The browser\'s sync is off or cannot be reached: turn it on in your browser\'s settings (Profiles, Sync). Until then your data stays on this computer.',
   'psync.leftOut': 'Not synced, for lack of space in the browser\'s sync: {list}. They stay on this computer; a backup file moves them.',
   'psync.orgKept': 'Your own organization settings from another computer were not applied here: they would change your Talentia connection or contain a problem.',
+  'psync.attributesFull': 'Some attributes from your other computers were not added here: this computer already has {max}, the most it can keep. Remove some to make room.',
   'psync.device': 'This computer is shown to the others as "{device}".',
   'psync.now': 'Sync now',
   'psync.remove': 'Delete the synced copy',
@@ -44,7 +45,7 @@ export const PROFILE_SYNC_EN = Object.freeze({
   'psync.turnedOn': 'Sync turned on.',
   'psync.turnedOff': 'Sync turned off. Your data stays on this computer.',
   'psync.busy': 'A sync is already running.',
-  'psync.has': 'Synced: your preferences, notes, follow-ups, favorites and tags, templates, drafts not sent, budget lines, and the organization settings you added yourself.',
+  'psync.has': 'Synced: your preferences, notes, follow-ups, favorites and tags, templates, drafts not sent, budget lines, the attributes you added, and the organization settings you added yourself.',
   'psync.hasNot': 'Never synced: what Talentia already holds (lists, lines, receipts, people), sent POs, sign-ins and anything waiting to be sent to Talentia.',
   'psync.when': 'Once a day, when the browser starts if the last sync is older than a day, and when you click Sync now.',
   ...cols('psync.col.', COLS_EN),
@@ -71,6 +72,7 @@ export const PROFILE_SYNC_FR = Object.freeze({
   'psync.unavailable': 'La synchronisation du navigateur est désactivée ou injoignable\u00a0: activez-la dans les paramètres du navigateur (Profils, Synchronisation). D’ici là, vos données restent sur cet ordinateur.',
   'psync.leftOut': 'Non synchronisés, faute de place dans la synchronisation du navigateur\u00a0: {list}. Ils restent sur cet ordinateur\u00a0; un fichier de sauvegarde permet de les transférer.',
   'psync.orgKept': 'Vos propres paramètres d’organisation venant d’un autre ordinateur n’ont pas été appliqués ici\u00a0: ils changeraient votre connexion à Talentia ou contiennent un problème.',
+  'psync.attributesFull': 'Certains attributs de vos autres ordinateurs n’ont pas été ajoutés ici\u00a0: cet ordinateur en a déjà {max}, son maximum. Supprimez-en pour faire de la place.',
   'psync.device': 'Cet ordinateur apparaît aux autres sous le nom «\u00a0{device}\u00a0».',
   'psync.now': 'Synchroniser maintenant',
   'psync.remove': 'Supprimer la copie synchronisée',
@@ -80,7 +82,7 @@ export const PROFILE_SYNC_FR = Object.freeze({
   'psync.turnedOn': 'Synchronisation activée.',
   'psync.turnedOff': 'Synchronisation désactivée. Vos données restent sur cet ordinateur.',
   'psync.busy': 'Une synchronisation est déjà en cours.',
-  'psync.has': 'Synchronisés\u00a0: vos préférences, notes, relances, favoris et étiquettes, modèles, brouillons non envoyés, lignes budgétaires, et les paramètres d’organisation que vous avez ajoutés vous-même.',
+  'psync.has': 'Synchronisés\u00a0: vos préférences, notes, relances, favoris et étiquettes, modèles, brouillons non envoyés, lignes budgétaires, attributs que vous avez ajoutés, et les paramètres d’organisation que vous avez ajoutés vous-même.',
   'psync.hasNot': 'Jamais synchronisé\u00a0: ce que Talentia contient déjà (listes, lignes, réceptions, personnes), les commandes envoyées, les connexions et tout ce qui attend d’être envoyé à Talentia.',
   'psync.when': 'Une fois par jour, au démarrage du navigateur si la dernière synchronisation a plus d’un jour, et quand vous cliquez sur Synchroniser maintenant.',
   ...cols('psync.col.', COLS_FR),

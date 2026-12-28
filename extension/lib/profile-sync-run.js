@@ -175,7 +175,7 @@ export function createProfileSync({
       const applies = {};
       const merged = {};
       for (const c of COLLECTIONS) {
-        const remoteItems = dropExpired(before.c[c.name] || {}, t);
+        const remoteItems = dropExpired(before.c[c.name] || {}, t, c.tombDays);
         const read = reads[c.name];
         if (!read) {
           if (Object.keys(remoteItems).length) out.c[c.name] = remoteItems;
@@ -185,7 +185,7 @@ export function createProfileSync({
         const owns = typeof read.owns === 'function' ? read.owns : () => true;
         const theirs = Object.fromEntries(Object.entries(remoteItems).filter(([k]) => !owns(k)));
         const mine = Object.fromEntries(Object.entries(remoteItems).filter(([k]) => owns(k)));
-        const L = Object.fromEntries(Object.entries(dropExpired(stamped[c.name] || {}, t)).filter(([k]) => owns(k)));
+        const L = Object.fromEntries(Object.entries(dropExpired(stamped[c.name] || {}, t, c.tombDays)).filter(([k]) => owns(k)));
         const written = Number(before.devices[state.deviceId]?.at) || 0;
         const r = mergeCollection({ ledger: L, values: read.items, remote: mine, rule: c, device: state.deviceId, env, written });
         const items = { ...theirs, ...r.items };

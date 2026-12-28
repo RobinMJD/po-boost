@@ -17,6 +17,7 @@ import { coveringOf, userKey, MAX_COVERING } from './cover.js';
 import { companiesSetting, companyPicks } from './companies.js';
 import { checkPeriod } from './pace.js';
 import { isPoKey } from './po-key.js';
+import { ownForFile, foldValue, slugOf, nameOf, isAttributeKey, ATTRIBUTE_LIMITS, OWN_PREFIX } from './attribute-defs.js';
 import { isEmptyDraft } from './model.js';
 import { ORG_KEY, ORG_FORMAT, storedOrgSettings } from './org-config.js';
 import { layersOf, composeOrg, sensitiveOrgChanges, listKey, newSource, MAX_SOURCES } from './org-merge.js';
@@ -480,6 +481,66 @@ const budgetLinks = {
   },
 };
 
+// ---------------------------------------------------------------- the attributes the user added (1.97)
+
+// Both computers changed one: the newer's name, and every value either offers (an addition is never lost).
+export function combineAttributes(l, r) {
+  if (l.z || r.z || l.x?.kind !== 'list' || r.x?.kind !== 'list') return undefined;
+  const [older, newer] = compareVersions(l, r) <= 0 ? [l, r] : [r, l];
+  const values = new Map();
+  for (const v of [...(newer.x.values || []), ...(older.x.values || [])]) if (!values.has(foldValue(v))) values.set(foldValue(v), v);
+  return { ...newer.x, values: [...values.values()].slice(0, ATTRIBUTE_LIMITS.values) };
+}
+
+// Two attributes given the same name on two computers: the same one keeps it on both (the smaller key), the other gets a
+// number, or this browser would drop one of them (ownAttributesOf). `defs`: { key: def }, changed here.
+function nameApart(defs) {
+  const keys = Object.keys(defs).sort();
+  const names = new Set();
+  for (const key of keys) {
+    const { name } = defs[key];
+    const free = (n) => !names.has(foldValue(n.en)) && !names.has(foldValue(n.fr)) && !keys.some((k) => k !== key && k === `${OWN_PREFIX}${slugOf(n.en)}`);
+    let kept = name;
+    // Cut to 26: the number must still show in the key made from the name (28 characters at most).
+    for (let n = 2; !free(kept) && n < 100; n += 1) kept = nameOf({ en: `${name.en.slice(0, 26).trim()} ${n}`, fr: `${name.fr.slice(0, 26).trim()} ${n}` });
+    names.add(foldValue(kept.en)).add(foldValue(kept.fr));
+    if (kept !== name) defs[key] = { ...defs[key], name: kept };
+  }
+}
+
+// One item per attribute, by its key: its name, kind and values offered. What POs say of it stays in Talentia, and is
+// never synced. One removed goes from every computer, even where it was changed meanwhile.
+const attributes = {
+  name: 'attributes',
+  keys: [KEYS.attributeDefs],
+  removalWins: true,
+  tombDays: 365,
+  combine: combineAttributes,
+  read(stored) {
+    return { items: Object.fromEntries(ownForFile(stored[KEYS.attributeDefs]).map(({ key, ...def }) => [key, def])) };
+  },
+  write(next, { apply, env }) {
+    const cur = ownForFile(next[KEYS.attributeDefs]);
+    const defs = Object.fromEntries(cur.map((d) => [d.key, d]));
+    const unread = [];
+    let full = false;
+    // Removals first: they make room for the others.
+    for (const [key, v] of Object.entries(apply)) if (v === undefined) delete defs[key];
+    for (const [key, v] of Object.entries(apply)) {
+      if (v === undefined) continue;
+      const def = isMap(v) && isAttributeKey(key) && key.startsWith(OWN_PREFIX) ? ownForFile([{ ...v, key }])[0] : null;
+      if (!def) unread.push(key);
+      else if (!defs[key] && Object.keys(defs).length >= ATTRIBUTE_LIMITS.own) full = true;
+      else defs[key] = def;
+    }
+    if (full) env?.report?.('attributes', 'full');
+    nameApart(defs);
+    const list = Object.values(defs);
+    if (!sameJson(list, cur)) next[KEYS.attributeDefs] = list;
+    return unread;
+  },
+};
+
 // ---------------------------------------------------------------- the user's organization layer
 
 // What the user added on top of their organization's settings themselves (a file or pasted text, never a link's nor a
@@ -571,8 +632,8 @@ const org = {
 
 // In the order written; `LEAVE_OUT` the order they are left out of the synced copy when it is full (the least needed
 // first). Each collection is a category the user will be able to keep on this computer only (1.86).
-export const COLLECTIONS = Object.freeze([prefs, cover, companies, page, notes, followups, owners, rates, periods, renew, marks, templates, drafts, budgetBook, budgetLinks, org]);
-export const LEAVE_OUT = Object.freeze(['drafts', 'budgetLinks', 'budgetBook', 'templates', 'org', 'followups', 'periods', 'rates', 'owners', 'marks', 'renew', 'notes', 'page', 'companies', 'cover', 'prefs']);
+export const COLLECTIONS = Object.freeze([prefs, cover, companies, page, notes, followups, owners, rates, periods, renew, marks, templates, drafts, budgetBook, budgetLinks, attributes, org]);
+export const LEAVE_OUT = Object.freeze(['drafts', 'budgetLinks', 'budgetBook', 'attributes', 'templates', 'org', 'followups', 'periods', 'rates', 'owners', 'marks', 'renew', 'notes', 'page', 'companies', 'cover', 'prefs']);
 export const collectionNamed = (name) => COLLECTIONS.find((c) => c.name === name) || null;
 // Every storage key read or written.
 export const DATA_KEYS = Object.freeze([...new Set(COLLECTIONS.flatMap((c) => c.keys))]);

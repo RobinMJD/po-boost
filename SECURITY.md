@@ -30,7 +30,7 @@ Please report security issues privately, through GitHub's **Report a vulnerabili
 
 ## Known limitations
 
-- Sync between computers (1.85) dates each change with the computer's clock: a computer whose clock is wrong can win (or lose) a change it should not. A deletion is remembered for 90 days (a sent draft, 365): a computer that comes back after longer can bring an item back.
+- Sync between computers (1.85) dates each change with the computer's clock: a computer whose clock is wrong can win (or lose) a change it should not. A deletion is remembered for 90 days (a sent draft or an attribute the user added, 365): a computer that comes back after longer can bring an item back.
 
 - Anyone who may change a purchase order's texts in Talentia and reads PO Boost's public code can write an owner text PO Boost takes as verified (see *Design*). Owners say who looks after a purchase order; they are not an access control. The same goes for attributes (1.97), signed the same way.
 - Talentia cannot lock a text. PO Boost reads a purchase order's attributes before and after each change and merges or asks about what others changed; two people saving in the same instant can still leave only the later change ([details](docs/po-attributes.md#two-people-changing-the-same-po)).

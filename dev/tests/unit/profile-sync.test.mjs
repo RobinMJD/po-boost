@@ -249,7 +249,7 @@ describe('profile sync: the synced copy', () => {
 
 describe('profile sync: what is synced', () => {
   it('never reads or writes what Talentia holds, nor what waits to be written to it', () => {
-    for (const k of [KEYS.listSnapshot, KEYS.listSnapshotFull, KEYS.exportCache, 'companionExportCache', 'listSnapshotFull', KEYS.people, KEYS.receipts, KEYS.ledger, KEYS.serviceOutbox, 'poLinkPending', 'poLinkCache', 'poOwnerCache', 'companyChoices']) {
+    for (const k of [KEYS.listSnapshot, KEYS.listSnapshotFull, KEYS.exportCache, 'companionExportCache', 'listSnapshotFull', KEYS.people, KEYS.receipts, KEYS.ledger, KEYS.serviceOutbox, 'poLinkPending', 'poLinkCache', 'poOwnerCache', 'companyChoices', KEYS.attributeCache, KEYS.attributeWaiting]) {
       assert.ok(!DATA_KEYS.includes(k), k);
     }
     assert.deepEqual([...LEAVE_OUT].sort(), COLLECTIONS.map((c) => c.name).sort());
@@ -284,6 +284,64 @@ describe('profile sync: what is synced', () => {
     assert.equal(book.read(old), null);
     assert.deepEqual(Object.keys(book.read({ ...old, budgetBook: { v: 1, lines: [{ id: 'Run' }], converted: { lines: 7 } } }).items), ['run']);
     assert.deepEqual(book.read({}).items, {});
+  });
+
+  const own = (key, name, more = {}) => ({ key, name: { en: name, fr: name }, kind: 'text', multiple: false, values: [], ...more });
+  const list = (key, name, values) => own(key, name, { kind: 'list', values });
+
+  it('the attributes the user added, one item each; one that cannot be read leaves the one here as it is (1.97)', () => {
+    const col = collectionNamed('attributes');
+    const next = { [KEYS.attributeDefs]: [list('x-site', 'Site', ['North']), own('x-buyer', 'Buyer', { kind: 'person' })] };
+    const { items } = col.read(next);
+    assert.deepEqual(Object.keys(items), ['x-site', 'x-buyer']);
+    assert.ok(!('key' in items['x-site']));
+    const kept = col.write(next, { apply: { 'x-buyer': undefined, 'x-site': { name: { en: 'Site' }, kind: 'from-later' }, 'x-ref': items['x-buyer'], team: items['x-site'] }, env: {} });
+    assert.deepEqual(kept.sort(), ['team', 'x-site']);
+    assert.deepEqual(Object.keys(col.read(next).items), ['x-site', 'x-ref']);
+    assert.deepEqual(col.read(next).items['x-site'].values, items['x-site'].values);
+  });
+
+  it('an attribute removed on one computer stays removed, even changed later on another; added again after, it is kept (1.97)', () => {
+    const rule = collectionNamed('attributes');
+    const v = { name: { en: 'Site', fr: 'Site' }, kind: 'text' };
+    const base = mergeCollection({ ledger: side('dA', 'attributes', { 'x-site': v }), values: { 'x-site': v }, remote: {}, rule, device: 'dA' });
+    const edited = { ...v, name: { en: 'Place', fr: 'Lieu' } };
+    const ledger = stamp({ attributes: base.ledger }, { attributes: { items: { 'x-site': edited } } }, { now: T0 + 5 * H, device: 'dA' }).ledger.attributes;
+    const r = mergeCollection({ ledger, values: { 'x-site': edited }, remote: { 'x-site': { t: T0 + H, d: 'dB', z: 1 } }, rule, device: 'dA' });
+    assert.deepEqual(r.apply, { 'x-site': undefined });
+    assert.equal(r.items['x-site'].z, 1);
+    assert.ok(r.items['x-site'].t > T0 + 5 * H);
+    // The other way round: removed here, changed later there.
+    const gone = stamp({ attributes: base.ledger }, { attributes: { items: {} } }, { now: T0 + H, device: 'dA' }).ledger.attributes;
+    const back = mergeCollection({ ledger: gone, values: {}, remote: { 'x-site': { t: T0 + 5 * H, d: 'dB', x: edited } }, rule, device: 'dA' });
+    assert.deepEqual(back.apply, {});
+    assert.equal(back.items['x-site'].z, 1);
+    // Added again once the removal is known.
+    const again = stamp({ attributes: r.ledger }, { attributes: { items: { 'x-site': v } } }, { now: T0 + 9 * H, device: 'dA' }).ledger.attributes;
+    const added = mergeCollection({ ledger: again, values: { 'x-site': v }, remote: r.items, rule, device: 'dA' });
+    assert.deepEqual(added.items['x-site'].x, v);
+    // Other collections: the newest still wins.
+    assert.deepEqual(mergeCollection({ ledger, values: { 'x-site': edited }, remote: { 'x-site': { t: T0 + H, d: 'dB', z: 1 } }, device: 'dA' }).apply, {});
+  });
+
+  it('a list changed on two computers keeps the values of both, and the newer name (1.97)', () => {
+    const { combine } = collectionNamed('attributes');
+    const at = (t, name, values, kind = 'list') => ({ t, d: `d${t}`, x: { name: { en: name, fr: name }, kind, values } });
+    const [l, r] = [at(1, 'Site', ['North', 'East']), at(2, 'Place', ['north', 'West'])];
+    for (const got of [combine(l, r), combine(r, l)]) assert.deepEqual([got.name.en, got.values], ['Place', ['north', 'West', 'East']]);
+    assert.equal(combine(l, at(3, 'Site', [], 'text')), undefined);
+  });
+
+  it('two attributes given the same name: the same one is renamed whatever their order (1.97)', () => {
+    const col = collectionNamed('attributes');
+    for (const [here, there] of [['x-area', 'x-site'], ['x-site', 'x-area']]) {
+      const next = { [KEYS.attributeDefs]: [own(here, 'Site')] };
+      const { key, ...def } = own(there, 'Site');
+      col.write(next, { apply: { [key]: def }, env: {} });
+      const { items } = col.read(next);
+      assert.equal(Object.keys(items).length, 2);
+      assert.deepEqual([items['x-area'].name.en, items['x-site'].name.en], ['Site 2', 'Site']);
+    }
   });
 
   it('names a computer by its browser and system only', () => {
