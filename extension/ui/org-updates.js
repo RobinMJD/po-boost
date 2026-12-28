@@ -6,6 +6,7 @@ import { openModal, busyClick, toast } from './components.js';
 import { t, getLanguage } from '../lib/i18n.js';
 import { INSECURE } from '../org.js';
 import { ORG_KEY, storedOrgSettings, shownLink, sameFile } from '../lib/org-config.js';
+import { contactLabel } from '../lib/org-contact.js';
 import { readUserKey } from '../lib/org-envelope.js';
 import { linksOf, LINKS_KEY } from '../lib/org-refresh.js';
 import { withoutLink, promptShown, PROMPTS_KEY } from '../lib/org-prompts.js';
@@ -89,16 +90,17 @@ export async function reviewUpdates(org, { review = () => {}, key = null } = {})
     return undefined;
   }
   const said = failures.map((f) => `${t('org.updateFailed', { source: sourceLabel(f.source) })} ${f.problems.map(problemText).join(' ')}`);
-  const ask = failures.some((f) => f.problems.some(accessLost)) ? contactButton(org) : null;
+  const ask = failures.some((f) => f.problems.some(accessLost)) ? contactButton(org, { need: 'link' }) : null;
   toast([failures.length < Math.max(1, reads.length) ? t('org.upToDate') : null, ...said].filter(Boolean).join(' '), said.length ? 'bad' : 'info', said.length ? 9000 : 5000,
-    ask ? { action: { label: t('orgl.contact'), testId: 'org-toast-contact', run: () => ask.click() } } : {});
+    ask ? { action: { label: contactLabel(org.contact), testId: 'org-toast-contact', run: () => ask.click() } } : {});
   return undefined;
 }
 
 // Who to ask: the owner's own contact when the settings give one, else said in words.
-const askText = (org) => t(org?.contact ? 'cfg.ask.contact' : 'cfg.ask');
+const askText = (org) => (org?.contact ? t('cfg.ask.contact', { button: contactLabel(org.contact) }) : t('cfg.ask'));
 
-const askLink = (org) => t(org?.contact ? 'cfg.none.askContact' : 'cfg.none.ask');
+const askLink = (org) => (org?.contact ? t('cfg.none.askContact', { button: contactLabel(org.contact) }) : t('cfg.none.ask'));
+const keyNeed = (record) => (record.keys.length ? 'key' : 'keyFirst');
 
 // The settings at a link need another key than the one kept (or a first one, encrypted since): why, what happens without
 // it, and the field.
@@ -132,7 +134,7 @@ export function openKeyDialog(org, { source, record }) {
       h('div', { class: 'field' }, h('label', { for: 'org-key-input' }, t('cfg.key.label')), input, h('div', { class: 'help', id: 'org-key-help' }, `${t('cfg.key.help')} ${askText(org)}`)),
       problem,
       h('p', { class: 'wl-foot' }, icon('lock', { size: 14 }), h('span', null, t('cfg.key.kept')))),
-    footer: [h('button', { type: 'button', class: 'btn', 'data-testid': 'org-key-later', onclick: () => m.close() }, t('cfg.later')), contactButton(org), save].filter(Boolean),
+    footer: [h('button', { type: 'button', class: 'btn', 'data-testid': 'org-key-later', onclick: () => m.close() }, t('cfg.later')), contactButton(org, { need: keyNeed(record) }), save].filter(Boolean),
   });
   input.focus();
   // Asked for by the user or not, it is not asked again by a popup right after.
@@ -157,7 +159,7 @@ export function openLinkPrompt(org, { kind, links, link = '' }) {
     content: h('div', { class: 'org-ask' }, h('p', { class: 'upd-text' }, text), h('p', { class: 'upd-text' }, kind === 'none' ? askLink(org) : t(`cfg.${kind}.impact`))),
     footer: [
       h('button', { type: 'button', class: 'btn', 'data-testid': 'org-prompt-later', onclick: () => m.close() }, t('cfg.later')),
-      kind === 'none' ? act : null, kind === 'none' ? contactButton(org, { cls: 'btn primary' }) : null, kind === 'none' ? null : act,
+      kind === 'none' ? act : null, kind === 'none' ? contactButton(org, { cls: 'btn primary', need: 'first' }) : null, kind === 'none' ? null : act,
     ].filter(Boolean),
   });
   return m;
@@ -190,6 +192,10 @@ export function linksBlock(org) {
   const draw = () => {
     const list = linksWithState(org);
     const next = stampOf(linkState().nextAt);
+    // Beside "Refresh now", unless a problem or the note below has it.
+    const locked = list.find(({ record }) => record?.need === 'key');
+    const beside = list.some(({ record }) => !record?.need && accessLost(record?.problem)) ? null
+      : contactButton(org, { testId: 'org-links-contact', need: locked ? keyNeed(locked.record) : 'other' });
     el.replaceChildren(...list.map(({ source, record }) => {
       const need = record?.need || '';
       // Not the same link with another access: both would read the same.
@@ -204,14 +210,14 @@ export function linksBlock(org) {
           fact('checked', t('cfg.checkedAt'), stampOf(record?.checkedAt) || t('cfg.never')),
           next && record ? fact('next', t('cfg.nextAt'), next) : null),
         record?.problem ? h('div', { class: `banner ${need === 'confirm' ? 'info' : 'warn'}`, 'data-testid': 'org-link-problem' }, icon(need === 'confirm' ? 'info' : 'alert'),
-          h('span', { class: 'grow' }, need === 'key' && record.keys.length ? t('cfg.newKey.short') : problemKept(record.problem), moving ? ` ${t('cfg.moving', { url: moving })}` : ''), act || (accessLost(record.problem) ? contactButton(org, { testId: 'org-link-contact', cls: 'btn sm' }) : null)) : null);
+          h('span', { class: 'grow' }, need === 'key' && record.keys.length ? t('cfg.newKey.short') : problemKept(record.problem), moving ? ` ${t('cfg.moving', { url: moving })}` : ''), act || (accessLost(record.problem) ? contactButton(org, { testId: 'org-link-contact', cls: 'btn sm', need: 'link' }) : null)) : null);
     }), ...(list.length ? [h('p', { class: 'help', 'data-testid': 'org-links-note' }, t('cfg.auto'))] : []),
     // A service's page is read again too, only when asked.
-    ...(readableSources(org).length ? [h('div', { class: 'bk-actions' }, refreshButton(org))] : []),
+    ...(readableSources(org).length ? [h('div', { class: 'bk-actions' }, refreshButton(org), beside)] : []),
     ...(givenLink(org) ? [h('div', { class: 'banner info', 'data-testid': 'org-given' }, icon('info'),
       h('span', { class: 'grow' }, h('b', null, t('cfg.given.title')), ' ', t('cfg.given.text', { host: hostOf(givenLink(org)) })),
       h('button', { type: 'button', class: 'btn sm', 'data-testid': 'org-given-go', onclick: () => useGiven(org, givenLink(org)) }, t('cfg.given.go')))]
-      : withoutLink(org) ? [h('div', { class: 'banner info', 'data-testid': 'org-no-link' }, icon('info'), h('span', { class: 'grow' }, h('b', null, t('cfg.none.title')), ' ', t('cfg.none.note'), ' ', askLink(org)), contactButton(org, { cls: 'btn sm' }))] : []));
+      : withoutLink(org) ? [h('div', { class: 'banner info', 'data-testid': 'org-no-link' }, icon('info'), h('span', { class: 'grow' }, h('b', null, t('cfg.none.title')), ' ', t('cfg.none.note'), ' ', askLink(org)), contactButton(org, { cls: 'btn sm', need: 'first' }))] : []));
   };
   draw();
   let shown = false;

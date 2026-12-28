@@ -48,7 +48,7 @@ function openNotice(org, missing) {
           h('span', { class: 'muted' }, t(`orgst.${x.id}.miss`)))))),
       h('p', { class: 'upd-text', 'data-testid': 'org-notice-advice' }, links.length ? `${t('orgn.checkFirst')} ` : '', t(org.contact ? 'orgn.adviceContact' : 'orgn.advice'), toAsk(org) ? ` ${t('orgn.adviceLink')}` : ''),
       h('p', { class: 'help' }, t('orgn.where'))),
-    footer: [close, contactButton(org), open, check].filter(Boolean),
+    footer: [close, contactButton(org, { need: 'missing', missing: missing.map((x) => x.id), link: toAsk(org) }), open, check].filter(Boolean),
   });
 }
 

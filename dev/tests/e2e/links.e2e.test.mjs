@@ -12,6 +12,7 @@ import { checkFile } from '../../../extension/lib/org-publish.js';
 import { openPoBoost, otherWays, until } from '../helpers/e2e.mjs';
 
 const PATH = '/settings/po-boost.json';
+const TEAMS = 'https://teams.microsoft.com/l/chat/0/0?users=settings%40example.com';
 const NEW_PATH = '/settings/v2/po-boost.json';
 const SERVICE = {
   id: 'example-tracker', name: { en: 'Example tracker', fr: 'Suivi exemple' }, origin: 'https://tracker.example.com', manifest: '/po-boost/manifest.json',
@@ -181,7 +182,11 @@ test('the key changed: nothing asked when the next one came with the settings; e
   await popup.waitFor({ timeout: 20000 });
   assert.match(await popup.innerText(), /were encrypted with a new key/);
   assert.match(await popup.getByTestId('org-key-impact').innerText(), /keeps working with your current settings, but they no longer update/);
-  assert.match(await popup.getByTestId('org-contact').getAttribute('href'), /^mailto:settings@example\.com/);
+  const mail = popup.getByTestId('org-contact');
+  assert.equal((await mail.innerText()).trim(), 'Send an e-mail');
+  const sent = decodeURIComponent(await mail.getAttribute('href'));
+  assert.match(sent, /^mailto:settings@example\.com\?subject=PO Boost: new key needed&body=Hello,\r\n\r\nMy key .*settings revision 6$/s);
+  assert.ok(!sent.includes(mock.url) && !/POB1|ACME|http/.test(sent), 'neither the link, a key nor a name');
   await popup.getByTestId('org-key-input').fill(first.user);
   await popup.getByTestId('org-key-save').click();
   await popup.getByTestId('org-key-problem').waitFor();
@@ -262,6 +267,7 @@ test('a link that holds an access: never shown whole; one that ran out says who 
   assert.match(await problem.getByTestId('org-link-contact').getAttribute('href'), /^mailto:settings@example\.com/);
   await card.getByTestId('org-check-updates').click();
   await app.getByTestId('org-toast-contact').waitFor();
+  assert.equal((await app.getByTestId('org-toast-contact').innerText()).trim(), 'Send an e-mail');
   await hidden('the failure');
   await paste(one);
   await setup.getByTestId('setup-problem-contact').waitFor();
@@ -297,6 +303,24 @@ test('the owner\'s page: keys made and saved, the file encrypted, checked and sa
   const owner = await readOwnerKey(ownerFile);
   const user = (await page.getByTestId('publish-user-key').inputValue()).replace(/\s/g, '');
   assert.equal(user, owner.key.user);
+  // The contact: the e-mail address in use, then a Teams chat with the same person; a try opens what the users' button will.
+  const typed = page.getByTestId('publish-f-contact');
+  const does = page.getByTestId('publish-contact-does');
+  assert.equal(await typed.inputValue(), 'settings@example.com');
+  assert.match(await does.innerText(), /“Send an e-mail” button starts an e-mail to settings@example\.com/);
+  await page.getByTestId('publish-contact-teams').focus();
+  await app.keyboard.press('Enter');
+  assert.equal(await page.getByTestId('publish-contact-teams').evaluate((el) => el === document.activeElement && el.getAttribute('aria-pressed')), 'true');
+  assert.equal(await typed.inputValue(), 'settings@example.com');
+  await typed.fill('nobody');
+  assert.equal(await does.isVisible(), false);
+  await page.getByTestId('publish-check').click();
+  assert.match(await page.getByTestId('publish-problems').innerText(), /not a person’s address, or a link to a Teams chat/);
+  await typed.fill('settings@example.com');
+  assert.match(await does.innerText(), /“Contact on Teams” button opens a Teams chat with settings@example\.com/);
+  const tried = await page.getByTestId('publish-contact-try').evaluate((a) => [a.href, a.target, a.rel]);
+  assert.ok(tried[0].startsWith(`${TEAMS}&message=Hello.%20My%20configuration%20link`));
+  assert.deepEqual(tried.slice(1), ['_blank', 'noopener noreferrer']);
   await page.getByTestId('publish-check').click();
   await page.getByTestId('publish-ready').waitFor();
   const [saved] = await Promise.all([app.waitForEvent('download'), page.getByTestId('publish-save').click()]);
@@ -305,6 +329,7 @@ test('the owner\'s page: keys made and saved, the file encrypted, checked and sa
   assert.equal(text.includes('ACME'), false);
   const read = await checkFile(text, { keys: [user], insecure: true });
   assert.equal(read.problems, undefined);
+  assert.equal(read.settings.contact, TEAMS);
   // The owner's own keys are never kept by PO Boost.
   const all = JSON.stringify(await app.evaluate(() => chrome.storage.local.get(null)));
   assert.equal(all.includes(user) || all.includes(JSON.stringify(JSON.parse(ownerFile).sign)), false);
@@ -320,6 +345,7 @@ test('the owner\'s page: keys made and saved, the file encrypted, checked and sa
   await setup.getByTestId('setup-next').click();
   await setup.getByTestId('setup-review').waitFor();
   assert.match(await setup.getByTestId('setup-s-from').innerText(), /11/);
+  assert.equal((await setup.getByTestId('setup-r-contact').textContent()).trim(), 'Teams chat with settings@example.com');
   await setup.getByTestId('setup-keep').click();
   assert.deepEqual(scriptErrors, []);
 });
@@ -330,7 +356,7 @@ test('settings from a file: told to ask for the link, once, never right after an
   const setup = app.getByTestId('setup');
   await otherWays(setup);
   // An encrypted file asks for the key too, used once: a file does not update by itself.
-  await setup.getByTestId('setup-file-input').setInputFiles({ name: 'acme.json', mimeType: 'application/json', buffer: Buffer.from(await sealSettings(JSON.stringify(settings({ revision: 12 })), [third.owner])) });
+  await setup.getByTestId('setup-file-input').setInputFiles({ name: 'acme.json', mimeType: 'application/json', buffer: Buffer.from(await sealSettings(JSON.stringify(settings({ revision: 12, contact: TEAMS })), [third.owner])) });
   await setup.getByTestId('setup-key').fill(third.user);
   await setup.getByTestId('setup-next').click();
   await setup.getByTestId('setup-review').waitFor();
@@ -340,6 +366,7 @@ test('settings from a file: told to ask for the link, once, never right after an
   await connected();
   card = await openCard();
   assert.match(await card.getByTestId('org-no-link').innerText(), /do not update by themselves/);
+  assert.equal((await card.getByTestId('org-contact').last().textContent()).trim().includes('teams.microsoft.com'), false);
   assert.equal(await card.getByTestId('org-check-updates').count(), 0);
   assert.equal(JSON.stringify(await app.evaluate(() => chrome.storage.local.get(null))).includes(third.user), false, 'its key not kept');
 
@@ -355,7 +382,11 @@ test('settings from a file: told to ask for the link, once, never right after an
   await start({ at: Date.now() - 25 * 3600e3, shown: {} });
   await none.waitFor({ timeout: 20000 });
   assert.equal(await app.getByTestId('org-notice').count(), 0, 'one popup at a time');
-  assert.match(await none.getByTestId('org-contact').getAttribute('href'), /^mailto:/);
+  assert.match(await none.innerText(), /use the “Contact on Teams” button/);
+  const chat = await none.getByTestId('org-contact').evaluate((a) => [a.textContent.trim(), a.href, a.target, a.rel]);
+  assert.ok(chat[1].startsWith(`${TEAMS}&message=`));
+  assert.match(new URL(chat[1]).searchParams.get('message'), /^Hello\. .* came without a configuration link\. .*settings revision 12\)$/);
+  assert.deepEqual([chat[0], ...chat.slice(2)], ['Contact on Teams', '_blank', 'noopener noreferrer']);
   await none.getByTestId('org-prompt-later').click();
   const { orgPrompts } = await stored('orgPrompts');
   assert.ok(orgPrompts.shown.none > Date.now() - 60e3, 'its date kept: not again for 30 days');

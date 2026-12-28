@@ -129,10 +129,10 @@ const fileKeyOf = (link) => {
 };
 export const sameFile = (a, b) => a === b || (fileKeyOf(a) !== '' && fileKeyOf(a) === fileKeyOf(b));
 
-// Who to ask about the settings (1.96): an e-mail address, or an https page or chat. Null when not given.
+// Who to ask about the settings (1.96, lib/org-contact.js): an e-mail address, a Teams chat, or an https page. Null when not given.
 function contactOf(raw, problems) {
   if (raw == null || raw === '') return null;
-  const value = text(raw, 500);
+  const value = text(raw, 2000);
   if (value && contactHref(value)) return value;
   problems.push({ key: 'org.err.contact', path: 'contact' });
   return null;

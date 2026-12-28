@@ -14,6 +14,7 @@ import {
 } from '../lib/org-config.js';
 import { MAX_SEALED_BYTES, readUserKey } from '../lib/org-envelope.js';
 import { LAYERS_KEY, LINKS_KEY, readContent, linksAfter, linksOf, loadedRecord, recordFor, linkOrigins } from '../lib/org-refresh.js';
+import { contactShown } from '../lib/org-contact.js';
 import { orgStatus } from '../lib/org-status.js';
 import { INSECURE } from '../org.js';
 import { patternOf } from '../lib/host-access.js';
@@ -174,7 +175,7 @@ export function openSetup({
   const stepTitle = (text, sub) => [h('h3', { class: 'setup-step-title', tabindex: '-1', 'data-testid': 'setup-step-title' }, text), sub ? h('p', { class: 'muted setup-step-sub' }, sub) : null];
 
   // `list` has a link that gives access no more: who can give another.
-  const askNewLink = (list) => (list.some(accessLost) ? contactButton(using, { testId: 'setup-problem-contact', cls: 'btn sm' }) : null);
+  const askNewLink = (list) => (list.some(accessLost) ? contactButton(using, { testId: 'setup-problem-contact', cls: 'btn sm', need: 'link' }) : null);
   const problemsBox = () => (problems.length ? h('div', { class: 'banner bad setup-problems', role: 'alert', 'data-testid': 'setup-problems' }, icon('alert'),
     problems.length === 1 ? h('span', { class: 'grow' }, using ? problemKept(problems[0]) : problemText(problems[0])) : h('ul', { class: 'grow' }, ...problems.map((p) => h('li', null, problemText(p)))),
     askNewLink(problems)) : null);
@@ -255,7 +256,7 @@ export function openSetup({
         h('summary', { 'data-testid': 'setup-other-toggle' }, icon('chevronRight', { size: 16 }), h('span', null, h('b', null, t('cfg.other')), ' ', h('span', { class: 'muted' }, t('cfg.other.text')))),
         file, pasteWay,
         way('manual', 'edit', t('setup.manual.text'), h('button', { type: 'button', class: 'btn', 'data-testid': 'setup-choice-myself', disabled: busy, onclick: () => go('manual') }, t('setup.manual.btn')))),
-      h('p', { class: 'wl-foot', 'data-testid': 'setup-foot' }, icon('info', { size: 14 }), h('span', null, t('setup.foot')), askNewLink(problems) ? null : contactButton(using, { testId: 'setup-contact', cls: 'link-btn' })));
+      h('p', { class: 'wl-foot', 'data-testid': 'setup-foot' }, icon('info', { size: 14 }), h('span', null, t('setup.foot')), askNewLink(problems) ? null : contactButton(using, { testId: 'setup-contact', cls: 'link-btn', need: withoutLink(using) ? 'first' : 'other' })));
   }
 
   // "ACME, revision 4" for settings read.
@@ -774,7 +775,7 @@ export function orgRows(s, { ids, before = null } = {}) {
     h('div', { class: `v${sub ? ' sub' : ''}${changed ? ' changed' : ''}${changed && sensitive ? ' sensitive' : ''}`, 'data-testid': `${ids}${id}`, 'data-changed': changed ? 'true' : null }, v, from ? fromChip(s, from) : null));
   const differs = (a, b) => !!before && (a || '') !== (b || '');
   if (s.name || before?.name) row(t('org.k.name'), s.name || '—', 'name', { changed: differs(s.name, before?.name), from: 'name' });
-  if (s.contact || before?.contact) row(t('cfg.part.contact'), s.contact || '—', 'contact', { changed: differs(s.contact, before?.contact) });
+  if (s.contact || before?.contact) row(t('cfg.part.contact'), contactShown(s.contact) || '—', 'contact', { changed: differs(s.contact, before?.contact) });
   row(t('org.k.talentia'), s.talentia.url, 'talentia', { changed: differs(s.talentia.url, before?.talentia?.url), sensitive: true, from: 'talentia' });
   row(t('org.k.signIn'), s.talentia.signInName, 'signin', { changed: differs(s.talentia.signInName, before?.talentia?.signInName) });
   row(t('org.k.vdoc'), s.vdoc ? s.vdoc.url : t('org.vdocNone'), 'vdoc', { changed: differs(s.vdoc?.url, before?.vdoc?.url), sensitive: true, from: 'vdoc' });

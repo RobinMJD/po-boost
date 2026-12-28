@@ -3155,6 +3155,10 @@ textarea.input.setup-paste { width: 100%; height: auto; min-height: 64px; margin
 .publish-card .setup-vdoc .field { margin-top: 10px; }
 .publish-card .setup-action .icon { vertical-align: -2px; }
 .publish-grid { display: grid; grid-template-columns: 140px minmax(0, 1fr); gap: 12px 16px; }
+.publish-contact { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 10px; }
+.publish-contact-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.publish-contact-does { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0; }
+.publish-contact-does[hidden] { display: none; }
 .publish-keys { display: flex; flex-direction: column; gap: 12px; padding: 0; list-style: none; }
 .publish-key { padding: 14px 16px; border: 1px solid var(--border); border-radius: var(--radius); }
 .publish-key-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px; }

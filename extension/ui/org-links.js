@@ -3,7 +3,8 @@
 import { h, icon } from './dom.js';
 import { t } from '../lib/i18n.js';
 import { INSECURE } from '../org.js';
-import { ORG_KEY, storedOrgSettings, settingsLinkOf, sameFile, contactHref } from '../lib/org-config.js';
+import { ORG_KEY, storedOrgSettings, settingsLinkOf, sameFile } from '../lib/org-config.js';
+import { readContact, contactLabel, contactLink, contactText, CONTACT_ICONS } from '../lib/org-contact.js';
 import { createOrgRefresh, linksOf, linksUsed, originsInUse, readUrl, recordFor, LINKS_KEY } from '../lib/org-refresh.js';
 import { patternOf, reconcileOrigins } from '../lib/host-access.js';
 import { todayIso } from '../lib/format.js';
@@ -138,10 +139,16 @@ export const accessLost = (p) => p?.key === 'org.err.signIn';
 // The same, where nothing else says that the settings in use are kept.
 export const problemKept = (p) => [problemText(p), accessLost(p) ? t('org.err.kept') : ''].filter(Boolean).join(' ');
 
-// The owner's own contact, when the settings give one: a button, or null.
-export function contactButton(org, { testId = 'org-contact', cls = 'btn' } = {}) {
-  const href = contactHref(org?.contact);
-  return href ? h('a', { class: cls, href, 'data-testid': testId, ...(href.startsWith('https:') ? { target: '_blank', rel: 'noopener noreferrer' } : {}) }, icon('send', { size: 16 }), t('orgl.contact')) : null;
+// The owner's own contact, when the settings give one: a button (an e-mail, a Teams chat or a page), or null. `need`: what the
+// text ready to send asks for (lib/org-contact.js contactText); `missing`: the ids of the settings not set up.
+export function contactButton(org, { testId = 'org-contact', cls = 'btn', need = 'other', missing = [], link = false } = {}) {
+  const contact = readContact(org?.contact);
+  if (!contact) return null;
+  const text = contactText({ need, missing: missing.map((id) => t(`orgst.${id}.name`)), link, version: appVersion(), revision: org.revision });
+  return h('a', {
+    class: cls, href: contactLink(org.contact, text), 'data-testid': testId, 'data-kind': contact.kind,
+    ...(contact.kind === 'mail' ? {} : { target: '_blank', rel: 'noopener noreferrer' }),
+  }, icon(CONTACT_ICONS[contact.kind], { size: 16 }), contactLabel(org.contact));
 }
 
 // ---------------------------------------------------------------- settings saved by this page

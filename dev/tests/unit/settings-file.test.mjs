@@ -20,20 +20,25 @@ test('the command line: keys, a file for the present and the next key, checked w
     const file = (name, kind) => at(files.find((f) => f.startsWith(`${name}-${kind}`)));
     await writeFile(at('settings.json'), JSON.stringify(SETTINGS));
     said.push(await settingsFile(['seal', '--in', at('settings.json'), '--owner', file('one', 'owner'), '--next', file('two', 'owner'), '--link', 'https://next.example.test/s.json?sig=made-up-one', '--revision', '4', '--contact', 'owner@example.com', '--out', at('sealed.json')]));
-    assert.match(said[2], /encrypted and signed, ACME, revision 4, moves the users to https:\/\/next\.example\.test\/s\.json\?…, gives the users their next key$/);
+    assert.match(said[2], /encrypted and signed, ACME, revision 4, moves the users to https:\/\/next\.example\.test\/s\.json\?…, gives the users their next key\nThe “Send an e-mail” button starts an e-mail to owner@example\.com/);
     const published = await readFile(at('sealed.json'), 'utf8');
     assert.equal(sealedOf(published).envelope.keys.length, 2);
     assert.doesNotMatch(published, /ACME|talentiacloud|example\.com/);
     for (const name of ['one', 'two']) assert.match(await settingsFile(['check', '--in', at('sealed.json'), '--key', file(name, 'users')]), /ACME, revision 4/);
-    await assert.rejects(settingsFile(['check', '--in', at('sealed.json')]));
+    await assert.rejects(settingsFile(['check', '--in', at('sealed.json')]), /key does not open/);
     assert.doesNotMatch(said.join('\n'), /POB1/);
     // Cut over to the second key alone: the first one opens it no more.
     await settingsFile(['seal', '--in', at('sealed.json'), '--owner', file('two', 'owner'), '--out', at('later.json')]);
-    await assert.rejects(settingsFile(['check', '--in', at('later.json'), '--key', file('one', 'users')]));
+    await assert.rejects(settingsFile(['check', '--in', at('later.json'), '--key', file('one', 'users')]), /key does not open/);
     // In clear: what PO Boost does not know stays, and no next key may be in it.
     await settingsFile(['clear', '--in', at('settings.json'), '--out', at('clear.json')]);
     assert.deepEqual(JSON.parse(await readFile(at('clear.json'), 'utf8')).later, { kept: true });
     await assert.rejects(settingsFile(['clear', '--in', at('settings.json'), '--next', file('two', 'owner'), '--out', at('x.json')]));
+    // A Teams chat made from a person's address; what is not one is refused in words.
+    await settingsFile(['clear', '--in', at('settings.json'), '--contact', 'teams:settings@example.com', '--out', at('teams.json')]);
+    assert.match(await settingsFile(['check', '--in', at('teams.json')]), /\nThe “Contact on Teams” button opens a Teams chat with settings@example\.com/);
+    await assert.rejects(settingsFile(['clear', '--in', at('settings.json'), '--contact', 'teams:nobody', '--out', at('x.json')]), /not a person’s address, or a link to a Teams chat/);
+    assert.match(await settingsFile(['check', '--in', at('clear.json')]), /no contact$/);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

@@ -10,7 +10,8 @@ import { INSECURE } from '../org.js';
 import { exportOrgSettings } from '../lib/org-config.js';
 import { createKeys, readOwnerKey, readUserKey, MAX_SEALED_BYTES } from '../lib/org-envelope.js';
 import { openToEdit, prepareSettings } from '../lib/org-publish.js';
-import { problemText } from '../ui/org-links.js';
+import { readContact, contactFrom, contactDoes, contactLink, contactText, typedContact, CONTACT_ICONS } from '../lib/org-contact.js';
+import { problemText, appVersion } from '../ui/org-links.js';
 
 const FILE_NAME = 'po-boost-settings.json';
 
@@ -19,7 +20,9 @@ export function renderPublish(ctx, root) {
   // The settings to publish: { raw, from } ; an encrypted file waiting for its key: { name, text }.
   let start = null;
   let locked = null;
-  let form = { revision: '', contact: '', link: '' };
+  let form = { revision: '', link: '' };
+  // The contact as typed, each kind with its own text: going from one to another loses nothing.
+  let contact = { kind: 'mail', mail: '', teams: '', page: '' };
   let mode = 'sealed';
   let owners = []; // readOwnerKey's, the users' present key first
   let next = ''; // the id of the pair whose key the users are to hold next
@@ -37,7 +40,9 @@ export function renderPublish(ctx, root) {
     start = { raw, from };
     locked = null;
     // The next revision: PO Boost never puts an older one in use on its own.
-    form = { revision: String(Number.isInteger(raw.revision) ? raw.revision + 1 : 1), contact: raw.contact || '', link: raw.updates?.link || '' };
+    form = { revision: String(Number.isInteger(raw.revision) ? raw.revision + 1 : 1), link: raw.updates?.link || '' };
+    const { kind, text } = typedContact(raw.contact);
+    contact = { kind, mail: '', teams: '', page: '', [kind]: text };
     moving = !!form.link;
     problems = { at: '', list: [] };
     made = null;
@@ -102,9 +107,11 @@ export function renderPublish(ctx, root) {
     if (!start) return say('make', [{ key: 'pub.err.start' }]);
     if (mode === 'sealed' && !owners.length) return say('make', [{ key: 'pub.err.keys' }]);
     if (form.revision && !/^\d{1,9}$/.test(form.revision.trim())) return say('make', [{ key: 'org.err.revision' }]);
+    const reach = contactFrom(contact.kind, contact[contact.kind]);
+    if (reach.problem) return say('make', [reach.problem]);
     const sealed = mode === 'sealed';
     const got = await prepareSettings(start.raw, {
-      contact: form.contact.trim(), revision: form.revision.trim() ? Number(form.revision) : '', link: moving ? form.link.trim() : '',
+      contact: reach.value, revision: form.revision.trim() ? Number(form.revision) : '', link: moving ? form.link.trim() : '',
       owners: sealed ? owners : [], next: sealed ? owners.find((o) => o.id === next) || null : null, insecure: INSECURE,
     });
     if (got.problems) return say('make', got.problems);
@@ -140,11 +147,44 @@ export function renderPublish(ctx, root) {
         h('span', { class: 'grow' }, h('b', null, start.raw.name || t('cfg.noName')), start.raw.revision != null ? `, ${t('cfg.revision', { n: start.raw.revision })}` : '', ` (${start.from || t('pub.start.inUse')})`)) : null);
   }
 
+  // Who the users' contact button reaches: an e-mail address, a Teams chat or a page, what the button will do, and a try.
+  function contactField() {
+    const { kind } = contact;
+    const does = h('p', { class: 'help publish-contact-does', 'data-testid': 'publish-contact-does', 'aria-live': 'polite' });
+    const show = () => {
+      const { value, problem } = contactFrom(kind, contact[kind]);
+      const known = value ? readContact(value) : null;
+      does.hidden = !!problem;
+      does.replaceChildren(...(problem ? [] : [h('span', null, contactDoes(value)), known ? h('a', {
+        class: 'btn sm', 'data-testid': 'publish-contact-try',
+        href: contactLink(value, contactText({ need: 'link', version: appVersion(), revision: form.revision.trim() })),
+        ...(known.kind === 'mail' ? {} : { target: '_blank', rel: 'noopener noreferrer' }),
+      }, icon(CONTACT_ICONS[known.kind], { size: 14 }), t('pub.contact.try')) : null].filter(Boolean)));
+    };
+    const choose = (id) => {
+      // A person's address does for both.
+      if (id !== 'page' && !contact[id] && readContact(contact[kind])?.kind === 'mail') contact[id] = contact[kind];
+      contact.kind = id;
+      made = null;
+      draw();
+      page.querySelector(`[data-testid="publish-contact-${id}"]`)?.focus();
+    };
+    const el = h('div', { class: 'publish-contact', role: 'group', 'aria-labelledby': 'publish-contact-title', 'data-testid': 'publish-contact' },
+      h('div', { class: 'publish-contact-head' }, h('b', { id: 'publish-contact-title' }, t('pub.f.contact')),
+        h('div', { class: 'seg', role: 'group', 'aria-labelledby': 'publish-contact-title' }, ...['mail', 'teams', 'page'].map((id) => h('button', {
+          type: 'button', 'aria-pressed': String(kind === id), 'data-testid': `publish-contact-${id}`, onclick: () => choose(id),
+        }, icon(CONTACT_ICONS[id], { size: 14 }), t(`pub.contact.kind.${id}`))))),
+      field('contact', t(`pub.contact.label.${kind}`), t(`pub.contact.help.${kind}`), { value: contact[kind], set: (v) => { contact[kind] = v; show(); }, placeholder: kind === 'page' ? 'https://' : 'settings@example.com' }),
+      does);
+    show();
+    return el;
+  }
+
   function detailsCard() {
     return card(2, 'details', t('pub.details.title'), t('pub.details.text'),
       h('div', { class: 'publish-grid' },
         field('revision', t('pub.f.revision'), t('pub.f.revisionHelp'), { value: form.revision, set: (v) => { form.revision = v; }, inputmode: 'numeric' }),
-        field('contact', t('pub.f.contact'), t('pub.f.contactHelp'), { value: form.contact, set: (v) => { form.contact = v; }, placeholder: 'settings@example.com' })),
+        contactField()),
       h('details', { class: 'setup-vdoc', open: moving || null, 'data-testid': 'publish-move', ontoggle: (e) => { if (e.target.open !== moving) { moving = e.target.open; changed(); } } }, h('summary', { 'data-testid': 'publish-move-toggle' }, t('pub.f.moving')),
         field('link', t('pub.f.link'), t('pub.f.linkHelp'), { type: 'url', value: form.link, set: (v) => { form.link = v; }, placeholder: 'https://' })));
   }

@@ -3,9 +3,10 @@
 // by hand. Nothing is sent anywhere, and no key is ever printed. Usage:
 //   node dev/scripts/settings-file.mjs keys  --out <folder> [--name <name>]
 //   node dev/scripts/settings-file.mjs seal  --in settings.json --owner <owner key file> [--owner ...] --out <file>
-//        [--next <owner key file>] [--link <new link>] [--contact <e-mail or https page>] [--revision <n>]
+//        [--next <owner key file>] [--link <new link>] [--contact <contact>] [--revision <n>]
 //   node dev/scripts/settings-file.mjs clear --in settings.json --out <file> [--link ...] [--contact ...] [--revision ...]
 //   node dev/scripts/settings-file.mjs check --in <file> [--key <users' key file>]
+// `--contact`: an e-mail address, teams:<a person's address>, the link of a Teams chat, or an https page.
 // `--next`: the key pair the users move to; the file is made for it too, and gives them its key. An owner key can also come
 // from the environment, for a pipeline: --owner env:NAME.
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
@@ -15,15 +16,16 @@ import { fileURLToPath } from 'node:url';
 import { createKeys, readOwnerKey } from '../../extension/lib/org-envelope.js';
 import { openToEdit, prepareSettings, checkFile } from '../../extension/lib/org-publish.js';
 import { shownLink } from '../../extension/lib/org-config.js';
+import { contactArg, contactDoes } from '../../extension/lib/org-contact.js';
 import { t } from '../../extension/lib/i18n.js';
 
 const fail = (message) => { throw new Error(message); };
-const said = (problems) => problems.map((p) => S(p.key, p.params)).join('\n');
+const said = (problems) => problems.map((p) => t(p.key, p.params)).join('\n');
 
 async function ownerFrom(where) {
   const text = where.startsWith('env:') ? process.env[where.slice(4)] ?? fail(`${where.slice(4)} is not set`) : await readFile(where, 'utf8');
   const { key, problem } = await readOwnerKey(text);
-  return key || fail(`${where}: ${S(problem.key, problem.params)}`);
+  return key || fail(`${where}: ${t(problem.key, problem.params)}`);
 }
 
 // Runs one command; resolves to what to say.
@@ -55,7 +57,9 @@ export async function settingsFile(argv) {
     if (o.revision !== undefined && !/^\d{1,9}$/.test(o.revision)) fail('--revision is not a whole number');
     const opened = await openToEdit(await readFile(need('in'), 'utf8'), { keys: owners.map((x) => x.user) });
     if (opened.problems) fail(said(opened.problems));
-    const made = await prepareSettings(opened.raw, { contact: o.contact, link: o.link, revision: o.revision === undefined ? undefined : Number(o.revision), owners, next });
+    const contact = o.contact === undefined ? {} : contactArg(o.contact);
+    if (contact.problem) fail(said([contact.problem]));
+    const made = await prepareSettings(opened.raw, { contact: contact.value, link: o.link, revision: o.revision === undefined ? undefined : Number(o.revision), owners, next });
     if (made.problems) fail(said(made.problems));
     await writeFile(need('out'), made.text);
     return `${o.out}: ${described(made)}`;
@@ -70,8 +74,9 @@ export async function settingsFile(argv) {
 
 const described = ({ read }) => [
   read.signed ? 'encrypted and signed' : 'clear, not signed', read.raw.name || 'no organization name', read.raw.revision != null ? `revision ${read.raw.revision}` : 'no revision',
+  ...(read.raw.contact ? [] : ['no contact']),
   ...(read.updates?.link ? [`moves the users to ${shownLink(read.updates.link)}`] : []), ...(read.updates?.nextKey ? ['gives the users their next key'] : []),
-].join(', ');
+].join(', ') + (read.raw.contact ? `\n${contactDoes(read.raw.contact)}` : '');
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
   settingsFile(process.argv.slice(2)).then((text) => console.log(text), (err) => {

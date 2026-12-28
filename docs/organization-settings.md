@@ -94,11 +94,24 @@ Three optional fields help whoever manages the settings:
 
 | Field | Meaning |
 |---|---|
-| `contact` | An e-mail address or an `https://` page: popups then show a **Contact** button instead of *ask whoever manages PO Boost*. |
+| `contact` | An e-mail address, the link of a Teams chat, or another `https://` page: a button then reaches you, instead of *ask whoever manages PO Boost*. See [below](#the-contact-button). |
 | `updates.link` | The settings moved: PO Boost reads the new link, and switches to it only once that worked. Until then the present link stays in use. A new link on another site needs one click, because the browser requires it. Publish the settings at the new link first, then add this field at the old one, and leave the old file there until everyone has moved. |
 | `updates.nextKey` | The users' key of the next key pair, for encrypted settings only: see below. |
 
 `updates` belongs to the file at the link: it is never shown, exported or merged.
+
+### The contact button
+
+| `contact` | The button | What users see in the settings |
+|---|---|---|
+| `settings@example.com` | **Send an e-mail** starts an e-mail, its subject and text filled in | The address |
+| `https://teams.microsoft.com/l/chat/0/0?users=settings%40example.com` | **Contact on Teams** opens a chat with that person, a text filled in | *Teams chat with settings@example.com* |
+| `https://teams.microsoft.com/l/chat/19:…@thread.v2/conversations` | **Contact on Teams** opens that group chat, for its members | *Teams chat* |
+| `https://help.example.com/form` | **Contact** opens the page | The page, without its query |
+
+A Teams chat is recognised on `teams.microsoft.com` and `teams.cloud.microsoft` only, by a path that starts with `/l/chat/`. *Prepare the settings file* makes the first kind of chat link from an address, and takes the second from Teams (*Copy link* on the chat, or on one of its messages).
+
+The text says what is needed (a new link, a new key, or the names of the settings that are missing), PO Boost's version and the settings' revision. It never holds the configuration link, a key, a sign-in name or anything about purchase orders. Users read it and can change it before they send it; PO Boost sends nothing itself. To use your own text in a chat with one person, add `&message=…` to the link: PO Boost then leaves it as it is. Teams takes a text only in a chat link made from addresses, and may leave it out when that chat already exists. A link to a group chat opens as you gave it.
 
 **Links that hold an access token.** Some storage services give access through the link itself, with a token in its query (`https://files.example.com/po-boost.json?sig=…`). Whoever has such a link can use it, so make its access read-only, limited to that one file, and long enough to live between two renewals. Before it expires, make the next link and publish it in `updates.link`, early enough for every PO Boost to read the settings once more; remove it from there or replace it when you renew again, never leaving an older link. When only the token changes, PO Boost treats it as the same link: the new one replaces the old one, the key is kept and nothing is asked. The same goes for a new link pasted by a user or given by the browser's policies. Two links whose queries name different files (`id=`, `file=`, `path=`…) stay two links. An expired link (HTTP 401 or 403) keeps the settings in use, and PO Boost says to ask for a new link, with **Contact** when the settings give one. PO Boost shows links without their query, as `https://files.example.com/po-boost.json?…`, everywhere but in the field where a link is typed.
 
@@ -117,7 +130,7 @@ The users' key is asked once per computer and kept in this browser's local stora
 
 ### Preparing the file
 
-*Settings & help → Organization → Prepare the settings file* makes it in the browser and sends nothing: start from the settings in use or a file, set the revision, contact and new link, choose *Encrypted and signed* or *Clear text*, create or open your keys, then **Make and check the file**, which opens the result as users will before it is saved.
+*Settings & help → Organization → Prepare the settings file* makes it in the browser and sends nothing: start from the settings in use or a file, set the revision, the contact (*E-mail*, *Teams chat* or *Web page*, with a button to try it) and the new link, choose *Encrypted and signed* or *Clear text*, create or open your keys, then **Make and check the file**, which opens the result as users will before it is saved.
 
 For automated publishing, the same from the command line (Node.js 24):
 
@@ -129,7 +142,7 @@ node dev/scripts/settings-file.mjs clear --in settings.json --out po-boost.json
 node dev/scripts/settings-file.mjs check --in po-boost.json --key <users' key file>
 ```
 
-`--owner env:NAME` reads the owner key from an environment variable, for a pipeline's secret. `--contact` and `--link` set those fields (an empty value removes them). Keys are written to files, never printed. The link must answer the file itself, without a redirect.
+`--owner env:NAME` reads the owner key from an environment variable, for a pipeline's secret. `--contact` and `--link` set those fields (an empty value removes them); `--contact` takes an e-mail address, `teams:settings@example.com`, the link of a Teams chat or an `https://` page, and `check` says what the button will do. Keys are written to files, never printed. The link must answer the file itself, without a redirect.
 
 ### The encrypted file's format
 
