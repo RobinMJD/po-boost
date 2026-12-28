@@ -9,7 +9,7 @@ const STAGES = ['approval', 'active', 'closed', 'record'];
 const inOrder = (ids) => ids.every((id, i) => i === 0 || PO_TAB_ORDER.indexOf(ids[i - 1]) < PO_TAB_ORDER.indexOf(id));
 
 test('a PO\'s tabs: one order, the one asked for', () => {
-  assert.deepEqual(PO_TAB_ORDER, ['overview', 'details', 'files', 'notes', 'lines', 'receipts', 'followup', 'links']);
+  assert.deepEqual(PO_TAB_ORDER, ['overview', 'details', 'files', 'notes', 'lines', 'receipts', 'followup', 'attributes', 'links']);
 });
 
 test('every stage keeps the same relative order, its tabs all known, Overview first', () => {
@@ -31,12 +31,12 @@ test('every stage keeps the same relative order, its tabs all known, Overview fi
 });
 
 test('each stage leaves out what it does not use; those with nothing to show are left out too, the others kept in place', () => {
-  assert.deepEqual(poTabsOf('approval'), ['overview', 'details', 'files', 'notes', 'lines', 'followup', 'links']);
+  assert.deepEqual(poTabsOf('approval'), ['overview', 'details', 'files', 'notes', 'lines', 'followup', 'attributes', 'links']);
   assert.deepEqual(poTabsOf('active'), PO_TAB_ORDER);
-  assert.deepEqual(poTabsOf('closed'), ['overview', 'details', 'files', 'notes', 'lines', 'receipts', 'links']);
-  assert.deepEqual(poTabsOf('record'), ['overview', 'details', 'notes', 'lines', 'links']);
+  assert.deepEqual(poTabsOf('closed'), ['overview', 'details', 'files', 'notes', 'lines', 'receipts', 'attributes', 'links']);
+  assert.deepEqual(poTabsOf('record'), ['overview', 'details', 'notes', 'lines', 'attributes', 'links']);
   // No files to show, no linked POs (no number): left out, nothing moved.
-  assert.deepEqual(poTabsOf('active', (id) => !['files', 'links'].includes(id)), ['overview', 'details', 'notes', 'lines', 'receipts', 'followup']);
+  assert.deepEqual(poTabsOf('active', (id) => !['files', 'attributes', 'links'].includes(id)), ['overview', 'details', 'notes', 'lines', 'receipts', 'followup']);
   // An unknown stage: what is kept of a PO no longer listed.
   assert.deepEqual(poTabsOf('other'), poTabsOf('record'));
 });

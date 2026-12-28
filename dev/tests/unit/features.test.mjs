@@ -22,7 +22,7 @@ describe('features', () => {
   });
 
   it('puts New purchase order above the menu, and Templates inside it', () => {
-    assert.deepEqual(ids(menuPages({})), ['home', 'orders', 'team', 'overview', 'analysis', 'departments', 'budgets', 'reports', 'guide', 'settings']);
+    assert.deepEqual(ids(menuPages({})), ['home', 'orders', 'attributes', 'team', 'overview', 'analysis', 'departments', 'budgets', 'reports', 'guide', 'settings']);
     assert.deepEqual(ids(menuPages({ view: 'simple' })), ['home', 'orders', 'guide', 'settings']);
     assert.equal(pageOn({}, 'templates'), true, 'still a page, reached from the new PO');
     assert.deepEqual([menuIdOf('templates'), menuIdOf('new'), menuIdOf('orders')], ['new', 'new', 'orders']);

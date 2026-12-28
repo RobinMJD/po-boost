@@ -30,6 +30,8 @@ export const PAGES = Object.freeze([
   { id: 'new', icon: 'plus', label: 'nav.new', group: 'purchasing', menu: 'button' },
   { id: 'orders', icon: 'list', label: 'nav.orders', group: 'purchasing' },
   { id: 'templates', icon: 'layers', label: 'nav.templates', group: 'purchasing', feature: 'templates', menu: false, parent: 'new' },
+  // The attributes of POs (1.97): defined, given to several POs at once, and POs grouped by them.
+  { id: 'attributes', icon: 'tag', label: 'nav.attributes', group: 'purchasing', feature: 'attributes' },
   // Monitoring (1.66): who is to receive or approve what, and a person's one-page summary (reached from it; `entity`: one
   // person's, their code in the address).
   { id: 'team', icon: 'users', label: 'nav.team', group: 'monitoring', feature: 'team' },
@@ -55,6 +57,7 @@ export const FEATURES = Object.freeze([
   { id: 'approvals', group: 'purchasing', icon: 'users' },
   { id: 'marks', group: 'purchasing', icon: 'star' },
   { id: 'pace', group: 'purchasing', icon: 'activity' },
+  { id: 'attributes', group: 'purchasing', icon: 'tag' },
   { id: 'team', group: 'monitoring', icon: 'users' },
   { id: 'overview', group: 'finance', icon: 'pieChart' },
   { id: 'analysis', group: 'finance', icon: 'barChart' },

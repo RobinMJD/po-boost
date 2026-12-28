@@ -44,7 +44,7 @@ const encodingWords = ([, code, region]) => (region ? `${t(`bb.read.enc.${region
 
 // How a CSV file was read, each part changeable by hand, and a sample of what that gives. `show`: whether the part is open.
 // `pick({ separator } or { encoding })`: read again with that choice.
-function readHelp(csv, table, { show, onToggle, pick }) {
+export function readHelp(csv, table, { show, onToggle, pick }) {
   const separators = SEPARATORS.includes(csv.separator) ? SEPARATORS : [...SEPARATORS, csv.separator];
   const encoding = ENCODINGS.find(([id]) => id === csv.encoding);
   const select = (id, values, value, words) => h('div', { class: 'field' }, h('label', { for: `bb-read-${id}` }, t(`bb.read.${id}`)),

@@ -38,6 +38,7 @@ import { BOOK_KEYS, bookForFile, linksForFile, readBook, readLinks, linesFromOld
 import { financeOf, fiscalYear } from './insights.js';
 import { notesMapOf, compactPoNotes, MAX_NOTES, MAX_NOTE } from './po-notes.js';
 import { followupsOf, followupsForFile, readFollowups, compactFollowups, MAX_FOLLOWUPS } from './followups.js';
+import { ownAttributesOf, ownForFile, readOwnSection, foldValue, nameIn, ATTRIBUTE_LIMITS } from './attribute-defs.js';
 import { localOwnersOf, ownersForFile, readOwnersSection, MAX_LOCAL_OWNERS } from './owner.js';
 import { poKey, isPoKey, parsePoKey } from './po-key.js';
 import { ratesMapOf, validRate, MAX_RATES } from './po-rates.js';
@@ -317,6 +318,8 @@ export function buildBackup(stored, { appVersion = '', language = 'en', now = Da
     ...(Object.keys(localOwnersOf(stored[KEYS.owners])).length ? { poOwners: ownersForFile(stored[KEYS.owners]) } : {}),
     ...(Object.keys(ratesMapOf(stored[KEYS.poRates])).length ? { dayRates: ratesForFile(stored[KEYS.poRates]) } : {}),
     ...(Object.keys(renewHiddenMapOf(stored[KEYS.renewHidden], todayIso(new Date(now)))).length ? { hiddenRenewals: renewalsForFile(stored[KEYS.renewHidden], now) } : {}),
+    // The attributes the user added (1.97): their names, kinds and values. What POs hold is in Talentia.
+    ...(ownAttributesOf(stored[KEYS.attributeDefs]).length ? { poAttributes: ownForFile(stored[KEYS.attributeDefs]) } : {}),
     recentValues,
     preferences: {
       language: LANGUAGES.has(saved) ? saved : LANGUAGES.has(language) ? language : 'en',
@@ -640,7 +643,7 @@ function readCurrent(file, now) {
     exportedWith: about(file.exportedWith),
     templates: list(file.templates, 'templates', MAX.templates).map((x, i) => readTemplate(x, { part: 'templates', index: i + 1 }, now, { company: backup })),
   };
-  if (!backup) return { ...head, drafts: [], sent: [], marks: null, budgets: [], budgetFile: null, budgetBook: [], budgetLinks: {}, notes: [], followups: [], owners: [], recent: {}, language: null, startPage: null, interface: null, rates: {}, renewals: {}, choices: null, access: null };
+  if (!backup) return { ...head, drafts: [], sent: [], marks: null, budgets: [], budgetFile: null, budgetBook: [], budgetLinks: {}, notes: [], followups: [], owners: [], attributes: [], recent: {}, language: null, startPage: null, interface: null, rates: {}, renewals: {}, choices: null, access: null };
   return {
     ...head,
     drafts: list(file.drafts, 'drafts', MAX.drafts).map((x, i) => readDraft(x, { part: 'drafts', index: i + 1 }, now, { before: datedAtCreation(head.exportedWith) })),
@@ -653,6 +656,7 @@ function readCurrent(file, now) {
     notes: readNotes(file.poNotes, now),
     followups: readFollowups(file.poFollowups, { fail, readDate: (v, where) => readDate(v, where, now) }),
     owners: readOwnersSection(file.poOwners, { fail, readDate: (v, where) => readDate(v, where, now) }),
+    attributes: readOwnSection(file.poAttributes, { fail }),
     recent: readRecent(file.recentValues, { part: 'recent' }),
     language: readLanguage(file.preferences, { part: 'preferences' }),
     startPage: readStartPage(file.preferences),
@@ -745,6 +749,8 @@ function planBudgets(data, current, now) {
   return { lines, links, added: a.added, filled: a.filled, present: a.present, full: a.full, linksAdded: b.added, linksPresent: b.present, any: a.added + a.filled + b.added > 0 };
 }
 
+const sameName = (a, b) => foldValue(nameIn(a, 'en')) === foldValue(nameIn(b, 'en'));
+
 // What importing `file` would add to this browser (`current`: store.getAll()), for the import dialog to show.
 // `scope`: 'all' (Settings) or 'templates' (the Templates page takes the templates of any PO Boost file).
 // `language`: the one PO Boost shows now. `unlocked`: `file` is the backup a protected file held (see readExport). `page`: what
@@ -762,6 +768,7 @@ export function planImport(file, current = {}, { scope = 'all', language = null,
       owners: data.owners.length,
       rates: Object.keys(data.rates).length,
       renewals: Object.keys(data.renewals).length,
+      attributes: data.attributes.length,
       recent: Object.values(data.recent).reduce((n, v) => n + v.length, 0),
     },
     templates: planTemplates(data.templates, arr(current[KEYS.templates]).filter((x) => isObj(x))),
@@ -789,6 +796,8 @@ export function planImport(file, current = {}, { scope = 'all', language = null,
     choices: null,
     // The access to the organization's settings, still encrypted (1.96); null for none.
     access: null,
+    // Attributes the user added (1.97): those not here, by key and name, are added; one here is never replaced.
+    attributes: { add: [], present: 0 },
     recent: { add: {}, count: 0 },
     // The language the backup was made in, already the one shown here but not chosen yet: written with the rest.
     languageHere: null,
@@ -859,6 +868,11 @@ export function planImport(file, current = {}, { scope = 'all', language = null,
   // Ticked unless it replaces something chosen here.
   if (choices) plan.choices = { ...choices, suggested: !choices.replaces };
   plan.access = data.access;
+  const attributesHere = ownAttributesOf(current[KEYS.attributeDefs]);
+  for (const d of data.attributes) {
+    if (attributesHere.some((x) => x.key === d.key || sameName(x, d))) plan.attributes.present += 1;
+    else plan.attributes.add.push(d);
+  }
 
   const recent = mapOf(current[KEYS.recent]);
   for (const [key, values] of Object.entries(data.recent)) {
@@ -898,7 +912,7 @@ export function applyImport(plan, choice, current, { now = Date.now(), newId = r
   // for room (MARK_LIMITS.pos followed), `marksLeftOut` found no room at all, `tagsLeftOut` neither (MARK_LIMITS.tags).
   const added = {
     templates: [], drafts: 0, sent: 0, marks: 0, marksLater: 0, marksNoRoom: 0, marksLeftOut: 0, tags: 0, tagsLeftOut: 0,
-    budgets: 0, budgetLinks: 0, notes: 0, followups: 0, owners: 0, rates: 0, renewals: 0, choices: null, recent: 0, language: null, startPage: null, interface: null,
+    budgets: 0, budgetLinks: 0, notes: 0, followups: 0, owners: 0, attributes: 0, rates: 0, renewals: 0, choices: null, recent: 0, language: null, startPage: null, interface: null,
   };
 
   const chosen = plan.templates.filter((x) => x.status === 'new' && choice.templates?.has(x.key));
@@ -1039,6 +1053,15 @@ export function applyImport(plan, choice, current, { now = Date.now(), newId = r
       added[part] += 1;
     }
     if (added[part]) updates[key] = next;
+  }
+  if (choice.attributes && plan.attributes?.add.length) {
+    const next = ownAttributesOf(current[KEYS.attributeDefs]);
+    for (const d of plan.attributes.add) {
+      if (next.length >= ATTRIBUTE_LIMITS.own || next.some((x) => x.key === d.key || sameName(x, d))) continue;
+      next.push(d);
+      added.attributes += 1;
+    }
+    if (added.attributes) updates[KEYS.attributeDefs] = ownForFile(next);
   }
 
   if (choice.recent && plan.recent.count) {

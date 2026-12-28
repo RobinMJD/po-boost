@@ -1,5 +1,7 @@
 import { h, icon, keepFocus, debounce as debounceLinks } from '../ui/dom.js';
 import { partialBanner } from '../ui/list-reads.js';
+import { attributesOn, unreadAttributes } from '../ui/attributes-state.js';
+import { readAttributes } from '../ui/attribute-job.js';
 import { toast, confirmDialog, busyClick, progressPanel, connectPanel, copyText, attachMenu, menuItem, dataWait } from '../ui/components.js';
 import { rowMenu, rowOpener, followRowMenu } from '../ui/row-menu.js';
 import { poMenu, managedItem } from '../ui/po-actions.js';
@@ -11,7 +13,7 @@ import { displayMoney, displayDate, todayIso } from '../lib/format.js';
 import * as store from '../lib/store.js';
 import { Phase, UNSAFE_TO_RESEND } from '../lib/talentia/service.js';
 import { matchSentRecords } from '../lib/lifecycle.js';
-import { STAGES, STAGE_FILTERS, STAGE_COLUMNS, stageOf, filtersOf, closedFiltersOf, routeOf, closedEntries, closedKey, orderFromLedger, closedLife, columnsOf, closedEntryOf, withColumns } from '../lib/stages.js';
+import { STAGES, STAGE_FILTERS, STAGE_COLUMNS, stageOf, filtersOf, closedFiltersOf, routeOf, closedEntries, closedKey, orderFromLedger, closedLife, columnsOf, closedEntryOf, withColumns, attributeOfColumn } from '../lib/stages.js';
 import { financeOf, periodRange, PERIODS } from '../lib/insights.js';
 import { hrefOf, isOn } from '../lib/features.js';
 import { checkJournalStatus } from './review.js';
@@ -19,7 +21,7 @@ import { openPoDetails } from './po-details.js';
 import { openReceiptDialog, receivable, afterReceipt } from '../ui/receipt.js';
 import { renderVdocChip, renderVdocBanner } from '../ui/approval.js';
 import { updateLifecycleCells, lifeOf, phaseText } from '../ui/lifecycle.js';
-import { COLUMNS, columnHeader, sortsOf, actionsHeader, columnsDialog } from '../ui/po-columns.js';
+import { columnDef, columnHeader, sortsOf, actionsHeader, columnsDialog } from '../ui/po-columns.js';
 import { saveTables } from '../ui/exports.js';
 import { exportOrdersDialog } from '../ui/po-export.js';
 import { missingReasons } from '../ui/export-scope.js';
@@ -677,9 +679,19 @@ export function renderOrders(ctx, root) {
         { id: 'covered', label: t('xw.covered'), value: f.covered.map((c) => nameOfLogin(c)).join(', ') },
         ...advancedOn().map((x) => ({ id: `af-${x.field}`, label: fieldLabel(x.field), value: filterText(ctx, x, { max: 10 }) })),
       ].filter((x) => x.value),
-      missing: missingReasons(ctx, { full: lists().closed?.at ?? null, needsFull: readsClosed(stage), company: pickedScope(companiesOn(), ctx.scope?.() || '') }),
+      missing: [...unreadSaid(), ...missingReasons(ctx, { full: lists().closed?.at ?? null, needsFull: readsClosed(stage), company: pickedScope(companiesOn(), ctx.scope?.() || '') })],
     };
   }
+  // Attributes shown, sorted or filtered by (1.97): the POs of the tab whose attributes are not read yet, before the
+  // advanced filters (a filter on an attribute leaves them out).
+  const usesAttributes = () => attributesOn(ctx) && stage !== 'drafts' && (columnsOf(ctx.settings, stage).some(attributeOfColumn)
+    || !!attributeOfColumn(sorters[stage]?.state?.by || '') || advancedOn().some((f) => attributeOfColumn(f.field)));
+  const unreadHere = () => (usesAttributes() && local ? unreadAttributes(inStage(rowsNow(), stage, true, []).map((r) => r.o)) : { read: [], gone: [] });
+  const unreadSaid = () => {
+    const x = unreadHere();
+    const n = x.read.length + x.gone.length;
+    return n ? [tn('at.unread.export', n)] : [];
+  };
   function resetFilters() {
     forget('orders.scope', 'orders.period', 'orders.company');
     companyPick = [];
@@ -743,7 +755,7 @@ export function renderOrders(ctx, root) {
   }
 
   // Each stage sorted by the column the user picks (ui/sort.js), kept per stage; newest first until then.
-  const sorters = Object.fromEntries(Object.entries(STAGE_COLUMNS).map(([id, cols]) => [id, createSorter(`orders.${id}`, sortsOf(cols), () => paint())]));
+  const sorters = Object.fromEntries(Object.entries(STAGE_COLUMNS).map(([id, cols]) => [id, createSorter(`orders.${id}`, sortsOf(cols), () => paint(), { more: (id) => (attributeOfColumn(id) ? columnDef(id).sort : null) })]));
   const draftSort = createSorter('orders.drafts', {
     description: { type: 'text', value: (d) => d.description },
     supplier: { type: 'text', value: (d) => d.supplier?.label },
@@ -956,7 +968,7 @@ export function renderOrders(ctx, root) {
       'data-po': r.o.number || null, 'data-record': r.kind === 'record' ? r.sent.id : null, 'data-kind': r.kind, 'data-stage': r.stage,
       'data-poboost': r.sent ? '1' : null, 'data-key': r.key, 'data-stale': r.stale ? '1' : null, 'data-whose': whoseOfRow(r),
       class: `clickable${selected.has(r.key) ? ' selected' : ''}${r.stale ? ' stale' : ''}`, onclick: rowOpener(() => openRow(r)),
-    }, h('td', { class: 'sel' }, box(r, i)), ...cols.map((c) => COLUMNS[c].cell(r, env)), h('td', { class: 'actions' }, ...actionsOf(r)));
+    }, h('td', { class: 'sel' }, box(r, i)), ...cols.map((c) => columnDef(c).cell(r, env)), h('td', { class: 'actions' }, ...actionsOf(r)));
     // Long lists (1.66): ROWS_STEP rows drawn, ROWS_STEP more as the list scrolls near its end, or all at once; as many as
     // before when the same list is drawn again (its data read again), ROWS_STEP again for another list or order. Search,
     // filters, counts, the selection, Copy and Export cover every row, drawn or not.
@@ -1216,6 +1228,13 @@ export function renderOrders(ctx, root) {
     if (fromTalentia(stage) || stage === 'closed') {
       const pb = partialBanner(ctx, { testId: 'orders-lists-partial', skipUsual: service.receptionListOk === false });
       if (pb) parts.push(pb);
+    }
+    // Attributes in use not read yet (1.97): how many, and reading them.
+    const unread = unreadHere();
+    if (unread.read.length || unread.gone.length) {
+      parts.push(h('div', { class: 'banner info', 'data-testid': 'orders-attributes-unread', 'data-n': String(unread.read.length) }, icon('clock'),
+        h('div', { class: 'grow' }, [unread.read.length ? tn('at.unread.banner', unread.read.length) : '', unread.gone.length ? tn('at.read.gone', unread.gone.length) : ''].filter(Boolean).join(' ')),
+        unread.read.length ? h('button', { type: 'button', class: 'btn sm', 'data-testid': 'orders-attributes-read', onclick: () => readAttributes(ctx, unread) }, t('at.unread.read')) : null));
     }
     // The receipt plan in use (1.69): what it holds, and its items whose PO the lists read now do not show.
     if (stage === 'active' && planImport) {
@@ -1561,6 +1580,14 @@ export function renderOrders(ctx, root) {
   // Links known or changed (1.70): each row's mark follows.
   const onLinks = debounceLinks(() => { if (!destroyed && local) paint(); }, 300);
   ctx.linkEvents?.addEventListener('change', onLinks);
+  // Attributes read or changed (1.97): their columns, filters and sort follow.
+  const onAttributes = debounceLinks(() => {
+    if (destroyed || !local) return;
+    advancedSeen = null;
+    for (const s of Object.values(sorters)) s.forget?.();
+    if (usesAttributes()) paint();
+  }, 300);
+  ctx.attributeEvents?.addEventListener('change', onAttributes);
   // A renewal hidden or postponed (1.63): To renew follows.
   const onRenewHidden = () => { if (!destroyed && !loading) renderAll(); };
   ctx.renewEvents?.addEventListener('change', onRenewHidden);
@@ -1620,6 +1647,7 @@ export function renderOrders(ctx, root) {
       ctx.planEvents?.removeEventListener('review', onPlanReview);
       ctx.planEvents?.removeEventListener('outbox', onOutbox);
       ctx.linkEvents?.removeEventListener('change', onLinks);
+      ctx.attributeEvents?.removeEventListener('change', onAttributes);
       ctx.renewEvents?.removeEventListener('change', onRenewHidden);
     },
   };

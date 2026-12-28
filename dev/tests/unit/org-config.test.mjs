@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
   parseOrgSettings, exportOrgSettings, formatOrgSettings, storedOrgSettings, addressOf, orgOrigins, lineSeedsOf, vdocOrdersUrl,
-  isTalentiaCloud, demoOrgSettings, DEMO_ORIGIN, MAX_ORG_BYTES, plainHost, settingsLinkOf, shownLink, sameFile, DEMO_INVOICE_LINKS,
+  isTalentiaCloud, demoOrgSettings, DEMO_ORIGIN, MAX_ORG_BYTES, plainHost, settingsLinkOf, shownLink, sameFile, DEMO_INVOICE_LINKS, DEMO_ATTRIBUTES,
 } from '../../../extension/lib/org-config.js';
 import { setVdocSettings, vdocDocumentPath, vdocListPath, isFinalVdocState, isMailVdocStage } from '../../../extension/lib/vdoc/settings.js';
 import { setLineSeeds, seededLineList, lineListKey } from '../../../extension/lib/talentia/line-seed.js';
@@ -335,5 +335,35 @@ describe('the owner contact and what a file says of the next ones (1.96)', () =>
     assert.ok(!JSON.stringify([read.settings, exportOrgSettings(read.settings)]).includes('POB1'));
     assert.deepEqual(paths(parseOrgSettings({ ...minimal, updates: 'x' })), ['org.err.updates updates']);
     assert.deepEqual(paths(parseOrgSettings({ ...minimal, updates: { link: 'https://vdoc.example.test/vdoc/easysite/x', nextKey: 'POB1' } })), ['org.err.updatesLink updates.link', 'org.err.updatesKey updates.nextKey']);
+  });
+});
+
+describe('attributes of purchase orders (1.97)', () => {
+  const v2 = { version: 2, ...minimal };
+  const paths = (r) => (r.problems || []).map((p) => `${p.key} ${p.path}`);
+  const team = (extra = {}) => ({ key: 'team', name: 'Team', kind: 'list', values: ['Team Alpha', 'Team Beta'], ...extra });
+
+  it('is none unless said; exported as given and read again the same', () => {
+    assert.equal(parseOrgSettings(v2).settings.attributes, undefined);
+    const { settings, problems } = parseOrgSettings({ ...v2, attributes: DEMO_ATTRIBUTES });
+    assert.equal(problems, undefined);
+    assert.equal(settings.attributes.list.length, DEMO_ATTRIBUTES.list.length);
+    const out = exportOrgSettings(settings);
+    assert.equal(out.version, 2);
+    assert.deepEqual(parseOrgSettings(formatOrgSettings(out)).settings.attributes, settings.attributes);
+  });
+
+  it('needs format 2, and refuses the file for any problem, saying where', () => {
+    assert.deepEqual(paths(parseOrgSettings({ ...minimal, attributes: { list: [team()] } })), ['org.err.attributesVersion version']);
+    const bad = (...list) => paths(parseOrgSettings({ ...v2, attributes: { list } }));
+    assert.deepEqual(paths(parseOrgSettings({ ...v2, attributes: [] })), ['org.err.attributes attributes']);
+    assert.deepEqual(bad(), ['org.err.attributesList attributes.list']);
+    for (const key of ['Team', 'x-team', 'budget', '']) assert.deepEqual(bad(team({ key })), ['org.err.attributeKey attributes.list[0].key'], key);
+    assert.deepEqual(bad(team(), team({ name: 'Other' })), ['org.err.attributeTwice attributes.list[1].key']);
+    assert.deepEqual(bad(team(), team({ key: 'other' })), ['org.err.attributeTwice attributes.list[1].name']);
+    assert.deepEqual(bad(team({ kind: 'colour', values: undefined })), ['org.err.attributeKind attributes.list[0].kind']);
+    assert.deepEqual(bad(team({ values: [] })), ['org.err.attributeValues attributes.list[0].values'], 'nothing could be chosen');
+    assert.deepEqual(bad(team({ values: ['A; B'] })), ['org.err.attributeValue attributes.list[0].values[0]'], '; separates values');
+    assert.deepEqual(bad(team({ values: ['Alpha', 'alpha'] })), ['org.err.attributeTwice attributes.list[0].values[1]']);
   });
 });

@@ -19,7 +19,7 @@ Nothing is used before the review is confirmed, and the browser is asked for the
 
 | Part | Rule |
 |---|---|
-| `name`, `revision`, `contact` (1.96), `invoiceLinks` (1.81), `articleGuide` (1.88) | Replaced as a whole when the added settings give them. An article guide is one published version: rows of two versions are never mixed, the latest source giving it wins. |
+| `name`, `revision`, `contact` (1.96), `invoiceLinks` (1.81), `articleGuide` (1.88), `attributes` (1.97) | Replaced as a whole when the added settings give them. An article guide is one published version: rows of two versions are never mixed, the latest source giving it wins. |
 | `talentia`, `vdoc`, `receipts` | Field by field: only the fields the added settings give replace those in use (`talentia.signInName` alone, say). `vdoc.labels` (1.81) is replaced as a whole. |
 | `budgets` (1.80) | Field by field at its first level: `lineRef`, `vdoc`, each replaced as a whole when given. |
 | `companion` | Field by field at its first level: `protocol`, `name`, `url`, `apiBase`, `auth`, `features`, `scope`, each replaced as a whole when given. |
@@ -378,3 +378,47 @@ An organization's controlling team may publish which budget heading each Talenti
 Other keys are ignored. Anything else wrong refuses the file, saying where (`articleGuide.articles[3].heading`, say). The guide is kept apart from `lineLists`: the two meet by article code only when shown.
 
 For the companies it is for, a PO line's *Item* list shows each article's heading and category beside it (its description on hover and when the article is highlighted), and finds an article by its heading, category or description too; the chosen article's heading shows under it, its description one click away. *Budget categories* (beside the item, and in *Finance → Budgets*' header) lists every article by heading, searchable, with the guide's title and source. An article the guide does not name, a company it is not for, and settings without a guide look as before. *Settings & help → Organization* says what the guide is (its title, number of articles, source and companies). Added on top, `articleGuide` replaces the guide in use as a whole. It is organization data: *Sync between my computers* never carries it.
+
+## Attributes of POs (1.97)
+
+The optional `attributes` section (format 2) is the common list of facts people can set on purchase orders: the period covered, the team, the project… Values are written in each PO's texts in Talentia ([how](po-attributes.md)). Without the section, users can still add attributes of their own.
+
+```json
+{
+  "version": 2,
+  "attributes": {
+    "list": [
+      {
+        "key": "purchase-type", "name": { "en": "Type of purchase", "fr": "Type d'achat" }, "kind": "list",
+        "values": [
+          { "value": "Licences", "words": ["licence", "subscription"] },
+          { "value": "Consulting", "fr": "Conseil", "words": ["audit"] },
+          "Hardware"
+        ]
+      },
+      { "key": "period", "name": { "en": "Period covered", "fr": "Période couverte" }, "kind": "period" },
+      { "key": "project", "name": { "en": "Project", "fr": "Projet" }, "kind": "list", "multiple": true, "allowOther": true, "values": ["PRJ-00001"] },
+      { "key": "contract", "name": { "en": "Contract reference", "fr": "Référence du contrat" }, "kind": "text", "suggest": { "pattern": "\\bCT-\\d{4}\\b" } }
+    ]
+  }
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `list` | 1 to 40 attributes, shown in this order. |
+| `list[].key` | What Talentia's texts name it by: 1 to 32 lower-case letters, digits and dashes. **Never change it once POs use it.** Not `budget`, and not starting with `x-` (kept for the attributes users add). |
+| `list[].name` | Its name, 40 characters at most: one text, or `{ "en", "fr" }`. Names can change at any time. |
+| `list[].kind` | `list`, `text`, `number`, `date`, `period`, `person` or `yesno`. |
+| `list[].help` | Optional, 200 characters at most (one text, or `{ "en", "fr" }`): shown under the field. |
+| `list[].values` | For a `list`: 300 values at most, each a text of 80 characters at most without a semicolon, or `{ "value", "en", "fr", "words", "pattern" }`. `value` is what Talentia keeps, `en` and `fr` what PO Boost shows. |
+| `list[].multiple` | For a `list`: `true` when a PO can have several values. |
+| `list[].allowOther` | For a `list`: `true` when a value outside the list can be typed. |
+| `list[].suggest` | Whether values are suggested from the POs' descriptions: `true` or `false` (`true` unless said for a `list` and a `period`). For a `text`, `{ "pattern": … }`, a regular expression: what it finds is suggested. |
+| `values[].words`, `values[].pattern` | What suggests this value, besides the value itself: up to 20 words, or a regular expression. |
+
+Suggestions are only proposals: the user checks them before anything is saved, and a value already on a PO always stays.
+
+The **Budget ID** needs no entry here. It shows among a PO's attributes when budget lines are in use ([Budgets](#budgets-budget-line-ids-on-po-lines-180)).
+
+A value or an attribute removed from the settings stays on the POs that hold it. Anything wrong refuses the file, saying where (`attributes.list[2].key`, say). Added on top, `attributes` replaces the list in use as a whole.

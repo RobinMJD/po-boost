@@ -34,10 +34,13 @@ const LATENCY_MS = 60;
 export async function startDemo({ origin = DEMO_ORIGIN } = {}) {
   await loadFixtures();
   const { createState, handle } = await import('./talentia.js');
-  const { demoOrders, withDemoOwners, withDemoLinks, demoPlan } = await import('./scenario.js');
+  const { demoOrders, withDemoOwners, withDemoLinks, withDemoAttributes, demoWaiting, demoPlan } = await import('./scenario.js');
   const { COMPANIES } = await import('./data.js');
   // Two of them with an owner text (1.66), signed for the demo's company.
   const orders = await withDemoLinks(await withDemoOwners(demoOrders(), { company: COMPANIES[0].ukCode }), { company: COMPANIES[0].ukCode });
+  // Attributes on some of them (1.97), and one's still waiting for its approval.
+  await withDemoAttributes(orders, { company: COMPANIES[0].ukCode });
+  const attributeWaiting = demoWaiting({ company: COMPANIES[0].ukCode });
   // Budget line IDs on their lines, and a PO ordered twice (1.80); the user's budget lines (1.93).
   const { withDemoBudgetLines, demoBudgets } = await import('./budget-lines.js');
   withDemoBudgetLines(orders);
@@ -115,5 +118,5 @@ export async function startDemo({ origin = DEMO_ORIGIN } = {}) {
   const plan = parsePlan(demoPlan(state.orders), { today: todayIso(), name: 'demo-receipt-plan.json' }).plan || null;
   // Its service's (1.75.2: a plan names the service it came from).
   if (plan) plan.service = (await import('../org-config.js')).DEMO_SERVICES[0].id;
-  return { fetch: demoFetch, addresses: [origin, 'https://invoices.demo.invalid', 'https://companion.demo.invalid', 'https://tracker.demo.invalid'], state, pageStorage, plan, budgets };
+  return { fetch: demoFetch, addresses: [origin, 'https://invoices.demo.invalid', 'https://companion.demo.invalid', 'https://tracker.demo.invalid'], state, pageStorage, plan, budgets, attributeWaiting };
 }

@@ -83,6 +83,12 @@ export function exportDialog(ctx, { onDoc = null, onEnd = null, onProgress = nul
     }
     return openView(ctx, job);
   }
+  // POs' attributes being read or written (1.97, ui/attribute-job.js): one long job at a time.
+  if (ctx.exporting) {
+    toast(t('at.job.busy'), onDoc || onEnd ? 'bad' : 'info', 8000);
+    onEnd?.('failed');
+    return null;
+  }
   job = createJob(ctx, { onDoc, onEnd, onProgress, service, schema, ask });
   const m = openView(ctx, job);
   run(ctx, job);

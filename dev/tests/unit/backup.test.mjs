@@ -186,7 +186,7 @@ describe('import', () => {
     assert.deepEqual(h0.lastSeen, { status: '2', statusLabel: 'Workflow externe', amount: 19440, received: 0, at: NOW - 3600000 });
     assert.deepEqual(updates.recentValues, { supplier: [{ code: 'SUP-TEST-1', label: 'SUP-TEST-1' }], unit: [{ code: 'J', label: 'J' }] });
     assert.deepEqual(added, {
-      templates: [t0.id], drafts: 1, sent: 1, marks: 0, marksLater: 0, marksNoRoom: 0, marksLeftOut: 0, tags: 0, tagsLeftOut: 0, budgets: 0, budgetLinks: 0, notes: 0, followups: 0, owners: 0, rates: 0, renewals: 0, choices: null, recent: 2,
+      templates: [t0.id], drafts: 1, sent: 1, marks: 0, marksLater: 0, marksNoRoom: 0, marksLeftOut: 0, tags: 0, tagsLeftOut: 0, budgets: 0, budgetLinks: 0, notes: 0, followups: 0, owners: 0, attributes: 0, rates: 0, renewals: 0, choices: null, recent: 2,
       language: null, startPage: null, interface: null,
     });
     assert.ok(!('settings' in updates), 'the language is left as it is unless ticked');
@@ -466,6 +466,27 @@ describe('import', () => {
     for (const bad of [{ ...file.poOwners[0], number: 'PO1' }, { ...file.poOwners[0], owner: { login: 'not a code' } }, { ...file.poOwners[0], owner: null }, 'x']) {
       assert.throws(() => planImport({ ...file, poOwners: [file.poOwners[1], bad] }, {}, { now: NOW, unlocked: true }),
         (err) => err instanceof ImportError && err.code === 'damaged' && err.detail.part === 'owners' && err.detail.index === 2, JSON.stringify(bad));
+    }
+  });
+
+  it('carries the attributes the user added (1.97), never what was read of POs or waits; one here stays, a damaged one refuses the file', () => {
+    const def = (key, name, extra = {}) => ({ key, name: { en: name, fr: name }, kind: 'text', ...extra });
+    const stored = {
+      poAttributeDefs: [def('x-site', 'Site', { kind: 'list', values: ['Site A', 'Site B'] }), def('x-ok', 'Checked', { kind: 'yesno' }), def('x-note', 'Note')],
+      poAttributeCache: { '999001|96101': { entries: [] } }, poAttributeWaiting: { '999001|96102': { changes: {} } },
+    };
+    const file = roundTrip(buildBackup(stored, { now: NOW }).file);
+    assert.deepEqual(file.poAttributes.map((d) => [d.key, d.kind, d.values]), [['x-site', 'list', ['Site A', 'Site B']], ['x-ok', 'yesno', []], ['x-note', 'text', []]]);
+    assert.doesNotMatch(JSON.stringify(file), /9610[12]/);
+    const here = { poAttributeDefs: [def('x-ok', 'Verified', { kind: 'yesno' }), def('x-n2', 'note')] };
+    const plan = planImport(file, here, { now: NOW, unlocked: true });
+    assert.deepEqual([plan.inFile.attributes, plan.attributes.add.map((d) => d.key), plan.attributes.present], [3, ['x-site'], 2], 'the same key, or the same name');
+    const { updates, added } = applyImport(plan, { ...everything(plan), attributes: true }, here, { now: NOW });
+    assert.equal(added.attributes, 1);
+    assert.deepEqual(updates.poAttributeDefs.map((d) => [d.key, d.name.en]), [['x-ok', 'Verified'], ['x-n2', 'note'], ['x-site', 'Site']]);
+    for (const bad of [{ ...file.poAttributes[0], key: 'team' }, { ...file.poAttributes[0], kind: 'colour' }, { ...file.poAttributes[0], name: '' }, 'x']) {
+      assert.throws(() => planImport({ ...file, poAttributes: [file.poAttributes[1], bad] }, {}, { now: NOW, unlocked: true }),
+        (err) => err instanceof ImportError && err.code === 'damaged' && err.detail.part === 'attributes' && err.detail.index === 2, JSON.stringify(bad));
     }
   });
 

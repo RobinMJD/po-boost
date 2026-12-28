@@ -2,7 +2,7 @@
 // as kept (checked, one per field, never too long for the settings' sync).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { STAGE_COLUMNS, showBudgetColumn } from '../../../extension/lib/stages.js';
+import { STAGE_COLUMNS, showBudgetColumn, showAttributeColumns } from '../../../extension/lib/stages.js';
 import { FIELD_KINDS, FILTER_LIMITS, opsOf, filterFields, stagesOfField, cleanFilter, cleanFilters, filterTest, tooLong, valuesOf } from '../../../extension/lib/po-filters.js';
 import { viewState, sameViewState } from '../../../extension/lib/saved-views.js';
 import { t } from '../../../extension/lib/i18n.js';
@@ -70,7 +70,7 @@ test('several filters: all of them; one on a field the tab does not have hides n
 });
 
 test('the values a list offers, each with its POs, and how many have none', () => {
-  assert.deepEqual(valuesOf(rows, 'department', read), { values: [{ value: 'IT-01', words: '', n: 2 }, { value: 'HR-02', words: '', n: 1 }], none: 1 });
+  assert.deepEqual(valuesOf(rows, 'department', read), { values: [{ value: 'IT-01', words: '', n: 2 }, { value: 'HR-02', words: '', n: 1 }], none: 1, unread: 0, unverified: 0 });
   assert.deepEqual(valuesOf(rows, 'approver', read).values.map((x) => [x.value, x.n]), [['asmith', 1], ['jdoe', 1], ['bnew', 1]]);
 });
 
@@ -93,4 +93,36 @@ test('a saved view keeps them; one saved before 1.92 reads as it was', () => {
   assert.deepEqual(set.advanced, [{ field: 'department', op: 'in', values: ['IT-01', 'IT-02'] }]);
   assert.deepEqual(viewState(JSON.parse(JSON.stringify(set))), set);
   assert.equal(sameViewState(set, viewState(old)), false);
+});
+
+test('a PO\'s attributes (1.97): filtered as their kind asks; not read yet is neither empty nor a value', () => {
+  showAttributeColumns([{ key: 'period', kind: 'period' }, { key: 'team', kind: 'list' }, { key: 'x-ok', kind: 'yesno' }]);
+  const of = {
+    a: { 'attr:period': { v: 'Q4 2026-Q1 2027' }, 'attr:team': { v: ['Team Alpha', 'Team Beta'] } },
+    b: { 'attr:period': { v: '2026' }, 'attr:team': { v: ['Team Beta'] } },
+    c: { 'attr:period': { v: '' }, 'attr:team': { v: '' } },
+    d: { 'attr:period': { v: '', unread: 'unverified' }, 'attr:team': { v: '', unread: true } },
+  };
+  const readAttribute = (field, r) => of[r.id][field] || { v: '' };
+  const left = (f) => {
+    const test = filterTest(cleanFilters([f]), 'all', readAttribute);
+    return rows.filter((r) => !test || test(r)).map((r) => r.id).join('');
+  };
+  assert.ok(filterFields('all').includes('attr:team'));
+  assert.equal(left({ field: 'attr:period', op: 'between', from: '2027-02-15' }), 'a', 'a month in between is enough');
+  assert.equal(left({ field: 'attr:period', op: 'between', from: '2026-01-01', to: '2026-12-31' }), 'ab');
+  assert.equal(left({ field: 'attr:team', op: 'in', values: ['Team Alpha'] }), 'a');
+  assert.equal(left({ field: 'attr:team', op: 'notIn', values: ['Team Alpha'] }), 'bc');
+  assert.equal(left({ field: 'attr:team', op: 'empty' }), 'c');
+  assert.equal(left({ field: 'attr:team', op: 'unread' }), 'd');
+  assert.deepEqual([left({ field: 'attr:period', op: 'unverified' }), left({ field: 'attr:period', op: 'unread' })], ['d', ''], 'changed by hand is not the same as not read');
+  assert.deepEqual(opsOf('attr:x-ok'), ['in', 'empty', 'notEmpty', 'unread', 'unverified']);
+  assert.equal(valuesOf(rows, 'attr:team', readAttribute).unread, 1);
+  // A view opened where the attribute is not known keeps its filter, as its own kind.
+  const kept = cleanFilters([{ field: 'attr:period', op: 'between', from: '2027-01-01' }]);
+  assert.deepEqual(kept, [{ field: 'attr:period', kind: 'period', op: 'between', from: '2027-01-01' }]);
+  showAttributeColumns([]);
+  assert.deepEqual(cleanFilters(kept), kept);
+  assert.equal(filterTest(kept, 'all', readAttribute), null, 'and hides nothing there');
+  assert.ok(!filterFields('all').includes('attr:team'));
 });

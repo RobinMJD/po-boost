@@ -8,6 +8,7 @@
 import { poKey, isPoKey } from './po-key.js';
 import { cleanText, cleanTitle, sentLength, byNewest, MAX_TEXT } from './shared-notes.js';
 import { signedPayload, personOf, parseOwnerText } from './owner.js';
+import { parseAttributesText } from './po-attributes.js';
 
 export const LINKS_VERSION = 1;
 // The text's title, as Talentia lists it (never signed: the text is found by its signature line).
@@ -327,11 +328,13 @@ export function linksForSnapshot(ref, { cache = {}, pending = {} } = {}) {
 
 // ---------------------------------------------------------------- technical notes (1.70)
 
-// Whether a shared note is one of PO Boost's own texts: 'owner' (lib/owner.js), 'links' (this module), else null; a text
+// Whether a shared note is one of PO Boost's own texts: 'owner' (lib/owner.js), 'links' (this module), 'attributes' (1.97,
+// lib/po-attributes.js), else null; a text
 // edited by hand since (not verified) too. The PO page's Notes tab hides them unless the user shows them.
 export function technicalKind(note) {
   if (parseOwnerText(note)) return 'owner';
   if (parseLinksText(note, {})) return 'links';
+  if (parseAttributesText(note)) return 'attributes';
   return null;
 }
 // The user's choice (settings.technicalNotes): shown or not, for every PO; not by default.

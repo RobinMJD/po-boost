@@ -7,7 +7,9 @@
 // and means no companion. 1.74 adds `services[]` (lib/services.js): the services PO Boost may work with, each with what it
 // is allowed to do; the 1.69 `companion` block is read as one of them. 1.96 adds `contact` (who to ask about the settings)
 // and `updates` (where the next settings are, and the key that opens them), which is never part of the settings kept.
+// 1.97 adds `attributes` (lib/attribute-defs.js): the attributes people can set on POs.
 import { servicesFrom, exportService } from './services.js';
+import { attributesOf, attributesForFile } from './attribute-defs.js';
 import { riskyPattern } from './safe-regex.js';
 import { validDayRateRange } from './companion-days.js';
 import { VDOC_LABELS, MAX_VDOC_LABEL } from './vdoc/labels.js';
@@ -298,6 +300,7 @@ export function parseOrgSettings(input, { source = null, insecure = false } = {}
   if (raw.budgets != null && raw.version !== 2) return { problems: [{ key: 'org.err.budgetsVersion', path: 'version' }] };
   if (raw.invoiceLinks != null && raw.version !== 2) return { problems: [{ key: 'org.err.invoiceLinksVersion', path: 'version' }] };
   if (raw.articleGuide != null && raw.version !== 2) return { problems: [{ key: 'org.err.articleGuideVersion', path: 'version' }] };
+  if (raw.attributes != null && raw.version !== 2) return { problems: [{ key: 'org.err.attributesVersion', path: 'version' }] };
   const problems = [];
   const name = text(raw.name ?? '', 80);
   if (name == null) problems.push({ key: 'org.err.name', path: 'name' });
@@ -319,18 +322,19 @@ export function parseOrgSettings(input, { source = null, insecure = false } = {}
   const articleGuide = articleGuideOf(raw.articleGuide, problems);
   const contact = contactOf(raw.contact, problems);
   const updates = updatesOf(raw.updates, problems, { insecure });
+  const attributes = attributesOf(raw.attributes, problems);
   const services = servicesFrom(raw.services, problems, {
     addressOf: (v) => addressOf(v, { insecure }), pathOf: apiBaseOf, scopeOf: scopeFrom, companion: raw.companion != null,
     forbidden: [address?.origin, vdoc?.url].filter(Boolean),
   });
   if (problems.length) return { problems };
-  const v2 = revision != null || !!companion || !!receipts || !!services || !!budgets || !!invoiceLinks || !!articleGuide;
+  const v2 = revision != null || !!companion || !!receipts || !!services || !!budgets || !!invoiceLinks || !!articleGuide || !!attributes;
   return {
     settings: {
       format: ORG_FORMAT, version: v2 ? 2 : 1, name: name || '', talentia: { url: address.origin, signInName }, vdoc, lineLists,
       ...(revision != null ? { revision } : {}), ...(companion ? { companion } : {}), ...(receipts ? { receipts } : {}), ...(services ? { services } : {}),
       ...(budgets ? { budgets } : {}), ...(invoiceLinks ? { invoiceLinks } : {}),
-      ...(articleGuide ? { articleGuide } : {}), ...(contact ? { contact } : {}), source: sourceOf(source),
+      ...(articleGuide ? { articleGuide } : {}), ...(attributes ? { attributes } : {}), ...(contact ? { contact } : {}), source: sourceOf(source),
     },
     ...(updates ? { updates } : {}),
   };
@@ -657,7 +661,7 @@ export function storedOrgSettings(value, { insecure = false } = {}) {
 export function demoOrgSettings(base) {
   const { settings } = parseOrgSettings({
     ...base, version: 2, name: 'Demo', companion: base?.companion || null, services: base?.services || DEMO_SERVICES, revision: base?.revision ?? 1,
-    invoiceLinks: DEMO_INVOICE_LINKS,
+    invoiceLinks: DEMO_INVOICE_LINKS, attributes: DEMO_ATTRIBUTES,
   }, { source: { kind: 'demo', at: base?.source?.at } });
   if (!settings || settings.talentia.url !== DEMO_ORIGIN || (settings.vdoc && settings.vdoc.url !== DEMO_ORIGIN)) return null;
   if (settings.companion && settings.companion.url !== DEMO_COMPANION.url) return null;
@@ -669,6 +673,23 @@ export function demoOrgSettings(base) {
 export const DEMO_ORIGIN = 'https://talentia.demo.invalid';
 // The demo's and the mock's invoice capture service (1.81): made up, at an address that cannot exist.
 export const DEMO_INVOICE_LINKS = Object.freeze([Object.freeze({ name: 'Demo invoices', hosts: Object.freeze(['invoices.demo.invalid']), pathPrefix: '/document/view/' })]);
+// The demo's attributes (1.97): made up, as docs/organization-settings.sample.json's.
+export const DEMO_ATTRIBUTES = Object.freeze({
+  list: Object.freeze([
+    { key: 'purchase-type', name: { en: 'Type of purchase', fr: 'Type d’achat' }, kind: 'list', values: [
+      { value: 'Licences', words: ['licence', 'license', 'subscription', 'abonnement'] },
+      { value: 'Consulting', fr: 'Conseil', words: ['audit', 'advice', 'expert'] },
+      { value: 'Managed service', fr: 'Service managé', words: ['support', 'maintenance', 'run'] },
+      { value: 'Hardware', fr: 'Matériel', words: ['laptop', 'server'] },
+      { value: 'Training', fr: 'Formation' },
+    ] },
+    { key: 'period', name: { en: 'Period covered', fr: 'Période couverte' }, kind: 'period' },
+    { key: 'team', name: { en: 'Team', fr: 'Équipe' }, kind: 'list', values: ['Team Alpha', 'Team Beta', 'Team Gamma'] },
+    { key: 'project', name: { en: 'Project', fr: 'Projet' }, kind: 'list', multiple: true, allowOther: true, values: ['PRJ-00987', 'PRJ-00995', 'PRJ-01001', 'PRJ-01003', 'PRJ-01149'] },
+    { key: 'run-project', name: { en: 'Run or project', fr: 'Run ou projet' }, kind: 'list', values: ['Run', { value: 'Project', fr: 'Projet' }], suggest: false },
+    { key: 'contract', name: { en: 'Contract reference', fr: 'Référence du contrat' }, kind: 'text', suggest: { pattern: '\\bCT-\\d{4}\\b' } },
+  ].map(Object.freeze)),
+});
 export const DEMO_COMPANION = Object.freeze({
   protocol: 1, name: 'Demo tracker', url: 'https://companion.demo.invalid', apiBase: '/api/po-boost/v1',
   features: Object.freeze({ fileExchange: true, snapshotPush: false, receiptAcks: false, receiptPlan: false, peopleNames: false, invoicesInSnapshot: true }),
@@ -687,7 +708,7 @@ export const DEMO_SERVICES = Object.freeze([Object.freeze({
 // The settings file to give colleagues: what any browser needs, without where this one got it from.
 export function exportOrgSettings(settings) {
   const v2 = settings.revision != null || !!settings.companion || !!settings.receipts || !!settings.services?.length || !!settings.budgets || !!settings.invoiceLinks?.length
-    || !!settings.articleGuide;
+    || !!settings.articleGuide || !!settings.attributes;
   const out = { format: ORG_FORMAT, version: v2 ? 2 : 1 };
   if (settings.revision != null) out.revision = settings.revision;
   if (settings.name) out.name = settings.name;
@@ -710,6 +731,8 @@ export function exportOrgSettings(settings) {
       articles: g.articles.map((a) => ({ article: a.article, ...(a.category ? { category: a.category } : {}), heading: a.heading, ...(a.description ? { description: a.description } : {}) })),
     };
   }
+  const attributes = attributesForFile(settings.attributes);
+  if (attributes) out.attributes = attributes;
   const c = settings.companion;
   if (c) {
     out.companion = {

@@ -13,6 +13,7 @@ import { compactSnapshots } from './list-snapshot.js';
 import { compactPlan } from './companion-plan.js';
 import { outboxOf } from './service-state.js';
 import { compactLinkCache } from './po-links.js';
+import { compactAttributeCache } from './po-attributes.js';
 import { compactExportCache } from './export-cache.js';
 import { forgetAllPrefs } from './prefs-memory.js';
 import { todayIso } from './format.js';
@@ -157,6 +158,14 @@ export const KEYS = Object.freeze({
   // "company|PO number" → links made or removed in this browser, waiting to be written in that PO's text (1.70,
   // lib/po-links.js pendingOf). Never in backups.
   linkPending: 'poLinkPending',
+  // "company|PO number" → the PO's attributes as its Talentia texts said them when last read (1.97, lib/po-attributes.js
+  // attributeCacheOf). Talentia's data: never in backups.
+  attributeCache: 'poAttributeCache',
+  // "company|PO number" → attributes changed in this browser, waiting to be written in that PO's texts (1.97,
+  // lib/po-attributes.js waitingOf). Never in backups.
+  attributeWaiting: 'poAttributeWaiting',
+  // The attributes the user added (1.97, lib/attribute-defs.js ownAttributesOf): their names, kinds and values. In backups.
+  attributeDefs: 'poAttributeDefs',
   // The companies Talentia offered the user when last asked (1.71, lib/companies.js: { origin, at, list: [{ code, name }] }),
   // for Settings & help signed out. Talentia's data: never in backups.
   companyChoices: 'companyChoices',
@@ -436,7 +445,7 @@ function snapshotsOf(current, now) {
 
 function compactAll(now) {
   const keys = [KEYS.journals, KEYS.periods, KEYS.attachmentChecks, KEYS.ledger, KEYS.receiptMonths, KEYS.poUnits, KEYS.poRates, KEYS.poNotes,
-    KEYS.lineLists, KEYS.followups, KEYS.ownerCache, KEYS.listSnapshot, KEYS.listSnapshotFull, KEYS.people, KEYS.companionPlan, KEYS.linkCache, KEYS.serviceOutbox, KEYS.exportCache];
+    KEYS.lineLists, KEYS.followups, KEYS.ownerCache, KEYS.listSnapshot, KEYS.listSnapshotFull, KEYS.people, KEYS.companionPlan, KEYS.linkCache, KEYS.serviceOutbox, KEYS.exportCache, KEYS.attributeCache];
   return updateMany(keys, (current) => ({
     ...snapshotsOf(current, now),
     [KEYS.journals]: compactJournals(current[KEYS.journals], now),
@@ -455,6 +464,7 @@ function compactAll(now) {
     [KEYS.linkCache]: compactLinkCache(current[KEYS.linkCache], now),
     [KEYS.serviceOutbox]: compactOutbox(current[KEYS.serviceOutbox], now),
     [KEYS.exportCache]: compactExportCache(current[KEYS.exportCache], now),
+    [KEYS.attributeCache]: compactAttributeCache(current[KEYS.attributeCache]),
   }));
 }
 

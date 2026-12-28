@@ -83,6 +83,26 @@
       { "article": "TEST-ARTICLE", "heading": "9.9 Test heading" }
     ]
   },
+  "attributes": {
+    "list": [
+      {
+        "key": "purchase-type",
+        "name": { "en": "Type of purchase", "fr": "Type d'achat" },
+        "kind": "list",
+        "values": [
+          { "value": "Licences", "words": ["licence", "license", "subscription", "abonnement"] },
+          { "value": "Consulting", "fr": "Conseil", "words": ["audit"] },
+          { "value": "Managed service", "fr": "Service managé", "words": ["support", "maintenance"] },
+          { "value": "Hardware", "fr": "Matériel" }
+        ]
+      },
+      { "key": "period", "name": { "en": "Period covered", "fr": "Période couverte" }, "kind": "period" },
+      { "key": "team", "name": { "en": "Team", "fr": "Équipe" }, "kind": "list", "values": ["Team Alpha", "Team Beta"] },
+      { "key": "project", "name": { "en": "Project", "fr": "Projet" }, "kind": "list", "multiple": true, "allowOther": true, "values": ["PRJ-00001", "PRJ-00002"] },
+      { "key": "run-project", "name": { "en": "Run or project", "fr": "Run ou projet" }, "kind": "list", "suggest": false, "values": ["Run", { "value": "Project", "fr": "Projet" }] },
+      { "key": "contract", "name": { "en": "Contract reference", "fr": "Référence du contrat" }, "kind": "text", "suggest": { "pattern": "\\bCT-\\d{4}\\b" } }
+    ]
+  },
   "invoiceLinks": [
     {
       "name": "Example invoices",

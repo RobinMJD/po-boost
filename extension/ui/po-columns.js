@@ -14,7 +14,7 @@ import { orderMeter } from './pace.js';
 import { wholePct } from '../lib/pace.js';
 import { lifecycleCell, approvalCell, monthCell, closedCell, poBoostTag, progressRank, phaseText, whoText } from './lifecycle.js';
 
-import { offeredColumns, FIXED_COLUMNS, columnsOf, withColumns } from '../lib/stages.js';
+import { offeredColumns, FIXED_COLUMNS, columnsOf, withColumns, attributeOfColumn } from '../lib/stages.js';
 import { noteFlag } from './po-notes.js';
 import { entityLink } from './entity-link.js';
 import { ownerCell, otherCreator, creatorOf } from './owner.js';
@@ -22,6 +22,7 @@ import { ownerOf, ownersOf, ownerLabel, sameUser } from '../lib/owner.js';
 import { personEl, nameOfLogin, knownName, namedOwner } from './people.js';
 import { companyText } from './companies.js';
 import { budgetIdsOf, budgetNameOf } from './budgets-state.js';
+import { attributeOf, attributeDef, attributeLabel, attributeText, attributeSort, attributeExport, attributeExportType, unknownAttribute, unknownText } from './attributes-state.js';
 
 const day = (v) => String(v || '').slice(0, 10);
 // What a PO in another currency amounts to in it (1.71), or null.
@@ -225,8 +226,29 @@ export const COLUMNS = Object.freeze({
   },
 });
 
+// A PO's attribute (1.97): its value; one not in Talentia yet marked so; one not known says why, never blank.
+const SORT_AS = { number: 'number', yesno: 'number', date: 'date', period: 'date' };
+function attributeColumnDef(key) {
+  const kind = attributeDef(key)?.kind;
+  return {
+    name: attributeLabel(key), th: kind === 'number' ? 'num' : null,
+    sort: { type: SORT_AS[kind] || 'text', value: (r) => attributeSort(r.o, key) },
+    cell: (r) => {
+      const x = attributeOf(r.o, key);
+      const attrs = { 'data-testid': 'po-attribute', 'data-attribute': key, 'data-state': x.state, class: kind === 'number' ? 'num' : null };
+      if (unknownAttribute(x)) return h('td', attrs, h('span', { class: 'muted at-unread' }, unknownText(x)));
+      return h('td', attrs, x.value ? attributeText(key, x.value) : muted(),
+        x.state === 'waiting' ? h('span', { class: 'at-wait', title: t('at.wait.tip') }, icon('clock', { size: 12 }), h('span', { class: 'sr-only' }, t('at.wait.tip'))) : null);
+    },
+    export: { type: attributeExportType(key), value: (r) => attributeExport(r.o, key) },
+  };
+}
+// Any column, an attribute's (lib/stages.js attributeColumn) made from what is known of it now.
+export const columnDef = (id) => (attributeOfColumn(id) ? attributeColumnDef(attributeOfColumn(id)) : COLUMNS[id]);
+export const columnLabel = (id) => (attributeOfColumn(id) ? attributeLabel(attributeOfColumn(id)) : t(COLUMNS[id].label));
+
 // A column's header: sortable (ui/sort.js `sorter`).
-export const columnHeader = (id, sorter) => sorter.th(id, t(COLUMNS[id].label), COLUMNS[id].th ? { class: COLUMNS[id].th } : {});
+export const columnHeader = (id, sorter) => sorter.th(id, columnLabel(id), columnDef(id).th ? { class: columnDef(id).th } : {});
 
 // The sort definitions of `ids`, for ui/sort.js createSorter.
 export const sortsOf = (ids) => Object.fromEntries(ids.map((id) => [id, COLUMNS[id].sort]));
@@ -236,12 +258,13 @@ export const actionsHeader = () => h('th', null, h('span', { class: 'sr-only' },
 // The rows as a table to save (lib/xlsx.js, lib/csv.js): the columns shown, in their order, with their values.
 export function exportTable(name, rows, ids, env) {
   // A colleague's login keeps its column; their name follows in one of its own (1.66).
-  const named = (id) => COLUMNS[id].export.person === true;
+  const defs = new Map(ids.map((id) => [id, columnDef(id)]));
+  const named = (id) => defs.get(id).export.person === true;
   return {
-    name, columns: ids.flatMap((id) => [{ header: t(COLUMNS[id].label), type: COLUMNS[id].export.type },
-      ...(named(id) ? [{ header: t('pp.nameOf', { column: t(COLUMNS[id].label) }), type: 'text' }] : [])]),
+    name, columns: ids.flatMap((id) => [{ header: columnLabel(id), type: defs.get(id).export.type },
+      ...(named(id) ? [{ header: t('pp.nameOf', { column: columnLabel(id) }), type: 'text' }] : [])]),
     rows: rows.map((r) => ids.flatMap((id) => {
-      const v = COLUMNS[id].export.value(r, env);
+      const v = defs.get(id).export.value(r, env);
       return [v == null ? '' : v, ...(named(id) ? [knownName(v)] : [])];
     })),
   };
@@ -256,7 +279,12 @@ export function columnsDialog(ctx, stage, onChange) {
   const list = h('ul', { class: 'cols-list', 'data-testid': 'columns-list' });
   async function save(next) {
     ids = next;
-    const settings = await ctx.saveSettings((s) => ({ columns: withColumns(s, stage, next).columns ?? null }));
+    // Columns kept but not offered now (an attribute not known here, the budget line without any) stay kept, after these.
+    const settings = await ctx.saveSettings((s) => {
+      const offered = new Set(offeredColumns(stage));
+      const aside = next ? (s.columns?.[stage] || []).filter((id) => !offered.has(id)) : [];
+      return { columns: withColumns(s, stage, next && [...next, ...aside]).columns ?? null };
+    });
     ids = columnsOf(settings, stage);
     draw();
     onChange?.();
@@ -281,10 +309,10 @@ export function columnsDialog(ctx, stage, onChange) {
             type: 'checkbox', checked: shown, disabled: always, 'data-testid': `col-${id}`,
             onchange: (e) => save(e.target.checked ? [...ids, id] : ids.filter((x) => x !== id)),
           }),
-          h('span', null, t(COLUMNS[id].label)), always ? h('span', { class: 'muted cols-always' }, t('cols.always')) : null),
+          h('span', null, columnLabel(id)), always ? h('span', { class: 'muted cols-always' }, t('cols.always')) : null),
         shown && i >= 2 ? h('span', { class: 'cols-move' },
-          h('button', { type: 'button', class: 'btn ghost sm icon-only', 'data-testid': `col-up-${id}`, disabled: i <= 2, title: t('cols.up'), 'aria-label': t('cols.upNamed', { name: t(COLUMNS[id].label) }), onclick: () => move(id, -1) }, icon('arrowUp', { size: 14 })),
-          h('button', { type: 'button', class: 'btn ghost sm icon-only', 'data-testid': `col-down-${id}`, disabled: i >= ids.length - 1, title: t('cols.down'), 'aria-label': t('cols.downNamed', { name: t(COLUMNS[id].label) }), onclick: () => move(id, 1) }, icon('arrowDown', { size: 14 }))) : null);
+          h('button', { type: 'button', class: 'btn ghost sm icon-only', 'data-testid': `col-up-${id}`, disabled: i <= 2, title: t('cols.up'), 'aria-label': t('cols.upNamed', { name: columnLabel(id) }), onclick: () => move(id, -1) }, icon('arrowUp', { size: 14 })),
+          h('button', { type: 'button', class: 'btn ghost sm icon-only', 'data-testid': `col-down-${id}`, disabled: i >= ids.length - 1, title: t('cols.down'), 'aria-label': t('cols.downNamed', { name: columnLabel(id) }), onclick: () => move(id, 1) }, icon('arrowDown', { size: 14 }))) : null);
     })));
   }
   draw();

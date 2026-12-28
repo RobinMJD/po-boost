@@ -22,6 +22,7 @@ import { orgRefresh, startLinkState, onLinkState, linkPolicy, readSettingsLink, 
 import { dateFormat, localeOf, displayNumber } from '../lib/format.js';
 import { dayOfMonthText } from '../lib/receipt-months.js';
 import { guideLabels } from '../lib/article-guide.js';
+import { nameIn } from '../lib/attribute-defs.js';
 import { guideButton, openArticleGuide } from '../ui/article-guide.js';
 import { serviceRows, sourceLabel, scopeView } from '../ui/services.js';
 export { sourceLabel, problemText, LAYERS_KEY };
@@ -828,6 +829,8 @@ const VDOC_NAMES = VDOC_FIELDS.filter((f) => f !== 'url');
 // An article guide in a line (1.88): its title, how many articles, its source, its companies.
 const articleGuideText = (g) => [g.title, tn('ag.count', g.articles.length), g.source ? t('ag.source', { source: g.source }) : null,
   g.companies.length ? t('ag.companies', { list: g.companies.join(', ') }) : t('ag.allCompanies')].filter(Boolean).join(' · ');
+// The attributes of POs in a line (1.97): how many, and their names.
+const attributesText = (a) => `${tn('org.attributes.count', a.list.length)}: ${a.list.map((d) => nameIn(d, getLanguage())).join(', ')}`;
 const listsOf = (s) => JSON.stringify(exportOrgSettings(s).lineLists || []);
 
 // The organization settings as the rows of a .kv grid, for their review and Settings & help: every VDoc name and state
@@ -906,6 +909,11 @@ export function orgRows(s, { ids, before = null } = {}) {
     const guideOf = (x) => JSON.stringify(x ? exportOrgSettings(x).articleGuide ?? null : null);
     const v = g ? [articleGuideText(g), ' ', guideButton(() => openArticleGuide(g, { labels: guideLabels(s) }), { testId: `${ids}ag-open`, cls: 'link-btn ag-link' })] : '—';
     row(t('org.k.articleGuide'), v, 'article-guide', { changed: !!before && guideOf(s) !== guideOf(before), from: 'articleGuide' });
+  }
+  // The attributes of POs (1.97).
+  if (s.attributes || before?.attributes) {
+    const of = (x) => JSON.stringify(x ? exportOrgSettings(x).attributes ?? null : null);
+    row(t('org.k.attributes'), s.attributes ? attributesText(s.attributes) : '—', 'attributes', { changed: !!before && of(s) !== of(before), from: 'attributes' });
   }
   rows.push(...companionRows(s, { ids, before }));
   // The services (1.74): what each may do, and what these settings change in them.

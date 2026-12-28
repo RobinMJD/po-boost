@@ -3,6 +3,7 @@ import { dateFormat, localeOf } from './format.js';
 import { BUDGETS_EN, BUDGETS_FR } from './i18n-budgets.js';
 import { ORG_EN, ORG_FR } from './i18n-org.js';
 import { DEMO_EN, DEMO_FR } from './i18n-demo.js';
+import { ATTRIBUTES_EN, ATTRIBUTES_FR } from './i18n-attributes.js';
 import { PROFILE_SYNC_EN, PROFILE_SYNC_FR } from './i18n-profile-sync.js';
 
 const en = {
@@ -1214,6 +1215,9 @@ const en = {
   'pl.copy': 'Copy diagnostics',
   'pl.copied': 'Diagnostics copied: counts only.',
   'df.partialTip': 'Read in part:',
+  'wn.1970.attributes': '**Attributes of POs.** Give a PO its type of purchase, the period it covers, its team, its project… They are kept in the PO\'s texts in Talentia, so every PO Boost user sees them. If a colleague changed the same one meanwhile, PO Boost shows both values and asks.',
+  'wn.1970.many': '**Many POs at once.** Tick POs and choose **Attributes…**, import an Excel or CSV file, or check the values suggested from the descriptions.',
+  'wn.1970.lists': '**Lists by attribute.** Purchase orders shows, sorts, filters and exports by any attribute, and the new *Attributes* page groups POs by value. Attributes are read PO by PO, in the background when there are many.',
   'wn.1970.date': '**You choose the expected delivery date.** It now starts empty on every new PO, a copy, a template or a renewal included, so it is no longer sent by mistake with a date nobody picked.',
   'wn.1960.link': '**Settings that keep themselves up to date.** With a configuration link, PO Boost reads your organization’s settings again every 6 hours and after each update. *Settings & help → Organization* says when they were last loaded.',
   'wn.1960.key': '**Encrypted settings.** Your organization can encrypt and sign its settings: PO Boost asks for their key once on this computer.',
@@ -3095,8 +3099,9 @@ const en = {
   'lk.ch.description': 'Description changed: {from} → {to}',
   'sn.technical.owner': 'Technical: owner',
   'sn.technical.links': 'Technical: linked POs',
+  'sn.technical.attributes': 'Technical: attributes',
   'sn.technicalShow': 'Show technical notes',
-  'sn.technicalTip': 'PO Boost’s own texts (the PO’s owner, its linked POs): shown on the page and in the Linked POs tab anyway. One choice for every PO.',
+  'sn.technicalTip': 'PO Boost’s own texts (the PO’s owner, its linked POs, its attributes): shown on its page and in its own tabs anyway. One choice for every PO.',
   'sn.technicalHidden.one': '{n} hidden',
   'sn.technicalHidden.other': '{n} hidden',
   // Purchase orders exported with their lines (1.69, ui/po-export.js, lib/po-lines-export.js)
@@ -4134,6 +4139,9 @@ const en = {
   'im.what.followups.other': '{n} follow-ups of POs',
   'im.followupsKept': 'A PO with a follow-up here keeps it: the file\'s is not imported.',
   'im.part.owners': 'Owners of POs (this browser only)',
+  'im.part.attributes': 'Attributes you added',
+  'im.what.attributes.one': '{n} attribute',
+  'im.what.attributes.other': '{n} attributes',
   'im.what.owners.one': '{n} owner of a PO',
   'im.what.owners.other': '{n} owners of POs',
   'im.ownersDiffer.one': '{n} different here',
@@ -5955,6 +5963,9 @@ const fr = {
   'pl.copy': 'Copier le diagnostic',
   'pl.copied': 'Diagnostic copié\u00a0: des chiffres seulement.',
   'df.partialTip': 'Lu en partie\u00a0:',
+  'wn.1970.attributes': '**Attributs des commandes.** Donnez à une commande son type d’achat, la période couverte, son équipe, son projet… Ils sont gardés dans les textes de la commande dans Talentia\u00a0: tous les utilisateurs de PO Boost les voient. Si un collègue a modifié le même entre-temps, PO Boost montre les deux valeurs et demande.',
+  'wn.1970.many': '**Plusieurs commandes à la fois.** Cochez des commandes puis choisissez **Attributs…**, importez un fichier Excel ou CSV, ou vérifiez les valeurs suggérées d’après les descriptions.',
+  'wn.1970.lists': '**Listes par attribut.** Commandes affiche, trie, filtre et exporte par attribut, et la nouvelle page *Attributs* regroupe les commandes par valeur. Les attributs sont lus commande par commande, en arrière-plan quand il y en a beaucoup.',
   'wn.1970.date': '**Vous choisissez la date de réalisation.** Elle est maintenant vide sur chaque nouvelle commande, y compris une copie, un modèle ou un renouvellement\u00a0: plus de date envoyée par erreur sans que personne ne l’ait choisie.',
   'wn.1960.link': '**Des paramètres qui se tiennent à jour.** Avec un lien de configuration, PO Boost relit les paramètres de votre organisation toutes les 6\u00a0heures et après chaque mise à jour. *Paramètres et aide → Organisation* indique leur dernier chargement.',
   'wn.1960.key': '**Paramètres chiffrés.** Votre organisation peut chiffrer et signer ses paramètres\u00a0: PO Boost demande leur clé une seule fois sur cet ordinateur.',
@@ -7835,8 +7846,9 @@ const fr = {
   'lk.ch.description': 'Description changée\u00a0: {from} → {to}',
   'sn.technical.owner': 'Technique\u00a0: responsable',
   'sn.technical.links': 'Technique\u00a0: commandes liées',
+  'sn.technical.attributes': 'Technique\u00a0: attributs',
   'sn.technicalShow': 'Afficher les notes techniques',
-  'sn.technicalTip': 'Les textes de PO Boost (le responsable de la commande, ses commandes liées)\u00a0: montrés sur la page et dans l’onglet Commandes liées de toute façon. Un seul choix pour toutes les commandes.',
+  'sn.technicalTip': 'Les textes de PO Boost (le responsable de la commande, ses commandes liées, ses attributs)\u00a0: montrés sur sa page et dans ses propres onglets de toute façon. Un seul choix pour toutes les commandes.',
   'sn.technicalHidden.one': '{n} masquée',
   'sn.technicalHidden.other': '{n} masquées',
   // Commandes exportées avec leurs lignes (1.69)
@@ -8874,6 +8886,9 @@ const fr = {
   'im.what.followups.other': '{n} suivis de commandes',
   'im.followupsKept': 'Une commande qui a déjà un suivi ici le garde : celui du fichier n’est pas importé.',
   'im.part.owners': 'Responsables des commandes (ce navigateur seulement)',
+  'im.part.attributes': 'Attributs que vous avez ajoutés',
+  'im.what.attributes.one': '{n} attribut',
+  'im.what.attributes.other': '{n} attributs',
   'im.what.owners.one': '{n} responsable de commande',
   'im.what.owners.other': '{n} responsables de commandes',
   'im.ownersDiffer.one': '{n} différent ici',
@@ -9494,6 +9509,9 @@ Object.assign(fr, PROFILE_SYNC_FR);
 // The configuration link (1.96).
 Object.assign(en, ORG_EN);
 Object.assign(fr, ORG_FR);
+// Attributes of POs (1.97).
+Object.assign(en, ATTRIBUTES_EN);
+Object.assign(fr, ATTRIBUTES_FR);
 
 const dictionaries = { en, fr };
 let current = 'en';

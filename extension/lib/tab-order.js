@@ -3,14 +3,14 @@
 // A PO's page (views/po-details.js): what is looked at first, then what is used as the PO goes on, then what is used
 // least. A stage shows only the tabs it uses, never in another order: a tab is always in the same place, from the
 // approval to the record of a PO no longer listed.
-export const PO_TAB_ORDER = Object.freeze(['overview', 'details', 'files', 'notes', 'lines', 'receipts', 'followup', 'links']);
+export const PO_TAB_ORDER = Object.freeze(['overview', 'details', 'files', 'notes', 'lines', 'receipts', 'followup', 'attributes', 'links']);
 // The tabs each stage uses: no receipts before the approval, no follow-up once received or closed, and only what is kept
 // of a PO no longer listed.
 export const PO_STAGE_TABS = Object.freeze({
-  approval: Object.freeze(['overview', 'details', 'files', 'notes', 'lines', 'followup', 'links']),
+  approval: Object.freeze(['overview', 'details', 'files', 'notes', 'lines', 'followup', 'attributes', 'links']),
   active: PO_TAB_ORDER,
-  closed: Object.freeze(['overview', 'details', 'files', 'notes', 'lines', 'receipts', 'links']),
-  record: Object.freeze(['overview', 'details', 'notes', 'lines', 'links']),
+  closed: Object.freeze(['overview', 'details', 'files', 'notes', 'lines', 'receipts', 'attributes', 'links']),
+  record: Object.freeze(['overview', 'details', 'notes', 'lines', 'attributes', 'links']),
 });
 
 // The tabs shown for `stage`, in PO_TAB_ORDER: those it uses with something to show (`has(id)`).

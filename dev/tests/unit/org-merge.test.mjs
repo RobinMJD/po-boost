@@ -238,3 +238,18 @@ describe('what changes, part by part (1.96)', () => {
     assert.deepEqual(found, { name: 'changed', lineLists: 'new', contact: 'removed' });
   });
 });
+
+describe('attributes added on top (1.97)', () => {
+  const a = (...names) => ({ list: names.map((name) => ({ key: name.toLowerCase(), name, kind: 'text' })) });
+  it('replaces the list in use as a whole, its source said; kept when the addition does not give it', () => {
+    const merged = composeOrg([baseLayer({ ...base, attributes: a('Team', 'Site') }), added({ version: 2, attributes: a('Project') })]).settings;
+    assert.deepEqual(merged.attributes.list.map((d) => d.key), ['project']);
+    assert.deepEqual(sourcesOfSection(merged, 'attributes').map((x) => x.role), ['added']);
+    const kept = composeOrg([baseLayer({ ...base, attributes: a('Team') }), added({ version: 2, name: 'Renamed' })]).settings;
+    assert.deepEqual(kept.attributes.list.map((d) => d.key), ['team']);
+  });
+  it('is checked as the rest', () => {
+    assert.deepEqual(keys(parseOrgAddition({ version: 1, attributes: a('Team') })), ['org.err.attributesVersion']);
+    assert.deepEqual(keys(parseOrgAddition({ version: 2, attributes: [] })), ['org.err.attributes']);
+  });
+});

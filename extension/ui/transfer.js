@@ -21,7 +21,7 @@ import { INSECURE } from '../org.js';
 // back).
 const IMPORT_KEYS = [
   store.KEYS.templates, store.KEYS.drafts, store.KEYS.history, store.KEYS.periods, store.KEYS.marks, store.KEYS.receiptMonths, store.KEYS.recent,
-  store.KEYS.poNotes, store.KEYS.followups, store.KEYS.settings, store.KEYS.journals, store.KEYS.owners,
+  store.KEYS.poNotes, store.KEYS.followups, store.KEYS.settings, store.KEYS.journals, store.KEYS.owners, store.KEYS.attributeDefs,
   // The budget lines and the POs linked to them (1.93).
   BOOK_KEYS.book, BOOK_KEYS.links,
   // The day rates typed in, the renewals not to suggest and the services turned off (1.96).
@@ -353,7 +353,7 @@ export function fileChooser({ testId, onFile }) {
   return { input, open };
 }
 
-const PART_NAMES = { templates: 'im.part.templates', drafts: 'im.part.drafts', sent: 'im.part.sent', marks: 'im.part.marks', notes: 'im.part.notes', followups: 'im.part.followups', owners: 'im.part.owners', budgets: 'im.part.budgets', budgetBook: 'im.part.budgets', budgetLinks: 'im.part.budgets', rates: 'im.part.rates', renewals: 'im.part.renewals', recent: 'im.where.recent', preferences: 'im.where.preferences', file: 'im.where.file' };
+const PART_NAMES = { templates: 'im.part.templates', drafts: 'im.part.drafts', sent: 'im.part.sent', marks: 'im.part.marks', notes: 'im.part.notes', followups: 'im.part.followups', owners: 'im.part.owners', attributes: 'im.part.attributes', budgets: 'im.part.budgets', budgetBook: 'im.part.budgets', budgetLinks: 'im.part.budgets', rates: 'im.part.rates', renewals: 'im.part.renewals', recent: 'im.where.recent', preferences: 'im.where.preferences', file: 'im.where.file' };
 
 export function importErrorText(err) {
   if (!(err instanceof ImportError)) return t('im.err.read');
@@ -425,7 +425,7 @@ export async function importFromFile(ctx, file, { scope = 'all', fresh = false }
     toast(t('im.noTemplates'), 'info', 7000);
     return null;
   }
-  if (!inFile.templates && !inFile.drafts && !inFile.sent && !inFile.marks && !inFile.budgets && !inFile.notes && !inFile.followups && !inFile.owners && !inFile.rates && !inFile.renewals && !inFile.recent
+  if (!inFile.templates && !inFile.drafts && !inFile.sent && !inFile.marks && !inFile.budgets && !inFile.notes && !inFile.followups && !inFile.owners && !inFile.attributes && !inFile.rates && !inFile.renewals && !inFile.recent
     && !plan.language && !plan.startPage && !plan.interface && !plan.choices && !plan.access) {
     toast(t('im.empty'), 'info', 7000);
     return null;
@@ -449,6 +449,7 @@ function summary(added, language) {
     added.owners ? tn('im.what.owners', added.owners) : null,
     added.rates ? tn('im.what.rates', added.rates) : null,
     added.renewals ? tn('im.what.renewals', added.renewals) : null,
+    added.attributes ? tn('im.what.attributes', added.attributes) : null,
     added.recent ? tn('im.what.recent', added.recent) : null,
     language ? t('im.what.language') : null,
     added.startPage ? t('im.what.startPage') : null,
@@ -500,6 +501,7 @@ function importDialog(ctx, plan, { fileName, access }) {
       choices: !!plan.choices?.suggested,
       // Its code was given for it, and the setup asks again before anything is replaced.
       access: access?.state === 'use',
+      attributes: plan.attributes?.add.length > 0,
       recent: plan.recent.count > 0,
       language: !!plan.language?.suggested,
       startPage: !!plan.startPage?.suggested,
@@ -512,9 +514,10 @@ function importDialog(ctx, plan, { fileName, access }) {
       + (choice.followups && plan.followups ? plan.followups.add.length : 0)
       + (choice.owners && plan.owners ? plan.owners.add.length : 0)
       + (choice.rates ? plan.rates.count : 0) + (choice.renewals ? plan.renewals.count : 0) + (choice.choices ? 1 : 0) + (choice.access ? 1 : 0)
+      + (choice.attributes && plan.attributes ? plan.attributes.add.length : 0)
       + (choice.recent ? plan.recent.count : 0) + (choice.language && plan.language ? 1 : 0) + (choice.startPage && plan.startPage ? 1 : 0)
       + (choice.interface && plan.interface ? 1 : 0);
-    const anything = addable.length || plan.drafts.add.length || plan.sent.kept || plan.marks || plan.budgets?.any || plan.notes?.add.length || plan.followups?.add.length || plan.owners?.add.length
+    const anything = addable.length || plan.drafts.add.length || plan.sent.kept || plan.marks || plan.budgets?.any || plan.notes?.add.length || plan.followups?.add.length || plan.owners?.add.length || plan.attributes?.add.length
       || plan.recent.count || plan.language
       || plan.startPage || plan.interface || plan.rates.count || plan.renewals.count || plan.choices || access?.state === 'use';
     let result = null;
@@ -622,6 +625,10 @@ function importDialog(ctx, plan, { fileName, access }) {
           id: 'followups', title: t('im.part.followups'), can: plan.followups.add.length > 0, checked: choice.followups, onToggle: (v) => { choice.followups = v; },
           numbers: [plan.followups.add.length ? t('im.toAdd', { n: plan.followups.add.length }) : null, plan.followups.present ? tn('im.present', plan.followups.present) : null],
           notes: [plan.followups.present ? t('im.followupsKept') : null],
+        }) : null,
+        plan.inFile.attributes ? part({
+          id: 'attributes', title: t('im.part.attributes'), can: plan.attributes.add.length > 0, checked: choice.attributes, onToggle: (v) => { choice.attributes = v; },
+          numbers: [plan.attributes.add.length ? t('im.toAdd', { n: plan.attributes.add.length }) : null, plan.attributes.present ? tn('im.present', plan.attributes.present) : null],
         }) : null,
         plan.inFile.owners ? part({
           id: 'owners', title: t('im.part.owners'), can: plan.owners.add.length > 0, checked: choice.owners, onToggle: (v) => { choice.owners = v; },

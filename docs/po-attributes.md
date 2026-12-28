@@ -1,0 +1,76 @@
+# Attributes of POs: the texts in Talentia
+
+PO Boost 1.97 keeps facts about a purchase order (the period it covers, the team, the project…) as **attributes**. Their values are written in the PO's texts in Talentia (*Textes*), the way PO Boost writes a PO's owner and linked POs, so that every PO Boost user sees them and anyone can read them in Talentia.
+
+Which attributes are offered comes from the organization settings ([`attributes`](organization-settings.md#attributes-of-pos-197)) and from each user's own. A value on a PO carries its attribute's name and kind, so a colleague without the definition still sees it.
+
+The **Budget ID** is shown among the attributes but is not one: it stays on the PO's lines and in Budgets, and is never copied into these texts.
+
+## Format
+
+Title: `PO Boost · Attributs / Attributes`. Text, one attribute per line:
+
+```
+Type d'achat / Type of purchase [purchase-type, list] : Licences
+Period [period, period] : Q4 2026-Q1 2027
+OK [x-ok, yesno] : Oui / Yes
+Défini par / Set by : John SMITH (jsmith), 2026-12-28
+Géré par PO Boost : modifiez-les depuis PO Boost. / Managed by PO Boost: change them from PO Boost.
+[PO Boost attributes v1 · 1/1 · my7o6vnbw6w · <signature>]
+```
+
+- A line is `Name in French / Name in English [key, kind] : value`; a name that is the same in both languages is written once. Keys of attributes added by a user start with `x-`.
+- *Set by*: who last changed the attributes (name and Talentia code) and the day, as `yyyy-MM-dd`.
+- The last line: the part and how many there are (`1/1`), the set's id (when it was written, plus random characters), and the signature.
+- The signature: HMAC-SHA256 with a key built into PO Boost, over the PO (company, number) and everything the text says; 18 bytes, base64url. PO Boost's code is public, and so is the key: it tells a text PO Boost wrote from one edited by hand or copied to another PO. It does not prove who wrote it.
+
+### Values
+
+| Kind | Written as |
+|---|---|
+| `list` | The value, or several separated by `; ` |
+| `text` | One line, 200 characters at most |
+| `number` | `1234.5` |
+| `date` | `2026-09-30` |
+| `period` | One spelling per period: `2027`, `2027-2029`, `Q4 2026`, `H1 2027`, `Q2-Q3 2026`, `Q4 2026-Q1 2027`, `Sep 2026`, `Feb-Mar 2026`, `Sep 2026-Mar 2027`. It is always two whole months, a first and a last, which it is sorted and filtered by. |
+| `person` | `First LAST (login)`, or a name alone |
+| `yesno` | `Oui / Yes` or `Non / No` |
+
+### Several texts
+
+Talentia's texts hold 1,000 characters (a line break counts as two). When one text is not enough, PO Boost writes as many as needed, numbered `1/2`, `2/2`, with the same set id. An attribute is never split between two texts. A PO holds 40 attributes at most.
+
+A new set is written whole beside the one before it, read back, and only then is the older one deleted. The newest whole set counts, so a write cut short leaves the values as they were. When a part of the only set is missing, PO Boost says the attributes are **incomplete**; it never shows what is missing as empty.
+
+A text that fails its signature is **not verified**: its values are not shown nor used. Setting the attributes again from the PO's page replaces it, once the user has ticked that they agree.
+
+## Two people changing the same PO
+
+Talentia cannot lock a text. PO Boost does this for every change:
+
+1. It reads the PO's texts again just before writing, and compares them with what the user saw.
+2. Changes to **different** attributes are both kept.
+3. When someone changed the **same** attribute, that one is not written. PO Boost shows both values, and the value before, and asks which to keep.
+4. It reads the texts again after writing. A set someone else wrote in between is merged the same way, and the user is told when the PO does not hold what was saved.
+
+**A very small gap remains**: two people whose changes reach Talentia in the same instant, each reading the texts before the other's arrive. The later one then counts, and the values of the other can be lost.
+
+One change per PO at a time, across tabs. A write Talentia did not answer clearly (an *unknown* outcome) is kept, said, and never sent again by itself.
+
+## Values that wait
+
+Talentia accepts texts only on approved POs, and a user may lack the right to change them. Values that cannot be written yet wait in the browser that set them, marked with a clock, seen by that user only:
+
+| Why | What PO Boost does |
+|---|---|
+| The PO is in approval | Written once it is approved, when PO Boost next reads Talentia's lists or the PO |
+| Talentia could not be reached | Tried again when PO Boost reads the PO |
+| Talentia refused (often a missing right) | Said on the PO. Tried again after a day, or with **Try again** |
+| Someone changed the same attribute | Waits for the user's choice |
+| Talentia did not answer clearly | Waits for the user to check the PO |
+
+## Reading
+
+Talentia gives texts one PO at a time. PO Boost picks up attributes whenever it reads a PO's texts (its page, the background read of owners). **Read them…** reads the rest in the background after a warning. A PO not read yet is shown as *not read yet* everywhere, exports included, never as empty.
+
+The companion snapshot does not carry attributes.

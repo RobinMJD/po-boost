@@ -6,10 +6,15 @@
 //     pick, person, state   op in | notIn  values: [codes]; op has  text
 //     number                op between  min and/or max (both included)
 //     date                  op between  from and/or to ("yyyy-MM-dd", both included)
+//     period                op between  from and/or to (days: the period has a month in between); in | notIn, as pick
 //     any kind              op empty | notEmpty
+// A PO's attribute (1.97, 'attr:<key>') is filtered on as its kind asks, kept in the filter (`kind`): a view says the same
+// where the attribute is not known. One not read from Talentia yet (or read in part) is neither empty nor any value: only
+// "not read yet" (op unread) shows it.
 // A field a row does not hold (a send not found in Talentia's lists, an old PO kept in short) counts as empty: only
 // "empty", "none of" and "does not contain" show it.
-import { STAGE_COLUMNS, offeredColumns } from './stages.js';
+import { STAGE_COLUMNS, offeredColumns, attributeOfColumn, attributeKindOf, stageHas } from './stages.js';
+import { ATTRIBUTE_KINDS, periodRangeOf } from './attribute-defs.js';
 
 export const FIELD_KINDS = Object.freeze({
   number: 'text', description: 'text',
@@ -26,13 +31,25 @@ const OPS = Object.freeze({
   state: ['in', 'notIn'],
   number: ['between', 'empty', 'notEmpty'],
   date: ['between', 'empty', 'notEmpty'],
+  period: ['between', 'in', 'notIn', 'empty', 'notEmpty'],
 });
-export const opsOf = (field) => (field === 'manualReceipt' ? ['in', 'empty', 'notEmpty'] : OPS[FIELD_KINDS[field]] || []);
+const ATTRIBUTE_AS = Object.freeze({ list: 'pick', person: 'pick', yesno: 'pick', text: 'text', number: 'number', date: 'date', period: 'period' });
+// What a field is filtered as. `kind`: an attribute's, as kept with its filter (else as defined now).
+export function fieldKind(field, kind = null) {
+  if (Object.hasOwn(FIELD_KINDS, field)) return FIELD_KINDS[field];
+  return attributeOfColumn(field) ? ATTRIBUTE_AS[kind || attributeKindOf(field)] || null : null;
+}
+// A yes or no: only those two.
+export const isYesNo = (field, kind = null) => field === 'manualReceipt' || (attributeOfColumn(field) != null && (kind || attributeKindOf(field)) === 'yesno');
+export function opsOf(field, kind = null) {
+  const ops = isYesNo(field, kind) ? ['in', 'empty', 'notEmpty'] : OPS[fieldKind(field, kind)] || [];
+  return attributeOfColumn(field) && ops.length ? [...ops, 'unread', 'unverified'] : ops;
+}
 // The fields stage `stage` can be filtered on: those it can show now (the budget line: while the user has some, 1.93).
-export const filterFields = (stage) => (STAGE_COLUMNS[stage] ? offeredColumns(stage) : []).filter((id) => FIELD_KINDS[id]);
+export const filterFields = (stage) => (STAGE_COLUMNS[stage] ? offeredColumns(stage) : []).filter((id) => fieldKind(id));
 export const appliesTo = (filter, stage) => filterFields(stage).includes(filter?.field);
 // The stages a field can be filtered on.
-export const stagesOfField = (field) => Object.keys(STAGE_COLUMNS).filter((id) => STAGE_COLUMNS[id].includes(field));
+export const stagesOfField = (field) => Object.keys(STAGE_COLUMNS).filter((id) => stageHas(id, field));
 
 // Kept in views (20 of them, in the settings, their backups and the browser's own sync, 90 kB in all): 2,000 characters.
 export const FILTER_LIMITS = Object.freeze({ text: 300, value: 120, chars: 2000 });
@@ -44,27 +61,32 @@ const day = (v) => (typeof v === 'string' && DAY.test(v) ? v : null);
 
 // One filter as kept, checked; null when it says nothing (no value, no bound) or is not known.
 export function cleanFilter(f) {
-  if (!isMap(f) || typeof f.field !== 'string' || !Object.hasOwn(FIELD_KINDS, f.field) || !opsOf(f.field).includes(f.op)) return null;
-  const { field, op } = f;
-  if (op === 'empty' || op === 'notEmpty') return { field, op };
+  if (!isMap(f) || typeof f.field !== 'string') return null;
+  const own = attributeOfColumn(f.field) ? (ATTRIBUTE_KINDS.includes(f.kind) ? f.kind : attributeKindOf(f.field)) : null;
+  if (!opsOf(f.field, own).includes(f.op)) return null;
+  const { op } = f;
+  const field = f.field;
+  const at = own ? { field, kind: own } : { field };
+  if (op === 'empty' || op === 'notEmpty' || op === 'unread' || op === 'unverified') return { ...at, op };
   if (op === 'has' || op === 'hasNot') {
     const text = typeof f.text === 'string' ? f.text.replace(/\s+/g, ' ').trim().slice(0, FILTER_LIMITS.text) : '';
-    return text ? { field, op, text } : null;
+    return text ? { ...at, op, text } : null;
   }
   if (op === 'in' || op === 'notIn') {
     const values = [...new Set((Array.isArray(f.values) ? f.values : []).filter((v) => typeof v === 'string' && v.trim() && v.length <= FILTER_LIMITS.value))].sort();
-    return values.length ? { field, op, values } : null;
+    return values.length ? { ...at, op, values } : null;
   }
-  const read = FIELD_KINDS[field] === 'number' ? num : day;
-  const [lo, hi] = FIELD_KINDS[field] === 'number' ? ['min', 'max'] : ['from', 'to'];
+  const kind = fieldKind(field, own);
+  const read = kind === 'number' ? num : day;
+  const [lo, hi] = kind === 'number' ? ['min', 'max'] : ['from', 'to'];
   let a = read(f[lo]);
   let b = read(f[hi]);
   if (a == null && b == null) return null;
   if (a != null && b != null && a > b) [a, b] = [b, a];
-  return { field, op, ...(a != null ? { [lo]: a } : {}), ...(b != null ? { [hi]: b } : {}) };
+  return { ...at, op, ...(a != null ? { [lo]: a } : {}), ...(b != null ? { [hi]: b } : {}) };
 }
 
-// The filters as kept: each checked, one per field, in the order of the fields. Never cut in silence: past
+// The filters as kept: each checked, one per field, in the order of the fields (the attributes after them, as set). Never cut in silence: past
 // FILTER_LIMITS.chars the dialog refuses them (tooLong), and here none of them is kept.
 export function cleanFilters(list) {
   const byField = new Map();
@@ -72,7 +94,7 @@ export function cleanFilters(list) {
     const c = cleanFilter(f);
     if (c && !byField.has(c.field)) byField.set(c.field, c);
   }
-  const out = Object.keys(FIELD_KINDS).filter((id) => byField.has(id)).map((id) => byField.get(id));
+  const out = [...Object.keys(FIELD_KINDS), ...[...byField.keys()].filter((id) => attributeOfColumn(id))].filter((id) => byField.has(id)).map((id) => byField.get(id));
   return tooLong(out) ? [] : out;
 }
 export const tooLong = (filters) => JSON.stringify(filters).length > FILTER_LIMITS.chars;
@@ -84,9 +106,15 @@ export const valueKey = (v) => String(v ?? '').trim().toLowerCase();
 export const numbersOf = (text) => String(text).split(/[\s,;]+/).filter(Boolean);
 
 // A test of what a row says of one field: `v` its value (text, number, day, or a list of them; '' or null: empty),
-// `words` its name when another than the value (a person's name, a state's words).
+// `words` its name when another than the value (a person's name, a state's words), `unread` when it is not known.
 function testOf(f) {
-  const kind = FIELD_KINDS[f.field];
+  if (f.op === 'unread') return ({ unread }) => !!unread && unread !== 'unverified';
+  if (f.op === 'unverified') return ({ unread }) => unread === 'unverified';
+  const test = knownTest(f);
+  return (x) => !x.unread && test(x);
+}
+function knownTest(f) {
+  const kind = fieldKind(f.field, f.kind);
   const blank = (v) => v == null || v === '' || (Array.isArray(v) && !v.length);
   if (f.op === 'empty') return ({ v }) => blank(v);
   if (f.op === 'notEmpty') return ({ v }) => !blank(v);
@@ -108,6 +136,12 @@ function testOf(f) {
     const cents = (n) => Math.round(n * 100);
     return ({ v }) => !blank(v) && Number.isFinite(Number(v)) && (f.min == null || cents(Number(v)) >= cents(f.min)) && (f.max == null || cents(Number(v)) <= cents(f.max));
   }
+  if (kind === 'period') {
+    return ({ v }) => {
+      const p = blank(v) ? null : periodRangeOf(v);
+      return !!p && (f.from == null || p.to >= f.from.slice(0, 7)) && (f.to == null || p.from <= f.to.slice(0, 7));
+    };
+  }
   return ({ v }) => !blank(v) && (f.from == null || v >= f.from) && (f.to == null || v <= f.to);
 }
 
@@ -119,12 +153,19 @@ export function filterTest(filters, stage, read) {
 }
 
 // The values `rows` hold for a field, each with how many rows hold it, and how many hold none: { values: [{ value, words,
-// n }], none }. The first way a value is written is kept (its case differs between lists).
+// n }], none, unread (those not known) }. The first way a value is written is kept (its case differs between lists).
 export function valuesOf(rows, field, read) {
   const seen = new Map();
   let none = 0;
+  let unread = 0;
+  let unverified = 0;
   for (const r of rows) {
-    const { v, words } = read(field, r);
+    const { v, words, unread: unknown } = read(field, r);
+    if (unknown) {
+      if (unknown === 'unverified') unverified += 1;
+      else unread += 1;
+      continue;
+    }
     const list = (Array.isArray(v) ? v : [v]).filter((x) => x != null && x !== '');
     if (!list.length) none += 1;
     for (const x of list) {
@@ -134,5 +175,5 @@ export function valuesOf(rows, field, read) {
       else seen.set(key, { value: String(x).trim(), words: (list.length === 1 && words) || '', n: 1 });
     }
   }
-  return { values: [...seen.values()], none };
+  return { values: [...seen.values()], none, unread, unverified };
 }

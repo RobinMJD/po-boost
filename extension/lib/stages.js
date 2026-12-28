@@ -9,6 +9,7 @@
 // Pure: lib/lifecycle.js's view of a PO in, its stage and quick filters out. Texts are i18n keys.
 import { ledgerOf, ledgerKey, ledgerValues } from './ledger.js';
 import { inScope } from './companies.js';
+import { isAttributeKey } from './attribute-defs.js';
 
 export const STAGES = Object.freeze(['drafts', 'approval', 'active', 'closed', 'all']);
 // Each stage's quick filters, in the order shown. 'renew' (To renew) is set by the page (ui/renew.js renewalsOf). Closed
@@ -242,11 +243,25 @@ export const FIXED_COLUMNS = Object.freeze({
 });
 export const COLUMN_STAGES = Object.freeze(Object.keys(STAGE_COLUMNS));
 
+// POs' attributes (1.97, lib/po-attributes.js): a column each, 'attr:<key>', on every stage. Those known now are offered, in
+// their order (set as they change, ui/attributes-state.js); one kept in the settings, a view or a backup whose attribute is
+// not known here stays kept, and shows again once it is.
+const ATTRIBUTE_COLUMN = 'attr:';
+export const attributeColumn = (key) => `${ATTRIBUTE_COLUMN}${key}`;
+export const attributeOfColumn = (id) => (typeof id === 'string' && id.startsWith(ATTRIBUTE_COLUMN) && isAttributeKey(id.slice(ATTRIBUTE_COLUMN.length)) ? id.slice(ATTRIBUTE_COLUMN.length) : null);
+let attributeColumns = [];
+let attributeKinds = new Map();
+export const showAttributeColumns = (defs) => {
+  attributeColumns = (defs || []).map((d) => attributeColumn(d.key));
+  attributeKinds = new Map((defs || []).map((d) => [attributeColumn(d.key), d.kind]));
+};
+export const attributeKindOf = (id) => attributeKinds.get(id) || null;
+export const stageHas = (stage, id) => !!STAGE_COLUMNS[stage]?.includes(id) || (!!STAGE_COLUMNS[stage] && attributeOfColumn(id) != null);
+
 // A stage's columns as chosen: known ones only, once each, the PO and its description first, where it stands always
 // there (appended when missing).
 function cleanColumns(stage, ids) {
-  const allowed = STAGE_COLUMNS[stage];
-  const out = [...new Set((Array.isArray(ids) ? ids : []).filter((id) => allowed.includes(id)))].filter((id) => id !== 'number' && id !== 'description');
+  const out = [...new Set((Array.isArray(ids) ? ids : []).filter((id) => stageHas(stage, id)))].filter((id) => id !== 'number' && id !== 'description');
   for (const id of FIXED_COLUMNS[stage].slice(2)) if (!out.includes(id)) out.push(id);
   return ['number', 'description', ...out];
 }
@@ -260,8 +275,8 @@ export const showCompanyColumn = (on) => { severalCompanies = !!on; };
 // with it stays as chosen, and shows again with them.
 let budgetColumn = false;
 export const showBudgetColumn = (on) => { budgetColumn = !!on; };
-const offered = (id) => id !== 'budgetLine' || budgetColumn;
-export const offeredColumns = (stage) => STAGE_COLUMNS[stage].filter(offered);
+const offered = (id) => (attributeOfColumn(id) ? attributeColumns.includes(id) : id !== 'budgetLine' || budgetColumn);
+export const offeredColumns = (stage) => [...STAGE_COLUMNS[stage].filter(offered), ...attributeColumns];
 
 // The columns stage `stage` shows (settings.columns, else its default ones: with the company while several are listed).
 export function columnsOf(settings, stage) {
@@ -299,7 +314,7 @@ export function withColumns(settings, stage, ids) {
 // What an export of a stage holds (1.46): the columns the list shows ('shown'), or columns of the user's choice
 // ('chosen'): any the stage offers, in any order, at least one, the PO and its description included only when ticked.
 // Kept per stage with the last choice (settings.exportColumns: { [stage]: { ids, use } }), in backups with the interface.
-const cleanExportIds = (stage, ids) => [...new Set((Array.isArray(ids) ? ids : []).filter((id) => typeof id === 'string' && STAGE_COLUMNS[stage].includes(id)))];
+const cleanExportIds = (stage, ids) => [...new Set((Array.isArray(ids) ? ids : []).filter((id) => typeof id === 'string' && stageHas(stage, id)))];
 
 // settings.exportColumns as it can be kept or carried by a backup: only the stages with columns chosen, cleaned; null for
 // none.

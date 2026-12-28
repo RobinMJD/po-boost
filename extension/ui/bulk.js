@@ -1,7 +1,8 @@
 // Several POs at once (Purchase orders, 1.29): the bar shown once POs are ticked, and what it does to all of them.
 // Everything here stays in this browser (favorites, tags, managed by me, receipts not required this month) or copies and
 // saves files:
-// nothing is written to Talentia, but their owner (1.66, ui/owner.js: a text of each approved PO, once the user confirmed).
+// nothing is written to Talentia, but their owner (1.66, ui/owner.js: a text of each approved PO, once the user confirmed)
+// and their attributes (1.97, ui/attributes.js: the same, once reviewed).
 // Each change is one save, and can be undone from its message.
 import { h, icon } from './dom.js';
 import { toast, copyText, attachMenu, menuItem, promptDialog, busyClick } from './components.js';
@@ -15,6 +16,8 @@ import { todayIso, dateFormat, localeOf } from '../lib/format.js';
 import { receivable } from './receipt.js';
 import { openOwnerDialog } from './owner.js';
 import { openBudgetLink, linkItemOf } from './budget-link.js';
+import { openAttributesDialog } from './attributes.js';
+import { attributesOn } from './attributes-state.js';
 import { chaseChoices, openChase } from './chase.js';
 
 // Months a receipt can be marked not required for (lib/receipt-months.js), as the ⋮ menu offers it.
@@ -110,6 +113,8 @@ export function bulkBar(ctx, rows, { marks, managedMarks = null, on, exportRows 
   if (ctx.ownership && orders.length) parts.push(btn('bulk-owner', 'userCheck', t('ow.bulk'), () => { openOwnerDialog(ctx, orders); }, { title: t('ow.bulkTip') }));
   // The budget line they go on (1.93, Budgets).
   if (ctx.budgets?.active && orders.length) parts.push(btn('bulk-budget', 'target', t('bb.bulk'), () => openBudgetLink(ctx, orders.map((o) => linkItemOf(ctx, o))), { title: t('bb.bulkTip') }));
+  // Their attributes (1.97): the same values given to all of them.
+  if (attributesOn(ctx) && orders.length) parts.push(btn('bulk-attributes', 'edit', t('at.bulk'), () => { openAttributesDialog(ctx, orders); }, { title: t('at.bulkTip') }));
   if (exportRows) parts.push(btn('bulk-export', 'download', t('bk.export'), () => exportRows(rows)));
 
   // Each tag, ticked when every ticked PO has it: a click gives it to all of them, or takes it off all of them.

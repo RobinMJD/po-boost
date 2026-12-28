@@ -31,6 +31,8 @@ import { lockBanner } from '../ui/receipt-lock.js';
 import { planBox } from '../ui/companion.js';
 import { servicePoPanel } from '../ui/service-po.js';
 import { linksPanel } from '../ui/links.js';
+import { attributesPanel } from '../ui/attributes.js';
+import { attributesOn } from '../ui/attributes-state.js';
 import { unitsOfLines } from '../lib/receipt-plan.js';
 import { linesOfUnits, unitsKey, draftUnitsLines } from '../lib/po-units.js';
 import { rateOf, estimatedUnits, unitsText, ownUnitsText } from '../lib/po-rates.js';
@@ -117,6 +119,7 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
   const ownerBox = order?.number && ctx.ownership ? ownerPanel(ctx, order) : null;
   let attachBox = null;
   let linksBox = null;
+  let attributesBox = null;
   let svcPoBox = null;
   let stopSvcRefresh = null;
   // How many POs it is linked to (1.70), in its header: opens its Linked POs tab.
@@ -168,6 +171,7 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
       ownerBox?.dispose();
       attachBox?.dispose();
       linksBox?.dispose();
+      attributesBox?.dispose();
       svcPoBox?.dispose?.();
       stopSvcRefresh?.();
       saved?.dispose();
@@ -530,6 +534,7 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
       attachBox?.reload?.(read?.lines ? read.session : null),
       notesBox?.reload?.(),
       linksBox?.refresh?.(),
+      attributesBox?.refresh?.(),
       inVdoc ? loadVdoc() : null,
     ];
     const hooks = ctx.poRefresh ? ctx.poRefresh.run(order).catch((err) => [err]) : Promise.resolve([]);
@@ -889,6 +894,8 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
     },
     onOpen: (ref) => { modal.close(); ctx.navigate('orders', { stage: 'all', po: ref.number, company: ref.company }); },
   }) : null;
+  // Its attributes (1.97, ui/attributes.js), an optional feature.
+  attributesBox = noteOrder && attributesOn(ctx) ? attributesPanel(ctx, noteOrder, { onCount: (n) => setCount('attributes', n) }) : null;
   // Its receipts (1.49): an approved PO's, Talentia's list or what PO Boost kept of it.
   receiptsBox = listed && (stage === 'active' || stage === 'closed')
     ? receiptHistory(ctx, order, { units: () => unitsOf(unitLines()), onChanged: (r) => refreshAfterWrite(cancelText(r), { row: r?.row }), invoiced: stage !== 'closed', onCount: (n) => setCount('receipts', n), offered: () => cancelOn }) : null;
@@ -909,11 +916,12 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
     // The user's follow-up of it, its chasing and its receipt calendar (1.66, ui/followups.js): a tab of its own, for a PO
     // Talentia lists.
     followup: listed && !closedListed ? followupBlock(ctx, order) : null,
+    attributes: attributesBox?.el || null,
     links: linksBox?.el || null,
     files: attachBox ? h('div', { class: 'review-block', id: `pd-attachments-${key.replace(/[^A-Za-z0-9_-]/g, '-')}`, 'data-testid': 'po-attachments-block' }, attachBox.el) : null,
     details: h('div', { class: 'pd-details' }, headerBlock(), stage === 'record' ? null : sentBlock()),
   };
-  const TAB_ICONS = { overview: 'activity', receipts: 'truck', followup: 'send', lines: 'list', notes: 'fileText', links: 'layers', files: 'paperclip', details: 'info' };
+  const TAB_ICONS = { overview: 'activity', receipts: 'truck', followup: 'send', lines: 'list', notes: 'fileText', attributes: 'tag', links: 'layers', files: 'paperclip', details: 'info' };
   // One order whatever the stage (1.83, lib/tab-order.js): a stage leaves out the tabs it does not use, never moves one.
   const tabIds = poTabsOf(stage, (id) => !!sections[id]);
   const uid = key.replace(/[^A-Za-z0-9_-]/g, '-');
@@ -931,6 +939,7 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
     }
     if (focusTab) tabButtons[id].focus();
     if (id === 'links') linksBox?.shown();
+    if (id === 'attributes') attributesBox?.shown();
   }
   const tabBar = h('div', {
     class: 'pd-tabs', role: 'tablist', 'aria-label': t('pd.tabs'), 'data-testid': 'pd-tabs',

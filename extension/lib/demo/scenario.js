@@ -3,6 +3,7 @@
 import { todayIso, dateFormat } from '../format.js';
 import { ownerText } from '../owner.js';
 import { linksText } from '../po-links.js';
+import { attributeTexts, withWaiting } from '../po-attributes.js';
 
 // The purchase orders as Talentia and VDoc show them (lib/demo/talentia.js makeOrder), as of `now`.
 export function demoOrders(now = new Date()) {
@@ -166,6 +167,42 @@ export async function withDemoLinks(orders, { company, now = new Date() } = {}) 
     order.texts = [...(order.texts || []), { name: title, text, from: on, at: now.getTime() - 25 * 86400000 }];
   }
   return orders;
+}
+
+// Attributes on some POs (1.97, lib/po-attributes.js), written as PO Boost writes them, by several people: one with an
+// attribute a colleague added (no organization has it), and one edited by hand in Talentia afterwards (not verified). The
+// others have none: their descriptions give suggestions. Signed for `company`; added to
+// `orders` in place.
+const TYPE = { key: 'purchase-type', kind: 'list', name: { en: 'Type of purchase', fr: 'Type d’achat' } };
+const PERIOD = { key: 'period', kind: 'period', name: { en: 'Period covered', fr: 'Période couverte' } };
+const TEAM = { key: 'team', kind: 'list', name: { en: 'Team', fr: 'Équipe' } };
+const PROJECT = { key: 'project', kind: 'list', name: { en: 'Project', fr: 'Projet' } };
+const RUN = { key: 'run-project', kind: 'list', name: { en: 'Run or project', fr: 'Run ou projet' } };
+const CONTRACT = { key: 'contract', kind: 'text', name: { en: 'Contract reference', fr: 'Référence du contrat' } };
+const COST = { key: 'x-cost-review', kind: 'yesno', name: { en: 'Cost review done', fr: 'Cost review done' } };
+export async function withDemoAttributes(orders, { company, now = new Date() } = {}) {
+  const on = todayIso(new Date(now.getTime() - 12 * 86400000));
+  const y = now.getFullYear();
+  const john = { login: 'jdoe', name: 'John DOE' };
+  const jane = { login: 'jroe', name: 'Jane ROE' };
+  const add = async (number, by, values, edit = (text) => text) => {
+    const order = orders.find((o) => o.numeroEngagement === number);
+    if (!order) return;
+    const { texts } = await attributeTexts({ company, number }, { entries: values.map(([def, value]) => ({ ...def, value })), by, on });
+    order.texts = [...(order.texts || []), ...texts.map(({ title, text }) => ({ name: title, text: edit(text), from: on, at: now.getTime() - 12 * 86400000 }))];
+  };
+  await add('90100', john, [[TYPE, 'Consulting'], [PERIOD, `Sep ${y}-Mar ${y + 1}`], [TEAM, 'Team Alpha'], [PROJECT, 'PRJ-01001'], [RUN, 'Project']]);
+  await add('95975', jane, [[TYPE, 'Licences'], [PERIOD, String(y + 1)], [TEAM, 'Team Beta'], [RUN, 'Run'], [CONTRACT, 'CT-1027']]);
+  await add('95929', jane, [[TYPE, 'Consulting'], [PERIOD, `H2 ${y}`], [TEAM, 'Team Gamma'], [PROJECT, 'PRJ-00995; PRJ-01003'], [RUN, 'Project'], [COST, 'yes']]);
+  await add('95946', john, [[TYPE, 'Consulting'], [PERIOD, `Q4 ${y}`], [TEAM, 'Team Gamma'], [PROJECT, 'PRJ-01003']]);
+  await add('95977', john, [[TYPE, 'Managed service'], [PERIOD, `Q4 ${y}-Q1 ${y + 1}`], [TEAM, 'Team Beta'], [RUN, 'Run']]);
+  await add('95970', john, [[TYPE, 'Managed service'], [PERIOD, String(y)], [TEAM, 'Team Alpha']], (text) => text.replace('Team Alpha', 'Team Delta'));
+  return orders;
+}
+// What the user set on a PO still in approval: it waits in this browser until Talentia accepts texts for it.
+export function demoWaiting({ company, now = new Date() } = {}) {
+  const changes = Object.fromEntries([[TYPE, 'Managed service'], [PERIOD, String(now.getFullYear() + 1)], [TEAM, 'Team Alpha']].map(([d, value]) => [d.key, { kind: d.kind, name: d.name, value }]));
+  return withWaiting({}, { company, number: '95984' }, changes, { by: { login: 'jdoe', name: 'John DOE' }, now: now.getTime() });
 }
 
 const CONTOSO = Object.freeze({ raisonSocialeTiers: 'CONTOSO SECURITY', libelleTiersCourt: 'CONTOSO SECURITY', fkFournisseur: 'SUP-TEST-2' });

@@ -42,13 +42,14 @@ export const DEMO_ARTICLE_GUIDE = deepFreeze({
 // `companion`: a companion service (format 2, 1.69), or none; `receipts`: the receipts' defaults (format 2, 1.69), or none;
 // `services`: the services (format 2, 1.74), or none; `revision`: the settings' revision, or none; `invoiceLinks`: the
 // invoice capture services (format 2, 1.81), the mock's made-up one unless none (null); `articleGuide` (1.88): an
-// article guide (DEMO_ARTICLE_GUIDE), or none; `invoices` (1.97): VDoc's invoice table (vdoc.invoices).
+// article guide (DEMO_ARTICLE_GUIDE), or none; `invoices` (1.97): VDoc's invoice table (vdoc.invoices); `attributes`
+// (1.97): the attributes of POs (lib/org-config.js DEMO_ATTRIBUTES), or none.
 export function mockOrganization(origin, {
-  lineLists = DEFAULT_LISTS, companion = null, receipts = null, services = null, revision = null, invoiceLinks = DEMO_INVOICE_LINKS, articleGuide = null, invoices = false,
+  lineLists = DEFAULT_LISTS, companion = null, receipts = null, services = null, revision = null, invoiceLinks = DEMO_INVOICE_LINKS, articleGuide = null, invoices = false, attributes = null,
 } = {}) {
   return {
     format: 'po-boost-organization',
-    version: companion || receipts || services || revision != null || invoiceLinks || articleGuide ? 2 : 1,
+    version: companion || receipts || services || revision != null || invoiceLinks || articleGuide || attributes ? 2 : 1,
     ...(revision != null ? { revision } : {}),
     name: 'ACME (mock)',
     talentia: { url: origin, signInName: MOCK_SIGN_IN },
@@ -63,5 +64,6 @@ export function mockOrganization(origin, {
     ...(services ? { services } : {}),
     ...(invoiceLinks ? { invoiceLinks: structuredClone(invoiceLinks) } : {}),
     ...(articleGuide ? { articleGuide: structuredClone(articleGuide) } : {}),
+    ...(attributes ? { attributes: structuredClone(attributes) } : {}),
   };
 }

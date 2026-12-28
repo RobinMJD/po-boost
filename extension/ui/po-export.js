@@ -10,7 +10,7 @@ import { openModal, toast, busyClick } from './components.js';
 import { t, tn, getLanguage } from '../lib/i18n.js';
 import { displayNumber } from '../lib/format.js';
 import { offeredColumns, columnsOf, exportColumnsOf, withExportColumns } from '../lib/stages.js';
-import { COLUMNS, exportTable } from './po-columns.js';
+import { columnLabel, exportTable } from './po-columns.js';
 import { saveTables } from './exports.js';
 import { recall, remember } from '../lib/prefs-memory.js';
 import { collectOrderLines, linesTable, minutesLeft, linesToRead, MANY_LINE_READS } from '../lib/po-lines-export.js';
@@ -47,7 +47,7 @@ export function exportOrdersDialog(ctx, { stage, rows, name, env, selection = fa
   const aside = (saved.ids || []).filter((id) => !offered.has(id));
   let ids = saved.ids?.filter((id) => offered.has(id)) || [...listed];
   let picked = !!saved.ids;
-  const label = (id) => t(COLUMNS[id].label);
+  const label = columnLabel;
   const names = (list) => list.map(label).join(', ');
   const columns = () => (use === 'chosen' ? ids : shown);
   let withLines = false;

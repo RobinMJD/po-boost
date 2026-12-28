@@ -45,6 +45,7 @@ import { renderTemplates } from './views/templates.js';
 import { renderSettings } from './views/settings.js';
 import { renderOverview } from './views/overview.js';
 import { renderAnalysis } from './views/analysis.js';
+import { renderAttributes } from './views/attributes.js';
 import { renderBudgets } from './views/budgets.js';
 import { renderReports } from './views/reports.js';
 import { renderTeam } from './views/team.js';
@@ -61,6 +62,8 @@ import { setDemoAddresses, demoAddress } from './lib/demo/guard.js';
 import { watchIconBadge } from './ui/icon-badge.js';
 import { createFreshness } from './ui/freshness.js';
 import { mountExportChip, exportWaiting } from './ui/export-job.js';
+import { mountAttributeChip } from './ui/attribute-job.js';
+import { syncAttributes } from './ui/attributes-state.js';
 import { answerUpdateAsks, watchForUpdate } from './ui/update-prompt.js';
 import { watchForOrgNotice } from './ui/org-notice.js';
 import { followSettings } from './ui/org-updates.js';
@@ -70,6 +73,7 @@ import { isLocal } from './ui/install-mark.js';
 import { RELOAD_REOPEN } from './lib/install.js';
 import { createOwnership } from './lib/talentia/owners.js';
 import { createLinks } from './lib/talentia/links.js';
+import { createAttributes } from './lib/talentia/attributes.js';
 import { knownName as knownPersonName } from './lib/people.js';
 import { tagOwners, mineOf } from './lib/owner.js';
 import { withMine } from './lib/ledger.js';
@@ -148,7 +152,7 @@ const ctx = {
 
 // Each page's screen (the menu itself: lib/features.js).
 const RENDER = {
-  home: renderHome, new: renderNewPo, orders: renderOrders, templates: renderTemplates, overview: renderOverview, analysis: renderAnalysis, budgets: renderBudgets, reports: renderReports, settings: renderSettings,
+  home: renderHome, new: renderNewPo, orders: renderOrders, templates: renderTemplates, overview: renderOverview, analysis: renderAnalysis, budgets: renderBudgets, attributes: renderAttributes, reports: renderReports, settings: renderSettings,
   // Monitoring: the Team page and a person's summary (1.66).
   team: renderTeam, person: renderPerson,
   // The Guide (1.78).
@@ -465,6 +469,7 @@ function applySettings(next) {
   ctx.settings = { ...ctx.settings, ...(next && typeof next === 'object' ? next : {}) };
   applyFlags();
   ctx.budgets.sync();
+  syncAttributes(ctx);
   if (welcome?.open && hasChosenView(ctx.settings)) welcome.close();
   // Saved views changed (here or in another tab): the menu's pinned ones follow (1.66).
   if (JSON.stringify(before.savedViews ?? null) !== JSON.stringify(ctx.settings.savedViews ?? null)) renderNav();
@@ -545,6 +550,7 @@ function renderTopbar() {
   bar.append(search, session);
   ctx.freshness?.mount(session, pill);
   mountExportChip(ctx, session);
+  mountAttributeChip(ctx, session);
 }
 
 // What the Talentia sign-in is doing (in its tab of the "PO Boost" tab group, lib/sign-in.js), and the step left to
@@ -786,24 +792,40 @@ ctx.service.addEventListener('closed', tagLists);
 ctx.ownership = createOwnership({
   service: ctx.service, store, events: ctx.ownerEvents, busy: () => ctx.sending || ctx.attaching > 0 || !!ctx.exporting,
   onOwners: (owners) => { ctx.owners = owners; },
-  // Every PO's texts read: its linked POs too (1.70).
-  onTexts: (order, notes, options) => ctx.links?.read(order, notes, options),
+  // Every PO's texts read: its linked POs too (1.70), and its attributes (1.97).
+  onTexts: (order, notes, options) => {
+    ctx.attributes?.read(order, notes, options)?.catch?.(() => {});
+    return ctx.links?.read(order, notes, options);
+  },
 });
 // Linked POs (1.70, lib/po-links.js, lib/talentia/links.js): read with the owners' texts, written on both POs, waiting in
 // this browser while one cannot hold a text yet; `ctx.linkEvents` says 'change' as they change.
 ctx.linkEvents = new EventTarget();
+const signedInUser = () => {
+  const login = String(ctx.service.state.requester || '').trim();
+  return { login, name: knownPersonName(login) || String(ctx.service.state.requesterLabel || '').trim() };
+};
 ctx.links = createLinks({
   service: ctx.service, store, events: ctx.linkEvents, busy: () => ctx.sending || ctx.attaching > 0 || !!ctx.exporting,
-  me: () => {
-    const login = String(ctx.service.state.requester || '').trim();
-    return { login, name: knownPersonName(login) || String(ctx.service.state.requesterLabel || '').trim() };
-  },
+  me: signedInUser,
   alsoRead: (order, notes) => { ctx.ownership.read(order, notes).catch(() => {}); },
 });
 // Talentia's lists read: what waits is written where it now can be (once the tab shows).
 const flushLinks = () => { if (!ctx.service.receptionLoading) whenShown('links', () => ctx.links.flush().catch(() => {})); };
 ctx.service.addEventListener('orders', flushLinks);
 ctx.service.addEventListener('closed', flushLinks);
+// POs' attributes (1.97, lib/po-attributes.js, lib/talentia/attributes.js): read with the owners' texts too, waiting in this
+// browser while a PO cannot hold a text yet; `ctx.attributeEvents` says 'change' as they change.
+ctx.attributeEvents = new EventTarget();
+ctx.attributes = createAttributes({
+  service: ctx.service, store, events: ctx.attributeEvents, busy: () => ctx.sending || ctx.attaching > 0 || !!ctx.exporting,
+  me: signedInUser, org: () => CONFIG.org.attributes || null,
+  alsoRead: (order, notes) => { ctx.ownership.read(order, notes).catch(() => {}); },
+});
+ctx.attributeEvents.addEventListener('change', () => syncAttributes(ctx));
+const flushAttributes = () => { if (!ctx.service.receptionLoading) whenShown('attributes', () => ctx.attributes.flush().catch(() => {})); };
+ctx.service.addEventListener('orders', flushAttributes);
+ctx.service.addEventListener('closed', flushAttributes);
 ctx.ownerEvents.addEventListener('change', debounce(() => {
   if (ctx.stale) return;
   tagLists();
@@ -824,6 +846,7 @@ store.onChange((changes) => {
   if (store.isReset(changes)) return;
   ctx.ownership.follow(changes);
   ctx.links.follow(changes);
+  ctx.attributes.follow(changes);
   ctx.budgets.follow(changes);
 });
 
@@ -1264,6 +1287,9 @@ answerUpdateAsks({
   ctx.keptCompanyChoices = keptChoices?.origin === CONFIG.baseUrl && Array.isArray(keptChoices.list) ? keptChoices.list : [];
   await ctx.ownership.load().catch(() => {});
   await ctx.links.load().catch(() => {});
+  // The demo's attributes waiting for a PO's approval (1.97), once per demo.
+  if (DEMO?.attributeWaiting && (await store.get(store.KEYS.attributeWaiting, undefined)) === undefined) await store.set(store.KEYS.attributeWaiting, DEMO.attributeWaiting).catch(() => {});
+  await ctx.attributes.load().catch(() => {});
   // The demo's budget lines (1.93), once per demo.
   if (DEMO?.budgets && (await store.get(BOOK_KEYS.book, undefined)) === undefined) {
     await Promise.all([[BOOK_KEYS.book, DEMO.budgets.book], [BOOK_KEYS.links, DEMO.budgets.links], [BUDGET_KEYS.poLines, DEMO.budgets.poLines]].map(([k, v]) => store.set(k, v))).catch(() => {});

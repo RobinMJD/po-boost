@@ -7,19 +7,21 @@ import { t, getLanguage } from '../lib/i18n.js';
 // on that column keep the list's own order; empty values come last either way.
 //   columns: { [id]: { type: 'text' | 'number' | 'date', value: (row) => value, first?: 'asc' | 'desc' } }
 //   onChange(): draws the list again.
-export function createSorter(listId, columns, onChange) {
+//   more(id): a column known only as the page runs (a PO's attribute, 1.97), as `columns` gives them; null for none.
+export function createSorter(listId, columns, onChange, { more = () => null } = {}) {
   const key = `sort.${listId}`;
+  const columnOf = (id) => (Object.hasOwn(columns, id) ? columns[id] : more(id));
   let state = read();
 
   function read() {
     try {
       const s = JSON.parse(sessionStorage.getItem(key) || 'null');
-      return s && Object.hasOwn(columns, s.by) && (s.dir === 'asc' || s.dir === 'desc') ? { by: s.by, dir: s.dir } : null;
+      return s && columnOf(s.by) && (s.dir === 'asc' || s.dir === 'desc') ? { by: s.by, dir: s.dir } : null;
     } catch {
       return null;
     }
   }
-  const natural = (id) => columns[id].first || (columns[id].type === 'text' ? 'asc' : 'desc');
+  const natural = (id) => columnOf(id).first || (columnOf(id).type === 'text' ? 'asc' : 'desc');
 
   function sortBy(id) {
     state = { by: id, dir: state?.by === id ? (state.dir === 'asc' ? 'desc' : 'asc') : natural(id) };
@@ -58,7 +60,7 @@ export function createSorter(listId, columns, onChange) {
   }
 
   function sorted(rows) {
-    const col = columns[state.by];
+    const col = columnOf(state.by);
     const cmp = comparator(col.type);
     const sign = state.dir === 'asc' ? 1 : -1;
     return rows.map((row, i) => ({ row, i, v: col.value(row) }))
@@ -73,14 +75,17 @@ export function createSorter(listId, columns, onChange) {
 
   // The order a saved view sets (1.66): `next` { by, dir } (null: none chosen), kept as a click keeps it; not drawn here.
   function set(next) {
-    state = next && Object.hasOwn(columns, next.by) && (next.dir === 'asc' || next.dir === 'desc') ? { by: next.by, dir: next.dir } : null;
+    state = next && columnOf(next.by) && (next.dir === 'asc' || next.dir === 'desc') ? { by: next.by, dir: next.dir } : null;
     try {
       if (state) sessionStorage.setItem(key, JSON.stringify(state));
       else sessionStorage.removeItem(key);
     } catch { /* kept for this page only */ }
   }
 
-  return { th, apply, set, get state() { return state; } };
+  // What a column says of the same rows changed (attributes read): the order kept is worked out again.
+  const forget = () => { memo = null; };
+
+  return { th, apply, set, forget, get state() { return state; } };
 }
 
 // From how many rows a list's order is kept between its searches (apply's `base`).

@@ -4,15 +4,18 @@ import { h, icon, debounce } from './dom.js';
 import { openModal } from './components.js';
 import { t, tn, getLanguage } from '../lib/i18n.js';
 import { displayDate, displayNumber, parseUserNumber } from '../lib/format.js';
-import { FIELD_KINDS, opsOf, filterFields, appliesTo, stagesOfField, cleanFilter, cleanFilters, tooLong, valuesOf, valueKey } from '../lib/po-filters.js';
+import { fieldKind, isYesNo, opsOf, filterFields, appliesTo, stagesOfField, cleanFilter, cleanFilters, tooLong, valuesOf, valueKey } from '../lib/po-filters.js';
 import { ownerOf, ownersOf } from '../lib/owner.js';
 import { manualReceiptOf } from '../lib/auto-receipt.js';
 import { budgetIdsOf, budgetNameOf } from './budgets-state.js';
-import { COLUMNS } from './po-columns.js';
+import { COLUMNS, columnLabel } from './po-columns.js';
+import { attributeOfColumn, attributeKindOf } from '../lib/stages.js';
+import { personIn, periodRangeOf } from '../lib/attribute-defs.js';
+import { attributeRead, attributeText, attributeDef } from './attributes-state.js';
 import { companyText } from './companies.js';
 import { nameOfLogin } from './people.js';
 
-export const fieldLabel = (field) => t(COLUMNS[field].label);
+export const fieldLabel = columnLabel;
 
 // ---------------------------------------------------------------- what a row says
 
@@ -35,7 +38,9 @@ const stateText = (code) => (code.startsWith('other.') ? code.slice(6) || '—' 
 export function fieldReader(ctx) {
   const owners = ownersOf(ctx);
   return (field, r) => {
-    const kind = FIELD_KINDS[field];
+    const attribute = attributeOfColumn(field);
+    if (attribute) return attributeRead(r.o, attribute);
+    const kind = fieldKind(field);
     if (kind === 'state') return { v: stateCode(r.life) };
     if (field === 'owner') {
       const p = ownerOf(r.o, owners);
@@ -59,8 +64,13 @@ export function fieldReader(ctx) {
 }
 
 // A value in words, wherever it comes from (a filter kept whose value no PO has now: from the value alone).
-function valueText(ctx, field, value) {
-  const kind = FIELD_KINDS[field];
+function valueText(ctx, field, value, attributeKind = null) {
+  const attribute = attributeOfColumn(field);
+  if (attribute) {
+    if (isYesNo(field, attributeKind)) return t(value === 'yes' ? 'rp.yes' : 'rp.no');
+    return attributeDef(attribute) ? attributeText(attribute, value) : attributeKind === 'person' ? personIn(value).name : value;
+  }
+  const kind = fieldKind(field);
   if (kind === 'state') return stateText(value);
   if (kind === 'person') return nameOfLogin(value) || value;
   if (field === 'manualReceipt') return t(value === 'yes' ? 'rp.yes' : 'rp.no');
@@ -72,18 +82,19 @@ function valueText(ctx, field, value) {
 // A filter in words, without its field: "IT-01, IT-02 or 3 more", "from 1,000 to 5,000", "empty".
 export function filterText(ctx, f, { max = 3 } = {}) {
   const lang = getLanguage();
-  if (f.op === 'empty' || f.op === 'notEmpty') return t(`af.d.${f.op}`);
+  if (f.op === 'empty' || f.op === 'notEmpty' || ['unread', 'unverified'].includes(f.op)) return t(`af.d.${f.op}`);
   if (f.op === 'has' || f.op === 'hasNot') return t(`af.d.${f.op}`, { text: f.text });
   if (f.op === 'in' || f.op === 'notIn') {
-    const names = f.values.slice(0, max).map((v) => valueText(ctx, f.field, v)).join(', ');
+    const names = f.values.slice(0, max).map((v) => valueText(ctx, f.field, v, f.kind)).join(', ');
     const left = f.values.length - max;
     const list = left > 0 ? tn('af.d.more', left, { list: names }) : names;
     return f.op === 'in' ? list : t('af.d.notIn', { list });
   }
-  const say = FIELD_KINDS[f.field] === 'number' ? (v) => displayNumber(v, lang, Number.isInteger(v) ? 0 : 2) : (v) => displayDate(v, lang);
-  const [a, b] = FIELD_KINDS[f.field] === 'number' ? [f.min, f.max] : [f.from, f.to];
+  const number = fieldKind(f.field, f.kind) === 'number';
+  const say = number ? (v) => displayNumber(v, lang, Number.isInteger(v) ? 0 : 2) : (v) => displayDate(v, lang);
+  const [a, b] = number ? [f.min, f.max] : [f.from, f.to];
   if (a != null && b != null) return a === b ? say(a) : t('af.d.between', { from: say(a), to: say(b) });
-  const of = FIELD_KINDS[f.field] === 'number' ? 'num' : 'date';
+  const of = number ? 'num' : 'date';
   return a != null ? t(`af.d.${of}From`, { from: say(a) }) : t(`af.d.${of}To`, { to: say(b) });
 }
 const stageNames = (field) => stagesOfField(field).map((id) => t(`or.stage.${id}`)).join(', ');
@@ -101,7 +112,7 @@ export function advancedChips(ctx, { filters, stage, onEdit, onRemove, onClear }
     return h('span', { class: `af-chip${on ? '' : ' off'}`, 'data-testid': 'af-chip', 'data-field': f.field, 'data-on': on ? '1' : '0' },
       h('button', {
         type: 'button', class: 'af-chip-edit', 'data-testid': `af-edit-${f.field}`, 'aria-haspopup': 'dialog',
-        title: on ? t('af.editTip', { filter: t('cp.line', { label: fieldLabel(f.field), value: filterText(ctx, f, { max: 40 }) }) }) : f.field === 'budgetLine' ? t('bb.filterOff') : t('af.offTip', { stages: stageNames(f.field) }),
+        title: on ? t('af.editTip', { filter: t('cp.line', { label: fieldLabel(f.field), value: filterText(ctx, f, { max: 40 }) }) }) : f.field === 'budgetLine' ? t('bb.filterOff') : attributeOfColumn(f.field) ? t('at.filterOff') : t('af.offTip', { stages: stageNames(f.field) }),
         onclick: () => onEdit(f.field),
       }, h('span', null, said)),
       h('button', { type: 'button', class: 'af-chip-x', 'data-testid': `af-remove-${f.field}`, title: t('af.remove', { filter: words }), 'aria-label': t('af.remove', { filter: words }), onclick: () => onRemove(f.field) }, icon('x', { size: 13 })));
@@ -124,14 +135,14 @@ export function openAdvancedFilters(ctx, { stage, filters, rowsFor, onApply, fie
   const fields = [...filterFields(stage)].sort(byName);
   // Each block's filter as being set: { field, op, text, values: Set, min, max, from, to } (min and max as typed).
   const shownNumber = (v) => (v == null ? '' : lang === 'fr' ? String(v).replace('.', ',') : String(v));
-  const opened = (f) => ({ field: f.field, op: f.op, text: f.text || '', values: new Set(f.values || []), min: shownNumber(f.min), max: shownNumber(f.max), from: f.from || '', to: f.to || '' });
-  const blank = (id = '') => ({ field: id, op: id ? opsOf(id)[0] : '', text: '', values: new Set(), min: '', max: '', from: '', to: '' });
+  const opened = (f) => ({ field: f.field, kind: f.kind || attributeKindOf(f.field), op: f.op, text: f.text || '', values: new Set(f.values || []), min: shownNumber(f.min), max: shownNumber(f.max), from: f.from || '', to: f.to || '' });
+  const blank = (id = '') => ({ field: id, kind: attributeKindOf(id), op: id ? opsOf(id)[0] : '', text: '', values: new Set(), min: '', max: '', from: '', to: '' });
   const others = filters.filter((f) => !appliesTo(f, stage));
   let kept = [...others];
   const blocks = [];
   const badNumber = (v) => String(v).trim() !== '' && !Number.isFinite(parseUserNumber(v, lang));
   const numberOf = (v) => (String(v).trim() === '' || badNumber(v) ? null : parseUserNumber(v, lang));
-  const asFilter = (d) => (d.field ? cleanFilter({ field: d.field, op: d.op, text: d.text, values: [...d.values], ...(FIELD_KINDS[d.field] === 'number' ? { min: numberOf(d.min), max: numberOf(d.max) } : { from: d.from, to: d.to }) }) : null);
+  const asFilter = (d) => (d.field ? cleanFilter({ field: d.field, ...(d.kind ? { kind: d.kind } : {}), op: d.op, text: d.text, values: [...d.values], ...(fieldKind(d.field, d.kind) === 'number' ? { min: numberOf(d.min), max: numberOf(d.max) } : { from: d.from, to: d.to }) }) : null);
   const now = (except = null) => blocks.filter((b) => b !== except).map((b) => asFilter(b.d)).filter(Boolean);
 
   const listEl = h('div', { class: 'af-blocks' });
@@ -205,15 +216,16 @@ export function openAdvancedFilters(ctx, { stage, filters, rowsFor, onApply, fie
 
     function drawOps() {
       opSel.hidden = !d.field;
-      opSel.replaceChildren(...opsOf(d.field).map((op) => h('option', { value: op }, t(`af.op.${op}`))));
+      opSel.replaceChildren(...opsOf(d.field, d.kind).map((op) => h('option', { value: op }, t(`af.op.${op}`))));
       opSel.value = d.op;
       block.el.dataset.field = d.field;
       block.el.setAttribute('aria-label', d.field ? fieldLabel(d.field) : t('af.new'));
     }
     function drawEditor() {
       block.refresh = null;
-      const kind = FIELD_KINDS[d.field];
+      const kind = fieldKind(d.field, d.kind);
       if (!d.field) return editor.replaceChildren();
+      if (['unread', 'unverified'].includes(d.op)) return editor.replaceChildren(h('p', { class: 'af-hint' }, t(`af.hint.${d.op}`)));
       if (d.op === 'empty' || d.op === 'notEmpty') return editor.replaceChildren(h('p', { class: 'af-hint' }, t(d.field === 'currency' ? 'af.hint.currency' : 'af.hint.empty')));
       if (d.op === 'has' || d.op === 'hasNot') {
         const input = h('input', { class: 'input', value: d.text, maxLength: 300, 'aria-label': t('af.text'), placeholder: t('af.text'), 'data-testid': 'af-text', oninput: () => { d.text = input.value; changed(block); } });
@@ -239,7 +251,7 @@ export function openAdvancedFilters(ctx, { stage, filters, rowsFor, onApply, fie
         });
         return h('div', { class: 'field' }, h('label', { for: id }, t(`af.${key}`)), input, error);
       };
-      editor.replaceChildren(h('div', { class: 'af-range' }, one(lo), one(hi)), h('p', { class: 'af-hint' }, t(d.field === 'waiting' ? 'af.hint.days' : 'af.hint.range')));
+      editor.replaceChildren(h('div', { class: 'af-range' }, one(lo), one(hi)), h('p', { class: 'af-hint' }, t(d.field === 'waiting' ? 'af.hint.days' : fieldKind(d.field, d.kind) === 'period' ? 'af.hint.period' : 'af.hint.range')));
     }
     // The values the list holds, the most useful first (those ticked, then by name), each with its POs.
     function drawValues() {
@@ -257,22 +269,29 @@ export function openAdvancedFilters(ctx, { stage, filters, rowsFor, onApply, fie
       };
       const tickAll = h('button', { type: 'button', class: 'btn ghost sm', 'data-testid': 'af-all', onclick: () => { tick(found().map((x) => x.value), true); draw(); } }, h('span'));
       const tickNone = h('button', { type: 'button', class: 'btn ghost sm', 'data-testid': 'af-none', onclick: () => { d.values.clear(); changed(block); draw(); } }, t('af.none'));
+      // Periods in the order of their dates; any other value by its name.
+      const monthsOf = (x) => { const p = fieldKind(d.field, d.kind) === 'period' ? periodRangeOf(x.value) : null; return p ? `${p.from}|${p.to}` : ''; };
       let items = [];
       let none = 0;
+      let unread = 0;
+      let unverified = 0;
       // Those ticked when the list was read stay first; ticking one does not move it.
       function load() {
         const got = valuesOf(rowsFor(now(block)), d.field, read);
         none = got.none;
+        unread = got.unread;
+        unverified = got.unverified;
         const have = new Set(got.values.map((x) => valueKey(x.value)));
         const ticked = new Set([...d.values].map(valueKey));
         const missing = [...d.values].filter((v) => !have.has(valueKey(v))).map((value) => ({ value, words: '', n: 0 }));
         // A PO's yes or no: both offered.
-        if (d.field === 'manualReceipt') for (const value of ['yes', 'no']) if (!have.has(value) && !ticked.has(value)) missing.push({ value, words: '', n: 0 });
+        if (isYesNo(d.field, d.kind)) for (const value of ['yes', 'no']) if (!have.has(value) && !ticked.has(value)) missing.push({ value, words: '', n: 0 });
         items = [...got.values, ...missing].map((x) => {
-          const label = valueText(ctx, d.field, x.value);
-          const extra = FIELD_KINDS[d.field] === 'person' ? (valueKey(label) === valueKey(x.value) ? '' : x.value) : d.field === 'supplierCode' ? x.words : '';
-          return { ...x, label: FIELD_KINDS[d.field] === 'person' && x.words ? x.words : label, extra, first: ticked.has(valueKey(x.value)), text: `${label} ${x.value} ${x.words}`.toLowerCase() };
-        }).sort((a, b) => b.first - a.first || a.label.localeCompare(b.label, lang, { numeric: true }));
+          const label = valueText(ctx, d.field, x.value, d.kind);
+          const person = fieldKind(d.field) === 'person';
+          const extra = person ? (valueKey(label) === valueKey(x.value) ? '' : x.value) : d.field === 'supplierCode' ? x.words : '';
+          return { ...x, label: person && x.words ? x.words : label, extra, first: ticked.has(valueKey(x.value)), text: `${label} ${x.value} ${x.words}`.toLowerCase() };
+        }).sort((a, b) => b.first - a.first || monthsOf(a).localeCompare(monthsOf(b)) || a.label.localeCompare(b.label, lang, { numeric: true }));
       }
       const found = () => (q ? items.filter((x) => x.text.includes(q)) : items);
       function draw() {
@@ -291,7 +310,7 @@ export function openAdvancedFilters(ctx, { stage, filters, rowsFor, onApply, fie
       }
       function said() {
         const left = found().length - VALUES_DRAWN;
-        note.textContent = [d.values.size ? tn('af.ticked', d.values.size) : '', left > 0 ? t('af.moreValues', { n: left }) : '', none ? tn('af.without', none) : ''].filter(Boolean).join(' · ');
+        note.textContent = [d.values.size ? tn('af.ticked', d.values.size) : '', left > 0 ? t('af.moreValues', { n: left }) : '', none ? tn('af.without', none) : '', unread ? tn('af.unread', unread) : '', unverified ? tn('af.unverified', unverified) : ''].filter(Boolean).join(' · ');
         tickNone.hidden = !d.values.size;
       }
       load();
