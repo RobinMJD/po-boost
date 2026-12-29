@@ -396,10 +396,11 @@ test('drafts: the one being filled in is counted and listed everywhere, opens as
   await app.getByTestId('nav-home').click();
   await app.locator('[data-testid="home-tile-check"][data-count="1"]').waitFor();
   // Cut short before any record: still listed, said so; finished: not listed.
-  await app.evaluate(async (draftId) => chrome.storage.local.set({ history: [], journals: { [draftId]: { draftId, phase: 'needs_attention', history: [] } } }), id);
+  await app.evaluate(async (draftId) => chrome.storage.local.set({ history: [], journals: { [draftId]: { draftId, phase: 'needs_attention', history: [], updatedAt: Date.now() } } }), id);
   await draftCounts(1);
   await row.getByTestId('draft-sent').waitFor();
-  await app.evaluate(async (draftId) => chrome.storage.local.set({ journals: { [draftId]: { draftId, phase: 'done', history: [] } } }), id);
+  // Dated as every journal is: the start's clean-up drops a finished one that looks old.
+  await app.evaluate(async (draftId) => chrome.storage.local.set({ journals: { [draftId]: { draftId, phase: 'done', history: [], updatedAt: Date.now() } } }), id);
   await draftCounts(0);
   // Deleted from its menu: gone everywhere, and a new, empty one in the form.
   await app.evaluate(async () => chrome.storage.local.set({ journals: {} }));
