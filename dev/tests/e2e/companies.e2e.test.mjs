@@ -188,3 +188,30 @@ test('a long list shown whole starts again at its first rows when another compan
   await app.keyboard.press('Escape');
   assert.deepEqual(scriptErrors, []);
 });
+
+// From 2,000 rows the sorted order is kept for the list (1.81): a VDoc change must order it again.
+test('a long list sorted by approver follows what VDoc says next', async () => {
+  const many = Array.from({ length: 2100 }, (_, i) => approved(String(94000 + i), '999001', { libelle: `Made-up PO ${i}`, montantEngage: 100, statusEngagement: '8', dateValidation: null }));
+  await mock.setScenario({ orders: many, companyChoices: ['999001', '999002'] });
+  await app.getByTestId('orders-company').click();
+  await companyIn('orders-company', '*').click();
+  await app.keyboard.press('Escape');
+  await app.evaluate(() => window.__poBoost.service.refreshOrders());
+  await app.getByTestId('stage-approval').click();
+  const table = app.getByTestId('talentia-table');
+  await until(async () => Number(await table.getAttribute('data-rows')) >= 2100);
+  await until(async () => app.evaluate(() => window.__poBoost.vdoc.state.status !== 'loading'));
+  const waitingFor = (names) => app.evaluate((who) => {
+    const v = window.__poBoost.vdoc;
+    for (const [po, name] of Object.entries(who)) v.approvals.set(po, { poNumber: po, company: '999001', state: 'Validation', step: 'Validation Niveau 1', waitingFor: [name] });
+    v.changed({ status: 'ok' });
+  }, names);
+  const first = () => table.locator('tbody tr[data-po]').first().getAttribute('data-po');
+  await waitingFor({ 94001: 'Aaron EXAMPLE', 94002: 'Berta EXAMPLE' });
+  await app.evaluate(() => window.__poBoost.saveSettings({ columns: { approval: ['number', 'approval', 'approver'] } }));
+  await app.getByTestId('sort-approver').click();
+  await until(async () => (await first()) === '94001');
+  await waitingFor({ 94001: 'Zoe EXAMPLE' });
+  await until(async () => (await first()) === '94002');
+  assert.deepEqual(scriptErrors, []);
+});

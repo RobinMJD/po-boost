@@ -1646,6 +1646,8 @@ export function renderOrders(ctx, root) {
     const lives = new Map(fresh.map((r) => [r.key, r.life]));
     for (const r of built.rows) if (lives.has(r.key)) r.life = lives.get(r.key);
     advancedSeen = null;
+    // A long list's sorted order is kept (ui/sort.js): the rows changed in place.
+    for (const s of Object.values(sorters)) s.forget?.();
     const sortedBy = sorters[stage]?.state?.by;
     if (advanced.some((f) => VDOC_FILTERS.includes(f.field))) {
       paint();
