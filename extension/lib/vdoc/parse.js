@@ -102,6 +102,20 @@ function pdfOf(html, po) {
 const escapeRe = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const INVOICE_PAGE_PATH = /^\/vdoc\/easysite\/workplace\/applications\/[^/]+\/[^/]+\/edit-document\/\d+$/;
 
+// Every name the table's definition mentions, wherever it is: a column may be left out of the rows while it is empty.
+function namesIn(value, out = new Set(), depth = 0) {
+  if (typeof value === 'string') out.add(value);
+  else if (value && typeof value === 'object' && depth < 5) for (const [k, v] of Object.entries(value)) { out.add(k); namesIn(v, out, depth + 1); }
+  return out;
+}
+
+// Each of those columns is one of the table's: in its definition, or in one of its rows.
+export function hasColumns({ rows, definition }, columns) {
+  if (!rows.length) return true;
+  const named = namesIn(definition);
+  return columns.every((c) => named.has(c) || rows.some((r) => r && typeof r === 'object' && Object.hasOwn(r, c)));
+}
+
 // The invoices table (1.95, optional organization settings), as VDoc answers it: { rows, definition }, the link an <a>
 // in its cell. Returns each PO number's invoice pages (VDoc's own paths only, in the table's order), or null when it is
 // not that table: VDoc answers an unknown one with HTTP 200 and { error }, and some rows have no PO number.
@@ -109,7 +123,7 @@ export function parseVdocInvoices(json, { poColumn, linkColumn }, origin) {
   let data;
   try { data = JSON.parse(json); } catch { return null; }
   if (!data || data.error || !Array.isArray(data.rows)) return null;
-  if (data.rows.length && !data.rows.some((r) => r && Object.hasOwn(r, poColumn) && Object.hasOwn(r, linkColumn))) return null;
+  if (!hasColumns(data, [poColumn, linkColumn])) return null;
   const pages = new Map();
   for (const row of data.rows) {
     const po = String(row?.[poColumn] ?? '').trim();

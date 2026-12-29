@@ -171,9 +171,12 @@ export function paymentsStatus(ctx, payments) {
       has ? t('pay.updating', { at: stamp(state.readAt) }) : t('pay.reading'));
   }
   if (state.status === 'ok') {
-    return h('div', { class: 'pay-status muted', 'data-testid': 'pay-coverage' }, h('span', null, coverageText(state)),
+    const covered = h('div', { class: 'pay-status muted', 'data-testid': 'pay-coverage' }, h('span', null, coverageText(state)),
       h('button', { type: 'button', class: 'btn ghost sm no-print', 'data-testid': 'pay-refresh', onclick: busyClick(() => payments.load({ force: true })) },
         icon('refresh', { size: 14 }), t('pay.readAgain')));
+    if (!state.partial) return covered;
+    return h('div', null, h('div', { class: 'banner warn', role: 'status', 'data-testid': 'pay-partial' }, icon('alert'),
+      h('div', { class: 'grow' }, t('pay.partial', state.partial))), covered);
   }
   const signedOut = state.status === 'signed_out';
   const why = signedOut ? t('vd.signedOutShort') : errorText(state);

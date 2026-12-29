@@ -1,7 +1,7 @@
 // VDoc's table of invoices read for their payment (1.98, optional vdoc.invoices.payments): one row per invoice, what
 // each one is on a given day, and the figures made of them. Pure: no network, no storage.
 import { decodeEntities, stripTags } from '../talentia/parse.js';
-import { vdocInvoicePath } from './parse.js';
+import { vdocInvoicePath, hasColumns } from './parse.js';
 
 // "Due soon": due within this many days.
 export const DUE_SOON_DAYS = 14;
@@ -48,25 +48,15 @@ const monthFirst = (raw) => {
   return !!m && Number(m[1]) <= 12 && Number(m[2]) > 12;
 };
 
-// Every text a table's definition names, so that a column VDoc leaves out of a row still counts as there.
-function namesIn(value, out = new Set(), depth = 0) {
-  if (typeof value === 'string') out.add(value);
-  else if (value && typeof value === 'object' && depth < 5) for (const [k, v] of Object.entries(value)) { out.add(k); namesIn(v, out, depth + 1); }
-  return out;
-}
-
 // The table's answer as invoices, `source` being the settings' vdoc.invoices; null when it is not that table, or lacks
-// a column the settings name (every invoice would then read as not paid).
+// a column the settings name (every invoice would then read as not paid). `partial` ({ got, total }) when the table says
+// it has more rows than it gave.
 export function parsePaymentRows(json, { linkColumn, poColumn, payments: columns }, origin) {
   let data;
   try { data = JSON.parse(json); } catch { return null; }
   if (!data || data.error || !Array.isArray(data.rows) || !columns) return null;
   const rows = data.rows.filter((r) => r && typeof r === 'object');
-  if (rows.length) {
-    const named = namesIn(data.definition);
-    const all = [poColumn, linkColumn, ...REQUIRED.map((k) => columns[k])];
-    if (all.some((c) => !named.has(c) && !rows.some((r) => Object.hasOwn(r, c)))) return null;
-  }
+  if (!hasColumns({ rows, definition: data.definition }, [poColumn, linkColumn, ...REQUIRED.map((k) => columns[k])])) return null;
   const seen = new Map();
   const out = [];
   const slashes = !rows.some((r) => monthFirst(r[columns.dueDateColumn]) || monthFirst(r[columns.paymentDateColumn]));
@@ -100,6 +90,8 @@ export function parsePaymentRows(json, { linkColumn, poColumn, payments: columns
     if (id) seen.set(id, row);
     out.push(row);
   }
+  const total = Number(data.numberOfRows ?? data.definition?.numberOfRows);
+  if (total > data.rows.length) out.partial = { got: data.rows.length, total };
   return out;
 }
 
@@ -126,8 +118,9 @@ export function invoiceMatch(row, company, companies) {
 }
 
 // What was read kept with what was read before: a read replaces the fiscal years it has and keeps the others (the table
-// holds the current year only). `table` names the table, another one starting over.
-export function mergePayments(saved, rows, at, table) {
+// holds the current year only). `table` names the table, another one starting over. A `partial` read replaces nothing:
+// the rows it did not give stay, as read before. Everything read now is kept; the limits drop only older years.
+export function mergePayments(saved, rows, at, table, { partial = false } = {}) {
   const years = new Map(Object.entries(saved?.table === table ? saved.years || {} : {}));
   years.delete('');
   const read = new Map();
@@ -135,15 +128,25 @@ export function mergePayments(saved, rows, at, table) {
     if (!read.has(row.fy)) read.set(row.fy, []);
     read.get(row.fy).push(row);
   }
-  for (const [fy, list] of read) years.set(fy, { at, rows: list });
+  for (const [fy, list] of read) years.set(fy, { at, rows: partial ? [...list, ...notGiven(years.get(fy), list)] : list });
   const latest = [...years].sort((a, b) => b[0].localeCompare(a[0], undefined, { numeric: true }));
-  let room = MAX_ROWS;
-  const kept = latest.slice(0, MAX_YEARS).filter(([, y], i) => {
-    if (i && y.rows.length > room) return false;
+  let count = read.size;
+  let room = MAX_ROWS - rows.length;
+  const kept = latest.filter(([fy, y]) => {
+    if (read.has(fy)) return true;
+    if (count >= MAX_YEARS || y.rows.length > room) return false;
+    count += 1;
     room -= y.rows.length;
     return true;
   });
-  return { table, readAt: at, years: Object.fromEntries(kept.map(([fy, y]) => [fy, { at: y.at, rows: y.rows.slice(0, MAX_ROWS) }])) };
+  return { table, readAt: at, years: Object.fromEntries(kept.map(([fy, y]) => [fy, { at: y.at, rows: y.rows }])) };
+}
+
+// The rows of a year read before that this read did not give again, each with when it was last read.
+function notGiven(year, rows) {
+  const id = (r) => JSON.stringify([r.path || r.number, r.po, r.amount, r.due]);
+  const given = new Set(rows.map(id));
+  return (year?.rows || []).filter((r) => !given.has(id(r))).map((r) => ({ ...r, at: r.at ?? year.at }));
 }
 
 // The kept invoices, each with when it was last read (`readAt`) and `stale` when the last read did not have it.

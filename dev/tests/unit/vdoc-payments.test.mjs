@@ -65,6 +65,17 @@ describe("VDoc's invoice payments", () => {
     assert.equal(coverageText({ rows: later, readAt: 3600e3 }), `VDoc’s list: fiscal year 2025 read ${todayIso(new Date(60e3))} ${at(60e3)}; fiscal year 2026 read ${todayIso(new Date(3600e3))} ${at(3600e3)}.`);
   });
 
+  it('never takes an incomplete list for the whole one, and keeps every row of the last read', () => {
+    const rows = parsePaymentRows(table([invoiceRow(1)], { numberOfRows: 3 }), SOURCE, ORIGIN);
+    assert.deepEqual(rows.partial, { got: 1, total: 3 });
+    assert.equal(parsePaymentRows(table([invoiceRow(1)], { numberOfRows: 1 }), SOURCE, ORIGIN).partial, undefined);
+    const first = mergePayments(null, [row(), row({ number: 'INV-TEST-2', amount: 200 })], 1000, 't');
+    const saved = savedRows(mergePayments(first, [row({ paid: '2026-03-01' })], 2000, 't', { partial: true }));
+    assert.deepEqual(saved.map((r) => [r.number, r.paid, r.stale]), [['INV-TEST-1', '2026-03-01', false], ['INV-TEST-2', null, true]]);
+    const many = Array.from({ length: 5200 }, (_, i) => row({ number: `N-${i}`, fy: i % 2 ? '' : '2026' }));
+    assert.equal(savedRows(mergePayments(first, many, 3000, 't')).length, 5200);
+  });
+
   it('gives each invoice one state', () => {
     const today = '2026-03-12';
     const kinds = [

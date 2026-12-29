@@ -451,15 +451,16 @@ export class VdocService extends EventTarget {
     const kept = !force && this.kept ? await this.kept.get().catch(() => null) : null;
     if (kept?.key === entry.key && Date.now() - kept.at < INVOICES_MS && Array.isArray(kept.pages)) {
       entry.at = kept.at;
-      return { pages: new Map(kept.pages), rows: kept.rows || null, at: kept.at };
+      return { pages: new Map(kept.pages), rows: kept.rows || null, partial: kept.partial || null, at: kept.at };
     }
-    const { pages, rows } = await this.readInvoices(source);
+    const { pages, rows, partial } = await this.readInvoices(source);
     const at = entry.at;
-    if (this.kept) await this.kept.set({ key: entry.key, at, pages: [...pages], rows }).catch(() => {});
-    if (rows && this.ledger) {
+    if (this.kept) await this.kept.set({ key: entry.key, at, pages: [...pages], rows, partial }).catch(() => {});
+    // A list that did not give all its rows never replaces what was read before.
+    if (rows && this.ledger && !partial) {
       await this.ledger.update((saved) => mergePayments(saved, rows, at, this.paymentsTable(source))).catch(() => {});
     }
-    return { pages, rows, at };
+    return { pages, rows, partial, at };
   }
 
   async readInvoices(source) {
@@ -467,7 +468,8 @@ export class VdocService extends EventTarget {
     const body = await this.page('/vdoc/navigation/sql', { scopeURI: scope, commandId: table }, 'VDoc invoices', { accept: 'json', ajax: true });
     const pages = parseVdocInvoices(body, columns, this.origin);
     if (!pages) throw new TalentiaError(ErrorKind.PROTOCOL, 'VDoc did not show its invoice list as expected.', { i18n: { key: 'err.vdocInvoices' } });
-    return { pages, rows: payments ? parsePaymentRows(body, source, this.origin) : null };
+    const rows = payments ? parsePaymentRows(body, source, this.origin) : null;
+    return { pages, rows, partial: rows?.partial || null };
   }
 
   paymentsTable({ scope, table }) {
@@ -483,7 +485,8 @@ export class VdocService extends EventTarget {
   }
 
   // The invoices with their payment (1.98), read now unless read in the last INVOICES_MS (`force`: read now):
-  //   { status: 'ok', readAt, rows } | { status: 'signed_out' | 'unavailable' | 'error' | 'disabled', message?, i18n? }
+  //   { status: 'ok', readAt, rows, partial? } | { status: 'signed_out' | 'unavailable' | 'error' | 'disabled', message?, i18n? }
+  // `partial` ({ got, total }): the table did not give all its rows.
   async readPayments({ force = false } = {}) {
     const source = vdocInvoices();
     if (!source?.payments || !this.canRead) return { status: 'disabled' };
@@ -495,8 +498,8 @@ export class VdocService extends EventTarget {
       return this.failure(err);
     }
     const saved = await this.ledger?.get().catch(() => null);
-    const merged = mergePayments(saved, data.rows, data.at, this.paymentsTable(source));
-    return { status: 'ok', readAt: merged.readAt, rows: savedRows(merged) };
+    const merged = mergePayments(saved, data.rows, data.at, this.paymentsTable(source), { partial: !!data.partial });
+    return { status: 'ok', readAt: merged.readAt, rows: savedRows(merged), ...(data.partial ? { partial: data.partial } : {}) };
   }
 
   invoiceUrl(path) {
