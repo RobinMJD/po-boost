@@ -17,7 +17,6 @@ import { isValidIso } from './format.js';
 import { forOrigin, originOf } from './waiting.js';
 import { ATTRIBUTE_KINDS, ATTRIBUTE_LIMITS, BUDGET_KEY, cleanValue, isAttributeKey, nameOf, readValue, writtenValue, periodValue } from './attribute-defs.js';
 
-export const ATTRIBUTES_VERSION = 1;
 export const ATTRIBUTES_TITLE = 'PO Boost · Attributs / Attributes';
 export const MAX_PARTS = 20;
 export const MAX_ATTRIBUTES = ATTRIBUTE_LIMITS.attributes;
@@ -47,7 +46,6 @@ export function entryOf(v) {
   const value = typeof v.value === 'string' ? readValue(v.kind, writtenValue(v.kind, v.value)) : null;
   return name && value ? { key: v.key, kind: v.kind, name, value } : null;
 }
-export const entryFor = (def, value) => ({ key: def.key, kind: def.kind, name: { ...def.name }, value });
 export const valuesOf = (entries) => Object.fromEntries((entries || []).map((e) => [e.key, e.value]));
 
 // `entries` with `changes` made ({ key: { kind, name, value } }, '' to remove): in place, new ones last.

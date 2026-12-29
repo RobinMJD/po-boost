@@ -1011,11 +1011,6 @@ export async function readSettingsVia(service, path, { tabId = null } = {}) {
   return { raw: read.raw };
 }
 
-// Whether `service` has a signed-in tab where PO Boost's page script answers (Settings & help, the banner).
-export async function tabReady(service) {
-  return (await serviceTabs(service)).length > 0;
-}
-
 // ---------------------------------------------------------------- Settings & help → Services: each one's connection
 
 // The connection of a service that works through its site: Not allowed yet (Allow PO Boost on {host}), Allowed (Open

@@ -11,7 +11,6 @@ import { t, getLanguage, errorText } from '../lib/i18n.js';
 import { displayDateTime } from '../lib/format.js';
 import { STATE_FILTERS } from '../lib/insights.js';
 import { tabHidden } from '../lib/visibility.js';
-import { recall } from '../lib/prefs-memory.js';
 import { fullListRecent, leftSince } from './last-lists.js';
 
 export const FULL_LIST_FRESH = 10 * 60e3;
@@ -95,8 +94,6 @@ export function fullListNote(ctx, full) {
 
 // The status filter of the Finance pages: every PO, or those of one state (lib/insights.js STATE_FILTERS).
 export const stateLabel = (id) => (id === 'all' ? t('ov.state.all') : t(`ana.state.${id}`));
-// As this tab kept it, else as remembered across sessions (1.66, lib/prefs-memory.js).
-export const keptState = (key) => [sessionStorage.getItem(key), recall(key)].find((v) => STATE_FILTERS.includes(v)) || 'all';
 
 // A list of it, as the period's (`.ov-period`): `testId`, the choice `value`, `onChange(next)`.
 export function stateList({ testId, value, onChange }) {

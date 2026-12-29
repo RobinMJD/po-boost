@@ -3,7 +3,6 @@
 // on amber with a "DEV" tag (icons/dev/, dev/scripts/dev-icons.mjs), its tooltip, the tab's icon, the menu's logo and a
 // "Local" tag by the version. Installed from the store ('normal'), or by another program ('sideload'), never. Not the
 // build's environment: a release ZIP unpacked is local too. Pure.
-export const VARIANTS = Object.freeze(['store', 'local']);
 // A local copy reloaded from its files (1.73, app.js): the page to open again once it is back ({ hash, at }), kept briefly.
 export const RELOAD_REOPEN = 'reloadReopen';
 export const RELOAD_REOPEN_MS = 60 * 1000;

@@ -461,7 +461,6 @@ function budgetsOf(raw, problems, orgVdoc = null, stored = false) {
   }
   return Object.keys(out).length ? out : null;
 }
-export const budgetsOfSettings = (settings) => settings?.budgets || null;
 
 // ---------------------------------------------------------------- invoice links (format 2, 1.81)
 
@@ -625,10 +624,6 @@ function scopeFrom(raw, fail) {
   return scope;
 }
 
-// The companion of `settings` (null without one), and whether it exchanges files (Reports → Export for companion,
-// Purchase orders → Import receipt plan).
-export const companionOfSettings = (settings) => settings?.companion || null;
-export const companionFiles = (settings) => settings?.companion?.features?.fileExchange === true;
 // Whether a PO is in a service's scope (docs/organization-settings.md, 1.74): its supplier listed (no supplier listed:
 // nothing shared, data minimization), and its company listed, or any company the user uses in PO Boost when none is
 // (no restriction).

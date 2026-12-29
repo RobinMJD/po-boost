@@ -95,7 +95,6 @@ const receiptStatesOf = (month) => [
 
 // Received against time of a department's open POs with a known period started (lib/pace.js receivedPace): what is
 // received and what time alone would have received by now, of what they ordered; on track within ON_PACE (10 points).
-export const PACE_STATES = Object.freeze(['onTrack', 'behind', 'ahead', 'none']);
 const PACED = new Set(['onPace', 'ahead', 'behind', 'late']);
 export function paceOf(f, periods, today) {
   const order = { company: f.company, number: f.number, date: f.date, realizationDate: f.realizationDate, description: f.description };

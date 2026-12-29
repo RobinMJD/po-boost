@@ -144,9 +144,6 @@ function keysAfter(keys, read) {
   return next && next !== read.key ? [read.key, next] : [read.key];
 }
 
-// What a page may say of a link: everything but its keys.
-export const publicRecord = ({ keys, ...rest }) => ({ ...rest, hasKey: keys.length > 0 });
-
 // The links settings were made of, those saved before 1.74 (which name one source) included.
 export const linksUsed = (settings) => (settings?.sources?.length ? linkSources(settings) : layersOf(settings, null).map((l) => l.source).filter((s) => s.kind === 'link' && s.url));
 

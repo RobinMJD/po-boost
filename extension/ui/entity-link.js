@@ -8,7 +8,6 @@ import { h } from './dom.js';
 import { t } from '../lib/i18n.js';
 import { hrefOf, pageOn } from '../lib/features.js';
 
-export const ENTITY_KINDS = Object.freeze(['supplier', 'department']);
 const PAGE = Object.freeze({ supplier: 'supplier', department: 'department' });
 
 export function entityHref(kind, code, company = '') {

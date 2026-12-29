@@ -8,7 +8,6 @@ import { receiptAck, receiptKey, feedbackKey, scopeOf, AUTO_RECEIPT_OUTCOME } fr
 // results waiting to send (the outbox). chrome.storage.session (extension pages and the background only): the request
 // the background hands PO Boost's page (an offer, a popup's action), the offer under way and each tab's channel.
 export const MANIFESTS_KEY = 'serviceManifests';
-export const OUTBOX_KEY = 'serviceOutbox';
 // The services the user disconnected (their ids, local): their page script and popup stop, though the browser may still
 // allow their site (a development build's own address cannot be let go).
 export const OFF_KEY = 'serviceOff';

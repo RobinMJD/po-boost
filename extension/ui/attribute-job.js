@@ -7,7 +7,6 @@ import { openModal, toast } from './components.js';
 import { t, tn, errorText } from '../lib/i18n.js';
 import { remember, recall } from '../lib/prefs-memory.js';
 import { NOTIFY_PERMISSION } from '../lib/badge.js';
-import { orderKey } from '../lib/po-key.js';
 
 // The pace measured (ms per PO): the next estimate.
 const PACE_KEYS = Object.freeze({ read: 'at.pace.read', write: 'at.pace.write' });
@@ -19,7 +18,6 @@ const FAILURES = 3;
 let job = null;
 let chip = null;
 
-export const attributeJobNow = () => job;
 export const paceOf = (kind) => Math.min(120e3, Math.max(1, Number(recall(PACE_KEYS[kind])) || PACE_MS[kind]));
 export const minutesText = (ms) => (ms < 45e3 ? t('cx.eta.soon') : tn('cx.n.minutes', Math.max(1, Math.round(ms / 60e3))));
 
@@ -261,6 +259,3 @@ function openView(ctx, j) {
   paint();
   return m;
 }
-
-// `orders` once each (a PO in several lists).
-export const onceEach = (orders) => [...new Map(orders.map((o) => [orderKey(o), o])).values()];

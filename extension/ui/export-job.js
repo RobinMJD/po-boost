@@ -26,7 +26,6 @@ const OVER = new Set(['done', 'none', 'failed', 'stopped', 'cancelled']);
 let job = null;
 let chip = null;
 
-export const exportJobNow = () => job;
 // A document made for a service, not reviewed yet: lost if PO Boost reloads.
 export const exportWaiting = () => job?.phase === 'done' && job.waiting;
 

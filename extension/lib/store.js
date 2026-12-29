@@ -551,7 +551,6 @@ export const ledgerBucketKey = (n) => `${LEDGER_PREFIX}${n}`;
 const BUCKET_KEYS = Array.from({ length: LEDGER_BUCKETS }, (_, n) => ledgerBucketKey(n));
 // Every key the ledger may use: the single one of earlier versions, meta and the buckets.
 export const LEDGER_STORAGE_KEYS = Object.freeze([KEYS.ledger, LEDGER_META, ...BUCKET_KEYS]);
-export const isLedgerKey = (key) => key === KEYS.ledger || String(key).startsWith(LEDGER_PREFIX);
 
 const isMapValue = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
 const isLedgerMeta = (v) => isMapValue(v) && Array.isArray(v.buckets);

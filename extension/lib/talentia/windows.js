@@ -76,11 +76,3 @@ export function idle() {
     waiters.add(done);
   });
 }
-
-// Tests: back to nothing counted.
-export function resetWindowOpenings() {
-  seq = 0;
-  local = 0;
-  remote.clear();
-  for (const w of [...waiters]) w();
-}

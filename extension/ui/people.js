@@ -13,7 +13,6 @@ export function setPeople(map) {
   useKnownPeople(known);
   peopleEvents.dispatchEvent(new Event('change'));
 }
-export const peopleNow = () => known;
 
 // `login`'s name ("First LAST"), else the login as given; '' for none.
 export const personName = (ctx, login) => nameOf(ctx?.people || known, login) || String(login ?? '').trim();
@@ -23,8 +22,6 @@ export const nameOfLogin = (login) => personName(null, login);
 export { knownName };
 // `login`'s first name when known, else its name or login (a message's greeting).
 export const personFirstName = (login) => firstNameOf(known, login) || nameOfLogin(login);
-// Whether `login`'s name is known.
-export const hasName = (login) => !!nameOf(known, login);
 
 // An owner (lib/owner.js ownerOf: `name` '' when none was given) with the name this browser knows for its login.
 export const namedOwner = (owner) => (owner && !owner.name && knownName(owner.login) ? { ...owner, name: knownName(owner.login) } : owner);
