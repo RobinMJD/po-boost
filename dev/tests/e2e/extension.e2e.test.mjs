@@ -1561,6 +1561,8 @@ test('Active says when the receipts list failed, and Retry reloads it', async ()
   await app.getByTestId('stage-active').click();
   await app.getByTestId('orders-partial').waitFor({ timeout: 30000 });
   await shot(app, '13-receipts-failed');
+  // The lists stay shown while read again (1.100): the page's own read has ended first, else it succeeds by itself.
+  await app.locator('[data-testid="orders-refresh"][aria-busy="false"]').waitFor({ timeout: 30000 });
   await mock.setScenario({ listFailures: null });
   await app.getByTestId('orders-partial-retry').click();
   await app.getByTestId('orders-partial').waitFor({ state: 'detached', timeout: 30000 });
@@ -1946,8 +1948,11 @@ test('a file that is not a PO Boost file is refused with a clear message, and no
 test('waiting for Talentia shows each step live, the time spent and placeholder rows, then the list', async () => {
   await closeDialogs(app);
   await mock.setScenario({ latencyMs: 300 });
+  // Rows already read live stay shown while read again (1.100): the panel is for lists not read yet, as a company's first.
   await app.getByTestId('nav-orders').click();
   await app.getByTestId('stage-all').click();
+  await app.locator('[data-testid="orders-refresh"][aria-busy="false"]').waitFor({ timeout: 30000 });
+  await app.evaluate(() => { window.__poBoost.service.ordersScope = null; });
   await app.getByTestId('orders-refresh').click();
   const panel = app.getByTestId('orders-progress');
   await panel.waitFor({ timeout: 10000 });
@@ -5816,6 +5821,8 @@ test('managed by me: a colleague\'s PO marked one by one counts as yours (Mine, 
   await app.getByTestId('stage-active').click();
   await app.getByTestId('scope-all').click();
   await app.getByTestId('orders-refresh').click();
+  // Rows stay shown while read again: the mock gives new POs new ids, so wait for the read before acting on them.
+  await app.locator('[data-testid="orders-refresh"][aria-busy="false"]').waitFor({ timeout: 20000 });
   await row('97002').waitFor({ timeout: 20000 });
   // Not offered for the user's own PO: it counts as Mine already.
   await row('97001').getByTestId('row-menu').click();
