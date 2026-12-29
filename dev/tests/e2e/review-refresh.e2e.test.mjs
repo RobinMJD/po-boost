@@ -197,6 +197,9 @@ test('Purchase orders opened again within a minute does not read Talentia again;
     await app.getByTestId('talentia-table').locator('tr[data-po="97722"]').waitFor();
   };
   await open();
+  // The background reading of owners lists POs in a window of its own, 5 s after the lists: not what is counted here.
+  await app.evaluate(() => window.__poBoost.ownership.stop());
+  await until(() => app.evaluate(() => !window.__poBoost.ownership.scanning.running), { timeout: 30000 });
   let before = await settled();
   await open();
   await open();

@@ -2904,6 +2904,8 @@ test('receipts: entered without opening anything in Talentia, more than expected
   await app.getByTestId('nav-orders').click();
   await app.getByTestId('stage-all').click();
   await app.getByTestId('orders-refresh').click();
+  // The earlier rows stay shown meanwhile: this scenario's are acted on once read.
+  await app.locator('[data-testid="orders-refresh"][aria-busy="false"]').waitFor({ timeout: 30000 });
   const orders = app.getByTestId('talentia-table');
   await orders.locator('tr[data-po="90100"]').waitFor({ timeout: 20000 });
   // From My purchase orders too: the ⋮ menu of an approved PO still to receive.
