@@ -226,6 +226,13 @@ export function cleanFilters(list) {
 }
 export const tooLong = (filters) => JSON.stringify(filters).length > FILTER_LIMITS.chars;
 
+// Whether PO Boost before 1.97 keeps filter `f`: it dropped, without a word, any it did not know from the views saved there.
+const EARLIER_OPS = Object.freeze({
+  text: ['has', 'hasNot', 'empty', 'notEmpty'], pick: ['in', 'notIn', 'has', 'empty', 'notEmpty'], person: ['in', 'notIn', 'has', 'empty', 'notEmpty'],
+  state: ['in', 'notIn'], number: ['between', 'empty', 'notEmpty'], date: ['between', 'empty', 'notEmpty'],
+});
+export const keptBefore197 = (f) => (f?.field === 'manualReceipt' ? ['in', 'empty', 'notEmpty'] : (Object.hasOwn(FIELD_KINDS, f?.field) && EARLIER_OPS[FIELD_KINDS[f.field]]) || []).includes(f?.op);
+
 // ---------------------------------------------------------------- as offered
 
 // The ways to filter a field, as the dialog offers them: [{ id, group }] (`group`: 'relative', 'length', 'pattern', 'set';

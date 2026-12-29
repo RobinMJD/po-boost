@@ -11,6 +11,8 @@ import { anywayHash } from './lib/service-popup.js';
 import {
   connectedServices, serviceAt, serviceById, wantsPage, originPattern, pageScriptOf, requestOf, REQUEST_KEY, BUSY_KEY, TABS_KEY, READY_KEY, READY_EVENT, RATES_KEY, MANIFESTS_KEY, OFF_KEY, offerLive, offerBeat, offOf,
 } from './lib/service-state.js';
+import * as store from './lib/store.js';
+import { saveLeft } from './lib/draft-keeper.js';
 import { createProfileSync } from './lib/profile-sync-run.js';
 import { UPDATE_KEYS, staleKeys } from './lib/update.js';
 import { createOrgRefresh, LINKS_KEY, REFRESH_ALARM } from './lib/org-refresh.js';
@@ -475,6 +477,7 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
   let work = null;
   if (fromOwnPage && ['svc-request', 'svc-result', 'svc-progress', 'svc-open', 'svc-follow'].includes(msg.kind)) work = fromExtension(msg);
   else if (fromOwnPage && msg.kind === 'profile-sync') work = profileSyncAsked(msg);
+  else if (fromOwnPage && msg.kind === 'draft-left') work = saveLeft(store, msg.left);
   else if (!fromOwnPage && ['svc-ready', 'svc-hello', 'svc-offer'].includes(msg.kind) && sender.tab?.id > 0 && sender.frameId === 0 && typeof sender.url === 'string') work = fromPage(msg, sender);
   if (!work) return false;
   work.then((answer) => respond(answer ?? null), () => respond(null));

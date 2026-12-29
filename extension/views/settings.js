@@ -1068,6 +1068,7 @@ export function renderSettings(ctx, root) {
         localStorage.clear();
       } catch { /* no page storage */ }
     }
+    ctx.draft = null; // nothing of it left to save as the page goes
     location.reload();
   }
 

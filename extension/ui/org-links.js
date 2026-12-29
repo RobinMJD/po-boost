@@ -5,7 +5,7 @@ import { t } from '../lib/i18n.js';
 import { INSECURE } from '../org.js';
 import { ORG_KEY, storedOrgSettings, settingsLinkOf, sameFile } from '../lib/org-config.js';
 import { readContact, contactLabel, contactLink, contactText, CONTACT_ICONS } from '../lib/org-contact.js';
-import { createOrgRefresh, linksOf, linksUsed, originsInUse, readUrl, recordFor, LINKS_KEY } from '../lib/org-refresh.js';
+import { createOrgRefresh, linksOf, linksUsed, originsInUse, readUrl, recordFor, LINKS_KEY, BEFORE_DEMO_KEY } from '../lib/org-refresh.js';
 import { patternOf, reconcileOrigins } from '../lib/host-access.js';
 import { todayIso } from '../lib/format.js';
 import { policyOf, readPolicy, linkWaiting } from '../lib/org-policy.js';
@@ -79,10 +79,12 @@ export const linkUrls = (org) => linksUsed(latest(org)).flatMap((s) => [s.url, s
 const linkReads = new Set();
 
 // The sites to keep: those the settings saved in this browser need now, which another tab may have changed since this page
-// read them (1.64.4), and the new links' not read yet; `org`'s when they cannot be read.
+// read them (1.64.4), and the new links' not read yet; those kept while the demo runs (1.98); `org`'s when they cannot be read.
 async function neededOrigins(org) {
   try {
-    const stored = await area().get([ORG_KEY, LINKS_KEY]);
+    const now = await area().get([ORG_KEY, LINKS_KEY, BEFORE_DEMO_KEY]);
+    const demo = storedOrgSettings(now?.[ORG_KEY] ?? null, { insecure: INSECURE })?.demo;
+    const stored = demo ? now[BEFORE_DEMO_KEY] : now;
     const saved = storedOrgSettings(stored?.[ORG_KEY] ?? null, { insecure: INSECURE });
     const known = linksOf(stored?.[LINKS_KEY]).links;
     const moves = linksUsed(saved).map((s) => settingsLinkOf(known[s.url]?.move || '', { insecure: INSECURE }).url?.origin).filter(Boolean);

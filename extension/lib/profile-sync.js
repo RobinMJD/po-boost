@@ -91,6 +91,8 @@ const agreedOf = (e) => ({
 // `local`: { collection: { items: { key: value }, owns?: (key) => bool, sent?: Set } }; a collection missing there (or
 // null) could not be read and is left as it is. `owns`: the keys this computer's values speak for (an organization's
 // settings: only those of the Talentia in use). `sent`: drafts sent since; their item becomes a lasting tombstone.
+// `anew`: those values start again (an organization set up again): what is missing was not deleted, only forgotten
+// here, and comes back from the copy.
 // Returns { ledger, stamped } (stamped: how many items changed).
 export function stamp(ledger, local, { now = Date.now(), device }) {
   const out = isMap(ledger) ? { ...ledger } : {};
@@ -114,7 +116,10 @@ export function stamp(ledger, local, { now = Date.now(), device }) {
     for (const [key, e] of Object.entries(before)) {
       if (own(read.items, key) && read.items[key] !== undefined) continue;
       if (!owns(key)) continue;
-      if (read.sent?.has(key) && !e.s) {
+      if (read.anew && !e.z) {
+        delete next[key];
+        stamped += 1;
+      } else if (read.sent?.has(key) && !e.s) {
         next[key] = { t: after(e), d: device, z: 1, s: 1, h: TOMB, ...agreedOf(e) };
         stamped += 1;
       } else if (!e.z) {
@@ -131,14 +136,18 @@ export function stamp(ledger, local, { now = Date.now(), device }) {
 
 // One collection: this computer's ledger and values with the synced copy's items. `rule.combine(local, remote, env)`
 // (optional): when both sides changed since the last sync, the value to keep (or undefined: the newest wins).
+// `rule.taken(local, remote, key)` (optional): the remote value about to replace this computer's, with what an earlier
+// version took away from it put back (or undefined: as it is).
 // `rule.removalWins`: an item both sides knew, deleted on one and changed on the other since, is deleted, whichever is newer.
 // `rule.settle(items)` (optional): the items as agreed, tidied before they are kept.
 // `written`: when this computer's last write found in the copy was made; a later one never got there.
-// Returns { items (the collection as synced now), apply ({ key: value | undefined (deleted) }: what changes here), ledger }.
+// Returns { items (the collection as synced now), apply ({ key: value | undefined (deleted) }: what changes here), ledger,
+// unsent (whether an item missing from the copy changed here since it was last in it) }.
 export function mergeCollection({ ledger = {}, values = {}, remote = {}, rule = {}, device, env = {}, written = Infinity }) {
   const items = {};
   const apply = {};
   const bases = {};
+  let unsent = false;
   const keys = new Set([...Object.keys(ledger || {}), ...Object.keys(isMap(remote) ? remote : {})]);
   for (const key of keys) {
     const e = ledger?.[key];
@@ -147,8 +156,10 @@ export function mergeCollection({ ledger = {}, values = {}, remote = {}, rule = 
     const base = e?.w > written ? e.p : e?.b;
     bases[key] = base;
     let out;
-    if (!r) out = l;
-    else if (!l) {
+    if (!r) {
+      out = l;
+      if (e && e.h !== base) unsent = true;
+    } else if (!l) {
       out = { ...versionOf(r), ...(r.z ? {} : { x: r.x }) };
       if (!r.z) apply[key] = r.x;
       else if (own(values, key)) apply[key] = undefined;
@@ -171,8 +182,10 @@ export function mergeCollection({ ledger = {}, values = {}, remote = {}, rule = 
       } else if (again && !l.z) out = { t: Math.max(l.t, Number(r.t) || 0) + 1, d: device, x: l.x };
       else if (compareVersions(l, r) >= 0) out = l;
       else {
-        out = { ...versionOf(r), ...(r.z ? {} : { x: r.x }) };
-        apply[key] = r.z ? undefined : r.x;
+        const x = !r.z && !l.z && typeof rule.taken === 'function' ? rule.taken(l.x, r.x, key) : undefined;
+        if (x !== undefined && hashOf(x) !== itemHash(r)) out = { t: Math.max(l.t, Number(r.t) || 0) + 1, d: [l.d, String(r.d || '')].sort()[0], x };
+        else out = { ...versionOf(r), ...(r.z ? {} : { x: r.x }) };
+        if (itemHash(out) !== itemHash(l)) apply[key] = out.x;
       }
     }
     // Sent elsewhere but still here (kept while it was open): removed again at each sync until it is gone.
@@ -186,7 +199,7 @@ export function mergeCollection({ ledger = {}, values = {}, remote = {}, rule = 
     const toWrite = env.now && itemHash(isMap(remote?.[key]) ? remote[key] : null) !== h;
     nextLedger[key] = { ...versionOf(item), h, ...agreedOf({ b: h, ...(toWrite ? { w: env.now, p: bases[key] } : {}) }) };
   }
-  return { items: settled, apply, ledger: nextLedger };
+  return { items: settled, apply, ledger: nextLedger, unsent };
 }
 
 // Tombstones older than they are kept (`days`, a sent draft's a year), dropped (from a collection's items or ledger entries).

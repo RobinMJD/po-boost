@@ -10,7 +10,7 @@ At first start, PO Boost asks for your organization’s settings (see [Organizat
 
 * **Configuration link** (recommended): paste the link your organization gave you. If its settings are encrypted, PO Boost asks for their key once on this computer. The link is read without following a redirect, and never from a page of Talentia's or VDoc's applications (under `/talentiafinance/`, `/talentiaAdmin/`, `/talentiaAuth/` or `/vdoc/`), whatever the site: some of their pages change data when opened.
 * **Other ways**: a settings file, copied text (an organization page may offer *Copy settings for PO Boost*), or the addresses typed in. Such settings do not update by themselves. **Restore a backup** (1.96) brings everything back from another computer or from before a reinstallation: see [Backups](#backups-and-shared-templates).
-* **Try it with made-up data**, under the link: **Start the demo** opens it in one click. When your organization's settings are in use, PO Boost asks first, since the demo replaces them: keep your configuration link and its key, or your settings file, to come back.
+* **Try it with made-up data**, under the link: **Start the demo** opens it in one click. When your organization's settings are in use, PO Boost asks first, and keeps them, your configuration link and its key and what you added aside (1.98): **Settings & help → Organization → Set up your organization → Leave the demo** brings them back.
 
 On a computer managed by your organization, the link may already be filled in (1.96): choose **Continue**. If you already use other settings, a popup proposes it.
 
@@ -171,7 +171,7 @@ The syntax is JavaScript's. The pattern is looked for anywhere in the text; uppe
 * The filters set show above the list as chips, however many: click one to change it, its × to remove it, **Remove all** for all of them; **Reset filters** clears them too. They work with the tab, quick filter, period, companies, search, favorites and tags; the tabs' counts, the box that ticks every PO, copies and exports follow them, and the export dialog names them.
 * A filter on a field the tab does not have (*Waiting for* on **Active**, for instance) hides nothing there: its chip says *not on this tab*, and it applies again on the tabs that have the field.
 * A filter that cannot be applied is **kept and said**, never dropped (1.97): one made with a newer version of PO Boost, or a pattern that is not valid. Its chip is orange and ends with *not applied*, with why on hover, and it hides no PO.
-* They stay while the tab is open, and a saved view keeps them. PO Boost 1.96 and earlier leave out the choices added in 1.97: update your other computers before you change saved views there. They use the lists already read: nothing more is asked of Talentia. What only a PO's lines hold (item, quantity, unit price, a line's own department or nature) is not in the lists, so it cannot be filtered here.
+* They stay while the tab is open, and a saved view keeps them. PO Boost 1.96 and earlier leave out the choices added in 1.97: update your other computers before you change saved views there. With [sync](#sync-between-my-computers) on, a computer on 1.98 or later keeps those filters in its views and gives them back to the others. They use the lists already read: nothing more is asked of Talentia. What only a PO's lines hold (item, quantity, unit price, a line's own department or nature) is not in the lists, so it cannot be filtered here.
 
 **Talentia's lists, first and fast** (1.66):
 
@@ -526,7 +526,7 @@ Everything stays in this browser profile, in PO Boost's own storage, which the *
 
 | What | How long |
 |---|---|
-| Organization settings | Until changed (*Settings & help → Organization*), or until PO Boost is removed; with them (1.74) each source they are made of (a file's name, a link, pasted, typed in; the day) and its settings, to add on top and read links again; and (1.96) each link's last check and, for encrypted settings, its key. In backups if you leave **Include access to your organization's settings** ticked (1.96), encrypted twice; those a company policy gives, never. |
+| Organization settings | Until changed (*Settings & help → Organization*), or until PO Boost is removed; with them (1.74) each source they are made of (a file's name, a link, pasted, typed in; the day) and its settings, to add on top and read links again; kept aside while the demo runs (1.98); and (1.96) each link's last check and, for encrypted settings, its key. In backups if you leave **Include access to your organization's settings** ticked (1.96), encrypted twice; those a company policy gives, never. |
 | Drafts | Until sent or deleted. A sent draft becomes a sent purchase order. |
 | Templates | Until deleted. |
 | Purchase orders sent with PO Boost | The 300 latest. |

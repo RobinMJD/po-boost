@@ -3,10 +3,11 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { createProfileSync } from '../../../extension/lib/profile-sync-run.js';
-import { SYNC_KEYS, LAYERS_KEY } from '../../../extension/lib/profile-sync-data.js';
-import { META_KEY, isSyncKey, itemBytes } from '../../../extension/lib/profile-sync.js';
+import { SYNC_KEYS, LAYERS_KEY, ORG_ANEW_KEY } from '../../../extension/lib/profile-sync-data.js';
+import { META_KEY, isSyncKey, itemBytes, encodeDoc, decodeDoc } from '../../../extension/lib/profile-sync.js';
 import { KEYS } from '../../../extension/lib/store.js';
-import { ORG_KEY } from '../../../extension/lib/org-config.js';
+import { ORG_KEY, demoOrgSettings } from '../../../extension/lib/org-config.js';
+import { withView, renamedView, savedViewsOf } from '../../../extension/lib/saved-views.js';
 import { composeOrg, newSource, parseOrgAddition } from '../../../extension/lib/org-merge.js';
 
 const PO = '999001|90001';
@@ -190,6 +191,49 @@ describe('sync between two computers (1.85)', () => {
     clock.t += H;
     await d.ps.turnOn();
     assert.equal(d.local.data[ORG_KEY].receipts?.validationDay, 5);
+  });
+
+  it('the demo, then back to the organization or set up again: what the user had added is deleted nowhere', async () => {
+    const sync = fakeSync();
+    const clock = { t: Date.UTC(2026, 10, 2, 9) };
+    const raw = { format: 'po-boost-organization', version: 2, name: 'Example org', talentia: { url: 'https://acme.finance.talentiacloud.com', signInName: 'acme' }, receipts: { fiscalYearStart: 1, validationDay: 2 } };
+    const base = { source: newSource('file', { label: 'org.json' }), raw };
+    const mine = { source: newSource('manual', { role: 'added', id: 'add-1' }), raw: parseOrgAddition({ version: 2, receipts: { validationDay: 5 } }).raw };
+    const kept = { [ORG_KEY]: composeOrg([base, mine]).settings, [LAYERS_KEY]: [base, mine] };
+    const a = computer(sync, kept, clock, 'A');
+    const b = computer(sync, kept, clock, 'B');
+    await a.ps.turnOn();
+    clock.t += H;
+    await b.ps.turnOn();
+    const day = (c) => c.local.data[ORG_KEY].receipts.validationDay;
+    const settle = async () => { for (const c of [b, a, b]) { clock.t += H; await c.ps.run('soon'); } };
+    await settle();
+
+    // Views/setup.js: the demo's settings instead, no layers; then the organization's as they were.
+    const writes = sync.writes;
+    Object.assign(b.local.data, { [ORG_KEY]: demoOrgSettings(), [LAYERS_KEY]: undefined });
+    delete b.local.data[LAYERS_KEY];
+    await b.ps.stampLocal();
+    await settle();
+    Object.assign(b.local.data, structuredClone(kept));
+    await b.ps.stampLocal();
+    await settle();
+    assert.equal(sync.writes, writes, 'nothing to tell the other computers');
+    assert.deepEqual([day(a), day(b)], [5, 5]);
+
+    // The organization's file given again after the demo, without the addition: it comes back.
+    for (const stampFirst of [true, false]) {
+      Object.assign(b.local.data, { [ORG_KEY]: composeOrg([base]).settings, [LAYERS_KEY]: [base], [ORG_ANEW_KEY]: true });
+      if (stampFirst) await b.ps.stampLocal();
+      await settle();
+      assert.deepEqual([day(a), day(b), !!b.local.data[ORG_ANEW_KEY]], [5, 5, false]);
+    }
+    // Removed by the user afterwards: from both.
+    clock.t += H;
+    Object.assign(b.local.data, { [ORG_KEY]: composeOrg([base]).settings, [LAYERS_KEY]: [base] });
+    await b.ps.stampLocal();
+    await settle();
+    assert.deepEqual([day(a), day(b)], [2, 2]);
   });
 
   it('tags of the same name on two computers: one keeps it, the other is renamed once, the same on both', async () => {
@@ -444,6 +488,125 @@ describe('sync between two computers (1.85)', () => {
     assert.equal(keys(b).length, 30);
     assert.ok(many(100, 20).every((d) => keys(a).includes(d.key)));
     assert.ok(many(200, 20).every((d) => keys(b).includes(d.key)));
+  });
+
+  it('saved views written again by a PO Boost before 1.97 keep the filters it dropped; one removed since stays removed (1.98)', async () => {
+    const sync = fakeSync();
+    const clock = { t: Date.UTC(2026, 11, 28, 9) };
+    const newer = [{ field: 'supplier', op: 're', text: '^AC' }, { field: 'amount', op: 'ne', value: 5 }, { field: 'date', op: 'rel', when: 'month' }, { field: 'attr:x-site', kind: 'text', op: 'has', text: 'north' }];
+    const advanced = [{ field: 'company', op: 'in', values: ['999001'] }, ...newer];
+    let [list] = withView([], { name: 'Mine', state: { stage: 'active', filter: 'due', advanced }, id: 'v_aaaa' });
+    [list] = withView(list, { name: 'Other', state: { stage: 'closed', advanced: [{ field: 'owner', op: 'in', values: ['jdoe'] }] }, id: 'v_bbbb' });
+    const a = computer(sync, { [KEYS.settings]: { savedViews: list } }, clock, 'New');
+    const b = computer(sync, {}, clock, 'Old');
+    const before = list[0].state.advanced;
+    const views = (c) => c.local.data[KEYS.settings].savedViews;
+    const fields = (c, id = 'v_aaaa') => (views(c).find((v) => v.id === id).state.advanced || []).map((f) => f.field);
+    const turn = async (c) => { clock.t += H; await c.ps.run('now'); };
+    await a.ps.turnOn();
+    clock.t += H;
+    await b.ps.turnOn();
+    // As 1.94.1 saves the list after any change of a view: what it does not know dropped from each of them.
+    const known = { company: ['in'], owner: ['in'] };
+    b.local.data[KEYS.settings].savedViews = renamedView(views(b), 'v_aaaa', 'Renamed').map(({ id, name, pinned, state: { advanced: kept, ...state } }) => {
+      const left = kept.filter((f) => known[f.field]?.includes(f.op));
+      return { id, name, pinned, state: { ...state, ...(left.length ? { advanced: left } : {}) } };
+    });
+    assert.deepEqual(fields(b), ['company']);
+    await turn(b);
+    await turn(a);
+    assert.equal(views(a)[0].name, 'Renamed', 'what was changed there is taken');
+    assert.deepEqual(savedViewsOf(views(a))[0].state.advanced, before, 'every filter as it was');
+    assert.deepEqual(fields(a, 'v_bbbb'), ['owner']);
+    await turn(b);
+    assert.deepEqual(views(b), views(a), 'and goes back whole to the other');
+    const { writes } = sync;
+    for (const c of [a, b, a]) await turn(c);
+    assert.equal(sync.writes, writes, 'nothing more to write');
+
+    // Removed by a version that knows them: removed everywhere.
+    b.local.data[KEYS.settings].savedViews = withView(views(b), { name: 'Renamed', state: { stage: 'active', filter: 'due', advanced: advanced.slice(0, 2) } })[0];
+    await turn(b);
+    await turn(a);
+    assert.deepEqual(fields(a), ['supplier', 'company']);
+    assert.deepEqual(views(a), views(b));
+  });
+
+  // Another computer whose PO Boost knows `knows(collection)` only: as 1.94.1 does, it follows a change made elsewhere and
+  // writes the copy again without the rest, when there was some.
+  const olderVersion = (sync, clock, knows) => async () => {
+    const { doc, meta } = await decodeDoc(sync.data);
+    if (meta.by === 'dolder' || Object.keys(doc.c).every(knows)) return;
+    const c = Object.fromEntries(Object.entries(doc.c).filter(([col]) => knows(col)));
+    await sync.set((await encodeDoc({ ...doc, at: clock.t, by: 'dolder', devices: { ...doc.devices, dolder: { name: 'Older', at: clock.t } }, c, out: doc.out.filter(knows) })).items);
+  };
+  const site = (name = 'Site') => ({ key: 'x-site', name: { en: name, fr: name }, kind: 'text', multiple: false, values: [] });
+
+  it('with a computer whose version drops a collection: an idle hour writes nothing more, a change here is still sent (1.98)', async () => {
+    for (const limits of [undefined, { total: 102400, item: 8192, budget: 1500, chunk: 7000, margin: 0 }]) {
+      const sync = fakeSync();
+      const clock = { t: Date.UTC(2026, 11, 28, 9) };
+      const noise = Array.from(crypto.getRandomValues(new Uint8Array(900)), (x) => x.toString(36)[0]).join('');
+      const a = computer(sync, { [KEYS.settings]: { lang: 'fr' }, [KEYS.attributeDefs]: [site(), ...(limits ? [{ ...site(), key: 'x-other', kind: 'list', values: Array.from({ length: 20 }, (_, i) => noise.slice(i * 40, i * 40 + 40)) }] : [])] }, clock, 'New', limits);
+      sync.listeners.push((changes) => a.ps.onSyncChanged(changes));
+      const older = olderVersion(sync, clock, (col) => col !== 'attributes');
+      const idleHour = async () => {
+        for (let i = 0; i < 60; i += 1) {
+          clock.t += 60000;
+          await older();
+          if (a.alarms.set['profile-sync-soon']) {
+            delete a.alarms.set['profile-sync-soon'];
+            await a.ps.onAlarm('profile-sync-soon');
+          }
+        }
+      };
+      await a.ps.turnOn();
+      await idleHour();
+      const { writes } = sync;
+      assert.ok(writes <= 2, `${writes} writes`);
+      await idleHour();
+      assert.equal(sync.writes, writes, 'nothing written while both are idle');
+      assert.equal(a.local.data[KEYS.attributeDefs][0].key, 'x-site', 'and nothing lost here');
+      if (limits) continue;
+
+      // Changed here since: sent as this computer follows the other one.
+      a.local.data[KEYS.attributeDefs] = [site('Place')];
+      await a.ps.stampLocal();
+      clock.t += 60000;
+      await a.ps.run('soon');
+      assert.equal(Object.values((await decodeDoc(sync.data)).doc.c.attributes)[0].x.name.en, 'Place');
+      await older();
+      clock.t += H;
+      await a.ps.run('now');
+      assert.ok((await decodeDoc(sync.data)).doc.c.attributes, '"Sync now" puts it back');
+    }
+  });
+
+  it('what a later PO Boost syncs and this one does not know stays in the copy, or is left out first when space is short (1.98)', async () => {
+    const sync = fakeSync();
+    const clock = { t: Date.UTC(2026, 11, 28, 9) };
+    const later = { k1: { t: 1, d: 'dlater', x: { made: 'up' } }, k2: { t: 2, d: 'dlater', z: 1 } };
+    const read = async () => (await decodeDoc(sync.data)).doc;
+    const start = async (extra, out = []) => {
+      for (const k of Object.keys(sync.data)) delete sync.data[k];
+      await sync.set((await encodeDoc({ v: 1, at: clock.t, by: 'dlater', devices: {}, c: { later: extra }, out })).items);
+    };
+    await start(later, ['laterToo']);
+    const a = computer(sync, { [KEYS.settings]: { lang: 'fr' } }, clock, 'A');
+    await a.ps.turnOn();
+    assert.deepEqual((await read()).c.later, later);
+    assert.deepEqual((await read()).out, ['laterToo']);
+    const { writes } = sync;
+    for (const reason of ['soon', 'now', 'daily']) { clock.t += 60000; await a.ps.run(reason); }
+    assert.equal(sync.writes, writes);
+
+    const noise = Array.from(crypto.getRandomValues(new Uint8Array(4000)), (x) => x.toString(36)[0]).join('');
+    await start({ k1: { t: 1, d: 'dlater', x: noise } });
+    const small = computer(sync, { [KEYS.settings]: { lang: 'fr' } }, clock, 'B', { total: 102400, item: 8192, budget: 2000, chunk: 7000, margin: 0 });
+    const { lastSync } = await small.ps.turnOn();
+    assert.deepEqual([lastSync.ok, lastSync.leftOut], [true, []], 'not named: this version has no word for it');
+    const doc = await read();
+    assert.deepEqual([doc.c.prefs.lang.x, doc.c.later, doc.out], ['fr', undefined, ['later']]);
   });
 
   it('a copy too big for both: written in turn at most once a day, not each time the other syncs', async () => {

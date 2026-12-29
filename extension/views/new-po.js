@@ -46,7 +46,6 @@ export function renderNewPo(ctx, root) {
   // Lines one per budget year each have their year (a draft of an earlier version may lack some).
   if (draft.linesSplit === 'year' && draft.lines.some((l) => !l.budgetYear)) {
     draft.lines = withBudgetYears(draft.lines);
-    ctx.saveDraft(draft);
   }
   let journal = null;
   const fields = {};
@@ -69,11 +68,12 @@ export function renderNewPo(ctx, root) {
 
   // A view left (another page, another draft) never writes: a lookup answered late would put its draft back. Nor does
   // one whose draft is no longer the one being edited, before it is drawn again (Start over, a copy, a new PO from…).
-  function commit(mutator, { touch } = {}) {
+  // `auto`: PO Boost fills in a label or a detail, the user typed nothing.
+  function commit(mutator, { touch, auto = false } = {}) {
     if (destroyed || ctx.draft?.id !== draft.id) return;
     mutator(draft);
     if (touch) touched.add(touch);
-    ctx.saveDraft(draft);
+    ctx.saveDraft(draft, { auto });
     refresh();
   }
 
@@ -174,7 +174,7 @@ export function renderNewPo(ctx, root) {
         store.rememberValue('supplier', v);
         try {
           const details = await service.supplierDetails(v.code);
-          if (draft.supplier?.code === v.code) commit((d) => { d.supplier = { ...d.supplier, label: details.name || d.supplier.label, details }; });
+          if (draft.supplier?.code === v.code) commit((d) => { d.supplier = { ...d.supplier, label: details.name || d.supplier.label, details }; }, { auto: true });
         } catch { /* shown as missing address */ }
       }
     },
@@ -382,7 +382,7 @@ export function renderNewPo(ctx, root) {
     lineCards.forEach((c) => c.resetCaches());
     try {
       const info = await service.natureDetails(v.code);
-      if (draft.nature?.code === v.code) commit((d) => { d.nature = { ...d.nature, label: info.label || d.nature.label, manualReceipt: info.manualReceipt }; });
+      if (draft.nature?.code === v.code) commit((d) => { d.nature = { ...d.nature, label: info.label || d.nature.label, manualReceipt: info.manualReceipt }; }, { auto: true });
     } catch { /* optional info */ }
     ensureLines();
   }
@@ -1022,13 +1022,20 @@ export function renderNewPo(ctx, root) {
   // Nothing filled in yet: nothing said (1.98).
   const showSaved = (d) => { savedLabel.textContent = d?.updatedAt && !isEmptyDraft(d) ? savedText(d.updatedAt) : ''; };
   ctx.onDraftSaved = () => showSaved(ctx.draft);
+  // Another tab changed or deleted this draft too: what was typed here goes on as another one, not sent.
+  ctx.onDraftMoved = (from, to) => {
+    if (draft.id !== from) return;
+    draft.id = to;
+    journal = null;
+    refresh();
+  };
   showSaved(draft);
   const savedTicker = setInterval(() => showSaved(ctx.draft), 30000);
 
   let switchingCompany = null;
   ctx.onSessionChange = () => {
     if (isConnected() && !draft.company && service.company) {
-      commit((d) => { d.company = service.company; });
+      commit((d) => { d.company = service.company; }, { auto: true });
       companyCb.setValue({ code: service.company, label: service.company });
     }
     // Lookups, duplicate checks and line lists must run in the draft's company.
@@ -1068,18 +1075,18 @@ export function renderNewPo(ctx, root) {
         if (hit && getter()?.code === v.code) setter({ ...v, label: hit.label });
       } catch { /* keep the code */ }
     };
-    await fix(() => draft.department, (v) => { commit((d) => { d.department = v; }); departmentCb.setValue(v); }, (c) => service.searchDepartments(c));
+    await fix(() => draft.department, (v) => { commit((d) => { d.department = v; }, { auto: true }); departmentCb.setValue(v); }, (c) => service.searchDepartments(c));
     if (draft.department && !draft.department.axes) {
-      try { const det = await service.departmentDetails(draft.department.code); commit((d) => { d.department = { ...d.department, axes: det.axes }; }); } catch { /* optional */ }
+      try { const det = await service.departmentDetails(draft.department.code); commit((d) => { d.department = { ...d.department, axes: det.axes }; }, { auto: true }); } catch { /* optional */ }
     }
     if (draft.supplier && !draft.supplier.details) {
-      try { const det = await service.supplierDetails(draft.supplier.code); commit((d) => { d.supplier = { ...d.supplier, details: det }; }); } catch { /* optional */ }
+      try { const det = await service.supplierDetails(draft.supplier.code); commit((d) => { d.supplier = { ...d.supplier, details: det }; }, { auto: true }); } catch { /* optional */ }
     }
     if (draft.nature) {
       try {
         const natures = await service.listNatures(draft.department?.code);
         const n = natures.find((x) => x.code === draft.nature.code);
-        if (n && draft.nature.label !== n.label) { commit((d) => { d.nature = { ...d.nature, label: n.label }; }); natureCb.setValue(draft.nature); }
+        if (n && draft.nature.label !== n.label) { commit((d) => { d.nature = { ...d.nature, label: n.label }; }, { auto: true }); natureCb.setValue(draft.nature); }
         if (draft.nature.manualReceipt == null) onNatureChosen(draft.nature, { silent: true });
       } catch { /* optional */ }
     }
@@ -1088,7 +1095,7 @@ export function renderNewPo(ctx, root) {
     for (let i = 0; i < draft.lines.length; i++) {
       const L = () => draft.lines[i];
       const card = () => lineCards[i];
-      const set = (f, v) => { if (!L()) return; commit((d) => { d.lines[i][f] = v; }); card()?.[`${f}Cb`]?.setValue(v); };
+      const set = (f, v) => { if (!L()) return; commit((d) => { d.lines[i][f] = v; }, { auto: true }); card()?.[`${f}Cb`]?.setValue(v); };
       await fix(() => L()?.category, (v) => set('category', v), () => service.searchCategories(nat, ''));
       await fix(() => L()?.subcategory, (v) => set('subcategory', v), () => service.searchSubcategories(nat, L()?.category?.code, ''));
       await fix(() => L()?.item, (v) => set('item', v), () => service.searchItems(nat, L()?.category?.code, L()?.subcategory?.code, ''));
@@ -1106,6 +1113,7 @@ export function renderNewPo(ctx, root) {
       return;
     }
     await ctx.flushDraft();
+    if (destroyed) return;
     openReview(ctx, draft, {
       onFinished: async (outcome) => {
         if (outcome === 'new') return rerender();
@@ -1202,6 +1210,7 @@ export function renderNewPo(ctx, root) {
     startView?.destroy();
     if (ctx.onSessionChange) ctx.onSessionChange = null;
     ctx.onDraftSaved = null;
+    ctx.onDraftMoved = null;
     ctx.onJournalChange = null;
     ctx.onOrdersChange = null;
   }

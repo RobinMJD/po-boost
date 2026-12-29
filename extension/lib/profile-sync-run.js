@@ -8,7 +8,7 @@ import {
   stamp, mergeCollection, dropExpired, emptyDoc, decodeDoc, fitDoc, staleKeys, stable, hashOf, isSyncKey, itemBytes,
   SyncCopyError, SYNC_FORMAT, SYNC_LIMITS, DAY_MS,
 } from './profile-sync.js';
-import { COLLECTIONS, LEAVE_OUT, SYNC_KEYS, DATA_KEYS } from './profile-sync-data.js';
+import { COLLECTIONS, LEAVE_OUT, SYNC_KEYS, DATA_KEYS, collectionNamed } from './profile-sync-data.js';
 import { BUDGET_KEYS } from './budget-ledger.js';
 
 export const SYNC_ALARM = 'profile-sync';
@@ -88,6 +88,8 @@ export function createProfileSync({
     lang: isMap(stored[store.KEYS.settings]) && stored[store.KEYS.settings].lang === 'fr' ? 'fr' : 'en',
     deviceName: (id) => (id === state.deviceId ? deviceName() : doc?.devices?.[id]?.name || ''),
   });
+  // The marks of values started again (stamp()'s `anew`), taken away with the ledger that counts them.
+  const anewDone = (reads, stored) => Object.fromEntries(COLLECTIONS.filter((c) => reads[c.name]?.anew && stored[c.anewKey]).map((c) => [c.anewKey, null]));
   const readKeys = () => [...DATA_KEYS, SYNC_KEYS.ledger, SYNC_KEYS.state];
 
   // This computer's changes dated now (no sync).
@@ -100,11 +102,12 @@ export function createProfileSync({
         if (!state.on || !state.deviceId) return { off: true };
         const reads = readLocal(stored, envOf(stored, state, null, t));
         const { ledger, stamped } = stamp(stored[SYNC_KEYS.ledger], reads, { now: t, device: state.deviceId });
-        if (!stamped) return { stamped: 0 };
+        const done = anewDone(reads, stored);
+        if (!stamped && !Object.keys(done).length) return { stamped: 0 };
         let moved = false;
         await local.updateMany(readKeys(), (cur) => {
           if (DATA_KEYS.some((k) => stable(cur[k]) !== stable(stored[k])) || stable(cur[SYNC_KEYS.ledger]) !== stable(stored[SYNC_KEYS.ledger])) { moved = true; return {}; }
-          return { [SYNC_KEYS.ledger]: ledger };
+          return { [SYNC_KEYS.ledger]: ledger, ...done };
         });
         if (!moved) return { stamped };
       }
@@ -174,6 +177,10 @@ export function createProfileSync({
       const ledger = {};
       const applies = {};
       const merged = {};
+      // What a later PO Boost syncs and this one does not know: carried as it is.
+      const unknown = Object.keys(before.c).filter((col) => !collectionNamed(col));
+      for (const col of unknown) out.c[col] = before.c[col];
+      const unsent = new Set();
       for (const c of COLLECTIONS) {
         const remoteItems = dropExpired(before.c[c.name] || {}, t, c.tombDays);
         const read = reads[c.name];
@@ -193,6 +200,7 @@ export function createProfileSync({
         ledger[c.name] = r.ledger;
         applies[c.name] = r.apply;
         merged[c.name] = r.items;
+        if (r.unsent) unsent.add(c.name);
       }
 
       // This computer's data, then its ledger, in one write: none of it if anything changed since it was read (read again).
@@ -219,7 +227,7 @@ export function createProfileSync({
             }
           } catch { reports.push({ col: c.name, why: 'write' }); }
         }
-        const changes = { [SYNC_KEYS.ledger]: ledger };
+        const changes = { [SYNC_KEYS.ledger]: ledger, ...anewDone(reads, stored) };
         // What was written read back: an item the sync kept but this computer's limits left out (its most recent kept,
         // say) is no longer in its ledger, so it is not dated as deleted here; the copy keeps it for the others.
         const quiet = { ...env, report: () => {} };
@@ -247,20 +255,23 @@ export function createProfileSync({
       // The copy: written when it changed (or this computer's entry is a day old), within the space left. Collections
       // another computer left out (too big) stay out when following it (no two computers writing in turn), tried again
       // once a day and on "Sync now".
-      if (reason === 'soon' || reason === 'start') {
-        const names = new Set(COLLECTIONS.map((c) => c.name));
-        out.out = (before.out || []).filter((col) => names.has(col));
-        for (const col of out.out) delete out.c[col];
-      }
+      const follows = reason === 'soon' || reason === 'start';
+      out.out = (before.out || []).filter((col) => follows || !collectionNamed(col));
+      for (const col of out.out) delete out.c[col];
       let fitted;
       try {
-        fitted = await fitDoc(out, await bytesFree(remote.all, remote.others), LEAVE_OUT);
+        fitted = await fitDoc(out, await bytesFree(remote.all, remote.others), [...unknown, ...LEAVE_OUT]);
       } catch {
         return finish({ at: t, ok: false, error: 'full', got });
       }
       const leftOut = fitted.doc.out;
       const bytes = fitted.encoded.bytes;
-      const same = before.v === SYNC_FORMAT && !!meta && hashOf(before.c) === hashOf(fitted.doc.c) && stable(before.out || []) === stable(leftOut)
+      // Following another computer whose version does not know a collection and left it out of the copy: not put back at
+      // once, or both would write in turn for ever. It goes back with the next change, once a day and on "Sync now".
+      const droppedThere = (col) => reason === 'soon' && !Object.hasOwn(before.c, col) && !unsent.has(col);
+      const written = Object.fromEntries(Object.entries(fitted.doc.c).filter(([col]) => !droppedThere(col)));
+      const left = (cols) => stable(cols.filter((col) => !droppedThere(col)));
+      const same = before.v === SYNC_FORMAT && !!meta && hashOf(before.c) === hashOf(written) && left(before.out || []) === left(leftOut)
         && t - (Number(before.devices[state.deviceId]?.at) || 0) < DEVICE_REFRESH_MS;
       if (!same) {
         try {
@@ -271,7 +282,7 @@ export function createProfileSync({
           return finish({ at: t, ok: false, error: /quota/i.test(String(e?.message)) ? 'quota' : 'unavailable', got });
         }
       }
-      return finish({ at: t, ok: true, error: '', got, leftOut, bytes, kept: [...new Set(reports.map((x) => x.col))] });
+      return finish({ at: t, ok: true, error: '', got, leftOut: leftOut.filter((col) => collectionNamed(col)), bytes, kept: [...new Set(reports.map((x) => x.col))] });
     }
     await soon(1);
     return finish({ at: t, ok: false, error: 'busy' });

@@ -12,7 +12,8 @@ import { marksOf, matchFingerprints, resolvePending, withDescriptions } from './
 import { createVdocConnect } from './lib/vdoc/connect.js';
 import * as store from './lib/store.js';
 import { setLanguage, getLanguage, setDemoTexts, t, tn, errorText } from './lib/i18n.js';
-import { newDraft, isEmptyDraft, settleDraftDate, settleDraftDates } from './lib/model.js';
+import { newDraft, isEmptyDraft, settleDraftDate } from './lib/model.js';
+import { createDraftKeeper } from './lib/draft-keeper.js';
 import { sentDraftIds } from './lib/profile-sync-data.js';
 import { h, icon, logo, clear, debounce, focusLater } from './ui/dom.js';
 import { toast, toastRegion, busyClick, openModal, confirmDialog } from './ui/components.js';
@@ -213,43 +214,75 @@ const dataChanged = (kind, keys) => {
 };
 
 // ---------- drafts ----------
+// What this tab writes of its draft, and when another tab changed it too: lib/draft-keeper.js.
+const draftKeeper = createDraftKeeper({
+  store,
+  current: () => ctx.draft,
+  replace: (draft) => { ctx.draft = draft; },
+  onMoved: (from, draft, { gone }) => {
+    if (ctx.pendingFiles.has(from)) {
+      ctx.pendingFiles.set(draft.id, ctx.pendingFiles.get(from));
+      ctx.pendingFiles.delete(from);
+    }
+    ctx.onDraftMoved?.(from, draft.id);
+    toast(t(gone ? 'np.draftGone' : 'np.draftBoth'), 'info', 10000);
+  },
+  canShow: () => !ctx.sending && !document.querySelector('.modal-backdrop'),
+  onTheirs: () => { if (ctx.route === 'new') renderRoute(); },
+});
 const persistDraft = debounce(async () => {
   if (!ctx.draft || ctx.stale) return;
-  await store.update(store.KEYS.drafts, (all) => ({ ...all, [ctx.draft.id]: ctx.draft }), {});
-  await store.set(store.KEYS.activeDraft, ctx.draft.id);
+  await draftKeeper.write();
   ctx.onDraftSaved?.(ctx.draft.updatedAt);
 }, 400);
 
-ctx.saveDraft = (draft) => {
+// `auto`: filled in by PO Boost (a label, the company), not by the user.
+ctx.saveDraft = (draft, { auto = false } = {}) => {
   ctx.draft = { ...draft, updatedAt: Date.now() };
+  draftKeeper.changed({ auto });
   persistDraft();
 };
 
 ctx.flushDraft = async () => {
   persistDraft.cancel();
   if (!ctx.draft || ctx.stale) return;
-  await store.update(store.KEYS.drafts, (all) => ({ ...all, [ctx.draft.id]: ctx.draft }), {});
-  await store.set(store.KEYS.activeDraft, ctx.draft.id);
+  await draftKeeper.write();
 };
 
-ctx.setActiveDraft = async (draft) => {
+// `draft`: the one being edited, changed; or another one, once what was typed in this one is saved. One already stored
+// (`stored`) is only opened: not written, so that opening it counts as no change (lib/profile-sync.js).
+ctx.setActiveDraft = async (draft, { stored = false } = {}) => {
+  if (ctx.draft?.id === draft.id && !stored) {
+    ctx.draft = draft;
+    draftKeeper.changed();
+    await ctx.flushDraft();
+    return;
+  }
+  await ctx.flushDraft();
   persistDraft.cancel();
   ctx.draft = draft;
-  await ctx.flushDraft();
+  draftKeeper.opened(draft);
+  if (ctx.stale) return;
+  if (!stored) await store.update(store.KEYS.drafts, (all) => ({ ...all, [draft.id]: draft }), {});
+  await store.set(store.KEYS.activeDraft, draft.id);
 };
 
 // Makes `source` (or a new empty draft) the draft being edited. An empty previous draft is dropped; any other one stays
 // in My purchase orders > Drafts, and the user is told so (unless the caller deletes it itself).
 ctx.startNewDraft = async (source = null, { notifyKept = true } = {}) => {
+  await ctx.flushDraft();
   // A new PO's company: the user's own in Talentia (1.71), else the one connected to.
   const company = ctx.service.state.user?.company || ctx.service.company || ctx.settings.company || '';
-  const draft = source ? await datedByUser(source) : newDraft({ company });
+  // A draft picked in a list opens as it is stored now: another tab may have changed it since.
+  const stored = source ? (await store.get(store.KEYS.drafts, {}))[source.id] : null;
+  const draft = source ? await datedByUser(stored || source) : newDraft({ company });
   if (!draft.company) draft.company = company;
   const previous = ctx.draft;
-  await ctx.setActiveDraft(draft);
+  await ctx.setActiveDraft(draft, { stored: !!stored });
   if (previous && previous.id !== draft.id) {
-    if (isEmptyDraft(previous)) await ctx.deleteDraft(previous.id);
-    else if (notifyKept && (await store.get(store.KEYS.drafts, {}))[previous.id]) {
+    const kept = (await store.get(store.KEYS.drafts, {}))[previous.id];
+    if (isEmptyDraft(previous) && isEmptyDraft(kept)) await ctx.deleteDraft(previous.id);
+    else if (notifyKept && kept) {
       toast(t('np.previousKept', { name: previous.description?.trim() || t('or.untitled') }), 'info', 6000);
     }
   }
@@ -257,6 +290,10 @@ ctx.startNewDraft = async (source = null, { notifyKept = true } = {}) => {
 };
 
 ctx.deleteDraft = async (id) => {
+  if (ctx.draft?.id === id) {
+    persistDraft.cancel();
+    draftKeeper.opened(ctx.draft); // nothing of it left to save
+  }
   await store.update(store.KEYS.drafts, (all) => {
     const copy = { ...all };
     delete copy[id];
@@ -265,23 +302,20 @@ ctx.deleteDraft = async (id) => {
 };
 
 // Drafts begun before 1.97 started with their creation day as expected delivery date, chosen or not: that date is taken
-// out once (lib/model.js settleDraftDate), of those kept at start, and of one another computer's sync brought since.
+// out (lib/model.js settleDraftDate) as the draft is opened, and stored with the user's first change to it. Never written
+// on its own: the sync would take it for a change newer than another computer's (1.98).
 const sentDrafts = async () => sentDraftIds({
   [store.KEYS.history]: await store.get(store.KEYS.history, []), [store.KEYS.journals]: await store.get(store.KEYS.journals, {}),
 });
 const datedByUser = async (draft) => (draft.dateOwn ? draft : settleDraftDate(draft, { sent: (await sentDrafts()).has(draft.id) }));
-async function settleKeptDrafts() {
-  if (Object.values(await store.get(store.KEYS.drafts, {})).every((d) => d?.dateOwn)) return;
-  const sent = await sentDrafts();
-  await store.update(store.KEYS.drafts, (all) => settleDraftDates(all, sent), {});
-}
 
 async function loadActiveDraft() {
-  await settleKeptDrafts();
   const drafts = await store.get(store.KEYS.drafts, {});
   const id = await store.get(store.KEYS.activeDraft, null);
-  if (id && drafts[id]) ctx.draft = drafts[id];
-  else await ctx.startNewDraft();
+  if (id && drafts[id]) {
+    ctx.draft = await datedByUser(drafts[id]);
+    draftKeeper.opened(ctx.draft);
+  } else await ctx.startNewDraft();
 }
 
 // ---------- navigation ----------
@@ -1207,8 +1241,10 @@ window.addEventListener('beforeunload', (e) => {
     e.preventDefault();
     e.returnValue = '';
   }
-  persistDraft.cancel();
-  if (ctx.draft && !ctx.stale) store.update(store.KEYS.drafts, (all) => ({ ...all, [ctx.draft.id]: ctx.draft }), {}).catch(() => {});
+  // Only what was typed here and is not saved yet: this tab's draft may be an old version of one changed, sent or deleted
+  // in another tab. By PO Boost's worker: this page may be gone before its own write is done.
+  const left = ctx.stale ? null : draftKeeper.unsaved();
+  if (left && !DEMO) globalThis.chrome?.runtime?.sendMessage?.({ kind: 'draft-left', left })?.catch?.(() => {});
 });
 // PO Boost's page closing (or reloading): every receipt page still open in Talentia is left (Abandonner), its PO released
 // (an open receipt page locks its PO, observed 2026-11-28); the requests outlive the page.
@@ -1264,6 +1300,13 @@ store.onChange((changes) => {
     ctx.receiptLocks = locksOf(changes[store.KEYS.receiptLocks].newValue);
     ctx.lockEvents.dispatchEvent(new Event('change'));
     dataChanged('local', [store.KEYS.receiptLocks]);
+  }
+  // The draft shown here, changed in another tab: shown as it is now, unless a dialog is open on it.
+  const newer = changes[store.KEYS.drafts] ? draftKeeper.newer(changes[store.KEYS.drafts].newValue) : null;
+  if (newer) {
+    ctx.draft = settleDraftDate(newer);
+    draftKeeper.opened(ctx.draft);
+    if (ctx.route === 'new') renderRoute();
   }
   const localKeys = written([store.KEYS.history, store.KEYS.drafts, store.KEYS.journals, store.KEYS.periods, store.KEYS.marks]);
   if (localKeys.length) dataChanged('local', localKeys);

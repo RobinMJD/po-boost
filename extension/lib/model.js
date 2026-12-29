@@ -44,13 +44,6 @@ export function settleDraftDate(draft, { sent = false } = {}) {
   return { ...draft, ...(old ? { realizationDate: '' } : {}), dateOwn: true };
 }
 
-// The same for every draft kept; the very same object when there is nothing to do. `sentIds`: the drafts sent.
-export function settleDraftDates(drafts, sentIds = new Set()) {
-  const old = Object.entries(drafts || {}).filter(([, d]) => d && typeof d === 'object' && !d.dateOwn);
-  if (!old.length) return drafts;
-  return { ...drafts, ...Object.fromEntries(old.map(([id, d]) => [id, settleDraftDate(d, { sent: sentIds.has(id) })])) };
-}
-
 export function isEmptyDraft(d) {
   if (!d) return true;
   const emptyLine = (l) => !l.category && !l.subcategory && !l.item && !l.unit && !(l.description || '').trim() && l.quantity == null && l.unitPrice == null

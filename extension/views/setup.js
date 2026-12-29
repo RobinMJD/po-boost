@@ -13,7 +13,8 @@ import {
   demoOrgSettings, shownLink, sameFile,
 } from '../lib/org-config.js';
 import { MAX_SEALED_BYTES, readUserKey } from '../lib/org-envelope.js';
-import { LAYERS_KEY, LINKS_KEY, readContent, linksAfter, linksOf, loadedRecord, recordFor, linkOrigins } from '../lib/org-refresh.js';
+import { LAYERS_KEY, LINKS_KEY, BEFORE_DEMO_KEY, readContent, linksAfter, linksOf, loadedRecord, recordFor, linkOrigins } from '../lib/org-refresh.js';
+import { ORG_ANEW_KEY } from '../lib/profile-sync-data.js';
 import { contactShown } from '../lib/org-contact.js';
 import { orgStatus } from '../lib/org-status.js';
 import { INSECURE } from '../org.js';
@@ -113,6 +114,16 @@ export function openSetup({
   const layersRead = using
     ? globalThis.chrome.storage.local.get(LAYERS_KEY).then((v) => { currentLayers = layersOf(using, v?.[LAYERS_KEY]); }, () => {})
     : Promise.resolve();
+
+  // What the demo took the place of, to go back to.
+  let beforeDemo = null;
+  if (current?.demo) {
+    globalThis.chrome.storage.local.get(BEFORE_DEMO_KEY).then((v) => {
+      if (!storedOrgSettings(v?.[BEFORE_DEMO_KEY]?.[ORG_KEY] ?? null, { insecure: INSECURE })) return;
+      beforeDemo = v[BEFORE_DEMO_KEY];
+      if (step === 'input' && view === 'link' && !busy) draw();
+    }, () => {});
+  }
 
   // Settings not used (Back from their review, or the dialog closed) leave only the sites of those in use reachable (1.64.1).
   const letGo = () => letGoUnused(current);
@@ -260,7 +271,8 @@ export function openSetup({
       h('span', { class: 'grow' }, t('cfg.recognised'), ' ', h('b', null, nameOf(known.raw))),
       h('button', { type: 'button', class: 'btn primary sm', 'data-testid': 'setup-paste-next', onclick: () => toReview() }, t('setup.next'), icon('chevronRight', { size: 16 })))] : []));
     // In sight at first start (1.96): who has no organization settings, as the Store's testers, tries PO Boost with it.
-    const demo = current?.demo ? null : way('demo', 'sparkles', t('setup.demo.text'), h('button', { type: 'button', class: 'btn', 'data-testid': 'setup-choice-demo', disabled: busy, onclick: startDemo }, t('setup.demo.btn')));
+    const back = !beforeDemo ? null : way('return', 'building', t('setup.return.text'), h('button', { type: 'button', class: 'btn', 'data-testid': 'setup-return', disabled: busy, onclick: leaveDemo }, icon('arrowLeft', { size: 16 }), t('setup.return.btn')));
+    const demo = current?.demo ? back : way('demo', 'sparkles', t('setup.demo.text'), h('button', { type: 'button', class: 'btn', 'data-testid': 'setup-choice-demo', disabled: busy, onclick: startDemo }, t('setup.demo.btn')));
     demo?.classList.add('setup-demo');
     return h('div', { class: 'setup-input' },
       ...stepTitle(t(using ? 'cfg.link.titleChange' : 'cfg.link.title'), t('cfg.link.text')),
@@ -273,7 +285,7 @@ export function openSetup({
         file, pasteWay,
         way('manual', 'edit', t('setup.manual.text'), h('button', { type: 'button', class: 'btn', 'data-testid': 'setup-choice-myself', disabled: busy, onclick: () => go('manual') }, t('setup.manual.btn'))),
         // Only while PO Boost has no organization's settings: afterwards, Settings & help imports it.
-        using ? null : way('restore', 'save', t(current?.demo ? 'setup.restore.textDemo' : 'setup.restore.text'),
+        using || beforeDemo ? null : way('restore', 'save', t(current?.demo ? 'setup.restore.textDemo' : 'setup.restore.text'),
           h('button', { type: 'button', class: 'btn', 'data-testid': 'setup-restore-btn', disabled: busy, onclick: current?.demo ? leaveDemo : backup.open }, icon('upload', { size: 16 }), t('setup.restore.btn')))),
       h('p', { class: 'wl-foot', 'data-testid': 'setup-foot' }, icon('info', { size: 14 }), h('span', null, t('setup.foot')), askNewLink(problems) ? null : contactButton(using, { testId: 'setup-contact', cls: 'link-btn', need: withoutLink(using) ? 'first' : 'other' })));
   }
@@ -327,16 +339,25 @@ export function openSetup({
     draw();
   }
 
-  // The demo keeps nothing of the user's: a backup is restored without it, on the first screen.
+  // The organization's settings of before the demo are put back as they were (1.98). None: a backup is restored without the
+  // demo, on the first screen.
   async function leaveDemo() {
     if (busy) return;
     busy = true;
+    const area = globalThis.chrome.storage.local;
     try {
-      sessionStorage.setItem(RESTORE_KEY, '1');
+      if (!beforeDemo) sessionStorage.setItem(RESTORE_KEY, '1');
     } catch { /* the other ways stay folded */ }
+    savedHere();
     try {
-      await globalThis.chrome.storage.local.remove(ORG_KEY);
+      await orgRefresh().inTurn(async () => {
+        // Left already in another tab: nothing to put back.
+        if (!storedOrgSettings((await area.get(ORG_KEY))[ORG_KEY] ?? null, { insecure: INSECURE })?.demo) return;
+        if (beforeDemo) await area.set(beforeDemo);
+        await area.remove(beforeDemo ? BEFORE_DEMO_KEY : ORG_KEY);
+      });
     } catch {
+      notSavedHere();
       return void show([{ key: 'org.err.save' }]);
     }
     location.reload();
@@ -513,7 +534,7 @@ export function openSetup({
   function demoReview() {
     return h('div', { class: 'setup-review', 'data-testid': 'setup-review' },
       ...stepTitle(t('setup.demo.ask')),
-      h('div', { class: 'banner warn', role: 'status', 'data-testid': 'setup-demo-replaces' }, icon('alert'), h('span', { class: 'grow' }, t('setup.demo.replaces'))),
+      h('div', { class: 'banner info', role: 'status', 'data-testid': 'setup-demo-replaces' }, icon('info'), h('span', { class: 'grow' }, t('setup.demo.replaces'))),
       h('p', { class: 'wl-foot' }, icon('info', { size: 14 }), h('span', null, t('setup.demo.note'))),
       reviewFoot(t('setup.demo.btn')));
   }
@@ -687,12 +708,14 @@ export function openSetup({
     try {
       // One at a time with a refresh from the links (lib/org-refresh.js), which would put its own settings back.
       await orgRefresh().inTurn(async () => {
-        const stored = await area.get([ORG_KEY, LINKS_KEY, DATA_ORIGIN_KEY, PROMPTS_KEY]);
+        const stored = await area.get([ORG_KEY, LAYERS_KEY, LINKS_KEY, DATA_ORIGIN_KEY, PROMPTS_KEY]);
         before = storedOrgSettings(stored[ORG_KEY], { insecure: INSECURE });
         kept = stored[DATA_ORIGIN_KEY] || null;
         // The settings, and the layers they are made of (1.74: to add on top of, and read again from their links).
         if (s.demo || !pendingLayers) {
-          await area.set({ [ORG_KEY]: s });
+          // The demo takes the place of the organization's, kept aside until it is left (1.98).
+          const aside = Object.fromEntries([ORG_KEY, LAYERS_KEY, LINKS_KEY].filter((k) => stored[k] != null).map((k) => [k, stored[k]]));
+          await area.set({ [ORG_KEY]: s, ...(before && !before.demo ? { [BEFORE_DEMO_KEY]: aside } : {}) });
           await area.remove([LAYERS_KEY, LINKS_KEY]);
           return;
         }
@@ -710,7 +733,10 @@ export function openSetup({
           [ORG_KEY]: s, [LAYERS_KEY]: pendingLayers, [LINKS_KEY]: links,
           // Set up without a link, or not with the one IT gave: the advice about it waits (lib/org-prompts.js).
           ...(notes.length ? { [PROMPTS_KEY]: promptNoted(stored[PROMPTS_KEY], notes) } : {}),
+          // From the demo, or from nothing: what was added before was not deleted by the user (lib/profile-sync-data.js).
+          ...(!before || before.demo ? { [ORG_ANEW_KEY]: true } : {}),
         });
+        await area.remove(BEFORE_DEMO_KEY);
       });
     } catch {
       notSavedHere();
