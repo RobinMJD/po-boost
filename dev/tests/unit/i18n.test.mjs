@@ -21,6 +21,11 @@ describe('translations', () => {
     assert.deepEqual({ missing, extra, differ }, { missing: [], extra: [], differ: [] });
   });
 
+  // Shown as written, nothing to fill in (1.98: « {service} » was read on the page).
+  it('What\'s new names no placeholder', () => {
+    assert.deepEqual(Object.entries(_dictionaries.en).filter(([k, v]) => k.startsWith('wn.') && placeholders(v).length).map(([k]) => k), []);
+  });
+
   it('every page of the menu has its name, and what it does for Home', () => {
     const keys = PAGES.filter((p) => p.id !== 'home' && p.menu !== false).flatMap((p) => [p.label, `hm.cap.${p.id}`]);
     assert.deepEqual(keys.filter((k) => !_dictionaries.en[k]), []);
