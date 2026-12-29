@@ -77,6 +77,7 @@ export function linksPanel(ctx, order, { onCount = null, onOpen = null } = {}) {
     const direct = chain.previous.filter((x) => x.depth === 1).length + chain.next.filter((x) => x.depth === 1).length;
     onCount?.(direct || null);
     const waiting = ctx.links.waiting(me);
+    const other = ctx.links.waitingFor(me);
     const section = (side) => {
       const list = chain[side];
       return h('div', { class: 'lk-side', 'data-testid': `lk-${side}` },
@@ -87,7 +88,7 @@ export function linksPanel(ctx, order, { onCount = null, onOpen = null } = {}) {
       h('div', { class: 'lk-head' }, h('p', { class: 'help' }, t('lk.text')),
         h('button', { type: 'button', class: 'btn sm primary', 'data-testid': 'lk-add', onclick: () => linkDialog(ctx, me, { onDone: render }) }, icon('plus', { size: 14 }), t('lk.add'))),
       waiting ? h('div', { class: 'banner info', 'data-testid': 'lk-waiting' }, icon('clock'),
-        h('div', { class: 'grow' }, t(waiting.refusedAt ? 'lk.waitingRefused' : 'lk.waiting', { po: me.number }), waiting.error ? h('div', { class: 'muted' }, t(`lk.why.${['notesNone', 'partial'].includes(waiting.error) ? waiting.error : 'other'}`)) : null)) : null,
+        h('div', { class: 'grow' }, other ? t('lk.waitingOther', { po: me.number, name: other.name || other.login }) : t(waiting.refusedAt ? 'lk.waitingRefused' : 'lk.waiting', { po: me.number }), waiting.error && !other ? h('div', { class: 'muted' }, t(`lk.why.${['notesNone', 'partial'].includes(waiting.error) ? waiting.error : 'other'}`)) : null)) : null,
       section('previous'), section('next'),
     ].filter(Boolean));
   }

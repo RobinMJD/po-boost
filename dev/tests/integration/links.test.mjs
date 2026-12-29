@@ -80,6 +80,24 @@ describe('linked POs in Talentia', () => {
     assert.deepEqual(linkState(links.graph.get('999001|97411>999001|97412')), { state: 'both' });
   });
 
+  it('waiting for another Talentia, or made by someone else, are never written by themselves (1.98)', async (t) => {
+    const { mock, service, store } = await connected(t, [approved('97431'), approved('97432'), approved('97433'), approved('97434')]);
+    const item = (origin, login, at = 200) => ({ add: { previous: [ref('97401')], next: [] }, remove: { previous: [], next: [] }, by: { login, name: login }, at, ...(origin ? { origin } : {}) });
+    store.data.set(KEYS.linkPending, {
+      '999001|97431': item('https://other.example.test', 'jdoe'), '999001|97432': item(mock.url, 'asmith'), '999001|97433': item('', 'jdoe', 50), '999001|97434': item('', 'jdoe'),
+    });
+    const links = createLinks({ service, store, me: () => ({ login: 'jdoe', name: 'John DOE' }) });
+    await links.load({ since: async () => 100 });
+    assert.equal(links.waiting(ref('97431')), null, 'not shown on the PO with the same number here');
+    await links.flush();
+    await links.flush([ref('97431'), ref('97432'), ref('97433')]);
+    assert.deepEqual(['97431', '97432', '97433'].map((n) => linkText(mock, n)), [null, null, null]);
+    assert.match(linkText(mock, '97434'), /Previous : 97401\r\n/, 'from 1.97, made in this Talentia: written');
+    assert.deepEqual(Object.keys(store.data.get(KEYS.linkPending)).sort(), ['999001|97431', '999001|97432', '999001|97433']);
+    assert.equal(links.waitingFor(ref('97432')).login, 'asmith');
+    assert.equal(links.waitingFor(ref('97433')), null);
+  });
+
   it('keeps a side Talentia refuses waiting, says why, and leaves other texts alone', async (t) => {
     const { mock, links } = await connected(t, [approved('97421', { texts: [{ name: 'Delivery', text: 'Monday' }] }), approved('97422')], { textSave: 'denied' });
     await links.link(ref('97421'), ref('97422'));

@@ -718,14 +718,15 @@ export function openSetup({
     }
     // Another Talentia (1.66): the POs PO Boost kept of the one before are not its (the ledger, in all its keys), nor its
     // people's names (lib/people.js), nor the owners its texts gave (KEYS.ownerCache; those kept in this browser only,
-    // the user's own, stay). The Talentia those were kept for is remembered (DATA_ORIGIN_KEY), the demo in between or not:
-    // organization A, the demo, then organization B clears A's too.
+    // the user's own, stay), nor the links and attributes read or waiting to be written (1.98). The Talentia those were kept
+    // for is remembered (DATA_ORIGIN_KEY), the demo in between or not: organization A, the demo, then organization B clears
+    // A's too. What could not be cleared stays said to be A's: cleared at the next save, never taken for B's (lib/waiting.js).
     const keptFor = kept || (before && !before.demo ? before.talentia.url : null);
     if (!s.demo) {
-      if (keptFor && keptFor !== s.talentia.url) {
-        await area.remove([...store.LEDGER_STORAGE_KEYS, store.KEYS.people, store.KEYS.peopleRead, store.KEYS.ownerCache, store.KEYS.exportCache]).catch(() => {});
-      }
-      await area.set({ [DATA_ORIGIN_KEY]: s.talentia.url }).catch(() => {});
+      const { people, peopleRead, ownerCache, exportCache, linkCache, linkPending, attributeCache, attributeWaiting } = store.KEYS;
+      const others = keptFor && keptFor !== s.talentia.url ? [...store.LEDGER_STORAGE_KEYS, people, peopleRead, ownerCache, exportCache, linkCache, linkPending, attributeCache, attributeWaiting] : [];
+      const cleared = await area.remove(others).then(() => true, () => false);
+      await area.set({ [DATA_ORIGIN_KEY]: cleared ? s.talentia.url : keptFor }).catch(() => {});
     } else if (!kept && keptFor) {
       await area.set({ [DATA_ORIGIN_KEY]: keptFor }).catch(() => {});
     }

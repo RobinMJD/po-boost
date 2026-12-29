@@ -206,6 +206,23 @@ describe('changes that wait', () => {
     assert.match(texts(mock, '97602')[0].textAttachment, /REF \[ref, text\] : R9/);
   });
 
+  it('waiting for another Talentia, or made by someone else: never written by itself (1.98)', async (t) => {
+    const mock = await mockWith(t, ['97611', '97612', '97613'].map((n) => approved(n)));
+    const { service, store } = await person(mock, 'jdoe');
+    const item = (origin, login) => ({ changes: ch({ team: 'Alpha' }), base: {}, by: { login, name: login }, at: 200, state: 'later', origin });
+    store.data.set(KEYS.attributeWaiting, { '999001|97611': item('https://other.example.test', 'jdoe'), '999001|97612': item(mock.url, 'asmith'), '999001|97613': item('', 'jdoe') });
+    const attributes = createAttributes({ service, store, me: () => ({ login: 'jdoe', name: 'JDOE' }) });
+    await attributes.load({ since: async () => 100 });
+    assert.deepEqual(Object.keys(attributes.waiting).sort(), ['999001|97612', '999001|97613']);
+    await attributes.flush();
+    assert.deepEqual(['97611', '97612', '97613'].map((n) => texts(mock, n).length), [0, 0, 1]);
+    assert.equal(attributes.waitingFor('999001|97612').login, 'asmith');
+    // Saved again by the user connected: theirs from then on.
+    await attributes.change(attributes.listed('999001|97612'), ch({ team: 'Alpha' }));
+    assert.match(texts(mock, '97612')[0].textAttachment, /jdoe/);
+    assert.deepEqual(Object.keys(store.data.get(KEYS.attributeWaiting)), ['999001|97611']);
+  });
+
   it('no right to change texts: refused and said so, nothing changed', async (t) => {
     const mock = await mockWith(t, [approved(PO)], { textSave: 'denied' });
     const { attributes, order } = await person(mock, 'jdoe');

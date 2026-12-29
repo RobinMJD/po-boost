@@ -318,7 +318,8 @@ export function attributesPanel(ctx, order, { onCount = null } = {}) {
     if (w) {
       const n = Object.keys(w.changes).length;
       const state = canRead && w.state === 'approval' ? 'later' : w.state;
-      notices.push(banner(['refused', 'conflict', 'unknown'].includes(state) ? 'warn' : 'info', `waiting-${state}`, tn(`at.wait.${state}`, n),
+      const other = ctx.attributes.waitingFor(key);
+      notices.push(banner(['refused', 'conflict', 'unknown'].includes(state) ? 'warn' : 'info', `waiting-${state}`, [tn(`at.wait.${state}`, n), other ? t('at.wait.other', { name: other.name || other.login }) : ''].filter(Boolean).join(' '),
         state === 'approval' ? null : btn('at-wait-retry', t(state === 'conflict' ? 'at.conflict.choose' : 'at.wait.retry'), retry()), drop()));
     }
     if (canRead && known.state === 'unread') notices.push(banner('info', 'unread', t('at.panel.unread'), order.id ? btn('at-read-one', t('at.panel.read'), readNow) : null));

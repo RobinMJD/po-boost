@@ -76,7 +76,8 @@ import { createLinks } from './lib/talentia/links.js';
 import { createAttributes } from './lib/talentia/attributes.js';
 import { knownName as knownPersonName } from './lib/people.js';
 import { tagOwners, mineOf } from './lib/owner.js';
-import { withMine } from './lib/ledger.js';
+import { ledgerOf, withMine } from './lib/ledger.js';
+import { ledgerSince } from './lib/waiting.js';
 import { installLastLists, noteLeft } from './ui/last-lists.js';
 import { whenShown, everyWhileShown } from './lib/visibility.js';
 import { usePrefsStorage } from './lib/prefs-memory.js';
@@ -1286,10 +1287,12 @@ answerUpdateAsks({
   const keptChoices = await store.get(store.KEYS.companyChoices, null);
   ctx.keptCompanyChoices = keptChoices?.origin === CONFIG.baseUrl && Array.isArray(keptChoices.list) ? keptChoices.list : [];
   await ctx.ownership.load().catch(() => {});
-  await ctx.links.load().catch(() => {});
+  // What earlier versions left waiting without saying for which Talentia (1.98, lib/waiting.js).
+  const since = async () => ledgerSince(ledgerOf(await store.get(store.KEYS.ledger, null)), { keptFor: await store.get('orgDataOrigin', ''), url: CONFIG.baseUrl });
+  await ctx.links.load({ since }).catch(() => {});
   // The demo's attributes waiting for a PO's approval (1.97), once per demo.
   if (DEMO?.attributeWaiting && (await store.get(store.KEYS.attributeWaiting, undefined)) === undefined) await store.set(store.KEYS.attributeWaiting, DEMO.attributeWaiting).catch(() => {});
-  await ctx.attributes.load().catch(() => {});
+  await ctx.attributes.load({ since }).catch(() => {});
   // The demo's budget lines (1.93), once per demo.
   if (DEMO?.budgets && (await store.get(BOOK_KEYS.book, undefined)) === undefined) {
     await Promise.all([[BOOK_KEYS.book, DEMO.budgets.book], [BOOK_KEYS.links, DEMO.budgets.links], [BUDGET_KEYS.poLines, DEMO.budgets.poLines]].map(([k, v]) => store.set(k, v))).catch(() => {});

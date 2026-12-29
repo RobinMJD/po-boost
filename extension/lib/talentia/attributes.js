@@ -16,6 +16,7 @@ import { listModeOf } from './service.js';
 import { RETRY_REFUSED_MS } from './links.js';
 import { sameNote } from '../shared-notes.js';
 import { todayIso } from '../format.js';
+import { forOrigin, madeByOther, mayWrite, originOf, withKnownOrigin } from '../waiting.js';
 import { poKey } from '../po-key.js';
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -34,6 +35,9 @@ const BEING_WRITTEN_MS = 10 * 60 * 1000;
 // the owners and the linked POs (which tells them back: read).
 export function createAttributes({ service, store, events = null, busy = () => false, me = () => ({ login: '', name: '' }), org = () => null, alsoRead = null, retryMs = RETRY_REFUSED_MS }) {
   const { KEYS } = store;
+  const origin = originOf(service.baseUrl);
+  // What waits here for this Talentia.
+  const waitingHere = (stored) => forOrigin(waitingOf(stored), origin);
   let cache = {};
   let waiting = {};
   let own = [];
@@ -49,9 +53,14 @@ export function createAttributes({ service, store, events = null, busy = () => f
     events?.dispatchEvent(new CustomEvent('change'));
   };
 
-  async function load() {
+  // `since()`: since when what waits without saying for which Talentia is this one's (lib/waiting.js ledgerSince).
+  async function load({ since = async () => Infinity } = {}) {
     cache = attributeCacheOf(await store.get(KEYS.attributeCache, {}));
-    waiting = waitingOf(await store.get(KEYS.attributeWaiting, {}));
+    waiting = waitingHere(await store.get(KEYS.attributeWaiting, {}));
+    if (Object.values(waiting).some((w) => !w.origin)) {
+      const known = { origin, since: await since() };
+      waiting = waitingHere(await store.update(KEYS.attributeWaiting, (v) => withKnownOrigin(waitingOf(v), known), {}));
+    }
     own = ownAttributesOf(await store.get(KEYS.attributeDefs, []));
     defs = null;
     tell();
@@ -59,7 +68,7 @@ export function createAttributes({ service, store, events = null, busy = () => f
   function follow(changes) {
     let changed = false;
     if (changes[KEYS.attributeCache]) { cache = attributeCacheOf(changes[KEYS.attributeCache].newValue); changed = true; }
-    if (changes[KEYS.attributeWaiting]) { waiting = waitingOf(changes[KEYS.attributeWaiting].newValue); changed = true; }
+    if (changes[KEYS.attributeWaiting]) { waiting = waitingHere(changes[KEYS.attributeWaiting].newValue); changed = true; }
     if (changes[KEYS.attributeDefs]) { own = ownAttributesOf(changes[KEYS.attributeDefs].newValue); defs = null; changed = true; }
     if (changed) tell();
   }
@@ -71,7 +80,7 @@ export function createAttributes({ service, store, events = null, busy = () => f
     tell();
   }
   async function updateWaiting(fn) {
-    waiting = waitingOf(await store.update(KEYS.attributeWaiting, (v) => fn(v), {}));
+    waiting = waitingHere(await store.update(KEYS.attributeWaiting, (v) => fn(v), {}));
     tell();
   }
 
@@ -271,7 +280,7 @@ export function createAttributes({ service, store, events = null, busy = () => f
   // two values, `base` being what Talentia holds.
   const wait = (order, changes, { base = null, state = 'approval', error = '', chosen = false } = {}) => {
     const by = me();
-    return updateWaiting((v) => withWaiting(v, { ...order, company: order.company || service.company }, changes, { base, by: by.login ? by : null, state, error, chosen }));
+    return updateWaiting((v) => withWaiting(v, { ...order, company: order.company || service.company }, changes, { base, by: by.login ? by : null, state, error, chosen, origin }));
   };
   // `keys`: only these attributes (all when none given).
   const cancel = (order, keys = null) => updateWaiting((v) => {
@@ -323,7 +332,7 @@ export function createAttributes({ service, store, events = null, busy = () => f
 
   // Writes, one PO at a time, what waits for POs Talentia can now hold texts for. Not again by itself: a change whose answer
   // is not known (never sent twice), one the user has to choose about, and one refused less than a day ago. `keys`: only
-  // these POs, asked for by the user (all of them tried).
+  // these POs, asked for by the user (all of them tried). Never one another user made, or for a Talentia not known (1.98).
   let chain = Promise.resolve();
   function flush(keys = null) {
     const run = chain.then(async () => {
@@ -334,7 +343,7 @@ export function createAttributes({ service, store, events = null, busy = () => f
         const w = waiting[key];
         if (!w || (!keys && (['conflict', 'unknown'].includes(w.state) || (w.state === 'refused' && Date.now() - w.triedAt < retryMs)))) continue;
         const order = listed(key);
-        if (!order || !canHoldOwnerText(order) || writing.has(key)) continue;
+        if (!order || !canHoldOwnerText(order) || writing.has(key) || !mayWrite(w, { origin, user: me() })) continue;
         try {
           const out = await save(order, w.changes, { base: w.base });
           await updateWaiting((v) => settleWaiting(v, key, out.found.entries));
@@ -401,6 +410,8 @@ export function createAttributes({ service, store, events = null, busy = () => f
 
   // Whether Talentia can be asked for `order`'s attributes: it lists it, and holds texts for it.
   const canRead = (order) => canHoldOwnerText(order);
+  // Who made what waits for the PO `key`, when that is not the user connected: it waits for them.
+  const waitingFor = (key) => (madeByOther(waiting[key], me()) ? waiting[key].by : null);
   // `order`'s attributes as known: as knownAttributes, its state 'approval' for a PO Talentia holds no texts for yet.
   function of(order) {
     const out = knownAttributes(keyOf(order), { cache, waiting });
@@ -408,7 +419,7 @@ export function createAttributes({ service, store, events = null, busy = () => f
   }
 
   return {
-    load, follow, read, save, change, wait, cancel, flush, readMany, canRead, of, keyOf, listed,
+    load, follow, read, save, change, wait, cancel, flush, readMany, canRead, of, keyOf, listed, waitingFor,
     // The user's own attributes: added, renamed or forgotten here only; the POs that hold them keep them.
     addOwn: (def) => setOwn((list) => [...list, def]),
     changeOwn: (key, patch) => setOwn((list) => list.map((d) => (d.key === key ? { ...d, ...patch, key: d.key } : d))),
