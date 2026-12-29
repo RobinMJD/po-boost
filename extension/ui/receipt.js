@@ -25,7 +25,7 @@ import { readFullList } from './full-list.js';
 // Lock after receipt (1.77.1, Talentia's "Réception avec blocage"): an option under the lines, only when Talentia's own
 // menu for the PO offers it, unticked; ticked, what will be released is said at once, the confirmation adds a red section
 // with a box to tick (ui/total-receipt.js lockConfirm), and the receipt is entered through that menu entry, the same
-// lines; afterwards Talentia lists the PO to receive no more, and the receipt can't be cancelled. `onClose()`: once the
+// lines; afterward Talentia lists the PO to receive no more, and the receipt can't be canceled. `onClose()`: once the
 // dialog is closed.
 const open = new Map();
 
@@ -260,7 +260,7 @@ export function openReceiptDialog(ctx, order, { onDone = null, onClose = null } 
       box = h('div', { class: 'banner bad', 'data-testid': 'rd-refused' }, icon('alert'), h('div', { class: 'grow' }, h('div', null, t('rd.refusedAll')),
         h('ul', { class: 'rd-refusals' }, ...r.lines.map((l) => h('li', { 'data-testid': 'rd-line-error' }, t('rd.refusedLine', { n: l.index + 1, message: refusal(l) }))))));
     } else if (r.outcome === 'changed') {
-      // Received (or cancelled) since the list the receipt was planned on, or another receipt not confirmed yet: what was
+      // Received (or canceled) since the list the receipt was planned on, or another receipt not confirmed yet: what was
       // planned no longer holds, so only Close.
       again = r.reason !== 'received' && r.reason !== 'pending';
       const text = r.reason === 'amount' ? t('rd.changed.amount', { got: money(r.amount), expected: money(res.amount) })

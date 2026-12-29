@@ -27,7 +27,7 @@ function fieldOpen(row, editable, field) {
   const access = Array.isArray(info) && Array.isArray(info[8]) && i >= 0 ? info[8][i] : undefined;
   return access === undefined ? i >= 0 && field === 'quantiteRecu' : access !== 'never';
 }
-// A line received by its quantity (quantiteRecu), or by its amount (montantRecu: a line of quantity 0, such as licences
+// A line received by its quantity (quantiteRecu), or by its amount (montantRecu: a line of quantity 0, such as licenses
 // or fixed-price work; observed 2026-11-28). Talentia opens one or the other.
 const byAmountOf = (row, editable) => !fieldOpen(row, editable, 'quantiteRecu') && fieldOpen(row, editable, 'montantRecu');
 
@@ -72,7 +72,7 @@ function checkDate(date, order) {
 export class Receipt {
   constructor(service, session, { order, company, page, rows, editable, final = false }) {
     this.service = service;
-    // A final receipt (1.77): the PO is received no more afterwards.
+    // A final receipt (1.77): the PO is received no more afterward.
     this.final = final;
     this.session = session;
     this.order = order;
@@ -88,7 +88,7 @@ export class Receipt {
   }
 
   // The receipt of `order` (a PO of the receipts list): a new window, the list read there (what was received before is
-  // read in it: it is how the receipt is recognised afterwards), the PO's "Réception partielle", its lines. A read refused
+  // read in it: it is how the receipt is recognized afterward), the PO's "Réception partielle", its lines. A read refused
   // as an old page's is done once more from another new window. Throws, saying why, when the PO is no longer to receive
   // or Talentia offers no partial receipt for it.
   static async open(service, order, { final = false } = {}) {
@@ -128,7 +128,7 @@ export class Receipt {
   // `plan`: the lines the values were typed against (lib/receipt-plan.js); `values`: index → the quantity received, or the
   // amount on a line by amount; `amount`: what the user confirmed; `date`: the receipt's day. Resolves to submit()'s result; or, nothing written, to
   // { outcome: 'refused', lines } (Talentia refused a line: its words) or { outcome: 'changed', reason } (Talentia's
-  // lines, date or amount are not the ones confirmed; 'received': a receipt booked or cancelled since the list the user
+  // lines, date or amount are not the ones confirmed; 'received': a receipt booked or canceled since the list the user
   // saw, with what Talentia's list says now). Throws when nothing was written for another reason.
   // `final` (1.77): a final receipt ("Réception avec blocage"): its ordered amount must be the one shown too.
   // `seen`: the unconfirmed receipt of this PO the user was shown and went past; any other stops this one ('pending').
@@ -139,7 +139,7 @@ export class Receipt {
     const receipt = await Receipt.open(service, order, { final });
     try {
       // What was received when the user planned this receipt (`order`, the list the dialog opened on, maybe hours old)
-      // against Talentia's list read now: received since (in Talentia, by a colleague, in another tab) or cancelled, the
+      // against Talentia's list read now: received since (in Talentia, by a colleague, in another tab) or canceled, the
       // plan is stale and nothing is entered (1.47.1).
       const shown = Number(order.received) || 0;
       const now = Number(receipt.before) || 0;
@@ -326,7 +326,7 @@ export class Receipt {
     };
     await finishRecord(journal, { ...entry, outcome: result.outcome, after: result.after ?? null, checkedAt: Date.now() });
     // Booked: Talentia left the page (and released the PO). Otherwise the page may still hold the PO: left with Abandonner,
-    // which drops only what was not saved (a saved receipt is cancelled only by Réception Annulation, never sent here).
+    // which drops only what was not saved (a saved receipt is canceled only by Réception Annulation, never sent here).
     if (result.outcome === 'booked' || result.outcome === 'left') this.untrack();
     else await this.close({ afterWrite: true });
     return result;

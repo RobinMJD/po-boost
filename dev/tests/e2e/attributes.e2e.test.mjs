@@ -147,7 +147,7 @@ test('two people: a change to another attribute is kept, the same one is asked a
   await dialog.getByTestId('at-save').click();
   await dialog.waitFor({ state: 'detached' });
   assert.deepEqual(await held('97601'), { 'purchase-type': 'Licences', period: '2026 Sep - 2027 Mar', team: 'Team Alpha', project: 'PRJ-01001; PRJ-01003', contract: 'CT-1234' });
-  // The same one: asked. Cancelled, then saved again: asked again, nothing written over in between.
+  // The same one: asked. Canceled, then saved again: asked again, nothing written over in between.
   dialog = await edit(panel);
   await colleague('97601', { team: 'Team Beta', contract: 'CT-1234' });
   await pickFrom(dialog.getByTestId('at-field-team'), 'Team Gamma');

@@ -119,7 +119,7 @@ a { color: var(--primary); }
   display: flex; flex-direction: column; gap: 22px;
   position: sticky; top: 0; height: 100vh;
 }
-/* The logo centred on its two lines of text, its left edge on the menu's icons. */
+/* The logo centered on its two lines of text, its left edge on the menu's icons. */
 .brand { display: flex; align-items: center; gap: 12px; padding: 4px 12px; }
 .brand .logo-mark { flex: none; }
 .brand-text { min-width: 0; }
@@ -314,7 +314,7 @@ body:has(> .modal-backdrop) .app :is(.lc-seg.current, .lc-dot)::after { animatio
   .sp-main:hover { background: #1d4ed8; }
   :root :is(.sp-main:not(:hover), .cols-item.on .xc-pos, .wz-step[data-state="current"] .wz-num, .notes-badge.shared, .notes-col.shared .notes-icon, .setup-step.current .setup-step-n) { background: #2563eb; }
 }
-/* 1.98: Windows' high-contrast colours drop shadows and backgrounds: the focus and what is chosen, in its own. */
+/* 1.98: Windows' high-contrast colors drop shadows and backgrounds: the focus and what is chosen, in its own. */
 @media (forced-colors: active) {
   :focus-visible:not(.content) { outline: 2px solid Highlight !important; outline-offset: 2px; }
   :is([role="tab"][aria-selected="true"], button[aria-pressed="true"]:not(.fav-btn), .nav a[aria-current="page"]) { background: Highlight !important; color: HighlightText !important; forced-color-adjust: none; }
@@ -544,8 +544,8 @@ body:has(> .modal-backdrop) .app :is(.lc-seg.current, .lc-dot)::after { animatio
 .address-card .lines { color: var(--text-2); font-size: 13px; }
 
 /* Banners */
-/* Icon, text and buttons on one centre line, whatever the text's length. */
-/* The icon stays on the first line of the text, whatever the text's length; the buttons are centred beside both (1.98). */
+/* Icon, text and buttons on one center line, whatever the text's length. */
+/* The icon stays on the first line of the text, whatever the text's length; the buttons are centered beside both (1.98). */
 .banner, .toast {
   display: grid; grid-auto-flow: column; grid-template-columns: auto minmax(0, 1fr); grid-auto-columns: auto; grid-template-rows: minmax(0, 1fr) auto minmax(0, 1fr); column-gap: 12px;
 }
@@ -1165,7 +1165,7 @@ label.im-head:hover { background: var(--surface-2); }
 .tooltip.note { max-width: min(440px, calc(100vw - 16px)); max-height: calc(100vh - 16px); overflow: hidden; text-align: left; }
 .tooltip.note .tooltip-body { white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4; }
 .tooltip-title { display: flex; align-items: center; gap: 7px; font-weight: 650; color: #fff; margin-bottom: 6px; padding-bottom: 6px; border-bottom: 1px solid rgba(241, 245, 249, .16); }
-/* A state explained in parts (1.61, ui/lifecycle.js): its colour, its meaning, its latest receipt, what to do. */
+/* A state explained in parts (1.61, ui/lifecycle.js): its color, its meaning, its latest receipt, what to do. */
 .tooltip.rich { max-width: min(380px, calc(100vw - 16px)); padding: 10px 13px; }
 .tooltip-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--lc, #94a3b8); box-shadow: 0 0 0 3px color-mix(in srgb, var(--lc, #94a3b8) 30%, transparent); }
 .tooltip-meta { margin-top: 6px; font-size: 12px; color: #a3b1c6; }
@@ -1516,7 +1516,7 @@ button.att-open:disabled { cursor: progress; color: var(--text-2); }
 .table th .th-sort.on { color: var(--text); }
 .table th .th-sort.on .icon { opacity: 1; color: var(--primary); }
 
-/* Finance overview (views/overview.js) and its charts (ui/charts.js). Each part of an amount has its colour (--c). */
+/* Finance overview (views/overview.js) and its charts (ui/charts.js). Each part of an amount has its color (--c). */
 :root { --ch-received: #059669; --ch-toReceive: #2563eb; --ch-released: #94a3b8; --ch-approval: #f59e0b; --ch-entry: #a78bfa; }
 @media (prefers-color-scheme: dark) {
   :root { --ch-received: #34d399; --ch-toReceive: #60a5fa; --ch-released: #64748b; --ch-approval: #fbbf24; --ch-entry: #c4b5fd; }
@@ -1609,7 +1609,7 @@ div.kpi:hover { border-color: var(--border); transform: none; }
   .card, .tile { box-shadow: none; break-inside: avoid; }
 }
 
-/* Spend analysis (views/analysis.js): the overview's toolbar and colours, a table of groups, a group's POs. */
+/* Spend analysis (views/analysis.js): the overview's toolbar and colors, a table of groups, a group's POs. */
 .ana-field { display: inline-flex; align-items: center; gap: 8px; color: var(--muted); font-size: 13px; }
 .ana-field .input { width: auto; padding-top: 7px; padding-bottom: 7px; }
 .ana-card { padding: 16px 20px; }
@@ -1636,7 +1636,7 @@ a.hb-label { color: inherit; text-decoration: none; }
 a.hb-label:hover { color: var(--primary); text-decoration: underline; }
 
 /* Receipt months (lib/receipt-months.js, 1.21): last month's receipt missing pulses red, its step hatched; a month marked
-   not required is grey and still, its step dashed; a receipt still due in the month's last working days is red. */
+   not required is gray and still, its step dashed; a receipt still due in the month's last working days is red. */
 .lc[data-month="missing"] .lc-dot::after { animation: lc-due 1.6s ease-in-out infinite; }
 .lc[data-month="missing"] .lc-seg.current {
   background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--lc) 55%, transparent) 0 3px, color-mix(in srgb, var(--lc) 15%, transparent) 3px 6px);
@@ -1660,7 +1660,7 @@ a.hb-label:hover { color: var(--primary); text-decoration: underline; }
 .rm-state .lc-dot { margin-top: 5px; }
 .rm-state .lc-dot, .rm-month .lc-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--lc); flex: none; }
 .rm-hint { margin: 4px 0 8px; font-size: 12.5px; color: var(--text-2); line-height: 1.45; }
-/* What to do about a receipt due soon (1.57), in its colour. */
+/* What to do about a receipt due soon (1.57), in its color. */
 .rm-advice { display: flex; gap: 7px; align-items: flex-start; margin: 0 0 8px; padding: 7px 10px; border-radius: 8px; font-size: 12.5px; font-weight: 600; line-height: 1.45;
   color: var(--lc-text, var(--lc)); background: color-mix(in srgb, var(--lc) 10%, var(--surface)); border: 1px solid color-mix(in srgb, var(--lc) 25%, transparent); }
 .rm-strip { list-style: none; margin: 0; padding: 0; display: flex; gap: 6px; flex-wrap: wrap; }
@@ -2016,7 +2016,7 @@ p, li, .help, .hint, .banner .grow, .sub, .muted, .rd-note, .tile-sub, .ns-blank
 h1, h2, h3, h4, .modal-head h2 { text-wrap: balance; }
 
 /* Purchase orders: the title, the stages and the page's actions on one line; the list's tools on one line; its quick
-   filters, favourites and tags, and what the stage is for, on one line. */
+   filters, favorites and tags, and what the stage is for, on one line. */
 .orders-head { display: flex; align-items: center; flex-wrap: wrap; gap: 12px 18px; margin-bottom: 14px; }
 .orders-head h1 { margin: 0; font-size: 24px; letter-spacing: -.02em; }
 .orders-head .stage-tabs { margin: 0; }
@@ -2036,7 +2036,7 @@ h1, h2, h3, h4, .modal-head h2 { text-wrap: balance; }
 .rd-date.inline > label { margin: 0; }
 .rd-date.inline .help { margin: 0; }
 @media (max-width: 700px) { .rd-date.inline { grid-template-columns: minmax(0, 1fr); } .rd-date.inline > * { grid-column: 1; } }
-/* A preference's box on its name's line (a field's label style would centre it on the whole text). */
+/* A preference's box on its name's line (a field's label style would center it on the whole text). */
 .field > label.pref-check { align-items: flex-start; gap: 10px; font-weight: 400; font-size: 14px; color: var(--text); }
 .pref-check b { font-weight: 650; }
 
@@ -2096,7 +2096,7 @@ td.num .sub { white-space: nowrap; }
 }
 
 /* A PO's notes (1.62): the user's own and the shared ones side by side, each saying for whom; shared ones in the
-   primary colour, everywhere they show (their column, badge, editor and tab count). */
+   primary color, everywhere they show (their column, badge, editor and tab count). */
 .notes-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; align-items: start; }
 .notes-grid.one { grid-template-columns: minmax(0, 1fr); }
 .notes-col { --notes-tone: var(--border-strong); min-width: 0; padding: 14px 16px; border: 1px solid var(--border-strong); border-radius: 12px; background: var(--surface); box-shadow: inset 4px 0 0 var(--notes-tone), 0 1px 2px rgba(15, 23, 42, .06); }
@@ -2673,7 +2673,7 @@ button.ov-lead-stat:not(:disabled):hover { border-color: var(--primary); }
 .cl-fig { display: grid; gap: 2px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; }
 .cl-fig .k { font-size: 12px; color: var(--muted); }
 .cl-check b { font-weight: 600; }
-/* 1.77: a PO's page read again after a write: its figures greyed meanwhile, then what was done said at its top. */
+/* 1.77: a PO's page read again after a write: its figures grayed meanwhile, then what was done said at its top. */
 .pd-updating { display: flex; gap: 8px; align-items: center; font-size: 13px; color: var(--muted); margin-bottom: 10px; }
 .pd-updating[hidden], .pd-done[hidden] { display: none; }
 .pd.pd-stale > :not(.pd-updating):not(.pd-done) { opacity: .45; pointer-events: none; transition: opacity .15s; }
@@ -2886,7 +2886,7 @@ button.ov-lead-stat:not(:disabled):hover { border-color: var(--primary); }
 /* Purchase orders' toolbar (1.74.1): row 1 the filters on the left (search, whose with Covering, company, period) and the
    view tools in one group on the right (one View menu when the list is narrower), the controls going under the search when
    they do not fit beside it (1.92); then the chips, on one line, scrolled
-   sideways with a fade; every control 38 px high, centred. */
+   sideways with a fade; every control 38 px high, centered. */
 .or-toolbar { display: flex; flex-wrap: nowrap; align-items: flex-start; gap: 10px; container-type: inline-size; container-name: ortb; }
 .or-toolbar .tb-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; flex: 1 1 auto; min-width: 0; }
 .or-toolbar .tb-filters .search { flex: 1 1 180px; min-width: 160px; max-width: 460px; height: 38px; }
@@ -2986,7 +2986,7 @@ button.ov-lead-stat:not(:disabled):hover { border-color: var(--primary); }
   .modal-foot:has(> .af-count) { flex-wrap: wrap; }
   .modal-foot > .af-count { flex: 1 1 100%; order: -1; }
 }
-/* The Finance pages' and Team's filters (1.74.1): one height, centred, the period words pushed to the end. */
+/* The Finance pages' and Team's filters (1.74.1): one height, centered, the period words pushed to the end. */
 .ov-toolbar { align-items: center; }
 .ov-toolbar .seg { height: 38px; box-sizing: border-box; align-items: center; }
 .ov-toolbar .ov-period .input, .ov-toolbar .ana-field .input, .ov-toolbar .btn:not(.sm) { height: 38px; }
@@ -3086,7 +3086,7 @@ body.popup-page { width: 320px; min-height: 0; margin: 0; background: var(--surf
 .guide-num { font-weight: 700; font-size: 15px; }
 .guide-result-chapter > h2 { margin: 18px 0 10px; font-size: 18px; }
 .guide-result-chapter > h2 a { color: inherit; text-decoration: none; }
-/* Its diagrams: themed by the page's colours (light and dark). */
+/* Its diagrams: themed by the page's colors (light and dark). */
 .gd { margin: 12px 0 14px; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); }
 .gd-svg { display: block; width: 100%; height: auto; }
 .gd-box { fill: var(--surface-2); stroke: var(--border-strong); stroke-width: 1.5; }
@@ -3112,7 +3112,7 @@ body.popup-page { width: 320px; min-height: 0; margin: 0; background: var(--surf
 .gd-seg.ok { fill: var(--success); }
 .gd-seg.accent { fill: var(--primary); }
 .gd-seg.warn { fill: var(--warning); }
-/* Over .gd-t's own tones: a segment's words read on its colour. */
+/* Over .gd-t's own tones: a segment's words read on its color. */
 .gd-seg-t, .gd-t.gd-seg-t.ok, .gd-t.gd-seg-t.warn, .gd-t.gd-seg-t.accent { fill: #fff; font-weight: 600; }
 .gd-t.gd-seg-t.muted { fill: var(--text-2); }
 @media (prefers-color-scheme: dark) { .gd-t.gd-seg-t.ok, .gd-t.gd-seg-t.warn, .gd-t.gd-seg-t.accent { fill: #0a1020; } }
@@ -3170,7 +3170,7 @@ body.popup-page { width: 320px; min-height: 0; margin: 0; background: var(--surf
 .cx-breakdown ul { margin: 6px 0 0; padding-left: 18px; }
 
 /* The organization's article guide (1.88, ui/article-guide.js): an article's budget heading and category beside it, and the
-   whole guide. Colours from the theme's variables only: light and dark alike. */
+   whole guide. Colors from the theme's variables only: light and dark alike. */
 .ag-link { display: inline-flex; align-items: center; gap: 4px; }
 .ag-tag {
   display: inline-block; flex: none; padding: 1px 6px; border-radius: 6px; border: 1px solid var(--border-strong);
@@ -3410,7 +3410,7 @@ dialog .at-results, .modal .at-results { max-height: 46vh; overflow: auto; }
 .at-panel p.help { margin-top: 12px; }
 
 /* Alignment (1.98): the shared rules, for every page. dev/tests/e2e/alignment.e2e.test.mjs checks them.
-   1. An icon beside text that can wrap is centred on its first line: it is as tall as one line of the text. */
+   1. An icon beside text that can wrap is centered on its first line: it is as tall as one line of the text. */
 :is(.bk-list, .orgn-list, .im-rules, .wn-list, .wl-list, .always, .diag-list) li,
 :is(.xp-note, .wl-foot, .rd-note, .rm-advice, .st-note, .rp-note, .sn-warn, .rn-back, .tl-who, .pace-why, .pace-period, .svc-status, .plan-chip, .menu-note.managed-note, .foot-note, .pd-vdoc, .address-card, .ns-note, .lc-chip, .lc-head, .ov-watch-head, .rc-po-box > summary),
 .setup-other > summary, .field .warn { align-items: flex-start; }
@@ -3478,7 +3478,7 @@ table.sr-only { table-layout: fixed; }
 :is(.drill-find, .ag-search) > .icon { position: absolute; left: 12px; top: 50%; translate: 0 -50%; color: var(--muted); pointer-events: none; }
 :is(.drill-find, .ag-search) > .input { width: 100%; padding-left: 36px; }
 
-/* A place still empty adds no space between its neighbours. */
+/* A place still empty adds no space between its neighbors. */
 :is(.pd > div, .ns-drafts, .st-row-control):empty { display: none; }
 
 /* A button that deletes, quiet but with its frame. */
@@ -3601,7 +3601,7 @@ table.sr-only { table-layout: fixed; }
   .pd-tabs::before { left: -24px; margin: 0 -14px 0 -24px; background: linear-gradient(to right, var(--bg) 25%, transparent); animation-range: 0px 100000px; }
   .pd-tabs::after { right: -24px; margin: 0 -24px 0 -14px; background: linear-gradient(to left, var(--bg) 25%, transparent); animation-name: cue-out; animation-range: calc(100% - 100000px) calc(100% + 100000px); }
 }
-/* High contrast: nothing fades, the scrollbars say it in the system's colours. */
+/* High contrast: nothing fades, the scrollbars say it in the system's colors. */
 @media (forced-colors: active) {
   .nav::-webkit-scrollbar-thumb { background: CanvasText; forced-color-adjust: none; }
   :is(.nav, .lp-list, .combo-pop, .im-list, .cols-list, .palette-list, .pn-text, .at-results, .filter-row, .table-scroll, .table-wrap) { mask-image: none !important; }

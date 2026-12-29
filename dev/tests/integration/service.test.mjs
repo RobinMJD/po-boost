@@ -924,10 +924,10 @@ describe('multi-line purchase orders', () => {
   it('gives each line its external reference: its budget year before Talentia\'s name for the item, or the line\'s own name', async (t) => {
     const { mock, service } = await connectedService(t);
     const years = byYear();
-    years.lines[1].reference = 'Licences SAP';
+    years.lines[1].reference = 'Licenses SAP';
     const result = await submitPurchaseOrder({ service, draft: years, journal: testJournal() });
     assert.deepEqual(orderNumbered(mock, result.poNumber).lines.map((l) => l.referenceExterne),
-      ['2026 - Prestations informatiques', '2027 - Licences SAP', '2028 - Prestations informatiques']);
+      ['2026 - Prestations informatiques', '2027 - Licenses SAP', '2028 - Prestations informatiques']);
     // Several resources: no year, Talentia's name or the line's own.
     const people = threeLines();
     people.linesSplit = 'resource';
@@ -1066,7 +1066,7 @@ describe('never follows anything but the read-only view, never leaves Talentia',
     assert.deepEqual(fetched, [`${origin}/.evil.example/x`, `${origin}/talentiafinance/x`]);
   });
 
-  it('never reads a file past its limit: refused from its declared length, or cancelled as it streams', async () => {
+  it('never reads a file past its limit: refused from its declared length, or canceled as it streams', async () => {
     const origin = 'https://talentia.example';
     let cancelled = false;
     const respond = { declared: () => new Response(new Uint8Array(64), { headers: { 'content-length': '5000' } }),

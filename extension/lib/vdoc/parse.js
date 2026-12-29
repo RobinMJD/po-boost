@@ -283,7 +283,7 @@ export function parseVdocDocument(html) {
   const title = text(firstInner(page, /<title>/, '</title>'));
 
   // "Détail de la commande": label/value pairs in two columns; an unlabeled value continues the column's last field.
-  const details = Object.create(null); // labelled by the page: no prototype to reach
+  const details = Object.create(null); // labeled by the page: no prototype to reach
   const detailAt = page.search(new RegExp(`<h2[^<>]*>\\s*<span[^<>]*>\\s*${detailsTitle}\\s*</span>`));
   const bodyAt = detailAt < 0 ? -1 : page.indexOf('<tbody', detailAt);
   if (bodyAt >= 0) {

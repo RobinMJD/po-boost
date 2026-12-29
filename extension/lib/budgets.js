@@ -1,6 +1,6 @@
 // Budgets of earlier versions, and forecasts (1.22). Since 1.93 the budget lines are lib/budget-book.js's; this holds
 //   - what earlier versions kept, read to convert it (store.KEYS.budgets, and older backups): a name, a fiscal year, an
-//     amount, the POs it covers (all, or those of some suppliers, departments, cost centres, projects or natures), and
+//     amount, the POs it covers (all, or those of some suppliers, departments, cost centers, projects or natures), and
 //     whether POs awaiting approval count:
 //     { v: 1, lines: [{ id, name, fy, amount, dim, values: [code], pending, at }] }
 //   - the year-end projection, and each department's forecast.

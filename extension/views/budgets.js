@@ -1,4 +1,4 @@
-// The Budgets page (1.93, an optional feature of Finance): the user's budget lines (an ID, an optional name and cost centre,
+// The Budgets page (1.93, an optional feature of Finance): the user's budget lines (an ID, an optional name and cost center,
 // a budget and a forecast per fiscal year), and what the POs linked to them do to each: ordered, received, and what is left
 // (the latest forecast, else the budget, less what is RECEIVED). A PO is on a line because it was linked by hand, because
 // its lines' external reference in Talentia holds the line's ID, or because the line's rule counts it (lib/budget-book.js).

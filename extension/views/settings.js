@@ -165,7 +165,7 @@ export function renderSettings(ctx, root) {
   };
   ctx.renewEvents?.addEventListener('change', drawRenewHidden);
   // The day of the month finance validates the previous month's receipts on (lib/receipt-months.js): until then a missing
-  // receipt is said, and one entered can still be cancelled in Talentia.
+  // receipt is said, and one entered can still be canceled in Talentia.
   const saveOwn = (name) => async (v) => {
     await ctx.saveSettings((s) => withOwnValue(s, name, Number(v)));
     toast(t('st.saved'));
@@ -511,7 +511,7 @@ export function renderSettings(ctx, root) {
       }
     },
   }, icon('download', { size: 16 }), t('st.export'));
-  // Tags of followed POs: names, colours, deletion (ui/marks.js).
+  // Tags of followed POs: names, colors, deletion (ui/marks.js).
   const tags = tagsCard();
   const chooser = fileChooser({
     testId: 'data-import-input',

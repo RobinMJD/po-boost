@@ -235,7 +235,7 @@ test('a PO linked from its page, split over two lines, by hand over its referenc
   assert.deepEqual(scriptErrors, []);
 });
 
-test('a budget file imported: its headings and columns found, some cost centres kept, what is new, changed or skipped said before saving; undone; the exported lines read back unchanged', async () => {
+test('a budget file imported: its headings and columns found, some cost centers kept, what is new, changed or skipped said before saving; undone; the exported lines read back unchanged', async () => {
   const file = csvFile('budget.csv', ['Budget file;;;;;', `Budget ID;Label;Cost center;Budget ${year};Forecast ${year};Comment`,
     'BL-00002;Security audits and tests;CC-TEST-1;60000;70000;', 'BL_00006;Data platform - external staff;CC-TEST-1;36000;;', 'BL-00041;Endpoint protection;CC-TEST-1;12 500,50;13000;',
     'BL-00042;Awareness;CC-TEST-2;4000;;', ';No ID row;CC-TEST-2;900;;', 'BL-00043;Other team;CC-TEST-3;800;;'].join('\r\n'));
@@ -261,7 +261,7 @@ test('a budget file imported: its headings and columns found, some cost centres 
   assert.match(await dialog.getByTestId('bb-check-skipped').innerText(), /1 row skipped/);
   await dialog.getByTestId('bb-imp-ccs').click();
   await dialog.locator('[data-testid="bb-imp-cc"][value="CC-TEST-3"]').uncheck();
-  await until(async () => (await counts()).added === 2, { what: 'its cost centre left out' });
+  await until(async () => (await counts()).added === 2, { what: 'its cost center left out' });
   assert.deepEqual(await auditUi(), [], 'the import of lines');
   await shot('v193-import-lines');
   await dialog.getByTestId('bb-import-save').click();
@@ -368,7 +368,7 @@ test('Reports: the budget lines, their POs and those to link, as the page counts
   await id('rp-budgets').waitFor({ timeout: 20000 });
   await id('rp-scope-all').click();
   const csv = csvRows((await saved(() => id('rp-budgets-csv').click())).toString('utf8'));
-  assert.deepEqual(csv[0].slice(0, 10), ['Budget ID', 'Name', 'Cost centre', 'Fiscal year', 'Budget', 'Forecast', 'Ordered', 'Awaiting approval', 'Received', 'Left']);
+  assert.deepEqual(csv[0].slice(0, 10), ['Budget ID', 'Name', 'Cost center', 'Fiscal year', 'Budget', 'Forecast', 'Ordered', 'Awaiting approval', 'Received', 'Left']);
   const over = csv.find((r) => r[0] === 'BL-00019');
   assert.deepEqual([over[4], over[5], over[6], over[8], over[9], over[13]], ['30000.00', '32000.00', '53500.00', '34500.00', '-2500.00', 'Over budget']);
   await id('rp-budgets').scrollIntoViewIfNeeded();
@@ -395,7 +395,7 @@ test('a new PO: the line picked goes in the external reference, before the item\
   await app.keyboard.press('Enter');
   await until(async () => /^BL-00019 - ./.test(await id('reference').inputValue()), { what: 'its ID in the reference' });
   await id('reference').fill('BL_00011 - Something else');
-  await until(async () => /Software licences/.test(await id('budget-box').innerText()), { what: 'an ID typed in the reference: its line shown' });
+  await until(async () => /Software licenses/.test(await id('budget-box').innerText()), { what: 'an ID typed in the reference: its line shown' });
   await id('reference').fill('BL-00019 - Support');
   await shot('v193-new-po');
   await id('review-button').click();

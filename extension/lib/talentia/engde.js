@@ -34,7 +34,7 @@ export const PATHS = Object.freeze({
   receiptTable: `${E}/engEngagementLigne/tableENRDE.action`,
   receiptDate: `${E}/engEngagementLigne/onBonLivraisonReceptionChanged.jsp`,
   // "Abandonner" on the receipt page (spelled so; its confirmation is the page's own): drops the working copy and releases
-  // the PO's lock (observed 2026-11-28: the PO's receipt opened again afterwards).
+  // the PO's lock (observed 2026-11-28: the PO's receipt opened again afterward).
   receiptAbandon: `${E}/engagement/enggestion/engEngagementLigne/abandonENDRE.action`,
   // "Réception Annulation": a GET that writes, without form or token; cancels the PO's latest receipt only (observed
   // 2026-11-27 and 2026-11-30).
@@ -65,7 +65,7 @@ export const PATHS = Object.freeze({
 // Entering a receipt: the quantity callback of the receipt grid, and its
 // button ("Réceptionner", the only write).
 export const RECEIPT_QUANTITY_AJAX = 'engagement/enggestion/engEngagementLigne/onQuantiteReceptionChanged.jsp';
-// A line received by amount (its quantity 0: licences, fixed-price work; observed 2026-11-28): its amount received.
+// A line received by amount (its quantity 0: licenses, fixed-price work; observed 2026-11-28): its amount received.
 export const RECEIPT_AMOUNT_AJAX = 'engagement/enggestion/engEngagementLigne/onMontantReceptionChanged.jsp';
 export const RECEIPT_BUTTON = 'Réceptionner';
 
@@ -84,7 +84,7 @@ export const LIST_PAGE_SIZE = 1000;
 export const LIST_PAGE_FALLBACK = 200;
 export const LIST_MAX_ROWS = 200000;
 let listPageSize = LIST_PAGE_SIZE;
-// For the tests: the page size learnt forgotten.
+// For the tests: the page size learned forgotten.
 export const resetListPageSize = () => { listPageSize = LIST_PAGE_SIZE; };
 export const REVISION_COLLECTION = 'com.lswe.engagement.enggestion.itemRevision';
 // The receipts list's other lists (observed 2026-11-30): its "Réceptionnés" button shows the POs
@@ -566,7 +566,7 @@ export class EngdeSession {
   }
 
   // A list's pages until Talentia's total (1.79: no fixed number of pages; at most `maxRows`). `pageSize` null: the size
-  // learnt (LIST_PAGE_SIZE, else LIST_PAGE_FALLBACK once Talentia capped a page); given, as asked. Returns { orders,
+  // learned (LIST_PAGE_SIZE, else LIST_PAGE_FALLBACK once Talentia capped a page); given, as asked. Returns { orders,
   // total, complete, pageSize, reason ('cap' at maxRows, 'short' when Talentia stopped giving rows; null in full) }.
   async readListPages({ pageSize = null, maxRows = LIST_MAX_ROWS, onPage = null } = {}) {
     const size = pageSize || listPageSize;
@@ -633,7 +633,7 @@ export class EngdeSession {
     this.absorb(res.text, 'create');
     this.headerForm = { consultations: P.extractConsultationPayloads(res.text), dropdowns: P.extractDropdownPayloads(res.text) };
     if (!this.findConsultation(this.headerForm, 'fkFournisseur') || !this.findConsultation(this.headerForm, 'fkCodeService')) {
-      throw new TalentiaError(ErrorKind.PROTOCOL, 'The Talentia "new purchase order" form has changed and is not recognised.', { i18n: { key: 'err.formChanged' } });
+      throw new TalentiaError(ErrorKind.PROTOCOL, 'The Talentia "new purchase order" form has changed and is not recognized.', { i18n: { key: 'err.formChanged' } });
     }
     const xml = await this.ajax(PATHS.onLoad, { method: 'POST', query: { sessionId: this.sid }, form: [['codeAdresseValue', '']], accept: 'xml', label: 'new PO defaults' });
     this.check(xml, 'new PO defaults');
@@ -820,7 +820,7 @@ export class EngdeSession {
   }
 
   // Adds a line after `rowIndex` with the grid's "Ajouter" action (create_with_default): Talentia answers a redirect
-  // that reloads the lines page (Inferred from tsweKendoTable.js). Returns the rows read afterwards.
+  // that reloads the lines page (Inferred from tsweKendoTable.js). Returns the rows read afterward.
   async addLine(row, { rowIndex, uid }) {
     const label = `add line ${rowIndex + 2}`;
     const updates = await this.lineUpdates([this.actionOp('create_with_default', row, { rowIndex, uid })], label);
@@ -894,7 +894,7 @@ export class EngdeSession {
       if (err instanceof TalentiaError && (err.kind === ErrorKind.TIMEOUT || err.kind === ErrorKind.NETWORK)) throw await leave(err);
       throw err;
     }
-    // The page recognised before Talentia's answer is judged (1.64.4): a receipt form answered as an error may have
+    // The page recognized before Talentia's answer is judged (1.64.4): a receipt form answered as an error may have
     // locked the PO, and is left first.
     const page = P.receiptPageOf(res.text, this.sid);
     let refused = null;
@@ -1078,7 +1078,7 @@ export class EngdeSession {
   // "Réception Annulation" as Talentia offers it for `order` (a row of the receipts list): its path, or null when it is
   // not offered (nothing received, observed).
   async cancelReceiptPath(order) {
-    if (this.fn !== 'ENRDE') throw new Error('A receipt is cancelled from the receipts list (ENRDE).');
+    if (this.fn !== 'ENRDE') throw new Error('A receipt is canceled from the receipts list (ENRDE).');
     const actions = await this.rowActions(order);
     this.offeredActions = actions.map((a) => a?.text).filter(Boolean);
     return actions.map((a) => cancelActionPath(a, { id: order.id, sid: this.sid })).find(Boolean) || null;

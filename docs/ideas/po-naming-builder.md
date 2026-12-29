@@ -37,14 +37,14 @@ The user picks a start and an end, and PO Boost writes the period, so each one h
 | Months over two years | `Sep 2026-Mar 2027` |
 | One day (events) | `5 Nov 2026` |
 
-Licences always use years: May 2026 to May 2029 is `2026-2029`, with four lines.
+Licenses always use years: May 2026 to May 2029 is `2026-2029`, with four lines.
 
 ## Types of purchase
 
 | Type | Questions | Title | Left out first |
 |---|---|---|---|
 | Consultant | First and last name, role, project (optional), months, several people? | Name - Role - Project - Period | Project, then role |
-| Licence or subscription | Product, kind (licences, subscription, maintenance), detail (optional), years | Product and kind - Detail - Years | Detail |
+| License or subscription | Product, kind (licenses, subscription, maintenance), detail (optional), years | Product and kind - Detail - Years | Detail |
 | Project, audit or study | Kind, subject, months | Kind - Subject - Period | Nothing |
 | Managed service or support | Service, kind (service, support), detail (optional), months | Service and kind - Detail - Period | Detail |
 | Event | Kind, topic, month or day | Kind - Topic - Month or day | Nothing |
@@ -62,7 +62,7 @@ With several people on one PO, the title gives the mission and each line names o
 | Consultant | `J. Smith - Network Expert - Q4 2026` | One line, same text |
 | Consultant, over two years | `J. Smith - Sep 2026-Mar 2027` | `J. Smith - 2026`, `J. Smith - 2027` |
 | Several consultants | `Support analysts - Q4 2026` | `J. Smith - Analyst - Q4 2026`, `A. Jones - Analyst - Q4 2026` |
-| Licence | `ACME licences - 2027-2029` | `ACME licences - 2027`, `ACME licences - 2028`, `ACME licences - 2029` |
+| License | `ACME licenses - 2027-2029` | `ACME licenses - 2027`, `ACME licenses - 2028`, `ACME licenses - 2029` |
 | Event | `Seminar - Finance team - Jun 2026` | One line, same text |
 
 ## If it is reopened

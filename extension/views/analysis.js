@@ -1,5 +1,5 @@
 // Spend analysis (an optional feature, 1.20): the POs of the ledger (lib/ledger.js, lib/insights.js) as a table, grouped
-// by supplier, department, cost centre, project, nature, requester, month, fiscal quarter or state, and split by what the
+// by supplier, department, cost center, project, nature, requester, month, fiscal quarter or state, and split by what the
 // amounts are made of, by month or by quarter. A group opens its POs. The address keeps the choices
 // (#analysis?by=supplier&split=quarter&measure=received…, and `open`: a group to open), so a link can open a view: the
 // Finance overview's, a PO's ⋮ menu. A status filter narrows it to POs in one state (1.65, `state` in the address unless

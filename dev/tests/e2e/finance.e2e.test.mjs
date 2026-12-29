@@ -461,7 +461,7 @@ test('month-end closing pack: one Excel file for the month being closed, or anot
   assert.match(file.suggestedFilename(), new RegExp(`^PO Boost - Month-end closing ${month}_\\d{4}-\\d{2}-\\d{2}_\\d{2}-\\d{2}-\\d{2}\\.xlsx$`));
   const files = await workbook(file);
   assert.deepEqual(sheetsOf(files), ['Summary', 'Receipts booked', 'Receipts missing', 'Approved', 'Closed', 'Received not invoiced', 'Dormant commitments',
-    'Accruals by cost centre', 'Accruals by PO']);
+    'Accruals by cost center', 'Accruals by PO']);
   // Due this month, nothing received yet (97101, 97121), not the blocked one (97122); approved this month: those dated today.
   assert.match(files['xl/worksheets/sheet3.xml'], /<t>97101<\/t>[\s\S]*<t>97121<\/t>/);
   assert.doesNotMatch(files['xl/worksheets/sheet3.xml'], /<t>97122<\/t>/);

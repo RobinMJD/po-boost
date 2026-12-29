@@ -2,7 +2,7 @@
 // importing would change, said before anything is saved; and the same two files written back.
 //   - Reading: any sheet of a workbook, or CSV text; each row keeps its own number in the file; the row of the headings is
 //     found among the first ones (a file may start with a title), and can be changed.
-//   - Lines: the columns chosen (`mapping`), only some cost centres when asked. An empty cell never erases what a line has; a
+//   - Lines: the columns chosen (`mapping`), only some cost centers when asked. An empty cell never erases what a line has; a
 //     line the file does not name stays; the same ID twice: its amounts are added, and it is said.
 //   - Links: a budget ID and a PO number per row; the PO's company as given, or found by its number in Talentia's lists.
 import { isXlsx, readXlsxSheet } from './xlsx-read.js';
@@ -240,7 +240,7 @@ export function guessLinkMapping(table, ref = lineRefOf(null)) {
 
 // ---------------------------------------------------------------- budget lines: what the file would change
 
-// The different values of a column and how many rows have each (the cost centres, to keep only some).
+// The different values of a column and how many rows have each (the cost centers, to keep only some).
 export function valuesIn(table, column) {
   const by = new Map();
   if (column == null) return [];

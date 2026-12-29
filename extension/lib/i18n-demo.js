@@ -28,9 +28,9 @@ export const DEMO_EN = {
   'tr.what': 'This is the demo: everything left on the made-up PO {po} is received, {left} of {ordered} ({pct}%), dated {date}. Nothing is sent to Talentia.',
   'tr.doneNext': 'This is the demo: nothing was sent to Talentia.',
   'blk.confirmText': 'This is the demo: a receipt of {amount} is added to the made-up PO {po}, dated {date}, then the PO is locked. Nothing is sent to Talentia.',
-  'blk.section': 'PO {po} will be locked in the demo after this receipt: **{never} not received is released from its budget** and nothing more is received on it. Outside the demo, such a receipt can\'t be cancelled.',
-  'rh.confirmText': 'This is the demo: the latest receipt of the made-up PO {po} is cancelled, {amount} dated {date}, entered by {by}. The receipt before it, if any, becomes the latest. Nothing is sent to Talentia.',
-  'rh.confirmTextTotal': 'This is the demo: the latest receipt of the made-up PO {po} is cancelled, dated {date}, entered by {by} ({total} received in all). The receipt before it, if any, becomes the latest. Nothing is sent to Talentia.',
+  'blk.section': 'PO {po} will be locked in the demo after this receipt: **{never} not received is released from its budget** and nothing more is received on it. Outside the demo, such a receipt can\'t be canceled.',
+  'rh.confirmText': 'This is the demo: the latest receipt of the made-up PO {po} is canceled, {amount} dated {date}, entered by {by}. The receipt before it, if any, becomes the latest. Nothing is sent to Talentia.',
+  'rh.confirmTextTotal': 'This is the demo: the latest receipt of the made-up PO {po} is canceled, dated {date}, entered by {by} ({total} received in all). The receipt before it, if any, becomes the latest. Nothing is sent to Talentia.',
   // Close
   'cl.buttonTip': 'Close this made-up PO, in the demo only. PO Boost checks its invoices first.',
   'cl.title': 'Close PO {po} in the demo',

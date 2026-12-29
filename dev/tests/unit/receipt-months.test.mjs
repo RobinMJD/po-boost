@@ -95,7 +95,7 @@ describe('receipt months: this month, last month', () => {
     assert.deepEqual([days.title.key, days.title.count, days.title.unit], ['lc.month.dueSoon', 4, 'days'], 'another day than the last: days');
   });
 
-  it('a month marked not required is grey, out of the receipts to do; a receipt dated that month wins', () => {
+  it('a month marked not required is gray, out of the receipts to do; a receipt dated that month wins', () => {
     const marks = { nr: { '2026-11': Date.parse('2026-11-20T09:00:00') }, got: {}, none: [] };
     const marked = life(po(), '2026-11-27', marks);
     assert.deepEqual(state(marked), ['notRequired', 'muted', 'lc.month.notRequired']);
@@ -103,7 +103,7 @@ describe('receipt months: this month, last month', () => {
     assert.ok(!showOf(marked).has('due'));
     const received = life(po({ received: 7200 }, { dateReception: '2026-11-26', receptionBy: 'jdoe' }), '2026-11-27', marks);
     assert.equal(received.month, 'received');
-    assert.equal(received.hint.params.until, '2026-12-01', 'it can be cancelled in Talentia until finance books November (the 1st)');
+    assert.equal(received.hint.params.until, '2026-12-01', 'it can be canceled in Talentia until finance books November (the 1st)');
   });
 
   it('last month\'s receipt missing shows from the 1st to the validation day, before this month\'s, and only when it was expected', () => {
@@ -145,7 +145,7 @@ describe('receipt months: the record kept in this browser', () => {
     assert.equal(observe(receiptMonthsOf(null), [po({ status: '8' })], '2026-12-03', NOW), null, 'only approved POs');
   });
 
-  it('follows a second receipt the same day, and forgets receipts Talentia no longer shows (cancelled, 1.49)', () => {
+  it('follows a second receipt the same day, and forgets receipts Talentia no longer shows (canceled, 1.49)', () => {
     const at = (received, raw) => po({ received }, { receptionBy: 'jdoe', ...raw });
     let rm = observe(receiptMonthsOf(null), [at(3600, { dateReception: '2026-11-27' })], '2026-11-30', NOW);
     rm = observe(rm, [at(4320, { dateReception: '2026-11-30' })], '2026-11-30', NOW + 1);

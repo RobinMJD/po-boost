@@ -28,7 +28,7 @@ export const closeOffered = (order) => !!order?.id && (order.source === 'recepti
 
 // The dialog. `onHistory()`: shows the PO's receipts and invoices (its page's tab); `onClosed(result)`: after a close
 // Talentia confirmed (or could not be told), with the line saying it closed; `onLink()`: the user asked to link its
-// replacement PO afterwards. `saysClosed` (1.77, the PO's page): that line is the caller's to show, not a toast.
+// replacement PO afterward. `saysClosed` (1.77, the PO's page): that line is the caller's to show, not a toast.
 export function closePoDialog(ctx, order, { onHistory = null, onClosed = null, onLink = null, saysClosed = false } = {}) {
   const lang = getLanguage();
   const po = String(order.number);

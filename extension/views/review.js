@@ -468,7 +468,7 @@ export function openReview(ctx, draft, { onFinished, onUseAgain }) {
     modal.setDismissible(false);
     let snap = null;
     let fp = null;
-    // The link chosen (1.70), kept with the send record: made whichever way the new PO's number is learnt (1.93.1).
+    // The link chosen (1.70), kept with the send record: made whichever way the new PO's number is learned (1.93.1).
     const link = state.link === true && linkFrom ? linkFrom : null;
     // What this send did, also when this browser cannot keep it (1.98, its storage full): a phase counts once kept, except
     // those said after Talentia answered.
@@ -767,7 +767,7 @@ export function openReview(ctx, draft, { onFinished, onUseAgain }) {
     await ctx.budgets.ready;
     if (!ctx.budgets.active) return;
     const ledger = await store.get(store.KEYS.ledger, null);
-    // Cost centre and project: Talentia's axes 0 and 1 (a draft saved before 1.22 has them in that order, without `axis`).
+    // Cost center and project: Talentia's axes 0 and 1 (a draft saved before 1.22 has them in that order, without `axis`).
     const axes = state.facts.department?.axes || draft.department?.axes || [];
     const axis = (n) => (axes.some((a) => a.axis != null) ? axes.find((a) => a.axis === n) : axes[n])?.code;
     const today = todayIso();

@@ -28,7 +28,7 @@ describe('purchase orders exported with their lines', () => {
     assert.equal(budgetCodes({}, ''), '');
   });
 
-  it('gives each line its cells: what is left from amounts, its realisation day, its budget code', () => {
+  it('gives each line its cells: what is left from amounts, its realization day, its budget code', () => {
     assert.deepEqual(lineCells(line(), 0, 'PO label', ref),
       [1, '501', 'HONO_IT', 'BL-00094 - Data engineer', 20, 'J', 800, 16000, 9, 4000, 15, 12000, '2027-03-31', 'BL-00094', '']);
     assert.equal(lineCells(line(), 0, 'PO label').at(-2), '', 'no settings: no ID read from a label');

@@ -147,7 +147,7 @@ describe('sync between two computers (1.85)', () => {
     a.local.data[KEYS.history] = [{ draftId: 'd1', number: '90001' }];
     await a.ps.run('now');
     clock.t += H;
-    b.local.data[KEYS.drafts].d1 = { ...draft, description: 'ACME licences, 3 more' };
+    b.local.data[KEYS.drafts].d1 = { ...draft, description: 'ACME licenses, 3 more' };
     await b.ps.run('now');
     assert.deepEqual(Object.keys(b.local.data[KEYS.drafts]), ['d2']);
     // Never written back where it was sent, and the history never touched.
@@ -230,7 +230,7 @@ describe('sync between two computers (1.85)', () => {
       await settle();
       assert.deepEqual([day(a), day(b), !!b.local.data[ORG_ANEW_KEY]], [5, 5, false]);
     }
-    // Removed by the user afterwards: from both.
+    // Removed by the user afterward: from both.
     clock.t += H;
     Object.assign(b.local.data, { [ORG_KEY]: composeOrg([base]).settings, [LAYERS_KEY]: [base] });
     await b.ps.stampLocal();
@@ -400,7 +400,7 @@ describe('sync between two computers (1.85)', () => {
     clock.t += H;
     await a.ps.turnOn();
     clock.t += H;
-    a.local.data[KEYS.drafts] = { dD: { ...dD, description: 'ACME licences, newer' } };
+    a.local.data[KEYS.drafts] = { dD: { ...dD, description: 'ACME licenses, newer' } };
     await a.ps.run('now');
     for (let i = 0; i < 2; i += 1) {
       clock.t += H;
@@ -408,7 +408,7 @@ describe('sync between two computers (1.85)', () => {
       await a.ps.run('daily');
     }
     assert.equal(b.local.data[KEYS.drafts].dD.description, 'ACME licences', 'the open draft stays as it is');
-    assert.equal(a.local.data[KEYS.drafts].dD.description, 'ACME licences, newer');
+    assert.equal(a.local.data[KEYS.drafts].dD.description, 'ACME licenses, newer');
 
     clock.t += H;
     a.local.data[KEYS.drafts] = {};
@@ -698,17 +698,17 @@ describe('sync between two computers (1.85)', () => {
     await a.ps.turnOff();
     clock.t += H;
     a.local.data[KEYS.poNotes] = { [PO]: { text: 'Invoice expected Friday', at: clock.t }, '999001|90002': { text: 'Old remark', at: 1 } };
-    a.local.data[KEYS.templates] = [template('a1', 'ACME licences, renewed')];
+    a.local.data[KEYS.templates] = [template('a1', 'ACME licenses, renewed')];
     await a.ps.turnOn();
     const note = a.local.data[KEYS.poNotes][PO].text;
     assert.match(note, /Call ACME/);
     assert.match(note, /Invoice expected Friday/);
     assert.equal(a.local.data[KEYS.poNotes]['999001|90002'].text, 'Old remark');
-    assert.equal(a.local.data[KEYS.templates][0].draft.description, 'ACME licences, renewed');
+    assert.equal(a.local.data[KEYS.templates][0].draft.description, 'ACME licenses, renewed');
     const b = computer(sync, {}, clock, 'B');
     clock.t += H;
     await b.ps.turnOn();
-    assert.equal(b.local.data[KEYS.templates][0].draft.description, 'ACME licences, renewed');
+    assert.equal(b.local.data[KEYS.templates][0].draft.description, 'ACME licenses, renewed');
     assert.equal(b.local.data[KEYS.poNotes][PO].text, note);
   });
 

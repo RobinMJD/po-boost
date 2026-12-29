@@ -1,5 +1,5 @@
 // The Guide's diagrams (1.78, views/guide.js): small inline SVG drawings built here from shared shapes (boxes, arrows,
-// bars, a timeline), themed by the page's colours (styles/app.css .gd-*: light and dark), never a remote or inline
+// bars, a timeline), themed by the page's colors (styles/app.css .gd-*: light and dark), never a remote or inline
 // style. Each has a title and a description read by screen readers, and a text version (its steps, in order).
 import { fill } from '../lib/guide.js';
 
@@ -23,7 +23,7 @@ export function wrap(text, max = 18) {
   }
   return lines;
 }
-// A text, centred on (x, y) by default, its lines one under the other.
+// A text, centered on (x, y) by default, its lines one under the other.
 function text(x, y, lines, { cls = '', anchor = 'middle', size = 13, gap = 1.25 } = {}) {
   const list = Array.isArray(lines) ? lines : [lines];
   const first = y - ((list.length - 1) * size * gap) / 2;

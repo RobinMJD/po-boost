@@ -345,7 +345,7 @@ describe('month-end closing pack (1.66)', () => {
   it('one workbook: its summary, then each part with its POs', () => {
     const pack = closingPack({ ym: '2026-10', facts, rm, periods, today: '2026-11-27', madeAt: 'now', scopeText: 'Mine', monthText: 'October 2026' });
     assert.deepEqual(pack.tables.map((tb) => tb.name), ['Summary', 'Receipts booked', 'Receipts missing', 'Approved', 'Closed', 'Received not invoiced', 'Dormant commitments',
-      'Accruals by cost centre', 'Accruals by PO']);
+      'Accruals by cost center', 'Accruals by PO']);
     const rows = (name) => pack.tables.find((tb) => tb.name === name).rows;
     assert.deepEqual(rows('Approved').map((r) => [r[0], r[7]]), [['5', '2026-10-05']]);
     assert.deepEqual(rows('Closed').map((r) => [r[0], r[5], r[8]]), [['6', '2026-10-12', 500]]);

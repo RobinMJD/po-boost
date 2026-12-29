@@ -195,7 +195,7 @@ describe('receipts: entering one (ENRDE, Réception partielle)', () => {
     assert.equal(requests(mock, 'tableENRDE.action').length, 1, 'one write');
     assert.equal(orderOf(mock, '90100').raw.montantReception, 2880);
     assert.deepEqual([mock.state.locks.size, service.openReceipts.size], [0, 0], 'its page left');
-    // Read again, then that receipt cancelled in Talentia (Réception Annulation): the plan is stale too.
+    // Read again, then that receipt canceled in Talentia (Réception Annulation): the plan is stale too.
     await service.refreshOrders();
     const fresh = service.orders.find((o) => o.number === '90100');
     assert.equal(fresh.received, 2880);
@@ -281,7 +281,7 @@ describe('receipts: entering one (ENRDE, Réception partielle)', () => {
     const shownOf = (o) => ({ day: o.raw.dateReception, by: o.raw.receptionBy, total: o.received });
     let order = service.orders.find((o) => o.number === '90100');
     assert.deepEqual(shownOf(order), { day: todayIso(), by: 'jdoe', total: 4320 });
-    // Received meanwhile (the list read again says more): nothing cancelled.
+    // Received meanwhile (the list read again says more): nothing canceled.
     await assert.rejects(service.cancelReceipt(order, { shown: { ...shownOf(order), total: 3600 }, journal: record }), (err) => err.code === 'changed' && err.i18n.key === 'err.cancelChanged');
     assert.equal(requests(mock, 'receptionAnnulation').length, 0);
     assert.equal(journal.length, 0, 'nothing written, nothing recorded');
@@ -307,7 +307,7 @@ describe('receipts: entering one (ENRDE, Réception partielle)', () => {
     assert.equal(requests(mock, 'receptionAnnulation').length, 2);
   });
 
-  it('says when Talentia did not cancel, or could not be asked: never "cancelled" without the list saying so', async (t) => {
+  it('says when Talentia did not cancel, or could not be asked: never "canceled" without the list saying so', async (t) => {
     const { mock, service } = await connected(t, { orders: [days({ montantReception: 3600, dateReception: '2026-11-27', receptionBy: 'adam' })] });
     const order = service.orders.find((o) => o.number === '90100');
     const shown = { day: '2026-11-27', by: 'adam', total: 3600 };
@@ -319,10 +319,10 @@ describe('receipts: entering one (ENRDE, Réception partielle)', () => {
     assert.deepEqual([failed.outcome, Boolean(failed.failure)], ['unknown', true]);
     mock.setScenario({ receiptCancel: null });
     const done = await service.cancelReceipt(order, { shown });
-    assert.deepEqual([done.outcome, done.amount, done.after, done.last], ['cancelled', 3600, 0, null], 'someone else\'s receipt, cancelled as Talentia does');
+    assert.deepEqual([done.outcome, done.amount, done.after, done.last], ['cancelled', 3600, 0, null], 'someone else\'s receipt, canceled as Talentia does');
   });
 
-  it('cancels only the receipt confirmed: read again just before, a redirect never followed, cancelled only when its amount was taken back (1.64.4)', async (t) => {
+  it('cancels only the receipt confirmed: read again just before, a redirect never followed, canceled only when its amount was taken back (1.64.4)', async (t) => {
     const { mock, service } = await connected(t, { orders: [days({ montantReception: 3600, dateReception: '2026-11-27', receptionBy: 'adam',
       receipts: [{ amount: 2880, date: '2026-11-20', by: 'adam' }, { amount: 720, date: '2026-11-27', by: 'adam' }] })] });
     const order = service.orders.find((o) => o.number === '90100');
@@ -368,7 +368,7 @@ describe('receipts: entering one (ENRDE, Réception partielle)', () => {
     });
     const other = await service.cancelReceipt(order, { shown, target, journal: record });
     assert.deepEqual([other.outcome, other.after, journal.at(-1).outcome, journal.at(-1).target.amount], ['unknown', 2780, 'unknown', 720]);
-    // Its answer lost once Talentia cancelled it: the receipt's amount taken back, cancelled.
+    // Its answer lost once Talentia canceled it: the receipt's amount taken back, canceled.
     po.receiptStack.push({ amount: 720, date: '2026-11-27', by: 'adam', lines: [] });
     Object.assign(po.raw, { montantReception: 3600, dateReception: '2026-11-27', receptionBy: 'adam' });
     once(async function (path) {
@@ -377,7 +377,7 @@ describe('receipts: entering one (ENRDE, Réception partielle)', () => {
     });
     const lost = await service.cancelReceipt(order, { shown, target, journal: record });
     assert.deepEqual([lost.outcome, lost.amount, lost.after, Boolean(lost.failure)], ['cancelled', 720, 2880, true]);
-    // No answer and nothing changed yet: Talentia may still do it; not known, kept unconfirmed, never "not cancelled".
+    // No answer and nothing changed yet: Talentia may still do it; not known, kept unconfirmed, never "not canceled".
     once(async () => { throw new TalentiaError(ErrorKind.TIMEOUT, 'no answer'); });
     const shownNow = { day: '2026-11-20', by: 'adam', total: 2880 };
     const silent = await service.cancelReceipt(order, { shown: shownNow, journal: record });
@@ -396,7 +396,7 @@ describe('receipts: entering one (ENRDE, Réception partielle)', () => {
     assert.deepEqual([redirected.outcome, redirected.failure?.i18n?.key, mock.state.receiptCancels || 0], ['unknown', 'err.redirectedWrite', before]);
   });
 
-  it('never follows a redirect for a GET that changes Talentia: a receipt cancelled or left, a note deleted (1.64.4)', async () => {
+  it('never follows a redirect for a GET that changes Talentia: a receipt canceled or left, a note deleted (1.64.4)', async () => {
     const seen = [];
     const http = { request: async (path, opts) => { seen.push([opts.label, opts.redirect, opts.write]); return { status: 200, text: '', url: '' }; } };
     const session = new EngdeSession({ http }, { sid: '3.1', csrf: 'x' }, 'ENRDE');
@@ -427,7 +427,7 @@ describe('receipts: entering one (ENRDE, Réception partielle)', () => {
     assert.equal(requests(mock, 'receptionAnnulation').length, 1);
   });
 
-  it('receives a PO by amount (licences, fixed price): its own Talentia callback, the amount checked and booked, the journal keeping it', async (t) => {
+  it('receives a PO by amount (licenses, fixed price): its own Talentia callback, the amount checked and booked, the journal keeping it', async (t) => {
     // As observed (2026-11-28): two lines of quantity 0, part of the first received before.
     // As observed: a first line received in full (not on the receipt page), then two of quantity 0.
     const licences = approved({ numeroEngagement: '91548', montantEngage: 295000, montantReception: 145000, lines: [
@@ -755,7 +755,7 @@ describe('a PO\'s history ("Révision", observed 2026-11-30): its receipts and t
       '/manageAttachment.action?action=deleteAttachment&id=69603&sessionId=0.1&push=true']) assert.equal(pj(url), null, url);
   });
 
-  it('reads each receipt Talentia keeps with its invoices, then an invoice\'s capture-service link when asked; a cancelled receipt is gone', async (t) => {
+  it('reads each receipt Talentia keeps with its invoices, then an invoice\'s capture-service link when asked; a canceled receipt is gone', async (t) => {
     const { mock, service } = await connected(t, { orders: [days({
       montantReception: 4320, montantFacture: 3600, dateReception: '2026-11-27', receptionBy: 'adam',
       receipts: [{ amount: 3600, date: '2026-10-30', by: 'adam' }, { amount: 720, date: '2026-11-27', by: 'adam' }],
@@ -780,7 +780,7 @@ describe('a PO\'s history ("Révision", observed 2026-11-30): its receipts and t
     assert.equal(requests(mock, 'deleteAttachment').length + requests(mock, 'checkboxSelect').length, 0);
     assert.equal(writes(), writesBefore, 'reads only: nothing written, no receipt page opened');
     assert.equal(requests(mock, 'FROM_MENU_RECEPTION').length, 0);
-    // Cancelled in Talentia: the latest receipt is no longer listed.
+    // Canceled in Talentia: the latest receipt is no longer listed.
     const path = await (async () => { const s = await service.openSession('ENRDE'); await s.selectCompany('999001'); await s.listOrders(); return { s, p: await s.cancelReceiptPath(order) }; })();
     await path.s.cancelReceipt(path.p);
     await service.refreshOrders();

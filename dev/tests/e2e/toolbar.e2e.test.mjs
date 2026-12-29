@@ -92,7 +92,7 @@ test('the toolbar at 1280, 1600 and 2560 px: at most two rows, one height, the c
   assert.deepEqual(scriptErrors, []);
 });
 
-test('nothing of the toolbar over its neighbour or cut at the right, on the tabs with a period too, in both languages (1.92)', { timeout: 120000 }, async () => {
+test('nothing of the toolbar over its neighbor or cut at the right, on the tabs with a period too, in both languages (1.92)', { timeout: 120000 }, async () => {
   const bad = () => app.evaluate(() => {
     const bar = document.querySelector('[data-testid="orders-toolbar"]');
     const right = bar.getBoundingClientRect().right;

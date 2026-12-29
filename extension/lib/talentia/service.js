@@ -539,7 +539,7 @@ export class TalentiaService extends EventTarget {
 
   async departmentDetails(code) {
     const v = await this.withHeader((s) => s.departmentChanged(this.state.requester, code));
-    // `axis`: its place in Talentia (0 = cost centre, 1 = project), kept as an empty one is left out.
+    // `axis`: its place in Talentia (0 = cost center, 1 = project), kept as an empty one is left out.
     const axes = [0, 1, 2, 3].map((i) => ({ code: v[`fkAxe${i}`] || '', label: v[`fkAxe${i}Libelle`] || '', axis: i })).filter((a) => a.code);
     return { axes, label: v.fkCodeServiceLibelle || '' };
   }
@@ -1014,7 +1014,7 @@ export class TalentiaService extends EventTarget {
   }
 
   // One write on `order`'s texts at a time across PO Boost tabs, in a window of its own, with its texts read first
-  // (`before`, both lists: textsOf) and again afterwards: `write(session, before)` resolves to what it sent, and
+  // (`before`, both lists: textsOf) and again afterward: `write(session, before)` resolves to what it sent, and
   // `settle(after, sent)` to the result from the texts read after it (or throws).
   async withTexts(order, write, settle) {
     const name = `po-boost-texts:${order.company || this.company}:${order.id}`;
@@ -2085,11 +2085,11 @@ export class TalentiaService extends EventTarget {
   // 'notCancelled' (Talentia answered, nothing changed) | 'refused' (Talentia said why: `message`, as for a receipt already
   // invoiced) | 'unknown' (anything else: another change, or no answer while nothing changed yet, 1.64.4: kept
   // unconfirmed until fresh reads settle it), before, after, amount, last ({ day, by }: the latest receipt now),
-  // failure }. Throws, nothing written, when the receipt is no longer the one shown or cannot be cancelled (as when more of
+  // failure }. Throws, nothing written, when the receipt is no longer the one shown or cannot be canceled (as when more of
   // the PO is invoiced than would stay received, `target.amount` known: Talentia refuses it, lib/receipt-history.js
   // invoicedBeyond).
   // A PO received in full (1.52, its `source` 'received') is found in Talentia's list of them; once its latest receipt is
-  // cancelled, Talentia lists it with the POs to receive again (observed 2026-11-30): it is looked for there first.
+  // canceled, Talentia lists it with the POs to receive again (observed 2026-11-30): it is looked for there first.
   cancelReceipt(order, options) {
     return this.writing(order, () => this.cancelLatestReceipt(order, options)).then((r) => this.withRow(r));
   }
@@ -2134,7 +2134,7 @@ export class TalentiaService extends EventTarget {
       if (latest && ((target.day && latest.day !== target.day) || (confirmed != null && Math.abs(latest.amount - confirmed) > 0.01))) throw changed();
       expected = confirmed ?? latest?.amount ?? null;
       if (expected == null) {
-        throw new TalentiaError(ErrorKind.VALIDATION, `PO Boost could not read the amount of PO ${po}'s latest receipt in Talentia: nothing was cancelled.`, { code: 'amount', i18n: { key: 'err.cancelAmount', params: { po } } });
+        throw new TalentiaError(ErrorKind.VALIDATION, `PO Boost could not read the amount of PO ${po}'s latest receipt in Talentia: nothing was canceled.`, { code: 'amount', i18n: { key: 'err.cancelAmount', params: { po } } });
       }
       // Read once more in the window that sends it, just before: still the receipt confirmed (1.64.4).
       const again = (await found.session.listAllOrders()).orders.find((o) => sameOrder(o, order));
@@ -2170,7 +2170,7 @@ export class TalentiaService extends EventTarget {
       if (now) {
         after = Number(now.received) || 0;
         last = dayOf(now) ? { day: dayOf(now), by: String(now.raw?.receptionBy || '') } : null;
-        // Cancelled: that receipt's amount taken back, no other change (1.64.4). Nothing changed: not cancelled when
+        // Canceled: that receipt's amount taken back, no other change (1.64.4). Nothing changed: not canceled when
         // Talentia answered; without its answer, it may still do it (not known, until later reads tell).
         outcome = Math.abs(before - after - expected) <= 0.01 ? 'cancelled' : Math.abs(after - before) <= 0.005 && !failure ? 'notCancelled' : 'unknown';
       }

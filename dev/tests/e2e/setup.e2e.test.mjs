@@ -104,7 +104,7 @@ test('first start without organization settings: the link first, other ways belo
   await setup.getByTestId('setup-paste-next').click();
   await setup.getByTestId('setup-problems').filter({ hasText: /name no Talentia Finance/ }).waitFor();
 
-  // Settings pasted: recognised by their name, their text never shown.
+  // Settings pasted: recognized by their name, their text never shown.
   await setup.getByTestId('setup-paste').fill(JSON.stringify(settings));
   await setup.getByTestId('setup-recognised').filter({ hasText: 'ACME (mock)' }).waitFor();
   assert.equal(await setup.getByTestId('setup-paste').inputValue(), '');

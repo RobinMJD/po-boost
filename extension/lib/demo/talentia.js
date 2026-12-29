@@ -1553,7 +1553,7 @@ function rowStatus(ctx, type, params, row, error, count) {
   if (error) return { status: 'error', message: error };
   const message = count === 1 ? '1 champ modifie' : `${count} champs modifies`;
   if (ctx.state.scenario.rowStatus !== 'production') return { status: 'refresh', message };
-  // Captured behaviour: plain inputs and the category refresh; other steps validate the (incomplete) row.
+  // Captured behavior: plain inputs and the category refresh; other steps validate the (incomplete) row.
   if (type === 'change' && (params.__fieldName === 'fkCategorie' || params.__ajaxUrl === 'onTableInputChanged.jsp')) return { status: 'refresh', message };
   if (!row.fkArticle) return { status: 'error', message: "L'article est obligatoire" };
   if (!(row.montantHT > 0)) return { status: 'error', message: 'Le montant est obligatoire' };
@@ -1755,7 +1755,7 @@ const RECEIPT_EDITABLE = Object.freeze(['tsweRowInfo', 'fkArticle', 'referenceEx
 const RECEIPT_ACCESSES = Object.freeze(['always', 'never', 'never', 'never', 'never', 'never', 'never', 'never', 'never', 'never',
   'onCreateUpdateCopyOnly', 'onCreateUpdateCopyOnly', 'onCreateUpdateCopyOnly', 'never', 'never', 'never']);
 const RECEIPT_OPEN = new Set(['quantiteRecu', 'quantiteRefus', 'motifRefus', 'fkCompte', 'fkRubrique']);
-// Observed on lines received by amount (quantity 0: licences, fixed-price work, 2026-11-28): only the amount received.
+// Observed on lines received by amount (quantity 0: licenses, fixed-price work, 2026-11-28): only the amount received.
 const RECEIPT_ACCESSES_AMOUNT = Object.freeze(['always', 'never', 'never', 'never', 'never', 'never', 'never', 'never', 'never', 'never',
   'never', 'never', 'never', 'onCreateUpdateCopyOnly', 'never', 'never']);
 const RECEIPT_OPEN_AMOUNT = new Set(['montantRecu', 'fkCompte', 'fkRubrique']);
@@ -2085,7 +2085,7 @@ function receiptCancel(ctx) {
 // ---------------------------------------------------------------- "Révision" (observed 2026-11-30)
 
 // A PO's history page, from a row of the receipts list: the session then lists the PO (CMD), each receipt Talentia keeps
-// (RECEP, numbered from 1; a cancelled one is gone) and, under each, the invoices matched to it (FACT).
+// (RECEP, numbered from 1; a canceled one is gone) and, under each, the invoices matched to it (FACT).
 function revisionPage(ctx) {
   const f = fnSession(ctx.session, ctx.query.get('sessionId'));
   const order = findOrder(ctx.state, ctx.query.get('id'));

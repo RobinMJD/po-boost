@@ -211,7 +211,7 @@ test('kept over a reload, in a saved view, and cleared by Reset filters', { time
   assert.equal(await app.evaluate(() => /view=/.test(location.hash)), false);
   await app.evaluate((h) => { location.hash = h; }, view);
   await until(async () => (await rowsShown()) === n, { what: 'the view opened again' });
-  assert.equal(await id('af-chips').locator('.af-chip').innerText(), 'Cost centre is CC-TEST-1');
+  assert.equal(await id('af-chips').locator('.af-chip').innerText(), 'Cost center is CC-TEST-1');
   await id('orders-reset-filters').click();
 });
 

@@ -2,7 +2,7 @@
 // the figures its confirmation shows, the receipt date's limits, the amount Talentia's form says is left compared with the
 // one shown (to the cent), and the form posted as Talentia's page posts it (docs/talentia-api §7.4, observed 2026-12-10 and
 // 2026-12-15). One receipt for everything not received yet, its amounts set by Talentia: the PO then counts as received in
-// full, listed among the POs received, where its latest receipt is cancelled as any ("Réception Annulation", 1.77.1,
+// full, listed among the POs received, where its latest receipt is canceled as any ("Réception Annulation", 1.77.1,
 // observed 2026-12-15).
 import { frAmount } from './talentia/parse.js';
 import { isoToFr, isValidIso } from './format.js';

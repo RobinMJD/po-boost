@@ -1,4 +1,4 @@
-// Budget lines (1.93), without UI: the user's own budget lines (an ID; a name, a cost centre, a budget and a forecast per
+// Budget lines (1.93), without UI: the user's own budget lines (an ID; a name, a cost center, a budget and a forecast per
 // fiscal year when given), the POs linked to them, and what is left of each.
 //   - The book (BOOK_KEYS.book): { v: 1, lines: [{ id, name, costCenter, years: { "2026": { budget, forecast } }, rule,
 //     pending, at }], converted, notice }. A year is named by the calendar year it starts in. `rule` ({ dim, values }): the
@@ -579,7 +579,7 @@ export function linesFromOld({ lines = [], file = null, fy }) {
 }
 
 // The book with lines added: one already there (by ID) keeps what it has, and gets only what it lacks (a name, a cost
-// centre, a year). { book, added, filled, present, full }.
+// center, a year). { book, added, filled, present, full }.
 export function addMissingLines(stored, lines, now = Date.now()) {
   const book = bookOf(stored);
   const next = [...book.lines];

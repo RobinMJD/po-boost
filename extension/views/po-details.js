@@ -388,7 +388,7 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
   const moreShown = () => !!moreReceive && totalOffered(order, totalOn);
   // ----- after a write from this page or a dialog over it (1.77): the PO read again from Talentia, the page drawn again
   // in place (its figures, counts, state, progress, pace, lines and receipts), a line at its top saying what was done. While
-  // it is read, "Updating from Talentia…" and the figures greyed (never shown as current). Its layout changed (received in
+  // it is read, "Updating from Talentia…" and the figures grayed (never shown as current). Its layout changed (received in
   // full, closed, to receive again): opened again as Talentia lists it, once the dialog over it is closed. Not read: the
   // page closed, the user told to open it again. The lists behind it follow (ui/receipt.js listsAfterWrite).
   const updatingText = h('span', null, t('pd.updating'));

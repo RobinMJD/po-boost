@@ -40,7 +40,7 @@ export const CHAPTERS = [
           ['p', 'Every purchase follows the same path. PO Boost helps at each step, but the PO itself lives in **Talentia Finance**, and its approval in **VDoc**.'],
           ['diagram', 'lifecycle'],
           ['steps', [
-            '**Need.** You need people\'s time, licences, a fixed-price piece of work or goods.',
+            '**Need.** You need people\'s time, licenses, a fixed-price piece of work or goods.',
             '**Choose what and who.** The supplier, the resource, the period: following your organization\'s purchasing rules.',
             '**Budget check.** The budget line it falls on, and whether a PO already exists that you could renew or extend.',
             '**Create the PO.** In PO Boost (**New purchase order**): it is created in Talentia and gets a PO number.',
@@ -101,7 +101,7 @@ export const CHAPTERS = [
             head: ['You buy', 'Lines', 'Received'],
             rows: [
               ['**People\'s time** (consultants, contractors)', 'A quantity of days (unit **J**) at a day rate, one line per role or person.', 'Each month, the days worked that month.'],
-              ['**Licences, subscriptions, maintenance**', 'A quantity (seats, units) or an amount, usually for a year.', 'Often **received automatically** when the invoice comes in (below); otherwise when delivered. Renewed before the end.'],
+              ['**Licenses, subscriptions, maintenance**', 'A quantity (seats, units) or an amount, usually for a year.', 'Often **received automatically** when the invoice comes in (below); otherwise when delivered. Renewed before the end.'],
               ['**Fixed-price work**', 'An amount (quantity 0, received by amount), or one line per milestone.', 'At each milestone, the amount it is worth.'],
               ['**Goods**', 'A quantity of units at a unit price.', 'What was delivered.'],
             ],
@@ -143,7 +143,7 @@ export const CHAPTERS = [
         blocks: [
           ['list', [
             '**By quantity:** days, months or units at a unit price. Received by quantity.',
-            '**By amount:** a line of quantity 0 with its amount (fixed-price work, a licence amount). Received by amount.',
+            '**By amount:** a line of quantity 0 with its amount (fixed-price work, a license amount). Received by amount.',
             '**One line or several:** several lines for several roles, items or budget years. PO Boost asks why there are several, to name them clearly.',
             '**A renewal:** **Renew for the next period** on an active PO starts a new PO for the next period, linked to the first.',
             '**A copy or a template:** **New PO from this one**, **Start from…**, **Save as template**.',
@@ -250,7 +250,7 @@ export const CHAPTERS = [
         blocks: [
           ['list', [
             '**Approved:** the PO is to send to the supplier. **Send in VDoc** opens it there; PO Boost then shows it as sent once VDoc says so.',
-            '**Refused:** PO Boost shows **Refused or cancelled** with VDoc\'s words. Read the reason, then start a corrected PO (**New PO from this one**) if needed.',
+            '**Refused:** PO Boost shows **Refused or canceled** with VDoc\'s words. Read the reason, then start a corrected PO (**New PO from this one**) if needed.',
           ]],
         ],
       },
@@ -299,7 +299,7 @@ export const CHAPTERS = [
             '**One PO:** **Receive** on its row or its page. Enter, line by line, what was received; PO Boost checks each quantity against what is still expected, then asks you to confirm. Talentia books it at once, and PO Boost reads it back.',
             '**All this month\'s:** **Receive this month (n)** in **Purchase orders → Active** opens every PO still to receive this month in one screen; a PO left empty is not received this time.',
             '**From a service:** where a service validates days ({services}), its page offers to receive them: PO Boost opens a review of the validated days, you confirm, it receives them in Talentia and sends the results back.',
-            '**Everything left at once:** **Receive everything left…** (the **⋮** beside **Receive**, Talentia\'s *Réception totale*): one receipt of the whole rest, its amount set by Talentia. It can still be cancelled until Finance closes the current month.',
+            '**Everything left at once:** **Receive everything left…** (the **⋮** beside **Receive**, Talentia\'s *Réception totale*): one receipt of the whole rest, its amount set by Talentia. It can still be canceled until Finance closes the current month.',
           ]],
           ['p', 'The receipt date is today unless you change it; while last month is still open, one click dates it on last month\'s last day. It is never after today.'],
           ['do', 'receiveMonth'],
@@ -322,13 +322,13 @@ export const CHAPTERS = [
       },
       {
         id: 'cancel',
-        title: 'Cancelling a receipt',
+        title: 'Canceling a receipt',
         blocks: [
           ['list', [
-            'Only the **latest** receipt can be cancelled (**Cancel receipt** in the PO\'s **Receipts** tab; Talentia\'s *Réception Annulation*). To cancel an earlier one, cancel the later ones first.',
+            'Only the **latest** receipt can be canceled (**Cancel receipt** in the PO\'s **Receipts** tab; Talentia\'s *Réception Annulation*). To cancel an earlier one, cancel the later ones first.',
             'Do it **before Finance closes the month**: after that, the month is booked. PO Boost still offers it for the latest receipt, and Talentia says whether it accepts.',
-            'Talentia **refuses** once cancelling would leave less received than invoiced.',
-            'A receipt that locked its PO (below) cannot be cancelled.',
+            'Talentia **refuses** once canceling would leave less received than invoiced.',
+            'A receipt that locked its PO (below) cannot be canceled.',
           ]],
         ],
       },
@@ -343,7 +343,7 @@ export const CHAPTERS = [
             '**Optional:** leave it unticked and the rest simply stays to receive.',
           ]],
           ['diagram', 'lock'],
-          ['risk', 'A lock **cannot be undone**, and **its receipt cannot be cancelled**. PO Boost shows what will be released before you confirm, and asks you to tick a box per PO locked.'],
+          ['risk', 'A lock **cannot be undone**, and **its receipt cannot be canceled**. PO Boost shows what will be released before you confirm, and asks you to tick a box per PO locked.'],
         ],
       },
       {
@@ -355,7 +355,7 @@ export const CHAPTERS = [
             rows: [
               ['Receiving more than delivered', 'Refuses more than is still expected; asks you to confirm every receipt. Cancel the latest receipt if needed.'],
               ['The wrong month, or the wrong year', 'Shows the date before you confirm. In the fiscal year\'s last months, receiving now what comes next year charges this year\'s budget.'],
-              ['Forgetting a month', 'Counts the receipts still to do on its icon and on Home, colours them as the deadline nears, and can remind you (**Settings & help → Receipts**).'],
+              ['Forgetting a month', 'Counts the receipts still to do on its icon and on Home, colors them as the deadline nears, and can remind you (**Settings & help → Receipts**).'],
               ['**Locked in Talentia**', 'Someone is entering a receipt of the PO, or a receipt page of it was left open. PO Boost says so and checks again (**Check again**); Talentia releases it by itself within 24 hours.'],
               ['Talentia refuses a line', 'Nothing is booked; PO Boost shows Talentia\'s words for each line.'],
               ['Talentia does not answer clearly', 'PO Boost says it is not known and never sends it again by itself: check the PO in Talentia first.'],
@@ -404,7 +404,7 @@ export const CHAPTERS = [
   {
     id: 'ending',
     title: 'Ending a PO',
-    lead: 'Three ways a PO ends, what each allows afterwards, and when to close.',
+    lead: 'Three ways a PO ends, what each allows afterward, and when to close.',
     sections: [
       {
         id: 'three',
@@ -595,7 +595,7 @@ export const CHAPTERS = [
         blocks: [
           ['p', '**Budgets** follows your own **budget lines**: what each has for the year (its budget, or its latest forecast), what is ordered and received on its POs, and what is left. What is **received** comes off the budget; what is ordered shows next to it.'],
           ['steps', [
-            '**New budget line**, or **Import → Budget lines…** from your yearly budget file (CSV or Excel): only an ID is needed; the name, cost centre, budget and forecast are optional. You choose the columns, then check what is new, changed or skipped before anything is saved.',
+            '**New budget line**, or **Import → Budget lines…** from your yearly budget file (CSV or Excel): only an ID is needed; the name, cost center, budget and forecast are optional. You choose the columns, then check what is new, changed or skipped before anything is saved.',
             'A PO whose *Référence externe* in Talentia holds a line\'s ID is linked by itself.',
             'Link the others from the **To link** tab, a PO\'s page (to one line, or split over several), the POs ticked in the PO list, or **Import → Links between POs and lines…**. A link made by hand wins.',
           ]],
@@ -689,7 +689,7 @@ export const CHAPTERS = [
       {
         id: 'cancel',
         title: 'I cannot cancel a receipt',
-        blocks: [['p', 'Only the latest receipt can be cancelled. Talentia refuses once cancelling would leave less received than invoiced, and a receipt that locked its PO can never be cancelled. Hovering the button says why.']],
+        blocks: [['p', 'Only the latest receipt can be canceled. Talentia refuses once canceling would leave less received than invoiced, and a receipt that locked its PO can never be canceled. Hovering the button says why.']],
       },
       {
         id: 'invoice-missing',
@@ -732,7 +732,7 @@ export const DIAGRAMS = Object.freeze({
     title: 'What are you buying?',
     desc: 'Four kinds of purchase, and the lines each one takes.',
     question: 'What are you buying?',
-    kinds: ['People\'s time', 'Licences, subscriptions', 'Fixed-price work', 'Goods'],
+    kinds: ['People\'s time', 'Licenses, subscriptions', 'Fixed-price work', 'Goods'],
     lines: ['Days (J) × day rate', 'Quantity or amount, yearly', 'Amount, or milestones', 'Units × unit price'],
   },
   statuses: {
@@ -781,7 +781,7 @@ export const DIAGRAMS = Object.freeze({
     title: 'Three ways a PO ends',
     desc: 'Received in full, locked after receipt, or closed, and what each still allows.',
     ends: ['Received in full', 'Locked after receipt', 'Closed'],
-    notes: ['Latest receipt can be cancelled · invoices yes', 'No cancel · rest released · invoices yes', 'No receipts · no invoices'],
+    notes: ['Latest receipt can be canceled · invoices yes', 'No cancel · rest released · invoices yes', 'No receipts · no invoices'],
   },
   year: {
     title: 'The fiscal year',

@@ -1,12 +1,12 @@
 // Two ways a receipt ends what is left on a PO (1.77; 1.77.1 as Talentia showed them, 2026-12-15):
 // - **Receive everything left…** (Talentia's "Réception totale", lib/total-receipt.js, TalentiaService.totalReceiptCheck
 //   / receiveAll): the rest received at once, its amounts set by Talentia. A plain confirmation: what is received, dated
-//   when, and that it can still be cancelled until Finance closes the current month (as any receipt). Read first (its row
+//   when, and that it can still be canceled until Finance closes the current month (as any receipt). Read first (its row
 //   in the receipts list, whether Talentia offers it); one request, once per PO across tabs (its receipt lock), never sent
 //   again by itself; the result read back from Talentia and said in the dialog.
 // - **Lock after receipt** (Talentia's "Réception avec blocage"): an option of Receive and of a plan's review, per PO;
 //   its confirmation (lockConfirm) says, per PO locked, what is released from its budget and that the receipt can't be
-//   cancelled, with a box to tick.
+//   canceled, with a box to tick.
 import { h, icon } from './dom.js';
 import { openModal, toast } from './components.js';
 import { t, getLanguage, errorText } from '../lib/i18n.js';

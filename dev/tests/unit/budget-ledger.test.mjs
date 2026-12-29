@@ -7,7 +7,7 @@ import { parseOrgAddition, mergeOrgRaw } from '../../../extension/lib/org-merge.
 describe('budget line IDs on PO lines', () => {
   const ref = lineRefOf({ budgets: { lineRef: { pattern: '^BL-\\d{5}$', searchLabels: true } } });
 
-  it('recognises a budget line ID in the external reference, else in the labels when the organization says so', () => {
+  it('recognizes a budget line ID in the external reference, else in the labels when the organization says so', () => {
     assert.deepEqual(lineCodes({ reference: 'BL-00006', label: 'x' }, '', ref), ['BL-00006']);
     assert.deepEqual(lineCodes({ reference: 'see BL-00007 Q4', label: 'x' }, '', ref), ['BL-00007']);
     assert.deepEqual(lineCodes({ reference: 'Consulting', label: 'Analyst BL-00002 days' }, '', ref), ['BL-00002']);

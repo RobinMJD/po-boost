@@ -9,7 +9,7 @@ const booked = (id, date, amount, before, at, extra = {}) => ({ id, company: '99
 const rows = (o, entries, months = null, today = '2026-11-30') => receiptRows({ order: o, entries, months, today, validationDay: 5, me: 'jdoe' });
 
 describe('receipt history', () => {
-  it('lists the receipts entered with PO Boost and each month\'s latest seen in the lists, newest first; the latest one stays cancellable past finance\'s day', () => {
+  it('lists the receipts entered with PO Boost and each month\'s latest seen in the lists, newest first; the latest one stays cancelable past finance\'s day', () => {
     const months = { got: { '2026-10': { day: '2026-10-30', by: 'adam', total: 7200 }, '2026-11': { day: '2026-11-30', by: 'jdoe', total: 11520 } } };
     const entries = [booked('a', '2026-11-27', 3600, 7200, 2), booked('b', '2026-11-30', 720, 10800, 3)];
     const list = rows(order(11520, '2026-11-30'), entries, months);
@@ -38,20 +38,20 @@ describe('receipt history', () => {
     assert.deepEqual(rows(order(950, '2026-06-12', 'bdurand'), []).map((r) => [r.day, r.by, r.total]), [['2026-06-12', 'bdurand', 950]]);
   });
 
-  it('keeps a cancelled receipt in the list, said cancelled, and the one before it becomes the latest', () => {
+  it('keeps a canceled receipt in the list, said canceled, and the one before it becomes the latest', () => {
     const cancel = (id, target, outcome = 'cancelled', extra = {}) => ({ id, kind: 'cancel', company: '999001', poId: '1', at: 9, outcome, before: 4320, after: 3600, amount: 720, target, ...extra });
     const entries = [booked('a', '2026-11-27', 3600, 0, 2), booked('b', '2026-11-30', 720, 3600, 3), cancel('c', { day: '2026-11-30', by: 'jdoe', amount: 720, entryId: 'b' })];
     const list = rows(order(3600, '2026-11-27'), entries);
     assert.deepEqual(list.map((r) => [r.day, r.state, r.latest]), [['2026-11-30', 'cancelled', false], ['2026-11-27', 'booked', true]]);
     assert.deepEqual(list.map((r) => cancellableOf(r, { order: order(3600, '2026-11-27') }).reason), ['cancelled', null]);
-    // Someone else's receipt cancelled from PO Boost: kept from the cancellation itself.
+    // Someone else's receipt canceled from PO Boost: kept from the cancellation itself.
     const other = rows(order(0, ''), [cancel('d', { day: '2026-11-23', by: 'adam', amount: null, entryId: null }, 'cancelled', { before: 950, after: 0, amount: 950 })]);
     assert.deepEqual(other.map((r) => [r.day, r.by, r.amount, r.state]), [['2026-11-23', 'adam', 950, 'cancelled']]);
     const sent = rows(order(950, '2026-11-23', 'adam'), [cancel('e', { day: '2026-11-23', by: 'adam', amount: null, entryId: null }, 'unknown', { after: null, amount: null })],
       { got: { '2026-11': { day: '2026-11-23', by: 'adam', total: 950 } } });
     assert.deepEqual(sent.map((r) => [r.state, cancellableOf(r, { order: order(950, '2026-11-23', 'adam') }).reason]), [['cancelling', 'cancelling']]);
   });
-  it('greys the latest receipt when more of the PO is invoiced than would stay received (Talentia refuses it), with the figures', () => {
+  it('grays the latest receipt when more of the PO is invoiced than would stay received (Talentia refuses it), with the figures', () => {
     // As observed (2026-12-01): 22 500 invoiced, 33 375 received, the latest 11 250 matched to no invoice.
     const entries = [booked('b', '2026-11-30', 11250, 22125, 3)];
     const o = (invoiced) => order(33375, '2026-11-30', 'jdoe', { invoiced });
@@ -61,10 +61,10 @@ describe('receipt history', () => {
     assert.equal(cancellableOf(latest, { order: o(22125) }).ok, true, 'invoiced up to what would stay received: Talentia cancels it');
     assert.equal(cancellableOf({ ...latest, amount: null }, { order: o(22500) }).ok, true, 'its amount not known: offered, Talentia says if it refuses');
     assert.equal(invoicedBeyond({ received: 3800, invoiced: 3800, amount: 2470 }).left, 1330);
-    assert.equal(invoicedBeyond({ received: 11400, invoiced: 8930, amount: 2470 }), null, 'as captured: cancelled');
+    assert.equal(invoicedBeyond({ received: 11400, invoiced: 8930, amount: 2470 }), null, 'as captured: canceled');
   });
 
-  it('greys the latest receipt once Talentia refused to cancel it, with its words; not for a lock only, nor for another receipt', () => {
+  it('grays the latest receipt once Talentia refused to cancel it, with its words; not for a lock only, nor for another receipt', () => {
     const refusal = (id, target, message) => ({ id, kind: 'cancel', company: '999001', poId: '1', at: 9, checkedAt: Date.UTC(2026, 11, 1, 15), outcome: 'notCancelled', before: 11250, after: 11250, amount: null, target, message });
     const months = { got: { '2026-11': { day: '2026-11-30', by: 'jroe', total: 11250 } } };
     const o = order(11250, '2026-11-30', 'jroe');
@@ -79,7 +79,7 @@ describe('receipt history', () => {
     assert.equal(cancellableOf(noWords, { order: o }).ok, true, 'nothing said: not known');
   });
 
-  it('with Talentia\'s history: each receipt it keeps, who entered it when known, its invoices; those PO Boost cancelled stay struck through', () => {
+  it('with Talentia\'s history: each receipt it keeps, who entered it when known, its invoices; those PO Boost canceled stay struck through', () => {
     const inv = { id: '9', number: '0000999009', day: '2026-11-25', amount: 720, piece: '999117', files: true, receipt: 2 };
     const history = { receipts: [{ n: 1, day: '2026-10-30', amount: 3600, invoiced: 0, invoices: [] }, { n: 2, day: '2026-11-27', amount: 720, invoiced: 720, invoices: [inv] }], invoices: [inv], received: 4320, invoiced: 720, consistent: true };
     const cancel = { id: 'c', kind: 'cancel', company: '999001', poId: '1', at: 9, outcome: 'cancelled', before: 5040, after: 4320, amount: 720, target: { day: '2026-11-30', by: 'jdoe', entryId: 'x' } };
@@ -90,16 +90,16 @@ describe('receipt history', () => {
       ['j:x', '2026-11-30', 720, 'jdoe', true, 'cancelled', false],
       ['r:2', '2026-11-27', 720, 'jdoe', true, 'booked', true],
       ['r:1', '2026-10-30', 3600, 'adam', false, 'booked', false],
-    ], 'Talentia no longer lists the cancelled one; the one entered with PO Boost is matched by its day and amount; October\'s by the month seen');
+    ], 'Talentia no longer lists the canceled one; the one entered with PO Boost is matched by its day and amount; October\'s by the month seen');
     assert.deepEqual(list[1].invoices, [inv]);
     assert.equal(list[1].lines.length, 1, 'its quantities, from PO Boost\'s journal');
     assert.deepEqual(list.map((r) => cancellableOf(r, { order: order(4320, '2026-11-27', 'jdoe') }).reason), ['cancelled', 'invoiced', 'validated'], 'Talentia refuses to cancel an invoiced receipt');
     const notInvoiced = { ...list[1], invoices: [], invoiced: 0 };
     assert.equal(cancellableOf(notInvoiced, { order: order(4320, '2026-11-27', 'jdoe') }).ok, true);
-    // A PO received in full (its list of them, status 3): its latest receipt can be cancelled too; a closed one cannot.
+    // A PO received in full (its list of them, status 3): its latest receipt can be canceled too; a closed one cannot.
     assert.equal(cancellableOf(notInvoiced, { order: order(4320, '2026-11-27', 'jdoe', { source: 'received', status: '3' }) }).ok, true);
     assert.equal(cancellableOf(notInvoiced, { order: order(4320, '2026-11-27', 'jdoe', { source: 'closed', status: '3' }) }).reason, 'notListed');
-    // A receipt PO Boost booked that Talentia no longer lists, cancelled elsewhere: not shown; one whose outcome is not known: shown.
+    // A receipt PO Boost booked that Talentia no longer lists, canceled elsewhere: not shown; one whose outcome is not known: shown.
     const gone = receiptRows({ order: order(4320, '2026-11-27'), entries: [booked('g', '2026-11-20', 100, 0, 1), booked('u', '2026-11-30', 50, 0, 4, { outcome: 'unknown' })], today: '2026-11-30', validationDay: 5, me: 'jdoe', history });
     assert.deepEqual(gone.map((r) => [r.key, r.state]), [['j:u', 'unconfirmed'], ['r:2', 'booked'], ['r:1', 'booked']]);
     // A cancellation of a colleague's latest receipt, not confirmed: that receipt says so.

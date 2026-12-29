@@ -1,6 +1,6 @@
 // A PO's history as Talentia's "Révision" page lists it (1.51, observed 2026-11-30): the PO
 // (CMD), each of its receipts (RECEP: numbered from 1, its day and amount) and, under each one, the invoices matched to it
-// (FACT: its accounting document's number, day and amount, and whether it has files). A receipt cancelled in Talentia
+// (FACT: its accounting document's number, day and amount, and whether it has files). A receipt canceled in Talentia
 // does not show there (said by the user). Talentia's lists give only the latest receipt.
 // An invoice's file may not be in Talentia: its attachment can be a link to the service the invoice was captured in (an
 // invoice capture service; Talentia's download of it is then an empty archive). Pure functions.

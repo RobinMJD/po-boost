@@ -1,4 +1,4 @@
-// A budget line, new or changed (1.93, lib/budget-book.js): only its ID is asked for; its name, cost centre and amounts per
+// A budget line, new or changed (1.93, lib/budget-book.js): only its ID is asked for; its name, cost center and amounts per
 // fiscal year (budget, forecast) are optional, and so is a rule ("also count the POs of…": those no link and no reference
 // puts on a line). Shared by the Budgets page and by the link dialog (ui/budget-link.js), with how both write amounts,
 // shares and fiscal years. Nothing here writes to Talentia.
@@ -199,7 +199,7 @@ export async function deleteBudgetLines(ctx, ids) {
   return true;
 }
 
-// The fiscal years to choose from: those with amounts, this one, its neighbours, and `more`; latest first.
+// The fiscal years to choose from: those with amounts, this one, its neighbors, and `more`; latest first.
 export const budgetYears = (ctx, more = []) => {
   const now = ctx.budgets.year();
   return [...new Set([...yearsInBook(ctx.budgets.book).map(Number), now + 1, now, now - 1, ...more.map(Number)])].filter(Boolean).sort((a, b) => b - a);

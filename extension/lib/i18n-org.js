@@ -61,7 +61,7 @@ export const ORG_EN = Object.freeze({
   'cfg.other': 'Other ways',
   'cfg.other.text': 'a file, copied text or typed addresses',
   'cfg.pasteHere': 'Paste the copied settings here',
-  'cfg.recognised': 'Settings recognised:',
+  'cfg.recognised': 'Settings recognized:',
   'cfg.noName': 'Settings without a name',
   'cfg.revision': 'revision {n}',
   'cfg.revisionFrom': 'revision {from} → {n}',

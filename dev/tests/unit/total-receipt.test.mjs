@@ -1,6 +1,6 @@
 // Receiving everything left on a PO ("Réception totale") and a final receipt ("Réception avec blocage"), 1.77, without UI:
 // when a PO's page offers them, the figures and the receipt date's limits, the amount Talentia's form says is left
-// against the one shown, the form posted in Talentia's order, and a receipt of either never offered for cancelling.
+// against the one shown, the form posted in Talentia's order, and a receipt of either never offered for canceling.
 // Made-up values.
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
@@ -105,7 +105,7 @@ describe('receiving everything left on a PO (Talentia\'s "Réception totale")', 
     const order = { source: 'received', status: '3', received: 1000, invoiced: 0, raw: { isBloque: 'false' } };
     const base = { state: 'booked', latest: true, validated: false, amount: 1000, invoices: [] };
     assert.equal(cancellableOf({ ...base, entry: { kind: undefined } }, { order }).ok, true);
-    assert.equal(cancellableOf({ ...base, entry: { kind: 'total' } }, { order }).ok, true, 'Réception totale: cancelled as any receipt (observed 2026-12-15)');
+    assert.equal(cancellableOf({ ...base, entry: { kind: 'total' } }, { order }).ok, true, 'Réception totale: canceled as any receipt (observed 2026-12-15)');
     assert.deepEqual(cancellableOf({ ...base, entry: { kind: 'final' } }, { order }), { ok: false, reason: 'final' });
     // Receiving closed in Talentia (isBloque), whoever received it: no cancellation offered (observed 2026-12-15).
     assert.deepEqual(cancellableOf(base, { order: { ...order, raw: { isBloque: 'true' } } }), { ok: false, reason: 'final' });

@@ -22,7 +22,7 @@ describe('a description renewed', () => {
     assert.equal(again("Support Q4'26", Q4), "Support Q1'27");
     assert.equal(again('Run 2026-Q4', Q4), 'Run 2027-Q1');
     assert.equal(again('Licences S2 2026', { start: '2026-07-01', end: '2026-12-31' }), 'Licences S1 2027');
-    assert.equal(again('Office 365 licences 2026', { start: '2026-01-01', end: '2026-12-31' }), 'Office 365 licences 2027');
+    assert.equal(again('Office 365 licenses 2026', { start: '2026-01-01', end: '2026-12-31' }), 'Office 365 licenses 2027');
     assert.equal(again('Run 01/10/2026 - 31/12/2026', Q4), 'Run 01/01/2027 - 31/03/2027');
     assert.equal(again('Run 10/2026 - 12/2026', Q4), 'Run 01/2027 - 03/2027');
     assert.equal(again('Run 4e trimestre 2026', Q4), 'Run 1er trimestre 2027');

@@ -91,7 +91,7 @@ test('PO only stays as before (the default); PO with lines adds a Lines sheet, e
   assert.equal(files['xl/worksheets/sheet1.xml'], plainFiles['xl/worksheets/sheet1.xml'], 'the POs\' sheet unchanged');
   const [head, ...rows] = rowsOf(files['xl/worksheets/sheet2.xml']);
   assert.deepEqual(head, ['PO', 'Company', 'Description', 'Supplier', 'Status', 'Date', 'Manual receipt', 'Line', 'Line id', 'Item', 'Line label', 'Quantity', 'Unit', 'Unit price',
-    'Line amount', 'Received quantity', 'Received amount', 'Quantity left', 'Amount left', 'Realisation date', 'Budget code', 'Lines']);
+    'Line amount', 'Received quantity', 'Received amount', 'Quantity left', 'Amount left', 'Realization date', 'Budget code', 'Lines']);
   assert.ok(rows.every((r) => r[6] === 'Yes'), 'Manual receipt (1.78)');
   const pick = (r) => [r[0], r[1], r[7], r[10], r[11], r[12], r[13], r[14], r[16], r[17], r[18], r[20]];
   assert.deepEqual(rows.map(pick).sort((a, b) => `${a[0]}${a[2]}`.localeCompare(`${b[0]}${b[2]}`)), [

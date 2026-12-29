@@ -49,7 +49,7 @@ describe('a list read until Talentia\'s total (1.79)', () => {
     assert.deepEqual(asked.slice(0, 2), [1000, 200], 'one page at 1,000, then from the start at 200');
     asked.length = 0;
     await session.listAllOrders();
-    assert.ok(asked.every((n) => n === 200), 'the size learnt');
+    assert.ok(asked.every((n) => n === 200), 'the size learned');
     // Talentia sending everything at once, whatever was asked: taken.
     resetListPageSize();
     const { session: s2 } = fakeTalentia({ rows: () => all, cap: 5000 });

@@ -45,7 +45,7 @@ function meterTip(p, lang) {
   return parts.join(' · ');
 }
 
-// A small bar of what is received (coloured by how it keeps pace) with today's mark on the period; the numbers on hover.
+// A small bar of what is received (colored by how it keeps pace) with today's mark on the period; the numbers on hover.
 export function paceMeter(p, { testId = 'pace-meter', note = '' } = {}) {
   const lang = getLanguage();
   const tip = [note, meterTip(p, lang)].filter(Boolean).join(' · ');
@@ -250,7 +250,7 @@ export function paceCard(order, { onRender = null, testId = 'po-received', timed
     const error = h('div', { class: 'pace-error', role: 'alert', 'data-testid': 'pace-error', hidden: true });
     const value = () => ({ start: startIn.value, end: endIn.value });
     let controls = [];
-    // One write at a time; meanwhile nothing in the editor can be changed, cancelled or sent again.
+    // One write at a time; meanwhile nothing in the editor can be changed, canceled or sent again.
     async function write(change, after, message) {
       if (busy) return;
       busy = true;
@@ -363,7 +363,7 @@ export function paceCard(order, { onRender = null, testId = 'po-received', timed
     const wasLoading = reading === 'loading';
     saved = next;
     reading = 'ok';
-    // An edit in progress stays as typed: what is saved shows once it is saved or cancelled.
+    // An edit in progress stays as typed: what is saved shows once it is saved or canceled.
     if (!wasLoading && !editing && !busy) render();
   });
   // A new day: today's mark, the days left and what this pace leads to move on (an edit in progress first ends).

@@ -213,7 +213,7 @@ export function renewalOf({ order, period, today = todayIso() }) {
 }
 
 // What is left of a description once the periods it names are taken out: two POs for the same purchase, period after
-// period, say much the same ("Run - Cloud licences").
+// period, say much the same ("Run - Cloud licenses").
 export function purchaseStem(description, { year } = {}) {
   const source = String(description ?? '');
   const found = periodParts(source, { year: year ?? new Date().getFullYear() });

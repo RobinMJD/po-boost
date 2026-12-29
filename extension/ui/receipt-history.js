@@ -3,9 +3,9 @@
 // opens in the invoice capture service it is held in, in a new tab, when the organization's settings name it (1.81;
 // Talentia holds a link to it, not the file; lib/order-history.js invoiceLink). A month
 // finance validated (assumed from Settings' validation day) shows a grayed "Validated by finance"; Talentia's latest
-// receipt, while its month is not validated, can be cancelled ("Réception Annulation", which takes back the latest receipt
+// receipt, while its month is not validated, can be canceled ("Réception Annulation", which takes back the latest receipt
 // only, observed): after a confirmation, once per PO across tabs, checked on Talentia's list before and after. Earlier
-// receipts are cancelled one after the other, the latest first, as in Talentia.
+// receipts are canceled one after the other, the latest first, as in Talentia.
 import { autoReceived } from '../lib/auto-receipt.js';
 import { guideLink } from './guide-link.js';
 import { h, icon } from './dom.js';
@@ -31,7 +31,7 @@ export const SETTLE_AFTER_MS = 5 * 60 * 1000;
 // history of the PO read at `readAt` (1.64.4), when it agrees with Talentia's list (`history.consistent`, `order`):
 // 'cancelled' when what Talentia keeps went down by exactly the receipt's amount; 'notCancelled' when, read long enough
 // after, the receipt is still the PO's latest and nothing else changed. Null when it cannot be told (other receipts
-// since, its amount not known): the user checks in Talentia, and no receipt of the PO is offered for cancelling.
+// since, its amount not known): the user checks in Talentia, and no receipt of the PO is offered for canceling.
 export function settledCancel(entry, { history, order, readAt = Date.now() } = {}) {
   if (entry?.kind !== 'cancel' || !['unknown', 'sending'].includes(entry.outcome)) return null;
   if (!history?.consistent || !Array.isArray(history.receipts)) return null;
@@ -55,7 +55,7 @@ export function settledCancel(entry, { history, order, readAt = Date.now() } = {
 // `order`: the PO as Talentia's list shows it (kept up to date by the page); `units()`: the PO in units (the page's, null
 // without); `onChanged()`: after a cancellation, the page reads Talentia's list again.
 // `invoiced`: say what is invoiced in all above the list (the page's key figures do not, 1.62). `onCount(n)`: how many
-// receipts Talentia keeps (those PO Boost cancelled left out), each time the list is drawn.
+// receipts Talentia keeps (those PO Boost canceled left out), each time the list is drawn.
 // `offered()` (1.77.1): whether Talentia's menu for the PO, as its page last read it, offers "Réception Annulation" (null:
 // not known).
 export function receiptHistory(ctx, order, { units = () => null, onChanged = null, invoiced = true, onCount = null, offered = () => null, payment = () => null } = {}) {
@@ -87,7 +87,7 @@ export function receiptHistory(ctx, order, { units = () => null, onChanged = nul
   }
 
   // A cancellation not confirmed, settled by Talentia's history just read (1.64.4, settledCancel), under the PO's receipt
-  // lock: never while a tab is cancelling or receiving it. Settled or not, the list is drawn again from the record.
+  // lock: never while a tab is canceling or receiving it. Settled or not, the list is drawn again from the record.
   async function settle(read, readAt) {
     try {
       if (!read || disposed || !(await unconfirmedCancel(company(), order.id))) return;

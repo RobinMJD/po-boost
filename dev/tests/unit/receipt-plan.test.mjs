@@ -49,7 +49,7 @@ describe('receipt plan', () => {
   });
 
   it('receives a line of quantity 0 by its amount: what is expected of it, an amount typed in €, two decimals, more than expected said', () => {
-    // As observed (licences over 36 months): quantity and unit price 0, received by amount.
+    // As observed (licenses over 36 months): quantity and unit price 0, received by amount.
     const lines = [
       { description: 'Licences - 2027', quantity: 0, unitPrice: 0, amount: 258640.7, receivedQuantity: 0, receivedAmount: 43106.78 },
       { description: 'Licences - 2028', quantity: 0, unitPrice: 0, amount: 43106.78, receivedQuantity: 0, receivedAmount: 0 },

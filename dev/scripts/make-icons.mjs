@@ -1,4 +1,4 @@
-// The PO Boost logo, in Talentia's colours (deep purple #25135F / violet #41298E, magenta #BB006A, teal #00BAB7, from
+// The PO Boost logo, in Talentia's colors (deep purple #25135F / violet #41298E, magenta #BB006A, teal #00BAB7, from
 // Talentia's own 2021 theme): writes extension/icons/logo.svg (used by the app) and renders the toolbar PNG icons from
 // it with the cached Chrome for Testing. 16 px drops the sparkle and thickens the check, so it stays crisp.
 // Usage: node dev/scripts/make-icons.mjs

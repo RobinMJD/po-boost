@@ -1,5 +1,5 @@
 /* Budget lines (1.93, views/budgets.js, ui/budget-*.js): the header, its figures, the checks as chips, the tables of
-   lines and of POs to link, and the dialogs. Colours from the theme's variables only: light and dark alike. */
+   lines and of POs to link, and the dialogs. Colors from the theme's variables only: light and dark alike. */
 
 .bl-head .grow { flex: 1; min-width: 320px; }
 .bl-titleline { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }

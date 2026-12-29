@@ -32,7 +32,7 @@ async function write(change) {
 const starWrites = new Map();
 
 // The star of a PO: on or off in one click. Until that is saved no click counts, on any star of the PO, and the second
-// click of a double click never counts (it would undo the first). `labelled`: with its name (PO details).
+// click of a double click never counts (it would undo the first). `labeled`: with its name (PO details).
 // `sync(marks)` shows the marks as they are now, without drawing the star again.
 export function favoriteButton(order, marks, { labelled = false, testId = 'po-favorite' } = {}) {
   const key = markKey(order);
@@ -517,7 +517,7 @@ export function coveredFilter(onChange) {
 
 // ---------------------------------------------------------------- Settings
 
-// The user's tags: how many POs carry each, a colour, a name, and deletion (from every PO, after a confirmation).
+// The user's tags: how many POs carry each, a color, a name, and deletion (from every PO, after a confirmation).
 export function tagsCard() {
   const el = h('div', { class: 'card', 'data-testid': 'tags-card' });
   let marks = emptyMarks();

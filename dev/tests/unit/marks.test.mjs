@@ -57,7 +57,7 @@ describe('favorites and tags', () => {
     assert.equal('managed' in read.pos['999001|4'], false, 'kept as earlier versions wrote it');
   });
 
-  it('names tags once each, gives them distinct colours, renames, recolours and deletes them from every PO', () => {
+  it('names tags once each, gives them distinct colors, renames, recolors and deletes them from every PO', () => {
     let m = emptyMarks();
     const ids = [];
     for (const name of ['Morgan', 'Receptions', 'Cyber']) {

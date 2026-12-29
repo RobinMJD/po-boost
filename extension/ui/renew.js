@@ -115,7 +115,7 @@ function choices(name, options, initial, onChange = () => {}) {
   return { el: h('div', { class: 'rn-options', role: 'radiogroup' }, ...rows), value: () => current, pick };
 }
 
-// A dialog of choices that resolves to true once `go(value)` kept the answer (false: cancelled).
+// A dialog of choices that resolves to true once `go(value)` kept the answer (false: canceled).
 function choiceDialog({ title, testId, intro, body, footNote = null, goLabel, go }) {
   return new Promise((resolve) => {
     let done = false;

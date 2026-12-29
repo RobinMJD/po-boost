@@ -54,7 +54,7 @@ describe('review: the requester it showed (1.64.4)', () => {
     service.state = { ...service.state, status: 'expired' };
     assert.equal(seen.changed(), false, 'signed out: nothing to compare yet');
     service.state = { ...service.state, status: 'connected', requester: 'JDOE ' };
-    assert.equal(seen.changed(), false, 'signed in again as the same account: the acknowledgements stay');
+    assert.equal(seen.changed(), false, 'signed in again as the same account: the acknowledgments stay');
     service.state = { ...service.state, status: 'connecting', requester: 'asmith', requesterLabel: 'Alex Smith' };
     assert.equal(seen.changed(), false, 'not connected yet');
     service.state = { ...service.state, status: 'connected' };

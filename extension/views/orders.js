@@ -340,7 +340,7 @@ export function renderOrders(ctx, root) {
   const signInBtn = h('button', { type: 'button', class: 'btn primary', 'data-testid': 'orders-signin', onclick: busyClick(() => ctx.signIn(), { quiet: true }) }, icon('login', { size: 16 }), t('s.signIn'));
   const retryConnectBtn = h('button', { type: 'button', class: 'btn', 'data-testid': 'orders-retry', onclick: busyClick(() => ctx.connect()) }, icon('refresh', { size: 16 }), t('s.retry'));
 
-  // The title and the stages on one line; the list's tools on the next; then its quick filters, its favourites and tags,
+  // The title and the stages on one line; the list's tools on the next; then its quick filters, its favorites and tags,
   // and what the stage is for (1.35: the list keeps most of the screen).
   const titleEl = h('h1', { title: t('or.subtitle') }, t('or.title'));
   // Active's main action at the end of the title's line (1.66), not alone on a line of the tools when they wrap.

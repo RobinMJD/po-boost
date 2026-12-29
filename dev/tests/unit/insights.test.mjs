@@ -61,7 +61,7 @@ describe('PO ledger', () => {
     // No longer in those lists, read in full: it left them; the POs of the usual lists are not theirs to say.
     const left = closed(later, [inFull(1), shut(3)], NOW + 2 * DAY);
     assert.deepEqual([ledgerOf(left)['999001|2'].goneAt, ledgerOf(left)['999001|4'].goneAt], [NOW + 2 * DAY, null]);
-    // In the usual lists again (its latest receipt cancelled): to receive.
+    // In the usual lists again (its latest receipt canceled): to receive.
     const back = recordOrders(left, [po(1, { received: 800 }), po(4)], { company: '999001', complete: true, now: NOW + 3 * DAY });
     assert.deepEqual([ledgerOf(back)['999001|1'].listedAs, ledgerOf(back)['999001|1'].status, ledgerOf(back)['999001|3'].goneAt], ['', '2', null]);
     const two = closed(back, [], NOW + 4 * DAY, '999002');
@@ -82,7 +82,7 @@ describe('PO ledger', () => {
     const filled = recordOrders(older, [po(1, { received: 600 }, { dateReception: '2026-07-15' })], { company: '999001', now: NOW + 3000 });
     assert.equal(at(filled).firstReceipt, '2026-07-15');
     assert.equal(factsOf({ ...at(older), firstReceipt: undefined }).firstReceipt, '2026-07-15', 'not known: the last one');
-    // Its receipts cancelled: none.
+    // Its receipts canceled: none.
     assert.equal(at(recordOrders(stored, [po(1, { received: 0 })], { company: '999001', now: NOW + 4000 })).firstReceipt, '');
     // First seen in Talentia's full list: only its last receipt is known.
     const closed = recordOrders(null, [po(2, { status: '3', received: 1000, source: 'received' }, { dateReception: '2026-03-01' })], { company: '999001', now: NOW, lists: 'closed' });

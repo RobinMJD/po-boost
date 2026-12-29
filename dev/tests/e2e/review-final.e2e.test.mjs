@@ -121,7 +121,7 @@ test('the confirmation: a red section and a box per locked PO, entered only once
   await confirm.waitFor();
   assert.deepEqual(await confirm.getByTestId('lock-section').evaluateAll((els) => els.map((e) => e.dataset.po)), ['97901', '97903']);
   assert.match(await confirm.getByTestId('lock-section').first().innerText(),
-    /^PO 97901 will be locked after this receipt: 22\.5 days \/ €19,125\.00 not received is released from its budget, nothing more can be received on it, and this receipt can't be cancelled\.\s+Lock only if nothing more will come on this PO, e\.g\. a new PO replaces it\.\s+Lock PO 97901: nothing more will be received on it$/);
+    /^PO 97901 will be locked after this receipt: 22\.5 days \/ €19,125\.00 not received is released from its budget, nothing more can be received on it, and this receipt can't be canceled\.\s+Lock only if nothing more will come on this PO, e\.g\. a new PO replaces it\.\s+Lock PO 97901: nothing more will be received on it$/);
   assert.match(await confirm.getByTestId('lock-section').nth(1).innerText(), /^PO 97903 will be locked after this receipt: €25,200\.00 not received is released/);
   assert.match(await confirm.innerText(), /97902/, 'the receipts listed, locked or not');
   await until(async () => (await app.evaluate(() => document.activeElement?.dataset.testid)) === 'lock-cancel', { what: 'Cancel has the focus' });

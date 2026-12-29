@@ -135,7 +135,7 @@ test('its page: the badge and why, no Receive, lock nor cancel; its pace and its
   await page.getByTestId('pd-tab-receipts').click();
   const receipts = page.getByTestId('po-receipts');
   await receipts.getByTestId('rh-row').first().waitFor({ timeout: 30000 });
-  assert.equal(await receipts.getByTestId('rh-cancel').count(), 0, 'never cancelled by hand');
+  assert.equal(await receipts.getByTestId('rh-cancel').count(), 0, 'never canceled by hand');
   assert.equal(await receipts.getByTestId('rh-auto').count(), 1);
   assert.equal(await receipts.getByTestId('rh-by-talentia').first().innerText(), 'by Talentia');
   await closePo(page);

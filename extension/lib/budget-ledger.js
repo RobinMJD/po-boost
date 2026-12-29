@@ -57,7 +57,7 @@ export function dayOf(v) {
 
 // ---------------------------------------------------------------- budget line IDs on PO lines
 
-// The organization's way of recognising a budget line ID (`budgets.lineRef`): `pattern` (a regular expression, as
+// The organization's way of recognizing a budget line ID (`budgets.lineRef`): `pattern` (a regular expression, as
 // lib/org-config.js checked it: anchored, `^BL-\d{5}$`, or a search pattern, `(?<![A-Z])BL-\d{5}(?!\d)`) and `searchLabels`
 // (an ID looked for in the line's label, then the PO's, when the reference has none). Either way, a reference is the ID as
 // it is only when the pattern matches it whole (`whole`); otherwise the IDs are the parts of it the pattern matches

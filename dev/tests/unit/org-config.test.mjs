@@ -235,9 +235,9 @@ describe('organization settings', () => {
 
   it('reads the VDoc labels the settings name otherwise (1.81): known keys only, each a short text', () => {
     assert.equal(parseOrgSettings({ ...minimal, vdoc: vdocOk }).settings.vdoc.labels, undefined, 'none unless said');
-    const { settings, problems } = parseOrgSettings({ ...minimal, vdoc: { ...vdocOk, labels: { 'list.costCenter': ' Test  centre ', 'later.key': 'x' } } });
+    const { settings, problems } = parseOrgSettings({ ...minimal, vdoc: { ...vdocOk, labels: { 'list.costCenter': ' Test  center ', 'later.key': 'x' } } });
     assert.equal(problems, undefined);
-    assert.deepEqual(settings.vdoc.labels, { 'list.costCenter': 'Test centre' }, 'trimmed, unknown keys dropped');
+    assert.deepEqual(settings.vdoc.labels, { 'list.costCenter': 'Test center' }, 'trimmed, unknown keys dropped');
     assert.deepEqual(parseOrgSettings(formatOrgSettings(exportOrgSettings(settings))).settings.vdoc.labels, settings.vdoc.labels, 'exported and read again');
     for (const bad of [[], 'x', { 'doc.lines': '' }, { 'doc.lines': 'x'.repeat(121) }, { 'doc.lines': { a: 1 } }]) {
       assert.deepEqual(keys(parseOrgSettings({ ...minimal, vdoc: { ...vdocOk, labels: bad } })), ['org.err.vdocLabels'], JSON.stringify(bad));

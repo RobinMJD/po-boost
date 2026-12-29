@@ -7,7 +7,7 @@ import { chaseMessage, mailtoOf, deadlineText, MAILTO_MAX, CHASE_FIELDS, default
 const NB = '\u00a0';
 const receive = [
   { number: '95501', description: 'Made-up consulting', supplier: 'Sample Ltd', left: 4000 },
-  { number: '95502', description: 'Made-up licences <pro>', supplier: '', left: 1250.5 },
+  { number: '95502', description: 'Made-up licenses <pro>', supplier: '', left: 1250.5 },
 ];
 
 describe('chase messages', () => {
@@ -25,9 +25,9 @@ describe('chase messages', () => {
       'Hello Anna,', '',
       'Could you enter the receipts of these 2 purchase orders in Talentia by 15 December?', '',
       '• PO 95501 · Made-up consulting · Sample Ltd · €4,000.00 left to receive',
-      '• PO 95502 · Made-up licences <pro> · €1,250.50 left to receive', '',
+      '• PO 95502 · Made-up licenses <pro> · €1,250.50 left to receive', '',
       'If there is nothing to receive this month, just tell me.', '', 'Thank you!'].join('\n'));
-    assert.match(m.html, /^<p>Hello Anna,<\/p><p>Could you .*<ul><li>PO 95501 · .*<\/li><li>PO 95502 · Made-up licences &lt;pro&gt; · .*<\/li><\/ul>/);
+    assert.match(m.html, /^<p>Hello Anna,<\/p><p>Could you .*<ul><li>PO 95501 · .*<\/li><li>PO 95502 · Made-up licenses &lt;pro&gt; · .*<\/li><\/ul>/);
     assert.match(chaseMessage({ kind: 'receive', to: '', items: receive.slice(0, 1), lang: 'en' }).text, /^Hello,\n\nCould you enter the receipt of this purchase order in Talentia\?/);
   });
 
@@ -73,18 +73,18 @@ describe('chase messages', () => {
     assert.deepEqual(chaseMessage({ ...base, fields: defaultFields('receive') }), chaseMessage(base), 'the defaults: today\'s message');
     const items = [
       { number: '95501', description: 'Made-up consulting', supplier: 'Sample Ltd', amount: 10000, left: 4000, received: 6000, lastDate: '2026-11-28', lastBy: 'Anna SMITH' },
-      { number: '95502', description: 'Made-up licences', supplier: 'Sample Ltd', amount: 1250.5, left: 1250.5, received: 0, lastDate: '', lastBy: '' },
+      { number: '95502', description: 'Made-up licenses', supplier: 'Sample Ltd', amount: 1250.5, left: 1250.5, received: 0, lastDate: '', lastBy: '' },
     ];
     const all = chaseMessage({ ...base, items, fields: CHASE_FIELDS.receive.map((f) => f.key) }).text.split('\n');
     assert.deepEqual(all.slice(4, 6), [
       '• PO 95501 · Made-up consulting · Sample Ltd · €4,000.00 left to receive · €10,000.00 ordered · €6,000.00 received so far (60%) · last receipt on 28 Nov 2026 by Anna SMITH',
-      '• PO 95502 · Made-up licences · Sample Ltd · €1,250.50 left to receive · €1,250.50 ordered · €0.00 received so far (0%) · no receipt yet']);
+      '• PO 95502 · Made-up licenses · Sample Ltd · €1,250.50 left to receive · €1,250.50 ordered · €0.00 received so far (0%) · no receipt yet']);
     assert.deepEqual(all.slice(6, 9), ['', 'Total left to receive: €5,250.50', '']);
     // Supplier and amount left off, the deadline and the "nothing to receive" line too.
     const few = chaseMessage({ ...base, items, fields: ['number', 'description'] });
     assert.equal(few.subject, 'Receipts to enter in Talentia');
     assert.equal(few.text, ['Hello Anna,', '', 'Could you enter the receipts of these 2 purchase orders in Talentia?', '',
-      '• PO 95501 · Made-up consulting', '• PO 95502 · Made-up licences', '', 'Thank you!'].join('\n'));
+      '• PO 95501 · Made-up consulting', '• PO 95502 · Made-up licenses', '', 'Thank you!'].join('\n'));
     assert.ok(!few.html.includes('nothing to receive') && !few.html.includes('Sample'));
     // The description alone names a PO; nothing names it: the PO number comes back.
     assert.match(chaseMessage({ ...base, items, fields: ['description'] }).text, /\n• Made-up consulting\n/);

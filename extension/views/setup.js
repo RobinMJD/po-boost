@@ -243,7 +243,7 @@ export function openSetup({
     const way = (id, iconName, text, control) => h('div', { class: 'setup-way', 'data-testid': `setup-way-${id}` },
       h('span', { class: 'wl-icon' }, icon(iconName, { size: 18 })),
       h('div', { class: 'grow' }, h('b', null, t(`setup.${id}.title`)), h('p', { class: 'help' }, text)), control);
-    // The text itself is not shown: what it holds is (settings recognised, or their key asked for).
+    // The text itself is not shown: what it holds is (settings recognized, or their key asked for).
     const paste = h('textarea', {
       class: 'input setup-paste', id: 'setup-paste-text', rows: 2, spellcheck: 'false', autocomplete: 'off', 'data-testid': 'setup-paste', placeholder: t('cfg.pasteHere'), 'aria-label': t('setup.paste.title'), disabled: busy,
       onpaste: (e) => {
@@ -288,7 +288,7 @@ export function openSetup({
         h('summary', { 'data-testid': 'setup-other-toggle' }, icon('chevronRight', { size: 16 }), h('span', null, h('b', null, t('cfg.other')), ' ', h('span', { class: 'muted' }, t(using ? 'cfg.other.text' : 'cfg.other.textFirst')))),
         file, pasteWay,
         way('manual', 'edit', t('setup.manual.text'), h('button', { type: 'button', class: 'btn', 'data-testid': 'setup-choice-myself', disabled: busy, onclick: () => go('manual') }, t('setup.manual.btn'))),
-        // Only while PO Boost has no organization's settings: afterwards, Settings & help imports it.
+        // Only while PO Boost has no organization's settings: afterward, Settings & help imports it.
         using || beforeDemo ? null : way('restore', 'save', t(current?.demo ? 'setup.restore.textDemo' : 'setup.restore.text'),
           h('button', { type: 'button', class: 'btn', 'data-testid': 'setup-restore-btn', disabled: busy, onclick: current?.demo ? leaveDemo : backup.open }, icon('upload', { size: 16 }), t('setup.restore.btn')))),
       h('p', { class: 'wl-foot', 'data-testid': 'setup-foot' }, icon('info', { size: 14 }), h('span', null, t('setup.foot')), askNewLink(problems) ? null : contactButton(using, { testId: 'setup-contact', cls: 'link-btn', need: withoutLink(using) ? 'first' : 'other' })));
@@ -385,7 +385,7 @@ export function openSetup({
     await take(content, newSource('file', { label: file.name }));
   }
 
-  // Settings pasted (1.74): as large as a file may be. Recognised first (their name), then reviewed.
+  // Settings pasted (1.74): as large as a file may be. Recognized first (their name), then reviewed.
   async function loadText(value) {
     if (busy) return;
     otherOpen = true;
@@ -981,7 +981,7 @@ export function orgRows(s, { ids, before = null } = {}) {
       row(t(`org.f.receipts.${field}`), r[field] == null ? '—' : values[field](r[field]), `receipts-${field}`, { sub: true, changed: differs(JSON.stringify(r[field] ?? ''), JSON.stringify(b[field] ?? '')) });
     }
   }
-  // Budgets (1.80): how budget line IDs are recognised on PO lines.
+  // Budgets (1.80): how budget line IDs are recognized on PO lines.
   if (s.budgets || before?.budgets) {
     const g = s.budgets || {};
     const b = before?.budgets || {};

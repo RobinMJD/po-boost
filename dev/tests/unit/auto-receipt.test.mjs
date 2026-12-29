@@ -75,7 +75,7 @@ describe('POs received automatically (1.78)', () => {
     assert.equal(receivedPace({ amount: 12000, received: 12000, auto: true }, period, TODAY).status, 'done', 'received in full stays so');
   });
 
-  it('is never cancelled by hand, and a plan item on it is blocked with the plain reason', () => {
+  it('is never canceled by hand, and a plan item on it is blocked with the plain reason', () => {
     const row = { state: 'ok', latest: true, amount: 3000, invoiced: 0, invoices: [] };
     assert.deepEqual(cancellableOf(row, { order: auto }), { ok: false, reason: 'auto' });
     const plan = { month: '2026-11', generatedAt: '2026-11-18T07:30:00Z', closesOn: '2026-11-30', endsOn: '2026-11-30', importedAt: 0, name: 'plan.json', items: [

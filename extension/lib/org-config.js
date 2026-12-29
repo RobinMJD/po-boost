@@ -297,7 +297,7 @@ function vdocOf(raw, problems, insecure) {
     }
   }
   if (Object.values(out).some((v) => v == null)) return null;
-  // What PO Boost cannot do without: recognise the orders list, the end of the flow, and the tasks list when there is one.
+  // What PO Boost cannot do without: recognize the orders list, the end of the flow, and the tasks list when there is one.
   const needed = ['listTitle', 'sentState', ...(out.tasksBlock ? ['tasksTitle'] : [])].filter((k) => !out[k]);
   for (const k of needed) problems.push({ key: 'org.err.vdocLabel', path: `vdoc.${k}`, params: { field: k } });
   return needed.length ? null : out;
@@ -630,7 +630,7 @@ function scopeFrom(raw, fail) {
 export const companionOfSettings = (settings) => settings?.companion || null;
 export const companionFiles = (settings) => settings?.companion?.features?.fileExchange === true;
 // Whether a PO is in a service's scope (docs/organization-settings.md, 1.74): its supplier listed (no supplier listed:
-// nothing shared, data minimisation), and its company listed, or any company the user uses in PO Boost when none is
+// nothing shared, data minimization), and its company listed, or any company the user uses in PO Boost when none is
 // (no restriction).
 export function inCompanionScope(companion, company, supplier) {
   const scope = companion?.scope;
@@ -706,7 +706,7 @@ export const DEMO_INVOICE_LINKS = Object.freeze([Object.freeze({ name: 'Demo inv
 export const DEMO_ATTRIBUTES = Object.freeze({
   list: Object.freeze([
     { key: 'purchase-type', name: { en: 'Type of purchase', fr: 'Type d’achat' }, kind: 'list', values: [
-      { value: 'Licences', words: ['licence', 'license', 'subscription', 'abonnement'] },
+      { value: 'Licences', en: 'Licenses', words: ['licence', 'license', 'subscription', 'abonnement'] },
       { value: 'Consulting', fr: 'Conseil', words: ['audit', 'advice', 'expert'] },
       { value: 'Managed service', fr: 'Service managé', words: ['support', 'maintenance', 'run'] },
       { value: 'Hardware', fr: 'Matériel', words: ['laptop', 'server'] },

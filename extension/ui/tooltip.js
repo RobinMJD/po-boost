@@ -3,7 +3,7 @@
 // there is no room, always inside the window. The text is shown as text, never as HTML. Screen readers get the same
 // explanation from the field itself (aria-describedby), so this tooltip is hidden from them. Optional `data-tip-title`
 // and `data-tip-foot` add a heading and a closing line (text too); `data-tip-meta` a quieter line, `data-tip-advice` what
-// to do, set apart (1.61); `data-tip-tone` the colour of the state it explains (lifecycle tones); `data-tip-kind` a look
+// to do, set apart (1.61); `data-tip-tone` the color of the state it explains (lifecycle tones); `data-tip-kind` a look
 // (`note`: a user's text with its line breaks and indents as written; `rich`: a state explained in parts); `data-tip-delay`
 // (1.90) its own wait in ms before showing, for a button whose explanation should not get in the way of a quick click.
 import { h } from './dom.js';

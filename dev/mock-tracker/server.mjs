@@ -6,7 +6,7 @@
 // Tracker 0.30.0 (1.76, 1.76.1, its docs/po-boost-api.md): pages with a context (a person /team/<id>, a PO
 // /pos?po=<number>, a focused line &line=<Talentia line id>, the list /pos or /to-receive, none /own or another tab of
 // /pos), a hello on load and on each in-app arrival (pushState, a query change included), `none` after 3 s while a
-// context is not learnt (`contextDelay`), the plan for the offer's month filtered by person (each item that person's
+// context is not learned (`contextDelay`), the plan for the offer's month filtered by person (each item that person's
 // share: `<ref>/p/<12 hex>`), PO (and its company) or line, an ETag per month and filter, `validated`/`received`, 404
 // `not-found` out of scope, 400 `plan.filter-invalid` for another shape, the manifest's `user.firstName`.
 // Tracker 0.33.0 (1.77): the manifest's `features` (`finalReceipt`, scenario `finalReceipt`), `final` on acknowledgments
@@ -175,14 +175,14 @@ button.ghost{background:#fff;color:#2456d8}#setup{display:none}#log{font-size:13
   // The month the page's buttons show (the plan's: the month PO Boost receives now), carried by their offers.
   const month = ${JSON.stringify(state.plan?.month || new Date().toISOString().slice(0, 7))};
   document.getElementById('send-plan').onclick = () => { log('Sent to PO Boost…'); send('offer', { action: 'reviewPlan', month, scope: scopeNow() }); };
-  // An arrival (a load, or an in-app navigation): its context at once, or once learnt; 'none' after 3 s meanwhile.
+  // An arrival (a load, or an in-app navigation): its context at once, or once learned; 'none' after 3 s meanwhile.
   let arrival = 0;
   function arrive() {
     const mine = ++arrival;
     if (!DELAY) return hello();
-    setTimeout(() => { if (mine === arrival && !learnt) hello({ kind: 'none' }); }, 3000);
-    let learnt = false;
-    setTimeout(() => { if (mine === arrival) { learnt = true; hello(); } }, DELAY);
+    setTimeout(() => { if (mine === arrival && !learned) hello({ kind: 'none' }); }, 3000);
+    let learned = false;
+    setTimeout(() => { if (mine === arrival) { learned = true; hello(); } }, DELAY);
     return undefined;
   }
   // In-app navigation (as the tracker's single-page app): another page, the same load, a hello on arrival.

@@ -16,7 +16,8 @@ export const IMPORT_COLUMNS = Object.freeze({
   ]),
 });
 
-const fold = (s) => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9%]+/g, ' ').trim();
+// Templates filled before 1.99.0 head the column "Cost centre".
+const fold = (s) => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9%]+/g, ' ').replace(/\bcentre\b/g, 'center').trim();
 
 // [{ id, header, required, about, example }] in the user's language (`t`).
 export function templateColumns(kind, t) {

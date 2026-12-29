@@ -30,7 +30,7 @@ export function demoOrders(now = new Date()) {
       dateEngagement: daysAgo(80), dateValidation: daysAgo(78), dateReception: lastMonth(28), receptionBy: 'jdoe', montantFacture: '7200',
       texts: [{ name: 'Mission scope', text: 'Data platform migration, phase 2.\nWeekly status on Mondays.', from: daysAgo(78), at: now.getTime() - 78 * 86400000 }],
       lines: [{ libelle: 'Data Engineer - days', quantite: 27, prixUnitaire: 720, montantHT: 19440, montantReceptionne: 7200, quantiteReceptionne: 10 }] },
-    { numeroEngagement: '95975', libelle: 'Licences 2027 - collaboration suite', statusEngagement: '2', montantEngage: 12600, montantReception: 3150,
+    { numeroEngagement: '95975', libelle: 'Licenses 2027 - collaboration suite', statusEngagement: '2', montantEngage: 12600, montantReception: 3150,
       raisonSocialeTiers: 'FABRIKAM', libelleTiersCourt: 'FABRIKAM', fkFournisseur: 'SUP-TEST-3', dateEngagement: daysAgo(70), dateValidation: daysAgo(69), dateReception: thisMonth(3), receptionBy: 'jdoe', receipts: [{ amount: 3150, date: thisMonth(3), by: 'jdoe' }],
       lines: [{ libelle: 'Collaboration suite - users', quantite: 12, prixUnitaire: 1050, montantHT: 12600, montantReceptionne: 3150, quantiteReceptionne: 3 }] },
     { numeroEngagement: '95970', libelle: 'Run 2026 - Backup service', statusEngagement: '2', montantEngage: 40000, montantReception: 30000,
@@ -59,7 +59,7 @@ export function demoOrders(now = new Date()) {
     received({ numeroEngagement: '95946', libelle: 'PRJ-01003 - Firewall audit', montantEngage: 14500, montantFacture: 14500, ...CONTOSO,
       vdocInvoices: [{ number: 'INV-2026-0038', date: daysAgo(28), amount: 14500 }],
       dateEngagement: daysAgo(100), dateValidation: daysAgo(98), dateReception: daysAgo(30), lines: [{ libelle: 'Firewall audit - days', quantite: 10, prixUnitaire: 1450, montantHT: 14500 }] }),
-    received({ numeroEngagement: '95938', libelle: 'Licences - design tools', montantEngage: 6200, montantFacture: 6200, ...FABRIKAM, isSolde: 'true', dateSolde: daysAgo(15),
+    received({ numeroEngagement: '95938', libelle: 'Licenses - design tools', montantEngage: 6200, montantFacture: 6200, ...FABRIKAM, isSolde: 'true', dateSolde: daysAgo(15),
       vdocInvoices: [{ number: 'INV-2026-0021', date: daysAgo(48), amount: 6200, paid: daysAgo(20) }],
       dateEngagement: daysAgo(90), dateValidation: daysAgo(89), dateReception: daysAgo(50), lines: [{ libelle: 'Design tools - users', quantite: 8, prixUnitaire: 775, montantHT: 6200 }] }),
     { numeroEngagement: '95921', libelle: 'PRJ-01001 - Data Analyst - B. LEROY', statusEngagement: '2', montantEngage: 21600, montantReception: 16200,
@@ -97,7 +97,7 @@ export function demoOrders(now = new Date()) {
 }
 
 // Two POs with an owner text (1.66, lib/owner.js): one as PO Boost wrote it (verified: the PO is Jane ROE's), one edited by
-// hand in Talentia afterwards (its name changed: not verified, ignored for the owner). Signed for `company` (the demo
+// hand in Talentia afterward (its name changed: not verified, ignored for the owner). Signed for `company` (the demo
 // POs' own, lib/demo/data.js COMPANIES[0]); added to `orders` (demoOrders') in place.
 export async function withDemoOwners(orders, { company, now = new Date() } = {}) {
   const daysAgo = (n) => todayIso(new Date(now.getTime() - n * 86400000));
@@ -175,7 +175,7 @@ export async function withDemoLinks(orders, { company, now = new Date() } = {}) 
 }
 
 // Attributes on some POs (1.97, lib/po-attributes.js), written as PO Boost writes them, by several people: one with an
-// attribute a colleague added (no organization has it), and one edited by hand in Talentia afterwards (not verified). The
+// attribute a colleague added (no organization has it), and one edited by hand in Talentia afterward (not verified). The
 // others have none: their descriptions give suggestions. Signed for `company`; added to
 // `orders` in place.
 const TYPE = { key: 'purchase-type', kind: 'list', name: { en: 'Type of purchase', fr: 'Type d’achat' } };

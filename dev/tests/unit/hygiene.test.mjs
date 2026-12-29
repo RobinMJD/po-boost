@@ -87,6 +87,47 @@ describe('data hygiene', () => {
   });
 });
 
+describe('US English', () => {
+  // The spellings that had crept in; French text, code identifiers and stored values are not English text.
+  const UK = /\b(cancell(?:ed|ing)|centres?|organis(?:e|es|ed|ing|ations?|ers?)|colou?r(?<=our)(?:s|ed|ful)?|licences?|favourites?|behaviour|honour(?:s|ed)?|neighbour\w*|synchronis\w*|recognis(?:e|es|ed|ing)|initialis(?:e|es|ed|ing)|analys(?:ed|ing)|analyse|grey(?:s|ed)?|dialogues?|catalogues?|programmes?|labell(?:ed|ing)|travell(?:ed|ing|er)|minimis\w*|maximis\w*|optimis\w*|normalis\w*|summaris\w*|authoris\w*|customis\w*|prioritis\w*|learnt|whilst|amongst|towards|acknowledgement|artefact|judgement)\b/gi;
+  // Kept on purpose: stored or exchanged values, names in code, both spellings accepted from a file or a search, French.
+  const ALLOWED = [
+    /['"`]cancelled['"`]/g, // the saved and exchanged outcome
+    /['"`]cancelling['"`]/g, // a receipt row's state
+    /["'`]Licences["'`]|\[purchase-type, list\] : Licences/g, // a saved attribute value, shown as "Licenses"
+    /"licence"/g, // a word an attribute value is matched by
+    /licence or license/g, // the guide's example of a pattern matching both
+    /aria-labelledby|x-cost-centre|setup-recognised|bb-link-centres/g,
+    /\b(?:recognised|analyse|realisation|cancelled|centres?|licences?|colour)\b(?=['"]?:)|\.\s?(?:cancelled|analyse|centres)\b/g, // keys
+    /Centre de co[uû]ts?|de l[’']organisation/g, // French
+    /"Cost centre"/g, // the heading of templates filled before 1.99.0, still read
+  ];
+  const clean = (line) => ALLOWED.reduce((s, rx) => s.replace(rx, ''), line);
+
+  it('stays in the English text, comments and test descriptions', async () => {
+    const found = [];
+    const check = (where, line) => {
+      for (const m of clean(line).matchAll(UK)) found.push(`${where}: ${m[0]}`);
+    };
+    const { _dictionaries } = await import('../../../extension/lib/i18n.js');
+    for (const [key, value] of Object.entries(_dictionaries.en)) check(key, String(value));
+    const files = ['CHANGELOG.md', 'SECURITY.md', 'store', ...SCANNED].filter((r) => existsSync(path.join(PROJECT, r))).flatMap((r) => [...walk(r)]);
+    for (const rel of new Set(files)) {
+      if (BINARY.test(rel) || /hygiene\.test\.mjs$|guide-fr\.js$|fr-FR\.md$/.test(rel)) continue;
+      const code = /\.(m?js|css|html)$/.test(rel) && !rel.endsWith('guide-en.js');
+      let french = false;
+      readFileSync(path.join(PROJECT, rel), 'utf8').split('\n').forEach((line, i) => {
+        if (rel.endsWith('.md') && line.startsWith('## ')) french = /^## (En français|Français)/.test(line);
+        if (french) return;
+        // Code: its comments and test descriptions (the rest holds names and French dictionaries).
+        const text = code ? (/(?:^\s*(?:\/\/|\/\*|\*)|\s\/\/ )(.*)|^\s*(?:describe|it|test)\((['"`].*?['"`]),/.exec(line)?.slice(1).find(Boolean) ?? '') : line;
+        if (text) check(`${rel}:${i + 1}`, text);
+      });
+    }
+    assert.deepEqual(found, []);
+  });
+});
+
 describe('styles', () => {
   // The rule names them (never `*`, which slows every change of a page: 1.98): one added must be named too.
   it('stops every endless animation of the page behind a dialog', () => {

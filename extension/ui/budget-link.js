@@ -14,7 +14,7 @@ import { budgetFormats, budgetYears, editBudgetLine, lineWords, percentText } fr
 const poLabel = (it) => t('bb.po', { n: it.number });
 export const lineValue = (line) => ({ code: line.id, label: line.name || t('bb.noName') });
 
-// A field to pick a budget line in, by its ID, name or cost centre.
+// A field to pick a budget line in, by its ID, name or cost center.
 export function budgetLinePicker(ctx, { value = null, onChange, testId, disabled = false } = {}) {
   return createCombobox({
     label: t('bb.line'), placeholder: t('bb.pick'), testId, disabled, value: value ? lineValue(value) : null, leadingIcon: 'search',

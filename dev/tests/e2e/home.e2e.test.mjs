@@ -94,7 +94,7 @@ test('the role chosen at the first start: a user who monitors sees what they fol
   await tag.dblclick();
   await app.getByText('Reload PO Boost from its files?').waitFor();
   await app.getByTestId('confirm-cancel').click();
-  assert.equal(await app.evaluate(async () => Object.keys(await chrome.storage.local.get('reloadReopen')).length), 0, 'cancelled: nothing asked of the background');
+  assert.equal(await app.evaluate(async () => Object.keys(await chrome.storage.local.get('reloadReopen')).length), 0, 'canceled: nothing asked of the background');
   assert.equal(await app.evaluate(() => document.documentElement.dataset.install), 'local', 'still here');
   if (shots) {
     await mkdir(shots, { recursive: true });

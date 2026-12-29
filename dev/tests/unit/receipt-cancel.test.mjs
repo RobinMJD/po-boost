@@ -2,7 +2,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { settledCancel, SETTLE_AFTER_MS } from '../../../extension/ui/receipt-history.js';
 
-// A cancellation PO Boost could not confirm (1.64.4): settled only by what Talentia's history and list say afterwards.
+// A cancellation PO Boost could not confirm (1.64.4): settled only by what Talentia's history and list say afterward.
 describe('receipts: a cancellation not confirmed, settled by a later read (1.64.4)', () => {
   const at = Date.UTC(2026, 11, 7, 9);
   const entry = {
@@ -15,12 +15,12 @@ describe('receipts: a cancellation not confirmed, settled by a later read (1.64.
   const kept = historyOf(receipts(['2026-11-20', 1440], ['2026-12-07', 1440]));
   const gone = historyOf(receipts(['2026-11-20', 1440]));
 
-  it('cancelled when what Talentia keeps went down by exactly the receipt\'s amount', () => {
+  it('canceled when what Talentia keeps went down by exactly the receipt\'s amount', () => {
     const done = settledCancel(entry, { history: gone, order: order('2026-11-20', 'adam'), readAt: at + 10000 });
     assert.deepEqual([done.outcome, done.after, done.amount, done.checkedAt, done.id], ['cancelled', 1440, 1440, at + 10000, 'c_1']);
   });
 
-  it('not cancelled only when read long enough after, the receipt still Talentia\'s latest and nothing else changed', () => {
+  it('not canceled only when read long enough after, the receipt still Talentia\'s latest and nothing else changed', () => {
     const now = order('2026-12-07', 'jdoe');
     assert.equal(settledCancel(entry, { history: kept, order: now, readAt: at + 60000 }), null, 'Talentia may still be taking it back');
     const done = settledCancel(entry, { history: kept, order: now, readAt: at + 2000 + SETTLE_AFTER_MS });

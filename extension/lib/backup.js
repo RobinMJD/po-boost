@@ -310,7 +310,7 @@ export function buildBackup(stored, { appVersion = '', language = 'en', now = Da
     drafts: readable(drafts, (x, w) => readDraft(x, w, now), 'drafts', check),
     sentPurchaseOrders: readable(sends, (x, w) => readSent(x, w, now), 'sent', check),
     poMarks: marks || { hash: FINGERPRINT, salt: newSalt(), tags: [], items: [] },
-    // The user's budget lines (1.93, Budgets): IDs, names, cost centres, amounts by fiscal year; and the POs linked to them by
+    // The user's budget lines (1.93, Budgets): IDs, names, cost centers, amounts by fiscal year; and the POs linked to them by
     // hand. Backups before 1.93 have `budgetLines` and `budgetFile` instead: still read.
     ...(bookOf(stored[BOOK_KEYS.book]).lines.length ? { budgetBook: bookForFile(stored[BOOK_KEYS.book]) } : {}),
     ...(Object.keys(linksOf(stored[BOOK_KEYS.links]).pos).length ? { budgetLinks: linksForFile(stored[BOOK_KEYS.links]) } : {}),

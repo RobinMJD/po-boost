@@ -160,7 +160,7 @@ export const removeTag = (marks, order, tagId, now = Date.now()) => withEntry(ma
 
 export const newTagId = () => `g_${globalThis.crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
 
-// A new tag (its colour: the first one no tag has yet), as { marks, tag }; `tag` null when the name cannot be used or
+// A new tag (its color: the first one no tag has yet), as { marks, tag }; `tag` null when the name cannot be used or
 // the tags are full. A name already used gives that tag.
 export function createTag(marks, name, { id = newTagId() } = {}) {
   const existing = marks.tags.find((tg) => sameName(tg.name, name));

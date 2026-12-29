@@ -6,7 +6,7 @@ import {
 import { withLinks } from '../../../extension/lib/budget-book.js';
 import { lineRefOf } from '../../../extension/lib/budget-ledger.js';
 import { buildXlsx } from '../../../extension/lib/xlsx.js';
-import { IMPORT_COLUMNS, templateColumns, templateCsv, templateXlsx } from '../../../extension/lib/budget-templates.js';
+import { IMPORT_COLUMNS, templateColumns, templateCsv, templateMapping, templateXlsx } from '../../../extension/lib/budget-templates.js';
 import { csvFormatOf } from '../../../extension/lib/csv.js';
 import { _dictionaries } from '../../../extension/lib/i18n.js';
 import { ENCODINGS, decodeBytes } from '../../../extension/lib/text-encoding.js';
@@ -74,7 +74,7 @@ describe('budget files: what importing lines would change', () => {
     assert.deepEqual([again.added.length, again.changed.length, again.same.length], [0, 0, 2]);
   });
 
-  it('an empty cell never erases; a line not in the file stays; only the cost centres kept', () => {
+  it('an empty cell never erases; a line not in the file stays; only the cost centers kept', () => {
     const now = book({ id: 'bl_10002', name: 'Old name', years: { 2026: { budget: 1500, forecast: 1700 }, 2025: { budget: 3, forecast: null } }, rule: { dim: 'all' } }, { id: 'MINE' });
     const plan = planLines(table, mapping, { book: now, fy: 2026, costCenters: new Set(['CC-TEST-2']) });
     assert.deepEqual(plan.changed[0].changes, [{ field: 'name', from: 'Old name', to: 'Build' }, { field: 'costCenter', from: '', to: 'CC-TEST-2' }, { field: 'budget', year: 2026, from: 1500, to: 2000 }]);
@@ -90,9 +90,14 @@ describe('budget files: what importing lines would change', () => {
     assert.deepEqual(plan.skipped.map((x) => x.reason), ['year']);
   });
 
+  it('a template filled under the old heading "Cost centre" is still read by its headings', () => {
+    const old = tableOf('Budget ID;Name;Cost centre;Fiscal year;Budget;Forecast\nBL-1;Run;CC-TEST;2026;10;12');
+    assert.deepEqual(templateMapping(old, 'lines'), { id: 0, name: 1, costCenter: 2, year: 3, budget: 4, forecast: 5 });
+  });
+
   it('what it exports, it imports back unchanged', () => {
     const mine = book({ id: 'BL-1', name: 'Run', costCenter: 'CC-TEST', years: { 2025: { budget: 1, forecast: null }, 2026: { budget: 2, forecast: 3 } } }, { id: 'BL-2' });
-    const x = linesTable(mine, { t: (key) => ({ 'bb.x.id': 'Budget ID', 'bb.x.name': 'Name', 'bb.x.costCenter': 'Cost centre', 'bb.x.year': 'Year', 'bb.x.budget': 'Budget', 'bb.x.forecast': 'Forecast' })[key], name: 'x' });
+    const x = linesTable(mine, { t: (key) => ({ 'bb.x.id': 'Budget ID', 'bb.x.name': 'Name', 'bb.x.costCenter': 'Cost center', 'bb.x.year': 'Year', 'bb.x.budget': 'Budget', 'bb.x.forecast': 'Forecast' })[key], name: 'x' });
     const csv = tableOf([x.columns.map((c) => c.header).join(';'), ...x.rows.map((r) => r.map((v) => v ?? '').join(';'))].join('\n'));
     const mapping2 = guessLineMapping(csv);
     assert.deepEqual(mapping2, { id: 0, name: 1, costCenter: 2, year: 3, budget: 4, forecast: 5 });
@@ -150,7 +155,7 @@ describe('budget files: the empty templates to start from', () => {
 });
 
 describe('budget files: CSV separators and encodings', () => {
-  // The bytes a program writes `text` with: a legacy encoding is the decoder's table read backwards.
+  // The bytes a program writes `text` with: a legacy encoding is the decoder's table read backward.
   function encode(text, encoding) {
     if (encoding === 'utf-8') return bytes(text);
     if (encoding.startsWith('utf-16')) {

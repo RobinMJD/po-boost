@@ -40,7 +40,7 @@ describe('VDoc budget figures (1.93.1)', () => {
 });
 
 describe('VDoc signed out and tasks (2026-11-27 capture)', () => {
-  it('recognises VDoc\'s answer to a signed-out browser, and only that', () => {
+  it('recognizes VDoc\'s answer to a signed-out browser, and only that', () => {
     assert.equal(isVdocSignInPage(renderVdocSignedOut()), true);
     for (const page of [renderVdocList({ origin: ORIGIN, orders: [order('96001', '8')] }), renderVdocOtherPage({ origin: ORIGIN }), renderVdocDocument({ origin: ORIGIN, order: order('96001', '8') })]) {
       assert.equal(isVdocSignInPage(page), false);

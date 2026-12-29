@@ -15,7 +15,7 @@ async function rejection(promise) {
 }
 
 describe('a page or data read from Talentia or VDoc', () => {
-  it('is never read past its limit: refused from its declared length, or cancelled as it streams', async () => {
+  it('is never read past its limit: refused from its declared length, or canceled as it streams', async () => {
     let cancelled = false;
     const respond = {
       declared: () => new Response('<html></html>', { headers: { 'content-type': 'text/html', 'content-length': '5000' } }),

@@ -125,7 +125,7 @@ test('an owner picked by searching the list, saved in Talentia once said for eve
   assert.match(await dialog.getByTestId('owner-option').first().innerText(), /John DOE\s+jdoe\s+you · current owner/);
   assert.match(await dialog.getByTestId('owner-option').nth(1).innerText(), /Anna SMITH\s+asmith\s+requester of 1 PO/);
   assert.deepEqual(await saveState(dialog), ['Save in Talentia', true]);
-  assert.equal(await dialog.getByTestId('owner-login').isDisabled(), true, 'greyed until someone not in the list is asked for');
+  assert.equal(await dialog.getByTestId('owner-login').isDisabled(), true, 'grayed until someone not in the list is asked for');
   assert.equal(await dialog.getByTestId('owner-name').isDisabled(), true);
   assert.equal(await dialog.getByTestId('owner-people-count').innerText(), '3 people from Talentia\'s lists');
   assert.equal(await dialog.getByTestId('owner-shared-warning').innerText(), 'Saved as a text of PO 97401 in Talentia: everyone who opens the PO reads it, and every PO Boost user sees this owner.');
@@ -140,7 +140,7 @@ test('an owner picked by searching the list, saved in Talentia once said for eve
   await dialog.getByTestId('owner-option').first().click();
   assert.deepEqual(await options(dialog), [['asmith', 'true']]);
   assert.deepEqual([await dialog.getByTestId('owner-login').inputValue(), await dialog.getByTestId('owner-name').inputValue(), await dialog.getByTestId('owner-login').isDisabled()],
-    ['asmith', 'Anna SMITH', true], 'filled, still greyed');
+    ['asmith', 'Anna SMITH', true], 'filled, still grayed');
   assert.deepEqual(await saveState(dialog), ['Save in Talentia', false]);
   await dialog.getByTestId('owner-search').fill('');
   assert.deepEqual(await auditUi('owner-dialog'), [], 'the owner dialog');

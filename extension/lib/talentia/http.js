@@ -71,13 +71,13 @@ const ACCEPT = {
 // (default for any other method): never followed, so a request and its body never go on to another address. A refused
 // redirect is, for a `write`, an outcome nobody knows (outcome 'unknown': reconcile through reads), else a session
 // ended or a request refused (signed out).
-// A file read (`binary`) is never kept past `maxBytes` (1.47.1): a larger answer is cancelled as it comes.
+// A file read (`binary`) is never kept past `maxBytes` (1.47.1): a larger answer is canceled as it comes.
 export const MAX_BINARY_BYTES = 100 * 1024 * 1024;
 // Nor any other answer past `maxTextBytes` (1.64.4): Talentia's and VDoc's pages and data are far smaller.
 export const MAX_TEXT_BYTES = 20 * 1024 * 1024;
 
 // The body of `res`, as a Blob of at most `max` bytes; null when it is larger (said by Content-Length, or found while
-// reading: the rest is cancelled).
+// reading: the rest is canceled).
 async function cappedBlob(res, max) {
   const declared = Number(res.headers.get('content-length'));
   if (Number.isFinite(declared) && declared > max) {
@@ -175,7 +175,7 @@ export function createTransport({ baseUrl, fetchImpl, log = () => {}, name = 'Ta
         await res.body?.cancel?.().catch(() => {});
         text = '';
       } else if (binary) {
-        // A file: its bytes; a page (an error, the sign-in page) is still read as text to be recognised.
+        // A file: its bytes; a page (an error, the sign-in page) is still read as text to be recognized.
         blob = await cappedBlob(res, maxBytes);
         if (!blob) tooLarge = maxBytes;
         text = blob && /^(text\/html|application\/xhtml)/i.test(res.headers.get('content-type') || '') ? await blob.text() : '';

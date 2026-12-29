@@ -69,7 +69,7 @@ function paintChip(ctx) {
 }
 
 // The export, its dialog open. `onDoc(doc, m, textOut)` (1.75): the document made, handed over in a dialog instead of
-// saved (sent to the service), `onEnd(status)`: the job over without it (cancelled, stopped or failed). `service`: the
+// saved (sent to the service), `onEnd(status)`: the job over without it (canceled, stopped or failed). `service`: the
 // service it is for (its scope and invoices, never another's). `schema`: the export schema (a file: EXPORT_SCHEMA).
 // Asked while another job runs: the user's own click shows it; a service's request is turned down (said).
 // `onProgress(p)` (1.82): each step of the reading ({ done, total, … }). `ask` (1.82, a scoped snapshot): only these

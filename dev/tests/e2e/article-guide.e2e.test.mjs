@@ -50,7 +50,7 @@ async function itemOptions(query, expected) {
   assert.deepEqual(await codes(), expected);
 }
 
-// What every page must hold: buttons typed and named, ids once, fields labelled.
+// What every page must hold: buttons typed and named, ids once, fields labeled.
 function auditUi() {
   return app.evaluate(() => {
     const problems = [];

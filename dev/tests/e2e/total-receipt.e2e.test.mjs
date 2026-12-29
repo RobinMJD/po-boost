@@ -129,17 +129,17 @@ test('Receive\'s menu offers Receive everything left, and Receive the lock, only
   assert.deepEqual(scriptErrors, []);
 });
 
-test('Receive everything left (1.77.1): a plain confirmation, that it can still be cancelled until Finance closes the month; Cancel sends nothing', async () => {
+test('Receive everything left (1.77.1): a plain confirmation, that it can still be canceled until Finance closes the month; Cancel sends nothing', async () => {
   const page = await openPo('97811');
   await page.getByTestId('po-receive-more').click();
   assert.equal(await app.getByTestId('po-receive-more-total').getAttribute('title') ?? await app.getByTestId('po-receive-more-total').getAttribute('data-tip'),
-    'One receipt of everything not received yet (Talentia: Réception totale). It can still be cancelled until Finance closes the current month.');
+    'One receipt of everything not received yet (Talentia: Réception totale). It can still be canceled until Finance closes the current month.');
   await app.getByTestId('po-receive-more-total').click();
   const dialog = app.getByTestId('total-dialog');
   await dialog.getByTestId('total-confirm').waitFor({ timeout: 20000 });
   assert.equal(await dialog.locator('h2').innerText(), 'Receive everything left on PO 97811');
   assert.equal(await dialog.getByTestId('total-what').innerText(),
-    `Receive everything left on PO 97811: €32,725.00 of €80,750.00 (41%), dated ${today}. It can still be cancelled until Finance closes the current month.`);
+    `Receive everything left on PO 97811: €32,725.00 of €80,750.00 (41%), dated ${today}. It can still be canceled until Finance closes the current month.`);
   // Plain: no red or amber, no box to tick, no number to type, no year-end or money note.
   assert.equal(await dialog.locator('.banner.bad, .banner.warn, .btn.danger, input[type="checkbox"]').count(), 0);
   assert.doesNotMatch(await dialog.innerText(), /cannot be undone|no coming back|budget|Type the PO/i);
@@ -163,7 +163,7 @@ test('Receive everything left (1.77.1): a plain confirmation, that it can still 
   assert.deepEqual(scriptErrors, []);
 });
 
-test('a changed amount stops before posting; confirmed as shown: received in full; then cancelled as any latest receipt, and received in full again', async () => {
+test('a changed amount stops before posting; confirmed as shown: received in full; then canceled as any latest receipt, and received in full again', async () => {
   const run = async () => {
     const page = await openPo('97811');
     await page.getByTestId('po-receive-more').click();
@@ -188,7 +188,7 @@ test('a changed amount stops before posting; confirmed as shown: received in ful
   ({ page, dialog } = await run());
   const done = dialog.getByTestId('total-done');
   await done.waitFor({ timeout: 60000 });
-  assert.match(await done.innerText(), new RegExp(`^Received in full on ${today}: €32,725\\.00 received\\.\\s+It can still be cancelled until Finance closes the current month: the PO's Receipts → Cancel receipt\\.$`));
+  assert.match(await done.innerText(), new RegExp(`^Received in full on ${today}: €32,725\\.00 received\\.\\s+It can still be canceled until Finance closes the current month: the PO's Receipts → Cancel receipt\\.$`));
   assert.equal(posts(), 1, 'one post');
   await shot('v177-result');
   await dialog.getByTestId('total-cancel').click();
@@ -198,7 +198,7 @@ test('a changed amount stops before posting; confirmed as shown: received in ful
   await again.locator('.pd[data-stage="closed"]').waitFor({ timeout: 30000 });
   const mockRow = mock.state.orders.find((o) => o.raw.numeroEngagement === '97811').raw;
   assert.deepEqual([mockRow.montantReception, mockRow.statusEngagement, String(mockRow.isBloque)], [80750, '3', 'false']);
-  // Its receipts: the receipt of everything left offered for cancelling, as Talentia's menu offers it (observed 2026-12-15).
+  // Its receipts: the receipt of everything left offered for canceling, as Talentia's menu offers it (observed 2026-12-15).
   await again.getByTestId('pd-tab-receipts').click();
   const receipts = again.getByTestId('po-receipts');
   await receipts.getByTestId('rh-cancel').waitFor({ timeout: 30000 });
@@ -260,8 +260,8 @@ test('lock after receipt (1.77.1): an option of Receive; ticked, what it release
   assert.equal(await section.getAttribute('data-po'), '97812');
   assert.match(await section.getAttribute('class'), /\bbad\b/);
   assert.equal(await section.locator('p').first().innerText(),
-    'PO 97812 will be locked after this receipt: 22.5 days / €19,125.00 not received is released from its budget, nothing more can be received on it, and this receipt can\'t be cancelled.');
-  assert.deepEqual(await section.locator('strong').allInnerTexts(), ['22.5 days / €19,125.00 not received is released from its budget', 'this receipt can\'t be cancelled']);
+    'PO 97812 will be locked after this receipt: 22.5 days / €19,125.00 not received is released from its budget, nothing more can be received on it, and this receipt can\'t be canceled.');
+  assert.deepEqual(await section.locator('strong').allInnerTexts(), ['22.5 days / €19,125.00 not received is released from its budget', 'this receipt can\'t be canceled']);
   assert.match(await section.innerText(), /Lock only if nothing more will come on this PO, e\.g\. a new PO replaces it\.\s+Lock PO 97812: nothing more will be received on it$/);
   assert.doesNotMatch(await confirm.innerText(), /Type the PO|fiscal year/i);
   await until(async () => (await app.evaluate(() => document.activeElement?.dataset.testid)) === 'lock-cancel', { what: 'Cancel has the focus' });
@@ -298,7 +298,7 @@ test('lock after receipt (1.77.1): an option of Receive; ticked, what it release
   const receipts = again.getByTestId('po-receipts');
   await receipts.getByTestId('rh-final').first().waitFor({ timeout: 30000 });
   assert.equal(await receipts.getByTestId('rh-final').first().innerText(), 'Locked');
-  assert.equal(await receipts.locator('button[data-testid^="rh-"]').count(), 0, 'no cancel action, not even greyed');
+  assert.equal(await receipts.locator('button[data-testid^="rh-"]').count(), 0, 'no cancel action, not even grayed');
   await closePo(again);
   await app.getByTestId('stage-active').click();
   await until(async () => (await activeRow('97812').count()) === 0, { what: 'out of Active' });

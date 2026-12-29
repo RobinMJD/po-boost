@@ -94,7 +94,7 @@ const lastText = (life) => (['due', 'notRequired', 'missing', 'received'].includ
 const SO_FAR = new Set(['lc.hint.due', 'lc.hint.dueYearEnd', 'lc.hint.overdue', 'lc.hint.received', 'lc.hint.notRequired']);
 const soFarText = (life) => (SO_FAR.has(life?.hint?.key) && life.hint.params.amount != null ? t('lc.hint.soFar', shown(life.hint.params)) : '');
 
-// A cell's tooltip (ui/tooltip.js), laid out (1.61): the state as its title, in its colour; what it means; its latest
+// A cell's tooltip (ui/tooltip.js), laid out (1.61): the state as its title, in its color; what it means; its latest
 // receipt, quieter; what to do, set apart. Or `text` as it is (an approval's levels). Returns all of it in one text, for
 // screen readers.
 const TIP_PARTS = ['tipTitle', 'tipMeta', 'tipAdvice', 'tipTone', 'tipKind'];

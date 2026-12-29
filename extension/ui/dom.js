@@ -1,4 +1,4 @@
-// Tiny DOM helpers and the icon set (paths adapted from Feather Icons, MIT licence).
+// Tiny DOM helpers and the icon set (paths adapted from Feather Icons, MIT license).
 import { afterList } from './list-panel.js';
 
 export function h(tag, props, ...children) {

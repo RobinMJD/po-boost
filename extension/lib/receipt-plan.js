@@ -19,7 +19,7 @@ export function parseQuantity(text, lang, { amount = false } = {}) {
   return { qty };
 }
 
-// A line received by its amount, not a quantity: quantity 0, an amount (licences, fixed-price work: Talentia then opens
+// A line received by its amount, not a quantity: quantity 0, an amount (licenses, fixed-price work: Talentia then opens
 // the amount received, observed 2026-11-28).
 export const byAmountLine = (l) => !(Number(l?.quantity) > 0) && Number(l?.amount) > 0;
 

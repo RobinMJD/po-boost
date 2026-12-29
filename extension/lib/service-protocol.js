@@ -442,7 +442,7 @@ export function actionsAllowed(manifest, allowed) {
 export const actionOf = (manifest, kind, allowed) => actionsAllowed(manifest, allowed).find((a) => a.kind === kind) || null;
 
 // Whether the service takes a snapshot for a part of its list (1.82: `"scopedSnapshot"` among its features): a page's
-// offer scoped to a PO or a person is then honoured, written in export schema 1.4. Never otherwise.
+// offer scoped to a PO or a person is then honored, written in export schema 1.4. Never otherwise.
 export const takesScopedSnapshot = (manifest) => Array.isArray(manifest?.features) && manifest.features.includes('scopedSnapshot');
 
 // An `openPage` action for a PO (1.82: `{ poNumber: "{po}", company: "{company}" }`): its address on `origin`, the
@@ -678,7 +678,7 @@ export function answerProblem(answer) {
   if (code === 'poboost.schema-invalid') return { key: 'svc.err.schema', code };
   // The service knows the PO is received automatically by Talentia (tracker 0.35.1, 1.79): said, never sent again.
   if (code === 'po.auto-receipt') return { key: 'svc.err.autoKnown', code };
-  // Final receipts (tracker 0.33.0, 1.77): the PO already closed there, a final receipt never cancelled, its details
+  // Final receipts (tracker 0.33.0, 1.77): the PO already closed there, a final receipt never canceled, its details
   // refused, a receipt recorded final acknowledged without it. Their arguments said only when they look as they should.
   const args = isMap(answer.json?.args) ? answer.json.args : isMap(answer.json) ? answer.json : {};
   const arg = (k, re) => (re.test(String(args[k] ?? '')) ? String(args[k]) : '—');

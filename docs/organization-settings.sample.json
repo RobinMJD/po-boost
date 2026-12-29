@@ -90,7 +90,7 @@
         "name": { "en": "Type of purchase", "fr": "Type d'achat" },
         "kind": "list",
         "values": [
-          { "value": "Licences", "words": ["licence", "license", "subscription", "abonnement"] },
+          { "value": "Licences", "en": "Licenses", "words": ["licence", "license", "subscription", "abonnement"] },
           { "value": "Consulting", "fr": "Conseil", "words": ["audit"] },
           { "value": "Managed service", "fr": "Service managé", "words": ["support", "maintenance"] },
           { "value": "Hardware", "fr": "Matériel" }

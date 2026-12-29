@@ -1,6 +1,6 @@
 // A PO's attributes in Talentia (1.97, lib/attribute-defs.js says what an attribute and its value are): signed texts on
 // the PO, readable in Talentia without PO Boost, one attribute a line with its name, its key, its kind and its value:
-//   Type d'achat / Type of purchase [purchase-type, list] : Licences
+//   Type d'achat / Type of purchase [purchase-type, list] : Licenses
 //   Période / Period [period, period] : 2026 Q4 - 2027 Q1
 //   Défini par / Set by : John DOE (jdoe), 2026-12-28
 //   Géré par PO Boost : ... / Managed by PO Boost: ...

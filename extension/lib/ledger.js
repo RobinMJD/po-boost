@@ -31,7 +31,7 @@ export const ledgerKey = poKey;
 export const ledgerOf = (stored) => (isMap(stored?.pos) ? stored.pos : {});
 
 // What the ledger keeps of a PO, from its row in Talentia's lists (lib/talentia/engde.js normalizeOrderRow, `mine` from
-// mergeOrderLists, as its owner says it since 1.66: lib/owner.js tagOwners). Cost centre and project are the PO's first
+// mergeOrderLists, as its owner says it since 1.66: lib/owner.js tagOwners). Cost center and project are the PO's first
 // two analytics axes. Read from the lists of POs received in full or closed (its `source`, 1.65): which one (`listedAs`),
 // and since when it is closed (`closedOn`, Talentia's dateSolde).
 export function ledgerValues(o) {
@@ -72,7 +72,7 @@ export function fullListCut(stored, company) {
   return cut.length > 0 && scopeCompanies(company).some((c) => cut.includes(c));
 }
 // The first receipt PO Boost saw of a PO (1.66, its lead times): the earliest of its lists' last receipt days; none once
-// nothing is received (its receipts cancelled). Missing (kept before 1.66): not known.
+// nothing is received (its receipts canceled). Missing (kept before 1.66): not known.
 const firstReceiptOf = (old, values) => {
   if (!(values.received > 0)) return '';
   const known = isoDay(old?.firstReceipt);

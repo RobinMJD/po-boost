@@ -151,7 +151,7 @@ export function renderHome(ctx, root) {
       you = ctx.vdoc?.enabled && ctx.vdoc.state.status === 'ok' ? lives.filter(({ show }) => show.has('you')).length : null;
       const dues = lives.filter(({ o, show }) => mine(o) && show.has('due'));
       due = dues.length;
-      // In the colour of the most pressing (1.57): green at the start of the month, then yellow, orange, red.
+      // In the color of the most pressing (1.57): green at the start of the month, then yellow, orange, red.
       dueTone = ['bad', 'warn', 'caution', 'ok'].find((tone) => dues.some(({ life }) => life.tone === tone)) || 'warn';
       missing = lives.filter(({ o, life }) => mine(o) && life.month === 'missing').length;
       const active = new Set(lives.filter(({ o, life }) => mine(o) && stageOf(life) === 'active').map(({ o }) => o));

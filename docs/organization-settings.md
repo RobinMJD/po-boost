@@ -9,7 +9,7 @@ At first start, and from *Settings & help → Organization → Add or replace se
 1. **Settings**: the **configuration link** (`https://`), the main way. Under **Other ways**: a file, copied text (512 KB at most each), or the addresses typed in. Encrypted settings, wherever they come from, ask for their key next.
 2. **Check**: the organization and revision, whether the settings are encrypted and signed and whether they update by themselves, the addresses used, what turns on (first start) or what changes, with every value folded under *All the details*. Then **Start** (first start), **Apply** or **Keep current** (Settings & help).
 
-With settings in use, the review offers **Replace all** or **Add on top** for whole settings; settings holding only some parts (a service's, say) are always added on top. PO Boost never shows the settings' raw text: pasted text says what was recognised, or what is wrong.
+With settings in use, the review offers **Replace all** or **Add on top** for whole settings; settings holding only some parts (a service's, say) are always added on top. PO Boost never shows the settings' raw text: pasted text says what was recognized, or what is wrong.
 
 Nothing is used before the review is confirmed, and the browser is asked for the Talentia and VDoc addresses only then.
 
@@ -37,7 +37,7 @@ A `companion` block whose `url` is the `origin` of an entry of `services` is tha
 
 ### Scope
 
-`companies`: none listed means all the companies you use in PO Boost (no restriction), shown *All your companies*; otherwise *N companies*, their codes on hover. `suppliers`: none listed means no supplier, **nothing shared** (data minimisation), shown *No supplier: nothing shared*; otherwise *N suppliers*. The companion snapshot follows the same rule.
+`companies`: none listed means all the companies you use in PO Boost (no restriction), shown *All your companies*; otherwise *N companies*, their codes on hover. `suppliers`: none listed means no supplier, **nothing shared** (data minimization), shown *No supplier: nothing shared*; otherwise *N suppliers*. The companion snapshot follows the same rule.
 
 ### Sensitive changes
 
@@ -116,7 +116,7 @@ Three optional fields help whoever manages the settings:
 | `https://teams.microsoft.com/l/chat/19:…@thread.v2/conversations` | **Contact on Teams** opens that group chat, for its members | *Teams chat* |
 | `https://help.example.com/form` | **Contact** opens the page | The page, without its query |
 
-A Teams chat is recognised on `teams.microsoft.com` and `teams.cloud.microsoft` only, by a path that starts with `/l/chat/`. *Prepare the settings file* makes the first kind of chat link from an address, and takes the second from Teams (*Copy link* on the chat, or on one of its messages).
+A Teams chat is recognized on `teams.microsoft.com` and `teams.cloud.microsoft` only, by a path that starts with `/l/chat/`. *Prepare the settings file* makes the first kind of chat link from an address, and takes the second from Teams (*Copy link* on the chat, or on one of its messages).
 
 The text says what is needed (a new link, a new key, or the names of the settings that are missing), PO Boost's version and the settings' revision. It never holds the configuration link, a key, a sign-in name or anything about purchase orders. Users read it and can change it before they send it; PO Boost sends nothing itself. To use your own text in a chat with one person, add `&message=…` to the link: PO Boost then leaves it as it is. Teams takes a text only in a chat link made from addresses, and may leave it out when that chat already exists. A link to a group chat opens as you gave it.
 
@@ -467,7 +467,7 @@ The optional `attributes` section (format 2) is the common list of facts people 
       {
         "key": "purchase-type", "name": { "en": "Type of purchase", "fr": "Type d'achat" }, "kind": "list",
         "values": [
-          { "value": "Licences", "words": ["licence", "subscription"] },
+          { "value": "Licences", "en": "Licenses", "words": ["licence", "subscription"] },
           { "value": "Consulting", "fr": "Conseil", "words": ["audit"] },
           "Hardware"
         ]

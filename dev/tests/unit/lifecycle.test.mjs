@@ -106,7 +106,7 @@ describe('PO lifecycle', () => {
     }
   });
 
-  it('refused or cancelled in VDoc (Inferred from the state\'s name)', () => {
+  it('refused or canceled in VDoc (Inferred from the state\'s name)', () => {
     const life = poLifecycle({ order: order('8'), vdoc: 'ok', approval: { state: 'Commande refusée', step: 'Validation Niveau 1', waitingFor: [], approvers: [{ level: 1, name: 'Jane ROE' }] } });
     assert.deepEqual([life.phase, life.tone, life.byId.approval.status, life.note.text], ['refused', 'bad', 'attention', 'Commande refusée']);
   });

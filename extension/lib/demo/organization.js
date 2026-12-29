@@ -33,7 +33,7 @@ export const DEMO_ARTICLE_GUIDE = deepFreeze({
     { article: 'HONO_JUR_ART', category: 'TEST-CAT-02', heading: '7.2 Fees, audit and legal', description: 'Lawyers, notaries and legal advice.' },
     { article: 'HONO_CONS_ART', category: 'TEST-CAT-03', heading: '7.3 Fees, consulting', description: 'Management and strategy consulting, not IT.' },
     { article: 'TELECO_GEN_ART', category: 'TEST-CAT-10', heading: '4.1 Telecoms', description: 'Mobile and fixed lines, data links.' },
-    { article: 'IMMOIN_GEN_ART', category: 'TEST-CAT-20', heading: '2.1 IT equipment (capex)', description: 'Laptops, servers and network devices above the capitalisation threshold.' },
+    { article: 'IMMOIN_GEN_ART', category: 'TEST-CAT-20', heading: '2.1 IT equipment (capex)', description: 'Laptops, servers and network devices above the capitalization threshold.' },
     { article: 'FOURNI_GEN_ART', heading: '5.1 Office supplies' },
     { article: 'TEST-ARTICLE', category: 'TEST-CAT-99', heading: '9.9 Test heading', description: 'A made-up article for tests.' },
   ],

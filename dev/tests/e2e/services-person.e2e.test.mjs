@@ -28,7 +28,7 @@ const shot = async (name, p = app) => {
   await mkdir(shots, { recursive: true });
   await p.screenshot({ path: path.join(shots, `${name}.png`) });
 };
-// The popup and the tracker's page behind it, apart (put together afterwards, as the browser shows them).
+// The popup and the tracker's page behind it, apart (put together afterward, as the browser shows them).
 const shotPopup = async (name, p) => {
   if (!shots) return;
   await mkdir(shots, { recursive: true });
@@ -224,7 +224,7 @@ test('a PO\'s page, a list, a page of none, nothing to receive, out of scope', a
   assert.deepEqual(scriptErrors, []);
 });
 
-test('the tracker\'s pages (0.30.0): a PO line, the PO in another query without a hello, a context learnt late, a link not valid, people\'s shares of one line', async () => {
+test('the tracker\'s pages (0.30.0): a PO line, the PO in another query without a hello, a context learned late, a link not valid, people\'s shares of one line', async () => {
   const line = lineOf('97802');
   await navigate(`/pos?po=97802&line=${line}`);
   let p = await popup();
@@ -236,14 +236,14 @@ test('the tracker\'s pages (0.30.0): a PO line, the PO in another query without 
   p = await popup2(async () => { await page.evaluate(() => history.pushState({}, '', '/pos?po=97801')); });
   assert.equal(await p.getByTestId('pp-main').getAttribute('data-kind'), 'list');
   await p.close();
-  // A context learnt late: none after 3 s, then the person's.
+  // A context learned late: none after 3 s, then the person's.
   tracker.setScenario({ contextDelay: 7000 });
   await openTracker(`/team/${ALEX}`);
   p = await popup();
   assert.deepEqual([await p.getByTestId('pp-main').count(), await p.getByTestId('pp-calm').count()], [0, 0], 'none meanwhile: no button');
   await p.close();
   const tabId = await trackerTab();
-  await until(async () => (await inApp(async (id) => (await chrome.storage.session.get('svcTabs')).svcTabs?.[id]?.context?.kind, tabId)) === 'person', { what: 'the person learnt', timeout: 15000 });
+  await until(async () => (await inApp(async (id) => (await chrome.storage.session.get('svcTabs')).svcTabs?.[id]?.context?.kind, tabId)) === 'person', { what: 'the person learned', timeout: 15000 });
   p = await popup();
   assert.equal(await p.getByTestId('pp-main').getAttribute('data-kind'), 'person');
   await p.close();

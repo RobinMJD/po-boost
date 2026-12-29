@@ -28,7 +28,7 @@ const shot = async (name, p = app) => {
   await mkdir(shots, { recursive: true });
   await p.screenshot({ path: path.join(shots, `${name}.png`) });
 };
-// The popup and the tracker's page behind it, apart (put together afterwards, as the browser shows them).
+// The popup and the tracker's page behind it, apart (put together afterward, as the browser shows them).
 const shotPopup = async (name, p) => {
   if (!shots) return;
   await mkdir(shots, { recursive: true });
@@ -296,7 +296,7 @@ test('offers: one at a time, five a minute; ignored from a frame, another site, 
     results.push(await resultOf());
   }
   assert.deepEqual(results, ['failed:busy', 'failed:busy', 'failed:busy', 'failed:busy', 'failed:rate']);
-  // Cancelled in PO Boost: said to the page.
+  // Canceled in PO Boost: said to the page.
   await review.getByTestId('rv-cancel').click();
   await page.waitForFunction(() => document.body.dataset.result === 'cancelled:');
   assert.equal(await session('svcBusy'), null);
@@ -400,7 +400,7 @@ test('a Talentia export: what will be sent, a dry run, its summary, applied; the
   await dialog.getByTestId('svc-snap-report').waitFor();
   await dialog.getByTestId('modal-close').click();
   await until(() => [...tracker.state.snapshots.values()].at(-1).status === 'Discarded');
-  // While it is sent, Escape leaves it open; cancelled then, its dry run is discarded as it arrives.
+  // While it is sent, Escape leaves it open; canceled then, its dry run is discarded as it arrives.
   let release;
   tracker.state.scenario.holdSnapshot = new Promise((resolve) => { release = resolve; });
   try {

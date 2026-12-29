@@ -183,7 +183,7 @@ describe('import', () => {
     assert.deepEqual(d.copiedFrom, { kind: 'renewal', label: 'PO 95962', next: { start: '2027-01-01', end: '2027-03-31' }, text: 'updated' }, 'a renewal stays one (Renew is not offered again)');
     const [h0] = updates.history;
     assert.deepEqual([h0.id, h0.draftId, h0.draft.id, h0.poNumber, h0.importedAt], ['h_1', 'd_sent', 'd_sent', '95962', NOW]);
-    assert.equal(h0.fingerprint, fingerprint(stored.history[0].draft), 'duplicate checks recognise it');
+    assert.equal(h0.fingerprint, fingerprint(stored.history[0].draft), 'duplicate checks recognize it');
     assert.deepEqual(h0.lastSeen, { status: '2', statusLabel: 'Workflow externe', amount: 19440, received: 0, at: NOW - 3600000 });
     assert.deepEqual(updates.recentValues, { supplier: [{ code: 'SUP-TEST-1', label: 'SUP-TEST-1' }], unit: [{ code: 'J', label: 'J' }] });
     assert.deepEqual(added, {
@@ -269,7 +269,7 @@ describe('import', () => {
     }
   });
 
-  it('recognises a template already here by its content, whatever its name, company or date; a name in use gets a number', () => {
+  it('recognizes a template already here by its content, whatever its name, company or date; a name in use gets a number', () => {
     const mine = tpl('t_mine', 'Data Engineer');
     const shared = buildTemplatesFile([
       { ...mine, name: 'Copy of mine' },

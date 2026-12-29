@@ -110,8 +110,8 @@ describe('profile sync: merging', () => {
     const sentItem = { ...ledgerA.d1 };
     delete sentItem.h;
     // B edited it after A sent it: still removed on B.
-    const ledgerB = side('dB', 'drafts', { d1: { ...draft, description: 'ACME licences, more' } }, { drafts: { d1: { t: T0, d: 'dA', h: 'y', b: 'y' } } }, T0 + 2 * H);
-    const r = mergeCollection({ ledger: ledgerB, values: { d1: { ...draft, description: 'ACME licences, more' } }, remote: { d1: sentItem }, rule: drafts, device: 'dB' });
+    const ledgerB = side('dB', 'drafts', { d1: { ...draft, description: 'ACME licenses, more' } }, { drafts: { d1: { t: T0, d: 'dA', h: 'y', b: 'y' } } }, T0 + 2 * H);
+    const r = mergeCollection({ ledger: ledgerB, values: { d1: { ...draft, description: 'ACME licenses, more' } }, remote: { d1: sentItem }, rule: drafts, device: 'dB' });
     assert.ok(Object.hasOwn(r.apply, 'd1') && r.apply.d1 === undefined);
     // Written back: removed, unless it is the draft open there.
     const next = { [KEYS.drafts]: { d1: draft }, [KEYS.history]: [], [KEYS.journals]: {}, [KEYS.activeDraft]: null };

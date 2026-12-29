@@ -1,5 +1,5 @@
 // Charts for the Finance pages: columns stacked by part month by month (SVG), horizontal bars and a ring of parts.
-// SVG is built through DOM calls, never markup; colours come from a class per part (lib/insights.js PARTS, "Charts" in
+// SVG is built through DOM calls, never markup; colors come from a class per part (lib/insights.js PARTS, "Charts" in
 // styles/app.css), sizes from attributes or the CSSOM. The pointer resting on a column, bar or ring part shows its
 // figures (`data-tip`, ui/tooltip.js); screen readers get each chart's label and its figures as a table.
 import { h, saidWith } from './dom.js';
@@ -27,7 +27,7 @@ function srTable(caption, head, rows) {
     h('tbody', null, ...rows.map((r) => h('tr', null, ...r.map((x, i) => (i === 0 ? h('th', { scope: 'row' }, x) : h('td', null, x)))))));
 }
 
-// The parts a chart shows, each with its colour: a legend.
+// The parts a chart shows, each with its color: a legend.
 export function legend(parts) {
   return h('ul', { class: 'ch-legend' }, ...parts.map((p) => h('li', { class: `part-${p.id}` }, h('span', { class: 'sw', 'aria-hidden': 'true' }), p.label)));
 }

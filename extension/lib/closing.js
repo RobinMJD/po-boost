@@ -1,6 +1,6 @@
 // Month-end closing pack (1.66, Reports): one Excel workbook for the month finance closes: the receipts booked in it and
 // those missing, the POs approved and closed in it, what was received and not invoiced at its end, the dormant
-// commitments, and an accrual estimate by cost centre (what each PO's period and pace expect by the month's end, less what
+// commitments, and an accrual estimate by cost center (what each PO's period and pace expect by the month's end, less what
 // was received: never below 0). Pure: from the ledger's POs (lib/insights.js facts), the receipt months PO Boost kept
 // (lib/receipt-months.js) and the periods the user set (lib/pace.js). PO Boost sees only what Talentia's lists show, a
 // PO's latest receipt and the months it watched: the sheets that cannot be complete say "as PO Boost saw".
@@ -89,9 +89,9 @@ export function missingIn(facts, rm, ym, periods = {}) {
 
 // The accrual estimate of month `ym`: each approved PO still to receive at its end and approved by then, what its period
 // and pace expect received by the month's last day and what it had received then (`known`: false when receipts after the
-// month could not be told apart: counted, the estimate is then low); by cost centre (`centres`), the largest first.
+// month could not be told apart: counted, the estimate is then low); by cost center (`centers`), the largest first.
 // `unknown`: the POs received in full since, whose received amount at the month's end is not known (1.98): they may have
-// been an accrual then, so they are listed and counted apart (`unknown` of their centre), in no sum.
+// been an accrual then, so they are listed and counted apart (`unknown` of their center), in no sum.
 export function accrualsIn(facts, rm, ym, periods = {}) {
   const end = monthEnd(ym);
   const pos = [];

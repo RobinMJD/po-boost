@@ -207,7 +207,7 @@ describe('tsweListRows', () => {
 });
 
 describe('pages', () => {
-  it('recognises the Finance login page', () => {
+  it('recognizes the Finance login page', () => {
     assert.equal(P.isLoginPage(loadFixture('login-page.html')), true);
     for (const page of PAGES) assert.equal(P.isLoginPage(loadFixture(page)), false, page);
   });

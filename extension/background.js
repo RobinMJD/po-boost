@@ -286,7 +286,7 @@ chrome.tabs.onRemoved.addListener(async (tabId) => {
     delete ready[tabId];
     await session.set({ [READY_KEY]: ready }).catch(() => {});
   }
-  // PO Boost's tab closed during an offer's review: the offer is over (said cancelled to its page).
+  // PO Boost's tab closed during an offer's review: the offer is over (said canceled to its page).
   if (busy && busy.appTabId === tabId) await endOffer(busy.id, { status: 'cancelled', summary: '' });
 });
 

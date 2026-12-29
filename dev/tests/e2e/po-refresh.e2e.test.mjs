@@ -1,7 +1,7 @@
 // End-to-end test of a PO's page after a write from it (1.77, views/po-details.js refreshAfterWrite), and of its Refresh
 // in its top bar (1.83), with its star and tags there: the PO read again
 // from Talentia and its page drawn again in place, saying what was done at its top; "Updating from Talentia…" with the old
-// figures greyed while it is read; the list behind it following; not read, the page closed and the user told to open it
+// figures grayed while it is read; the list behind it following; not read, the page closed and the user told to open it
 // again. Against the local Talentia mock (signed in), in Chrome for Testing; made-up POs.
 // Run: node --test --test-concurrency=1 tests/e2e/po-refresh.e2e.test.mjs   (from po-boost/dev). Screenshots go to $E2E_SHOTS.
 import { test, before, after } from 'node:test';
@@ -85,7 +85,7 @@ after(async () => {
   await mock?.close();
 });
 
-test('received from its page: "Updating from Talentia…" with the old figures greyed, then the same page with the new ones and what was done', async () => {
+test('received from its page: "Updating from Talentia…" with the old figures grayed, then the same page with the new ones and what was done', async () => {
   const page = await openPo('97821');
   assert.match(await page.getByTestId('po-fact-received').innerText(), /€4,000\.00/);
   const receiptsTab = async () => (await page.getByTestId('pd-tab-receipts').innerText()).replace(/\s+/g, ' ');
@@ -94,7 +94,7 @@ test('received from its page: "Updating from Talentia…" with the old figures g
   await holdReread();
   const dialog = await receive(page, '2');
   await dialog.getByTestId('rd-booked').waitFor({ timeout: 20000 });
-  // Read again: said so, the figures greyed and never shown as current.
+  // Read again: said so, the figures grayed and never shown as current.
   await until(async () => (await app.evaluate(() => window.__reread.calls)) === 1, { what: 'the PO read again' });
   const updating = page.getByTestId('po-updating');
   assert.equal(await updating.isVisible(), true);

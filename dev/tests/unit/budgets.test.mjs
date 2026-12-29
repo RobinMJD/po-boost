@@ -17,7 +17,7 @@ const facts = [
   fact(3, { amount: 1500, status: '8', date: '2026-11-01' }), // awaiting approval
   fact(4, { amount: 700, status: '0' }), // being entered: never counts
   fact(5, { amount: 900, status: '8', goneAt: NOW - DAY }), // left before approval: never counts
-  fact(6, { amount: 5000, costCenter: 'CC-TEST-99', supplierCode: 'F2' }), // another cost centre and supplier
+  fact(6, { amount: 5000, costCenter: 'CC-TEST-99', supplierCode: 'F2' }), // another cost center and supplier
   fact(7, { amount: 4000, date: '2025-12-31' }), // the year before
 ];
 

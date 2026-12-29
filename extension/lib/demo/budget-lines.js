@@ -30,7 +30,7 @@ const UNREAD = Object.freeze(['95983']);
 const LINES = Object.freeze([
   { id: 'BL-00002', name: 'Security audits and tests', costCenter: 'CC-TEST-1', budget: 60000, forecast: 66000 },
   { id: 'BL-00006', name: 'Data platform - external staff', costCenter: 'CC-TEST-1', budget: 36000, forecast: null },
-  { id: 'BL-00011', name: 'Software licences', costCenter: 'CC-TEST-2', budget: 24000, forecast: null },
+  { id: 'BL-00011', name: 'Software licenses', costCenter: 'CC-TEST-2', budget: 24000, forecast: null },
   { id: 'BL-00019', name: 'Run and maintenance', costCenter: 'CC-TEST-2', budget: 30000, forecast: 32000 },
   { id: 'BL-00023', name: 'Training', costCenter: 'CC-TEST-1', budget: 8000, forecast: 5000 },
   { id: 'BL-00031', name: 'Office projects', costCenter: 'CC-TEST-1', budget: null, forecast: null },
@@ -57,7 +57,7 @@ export function withDemoBudgetLines(specs, { now = new Date() } = {}) {
   if (split?.lines?.length === 1) {
     split.lines = [
       { libelle: 'Software maintenance - quarters', quantite: 3, prixUnitaire: 4500, montantHT: 13500, montantReceptionne: 4500, quantiteReceptionne: 1 },
-      { libelle: 'Software licences - quarter', quantite: 1, prixUnitaire: 4500, montantHT: 4500 },
+      { libelle: 'Software licenses - quarter', quantite: 1, prixUnitaire: 4500, montantHT: 4500 },
     ];
   }
   for (const s of specs) {

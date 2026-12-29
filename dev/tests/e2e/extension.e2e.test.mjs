@@ -870,7 +870,7 @@ test('a purchase order with two lines: add a line, review both and send', async 
   await choose([{ name: 'Quote.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4 quote') }]);
   await confirmBox.getByTestId('confirm-cancel').click();
   await confirmBox.waitFor({ state: 'detached' });
-  assert.equal(uploads(), 0, 'nothing sent when cancelled');
+  assert.equal(uploads(), 0, 'nothing sent when canceled');
   assert.match(await attachments.innerText(), /No attachment yet/);
   await mock.setScenario({ latencyMs: 250 });
   await choose([
@@ -1158,7 +1158,7 @@ async function draftFromSentPo() {
 }
 
 // Waits until the duplicate and code checks are over (the Send button lists what still blocks it), then gives every
-// acknowledgement the dialog asks for.
+// acknowledgment the dialog asks for.
 async function acknowledgeReview(modal) {
   await modal.page().waitForFunction(() => {
     const blockers = document.querySelector('[data-testid="send-button"]')?.dataset.blockers;
@@ -1271,7 +1271,7 @@ test('the review follows the session: Send waits for a sign-in, then comes back'
   await modal.getByTestId('review-signed-out').waitFor({ state: 'detached' });
   await app.waitForFunction(() => document.querySelector('[data-testid="send-button"]')?.dataset.blockers === '', null, { timeout: 15000 })
     .catch(async () => assert.fail(`Send still blocked by: ${await modal.getByTestId('send-button').getAttribute('data-blockers')}`));
-  assert.equal(await modal.getByTestId('send-button').isDisabled(), false, 'Send is offered again, acknowledgements kept');
+  assert.equal(await modal.getByTestId('send-button').isDisabled(), false, 'Send is offered again, acknowledgments kept');
   await modal.getByTestId('review-cancel').click();
 });
 
@@ -1301,25 +1301,25 @@ test('the review shows Talentia\'s names and refuses codes Talentia does not acc
   assert.equal((await mockRequests()).filter((r) => r.path.includes('createEntete')).length, before);
 });
 
-test('a duplicate check that failed needs an explicit acknowledgement, and can be run again', async () => {
+test('a duplicate check that failed needs an explicit acknowledgment, and can be run again', async () => {
   const review = await draftFromSentPo();
   await mock.setScenario({ listFailures: { ENGDE: 99 } });
   await review.click();
   const modal = app.getByTestId('review-modal');
   await modal.getByTestId('dup-error').waitFor({ timeout: 30000 });
   await mock.setScenario({ listFailures: null });
-  // The code check runs alongside: its outcome decides which acknowledgements exist, so wait for it.
+  // The code check runs alongside: its outcome decides which acknowledgments exist, so wait for it.
   await app.waitForFunction(() => !(document.querySelector('[data-testid="send-button"]')?.dataset.blockers ?? 'codes').split(' ').includes('codes'), null, { timeout: 30000 });
   await modal.getByTestId('confirm-checkbox').check();
   if (await modal.getByTestId('ack-unverified').count()) await modal.getByTestId('ack-unverified').check();
-  assert.equal(await modal.getByTestId('send-button').isDisabled(), true, 'not without the acknowledgement');
+  assert.equal(await modal.getByTestId('send-button').isDisabled(), true, 'not without the acknowledgment');
   await modal.getByTestId('dup-incomplete-ack').check();
   assert.equal(await modal.getByTestId('send-button').isDisabled(), false, `blocked by: ${await modal.getByTestId('send-button').getAttribute('data-blockers')}`);
   await shot(app, '09-dup-check-failed');
   await modal.getByTestId('dup-retry').click();
   await modal.getByTestId('dup-error').waitFor({ state: 'detached', timeout: 30000 });
   await modal.getByTestId('dup-checking').waitFor({ state: 'detached', timeout: 30000 });
-  assert.equal(await modal.getByTestId('dup-incomplete-ack').count(), 0, 'complete check: no such acknowledgement');
+  assert.equal(await modal.getByTestId('dup-incomplete-ack').count(), 0, 'complete check: no such acknowledgment');
   await modal.getByTestId('review-cancel').click();
 });
 
@@ -1615,7 +1615,7 @@ test('templates: Export says what the file holds, then saves one clean file name
       item: { code: 'TEST-CATEGORY', label: 'Prestations informatiques' }, description: 'Licences', quantity: 2, unit: { code: 'J', label: 'Jour' }, unitPrice: 150,
     };
     templates.unshift({
-      id: 't_e2e_share', name: 'E2E share: Licences 2026/2027', createdAt: Date.now(), draft: {
+      id: 't_e2e_share', name: 'E2E share: Licenses 2026/2027', createdAt: Date.now(), draft: {
         id: 'd_tpl_share', company: '999001', supplier: { code: 'SUP-TEST-1', label: 'NORTHWIND IT', details: { address: ['1, rue de la Gare'] } }, description: 'E2E licences',
         department: { code: 'TEST-ENTITY', label: 'TEST ENTITY SERVICES', axes: [{ code: 'CC-TEST' }] }, nature: { code: 'AUTRE', label: 'Autre', manualReceipt: true },
         realizationDate: '2026-11-27', headerNote: 'Contract 2026-17', lines: [{ ...line, reference: 'Licences SAP' }],
@@ -1642,9 +1642,9 @@ test('templates: Export says what the file holds, then saves one clean file name
   }, { settle: SECOND_DOWNLOAD_MS });
   assert.ok(download, 'a file was saved');
   assert.equal(more.length, 0, 'a double click saves one file');
-  assert.match(download.suggestedFilename(), new RegExp(`^E2E share - Licences 2026-2027_${localDay()}_\\d{2}-\\d{2}-\\d{2}\\.json$`), 'the date, then the time to the second');
+  assert.match(download.suggestedFilename(), new RegExp(`^E2E share - Licenses 2026-2027_${localDay()}_\\d{2}-\\d{2}-\\d{2}\\.json$`), 'the date, then the time to the second');
   sharedFile = await contentOf(download);
-  assert.deepEqual([sharedFile.format, sharedFile.formatVersion, sharedFile.templates.map((x) => x.name)], ['po-boost-templates', 1, ['E2E share: Licences 2026/2027']]);
+  assert.deepEqual([sharedFile.format, sharedFile.formatVersion, sharedFile.templates.map((x) => x.name)], ['po-boost-templates', 1, ['E2E share: Licenses 2026/2027']]);
   const text = JSON.stringify(sharedFile);
   for (const local of ['999001', 'company', 't_e2e_share', 'd_tpl_share', 'rue de la Gare', 'CC-TEST', 'manualReceipt']) assert.ok(!text.includes(local), local);
   const sharedPo = sharedFile.templates[0].purchaseOrder;
@@ -1686,7 +1686,7 @@ test('templates: a shared file adds each template once, numbered when its name i
   second.name = 'E2E second';
   second.purchaseOrder.description = 'E2E second';
   theirs.templates.push(second, structuredClone(second));
-  await input.setInputFiles(jsonFile('E2E share - Licences 2026-2027_2026-11-27.json', theirs));
+  await input.setInputFiles(jsonFile('E2E share - Licenses 2026-2027_2026-11-27.json', theirs));
   await dialog.waitFor();
   assert.deepEqual(await dialog.getByTestId('import-template').evaluateAll((els) => els.map((e) => e.dataset.status)), ['new', 'new', 'repeat']);
   assert.match(await dialog.getByTestId('import-renamed').innerText(), /E2E share: Licences 2026\/2027 \(2\)/);
@@ -1706,7 +1706,7 @@ test('templates: a shared file adds each template once, numbered when its name i
   assert.equal(await app.locator('[data-testid="template-card"].just-imported').count(), 2);
   const { templates } = await storage(app, ['templates']);
   const imported = templates.filter((x) => x.importedAt);
-  assert.deepEqual(imported.map((x) => x.name), ['E2E share: Licences 2026/2027 (2)', 'E2E second'], 'added once, in the file\'s order');
+  assert.deepEqual(imported.map((x) => x.name), ['E2E share: Licenses 2026/2027 (2)', 'E2E second'], 'added once, in the file\'s order');
   assert.deepEqual(imported.map((x) => [x.draft.company, x.draft.supplier]), [['', { code: 'SUP-TEST-1', label: 'SUP-TEST-1' }], ['', { code: 'SUP-TEST-1', label: 'SUP-TEST-1' }]]);
   const secondCard = app.getByTestId('template-card').filter({ hasText: 'E2E second' });
   assert.equal(await secondCard.getByTestId('template-imported').count(), 1);
@@ -1813,7 +1813,7 @@ test('a backup is always protected by a password: nothing in it can be read, and
   await dialog.getByTestId('import-close').click();
   await dialog.waitFor({ state: 'detached' });
 
-  // Cancelled, nothing happens; damaged settings are refused before any password is asked.
+  // Canceled, nothing happens; damaged settings are refused before any password is asked.
   await app.getByTestId('data-import-input').setInputFiles(jsonFile('again.json', locked));
   await unlock.waitFor();
   await unlock.getByTestId('unlock-cancel').click();
@@ -2919,7 +2919,7 @@ test('receipts: entered without opening anything in Talentia, more than expected
   assert.equal(mock.state.requests.filter((r) => r.path.includes('receptionAnnulation')).length, 0, 'never a cancellation');
 });
 
-test('receipts by amount: a PO of licences or fixed-price work is received by the amount of each line, checked by PO Boost, then by Talentia, and booked once', async () => {
+test('receipts by amount: a PO of licenses or fixed-price work is received by the amount of each line, checked by PO Boost, then by Talentia, and booked once', async () => {
   await closeDialogs(app);
   await app.bringToFront();
   await waitStatus(app, 'connected', 30000);
@@ -3209,7 +3209,7 @@ test('this month\'s receipt goes from green to yellow, orange and red as it fall
     assert.equal(await cell.getAttribute('data-tip-advice'), 'Ask each external resource for their time now, so this receipt is entered by 15 Dec.');
     assert.deepEqual(await shows(13, 'bad'), ['bad', '3 days left']);
     assert.equal(await cell.getAttribute('data-tip-advice'), 'Urgent: get each external resource\'s time today and enter this receipt by the end of 15 Dec (23:59, Paris time): finance closes the fiscal year early, so this month\'s receipts are due that day.');
-    // The pointer on it: the state in its colour, what it means, the latest receipt, what to do (1.61).
+    // The pointer on it: the state in its color, what it means, the latest receipt, what to do (1.61).
     await cell.hover();
     const tooltip = tab.getByTestId('tooltip');
     await tooltip.waitFor();
@@ -3221,7 +3221,7 @@ test('this month\'s receipt goes from green to yellow, orange and red as it fall
     await shot(tab, '82-tooltip-rich');
     await tab.mouse.move(0, 0);
     await tab.getByTestId('nav-home').click();
-    assert.match(await tab.getByTestId('home-tile-receive').getAttribute('class'), /\bbad\b/, 'Home in the colour of the most pressing');
+    assert.match(await tab.getByTestId('home-tile-receive').getAttribute('class'), /\bbad\b/, 'Home in the color of the most pressing');
     assert.match(await tab.getByTestId('home-tile-receive').innerText(), /by 15 Dec/);
     await tab.getByTestId('nav-orders').click();
     await cell.waitFor({ timeout: 20000 });
@@ -3270,7 +3270,7 @@ test('this month\'s receipt goes from green to yellow, orange and red as it fall
   }
 });
 
-test('a PO\'s receipts on its page: the latest one cancelled (Talentia takes back the latest only), a validated month grayed; data on its way marked where it will show', async () => {
+test('a PO\'s receipts on its page: the latest one canceled (Talentia takes back the latest only), a validated month grayed; data on its way marked where it will show', async () => {
   await closeDialogs(app);
   await app.bringToFront();
   await waitStatus(app, 'connected', 30000);
@@ -3311,7 +3311,7 @@ test('a PO\'s receipts on its page: the latest one cancelled (Talentia takes bac
   assert.equal(await offered.getAttribute('data-may-be-booked'), '1');
   assert.match(await offered.getAttribute('data-tip'), /Finance may already have booked \w+ \(around .*\): if so, Talentia refuses and says why\./);
   assert.equal(await receipts.getByTestId('rh-validated').count(), 0);
-  // Received today with PO Boost: it is the latest, and can be cancelled.
+  // Received today with PO Boost: it is the latest, and can be canceled.
   await page.getByTestId('po-receive').click();
   const dialog = app.getByTestId('receipt-dialog');
   await dialog.getByTestId('rd-lines').waitFor({ timeout: 20000 });
@@ -3332,7 +3332,7 @@ test('a PO\'s receipts on its page: the latest one cancelled (Talentia takes bac
   assert.match(await receipts.getByTestId('rh-row').first().innerText(), /€1,440\.00\s+2 days[\s\S]*(jdoe|John DOE), with PO Boost/);
   assert.deepEqual(await auditUi(app), [], 'a PO\'s receipts');
   await shot(app, '74-po-receipts');
-  // Cancelled after a confirmation that says what Talentia does; kept in the list, said cancelled; the one before it is
+  // Canceled after a confirmation that says what Talentia does; kept in the list, said canceled; the one before it is
   // now the latest, offered again.
   await receipts.getByTestId('rh-cancel').click();
   const confirm = app.getByTestId('confirm-ok');
@@ -3341,16 +3341,16 @@ test('a PO\'s receipts on its page: the latest one cancelled (Talentia takes bac
   assert.match(await app.locator('.modal').last().innerText(), /Talentia cancels PO 97301's latest receipt at once: €1,440\.00 dated/);
   await confirm.click();
   await receipts.getByTestId('rh-cancelled').waitFor({ timeout: 20000 });
-  assert.match(await app.locator('.toasts .toast', { hasText: 'Receipt cancelled' }).innerText(), /Receipt cancelled: €1,440\.00 taken back from PO 97301\. Received in all: €1,440\.00; its latest receipt is now the one of .*, by adam\./);
+  assert.match(await app.locator('.toasts .toast', { hasText: 'Receipt canceled' }).innerText(), /Receipt canceled: €1,440\.00 taken back from PO 97301\. Received in all: €1,440\.00; its latest receipt is now the one of .*, by adam\./);
   // Talentia's history is read again after the cancellation; until it comes, the one shown before stays (by design).
-  const afterCancel = [`${today}:cancelled`, `${oldDay}:booked`];
+  const afterCancel = [`${today}:canceled`, `${oldDay}:booked`];
   await app.waitForFunction((want) => JSON.stringify([...document.querySelectorAll('[data-testid="po-receipts"] [data-testid="rh-row"]')]
     .map((e) => `${e.dataset.day}:${e.dataset.state}`)) === want, JSON.stringify(afterCancel), { timeout: 10000 }).catch(() => {});
   assert.deepEqual(await rows(), afterCancel);
   assert.equal(cancels() - cancelsBefore, 1);
   assert.equal(Number(mock.state.orders.find((o) => o.raw.numeroEngagement === '97301').raw.montantReception), 1440);
   await app.waitForFunction(() => /€1,440\.00/.test(document.querySelector('[data-testid="po-fact-received"]')?.innerText || ''), null, { timeout: 20000 });
-  await shot(app, '75-po-receipt-cancelled');
+  await shot(app, '75-po-receipt-canceled');
   await offered.waitFor({ timeout: 20000 });
   assert.equal(await offered.getAttribute('data-may-be-booked'), '1');
   // Finance closed its month: Talentia refuses, says why; grayed with its words, yet it can be tried again.
@@ -3597,7 +3597,7 @@ test('a PO\'s receipts as Talentia keeps them (its Révision), each with the inv
   await page.waitFor({ state: 'detached' });
 });
 
-test('Closed: Talentia\'s POs received in full and closed POs, read from its own lists; the latest receipt of one received in full cancelled (to receive again), never an invoiced one', async () => {
+test('Closed: Talentia\'s POs received in full and closed POs, read from its own lists; the latest receipt of one received in full canceled (to receive again), never an invoiced one', async () => {
   await closeDialogs(app);
   await app.bringToFront();
   await waitStatus(app, 'connected', 30000);
@@ -3642,7 +3642,7 @@ test('Closed: Talentia\'s POs received in full and closed POs, read from its own
   assert.equal(await table.locator('tr[data-po="97403"]').count(), 0, 'to receive: in Active');
   assert.deepEqual(await auditUi(app), [], 'closed, from Talentia');
   await shot(app, '79-closed-from-talentia');
-  // Its page, read from Talentia: lines, receipts and invoices; its latest receipt (not invoiced) can be cancelled.
+  // Its page, read from Talentia: lines, receipts and invoices; its latest receipt (not invoiced) can be canceled.
   await full.getByTestId('po-open').click();
   const page = app.getByTestId('po-details');
   await poTab(page, 'lines');
@@ -3656,7 +3656,7 @@ test('Closed: Talentia\'s POs received in full and closed POs, read from its own
   assert.equal(await receipts.getByTestId('rh-invoice').count(), 1);
   await receipts.getByTestId('rh-cancel').click();
   await app.getByTestId('confirm-ok').click();
-  // Cancelled (its toast is the 1.49 test's): sent once, and the PO is to receive again: its page opens again as an
+  // Canceled (its toast is the 1.49 test's): sent once, and the PO is to receive again: its page opens again as an
   // active PO's.
   await app.waitForFunction(() => document.querySelector('[data-testid="po-details"] .pd')?.dataset.stage === 'active', null, { timeout: 30000 });
   assert.equal(cancels() - cancelsBefore, 1);
@@ -3685,7 +3685,7 @@ test('Closed: Talentia\'s POs received in full and closed POs, read from its own
   const beyond = receipts.getByTestId('rh-row').first().getByTestId('rh-invoiced');
   await beyond.waitFor({ timeout: 20000 });
   assert.equal(await receipts.getByTestId('rh-row').first().getByTestId('rh-invoice').count(), 0);
-  assert.equal(await beyond.getAttribute('data-tip'), 'Talentia refuses to cancel it: €22,500.00 of this PO is invoiced, and cancelling this receipt (€11,250.00) would leave €22,125.00 received.');
+  assert.equal(await beyond.getAttribute('data-tip'), 'Talentia refuses to cancel it: €22,500.00 of this PO is invoiced, and canceling this receipt (€11,250.00) would leave €22,125.00 received.');
   assert.equal(await receipts.getByTestId('rh-cancel').count(), 0);
   assert.equal(cancels() - cancelsBefore, 1, 'nothing more sent');
   await beyond.scrollIntoViewIfNeeded();
@@ -3714,7 +3714,7 @@ test('Closed and All: Talentia\'s full list ("Tous"), its POs received in full a
   ] });
   const modeLists = () => mock.state.requests.filter((r) => /method=(receptAction|soldeAction)/.test(r.path)).length;
   const modeListsBefore = modeLists();
-  // Only these POs: the ledger forgets those of the tests before (Purchase orders opened afterwards reads it anew).
+  // Only these POs: the ledger forgets those of the tests before (Purchase orders opened afterward reads it anew).
   await app.getByTestId('nav-home').click();
   await app.waitForFunction(() => !window.__poBoost.service.closedLoading, null, { timeout: 30000 });
   await forgetLedger(app);
@@ -4842,7 +4842,7 @@ test('Spend analysis: the POs grouped and split as chosen, a group opening its P
   assert.match(await app.evaluate(() => location.hash), /^#analysis\?by=supplier&split=quarter&measure=total&scope=all&period=fy&open=SUP-TEST-5$/);
   assert.deepEqual(await app.getByTestId('ana-drill').getByTestId('ana-po').evaluateAll((trs) => trs.map((tr) => tr.dataset.po)), ['96502']);
   await closeDialogs(app);
-  // The overview's supplier card leads there too (its Analyse); a supplier's amount opens its POs, its name its page (1.66).
+  // The overview's supplier card leads there too (its Analyze); a supplier's amount opens its POs, its name its page (1.66).
   await app.getByTestId('nav-overview').click();
   await app.getByTestId('ov-scope-all').click();
   await app.getByTestId('ov-supplier').filter({ hasText: 'CONTOSO' }).getByTestId('ov-supplier-open').click();
@@ -4891,7 +4891,7 @@ test('receipt months: received, to receive, last month missing, not required; ma
   const dueCount = async () => Number(await app.getByTestId('quick-due').locator('.n').innerText());
   assert.equal(await dueCount(), 2, 'the missing one and the one to receive');
   await shot(app, '84-receipt-months');
-  // Not required this month (⋮): grey, out of the receipts to do; required again.
+  // Not required this month (⋮): gray, out of the receipts to do; required again.
   await rowAction(table.locator('tr[data-po="96603"]'), 'not-required');
   await waitUntil(app, () => document.querySelector('tr[data-po="96603"] [data-testid="lc"]')?.dataset.month === 'notRequired');
   assert.match(await cell('96603').innerText(), /^Not required · \w+/);
@@ -5024,7 +5024,7 @@ test('budgets: an earlier version\'s own line converted on start, measured on wh
   await row.waitFor();
 
   const readsUntil = mock.state.requests.length;
-  // Reviewing a PO on that cost centre: what would then be ordered on the line, without stopping the send.
+  // Reviewing a PO on that cost center: what would then be ordered on the line, without stopping the send.
   const review = await draftFromSentPo();
   await review.click();
   const modal = app.getByTestId('review-modal');
@@ -5862,7 +5862,7 @@ test('layout: lists keep to the screen at any width, the logo sits level with it
       const tagEl = document.querySelector('#brand .brand-tag');
       return { offset: Math.abs((logo.top + logo.bottom) / 2 - (text.top + text.bottom) / 2), tag: box(tagEl).height, cut: tagEl.scrollWidth > tagEl.clientWidth + 1 };
     });
-    assert.ok(brand.offset <= 2, `logo centred on its text (${brand.offset} px off)`);
+    assert.ok(brand.offset <= 2, `logo centered on its text (${brand.offset} px off)`);
     assert.ok(brand.tag <= 36 && !brand.cut, `the tagline holds on two lines at most, never cut (${brand.tag} px high)`);
     // The tab's icon carries the version: a new logo is never hidden by what the browser kept. Loaded unpacked here: a
     // local copy's (1.66, ui/install-mark.js).

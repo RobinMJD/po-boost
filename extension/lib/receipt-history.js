@@ -12,8 +12,8 @@
 // before it (observed 2026-11-30). Finance closes a month by an action of its own, not on a set
 // day (the maintainer, 2026-12-01: a November receipt fixed at 9:00 on the 1st), and no screen a user can read says it (all
 // refused to the maintainer, 2026-12-01): so the latest receipt stays offered unless Talentia is known to refuse it (1.61.1):
-// invoiced (invoicedBeyond), or refused before in its own words (kept, `refused`; cancellableOf). Cancellations are journaled with the receipts (kind 'cancel'): a cancelled receipt stays in
-// the list, said cancelled. Pure functions.
+// invoiced (invoicedBeyond), or refused before in its own words (kept, `refused`; cancellableOf). Cancellations are journaled with the receipts (kind 'cancel'): a canceled receipt stays in
+// the list, said canceled. Pure functions.
 import { autoReceived } from './auto-receipt.js';
 import { validationDate, ymOf } from './receipt-months.js';
 import { isoDay } from './days.js';
@@ -107,7 +107,7 @@ const finish = (rows, today, validationDay, entries = []) => {
 
 // The rows from Talentia's history: each receipt it keeps (the latest: the one of the highest number), with its journal
 // entry when PO Boost entered it (same day and amount); then what Talentia no longer lists: the receipts PO Boost
-// cancelled (struck through), and those it entered whose outcome is not known yet.
+// canceled (struck through), and those it entered whose outcome is not known yet.
 function historyRows({ order, entries, months, me, history }) {
   const latestDay = isoDay(order?.raw?.dateReception);
   const cancels = cancelsOf(entries);
@@ -118,7 +118,7 @@ function historyRows({ order, entries, months, me, history }) {
   const top = Math.max(0, ...history.receipts.map((r) => r.n));
   const rows = [];
   for (const r of history.receipts) {
-    // Its entry: one PO Boost booked that day for that amount, not cancelled, and not taken by another receipt.
+    // Its entry: one PO Boost booked that day for that amount, not canceled, and not taken by another receipt.
     const e = journal.find((x) => !used.has(x.id) && isoDay(x.date) === r.day && Math.abs((Number(x.amount) || 0) - r.amount) < 0.005
       && (x.outcome === 'booked' || x.outcome === 'left') && stateOf(cancelOf(x.id)) !== 'cancelled');
     if (e) used.add(e.id);
@@ -163,12 +163,12 @@ function historyRows({ order, entries, months, me, history }) {
 // 'notListed', 'notLatest' (cancel the later ones first), 'invoiced', 'refused' (`message`, `at`), 'final' (1.77: a final
 // receipt, Talentia's "Réception avec blocage": entered with PO Boost, or the PO locked after it, isBloque; Talentia
 // offers no cancellation then, observed 2026-12-15) or 'notOffered' (1.77.1: `offered` false, Talentia's own menu for the
-// PO, as last read, offers no "Réception Annulation"). A receipt of everything left ("Réception totale") is cancelled as
+// PO, as last read, offers no "Réception Annulation"). A receipt of everything left ("Réception totale") is canceled as
 // any latest receipt (observed 2026-12-15).
 export function cancellableOf(row, { order, locked = false, offered = null } = {}) {
   if (row.state === 'cancelled' || row.state === 'cancelling') return { ok: false, reason: row.state };
   if (row.entry?.kind === 'final' || receivingClosed(order)) return { ok: false, reason: 'final' };
-  // Received automatically by Talentia when invoiced (1.78): never cancelled by hand.
+  // Received automatically by Talentia when invoiced (1.78): never canceled by hand.
   if (autoReceived(order)) return { ok: false, reason: 'auto' };
   if (row.validated && !row.latest) return { ok: false, reason: 'validated' };
   if (row.state === 'unconfirmed') return { ok: false, reason: 'unconfirmed' };

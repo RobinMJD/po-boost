@@ -84,7 +84,7 @@ const num = (v) => Number(v) || 0;
 // refused, withdrawn or deleted), 'closed' (marked closed with something left to receive), 'received' (received in full),
 // 'marked' (1.72: Talentia marks it received, Réceptionné, status 3, with less received than ordered), 'final' (1.77.1:
 // locked after its last receipt, Talentia's "Réception avec blocage": status 3 with isBloque, observed 2026-12-15; what was
-// not received released from its budget, nothing more received nor cancelled), or 'left' (it left the receipts list partly
+// not received released from its budget, nothing more received nor canceled), or 'left' (it left the receipts list partly
 // received: received in full or closed, which the lists do not say).
 // A PO Talentia lists among its POs received in full or closed (1.52, `listedAs`) is what that list says; one Talentia
 // marks received (its list of POs received in full, or status 3) is received in full only when its amounts say so.

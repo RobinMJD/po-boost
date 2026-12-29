@@ -162,9 +162,9 @@ describe('external reference of a line', () => {
   });
 
   it('sends the line\'s budget year before the name Talentia itself put in, or the user\'s own', () => {
-    const d = { linesSplit: 'year', lines: [{ item, budgetYear: '2026' }, { item, budgetYear: '2027', reference: 'Licences SAP' }] };
+    const d = { linesSplit: 'year', lines: [{ item, budgetYear: '2026' }, { item, budgetYear: '2027', reference: 'Licenses SAP' }] };
     assert.equal(referenceToSend(d.lines[0], d, 'Prestations info (IT)'), '2026 - Prestations info (IT)');
-    assert.equal(referenceToSend(d.lines[1], d, 'Prestations info (IT)'), '2027 - Licences SAP');
+    assert.equal(referenceToSend(d.lines[1], d, 'Prestations info (IT)'), '2027 - Licenses SAP');
     assert.equal(referenceToSend({ item }, { lines: [{}] }, ' Prestations informatiques '), 'Prestations informatiques');
     assert.equal(referenceToSend({ item }, { linesSplit: 'resource', lines: [{}, {}] }, ''), 'Prestations informatiques', 'none from Talentia: the item\'s name');
   });

@@ -3,7 +3,7 @@
 // paths and companion block). The settings first read from a link on the former site; the move then shown by Check for
 // updates and by the service's own "Send settings" (its address in red, its name, the link said to follow it), applied
 // once: the browser asked for the new site, the page script there only, the link and the companion moved too, what PO
-// Boost keeps for the service (its confirmed options, its results waiting) kept by its id. At the new site afterwards:
+// Boost keeps for the service (its confirmed options, its results waiting) kept by its id. At the new site afterward:
 // its options, Refresh now, a plan received and its results sent, the results kept before, a snapshot, a PO's
 // figures and its page, the budget lines' tree; nothing more asked of the former site. Against the local Talentia mock
 // (signed in), in Chrome for Testing; made-up POs dated from today.

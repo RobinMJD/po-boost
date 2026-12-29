@@ -10,7 +10,7 @@
 //   desc  the PO's description, to fingerprint it in a backup
 // Finance books a month's receipts (its accruals, "provisions") on a day of the next month (settings.receiptValidationDay:
 // the 1st, confirmed by finance in 2026-11; 5 before 1.52):
-// until then a receipt of that month can be cancelled in Talentia, and a missing one still entered; Talentia shows no
+// until then a receipt of that month can be canceled in Talentia, and a missing one still entered; Talentia shows no
 // date or flag for it.
 import { orderKey, isPoKey } from './po-key.js';
 import { isoDay, zonedMidnight, PARIS } from './days.js';
@@ -214,7 +214,7 @@ export function observe(rm, orders, today, now = Date.now()) {
     const last = isoDay(o.raw?.dateReception);
     const received = (Number(o.received) || 0) > 0;
     const total = Math.round((Number(o.received) || 0) * 100) / 100;
-    // A receipt the list no longer shows was cancelled (Réception Annulation, observed: the row then reads no receipt):
+    // A receipt the list no longer shows was canceled (Réception Annulation, observed: the row then reads no receipt):
     // the months after the latest receipt it shows (all of them without any) are forgotten (1.49).
     if (o.source === 'reception' || o.raw?.dateReception !== undefined) {
       for (const [ym, g] of Object.entries(entry.got)) if (!received || !last || g.day > last) delete entry.got[ym];
