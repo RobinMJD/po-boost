@@ -2,6 +2,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { budgetLineOf, budgetLinesOf, readBudgetLines, projection, departmentForecast } from '../../../extension/lib/budgets.js';
 import { factsOf } from '../../../extension/lib/insights.js';
+import { drillMeasure } from '../../../extension/ui/po-drill.js';
 
 const DAY = 864e5;
 const NOW = Date.parse('2026-11-27T12:00:00');
@@ -48,5 +49,13 @@ describe('budgets: year-end forecast (1.66)', () => {
     assert.deepEqual([d.key, d.committed, d.received, d.projection, d.budget, d.risk, d.facts.length], ['TEST-ENTITY', 14500, 4500, 14500, 15000, 'alert', 4],
       'approved and awaiting approval this fiscal year; a line naming two departments is neither\'s');
     assert.equal(departmentForecast(facts, { fyStart: 1, today: TODAY })[0].risk, null, 'no budget: no risk said');
+  });
+
+  it('leaves out what a closed PO released, in the figure as in its drill-down (1.100)', () => {
+    const closed = fact(8, { amount: 10000, received: 2000, status: '3' });
+    const line = budgetLineOf({ name: 'Digital', fy: 2026, amount: 6000, dim: 'department', values: ['TEST-ENTITY'] });
+    const [d] = departmentForecast([closed, fact(9, { amount: 3000 })], { fyStart: 1, today: TODAY, lines: [line], alertPct: 90 });
+    assert.deepEqual([closed.released, d.committed, d.risk], [8000, 5000, 'ok']);
+    assert.equal(drillMeasure('committed').value(closed), 2000);
   });
 });

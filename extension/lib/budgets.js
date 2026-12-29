@@ -76,6 +76,9 @@ export function projection({ committed, received, timeShare }) {
   return { projection: round(pace + beyond), pace, beyond, paceShare };
 }
 
+// What a PO still commits: its order, less what closing it released, plus what awaits approval.
+export const committedOf = (f) => (Number(f.ordered) || 0) - (Number(f.released) || 0) + (Number(f.approval) || 0);
+
 // The forecast of each department this fiscal year (`facts`: the POs counted, any date): committed so far (approved and
 // awaiting approval), received, the projection, and the budget of the lines naming that department alone, of that year
 // (none: no risk said). The largest projection first.
@@ -89,7 +92,7 @@ export function departmentForecast(facts, { fyStart = 1, today, lines = [], aler
     const key = String(f.department || '');
     let g = groups.get(key);
     if (!g) groups.set(key, (g = { key, committed: 0, received: 0, facts: [] }));
-    g.committed += f.ordered + f.approval;
+    g.committed += committedOf(f);
     g.received += f.received;
     g.facts.push(f);
   }

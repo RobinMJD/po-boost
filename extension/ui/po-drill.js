@@ -26,6 +26,7 @@ import { openFact } from './entity-drill.js';
 import { entityLink } from './entity-link.js';
 import { t, tn, getLanguage } from '../lib/i18n.js';
 import { measureOf } from '../lib/insights.js';
+import { committedOf } from '../lib/budgets.js';
 import { drillTable } from '../lib/reports.js';
 import { displayMoney, displayDate, displayNumber } from '../lib/format.js';
 import { isOn } from '../lib/features.js';
@@ -39,7 +40,7 @@ const MEASURES = Object.freeze({ total: 'ana.m.total', committed: 'drill.m.commi
 export function drillMeasure(measure = 'total') {
   if (measure && typeof measure === 'object') return { type: 'money', ...measure };
   const key = MEASURES[measure] || (measure === 'amount' ? 'rp.col.amount' : ['released', 'entry'].includes(measure) ? `ov.part.${measure}` : `ana.m.${measure}`);
-  const value = measure === 'committed' ? (f) => (Number(f.ordered) || 0) + (Number(f.approval) || 0) : measure === 'amount' ? (f) => Number(f.amount) || 0 : (f) => measureOf(f, measure);
+  const value = measure === 'committed' ? committedOf : measure === 'amount' ? (f) => Number(f.amount) || 0 : (f) => measureOf(f, measure);
   return { label: t(key), value, type: 'money' };
 }
 
