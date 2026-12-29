@@ -223,6 +223,17 @@ describe('reports', () => {
     assert.deepEqual([pos.rows.map((r) => [r[0], r[3]]), sum(pos, 'ordered'), sum(pos, 'received')], [[['BL-1', '1'], ['BL-2', '1']], 10000, 4000]);
     assert.deepEqual(toLink.rows.map((r) => r[1]).sort(), ['2', '3', '4']);
     for (const x of [table, pos, toLink]) for (const r of x.rows) assert.equal(r.length, x.columns.length, x.name);
+
+    // Two lines whose rules take the same POs: each row says it, the totals count it once, as the Budgets page does.
+    const rule = { dim: 'all', values: [] };
+    const shared = bookView(bookEngine({ book: { v: 1, lines: ['BL-1', 'BL-2'].map((id) => ({ id, name: id, rule, years: { 2026: { budget: 50000 } } })) }, links: { v: 1, pos: {} } }),
+      facts, { fy: 2026, today: options.today });
+    const twice = reportTable('budgets', { ...options, budgets: [shared] });
+    const totalOf = (x, name) => x.total[x.columns.findIndex((c) => c.header === t(`rp.col.${name}`))];
+    assert.ok(twice.rows.reduce((n, r) => n + r[twice.columns.findIndex((c) => c.header === t('rp.col.ordered'))], 0) > shared.totals.ordered, 'both lines take them');
+    assert.deepEqual([totalOf(twice, 'ordered'), totalOf(twice, 'approval'), totalOf(twice, 'received')], [shared.totals.ordered, shared.totals.awaiting, shared.totals.received]);
+    assert.deepEqual([totalOf(twice.more[0], 'ordered'), totalOf(twice.more[0], 'approval'), totalOf(twice.more[0], 'received'), totalOf(twice.more[0], 'assumed') || 0],
+      [shared.totals.ordered, shared.totals.awaiting, shared.totals.received, shared.totals.assumed]);
   });
 
   it('year over year by supplier, dormant commitments and lead times (1.66)', () => {

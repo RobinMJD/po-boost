@@ -218,11 +218,21 @@ export function budgetReport(views, { fyStart = 1, everyCompany = false } = {}) 
   const toLink = views.flatMap((v) => [...v.toLink].sort((a, b) => newestFirst(a.fact, b.fact)).map((x) => poRow(null, x.fact, x.entry, '')));
   const without = [col('budgetId'), col('name'), col('budgetHow')].map((c) => poColumns.findIndex((x) => x.header === c.header));
   const cut = (row) => row.filter((_, i) => !without.includes(i));
+  // Each row says what its line takes; a PO two lines' rules take counts once in the totals, as on the Budgets page.
+  const counted = (cols, lineRows, sums) => totalRow(cols, lineRows).map((v, i) => {
+    const key = Object.keys(sums).find((k) => col(k).header === cols[i].header);
+    return key ? Math.round(sums[key] * 100) / 100 : v;
+  });
+  const add = (list, key) => list.reduce((n, x) => n + (x[key] || 0), 0);
+  const perView = views.map((v) => v.totals);
+  const perPo = uses.flatMap((u) => u.pos.map((p) => p.entry.counted));
   return {
-    id: 'budgets', name: t(everyCompany ? 'rp.budgets.sheetAll' : 'rp.budgets.sheet'), columns, rows, total: totalRow(columns, rows), count: rows.length,
+    id: 'budgets', name: t(everyCompany ? 'rp.budgets.sheetAll' : 'rp.budgets.sheet'), columns, rows,
+    total: counted(columns, rows, { ordered: add(perView, 'ordered'), approval: add(perView, 'awaiting'), received: add(perView, 'received') }), count: rows.length,
     amount: Math.round(uses.reduce((n, u) => n + (u.base || 0), 0) * 100) / 100, alerts: uses.filter((u) => u.level === 'over' || u.level === 'alert' || u.orderedOver).length,
     more: [
-      { id: 'budgetPos', name: t('rp.budgets.posSheet'), columns: poColumns, rows: linked, total: totalRow(poColumns, linked) },
+      { id: 'budgetPos', name: t('rp.budgets.posSheet'), columns: poColumns, rows: linked,
+        total: counted(poColumns, linked, { ordered: add(perPo, 'ordered'), approval: add(perPo, 'approval'), received: add(perPo, 'received'), assumed: add(perPo, 'assumed') }) },
       { id: 'budgetToLink', name: t('rp.budgets.toLinkSheet'), columns: cut(poColumns), rows: toLink.map(cut), total: totalRow(cut(poColumns), toLink.map(cut)) },
     ],
   };
