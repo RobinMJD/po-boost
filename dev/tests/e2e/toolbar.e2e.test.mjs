@@ -5,7 +5,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
-import { openPoBoost } from '../helpers/e2e.mjs';
+import { openPoBoost, pressHandled } from '../helpers/e2e.mjs';
 
 let app;
 let closeBrowser;
@@ -160,5 +160,79 @@ test('wide screens (1.86.1): lists take all the width, a PO list of many columns
     await app.evaluate(() => window.__poBoost.saveSettings({ columns: undefined }));
     await app.setViewportSize({ width: 1600, height: 1000 });
   }
+  assert.deepEqual(scriptErrors, []);
+});
+
+test('keyboard and screen readers (1.98): the arrow keys change stage, the page names the tab, a search says how many POs it leaves', async () => {
+  await app.getByTestId('nav-orders').click();
+  await app.getByTestId('stage-active').click();
+  await app.getByTestId('stage-active').focus();
+  const at = () => app.evaluate(() => [document.activeElement.dataset.testid, document.activeElement.getAttribute('aria-selected')]);
+  await pressHandled(app, 'ArrowRight');
+  assert.deepEqual(await at(), ['stage-closed', 'true']);
+  await pressHandled(app, 'End');
+  assert.deepEqual(await at(), ['stage-all', 'true']);
+  await pressHandled(app, 'ArrowRight');
+  assert.deepEqual(await at(), ['stage-drafts', 'true']);
+  assert.equal(await app.locator('[data-testid="orders-toolbar"], .stage-tabs').locator('[role="tab"][tabindex="0"]').count(), 1, 'one Tab stop for the tabs');
+  assert.equal(await app.title(), 'Purchase orders · PO Boost');
+  await app.getByTestId('stage-all').click();
+  const rows = app.getByTestId('talentia-table').locator('tbody tr[data-po]');
+  await rows.first().waitFor({ timeout: 30000 });
+  assert.match(await rows.first().getByTestId('po-favorite').getAttribute('aria-label'), /^(Add|Remove) PO \d+ (to|from) favorites$/);
+  const search = app.getByTestId('orders-filter');
+  await search.fill('licences');
+  const found = app.getByTestId('orders-found');
+  await app.waitForFunction(() => /^\d+ POs?$/.test(document.querySelector('[data-testid="orders-found"]').textContent));
+  assert.equal(parseInt(await found.textContent(), 10), await rows.count());
+  await search.fill('');
+  await app.waitForFunction(() => document.querySelector('[data-testid="orders-found"]').textContent === '');
+  assert.deepEqual(scriptErrors, []);
+});
+
+test('the focus comes back (1.98): the language buttons, a button that worked, a dialog whose opener was drawn again; a message stays while focused', async () => {
+  const focused = () => app.evaluate(() => document.activeElement.dataset.testid || document.activeElement.tagName);
+  await app.getByTestId('lang-fr').click();
+  await app.locator('[data-testid="lang-fr"][aria-pressed="true"]').waitFor();
+  assert.equal(await focused(), 'lang-fr');
+  assert.match(await app.title(), / · PO Boost$/);
+  await app.getByTestId('lang-en').click();
+  await app.locator('[data-testid="lang-en"][aria-pressed="true"]').waitFor();
+  const seen = await app.evaluate(async () => {
+    const { busyClick, openModal, toast } = await import('/ui/components.js');
+    const host = document.createElement('div');
+    document.body.append(host);
+    const draw = (onclick) => {
+      const b = document.createElement('button');
+      Object.assign(b, { textContent: 'Test', onclick });
+      b.dataset.testid = 'focus-test';
+      host.replaceChildren(b);
+      b.focus();
+      return b;
+    };
+    const now = () => document.activeElement.dataset.testid;
+    const out = {};
+    const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    draw(busyClick(() => wait(20))).click();
+    await wait(200);
+    out.busy = now();
+    const first = draw(null);
+    const m = openModal({ title: 'Test', content: document.createElement('p') });
+    draw(null);
+    out.redrawn = !first.isConnected;
+    document.activeElement.blur();
+    m.close();
+    await wait(200);
+    out.dialog = now();
+    toast('Test', 'ok', 50, { action: { label: 'Undo', testId: 'focus-undo', run() {} } });
+    document.querySelector('[data-testid="focus-undo"]').focus();
+    await wait(300);
+    out.kept = !!document.querySelector('[data-testid="focus-undo"]');
+    document.activeElement.blur();
+    host.remove();
+    return out;
+  });
+  assert.deepEqual(seen, { busy: 'focus-test', redrawn: true, dialog: 'focus-test', kept: true });
+  await app.waitForFunction(() => !document.querySelector('[data-testid="focus-undo"]'));
   assert.deepEqual(scriptErrors, []);
 });

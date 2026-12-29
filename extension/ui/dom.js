@@ -47,14 +47,10 @@ function redrawKept(root, redraw) {
   const el = document.activeElement;
   if (!el || el === document.body || el === root || !root.contains(el)) return redraw();
   const caret = typeof el.selectionStart === 'number' ? [el.selectionStart, el.selectionEnd, el.selectionDirection] : null;
-  const { testid, tag } = el.dataset || {};
-  const po = el.closest('[data-po]')?.dataset.po;
+  const mark = markOf(el);
   const out = redraw();
   let target = el.isConnected && root.contains(el) ? el : null;
-  if (!target && testid) {
-    const self = `[data-testid="${CSS.escape(testid)}"]${tag ? `[data-tag="${CSS.escape(tag)}"]` : ''}`;
-    target = root.querySelector(po ? `[data-po="${CSS.escape(po)}"] ${self}` : self);
-  }
+  if (!target && mark) target = root.querySelector(mark);
   if (target && document.activeElement !== target) {
     target.focus({ preventScroll: true });
     if (target === el && caret) {
@@ -62,6 +58,36 @@ function redrawKept(root, redraw) {
     }
   }
   return out;
+}
+
+// What finds a control again once drawn again: its data-testid and data-tag, in its row (data-po). '' without a test id.
+function markOf(el) {
+  const { testid, tag } = el?.dataset || {};
+  if (!testid) return '';
+  const po = el.closest('[data-po]')?.dataset.po;
+  const self = `[data-testid="${CSS.escape(testid)}"]${tag ? `[data-tag="${CSS.escape(tag)}"]` : ''}`;
+  return po ? `[data-po="${CSS.escape(po)}"] ${self}` : self;
+}
+// Gives the focus back later to `el`, or to the control drawn in its place meanwhile (1.98).
+export function focusLater(el) {
+  const mark = markOf(el);
+  return () => (!el || el.isConnected || !mark ? el : document.querySelector(mark))?.focus?.({ preventScroll: true });
+}
+
+// A button's name when it shows a figure (1.98): what it shows, then what it does ("€1,200. Open the POs of ACME").
+export function saidWith(content, name) {
+  const shown = [content].flat(3).map((c) => String(c?.textContent ?? c ?? '').trim()).filter(Boolean).join(', ');
+  return shown ? `${shown}. ${name}` : name;
+}
+
+// Arrow keys, Home and End in a bar of tabs: the tab to show (`ids`: those shown), or null for another key.
+export function tabFor(e, ids, tab) {
+  if (e.altKey || e.ctrlKey || e.metaKey) return null;
+  const at = ids.indexOf(tab);
+  const next = { ArrowRight: at + 1, ArrowLeft: at - 1, Home: 0, End: ids.length - 1 }[e.key];
+  if (next == null) return null;
+  e.preventDefault();
+  return ids[(next + ids.length) % ids.length];
 }
 
 export function debounce(fn, ms) {

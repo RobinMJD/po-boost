@@ -1,4 +1,4 @@
-import { h, icon, clear } from './dom.js';
+import { h, icon, clear, focusLater } from './dom.js';
 import { t, tn, errorText } from '../lib/i18n.js';
 
 let toastHost;
@@ -7,10 +7,12 @@ let modalSeq = 0;
 
 // Every button that starts asynchronous work runs it once at a time: the button is disabled and shows a spinner until
 // the work ends, so a double click never starts it twice. Errors not handled by `fn` are shown as a toast. `quiet`: no
-// spinner on the button, when what it started shows its own progress (one loading animation per wait, 1.44.3).
+// spinner on the button, when what it started shows its own progress (one loading animation per wait, 1.44.3). A disabled
+// button loses the keyboard's focus: it gets it back, unless the focus went elsewhere or a dialog opened over it (1.98).
 export function busyClick(fn, { quiet = false } = {}) {
   return async (event) => {
     const button = event?.currentTarget;
+    const back = button && document.activeElement === button ? focusLater(button) : null;
     if (button?.dataset.busy === '1') return undefined;
     if (button) {
       button.dataset.busy = '1';
@@ -30,6 +32,7 @@ export function busyClick(fn, { quiet = false } = {}) {
         button.classList.remove('busy');
         button.removeAttribute('aria-busy');
       }
+      if (back && document.activeElement === document.body && !(modalStack.length && !modalStack.at(-1).el.contains(button))) back();
     }
   };
 }
@@ -39,12 +42,18 @@ function dismissToasts(drop = () => true) {
   for (const el of [...(toastHost?.children || [])]) if (drop(el)) el.remove();
 }
 
-// `action`: { label, run, testId } — a button in the message (Undo), which then goes.
-export function toast(message, kind = 'ok', ms = 3200, { action = null } = {}) {
+// Where messages show: there from the start (1.98), since screen readers say what is added to a live region they know.
+export function toastRegion() {
   if (!toastHost) {
     toastHost = h('div', { class: 'toasts', role: 'status', 'aria-live': 'polite' });
     document.body.append(toastHost);
   }
+  return toastHost;
+}
+
+// `action`: { label, run, testId } — a button in the message (Undo), which then goes.
+export function toast(message, kind = 'ok', ms = 3200, { action = null } = {}) {
+  toastRegion();
   // At most three messages, the same one never twice, and a click dismisses one.
   for (const old of [...toastHost.children]) if (old.dataset.message === String(message)) old.remove();
   while (toastHost.children.length >= 3) toastHost.firstChild.remove();
@@ -59,7 +68,9 @@ export function toast(message, kind = 'ok', ms = 3200, { action = null } = {}) {
   const el = h('div', { class: `toast ${kind}`, 'data-kind': kind, 'data-message': String(message), title: t('g.dismiss'), onclick: () => el.remove() },
     icon(kind === 'bad' ? 'alert' : kind === 'info' ? 'info' : 'check', { size: 18 }), h('span', null, message), actionBtn);
   toastHost.append(el);
-  setTimeout(() => el.remove(), ms);
+  // Kept while pointed at or focused (1.98): time to read it, and to reach its button.
+  const leave = () => { if (el.matches?.(':hover, :focus-within')) setTimeout(leave, 1000); else el.remove(); };
+  setTimeout(leave, ms);
 }
 
 // Copies `text`, then says so (`done`), or that the clipboard refused it.
@@ -77,7 +88,7 @@ export async function copyText(text, done = t('g.copied')) {
 // data-escape="own" (an edit in progress) handles Escape itself: Escape there cancels the edit, not the dialog.
 // `help` (1.78): a "?" link to the Guide, beside the title. `headExtra` (1.83): drawn after the title, in the head.
 export function openModal({ title, content, footer = [], size = '', dismissible = true, onClose, testId, help = null, headExtra = null } = {}) {
-  const previous = document.activeElement;
+  const back = focusLater(document.activeElement);
   const titleId = `modal-title-${++modalSeq}`;
   const titleEl = h('h2', { id: titleId }, title || '');
   const closeBtn = h('button', { type: 'button', class: 'btn ghost sm', 'aria-label': t('g.close'), title: t('g.close'), 'data-testid': 'modal-close', onclick: () => api.close() }, icon('x'));
@@ -142,7 +153,7 @@ export function openModal({ title, content, footer = [], size = '', dismissible 
       modalStack.splice(modalStack.indexOf(api), 1);
       backdrop.remove();
       // Back where it was, without moving the page (the page behind may have been drawn again meanwhile).
-      previous?.focus?.({ preventScroll: true });
+      back();
       onClose?.();
     },
   };
@@ -214,6 +225,8 @@ export function attachMenu(button, build) {
   const items = () => [...menu.querySelectorAll('.menu-item:not([disabled])')];
 
   function onDocMouseDown(e) { if (!wrap.contains(e.target)) closeMenu(); }
+  // Tab past its last action: closed behind the focus (1.98).
+  wrap.addEventListener('focusout', (e) => { if (!menu.hidden && e.relatedTarget && !wrap.contains(e.relatedTarget)) closeMenu(); });
   function onDocKey(e) {
     if (e.key === 'Escape') {
       e.stopPropagation();
@@ -221,12 +234,13 @@ export function attachMenu(button, build) {
       button.focus();
       return;
     }
-    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+    // Home and End stay the text's own in a field of the menu.
+    if (!['ArrowDown', 'ArrowUp', ...(e.target.matches?.('input, textarea') ? [] : ['Home', 'End'])].includes(e.key)) return;
     const list = items();
     if (!list.length) return;
     e.preventDefault();
     const i = list.indexOf(document.activeElement);
-    const next = e.key === 'ArrowDown' ? (i + 1) % list.length : (i <= 0 ? list.length - 1 : i - 1);
+    const next = e.key === 'Home' ? 0 : e.key === 'End' ? list.length - 1 : e.key === 'ArrowDown' ? (i + 1) % list.length : (i <= 0 ? list.length - 1 : i - 1);
     list[next].focus();
   }
 
@@ -234,6 +248,7 @@ export function attachMenu(button, build) {
     const my = ++seq;
     clear(menu).append(h('div', { class: 'combo-msg' }, h('span', { class: 'spinner' })));
     menu.hidden = false;
+    menu.setAttribute('aria-label', button.getAttribute('aria-label') || button.textContent.trim());
     button.setAttribute('aria-expanded', 'true');
     document.addEventListener('mousedown', onDocMouseDown);
     document.addEventListener('keydown', onDocKey, true);
