@@ -171,6 +171,10 @@ test('the head\'s line is measured again only when something on it changed, an a
     return app.evaluate(() => window.__measured);
   };
   const words = await app.getByTestId('orders-receive-month').innerText();
+  // Read again: the data's age, said on the Refresh button, is part of the line, and changes after a minute.
+  await app.getByTestId('orders-refresh').click();
+  await app.locator('[data-testid="orders-refresh"][aria-busy="false"]').waitFor({ timeout: 30000 });
+  await frames();
   assert.equal(await redraw(), 0, 'nothing on it changed');
   assert.equal(await app.getByTestId('orders-receive-month').innerText(), words, 'its words kept');
   await app.evaluate(() => {

@@ -4120,6 +4120,12 @@ test('instant start (1.66): PO Boost opening shows the lists as last read at onc
   const table = app.getByTestId('talentia-table');
   const pressed = () => mock.state.requests.filter((r) => /method=allAction/.test(r.path)).length;
   await app.getByTestId('nav-orders').click();
+  // The POs of earlier tests leave the usual lists first: a full list read while they do is read again at next start.
+  await app.getByTestId('stage-active').click();
+  await app.getByTestId('orders-refresh').click();
+  await table.locator('tr[data-po="97520"]').waitFor({ timeout: 20000 });
+  await app.locator('[data-testid="orders-refresh"][aria-busy="false"]').waitFor({ timeout: 30000 });
+  await app.evaluate(() => window.__poBoost.ledgerWrite);
   await app.getByTestId('stage-closed').click();
   await app.getByTestId('orders-refresh').click();
   await table.locator('tr[data-po="97521"]').waitFor({ timeout: 20000 });

@@ -78,8 +78,12 @@ async function edit(panel) {
   return dialog;
 }
 const textId = (po) => texts(po)[0]?.id;
-// `po` read, and no reading in the background going on: nothing puts its attributes back once taken out.
-const readsDone = (po) => until(() => app.evaluate((key) => !!window.__poBoost.attributes.cache[key] && !window.__poBoost.ownership.scanning.running, `${COMPANY}|${po}`), { timeout: 30000 });
+// No reading of texts in the background from here on: nothing puts a PO's attributes back once taken out. (Not waited
+// for: that the scan read a given PO, which it may not have, one try each per connection.)
+const scanStopped = async () => {
+  await app.evaluate(() => window.__poBoost.ownership.stop());
+  await until(() => app.evaluate(() => !window.__poBoost.ownership.scanning.running), { timeout: 30000 });
+};
 // As if `po` had never been read here: from storage too, which every write reloads the cache from.
 async function forget(po) {
   const key = `${COMPANY}|${po}`;
@@ -273,7 +277,7 @@ test('lists: a column by attribute, the POs not read said, read after a warning,
   await T('columns-done').click();
   const table = T('talentia-table');
   // One as not read yet, whatever was read on the way here (once no reading in the background can put it back).
-  await readsDone('97602');
+  await scanStopped();
   await forget('97602');
   const cell = (po) => table.locator(`tr[data-po="${po}"] [data-testid="po-attribute"][data-attribute="team"]`);
   // The list repaints a moment later.
