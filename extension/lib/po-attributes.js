@@ -242,19 +242,20 @@ export function attributeCacheOf(stored) {
   return out;
 }
 // `found` (attributeNotesOf) kept for `order`. `partial`: only some of the PO's texts were read: attributes found count
-// when they are not older than those known; none found proves nothing, and a PO not read yet stays so.
+// when they are not older than those known; none found proves nothing, and a PO not read yet stays so. The stored map
+// itself when nothing is to change, so that nothing is written; the same texts read again within a day change nothing.
 export function withCachedAttributes(stored, order, found, { partial = false, now = Date.now() } = {}) {
-  const all = isMap(stored) ? { ...stored } : {};
+  const all = isMap(stored) ? stored : {};
   const key = poKey(order?.company, order?.number);
   if (!isPoKey(key) || !order?.number || !found) return all;
-  if (partial || found.unread) {
-    const had = cached(all[key]);
-    if (found.state === 'none' || (had?.set && setTime(found.set) < setTime(had.set)) || (found.state !== 'ok' && had?.state === 'ok')) return all;
-  }
-  all[key] = {
+  const had = cached(all[key]);
+  if ((partial || found.unread) && (found.state === 'none' || (had?.set && setTime(found.set) < setTime(had.set)) || (found.state !== 'ok' && had?.state === 'ok'))) return all;
+  const next = {
     state: found.state, entries: found.entries.map((e) => ({ ...e })), by: found.by, on: found.on, set: found.set, missing: found.missing, readAt: now,
   };
-  return all;
+  const content = (v) => JSON.stringify(cached({ ...v, readAt: 1 }));
+  if (had && now - had.readAt < DAY && content(next) === content(had)) return all;
+  return { ...all, [key]: next };
 }
 // The stored map itself when nothing is to be removed, so that nothing is written; an absent key stays absent.
 export function compactAttributeCache(stored, now = Date.now()) {

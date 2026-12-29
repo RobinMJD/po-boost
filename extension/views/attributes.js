@@ -45,6 +45,8 @@ export function renderAttributes(ctx, root) {
   let group = recall('attributes.group') || '';
   // The attributes whose suggestions are left out of the review.
   const without = new Set();
+  // The changes waiting, shown or not: kept as the page is drawn again.
+  let waitingOpen = false;
   const page = h('div', { class: 'at-page', 'data-testid': 'attributes' });
   root.append(page);
   const draw = () => { if (!destroyed) keepFocus(page, paint); };
@@ -93,7 +95,10 @@ export function renderAttributes(ctx, root) {
     if (!keys.length) return null;
     const byKey = new Map(all.map((o) => [orderKey(o), o]));
     const bad = keys.some((k) => ['conflict', 'unknown', 'refused'].includes(attributes.waiting[k].state));
-    return h('details', { class: `banner ${bad ? 'warn' : 'info'} at-waiting`, 'data-testid': 'at-waiting' }, h('summary', null, icon('clock'), ' ', tn('at.page.waiting', keys.length)),
+    return h('details', {
+      class: `banner ${bad ? 'warn' : 'info'} at-waiting`, 'data-testid': 'at-waiting', open: waitingOpen,
+      ontoggle: (e) => { waitingOpen = e.currentTarget.open; },
+    }, h('summary', null, icon('clock'), ' ', tn('at.page.waiting', keys.length)),
       h('ul', { class: 'at-results' }, ...keys.map((k) => {
         const w = attributes.waiting[k];
         const o = byKey.get(k);
@@ -297,13 +302,14 @@ export function renderAttributes(ctx, root) {
   ctx.onLedgerChange = load;
   ctx.onOrdersChange = redraw;
   ctx.onSessionChange = redraw;
-  ctx.attributeEvents.addEventListener('change', redraw);
+  const onAttributes = (e) => { if (!e.detail?.same) redraw(); };
+  ctx.attributeEvents.addEventListener('change', onAttributes);
   ctx.budgets?.addEventListener('change', redraw);
   load();
   return {
     destroy() {
       destroyed = true;
-      ctx.attributeEvents.removeEventListener('change', redraw);
+      ctx.attributeEvents.removeEventListener('change', onAttributes);
       ctx.budgets?.removeEventListener('change', redraw);
       ctx.onLedgerChange = null;
       ctx.onOrdersChange = null;

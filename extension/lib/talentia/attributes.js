@@ -47,15 +47,28 @@ export function createAttributes({ service, store, events = null, busy = () => f
   // The last texts read: told by the owners and the links too, taken once.
   let last = null;
   const keyOf = (order) => poKey(order?.company || service.company, order?.number);
+  // `detail.same`: nothing to draw again, only when something was read (F19, as links.js does).
+  let said = '';
   const tell = () => {
     const names = seenAttributes(cache, waiting);
     if (JSON.stringify(names) !== JSON.stringify(seen)) { seen = names; defs = null; }
-    events?.dispatchEvent(new CustomEvent('change'));
+    const now = JSON.stringify([cache, waiting, own, org()], (k, v) => (k === 'readAt' ? undefined : v));
+    const same = now === said;
+    said = now;
+    events?.dispatchEvent(new CustomEvent('change', { detail: { same } }));
+  };
+
+  // When each PO was last read in full here: shown even when the unchanged texts were not stored again.
+  const readTimes = new Map();
+  const cacheOf = (stored) => {
+    const all = attributeCacheOf(stored);
+    for (const [k, at] of readTimes) if (all[k] && all[k].readAt < at) all[k].readAt = at;
+    return all;
   };
 
   // `since()`: since when what waits without saying for which Talentia is this one's (lib/waiting.js ledgerSince).
   async function load({ since = async () => Infinity } = {}) {
-    cache = attributeCacheOf(await store.get(KEYS.attributeCache, {}));
+    cache = cacheOf(await store.get(KEYS.attributeCache, {}));
     waiting = waitingHere(await store.get(KEYS.attributeWaiting, {}));
     if (Object.values(waiting).some((w) => !w.origin)) {
       const known = { origin, since: await since() };
@@ -67,7 +80,7 @@ export function createAttributes({ service, store, events = null, busy = () => f
   }
   function follow(changes) {
     let changed = false;
-    if (changes[KEYS.attributeCache]) { cache = attributeCacheOf(changes[KEYS.attributeCache].newValue); changed = true; }
+    if (changes[KEYS.attributeCache]) { cache = cacheOf(changes[KEYS.attributeCache].newValue); changed = true; }
     if (changes[KEYS.attributeWaiting]) { waiting = waitingHere(changes[KEYS.attributeWaiting].newValue); changed = true; }
     if (changes[KEYS.attributeDefs]) { own = ownAttributesOf(changes[KEYS.attributeDefs].newValue); defs = null; changed = true; }
     if (changed) tell();
@@ -91,8 +104,10 @@ export function createAttributes({ service, store, events = null, busy = () => f
     const some = partial || isCut(notes);
     const at = { ...order, company: order.company || service.company };
     const found = await attributeNotesOf(notes, at);
-    cache = attributeCacheOf(await store.update(KEYS.attributeCache, (v) => withCachedAttributes(v, at, found, { partial: some }), {}));
+    const stored = await store.update(KEYS.attributeCache, (v) => withCachedAttributes(v, at, found, { partial: some }), {});
     const key = keyOf(order);
+    if (!some && !found.unread) readTimes.set(key, Date.now());
+    cache = cacheOf(stored);
     if (waiting[key] && found.state === 'ok') await updateWaiting((v) => settleWaiting(v, key, found.entries));
     else tell();
     last = { key, notes, found };

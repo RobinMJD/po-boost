@@ -491,9 +491,10 @@ export function reviewChanges(ctx, { title, rows: given, keep: keepFirst = true,
   const choice = (value) => h('label', { class: 'at-choice inline' }, h('input', { type: 'radio', name: `at-keep-${seq}`, checked: keep === value, 'data-testid': value ? 'at-review-keep' : 'at-review-replace', onchange: () => { keep = value; draw(); } }), h('span', null, t(value ? 'at.review.keep' : 'at.review.replace')));
   seq += 1;
   const onChange = debounce(() => { if (m.open) draw(); }, 200);
-  ctx.attributeEvents.addEventListener('change', onChange);
+  const onRead = (e) => { if (!e.detail?.same) onChange(); };
+  ctx.attributeEvents.addEventListener('change', onRead);
   const m = openModal({
-    title, size: 'xl', testId: 'at-review-dialog', onClose: () => ctx.attributeEvents.removeEventListener('change', onChange),
+    title, size: 'xl', testId: 'at-review-dialog', onClose: () => ctx.attributeEvents.removeEventListener('change', onRead),
     content: h('div', null, h('p', { style: { marginTop: 0 } }, intro || t('at.review.text')),
       !ask ? null : h('div', { class: 'at-keep', role: 'radiogroup', 'aria-label': t('at.review.has') }, h('span', null, t('at.review.has')), choice(true), choice(false)), tell, table),
     footer: [count, h('button', { type: 'button', class: 'btn', 'data-testid': 'at-review-cancel', onclick: () => m.close() }, t('g.cancel')), save],

@@ -1664,7 +1664,8 @@ export function renderOrders(ctx, root) {
     for (const s of Object.values(sorters)) s.forget?.();
     if (usesAttributes()) paint();
   }, 300);
-  ctx.attributeEvents?.addEventListener('change', onAttributes);
+  const onAttributesChange = (e) => { if (!e.detail?.same) onAttributes(); };
+  ctx.attributeEvents?.addEventListener('change', onAttributesChange);
   // A renewal hidden or postponed (1.63): To renew follows.
   const onRenewHidden = () => { if (!destroyed && !loading) renderAll(); };
   ctx.renewEvents?.addEventListener('change', onRenewHidden);
@@ -1727,7 +1728,7 @@ export function renderOrders(ctx, root) {
       ctx.planEvents?.removeEventListener('review', onPlanReview);
       ctx.planEvents?.removeEventListener('outbox', onOutbox);
       ctx.linkEvents?.removeEventListener('change', onLinks);
-      ctx.attributeEvents?.removeEventListener('change', onAttributes);
+      ctx.attributeEvents?.removeEventListener('change', onAttributesChange);
       ctx.renewEvents?.removeEventListener('change', onRenewHidden);
     },
   };

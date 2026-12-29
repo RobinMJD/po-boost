@@ -49,6 +49,36 @@ const texts = (mock, po = PO) => (raw(mock, po).texts || []).filter((x) => x.nam
 const code = (c) => (err) => { assert.equal(err.code, c, `${err.code || err.message}`); return true; };
 
 describe('attributes in Talentia', () => {
+  it('read again unchanged: nothing written, said same, the read time shown still the latest', async (t) => {
+    const mock = await mockWith(t);
+    const { service, store } = await person(mock, 'jdoe');
+    const writes = [];
+    const counting = { ...store, async update(key, fn, fallback) {
+      const current = store.data.has(key) ? structuredClone(store.data.get(key)) : fallback;
+      const next = fn(current);
+      if (next !== current) { writes.push(key); store.data.set(key, structuredClone(next)); }
+      return next;
+    } };
+    const events = new EventTarget();
+    const said = [];
+    events.addEventListener('change', (e) => said.push(e.detail.same));
+    const attributes = createAttributes({ service, store: counting, events, me: () => ({ login: 'jdoe', name: 'JDOE' }) });
+    await attributes.load();
+    const order = () => attributes.listed(KEY);
+    await attributes.read(order(), []);
+    assert.equal(said.at(-1), false, 'not read, then none');
+    const first = attributes.cache[KEY].readAt;
+    writes.length = 0;
+    await new Promise((r) => setTimeout(r, 5));
+    await attributes.read(order(), []);
+    await attributes.read(order(), [], { partial: true });
+    assert.deepEqual([writes, said.slice(-2)], [[], [true, true]]);
+    assert.ok(attributes.cache[KEY].readAt > first);
+    const before = said.length;
+    await attributes.change(order(), ch({ team: 'Alpha' }));
+    assert.ok(said.slice(before).includes(false) && attributes.cache[KEY].state === 'ok', 'a value that changes is said');
+  });
+
   it('are written, changed in the same text, and removed', async (t) => {
     const mock = await mockWith(t);
     const { attributes, order } = await person(mock, 'jdoe');
