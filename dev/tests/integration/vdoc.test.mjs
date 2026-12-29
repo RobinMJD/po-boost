@@ -752,7 +752,7 @@ describe('VdocService', () => {
       assert.deepEqual([vdoc.state.partial, vdoc.state.filtered], [true, true], `${shown} of ${count} rows`);
       assert.deepEqual(vdoc.approval('96004')?.waitingFor, before.waitingFor, 'the approval read before stays');
     }
-    assert.deepEqual(await vdoc.poPdf('96009'), { status: 'not_found', partial: true, filtered: true, invoices: false });
+    assert.deepEqual(await vdoc.poPdf('96009'), { status: 'not_found', partial: true, filtered: true, paged: false, invoices: false });
     assert.equal((await vdoc.details('96009')).filtered, true);
   });
 
@@ -911,6 +911,35 @@ describe('VdocService', () => {
         : null));
       const vdoc = await read(watch);
       assert.deepEqual([vdoc.state.status, vdoc.state.partial, vdoc.state.filtered], ['ok', true, true]);
+    });
+
+    it('posts only with the single form the link names, else reads the group shown', async () => {
+      for (const change of [(page) => page.replace(/name="FRM_/, 'name="OTHER_'), (page) => page.replace(/<form [^<>]*>/, '$&</form>$&')]) {
+        const inner = createCookieFetch().fetch;
+        const methods = [];
+        const fetchImpl = async (url, init = {}) => {
+          methods.push(init.method || 'GET');
+          const res = await inner(url, init);
+          if (new URL(url).searchParams.get('block') !== vdocListBlock()) return res;
+          return new Response(change(await res.text()), { status: 200 });
+        };
+        const vdoc = new VdocService({ baseUrl: mock.url, fetchImpl, known: memoryKnown() });
+        await vdoc.refresh({ poNumbers: PO });
+        assert.deepEqual([vdoc.state.status, vdoc.state.partial, vdoc.approval('96002')], ['ok', true, null]);
+        assert.equal(methods.includes('POST'), false);
+      }
+    });
+
+    it('reads only the rows the list shows, and says a PO further down may be there', async () => {
+      const sent = Array.from({ length: 30 }, (_, i) => String(96100 + i));
+      mock.setScenario({ orders: ['96001', ...sent].map((po) => ({ numeroEngagement: po, statusEngagement: po === '96001' ? '8' : '2' })) });
+      const vdoc = serviceWith(watched());
+      await vdoc.refresh({ poNumbers: ['96001'] });
+      assert.deepEqual([vdoc.state.partial, vdoc.state.paged, vdoc.state.filtered], [true, true, false]);
+      const details = await vdoc.details(sent[29]);
+      assert.deepEqual([details.status, details.found, details.paged], ['ok', false, true]);
+      const pdf = await vdoc.poPdf(sent[29]);
+      assert.deepEqual([pdf.status, pdf.paged, pdf.filtered], ['not_found', true, false]);
     });
 
     it('reads no page of the finished POs it now lists', async () => {

@@ -1,6 +1,6 @@
 // Approval facts from VDoc (Moovapps), the workflow that approves Talentia POs.
 // It never changes an order: the GET pages a user opens, on VDoc's own host, without following redirects, and one POST,
-// the orders list's own group link, to show every PO for a moment before the user's group is put back (1.100,
+// the orders list's own group link, to show every status for a moment before the user's group is put back (1.100,
 // showGroup). Signed out, VDoc answers its sign-in page (HTTP 200, observed); a redirect or a password field is taken as
 // signed out too. Per PO: its VDoc state, who it waits for, its approvers and the user's own task on it.
 //   state.status: idle | loading | ok | signed_out | unavailable (VDoc answered, but not the expected page) | error
@@ -136,7 +136,7 @@ export class VdocService extends EventTarget {
     this.kept = kept;
     this.ledger = ledger;
     this.owner = owner;
-    this.state = { status: 'idle', at: 0, okAt: 0, message: '', user: '', categories: [], partial: false, filtered: false };
+    this.state = { status: 'idle', at: 0, okAt: 0, message: '', user: '', categories: [], partial: false, filtered: false, paged: false };
     this.approvals = new Map();
     // The same PO number in another company, as VDoc's list shows it (1.98): number → entries.
     this.twins = new Map();
@@ -316,7 +316,9 @@ export class VdocService extends EventTarget {
       const filtered = !!selected && selected.count > (list.range ? list.range.total : list.shown);
       const all = !!selected && isAllGroup(selected.label);
       const hidden = !all && list.categories.some((c) => !c.selected && !isAllGroup(c.label) && c.count > 0);
-      const partial = filtered || hidden || (!!list.range && list.range.to < list.range.total);
+      // VDoc shows as many rows as the user set it to: the next ones are not read.
+      const paged = !!list.range && list.range.to < list.range.total;
+      const partial = filtered || hidden || paged;
       // From here to the new approvals without waiting: a PO page read meanwhile (details) is not dropped.
       const taskOf = new Map((tasks || []).map((t) => [t.docId, t]));
       // A page read before stays while it is not read again, and so does what a list said of a PO that a partial one no
@@ -351,7 +353,7 @@ export class VdocService extends EventTarget {
       this.approvals = next;
       this.twins = twins;
       this.readAt = Date.now();
-      this.changed({ status: 'ok', at: Date.now(), okAt: Date.now(), message: '', user, categories: list.categories, partial, filtered });
+      this.changed({ status: 'ok', at: Date.now(), okAt: Date.now(), message: '', user, categories: list.categories, partial, filtered, paged });
     } catch (err) {
       this.readAt = startedAt;
       const status = statusOf(err);
@@ -395,7 +397,8 @@ export class VdocService extends EventTarget {
   }
 
   // The orders list, of every group (1.100): read, then VDoc's own switch to all POs and back, in one turn, so that no
-  // other page is read between. When VDoc does not switch, the group it shows.
+  // other page is read between. Only the rows VDoc shows are read (`paged` when it has more). When VDoc does not switch,
+  // the group it shows.
   readList() {
     return inTurn(async () => {
       const html = await this.listPage();
@@ -403,8 +406,9 @@ export class VdocService extends EventTarget {
       const selected = list.categories.find((c) => c.selected);
       const all = list.categories.find((c) => isAllGroup(c.label));
       if (!list.ok || !selected || !all || all === selected || !list.categories.some((c) => c !== selected && c !== all && c.count > 0)) return list;
+      // Posted only with the fields of VDoc's own form, the one the link names.
       const link = vdocGroupSwitch(html, all.label);
-      if (!link) return list;
+      if (!link?.fields) return list;
       let answer = '';
       try {
         answer = await this.showGroup(link);
@@ -423,7 +427,8 @@ export class VdocService extends EventTarget {
   async restoreGroup(label, answer, fields) {
     const back = async (page, options, previous) => {
       const link = vdocGroupSwitch(page, label, options);
-      if (!link) return false;
+      // The switched answer holds no form: the one of the page it came from, which VDoc's page keeps too.
+      if (!link || !(link.fields || previous)) return false;
       try {
         return shownGroup(parseVdocOrderList(await this.showGroup(link, previous), { fragment: true })) === label;
       } catch (err) {
@@ -518,7 +523,7 @@ export class VdocService extends EventTarget {
     } catch (err) {
       return this.failure(err);
     }
-    if (!page.found) return page.status === 'ok' ? { status: 'not_found', partial: !!page.partial, filtered: !!page.filtered, invoices: !!page.invoices } : page;
+    if (!page.found) return page.status === 'ok' ? { status: 'not_found', partial: !!page.partial, filtered: !!page.filtered, paged: !!page.paged, invoices: !!page.invoices } : page;
     const { doc, docId } = page;
     const prev = (await this.known.get().catch(() => ({})))[po];
     await this.known.merge({ [po]: { ...(prev?.docId === docId ? prev : null), docId, company: companyCode(doc.details?.company), state: doc.state, at: Date.now() } }).catch(() => {});
@@ -559,8 +564,8 @@ export class VdocService extends EventTarget {
 
   async findInList(po, company, { always, remembered }) {
     const since = Date.now();
-    // A list a VDoc filter cut is read again: the user may have just removed it.
-    const reading = this.refresh({ poNumbers: [po], force: !!remembered || this.state.filtered, always });
+    // A list cut by a VDoc filter or by its rows per page is read again: the user may have just changed that.
+    const reading = this.refresh({ poNumbers: [po], force: !!remembered || this.state.filtered || this.state.paged, always });
     // The list names the page before the read's other pages: the user does not wait for those.
     const named = await this.listedDocument(po, company, reading);
     if (named && named !== remembered) {
@@ -577,7 +582,7 @@ export class VdocService extends EventTarget {
       if (isPageOf(doc, po, company)) return { status: 'ok', found: true, docId, doc };
     }
     if (docId) return unexpectedPage();
-    return { status: 'ok', found: false, partial: this.state.partial, filtered: this.state.filtered };
+    return { status: 'ok', found: false, partial: this.state.partial, filtered: this.state.filtered, paged: this.state.paged };
   }
 
   // The PO's document as the list of the read in progress names it, as soon as that list is read; else null.

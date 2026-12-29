@@ -184,11 +184,12 @@ const groupsOf = (list) => {
 // VDoc's own link to show another group of the list (1.100): `javascript:vdpFireMessage("FRM_<nid>_<tid>","<WID>","1",…)`.
 const FIRE_RE = /^\s*javascript:\s*vdpFireMessage\(\s*(["'])FRM_([^"'_]+)_([^"']+)\1\s*,\s*(["'])([^"'\\]{1,200})\4\s*,\s*(["'])1\6/;
 
-// The hidden fields of the form VDoc names `name` (or that holds position `at`), or null when the page has no such form.
-function formFields(page, name, at) {
-  const forms = [...page.matchAll(/<form\b[^<>]*>/gi)];
-  const named = forms.find((f) => new RegExp(`\\b(?:name|id)=["']${escapeRe(name)}["']`).test(f[0]));
-  const form = named || forms.filter((f) => f.index < at && !/<\/form\s*>/i.test(page.slice(f.index, at))).pop();
+// The forms of the page VDoc names `name`.
+const formsNamed = (page, name) => [...page.matchAll(/<form\b[^<>]*>/gi)]
+  .filter((f) => new RegExp(`\\s(?:name|id)\\s*=\\s*["']${escapeRe(name)}["']`).test(f[0]));
+
+// The hidden fields of that form, or null without one.
+function formFields(page, form) {
   if (!form) return null;
   const end = page.slice(form.index).search(/<\/form\s*>/i);
   const inner = end < 0 ? page.slice(form.index) : page.slice(form.index, form.index + end);
@@ -201,7 +202,7 @@ function formFields(page, name, at) {
 }
 
 // How VDoc's orders list, recognized by its title, shows the group `label`: { wid, nid, tid, fields } where `fields` are
-// those of the form it posts (null when this answer has none); null without that link.
+// those of the form the link names (null when this answer has none); null without that link, or with two such forms.
 export function vdocGroupSwitch(html, label, options = {}) {
   const page = String(html || '');
   const { found, html: list } = sectionOf(page, vdocListTitle(), options);
@@ -211,7 +212,8 @@ export function vdocGroupSwitch(html, label, options = {}) {
   const fire = href && FIRE_RE.exec(decodeEntities(href[1] ?? href[2]));
   if (!fire) return null;
   const [nid, tid, wid] = [fire[2], fire[3], fire[5]];
-  return { wid, nid, tid, fields: formFields(page, `FRM_${nid}_${tid}`, page.indexOf(list)) };
+  const forms = formsNamed(page, `FRM_${nid}_${tid}`);
+  return forms.length > 1 ? null : { wid, nid, tid, fields: formFields(page, forms[0]) };
 }
 
 // What VDoc answers to such a post: XML holding the list's HTML with its markup escaped.
