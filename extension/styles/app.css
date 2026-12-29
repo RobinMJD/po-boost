@@ -250,8 +250,11 @@ html[data-session]:not([data-session="connected"]) .combo-msg .spinner { animati
    the sign-in banners above it stay still. */
 body:has(.pp) .pill.busy .dot { animation: none; }
 body:has(.pp) .signin-help .spinner { display: none; }
-/* Behind a dialog, the page stands still: the dialog's own wait is the one shown. */
-body:has(> .modal-backdrop) .app :is(*, *::before, *::after) { animation-play-state: paused; }
+/* Behind a dialog, the page stands still: the dialog's own wait is the one shown. Each endless animation is named, never
+   `*`: that rule was checked on every element at each change of the page (1.98; dev/tests/unit/hygiene.test.mjs). */
+body:has(> .modal-backdrop) .app :is(.pill.busy .dot, .spinner, .tl-pulse, .data-wait .icon, .skeleton),
+body:has(> .modal-backdrop) .app .btn.busy::before,
+body:has(> .modal-backdrop) .app :is(.lc-seg.current, .lc-dot)::after { animation-play-state: paused; }
 .pill small { font-weight: 500; color: var(--muted); }
 .pill .pill-link { color: inherit; text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 40%, transparent); text-underline-offset: 2px; }
 .pill .pill-link:hover, .pill .pill-link:focus-visible { text-decoration-color: currentColor; }

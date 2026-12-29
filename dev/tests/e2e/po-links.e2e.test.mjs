@@ -104,6 +104,15 @@ test('a PO split in three: linked from its Linked POs tab, written on both POs, 
   await closeAll();
   // The list says it.
   await until(async () => (await table().locator('tr[data-po="97602"]').getByTestId('row-linked').innerText()) === '2', { timeout: 10000 });
+  // A PO's texts read again with no link changed: the list stays as drawn (1.98).
+  await app.waitForTimeout(600);
+  await app.evaluate(async () => {
+    const { links, service } = window.__poBoost;
+    document.querySelector('[data-testid="talentia-table"] tr[data-po="97602"]').dataset.before = '1';
+    await links.read(service.orders.find((o) => o.number === '97601'), []);
+  });
+  await app.waitForTimeout(600);
+  assert.equal(await table().locator('tr[data-before]').count(), 1);
   assert.deepEqual(scriptErrors, []);
 });
 

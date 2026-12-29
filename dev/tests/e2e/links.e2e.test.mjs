@@ -201,6 +201,27 @@ test('checked in the background: an ordinary change used without a question and 
   assert.deepEqual(scriptErrors, []);
 });
 
+test('Settings leaves nothing of the pages visited in memory (1.98)', async () => {
+  const cdp = await app.context().newCDPSession(app);
+  await cdp.send('Performance.enable');
+  const visit = async () => {
+    await openCard();
+    await app.getByTestId('org-links').waitFor();
+    await app.getByTestId('nav-home').click();
+    await app.getByTestId('org-card').waitFor({ state: 'detached' });
+    await cdp.send('HeapProfiler.collectGarbage');
+    const { metrics } = await cdp.send('Performance.getMetrics');
+    return Object.fromEntries(metrics.filter((m) => ['Nodes', 'JSEventListeners'].includes(m.name)).map((m) => [m.name, m.value]));
+  };
+  await visit();
+  const before = await visit();
+  for (let i = 0; i < 3; i++) await visit();
+  const after = await visit();
+  if (process.env.E2E_NUMBERS) console.log(before, after);
+  assert.ok(after.Nodes - before.Nodes < 3000, `${after.Nodes - before.Nodes} nodes more after four visits`);
+  await cdp.detach();
+});
+
 test('the key changed: nothing asked when the next one came with the settings; else a popup says why, and takes the new one', async () => {
   // Both keys open it, the new one inside; then the new one alone.
   await publish({ revision: 5, updates: { nextKey: second.user } }, [first, second]);

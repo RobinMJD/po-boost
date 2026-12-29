@@ -32,9 +32,14 @@ export function createLinks({ service, store, events = null, busy = () => false,
   const writing = new Set();
   // The links texts changed by hand in Talentia that a change waits on, as last read in this page: key → { text, lines }.
   const byHand = new Map();
+  // `same` (1.98): a PO's texts were read again and no PO's links changed: the lists need not be drawn again.
+  let told = '';
   const tell = () => {
     graph = null;
-    events?.dispatchEvent(new CustomEvent('change'));
+    const now = JSON.stringify([Object.entries(cache).filter(([, e]) => e.record), pending], (k, v) => (k === 'readAt' ? undefined : v));
+    const same = now === told;
+    told = now;
+    events?.dispatchEvent(new CustomEvent('change', { detail: { same } }));
   };
 
   // `since()`: since when what waits without saying for which Talentia is this one's (lib/waiting.js ledgerSince).
