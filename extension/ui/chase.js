@@ -128,7 +128,7 @@ export function openChase(ctx, { kind, entries = null, groups = null, onDone = n
   const modal = openModal({
     title: tn(`ch.title.${kind}`, list.length), size: 'lg', testId: 'chase',
     content: h('div', { class: 'ch-list' }, h('p', { class: 'help ch-help' }, icon('info', { size: 14 }), h('span', null, t('ch.help'))), include.el, ...cards.map((c) => c.el)),
-    footer: [h('button', { type: 'button', class: 'btn primary', 'data-testid': 'chase-close', onclick: () => modal.close() }, t('g.close'))],
+    footer: [h('button', { type: 'button', class: 'btn', 'data-testid': 'chase-close', onclick: () => modal.close() }, t('g.close'))],
   });
   return modal;
 
@@ -174,7 +174,7 @@ export function openChase(ctx, { kind, entries = null, groups = null, onDone = n
     let greeting = (g.person.login ? personFirstName(g.person.login) : '') || g.person.name || g.person.login || '';
     let edited = false;
     let recorded = false;
-    const build = () => chaseMessage({ kind, to: greeting, items: g.items, deadline: g.deadline || '', lang, fields });
+    const build = () => chaseMessage({ kind, to: greeting, items: g.items, deadline: g.deadline || '', today: todayIso(), lang, fields });
     let message = build();
     // The message built again (the ticks, the greeting), unless edited by hand: then kept, "Rebuild message" offered.
     const refresh = () => {

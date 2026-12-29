@@ -245,10 +245,10 @@ test('lock after receipt (1.77.1): an option of Receive; ticked, what it release
   await box.check();
   // Ticked: what is released, at once, and as the quantity changes.
   const note = dialog.getByTestId('rd-block-note');
-  assert.equal(await note.innerText(), '22.5 J / €19,125.00 (24%) will be released and can\'t be received on this PO any more.');
+  assert.equal(await note.innerText(), '22.5 days / €19,125.00 (24%) will be released and can\'t be received on this PO any more.');
   assert.match(await note.getAttribute('class'), /\bwarn\b/);
   await dialog.getByTestId('rd-qty').fill('10');
-  assert.match(await note.innerText(), /^28\.5 J \/ €24,225\.00 \(30%\)/);
+  assert.match(await note.innerText(), /^28\.5 days \/ €24,225\.00 \(30%\)/);
   await dialog.getByTestId('rd-qty').fill('16');
   assert.equal(await dialog.getByTestId('rd-submit').innerText(), 'Receive €13,600.00 and lock');
   await shot('v1771-lock-option');
@@ -260,8 +260,8 @@ test('lock after receipt (1.77.1): an option of Receive; ticked, what it release
   assert.equal(await section.getAttribute('data-po'), '97812');
   assert.match(await section.getAttribute('class'), /\bbad\b/);
   assert.equal(await section.locator('p').first().innerText(),
-    'PO 97812 will be locked after this receipt: 22.5 J / €19,125.00 not received is released from its budget, nothing more can be received on it, and this receipt can\'t be cancelled.');
-  assert.deepEqual(await section.locator('strong').allInnerTexts(), ['22.5 J / €19,125.00 not received is released from its budget', 'this receipt can\'t be cancelled']);
+    'PO 97812 will be locked after this receipt: 22.5 days / €19,125.00 not received is released from its budget, nothing more can be received on it, and this receipt can\'t be cancelled.');
+  assert.deepEqual(await section.locator('strong').allInnerTexts(), ['22.5 days / €19,125.00 not received is released from its budget', 'this receipt can\'t be cancelled']);
   assert.match(await section.innerText(), /Lock only if nothing more will come on this PO, e\.g\. a new PO replaces it\.\s+Lock PO 97812: nothing more will be received on it$/);
   assert.doesNotMatch(await confirm.innerText(), /Type the PO|fiscal year/i);
   await until(async () => (await app.evaluate(() => document.activeElement?.dataset.testid)) === 'lock-cancel', { what: 'Cancel has the focus' });
@@ -279,7 +279,7 @@ test('lock after receipt (1.77.1): an option of Receive; ticked, what it release
   const result = dialog.getByTestId('rd-block-result');
   await result.waitFor({ timeout: 60000 });
   assert.deepEqual([await result.getAttribute('data-outcome'), await result.getAttribute('data-listed')], ['booked', 'false']);
-  assert.equal(await result.innerText(), 'Received €13,600.00 · PO locked, 22.5 J / €19,125.00 released');
+  assert.equal(await result.innerText(), 'Received €13,600.00 · PO locked, 22.5 days / €19,125.00 released');
   assert.deepEqual([finalOpened(), receiptWrites(), mock.state.requests.filter((r) => r.path.includes('FROM_MENU_RECEPTION_PARTIELLE')).length], [1, 1, 0], 'through Réception avec blocage');
   await dialog.getByTestId('rd-close').click();
   await dialog.waitFor({ state: 'detached' });
@@ -288,7 +288,7 @@ test('lock after receipt (1.77.1): an option of Receive; ticked, what it release
   await again.locator('.pd[data-stage="closed"]').waitFor({ timeout: 30000 });
   const mockRow = mock.state.orders.find((o) => o.raw.numeroEngagement === '97812').raw;
   assert.deepEqual([mockRow.statusEngagement, String(mockRow.isBloque)], ['3', 'true']);
-  assert.match(await again.getByTestId('po-write-done').innerText(), /^Received 16 J on .+ · PO locked, 22\.5 J \/ €19,125\.00 released$/);
+  assert.match(await again.getByTestId('po-write-done').innerText(), /^Received 16 days on .+ · PO locked, 22\.5 days \/ €19,125\.00 released$/);
   assert.match(await again.getByTestId('po-fact-ended').innerText(), /Locked · €19,125\.00 released/);
   assert.match(await again.locator('.pd-head').innerText(), /Locked · €19,125\.00 released/);
   assert.doesNotMatch(await again.innerText(), /Marked received|Received in full/);

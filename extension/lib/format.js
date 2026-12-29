@@ -134,6 +134,11 @@ export function displayMoney(n, lang = 'en', currency = 'EUR') {
   return numberFormat(localeOf(lang), { style: 'currency', currency }).format(Number(n) || 0);
 }
 
+// The total of several POs, in whole euros; one PO's own amount shows its cents (displayMoney).
+export function displayTotal(n, lang = 'en') {
+  return numberFormat(localeOf(lang), { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 }).format(Number(n) || 0);
+}
+
 export function displayNumber(n, lang = 'en', maxDecimals = 3) {
   return numberFormat(localeOf(lang), { maximumFractionDigits: maxDecimals }).format(Number(n) || 0);
 }

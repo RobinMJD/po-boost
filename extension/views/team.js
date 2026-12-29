@@ -12,7 +12,8 @@ import { guideLink } from '../ui/guide-link.js';
 import { pickList } from '../ui/list-field.js';
 import { h, icon, keepFocus, tabFor } from '../ui/dom.js';
 import { busyClick, toast, dataWait } from '../ui/components.js';
-import { t, tn, getLanguage, errorText } from '../lib/i18n.js';
+import { connectBanner, readErrorText } from '../ui/connect-note.js';
+import { t, tn, getLanguage } from '../lib/i18n.js';
 import * as store from '../lib/store.js';
 import { hrefOf, isOn } from '../lib/features.js';
 import { matchSentRecords } from '../lib/lifecycle.js';
@@ -21,7 +22,7 @@ import { coveringOf, ownOrCovered } from '../lib/cover.js';
 import { ownerOf, ownersOf, isOwnedBy } from '../lib/owner.js';
 import { TEAM_TABS, boardOf, closingOf, approvalsOf, leftOf } from '../lib/team.js';
 import { validationDayOf, alertLevel, alertDaysOf, dayTimeLeft } from '../lib/receipt-months.js';
-import { displayMoney, numberFormat, localeOf, todayIso } from '../lib/format.js';
+import { displayMoney, displayTotal, numberFormat, localeOf, todayIso } from '../lib/format.js';
 import { lifeOf, receiptDueOf, phaseChip, monthName, dayMonth } from '../ui/lifecycle.js';
 import { savedPeriodOf } from '../ui/pace.js';
 import { createSorter } from '../ui/sort.js';
@@ -113,6 +114,7 @@ export function renderTeam(ctx, root) {
   // The people ticked (their keys).
   let selected = new Set();
   const money = (n) => displayMoney(n, lang);
+  const total = (n) => displayTotal(n, lang);
   const pct = (share) => (share == null ? '—' : numberFormat(localeOf(lang), { style: 'percent', maximumFractionDigits: 0 }).format(share));
 
   const page = h('div', { class: 'team', 'data-testid': 'team' });
@@ -153,7 +155,7 @@ export function renderTeam(ctx, root) {
           await service.refreshOrders();
           if (ctx.vdoc?.enabled) ctx.vdoc.refresh({ force: true });
         } catch (err) {
-          toast(errorText(err), 'bad', 6000);
+          toast(readErrorText(err), 'bad', 6000);
         }
       }),
     }, icon('refresh', { size: 16 }), t('or.refresh'));
@@ -209,14 +211,12 @@ export function renderTeam(ctx, root) {
     if (next) setTab(next, { focus: true });
   }
 
-  // Signed out: said, with the way in; Talentia's lists on their way: one small wait where the figures will be.
+  // Signed out, or Talentia not answering: said, with the button that helps; its lists on their way: one small wait where the
+  // figures will be.
   function status() {
     const st = service.state.status;
     if (!connected() && st !== 'connecting') {
-      return [h('div', { class: 'banner info', 'data-testid': 'team-signed-out' }, icon('lock'), h('div', { class: 'grow' }, t('tm.signIn')),
-        ['signed_out', 'expired', 'idle'].includes(st) && !ctx.signInFlow?.state
-          ? h('button', { type: 'button', class: 'btn primary sm', 'data-testid': 'team-signin', onclick: busyClick(() => ctx.signIn(), { quiet: true }) }, icon('login', { size: 14 }), t('s.signIn'))
-          : null)];
+      return [connectBanner(ctx, { prefix: 'team', signIn: 'tm.signIn' })];
     }
     if (!local || coming()) return [h('div', { class: 'card team-wait', 'data-testid': 'team-loading' }, dataWait(t('tm.loading'), { testId: 'team-wait' }), h('span', null, t('tm.loading')))];
     return [];
@@ -266,7 +266,7 @@ export function renderTeam(ctx, root) {
       totals.late ? kpi('late', totals.late, t('tm.k.late'), ['late'], 'bad') : null,
       h('button', {
         type: 'button', class: 'team-kpi', 'data-testid': 'team-kpi-toReceive', 'data-amount': String(totals.toReceive), title: t('tm.drillTip'), onclick: drill(t('tm.k.toReceive'), [...TODO]),
-      }, h('span', { class: 'team-kpi-num' }, money(totals.toReceive)), h('span', { class: 'team-kpi-label' }, t('tm.k.toReceive'))));
+      }, h('span', { class: 'team-kpi-num' }, total(totals.toReceive)), h('span', { class: 'team-kpi-label' }, t('tm.k.toReceive'))));
     if (!board.people.length) {
       return [closingCard, kpis, h('div', { class: 'card empty', 'data-testid': 'team-empty' }, icon('checkCircle', { size: 28 }), h('p', null, t('tm.empty')))];
     }
@@ -334,7 +334,7 @@ export function renderTeam(ctx, root) {
           h('td', { class: 'team-depts-cell' }, ...(p.departments.length ? p.departments.flatMap((d, i) => [i ? ', ' : null, deptLink(d)]).filter(Boolean) : ['—'])),
           num(p.todo, 'warn'), num(p.done, 'ok'), num(p.notRequired), num(p.missing, 'bad'), num(p.late, 'bad'),
           h('td', { class: 'team-progress-cell' }, bar(p.progress), h('span', { class: 'team-progress-num' }, pct(p.progress))),
-          h('td', { class: 'num', 'data-testid': 'team-to-receive' }, money(p.toReceive)),
+          h('td', { class: 'num', 'data-testid': 'team-to-receive' }, total(p.toReceive)),
           h('td', { class: 'actions' },
             todo.length ? h('button', {
               type: 'button', class: 'btn sm', 'data-testid': 'team-person-chase', title: t('ch.ask.receiveTip'), 'aria-label': `${t('ch.ask.receive')} · ${name}`,
@@ -360,7 +360,7 @@ export function renderTeam(ctx, root) {
           h('td', null, d.code ? deptLink(d.code) : t('tm.noDept')), h('td', { class: 'num' }, String(d.people)), h('td', { class: 'num' }, String(d.todo)), h('td', { class: 'num' }, String(d.done)),
           h('td', { class: 'num' }, String(d.notRequired)), h('td', { class: 'num' }, String(d.missing)), h('td', { class: 'num' }, String(d.late)),
           h('td', { class: 'team-progress-cell' }, bar(d.progress), h('span', { class: 'team-progress-num' }, pct(d.progress))),
-          h('td', { class: 'num' }, money(d.toReceive))))))));
+          h('td', { class: 'num' }, total(d.toReceive))))))));
   }
 
   // A person's POs on the board (ui/po-drill.js: searched, sorted, each opened, exported), where each stands this month;
@@ -370,7 +370,7 @@ export function renderTeam(ctx, root) {
     const todo = p.orders.filter((e) => TODO.has(e.kind));
     const modal = openPoDrill(ctx, {
       title: t('tm.personTitle', { name }), facts: p.orders.map(factOfEntry),
-      note: [tn('tm.todoCount', p.todo), t('tm.leftAmount', { amount: money(p.toReceive) })].join(' · '),
+      note: [tn('tm.todoCount', p.todo), t('tm.leftAmount', { amount: total(p.toReceive) })].join(' · '),
       // Only what is still to receive this month, as the row and the note count it.
       measure: { label: t('tm.col.toReceive'), value: (f) => (TODO.has(f.kind) ? f.left : 0), type: 'money' },
       columns: [{ id: 'month', label: t('tm.col.month'), value: (f) => t(`tm.kind.${f.kind}`), type: 'text' }],
@@ -408,7 +408,7 @@ export function renderTeam(ctx, root) {
       parts.push(h('section', { class: 'card team-approver', 'data-testid': 'team-approver', 'data-name': g.name, 'data-me': me ? '1' : null },
         h('div', { class: 'team-card-head' },
           h('h2', null, icon('user', { size: 16 }), g.name || t('tm.approverUnknown'), me ? h('span', { class: 'chip ok' }, t('tm.you')) : null),
-          h('span', { class: 'muted' }, [tn('tm.pos', g.pos.length), money(g.amount), g.oldest != null ? tn('tm.oldest', g.oldest) : null].filter(Boolean).join(' · ')),
+          h('span', { class: 'muted' }, [tn('tm.pos', g.pos.length), total(g.amount), g.oldest != null ? tn('tm.oldest', g.oldest) : null].filter(Boolean).join(' · ')),
           g.name && !me ? h('button', {
             type: 'button', class: 'btn sm', 'data-testid': 'team-approver-chase', title: t('ch.ask.approveTip'),
             onclick: () => openChase(ctx, { kind: 'approve', entries: g.pos, onDone: render }),

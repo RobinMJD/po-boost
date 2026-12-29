@@ -9,7 +9,7 @@ import { handLinesNode } from './text-by-hand.js';
 import { t, tn, getLanguage } from '../lib/i18n.js';
 import { ATTRIBUTE_KINDS, ATTRIBUTE_LIMITS, nameIn, valueFor, shownValue, splitValues, joinValues, foldValue, periodRangeOf, periodText, periodLine, ownAttribute, personValue } from '../lib/attribute-defs.js';
 import { canHoldOwnerText } from '../lib/owner.js';
-import { displayDateTime } from '../lib/format.js';
+import { displayDate, displayDateTime } from '../lib/format.js';
 import { orderKey } from '../lib/po-key.js';
 import { colleaguesOf } from '../lib/cover.js';
 import { personName } from './people.js';
@@ -154,7 +154,7 @@ function askConflict(order, conflicts, { by, on, others }) {
         h('span', null, h('span', { class: 'at-choice-who' }, label), h('b', { 'data-testid': `at-conflict-${which}-value` }, value ? valueNode(def, value) : nothing())));
       return h('fieldset', { class: 'at-conflict', 'data-testid': 'at-conflict', 'data-key': c.key }, h('legend', null, nameIn(def, getLanguage())),
         h('p', { class: 'help' }, t('at.conflict.before'), ' ', c.base ? shownValue(def, c.base, getLanguage()) : nothing()),
-        choice('mine', c.mine, t('at.conflict.mine')), choice('theirs', c.theirs, by ? t('at.conflict.theirsBy', { name: by.name || by.login, date: on }) : t('at.conflict.theirs')));
+        choice('mine', c.mine, t('at.conflict.mine')), choice('theirs', c.theirs, by ? t('at.conflict.theirsBy', { name: by.name || by.login, date: displayDate(on, getLanguage()) || on }) : t('at.conflict.theirs')));
     };
     const m = openModal({
       title: t('at.conflict.title', { po: order.number }), size: 'md', testId: 'at-conflict-dialog', onClose: () => resolve(out),
@@ -350,7 +350,7 @@ export function attributesPanel(ctx, order, { onCount = null } = {}) {
         h('button', { type: 'button', class: 'btn sm', 'data-testid': 'at-edit', onclick: () => openAttributesDialog(ctx, [order]) }, icon('edit', { size: 14 }), t('at.panel.change'))),
       ...notices,
       rows.length ? h('dl', { class: 'at-values' }, ...rows) : h('p', { class: 'muted' }, t('at.edit.noAttributes')),
-      h('p', { class: 'foot-note' }, known.by ? `${t('at.panel.by', { name: known.by.name || known.by.login, date: known.on })} ` : '', known.readAt ? `${t('at.panel.readAt', { at: displayDateTime(known.readAt, getLanguage()) })} ` : '', t('at.panel.foot')));
+      h('p', { class: 'foot-note' }, known.by ? `${t('at.panel.by', { name: known.by.name || known.by.login, date: displayDate(known.on, getLanguage()) || known.on })} ` : '', known.readAt ? `${t('at.panel.readAt', { at: displayDateTime(known.readAt, getLanguage()) })} ` : '', t('at.panel.foot')));
     onCount?.(ctx.attributes.defs.filter((def) => attributeOf(order, def.key).value).length || null);
   }
   const onChange = debounce(render, 60);

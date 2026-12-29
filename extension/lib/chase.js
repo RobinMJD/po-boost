@@ -78,15 +78,17 @@ function lineOf(kind, item, lang, on) {
 
 // The message: `kind` 'receive' | 'approve'; `to`: the person's name as the greeting says it (none: "Hello,"); `items`:
 // [{ number, description, supplier, amount, left, received, lastDate, lastBy (receive), days, level, of (approve) }];
-// `deadline`: the day receipts are due ('YYYY-MM-DD', receive); `fields`: what it includes (CHASE_FIELDS keys; the
+// `deadline`: the day receipts are due ('YYYY-MM-DD', receive), asked for as soon as possible once before `today` (1.98);
+// `fields`: what it includes (CHASE_FIELDS keys; the
 // defaults when not given). Returns { subject, text (plain, for Teams), html (the same, for a rich paste) }.
-export function chaseMessage({ kind, to = '', items = [], deadline = '', lang = getLanguage(), fields = null }) {
+export function chaseMessage({ kind, to = '', items = [], deadline = '', today = '', lang = getLanguage(), fields = null }) {
   const on = new Set(fieldsOf(kind, fields));
   const n = items.length;
   const date = kind === 'receive' && on.has('deadline') ? deadlineText(deadline, lang) : '';
-  const subject = kind === 'receive' ? (date ? t('ch.subject.receive', { date }) : t('ch.subject.receiveNoDate')) : t('ch.subject.approve');
+  const late = !!date && !!today && deadline < today;
+  const subject = kind === 'receive' ? (date ? t(late ? 'ch.subject.receiveLate' : 'ch.subject.receive', { date }) : t('ch.subject.receiveNoDate')) : t('ch.subject.approve');
   const hello = String(to || '').trim() ? t('ch.hello', { name: String(to).trim() }) : t('ch.helloAll');
-  const intro = kind === 'receive' ? tn(date ? 'ch.intro.receive' : 'ch.intro.receiveNoDate', n, { date }) : tn('ch.intro.approve', n);
+  const intro = kind === 'receive' ? tn(date ? (late ? 'ch.intro.receiveLate' : 'ch.intro.receive') : 'ch.intro.receiveNoDate', n, { date }) : tn('ch.intro.approve', n);
   const lines = items.map((item) => lineOf(kind, item, lang, on));
   const sum = items.reduce((a, item) => a + (Number(kind === 'receive' ? item.left : item.amount) || 0), 0);
   const total = on.has('total') ? t(`ch.total.${kind}`, { amount: displayMoney(sum, lang) }) : '';

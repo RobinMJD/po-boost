@@ -12,6 +12,7 @@ import { h, icon } from './dom.js';
 import { confirmDialog, toast, busyClick, dataWait, openModal } from './components.js';
 import { t, getLanguage, errorText } from '../lib/i18n.js';
 import { displayMoney, displayDate, displayNumber, todayIso, dateFormat, localeOf } from '../lib/format.js';
+import { unitName } from '../lib/po-rates.js';
 import { receiptRows, cancellableOf } from '../lib/receipt-history.js';
 import { monthsOfOrder, validationDayOf, dayOfMonthText } from '../lib/receipt-months.js';
 import { receiptsOf, receiptJournal, unconfirmedCancel } from '../lib/receipts.js';
@@ -164,7 +165,7 @@ export function receiptHistory(ctx, order, { units = () => null, onChanged = nul
     // Estimated days (1.50, lib/po-rates.js): its amount at the day rate the user entered.
     if (u?.estimated) return row.amount > 0 ? u.text(u.of(row.amount)) : null;
     const qty = row.lines.reduce((s, l) => s + (Number(l?.q) || 0), 0);
-    return u && qty > 0 ? `${displayNumber(qty, lang)} ${u.unit}` : null;
+    return u && qty > 0 ? `${displayNumber(qty, lang)} ${unitName(u.unit, qty, lang)}` : null;
   }
 
   // What can be done with a receipt: cancel it, or why not (a grayed button says it on hover).

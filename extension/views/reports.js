@@ -8,7 +8,8 @@
 import { financeCompanyFilter, financeCompany, financePicks, picksLong, manyCompanies } from '../ui/companies.js';
 import { h, icon, keepFocus } from '../ui/dom.js';
 import { busyClick, toast } from '../ui/components.js';
-import { t, tn, getLanguage, errorText } from '../lib/i18n.js';
+import { connectEmpty, refreshTip, readErrorText } from '../ui/connect-note.js';
+import { t, tn, getLanguage } from '../lib/i18n.js';
 import * as store from '../lib/store.js';
 import { yearsInBook } from '../lib/budget-book.js';
 import { everyCompanyNote } from '../ui/budget-line.js';
@@ -19,7 +20,6 @@ import { reportExportDialog } from '../ui/po-export.js';
 import { missingReasons, confirmMissing } from '../ui/export-scope.js';
 import { saveTables } from '../ui/exports.js';
 import { displayDate, displayDateTime, todayIso, numberFormat, localeOf } from '../lib/format.js';
-import { hrefOf } from '../lib/features.js';
 import { followFullList, fullListNote, fullListStatus, stateList, stateLabel } from '../ui/full-list.js';
 import { remember, recall, remembers, forgetPrefix } from '../lib/prefs-memory.js';
 import { periodPicker, periodName, periodFileName } from '../ui/period-picker.js';
@@ -143,8 +143,8 @@ export function renderReports(ctx, root) {
     const got = loaded ? reportsData(ctx, { ledger, scope, period, state }) : null;
     page.replaceChildren(head(got), toolbar(got),
       ...(!loaded ? [h('div', { class: 'card empty' }, h('span', { class: 'spinner' }))]
-        : !got.data.coverage.pos ? [companionCard(), empty()].filter(Boolean)
-          : [companionCard(), closingCard(), h('div', { class: 'rp-grid' }, ...got.ids.map((id) => card(id, got.tables[id], id === shown))), coverage(got.data)].filter(Boolean)));
+        : !got.data.coverage.pos ? [empty(), companionCard()].filter(Boolean)
+          : [closingCard(), h('div', { class: 'rp-grid' }, ...got.ids.map((id) => card(id, got.tables[id], id === shown))), coverage(got.data), companionCard()].filter(Boolean)));
     if (shown && got?.data.coverage.pos) {
       const el = page.querySelector(`[data-testid="rp-${shown}"]`);
       shown = null;
@@ -156,13 +156,13 @@ export function renderReports(ctx, root) {
   function head(got) {
     const connected = service.state.status === 'connected';
     const refresh = h('button', {
-      type: 'button', class: 'btn', 'data-testid': 'rp-refresh', disabled: !connected, title: connected ? t('ov.refreshTip') : t('ov.refreshSignedOut'),
+      type: 'button', class: 'btn', 'data-testid': 'rp-refresh', disabled: !connected, title: refreshTip(ctx),
       onclick: busyClick(async () => {
         try {
           await Promise.all([service.refreshOrders(), fullList({ force: true })]);
           toast(t('ov.refreshed'));
         } catch (err) {
-          toast(errorText(err), 'bad', 6000);
+          toast(readErrorText(err), 'bad', 6000);
         }
       }),
     }, icon('refresh', { size: 16 }), t('or.refresh'));
@@ -329,10 +329,7 @@ export function renderReports(ctx, root) {
   }
 
   function empty() {
-    const connected = service.state.status === 'connected';
-    return h('div', { class: 'card empty', 'data-testid': 'rp-empty' }, icon('download', { size: 36 }),
-      h('div', null, t(connected ? 'ov.emptyConnected' : 'ov.empty')), fullListStatus(ctx),
-      h('div', { class: 'empty-actions' }, h('a', { class: 'btn sm', href: hrefOf('orders') }, icon('list', { size: 14 }), t('nav.orders'))));
+    return connectEmpty(ctx, { prefix: 'rp', iconName: 'download', signIn: 'ov.empty', extra: fullListStatus(ctx) });
   }
 
   // What the reports count: the POs PO Boost saw, and Talentia's full list (1.65); the status chosen.

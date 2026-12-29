@@ -396,9 +396,15 @@ test('review shows a possible duplicate and sends after explicit confirmations',
   assert.deepEqual(await warning.evaluate((e) => [e.classList.contains('info'), e.classList.contains('warn')]), [false, true]);
   await shot(app, '03-review-duplicate');
   assert.equal(await modal.getByTestId('send-button').isDisabled(), true);
+  // What is missing said next to the disabled button, whatever is in sight.
+  const missing = modal.getByTestId('review-missing');
+  assert.ok(await missing.getAttribute('data-need'));
   await modal.getByTestId('confirm-checkbox').check();
   assert.equal(await modal.getByTestId('send-button').isDisabled(), true, 'duplicate must be acknowledged');
+  await missing.getByTestId('review-missing-show').click();
+  assert.equal(await app.evaluate(() => document.activeElement?.dataset.testid), 'duplicate-ack');
   await modal.getByTestId('duplicate-ack').check();
+  assert.equal(await missing.count(), 0);
   await modal.getByTestId('send-button').click();
   await modal.getByTestId('send-progress').waitFor();
   await modal.getByTestId('send-result').waitFor({ timeout: 60000 });
@@ -790,6 +796,7 @@ test('a purchase order with two lines: add a line, review both and send', async 
   await app.getByTestId('unitPrice-1').blur();
   await app.getByTestId('summary-total').getByText(/7[\s\u202f\u00a0,.]?900/).waitFor();
   assert.equal(await app.getByTestId('review-button').isDisabled(), true, 'not before the question is answered');
+  assert.match(await app.getByTestId('summary-note').innerText(), /^1 thing left to fill in$/);
   assert.match(await app.getByTestId('checklist').locator('li.todo').first().innerText(), /Why several lines/);
   assert.equal(await app.getByTestId('budget-year').isVisible(), false);
   await split.evaluate((el) => el.scrollIntoView({ block: 'start' }));
@@ -2276,7 +2283,7 @@ test('received against time: each PO\'s bar with today on its period, the number
   const line = details.getByTestId('po-lines-table').getByTestId('line-meter');
   await line.waitFor({ timeout: 20000 });
   assert.equal(await line.getAttribute('data-status'), 'behind');
-  assert.match(await line.getAttribute('title'), /19 (of|sur) 64 J/);
+  assert.match(await line.getAttribute('title'), /19 (of|sur) 64 days/);
   // Every column of the lines fits (no sideways scroll), also in a narrow window: quantity × unit price go under the texts.
   const linesFit = () => details.getByTestId('po-lines-table').evaluate((el) => {
     const box = el.closest('.table-scroll');
@@ -2950,15 +2957,15 @@ test('a PO locked in Talentia: said in the list, on its page and in its receipt,
     // Its page too, above its figures, which count in units (every line in days at one price).
     await row.getByTestId('po-open').click();
     await page.getByTestId('po-locked').waitFor({ timeout: 10000 });
-    await app.waitForFunction(() => /10 J/.test(document.querySelector('[data-testid="po-fact-ordered"]')?.innerText || ''), null, { timeout: 20000 });
-    assert.match(await page.getByTestId('po-fact-received').innerText(), /€1,900\.00\s+20% received \/ 2 J/);
-    assert.match(await page.getByTestId('po-fact-remaining').innerText(), /€7,600\.00\s+80% left \/ 8 J/);
+    await app.waitForFunction(() => /10 days/.test(document.querySelector('[data-testid="po-fact-ordered"]')?.innerText || ''), null, { timeout: 20000 });
+    assert.match(await page.getByTestId('po-fact-received').innerText(), /€1,900\.00\s+20% received \/ 2 days/);
+    assert.match(await page.getByTestId('po-fact-remaining').innerText(), /€7,600\.00\s+80% left \/ 8 days/);
     assert.match(await page.getByTestId('po-fact-last').innerText(), /by (adam|Paul ADAM)/, 'received in Talentia: no units known');
     // The rate behind its days, on request (1.59): its lines' unit price, Talentia's.
     const showRate = page.getByTestId('po-rate-show');
     assert.deepEqual([await showRate.innerText(), await showRate.getAttribute('aria-expanded'), await page.getByTestId('po-rate-value').count()], ['Rate', 'false', 0]);
     await showRate.click();
-    assert.equal((await page.getByTestId('po-rate-value').innerText()).replace(/\s+/g, ' '), '€950.00 per J unit price of its lines in Talentia');
+    assert.equal((await page.getByTestId('po-rate-value').innerText()).replace(/\s+/g, ' '), '€950.00 per day unit price of its lines in Talentia');
     assert.equal(await page.getByTestId('po-rate-change').count(), 0, 'Talentia\'s: not changed here');
     assert.equal(await page.getByTestId('po-rate-show').getAttribute('aria-expanded'), 'true');
     assert.equal(await app.evaluate(() => document.activeElement?.dataset.testid), 'po-rate-show', 'the focus stays on it');
@@ -2981,8 +2988,8 @@ test('a PO locked in Talentia: said in the list, on its page and in its receipt,
   await dialog.getByTestId('rd-close').click();
   await page.getByTestId('po-locked').waitFor({ state: 'detached', timeout: 10000 });
   // Booked with PO Boost: the last receipt in units.
-  await app.waitForFunction(() => /1 J · by (jdoe|John DOE)/.test(document.querySelector('[data-testid="po-fact-last"]')?.innerText || ''), null, { timeout: 20000 });
-  assert.match(await page.getByTestId('po-fact-received').innerText(), /€2,850\.00\s+30% received \/ 3 J/);
+  await app.waitForFunction(() => /1 day · by (jdoe|John DOE)/.test(document.querySelector('[data-testid="po-fact-last"]')?.innerText || ''), null, { timeout: 20000 });
+  assert.match(await page.getByTestId('po-fact-received').innerText(), /€2,850\.00\s+30% received \/ 3 days/);
   await app.keyboard.press('Escape');
   await page.waitFor({ state: 'detached' });
   await row.getByTestId('lc-locked').waitFor({ state: 'detached', timeout: 10000 });
@@ -3233,7 +3240,7 @@ test('a PO\'s receipts on its page: the latest one cancelled (Talentia takes bac
   await page.getByTestId('po-fact-wait').first().waitFor({ timeout: 10000 });
   assert.match(await page.getByTestId('po-fact-wait').first().getAttribute('aria-label'), /Reading the lines from Talentia/);
   await mock.setScenario({ latencyMs: 0 });
-  await app.waitForFunction(() => /10 J/.test(document.querySelector('[data-testid="po-fact-ordered"]')?.innerText || ''), null, { timeout: 20000 });
+  await app.waitForFunction(() => /10 days/.test(document.querySelector('[data-testid="po-fact-ordered"]')?.innerText || ''), null, { timeout: 20000 });
   assert.equal(await page.getByTestId('po-fact-wait').count(), 0);
   // Its receipts: received in Talentia months ago, its month past finance's day; the latest, it is still offered (finance
   // locks a month by an action: Talentia says if it did, 1.61.1), said on its button.
@@ -3266,7 +3273,7 @@ test('a PO\'s receipts on its page: the latest one cancelled (Talentia takes bac
   await receipts.getByTestId('rh-cancel').waitFor({ timeout: 20000 });
   const rows = () => receipts.getByTestId('rh-row').evaluateAll((els) => els.map((e) => `${e.dataset.day}:${e.dataset.state}`));
   assert.deepEqual(await rows(), [`${today}:booked`, `${oldDay}:booked`]);
-  assert.match(await receipts.getByTestId('rh-row').first().innerText(), /€1,440\.00\s+2 J[\s\S]*(jdoe|John DOE), with PO Boost/);
+  assert.match(await receipts.getByTestId('rh-row').first().innerText(), /€1,440\.00\s+2 days[\s\S]*(jdoe|John DOE), with PO Boost/);
   assert.deepEqual(await auditUi(app), [], 'a PO\'s receipts');
   await shot(app, '74-po-receipts');
   // Cancelled after a confirmation that says what Talentia does; kept in the list, said cancelled; the one before it is
@@ -3319,7 +3326,7 @@ test('a PO\'s receipts on its page: the latest one cancelled (Talentia takes bac
   await mock.setScenario({ latencyMs: 1500 });
   await row.getByTestId('po-open').click();
   await page.getByTestId('po-facts').waitFor();
-  assert.match(await page.getByTestId('po-fact-ordered').innerText(), /10 J/);
+  assert.match(await page.getByTestId('po-fact-ordered').innerText(), /10 days/);
   assert.equal(await page.getByTestId('po-fact-wait').count(), 0);
   await mock.setScenario({ latencyMs: 0 });
   await poTab(page, 'lines');
@@ -3368,17 +3375,17 @@ test('a PO without days in Talentia (a line entered as an amount) is counted in 
   await dialog.getByTestId('dr-save').click();
   await dialog.waitFor({ state: 'detached' });
   assert.match(await app.locator('.toasts .toast', { hasText: 'counted in days' }).innerText(), /PO 97302 is counted in days at €950\.00 a day \(an estimate\)\./);
-  assert.match(await fact('ordered'), /€55,000\.00 ≈ 57\.89 J Rate$/);
+  assert.match(await fact('ordered'), /€55,000\.00 ≈ 57\.89 days Rate$/);
   // Its rate in one click (1.59): the user's, changed from there.
   await page.getByTestId('po-rate-show').click();
-  assert.equal((await page.getByTestId('po-rate-value').innerText()).replace(/\s+/g, ' '), '€950.00 per J your day rate (an estimate) Change');
+  assert.equal((await page.getByTestId('po-rate-value').innerText()).replace(/\s+/g, ' '), '€950.00 per day your day rate (an estimate) Change');
   await page.getByTestId('po-rate-change').click();
   await dialog.waitFor();
   assert.equal(await rate.inputValue(), '950');
   await dialog.getByTestId('dr-cancel').click();
   await dialog.waitFor({ state: 'detached' });
-  assert.match(await fact('received'), /35% received \/ ≈ 20 J$/);
-  assert.match(await fact('remaining'), /65% left \/ ≈ 37\.89 J$/);
+  assert.match(await fact('received'), /35% received \/ ≈ 20 days$/);
+  assert.match(await fact('remaining'), /65% left \/ ≈ 37\.89 days$/);
   assert.match(await page.getByTestId('po-rate-edit').getAttribute('data-tip'), /your day rate of €950\.00/);
   assert.equal(await page.getByTestId('po-rate-set').count(), 0);
   // Received in days (1.53): the line, by amount in Talentia, takes days at the rate; its amount follows (days × rate), and
@@ -3386,8 +3393,8 @@ test('a PO without days in Talentia (a line entered as an amount) is counted in 
   await page.getByTestId('po-receive').click();
   const receipt = app.getByTestId('receipt-dialog');
   await receipt.getByTestId('rd-lines').waitFor({ timeout: 20000 });
-  assert.match(await receipt.getByTestId('rd-total-expected').innerText(), /€36,000\.00\s+≈ 37\.89 J/);
-  assert.match(await receipt.getByTestId('rd-expected').innerText(), /€36,000\.00\s+≈ 37\.89 J/);
+  assert.match(await receipt.getByTestId('rd-total-expected').innerText(), /€36,000\.00\s+≈ 37\.89 days/);
+  assert.match(await receipt.getByTestId('rd-expected').innerText(), /€36,000\.00\s+≈ 37\.89 days/);
   assert.match(await receipt.getByTestId('rd-days').getAttribute('title'), /day rate of €950\.00/);
   await receipt.getByTestId('rd-days').fill('x');
   assert.match(await receipt.getByTestId('rd-invalid').innerText(), /Not a number of days/);
@@ -3395,8 +3402,8 @@ test('a PO without days in Talentia (a line entered as an amount) is counted in 
   await receipt.getByTestId('rd-days').fill('2');
   assert.equal(await receipt.getByTestId('rd-qty').inputValue(), '1900');
   await receipt.getByTestId('rd-line-ok').waitFor();
-  assert.match(await receipt.getByTestId('rd-amount').innerText(), /€1,900\.00\s+≈ 2 J/);
-  assert.match(await receipt.getByTestId('rd-total-received').innerText(), /€1,900\.00\s+≈ 2 J/);
+  assert.match(await receipt.getByTestId('rd-amount').innerText(), /€1,900\.00\s+≈ 2 days/);
+  assert.match(await receipt.getByTestId('rd-total-received').innerText(), /€1,900\.00\s+≈ 2 days/);
   // An amount typed: its days follow.
   await receipt.getByTestId('rd-qty').fill('2470');
   assert.equal(await receipt.getByTestId('rd-days').inputValue(), '2.6');
@@ -3408,9 +3415,9 @@ test('a PO without days in Talentia (a line entered as an amount) is counted in 
   await receipt.getByTestId('rd-booked').waitFor({ timeout: 20000 });
   await receipt.getByTestId('rd-close').click();
   await poTab(page, 'receipts');
-  await app.waitForFunction(() => /€1,900\.00\s+≈ 2 J/.test(document.querySelector('[data-testid="po-receipts"] [data-testid="rh-row"]')?.innerText || ''), null, { timeout: 20000 });
-  await app.waitForFunction(() => /≈ 2 J · by (jdoe|John DOE)/.test(document.querySelector('[data-testid="po-fact-last"]')?.innerText || ''), null, { timeout: 20000 });
-  assert.match(await fact('received'), /38% received \/ ≈ 22 J$/);
+  await app.waitForFunction(() => /€1,900\.00\s+≈ 2 days/.test(document.querySelector('[data-testid="po-receipts"] [data-testid="rh-row"]')?.innerText || ''), null, { timeout: 20000 });
+  await app.waitForFunction(() => /≈ 2 days · by (jdoe|John DOE)/.test(document.querySelector('[data-testid="po-fact-last"]')?.innerText || ''), null, { timeout: 20000 });
+  assert.match(await fact('received'), /38% received \/ ≈ 22 days$/);
   await shot(app, '77-po-days-estimated');
   await app.keyboard.press('Escape');
   await page.waitFor({ state: 'detached' });
@@ -3418,7 +3425,7 @@ test('a PO without days in Talentia (a line entered as an amount) is counted in 
   await mock.setScenario({ latencyMs: 1500 });
   await row.getByTestId('po-open').click();
   await page.getByTestId('po-facts').waitFor();
-  assert.match(await fact('ordered'), /≈ 57\.89 J Rate €950\.00 per J your day rate \(an estimate\) Change$/, 'still shown, on the next PO page');
+  assert.match(await fact('ordered'), /≈ 57\.89 days Rate €950\.00 per day your day rate \(an estimate\) Change$/, 'still shown, on the next PO page');
   await page.getByTestId('po-rate-show').click();
   await page.getByTestId('po-rate-value').waitFor({ state: 'detached' });
   assert.equal(await page.getByTestId('po-fact-wait').count(), 0);
@@ -3434,18 +3441,18 @@ test('a PO without days in Talentia (a line entered as an amount) is counted in 
   await receipt.getByTestId('rd-days').fill('0.25');
   assert.equal(await receipt.getByTestId('rd-qty').inputValue(), '250');
   await receipt.getByTestId('rd-line-ok').waitFor();
-  assert.match(await receipt.getByTestId('rd-amount').innerText(), /€250\.00\s+≈ 0\.25 J/);
+  assert.match(await receipt.getByTestId('rd-amount').innerText(), /€250\.00\s+≈ 0\.25 days/);
   await receipt.getByTestId('rd-submit').click();
   await app.getByTestId('confirm-ok').click();
   await receipt.getByTestId('rd-booked').waitFor({ timeout: 20000 });
   await receipt.getByTestId('rd-close').click();
-  await app.waitForFunction(() => /≈ 0\.25 J/.test(document.querySelector('[data-testid="po-write-done"]')?.innerText || ''), null, { timeout: 20000 });
+  await app.waitForFunction(() => /≈ 0\.25 days/.test(document.querySelector('[data-testid="po-write-done"]')?.innerText || ''), null, { timeout: 20000 });
   await poTab(page, 'receipts');
-  await app.waitForFunction(() => /€250\.00\s+≈ 0\.25 J/.test(document.querySelector('[data-testid="po-receipts"]')?.innerText || ''), null, { timeout: 20000 });
-  assert.match(await page.getByTestId('po-receipts').innerText(), /€1,900\.00\s+≈ 1\.9 J/);
-  assert.match(await fact('received'), /38% received \/ ≈ 21\.15 J$/);
-  assert.match(await fact('remaining'), /62% left \/ ≈ 33\.85 J$/);
-  assert.match(await fact('last'), /≈ 0\.25 J · by (jdoe|John DOE)/);
+  await app.waitForFunction(() => /€250\.00\s+≈ 0\.25 days/.test(document.querySelector('[data-testid="po-receipts"]')?.innerText || ''), null, { timeout: 20000 });
+  assert.match(await page.getByTestId('po-receipts').innerText(), /€1,900\.00\s+≈ 1\.9 days/);
+  assert.match(await fact('received'), /38% received \/ ≈ 21\.15 days$/);
+  assert.match(await fact('remaining'), /62% left \/ ≈ 33\.85 days$/);
+  assert.match(await fact('last'), /≈ 0\.25 days · by (jdoe|John DOE)/);
   // Removed: percentages only again, and counting in days offered again.
   await page.getByTestId('po-rate-edit').click();
   await dialog.waitFor();

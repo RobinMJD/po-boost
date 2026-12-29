@@ -33,7 +33,7 @@ import { saveTables } from './exports.js';
 import { lockConfirm } from './total-receipt.js';
 import { neverReceived } from '../lib/total-receipt.js';
 import { receiptPlan, unitsOfLines } from '../lib/receipt-plan.js';
-import { workedOutNumber } from '../lib/po-rates.js';
+import { workedOutNumber, unitName } from '../lib/po-rates.js';
 
 let current = null;
 
@@ -380,7 +380,7 @@ export function openPlanReview(ctx, { orders, onDone = null, onWithout = null, l
       const read = reads.get(g.key) || {};
       const plan = rec?.plan || receiptPlan(g.order, read.lines || []);
       const never = neverReceived({ order: g.order, plan, taken: rec?.taken || [], units: unitsOfLines(read.lines || []) });
-      return { text: never.qty != null ? `${workedOutNumber(never.qty, lang)} ${never.unit} / ${displayMoney(never.amount, lang)}` : displayMoney(never.amount, lang), pct: never.pct };
+      return { text: never.qty != null ? `${workedOutNumber(never.qty, lang)} ${unitName(never.unit, never.qty, lang)} / ${displayMoney(never.amount, lang)}` : displayMoney(never.amount, lang), pct: never.pct };
     };
     function paintFinals(sel) {
       const receipts = receiptsOf(r, sel, reads, finals);
@@ -452,7 +452,7 @@ export function openPlanReview(ctx, { orders, onDone = null, onWithout = null, l
       const label = row.line?.description || it.lineLabel || t('rpr.lineId', { id: it.lineId || '—' });
       const blocked = row.state === 'blocked';
       const lineNo = row.index >= 0 ? row.index + 1 : null;
-      const unitName = row.line ? (row.line.unit ? t('rpr.unitCode', { unit: t(`rpr.unitName.${it.unit}`), code: row.line.unit }) : t(`rpr.unitName.${it.unit}`)) : '';
+      const unitLabel = row.line ? (row.line.unit ? t('rpr.unitCode', { unit: t(`rpr.unitName.${it.unit}`), code: row.line.unit }) : t(`rpr.unitName.${it.unit}`)) : '';
       const tick = h('input', {
         type: 'checkbox', checked: s.ticked && !blocked, disabled: blocked, 'data-testid': 'rv-line-check',
         'aria-label': t('rpr.tick', { po: it.poNumber, line: label }),
@@ -485,7 +485,7 @@ export function openPlanReview(ctx, { orders, onDone = null, onWithout = null, l
       const pct = row.ordered > 0 && row.received != null ? Math.min(1, row.received / row.ordered) : null;
       const tr = h('tr', { class: `rv-line ${row.state}`, 'data-testid': 'rv-line', 'data-ref': row.ref, 'data-state': row.state },
         h('td', null, tick),
-        h('td', null, h('div', null, label), h('div', { class: 'muted sub' }, [lineNo ? t('rpr.lineNo', { n: lineNo }) : null, unitName].filter(Boolean).join(' · ')),
+        h('td', null, h('div', null, label), h('div', { class: 'muted sub' }, [lineNo ? t('rpr.lineNo', { n: lineNo }) : null, unitLabel].filter(Boolean).join(' · ')),
           it.lineLabel && it.lineLabel !== label ? h('div', { class: 'muted sub' }, t('rpr.planLabel', { label: it.lineLabel })) : null),
         showPeople ? h('td', null, row.people.join(', ') || '—') : null,
         h('td', { class: 'num' }, h('div', null, quantityText(it.unit, row.plan, lang)),

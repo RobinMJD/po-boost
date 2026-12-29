@@ -10,8 +10,9 @@ import { financeCompanyFilter } from '../ui/companies.js';
 import { pickList } from '../ui/list-field.js';
 import { h, icon, keepFocus, saidWith } from '../ui/dom.js';
 import { busyClick, toast } from '../ui/components.js';
+import { connectEmpty, refreshTip, readErrorText } from '../ui/connect-note.js';
 import { createSorter } from '../ui/sort.js';
-import { t, tn, getLanguage, errorText } from '../lib/i18n.js';
+import { t, tn, getLanguage } from '../lib/i18n.js';
 import * as store from '../lib/store.js';
 import {
   insights, pivot, financeOf, fiscalQuarter, isPeriod, PARTS, SCOPES, GROUPINGS, SPLITS, MEASURES, STATE_FILTERS,
@@ -126,13 +127,13 @@ export function renderAnalysis(ctx, root) {
     return h('div', { class: 'page-head' }, h('div', null, h('h1', null, t('ana.title')), h('p', null, t('ana.subtitle'))),
       h('div', { class: 'head-actions no-print' },
         h('button', {
-          type: 'button', class: 'btn', 'data-testid': 'ana-refresh', disabled: !connected, title: connected ? t('ov.refreshTip') : t('ov.refreshSignedOut'),
+          type: 'button', class: 'btn', 'data-testid': 'ana-refresh', disabled: !connected, title: refreshTip(ctx),
           onclick: busyClick(async () => {
             try {
               await Promise.all([service.refreshOrders(), fullList({ force: true })]);
               toast(t('ov.refreshed'));
             } catch (err) {
-              toast(errorText(err), 'bad', 6000);
+              toast(readErrorText(err), 'bad', 6000);
             }
           }),
         }, icon('refresh', { size: 16 }), t('or.refresh')),
@@ -198,9 +199,7 @@ export function renderAnalysis(ctx, root) {
 
   function body(data, table) {
     if (!data.coverage.pos) {
-      return [h('div', { class: 'card empty', 'data-testid': 'ana-empty' }, icon('barChart', { size: 36 }),
-        h('div', null, t(service.state.status === 'connected' ? 'ov.emptyConnected' : 'ov.empty')), fullListStatus(ctx),
-        h('div', { class: 'empty-actions' }, h('a', { class: 'btn sm', href: hrefOf('orders') }, icon('list', { size: 14 }), t('nav.orders'))))];
+      return [connectEmpty(ctx, { prefix: 'ana', iconName: 'barChart', signIn: 'ov.empty', extra: fullListStatus(ctx) })];
     }
     if (!table.rows.length) {
       const none = data.facts.length ? t('ana.none') : view.state === 'all' ? t(`ov.none.${view.scope}`) : t('ov.noneState', { state: stateLabel(view.state) });

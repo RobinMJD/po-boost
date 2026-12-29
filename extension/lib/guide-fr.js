@@ -572,7 +572,7 @@ export const CHAPTERS = [
           ['table', {
             head: ['Page', 'Répond à'],
             rows: [
-              ['**Vue d’ensemble**', 'Où en sont le commandé, le réceptionné et le reste à réceptionner.'],
+              ['**Vue financière**', 'Où en sont le commandé, le réceptionné et le reste à réceptionner.'],
               ['**Analyse des dépenses**', 'Où va l’argent, regroupé et ventilé comme vous le choisissez.'],
               ['**Services**', 'Les totaux de chaque service, le rythme des réceptions, les réceptions du mois et les validations en attente.'],
               ['**Budgets**', 'Ce qui est commandé, reçu et ce qu’il reste sur chacune de vos lignes budgétaires, et les commandes sans ligne.'],

@@ -3,7 +3,8 @@
 // (ui/freshness.js); Settings & help → Data shows every read with diagnostics to copy (counts only).
 import { h, icon } from './dom.js';
 import { toast, busyClick, copyText } from './components.js';
-import { t, errorText } from '../lib/i18n.js';
+import { readErrorText } from './connect-note.js';
+import { t } from '../lib/i18n.js';
 import { readsOf, partialOf, diagnosticsText } from '../lib/list-reads.js';
 import { readFullList } from './full-list.js';
 import { asOfTime } from './last-lists.js';
@@ -30,7 +31,7 @@ export async function readAgain(ctx, partial) {
     if (partial.some((p) => !p.full)) await ctx.service.refreshOrders();
     if (partial.some((p) => p.full)) await readFullList(ctx, { force: true });
   } catch (err) {
-    toast(errorText(err), 'bad', 6000);
+    toast(readErrorText(err), 'bad', 6000);
   }
 }
 

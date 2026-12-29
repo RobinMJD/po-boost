@@ -2,6 +2,7 @@ import { h, icon, keepFocus } from '../ui/dom.js';
 import { partialBanner } from '../ui/list-reads.js';
 import { autoReceived } from '../lib/auto-receipt.js';
 import { busyClick, dataWait } from '../ui/components.js';
+import { connectBanner, connectText } from '../ui/connect-note.js';
 import { t, tn, getLanguage } from '../lib/i18n.js';
 import * as store from '../lib/store.js';
 import { GROUPS, visiblePages, hrefOf, isOn, viewOf, pageOn } from '../lib/features.js';
@@ -9,7 +10,8 @@ import { isEmptyDraft } from '../lib/model.js';
 import { matchSentRecords, showOf } from '../lib/lifecycle.js';
 import { lifeOf, receiptDueOf, monthName, dayMonth } from '../ui/lifecycle.js';
 import { whatsNewSection } from '../ui/whats-new.js';
-import { todayIso, dateFormat, localeOf, displayMoney } from '../lib/format.js';
+import { todayIso, dateFormat, localeOf, displayTotal } from '../lib/format.js';
+import { scopeText } from '../ui/companies.js';
 import { addMonths, validationDate, validationDayOf, receiptDueDay, dayBefore } from '../lib/receipt-months.js';
 import { financeOf } from '../lib/insights.js';
 import { watchWords } from '../ui/budget-line.js';
@@ -42,7 +44,6 @@ export function renderHome(ctx, root) {
   const subtitle = h('p', { 'data-testid': 'home-date' });
   const standNote = h('div');
   const tiles = h('div', { class: 'home-tiles', 'data-testid': 'home-tiles' });
-  const signInBtn = h('button', { type: 'button', class: 'btn primary sm', 'data-testid': 'home-signin', onclick: busyClick(() => ctx.signIn(), { quiet: true }) }, icon('login', { size: 14 }), t('s.signIn'));
   // What the user follows of everyone's (1.66): its cards and tiles, drawn with the rest (draw()).
   const monCards = h('div', { class: 'home-mon-grid', 'data-testid': 'home-mon-cards' });
   const monTiles = h('div', { class: 'home-tiles', 'data-testid': 'home-mon-tiles' });
@@ -119,7 +120,7 @@ export function renderHome(ctx, root) {
     const shown = shownLists(ctx);
     const listed = connected || shown.keptAt != null;
     const company = connected ? service.scope : listed ? shown.company : '';
-    subtitle.textContent = company ? `${today} · ${t('hm.company', { company })}` : today;
+    subtitle.textContent = company ? `${today} · ${scopeText(company)}` : today;
     const sentIds = new Set(local.history.map((e) => e.draftId));
     const drafts = Object.values(local.drafts).filter((d) => d && !isEmptyDraft(d) && !sentIds.has(d.id)).length;
     const toCheck = local.history.filter((e) => e?.phase === 'needs_attention').length;
@@ -178,8 +179,7 @@ export function renderHome(ctx, root) {
     // A list read in part (1.79): said here too, with Read again.
     const partial = partialBanner(ctx, { testId: 'home-lists-partial' });
     standNote.replaceChildren(...(covering.length ? [coverNote(covering)] : []), ...(partial ? [partial] : []), ...(!connected && st !== 'connecting'
-      ? [h('div', { class: 'banner info', 'data-testid': 'home-signed-out' }, icon('lock'), h('div', { class: 'grow' }, t('hm.signInToSee')),
-        ['signed_out', 'expired', 'idle'].includes(st) && !ctx.signInFlow?.state ? signInBtn : null)]
+      ? [connectBanner(ctx, { prefix: 'home', signIn: 'hm.signInToSee' })]
       : []));
     // Counts Talentia's lists (or VDoc) will give: while connecting or reading them.
     const coming = connected || st === 'connecting';
@@ -230,7 +230,7 @@ export function renderHome(ctx, root) {
   }
   // Not known yet: on its way (a small turning icon), or the way to know it (signed out).
   const notYet = (coming, testId) => h('p', { class: 'help home-card-wait', 'data-testid': testId },
-    ...(coming ? [dataWait(t('hm.counting'), { testId: 'home-mon-wait' }), ' ', t('hm.counting')] : [t('hm.mon.signIn')]));
+    ...(coming ? [dataWait(t('hm.counting'), { testId: 'home-mon-wait' }), ' ', t('hm.counting')] : [connectText(ctx, 'hm.mon.signIn')]));
 
   function teamCard(f, { thisMonth, coming }) {
     const head = h('div', { class: 'home-card-head' }, h('h3', null, icon('truck', { size: 16 }), t('hm.team.title', { month: monthName(thisMonth) })),
@@ -286,7 +286,7 @@ export function renderHome(ctx, root) {
     return tile({
       id: 'dormant', iconName: 'alert', count: d.count, label: tn('hm.dormant', d.count), tone: 'warn',
       href: isOn(ctx.settings, 'reports') ? hrefOf('reports', { report: 'dormant', scope: 'all' }) : hrefOf('overview', { scope: 'all' }),
-      sub: d.count ? t('hm.dormantSub', { amount: displayMoney(d.amount, lang), n: d.months }) : t('hm.dormantNone', { n: d.months }),
+      sub: d.count ? t('hm.dormantSub', { amount: displayTotal(d.amount, lang), n: d.months }) : t('hm.dormantNone', { n: d.months }),
     });
   }
 

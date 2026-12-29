@@ -5,7 +5,7 @@ import { h, icon } from './dom.js';
 import { t, getLanguage } from '../lib/i18n.js';
 import { displayMoney, displayNumber, displayDate, todayIso, isValidIso, roundMoney, dateFormat, numberFormat, localeOf } from '../lib/format.js';
 import { checkReceipt, parseQuantity } from '../lib/receipt-plan.js';
-import { unitsText } from '../lib/po-rates.js';
+import { unitsText, unitName } from '../lib/po-rates.js';
 import { addMonths, monthEnd, validationDate, validationDayOf } from '../lib/receipt-months.js';
 import { totalDateProblem, poDateOf } from '../lib/total-receipt.js';
 import { financeOf, otherFiscalYear } from '../lib/insights.js';
@@ -115,8 +115,8 @@ export function receiptLines(plan, { prefix = 'rd', po = null, last = null, empt
     // Days on a line by amount, at the day rate the user entered (1.53): its amount follows (days × rate).
     if (line.byAmount && units?.estimated) {
       r.days = h('input', {
-        class: 'input rd-days', inputmode: 'decimal', autocomplete: 'off', 'data-testid': `${prefix}-days`, 'data-line': String(line.index), placeholder: units.unit,
-        'aria-label': po ? t('rb.daysLabel', { n: line.index + 1, po, unit: units.unit }) : t('rd.daysLabel', { n: line.index + 1, unit: units.unit }),
+        class: 'input rd-days', inputmode: 'decimal', autocomplete: 'off', 'data-testid': `${prefix}-days`, 'data-line': String(line.index), placeholder: unitName(units.unit, 2, lang),
+        'aria-label': po ? t('rb.daysLabel', { n: line.index + 1, po, unit: unitName(units.unit, 2, lang) }) : t('rd.daysLabel', { n: line.index + 1, unit: unitName(units.unit, 2, lang) }),
         disabled: !line.open, title: t('rd.daysTip', { rate: money(units.price) }),
       });
       r.days.addEventListener('input', () => {
@@ -146,10 +146,10 @@ export function receiptLines(plan, { prefix = 'rd', po = null, last = null, empt
       h('td', { class: 'desc-cell' }, h('div', null, line.description || '—'), sub ? h('div', { class: 'sub' }, sub) : null, ...(notes?.get(line.index) || [])),
       line.byAmount
         ? h('td', { class: 'num' }, h('span', { class: 'muted' }, t('rd.byAmount')), h('div', { class: 'sub' }, t('rd.ofAmount', { amount: money(line.amount) })))
-        : h('td', { class: 'num' }, money(line.unitPrice), line.unit ? h('div', { class: 'sub' }, t('rd.per', { unit: line.unit })) : null),
+        : h('td', { class: 'num' }, money(line.unitPrice), line.unit ? h('div', { class: 'sub' }, t('rd.per', { unit: unitName(line.unit, 1, lang) })) : null),
       expected,
       h('td', { class: 'num' }, ...(r.days
-        ? [h('div', { class: 'rd-days-wrap' }, r.days, h('span', { class: 'rd-unit' }, units.unit)), h('div', { class: 'rd-days-wrap' }, input, h('span', { class: 'rd-unit' }, '€'))]
+        ? [h('div', { class: 'rd-days-wrap' }, r.days, h('span', { class: 'rd-unit' }, unitName(units.unit, 2, lang))), h('div', { class: 'rd-days-wrap' }, input, h('span', { class: 'rd-unit' }, '€'))]
         : [input]), same),
       r.amount, r.state);
     return r;

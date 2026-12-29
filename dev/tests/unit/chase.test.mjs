@@ -42,6 +42,18 @@ describe('chase messages', () => {
     assert.equal(chaseMessage({ kind: 'receive', to: 'Anna', items: receive, deadline: '2026-12-31', lang: 'fr' }).subject, 'Réceptions à saisir dans Talentia d’ici le 31 décembre');
   });
 
+  it('the deadline passed: as soon as possible, saying when it was due; still "by" on the day itself', () => {
+    setLanguage('en');
+    const ask = { kind: 'receive', to: 'Anna', items: receive, deadline: '2026-12-15', lang: 'en' };
+    const late = chaseMessage({ ...ask, today: '2026-12-16' });
+    assert.equal(late.subject, 'Receipts to enter in Talentia as soon as possible');
+    assert.equal(late.text.split('\n')[2], 'Could you enter the receipts of these 2 purchase orders in Talentia as soon as possible? They were due on 15 December.');
+    assert.deepEqual(chaseMessage({ ...ask, today: '2026-12-15' }), chaseMessage(ask));
+    setLanguage('fr');
+    assert.equal(chaseMessage({ ...ask, items: receive.slice(0, 1), lang: 'fr', today: '2026-12-16' }).text.split('\n')[2],
+      `Pourriez-vous saisir dans Talentia la réception de cette commande dès que possible${NB}? Elle était attendue le 15 décembre.`);
+  });
+
   it('opens as an e-mail draft without recipient; one too long for an e-mail link is copied, the draft saying to paste it', () => {
     setLanguage('en');
     const short = mailtoOf({ subject: 'Receipts & more', text: 'Hello,\nline 2' });

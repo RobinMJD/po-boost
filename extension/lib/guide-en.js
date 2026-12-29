@@ -578,7 +578,7 @@ export const CHAPTERS = [
           ['table', {
             head: ['Page', 'Answers'],
             rows: [
-              ['**Overview**', 'Where ordered, received and still to receive stand.'],
+              ['**Finance overview**', 'Where ordered, received and still to receive stand.'],
               ['**Spend analysis**', 'Where the money goes, grouped and split as you choose.'],
               ['**Departments**', 'Each department\'s totals, receipt pace, this month\'s receipts and waiting approvals.'],
               ['**Budgets**', 'What is ordered, received and left on each of your budget lines, and the POs not linked to one.'],
