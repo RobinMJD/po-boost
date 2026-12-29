@@ -29,6 +29,7 @@ const area = () => (areaName === 'memory' ? memory : globalThis.chrome?.storage?
 const DEMO_KEPT = 'demo.';
 // VDoc's invoice table, kept for the browser session (1.95, lib/vdoc/service.js).
 export const VDOC_INVOICES_KEPT = 'vdocInvoices';
+
 // A storage area in this page, as chrome.storage's (get, set, clear), telling onChange of each change. `seed`: what it
 // starts with. `kept`: keys also kept for the browser session (the demo's language and view), read back on the next start.
 export async function useDemoArea({ seed = {}, kept = [] } = {}) {

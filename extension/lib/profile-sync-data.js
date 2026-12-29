@@ -14,6 +14,7 @@ import { marksOf, cleanTagName, isTagId, TAG_COLORS, MARK_LIMITS } from './marks
 import { BOOK_KEYS, BOOK_LIMITS, bookOf, bookLineOf, linksOf, partsOf, idKey, convertedBook } from './budget-book.js';
 import { BUDGET_KEYS } from './budget-ledger.js';
 import { coveringOf, userKey, MAX_COVERING } from './cover.js';
+import { keepOptIns } from './features.js';
 import { companiesSetting, companyPicks } from './companies.js';
 import { checkPeriod } from './pace.js';
 import { isPoKey } from './po-key.js';
@@ -124,7 +125,8 @@ const prefs = {
           if (v === undefined) delete fin[f]; else fin[f] = v;
           s.finance = fin;
         } else if (PREF_FIELDS.includes(key)) {
-          if (v === undefined) delete s[key]; else s[key] = v;
+          const value = key === 'features' ? keepOptIns(v, s.features) : v;
+          if (value === undefined) delete s[key]; else s[key] = value;
         }
       }
       return s;

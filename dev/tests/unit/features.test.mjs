@@ -73,10 +73,12 @@ describe('features', () => {
     assert.deepEqual(featuresOff(on), ['templates'], 'the other features are kept as they were');
     assert.equal(sameInterface(existing, on), false);
     assert.equal(optInOn({ ...on, view: 'simple' }, 'payStatus'), false, 'not in the simplified view');
-    assert.deepEqual(withFeature(on, 'payStatus', false).features, { templates: false, payDelays: true });
+    assert.deepEqual(withFeature(on, 'payStatus', false).features, { templates: false, payStatus: false, payDelays: true });
     // A backup of a profile with none on (every backup before 1.98) leaves this one's choice.
     assert.deepEqual(featuresOn(withInterface(on, { ...interfaceOf(existing), featuresOn: null })), ['payStatus', 'payDelays']);
     assert.deepEqual(featuresOn(withInterface({}, interfaceOf(on))), ['payStatus', 'payDelays']);
+    // Restoring one that has one off says so, so that sync turns it off elsewhere too.
+    assert.equal(withInterface(on, { ...interfaceOf(on), featuresOn: ['payDelays'] }).features.payStatus, false);
   });
 
   it('opens on Home unless the user chose another start page, and addresses a page with what it shows first', () => {

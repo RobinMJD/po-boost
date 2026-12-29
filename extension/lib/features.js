@@ -135,7 +135,17 @@ export const sameInterface = (a, b) => viewOf(a) === viewOf(b) && featuresOff(a)
 
 // The `features` setting with only `ids` turned off (the ones PO Boost knows: a backup of a newer PO Boost may name others).
 const featuresWithOff = (ids) => Object.fromEntries(FEATURES.filter((f) => (ids || []).includes(f.id)).map((f) => [f.id, false]));
-const featuresWithOn = (ids) => Object.fromEntries(OPT_INS.filter((f) => (ids || []).includes(f.id)).map((f) => [f.id, true]));
+// The options `ids` turns on; one set before (on or off) and not listed is off.
+const featuresWithOn = (ids, before) => Object.fromEntries(OPT_INS
+  .filter((f) => ids.includes(f.id) || typeof before?.[f.id] === 'boolean').map((f) => [f.id, ids.includes(f.id)]));
+
+// A `features` value taken from another computer: the options it says nothing of stay as they are here.
+export function keepOptIns(value, own) {
+  const kept = Object.fromEntries(OPT_INS.filter(({ id }) => typeof own?.[id] === 'boolean' && !(isMap(value) && id in value))
+    .map(({ id }) => [id, own[id]]));
+  if (value === undefined && !Object.keys(kept).length) return undefined;
+  return { ...(isMap(value) ? value : {}), ...kept };
+}
 
 // The interface chosen, as a backup holds it (lib/backup.js): the view (null until chosen), the features turned off for
 // the advanced view, the list preferences (colleagues' POs shown when a list opens, compact lists, the columns each
@@ -166,7 +176,7 @@ export const interfaceOf = (settings) => ({
 export const withInterface = (settings, value) => ({
   ...(isMap(settings) ? settings : {}),
   ...(VIEWS.includes(value.view) ? { view: value.view } : {}),
-  features: { ...featuresWithOff(value.featuresOff), ...featuresWithOn(Array.isArray(value.featuresOn) ? value.featuresOn : featuresOn(settings)) },
+  features: { ...featuresWithOff(value.featuresOff), ...featuresWithOn(Array.isArray(value.featuresOn) ? value.featuresOn : featuresOn(settings), settings?.features) },
   colleagues: value.includeColleagues === true,
   dense: value.compactLists === true,
   ...(columnsSetting(value.columns) ? { columns: columnsSetting(value.columns) } : {}),
@@ -183,10 +193,9 @@ export const withInterface = (settings, value) => ({
 export function withFeature(settings, id, on) {
   const base = settings && typeof settings === 'object' ? settings : {};
   const features = { ...(base.features && typeof base.features === 'object' ? base.features : {}) };
-  if (optIns.has(id)) {
-    if (on) features[id] = true;
-    else delete features[id];
-  } else if (on) delete features[id];
+  // An option turned off says so: a value without it (written by a computer that does not know it) changes nothing.
+  if (optIns.has(id)) features[id] = on;
+  else if (on) delete features[id];
   else features[id] = false;
   return { ...base, features };
 }

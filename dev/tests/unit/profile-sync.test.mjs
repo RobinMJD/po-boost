@@ -265,6 +265,17 @@ describe('profile sync: what is synced', () => {
     assert.deepEqual(next[KEYS.settings], { lang: 'en', dense: true, finance: { fyStart: 7, other: 1 } });
   });
 
+  it('a computer on an older version does not turn the payment options off (1.98)', () => {
+    const prefs = collectionNamed('prefs');
+    const next = { [KEYS.settings]: { features: { templates: false, payStatus: true, payDelays: false } } };
+    prefs.write(next, { apply: { features: { marks: false } } });
+    assert.deepEqual(next[KEYS.settings].features, { marks: false, payStatus: true, payDelays: false });
+    prefs.write(next, { apply: { features: { payStatus: false } } });
+    assert.deepEqual(next[KEYS.settings].features, { payStatus: false, payDelays: false }, 'turned off elsewhere');
+    prefs.write(next, { apply: { features: undefined } });
+    assert.deepEqual(next[KEYS.settings].features, { payStatus: false, payDelays: false });
+  });
+
   it('the budget lines and the POs linked to them, one item each: what one computer adds does not touch the others\' (1.93)', () => {
     const [book, links] = ['budgetBook', 'budgetLinks'].map(collectionNamed);
     const stored = { budgetBook: { v: 1, lines: [{ id: 'BL-1', years: { 2026: { budget: 5 } }, at: 9 }, { id: 'BL-2' }], converted: { lines: 7 } }, budgetLinks: { v: 1, pos: { '999001|1': { parts: [{ id: 'BL-1', share: 1 }], at: 9 } } } };
