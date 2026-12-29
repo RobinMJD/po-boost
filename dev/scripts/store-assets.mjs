@@ -12,6 +12,7 @@ import { buildDevExtension } from './build-dev.mjs';
 import { launchChromium, launchWithExtension } from './chromium.mjs';
 import { logoSvg } from './make-icons.mjs';
 import { demoOrders, DEMO_TEMPLATES } from '../../extension/lib/demo/scenario.js';
+import { ORG_ITEMS } from '../../extension/lib/org-status.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const out = path.resolve(here, '../../store/assets');
@@ -58,6 +59,8 @@ async function screens() {
     let [worker] = context.serviceWorkers();
     if (!worker) worker = await context.waitForEvent('serviceworker');
     const extId = new URL(worker.url()).host;
+    // The settings not set up count as seen, as in the tests: no popup over the screenshots (1.95).
+    await worker.evaluate((ids) => chrome.storage.local.set({ orgNoticeSeen: ids, orgPrompts: { at: Date.now() } }), ORG_ITEMS.map((x) => x.id));
     const app = context.pages().find((p) => p.url().includes(extId)) || await context.newPage();
     // Loaded unpacked here, installed from the store there: no "Local" mark (ui/install-mark.js).
     await context.addInitScript(() => {
