@@ -75,5 +75,7 @@ describe('translations', () => {
       'Ligne 1\u00a0: l’unité J n’est pas disponible. Ligne 2\u00a0: l’unité H n’est pas disponible.');
     assert.equal(errorText(talentia), 'Le fournisseur est bloqué');
     assert.deepEqual([tn('pp.count', 1), tn('pp.count', 3), t('g.po', { po: '96005' })], ['1 trouvée', '3 trouvées', 'commande 96005']);
+    // 0 takes the singular in French, only where the text prints the number.
+    assert.deepEqual([tn('st.plan.outbox', 0), tn('st.plan.outbox', 1), tn('pp.count', 0)], ['0 lignes', '1 ligne', '0 trouvée']);
   });
 });

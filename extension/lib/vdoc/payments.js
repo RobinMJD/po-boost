@@ -265,6 +265,7 @@ export function budgetInvoices({ rows, facts, allocate, fy, fyStart = 1, today, 
       else unmatched.unknownPo.push(r);
     }
   }
+  const round = (n) => Math.round(n * 100) / 100;
   for (const [fact, invoices] of perPo) {
     const entries = allocate(fact).entries;
     for (const r of invoices) {
@@ -272,15 +273,19 @@ export function budgetInvoices({ rows, facts, allocate, fy, fyStart = 1, today, 
       const own = year == null ? [] : entries.filter((e) => e.fy === year);
       const over = own.length ? own : entries;
       const all = over.reduce((n, e) => n + e.counted.share, 0);
-      if (!over.some((e) => e.line) || !(all > 0)) {
+      if (!(all > 0)) {
         unmatched.noLine.push(r);
         continue;
       }
+      // What is on no line, or on lines of another year, is listed, so that placed and listed make the whole invoice.
+      const listed = (list, which) => {
+        const share = over.filter(which).reduce((n, e) => n + e.counted.share, 0) / all;
+        if (share > 1e-6) list.push(share > 1 - 1e-6 ? r : { ...r, amount: round(r.amount * share), of: r });
+      };
+      listed(unmatched.noLine, (e) => !e.line);
+      listed(unmatched.otherYear, (e) => e.line && e.fy !== fy);
       const here = over.filter((e) => e.fy === fy && e.line);
-      if (!here.length) {
-        unmatched.otherYear.push(r);
-        continue;
-      }
+      if (!here.length) continue;
       const paid = r.paid && r.paid <= today ? r.amount : 0;
       // Not paid at the last read that had its year, or paid on a date that can't be read: not known.
       const unknown = !r.paid && (r.stale || r.paidUnread) ? r.amount : 0;
@@ -298,7 +303,6 @@ export function budgetInvoices({ rows, facts, allocate, fy, fyStart = 1, today, 
       if (r.repeated) totals.repeated += 1;
     }
   }
-  const round = (n) => Math.round(n * 100) / 100;
   for (const u of [...lines.values(), totals]) { u.invoiced = round(u.invoiced); u.paid = round(u.paid); u.unknown = round(u.unknown); }
   // VDoc's list was never read for `fy`: nothing is known of what was invoiced or paid in it (not 0).
   const years = new Set(rows.map((r) => invoiceYear(r.fy, fyStart)));

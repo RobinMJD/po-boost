@@ -2230,19 +2230,19 @@ const en = {
   'pay.delay.none': 'No invoice with both a due date and a payment date yet.',
   'pay.budget.invoiced': 'Invoiced',
   'pay.budget.paid': 'paid {amount}',
-  'pay.budget.total.one': 'On these budget lines, from 1 VDoc invoice: {invoiced} invoiced, {paid} paid. Neither changes what is left.',
+  'pay.budget.total.one': 'On these budget lines, from {n} VDoc invoice: {invoiced} invoiced, {paid} paid. Neither changes what is left.',
   'pay.budget.total.other': 'On these budget lines, from {n} VDoc invoices: {invoiced} invoiced, {paid} paid. Neither changes what is left.',
   'pay.budget.tax': 'PO Boost does not know whether these include tax.',
-  'pay.budget.unmatched.one': '1 invoice of the list is not counted here',
-  'pay.budget.unmatched.other': '{n} invoices of the list are not counted here',
+  'pay.budget.unmatched.one': '1 invoice of the list is not counted here, or only in part',
+  'pay.budget.unmatched.other': '{n} invoices of the list are not counted here, or only in part',
   'pay.budget.why.noPo': '{n} without a PO number ({amounts})',
   'pay.budget.why.unknownPo': '{n} of a PO that PO Boost does not know or count ({amounts})',
   'pay.budget.why.twoCompanies': '{n} of a PO number that several companies use, so PO Boost cannot tell which PO ({amounts})',
   'pay.budget.unknown': 'Of the invoiced amount, whether {amount} was paid is not known: a year VDoc no longer lists (not paid at the last read that had it), or a payment date that cannot be read.',
   'pay.budget.unknown.line': 'not known if paid {amount}',
   'pay.budget.repeated': 'Listed more than once by VDoc with the same details, so counted once: {n}. An invoice split in equal parts would be higher than shown.',
-  'pay.budget.why.noLine': '{n} of a PO on no budget line ({amounts})',
-  'pay.budget.why.otherYear': '{n} of a PO on budget lines of another year ({amounts})',
+  'pay.budget.why.noLine': '{n}, in whole or in part, of a PO on no budget line ({amounts})',
+  'pay.budget.why.otherYear': '{n}, in whole or in part, of a PO on budget lines of another year ({amounts})',
   'pay.budget.why.currency': '{n} in another currency ({amounts})',
   'pay.budget.why.amount': '{n} whose amount PO Boost cannot read',
   'pay.budget.notRead': 'VDoc’s list was not read for {fy}: what was invoiced and paid in that year is not known.',
@@ -7056,19 +7056,19 @@ const fr = {
   'pay.delay.none': 'Aucune facture avec à la fois une échéance et une date de paiement.',
   'pay.budget.invoiced': 'Facturé',
   'pay.budget.paid': 'payé {amount}',
-  'pay.budget.total.one': 'Sur ces lignes budgétaires, d’après 1 facture VDoc\u00a0: {invoiced} facturés, {paid} payés. Ni l’un ni l’autre ne change le reste.',
+  'pay.budget.total.one': 'Sur ces lignes budgétaires, d’après {n} facture VDoc\u00a0: {invoiced} facturés, {paid} payés. Ni l’un ni l’autre ne change le reste.',
   'pay.budget.total.other': 'Sur ces lignes budgétaires, d’après {n} factures VDoc\u00a0: {invoiced} facturés, {paid} payés. Ni l’un ni l’autre ne change le reste.',
   'pay.budget.tax': 'PO Boost ne sait pas si ces montants comprennent la taxe.',
-  'pay.budget.unmatched.one': '1 facture de la liste n’est pas comptée ici',
-  'pay.budget.unmatched.other': '{n} factures de la liste ne sont pas comptées ici',
+  'pay.budget.unmatched.one': '1 facture de la liste n’est pas comptée ici, ou seulement en partie',
+  'pay.budget.unmatched.other': '{n} factures de la liste ne sont pas comptées ici, ou seulement en partie',
   'pay.budget.why.noPo': '{n} sans numéro de commande ({amounts})',
   'pay.budget.why.unknownPo': '{n} d’une commande que PO Boost ne connaît pas ou ne compte pas ({amounts})',
   'pay.budget.why.twoCompanies': '{n} d’un numéro de commande utilisé par plusieurs sociétés\u00a0: PO Boost ne peut pas dire de quelle commande il s’agit ({amounts})',
   'pay.budget.unknown': 'Sur le montant facturé, on ne sait pas si {amount} a été payé\u00a0: une année que VDoc n’affiche plus (non payé à la dernière lecture qui la contenait), ou une date de paiement illisible.',
   'pay.budget.unknown.line': 'paiement inconnu {amount}',
   'pay.budget.repeated': 'Affichées plusieurs fois par VDoc avec les mêmes informations, donc comptées une fois\u00a0: {n}. Une facture découpée en parts égales serait plus élevée qu’affiché.',
-  'pay.budget.why.noLine': '{n} d’une commande sur aucune ligne budgétaire ({amounts})',
-  'pay.budget.why.otherYear': '{n} d’une commande sur des lignes budgétaires d’une autre année ({amounts})',
+  'pay.budget.why.noLine': '{n}, en tout ou partie, d’une commande sur aucune ligne budgétaire ({amounts})',
+  'pay.budget.why.otherYear': '{n}, en tout ou partie, d’une commande sur des lignes budgétaires d’une autre année ({amounts})',
   'pay.budget.why.currency': '{n} dans une autre devise ({amounts})',
   'pay.budget.why.amount': '{n} dont PO Boost ne peut pas lire le montant',
   'pay.budget.notRead': 'La liste de VDoc n’a pas été lue pour {fy}\u00a0: ce qui a été facturé et payé cette année-là n’est pas connu.',
@@ -9697,9 +9697,10 @@ export function t(key, params) {
   return text.replace(/\{(\w+)\}/g, (_, k) => (params[k] ?? ''));
 }
 
-// Counted text: `${key}.one` or `${key}.other` (French counts 0 and 1 as one), with {n}.
+// Counted text: `${key}.one` or `${key}.other`, with {n}. French counts 0 as one, which only a text printing {n} can
+// say: one that writes "1" (or "Une") is left to 1.
 export function tn(key, n, params = {}) {
-  const one = current === 'fr' ? Math.abs(n) < 2 : n === 1;
+  const one = n === 1 || (current === 'fr' && Math.abs(n) < 2 && t(`${key}.one`).includes('{n}'));
   return t(`${key}.${one ? 'one' : 'other'}`, { ...params, n });
 }
 

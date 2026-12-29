@@ -123,6 +123,13 @@ describe("VDoc's invoice payments", () => {
     assert.deepEqual(Object.values(out.unmatched).map((l) => l.length), [1, 1, 0, 1, 1, 1, 1]);
   });
 
+  it('lists what of an invoice is on no budget line or in another year, so that nothing of it is lost', () => {
+    const line = { id: 'BL-00001' };
+    const entry = (l, share, fy = 2026) => ({ line: l, fy, share, counted: { share } });
+    const out = budgetInvoices({ rows: [row({ amount: 1000, fy: '' })], facts: [{ number: '999001' }], allocate: () => ({ entries: [entry(line, 0.6), entry(null, 0.1), entry(line, 0.3, 2027)] }), fy: 2026, today: '2026-03-12' });
+    assert.deepEqual([out.totals.invoiced, out.unmatched.noLine.map((r) => r.amount), out.unmatched.otherYear.map((r) => r.amount)], [600, [100], [300]]);
+  });
+
   it('says what is not known of an unpaid invoice of a year VDoc no longer lists, and of repeated rows', () => {
     const line = { id: 'BL-00001' };
     const allocate = () => ({ entries: [{ line, fy: 2026, share: 1, counted: { share: 1 } }] });

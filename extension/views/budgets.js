@@ -307,7 +307,7 @@ export function renderBudgets(ctx, root) {
       const f = formats();
       const { totals, unmatched } = invoiced;
       const off = Object.keys(unmatched).filter((k) => unmatched[k].length);
-      const count = off.reduce((n, k) => n + unmatched[k].length, 0);
+      const count = new Set(off.flatMap((k) => unmatched[k].map((r) => r.of || r))).size;
       const sums = (list) => totalsByCurrency(list).map((s) => amountText(s.amount, s.currency)).join(', ');
       parts.push(h('p', { class: 'bb-invoiced-total', 'data-testid': 'bb-invoiced-total', 'data-invoiced': String(totals.invoiced), 'data-paid': String(totals.paid) },
         tn('pay.budget.total', totals.count, { invoiced: f.money(totals.invoiced), paid: f.money(totals.paid) }), ' ', t('pay.budget.tax')),
