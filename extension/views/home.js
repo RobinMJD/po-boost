@@ -6,7 +6,7 @@ import { connectBanner, connectText } from '../ui/connect-note.js';
 import { t, tn, getLanguage } from '../lib/i18n.js';
 import * as store from '../lib/store.js';
 import { GROUPS, visiblePages, hrefOf, isOn, viewOf, pageOn } from '../lib/features.js';
-import { isEmptyDraft } from '../lib/model.js';
+import { openDrafts } from '../lib/model.js';
 import { matchSentRecords, showOf } from '../lib/lifecycle.js';
 import { lifeOf, receiptDueOf, monthName, dayMonth } from '../ui/lifecycle.js';
 import { whatsNewSection } from '../ui/whats-new.js';
@@ -121,8 +121,7 @@ export function renderHome(ctx, root) {
     const listed = connected || shown.keptAt != null;
     const company = connected ? service.scope : listed ? shown.company : '';
     subtitle.textContent = company ? `${today} · ${scopeText(company)}` : today;
-    const sentIds = new Set(local.history.map((e) => e.draftId));
-    const drafts = Object.values(local.drafts).filter((d) => d && !isEmptyDraft(d) && !sentIds.has(d.id)).length;
+    const drafts = openDrafts(local.drafts, local.history, local.journals).length;
     const toCheck = local.history.filter((e) => e?.phase === 'needs_attention').length;
     // The user's POs, those of the colleagues covered for, and those the user manages (lib/cover.js).
     const covering = coveringOf(ctx.settings);
@@ -334,12 +333,12 @@ export function renderHome(ctx, root) {
     const my = ++seq;
     // The ledger also for a user who monitors: the dormant commitments (1.66).
     const ledgerOn = ctx.budgets.active || (monitors(role) && (isOn(ctx.settings, 'reports') || isOn(ctx.settings, 'overview')));
-    const [drafts, history, ledger, periods, marks] = await Promise.all([store.get(store.KEYS.drafts, {}), store.get(store.KEYS.history, []),
-      ledgerOn ? store.get(store.KEYS.ledger, null) : null, store.get(store.KEYS.periods, {}),
+    const [drafts, history, journals, ledger, periods, marks] = await Promise.all([store.get(store.KEYS.drafts, {}), store.get(store.KEYS.history, []),
+      store.get(store.KEYS.journals, {}), ledgerOn ? store.get(store.KEYS.ledger, null) : null, store.get(store.KEYS.periods, {}),
       store.get(store.KEYS.marks, null)]);
     if (my !== seq || destroyed) return;
     local = {
-      drafts: drafts && typeof drafts === 'object' ? drafts : {}, history: Array.isArray(history) ? history : [], ledger, periods: periods && typeof periods === 'object' ? periods : {},
+      drafts: drafts && typeof drafts === 'object' ? drafts : {}, history: Array.isArray(history) ? history : [], journals: journals || {}, ledger, periods: periods && typeof periods === 'object' ? periods : {},
       marks: marksOf(marks),
     };
     render();

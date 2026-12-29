@@ -322,3 +322,79 @@ test('a search without result cleared in one click; a refresh that failed said u
   await row.waitFor({ timeout: 30000 });
   assert.equal(await failed.count(), 0);
 });
+
+// The drafts counted on Home, on the Drafts tab (the number and the list) and in the search box.
+const draftCounts = async (n) => {
+  await app.getByTestId('nav-home').click();
+  await app.locator(`[data-testid="home-tile-drafts"][data-count="${n}"]`).waitFor();
+  await app.getByTestId('nav-orders').click();
+  await app.getByTestId('stage-drafts').click();
+  if (n) await app.locator('[data-testid="drafts-table"] tbody tr').nth(n - 1).waitFor();
+  else await app.getByTestId('drafts-new').waitFor();
+  assert.equal(await app.locator('[data-testid="drafts-table"] tbody tr').count(), n);
+  await app.waitForFunction((want) => (document.querySelector('[data-testid="stage-drafts"] .count')?.textContent || '0') === want, String(n));
+  await app.keyboard.press('Control+k');
+  const input = app.getByTestId('palette-input');
+  await input.fill('draft');
+  await app.getByTestId('palette-list').waitFor();
+  if (n) await app.locator('[data-testid="palette-option"][data-kind="draft"]').nth(n - 1).waitFor();
+  assert.equal(await app.locator('[data-testid="palette-option"][data-kind="draft"]').count(), n);
+  await pressHandled(app, 'Escape');
+  await app.getByTestId('palette').waitFor({ state: 'detached' });
+};
+const current = () => app.evaluate(() => window.__poBoost.draft);
+const allDrafts = () => app.evaluate(async () => (await chrome.storage.local.get('drafts')).drafts || {});
+
+test('drafts: the one being filled in is counted and listed everywhere, opens as left, and a sent one is not a draft', async () => {
+  await app.getByTestId('nav-new').click();
+  await app.getByTestId('start-blank').click();
+  await app.getByTestId('wizard-step-order').click();
+  await app.getByTestId('description').fill('Made-up draft being filled in');
+  const { id } = await current();
+  // Left at once, before the delayed save: counted anyway.
+  await draftCounts(1);
+  const row = app.locator(`[data-testid="drafts-table"] tr[data-draft="${id}"]`);
+  assert.equal(await row.getByTestId('draft-current').innerText(), 'Being filled in');
+  // A filter set on another tab narrows nothing here: no Reset filters.
+  await app.getByTestId('stage-active').click();
+  await app.getByTestId('scope-all').click();
+  await app.getByTestId('orders-reset-filters').waitFor();
+  await app.getByTestId('stage-drafts').click();
+  await row.waitFor();
+  assert.equal(await app.getByTestId('orders-reset-filters').isHidden(), true);
+  await app.getByTestId('stage-active').click();
+  await app.getByTestId('scope-mine').click();
+  await app.getByTestId('stage-drafts').click();
+  // Its row opens it where it was left: the same draft, nothing said about a draft kept.
+  await row.locator('.desc-cell').click();
+  await app.getByTestId('wizard-step-order').waitFor();
+  assert.match(await app.evaluate(() => location.hash), /^#new/);
+  assert.equal(await app.getByTestId('description').inputValue(), 'Made-up draft being filled in');
+  assert.equal((await current()).id, id);
+  assert.equal(await app.locator('.toast', { hasText: 'kept' }).count(), 0);
+  // Just sent (in the history, the form still on it): not a draft; an unknown result is to check.
+  await app.evaluate(async (draftId) => chrome.storage.local.set({
+    history: [{ id: 'h_test', draftId, poNumber: null, sentAt: Date.now(), draft: {}, amount: 0, phase: 'needs_attention', reason: 'after_header' }],
+  }), id);
+  await draftCounts(0);
+  await app.getByTestId('nav-home').click();
+  await app.locator('[data-testid="home-tile-check"][data-count="1"]').waitFor();
+  // Cut short before any record: still listed, said so; finished: not listed.
+  await app.evaluate(async (draftId) => chrome.storage.local.set({ history: [], journals: { [draftId]: { draftId, phase: 'needs_attention', history: [] } } }), id);
+  await draftCounts(1);
+  await row.getByTestId('draft-sent').waitFor();
+  await app.evaluate(async (draftId) => chrome.storage.local.set({ journals: { [draftId]: { draftId, phase: 'done', history: [] } } }), id);
+  await draftCounts(0);
+  // Deleted from its menu: gone everywhere, and a new, empty one in the form.
+  await app.evaluate(async () => chrome.storage.local.set({ journals: {} }));
+  await draftCounts(1);
+  await row.getByTestId('draft-menu').click();
+  await app.getByTestId('draft-menu-delete').click();
+  await app.getByTestId('confirm-ok').click();
+  await draftCounts(0);
+  assert.notEqual((await current()).id, id);
+  assert.equal((await allDrafts())[id], undefined);
+  await app.getByTestId('nav-new').click();
+  await app.getByTestId('start-blank').waitFor();
+  assert.equal(await app.getByTestId('start-continue').count(), 0);
+});

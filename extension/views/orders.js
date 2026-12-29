@@ -9,7 +9,7 @@ import { poMenu, managedItem } from '../ui/po-actions.js';
 import { poPdfItem } from '../ui/po-pdf.js';
 import { t, tn, getLanguage, relativeTime, errorText } from '../lib/i18n.js';
 import { ageOf } from '../lib/freshness.js';
-import { draftTotal, cloneAsNewDraft, isEmptyDraft, copiedFromOrder } from '../lib/model.js';
+import { draftTotal, cloneAsNewDraft, copiedFromOrder, openDrafts } from '../lib/model.js';
 import { displayMoney, displayDate, todayIso } from '../lib/format.js';
 import * as store from '../lib/store.js';
 import { Phase, UNSAFE_TO_RESEND } from '../lib/talentia/service.js';
@@ -556,8 +556,8 @@ export function renderOrders(ctx, root) {
     return rows;
   }
 
-  const otherDrafts = () => Object.values(local?.drafts || {}).filter((d) => d.id !== ctx.draft?.id && !isEmptyDraft(d)).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
-  const draftsShown = () => otherDrafts().filter((d) => matches(d.description, d.supplier?.label, d.supplier?.code));
+  const listedDrafts = () => openDrafts(local?.drafts, local?.history, local?.journals);
+  const draftsShown = () => listedDrafts().filter((d) => matches(d.description, d.supplier?.label, d.supplier?.code));
   // Closed and All: the POs dated in the period chosen (1.65; undated ones under All periods only); `dated` false: every
   // date.
   const periodOn = (id) => (id === 'closed' || id === 'all') && period !== 'all';
@@ -697,7 +697,9 @@ export function renderOrders(ctx, root) {
   // What "Reset filters" sets back (1.66): Mine or everyone's as Settings & help says, every period, no quick filter,
   // favorites, tags, colleague, advanced filter (1.92) or search; the choices remembered forgotten.
   const scopeDefault = () => (ctx.settings.colleagues === true ? 'all' : 'mine');
-  const filtered = () => scope !== scopeDefault() || period !== 'all' || !!quick || !!search.trim() || filtering(shownFilter()) || companyOn() || (stage !== 'drafts' && advanced.length > 0) || remembers('orders.scope', 'orders.period');
+  // On Drafts only the search applies (1.99): the other tabs' filters change nothing there.
+  const filtered = () => (stage === 'drafts' ? !!search.trim()
+    : scope !== scopeDefault() || period !== 'all' || !!quick || !!search.trim() || filtering(shownFilter()) || companyOn() || advanced.length > 0 || remembers('orders.scope', 'orders.period'));
   // What an export of the list says before it is saved (1.92, ui/export-scope.js): the filters that limit it, in words (whose,
   // the period and the companies said even while all count), and why POs may be missing from it.
   function exportScope() {
@@ -1449,9 +1451,11 @@ export function renderOrders(ctx, root) {
   // A draft opens in the form (a click on its row); its ⋮ menu also deletes it.
   function draftRow(d, sentJournal) {
     const sent = sentJournal(d);
+    const current = ctx.draft?.id === d.id;
     const open = async () => {
       try {
-        await ctx.startNewDraft(d);
+        // The one being filled in is shown as it was left (1.99).
+        if (!current) await ctx.startNewDraft(d);
         ctx.navigate('new');
       } catch (err) {
         toast(errorText(err), 'bad', 6000);
@@ -1478,7 +1482,8 @@ export function renderOrders(ctx, root) {
     return h('tr', { 'data-draft': d.id, class: 'clickable', onclick: rowOpener(open) },
       h('td', { class: 'desc-cell' }, d.description || h('span', { class: 'muted' }, t('or.untitled')),
         sent ? h('div', null, h('span', { class: 'status warn', 'data-testid': 'draft-sent' }, icon('lock', { size: 12 }),
-          sent.poNumber ? t('or.sentDraft', { po: sent.poNumber }) : t('or.sentDraftUnknown'))) : null),
+          sent.poNumber ? t('or.sentDraft', { po: sent.poNumber }) : t('or.sentDraftUnknown')))
+          : current ? h('div', null, h('span', { class: 'status info', 'data-testid': 'draft-current' }, icon('edit', { size: 12 }), t('or.draftCurrent'))) : null),
       h('td', null, d.supplier?.label || '—'),
       h('td', { class: 'num' }, displayMoney(draftTotal(d), lang)),
       h('td', { class: 'nowrap' }, relativeTime(d.updatedAt)),
@@ -1489,11 +1494,11 @@ export function renderOrders(ctx, root) {
     shownPos = [];
     const journals = local?.journals || {};
     const sentJournal = (d) => (journals[d.id] && UNSAFE_TO_RESEND.has(journals[d.id].phase) ? journals[d.id] : null);
-    const allDrafts = otherDrafts();
+    const allDrafts = listedDrafts();
     const drafts = draftSort.apply(draftsShown());
     if (!drafts.length) {
       return [card(allDrafts.length ? empty(t('or.noMatch', { q: search.trim() }), 'search', clearSearchBtn(), elsewhere(rows))
-        : empty(t(ctx.draft && !isEmptyDraft(ctx.draft) ? 'or.empty.drafts' : 'or.empty.noDraft'), 'edit', h('a', { class: 'btn sm primary', href: hrefOf('new'), 'data-testid': 'drafts-new' }, icon('plus', { size: 14 }), t('nav.new')), elsewhere(rows)))];
+        : empty(t('or.empty.noDraft'), 'edit', h('a', { class: 'btn sm primary', href: hrefOf('new'), 'data-testid': 'drafts-new' }, icon('plus', { size: 14 }), t('nav.new')), elsewhere(rows)))];
     }
     return [listCard(h('table', { class: 'table', 'data-testid': 'drafts-table' },
       h('thead', null, h('tr', null, draftSort.th('description', t('or.col.description')), draftSort.th('supplier', t('or.col.supplier')), draftSort.th('amount', t('or.col.amount'), { class: 'num' }),

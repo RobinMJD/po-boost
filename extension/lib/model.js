@@ -52,6 +52,16 @@ export function isEmptyDraft(d) {
     && (d.lines || []).every(emptyLine);
 }
 
+// The drafts listed and counted (1.99), the same on Home, in Purchase orders > Drafts and in the search box: the one
+// being filled in included, latest first. Sent ones are left out: those in the history (an unknown result is to check
+// there) or whose send finished. One whose send was cut short, with no record in the history, stays.
+export function openDrafts(drafts, history, journals) {
+  const sent = new Set((Array.isArray(history) ? history : []).map((e) => e?.draftId));
+  return Object.values(drafts && typeof drafts === 'object' ? drafts : {})
+    .filter((d) => d && !isEmptyDraft(d) && !sent.has(d.id) && journals?.[d.id]?.phase !== 'done')
+    .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+}
+
 export function newLine() {
   return { category: null, subcategory: null, item: null, budgetYear: null, reference: null, description: '', quantity: null, unit: null, unitPrice: null };
 }

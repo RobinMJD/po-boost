@@ -10,7 +10,7 @@ import * as store from '../lib/store.js';
 import { visiblePages, isOn } from '../lib/features.js';
 import { matchSentRecords, showOf } from '../lib/lifecycle.js';
 import { stageOf, closedEntries, orderFromLedger, closedKey, closedStateOf, closedEntryOf, closedParams } from '../lib/stages.js';
-import { draftTotal, isEmptyDraft } from '../lib/model.js';
+import { draftTotal, openDrafts } from '../lib/model.js';
 import { displayMoney } from '../lib/format.js';
 import { searchPalette } from '../lib/palette.js';
 import { lifeOf, phaseText } from './lifecycle.js';
@@ -28,8 +28,10 @@ let seq = 0;
 async function itemsOf(ctx) {
   const lang = getLanguage();
   const service = ctx.service;
-  const [drafts, history, ledger, marks] = await Promise.all([store.get(store.KEYS.drafts, {}), store.get(store.KEYS.history, []), store.get(store.KEYS.ledger, null),
-    store.get(store.KEYS.marks, null)]);
+  // What was typed just before opening the box is found too.
+  await ctx.flushDraft?.().catch(() => {});
+  const [drafts, history, journals, ledger, marks] = await Promise.all([store.get(store.KEYS.drafts, {}), store.get(store.KEYS.history, []), store.get(store.KEYS.journals, {}),
+    store.get(store.KEYS.ledger, null), store.get(store.KEYS.marks, null)]);
   const sends = Array.isArray(history) ? history : [];
   const connected = service.state.status === 'connected';
   const orders = connected ? service.orders || [] : [];
@@ -120,17 +122,14 @@ async function itemsOf(ctx) {
     }
   }
 
-  // Drafts not sent yet, latest first.
-  const sentIds = new Set(sends.map((e) => e?.draftId));
-  const list = Object.values(drafts && typeof drafts === 'object' ? drafts : {}).filter((d) => d && !isEmptyDraft(d) && !sentIds.has(d.id))
-    .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
-  for (const d of list) {
+  // Drafts not sent yet, latest first (lib/model.js openDrafts, as Home and Purchase orders count them).
+  for (const d of openDrafts(drafts, history, journals)) {
     items.push({
       kind: 'draft', key: `d:${d.id}`, icon: 'edit', label: d.description?.trim() || t('or.untitled'),
       sub: [d.supplier?.label, displayMoney(draftTotal(d), lang), d.updatedAt ? relativeTime(d.updatedAt) : null].filter(Boolean).join(' · '),
       text: [d.supplier?.code, t('pal.draftWord')].join(' '),
       run: async () => {
-        await ctx.startNewDraft(d, { notifyKept: false });
+        if (ctx.draft?.id !== d.id) await ctx.startNewDraft(d, { notifyKept: false });
         ctx.navigate('new');
       },
     });

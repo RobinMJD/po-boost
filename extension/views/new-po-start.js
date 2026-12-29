@@ -1,7 +1,7 @@
 import { h, icon, clear } from '../ui/dom.js';
 import { toast } from '../ui/components.js';
 import { t, tn, getLanguage, errorText, relativeTime } from '../lib/i18n.js';
-import { draftTotal, cloneAsNewDraft, copiedFromOrder, isEmptyDraft } from '../lib/model.js';
+import { draftTotal, cloneAsNewDraft, copiedFromOrder, isEmptyDraft, openDrafts } from '../lib/model.js';
 import { displayMoney, todayIso } from '../lib/format.js';
 import * as store from '../lib/store.js';
 import { UNSAFE_TO_RESEND } from '../lib/talentia/service.js';
@@ -124,6 +124,7 @@ export function startScreen(ctx, { current, onBlank, onContinue, onStarted }) {
   const lang = getLanguage();
   let sources = null;
   let drafts = [];
+  let draftsCount = 0;
   let destroyed = false;
   let seq = 0;
 
@@ -253,7 +254,7 @@ export function startScreen(ctx, { current, onBlank, onContinue, onStarted }) {
     };
     draftsBox.append(h('div', { class: 'card' },
       h('div', { class: 'ns-section-head' }, h('h3', null, icon('edit', { size: 15 }), t('ns.drafts')),
-        h('a', { class: 'link-btn', href: hrefOf('orders', { stage: 'drafts' }), 'data-testid': 'start-drafts-all' }, t('ns.draftsAll', { n: drafts.length }))),
+        h('a', { class: 'link-btn', href: hrefOf('orders', { stage: 'drafts' }), 'data-testid': 'start-drafts-all' }, t('ns.draftsAll', { n: draftsCount }))),
       ...drafts.slice(0, 3).map((d) => h('button', { type: 'button', class: 'ns-item', 'data-testid': 'start-draft', 'data-draft': d.id, onclick: open(d) },
         icon('file', { size: 16 }),
         h('span', { class: 'grow' }, h('span', { class: 'ns-item-title' }, h('span', { class: 't' }, d.description?.trim() || t('or.untitled'))),
@@ -263,13 +264,15 @@ export function startScreen(ctx, { current, onBlank, onContinue, onStarted }) {
 
   async function refresh() {
     const my = ++seq;
-    const [found, all, journals] = await Promise.all([reuseSources(ctx), store.get(store.KEYS.drafts, {}), store.get(store.KEYS.journals, {})]);
+    const [found, all, history, journals] = await Promise.all([reuseSources(ctx), store.get(store.KEYS.drafts, {}), store.get(store.KEYS.history, []), store.get(store.KEYS.journals, {})]);
     if (destroyed || my !== seq) return;
     sources = found;
     const sent = (d) => journals?.[d.id] && UNSAFE_TO_RESEND.has(journals[d.id].phase);
     drafts = Object.values(all && typeof all === 'object' ? all : {})
       .filter((d) => d && d.id !== ctx.draft?.id && !isEmptyDraft(d) && !sent(d))
       .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+    // The link says as many as the Drafts tab it opens (1.99).
+    draftsCount = openDrafts(all, history, journals).length;
     drawDrafts();
     drawLists();
   }
