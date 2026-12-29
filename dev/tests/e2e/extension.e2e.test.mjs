@@ -2344,6 +2344,14 @@ test('VDoc: not available is said with its reason, the last read stays marked as
   assert.match(await who.getAttribute('class'), /\bstale\b/, 'the last read stays, marked as such');
   assert.match(await who.getAttribute('title'), /As VDoc showed it|Selon VDoc/);
   await shot(app, '27-vdoc-unavailable');
+  // Home keeps the last count VDoc gave, as the list does (1.100).
+  const back = await app.evaluate(() => location.hash);
+  await app.getByTestId('nav-home').click();
+  await app.waitForFunction(() => Number(document.querySelector('[data-testid="home-tile-you"]')?.dataset.count) >= 1, null, { timeout: 20000 });
+  await app.evaluate((hash) => { location.hash = hash; }, back);
+  await who.waitFor();
+  // Coming back reads VDoc again: let it end while VDoc is still down, so that Try again is what recovers.
+  await app.waitForFunction(() => !window.__poBoost.vdoc.loading, null, { timeout: 20000 });
   await mock.setScenario({ vdoc: 'ok' });
   await banner.getByTestId('vdoc-check').click();
   await waitChip(app, 'ok');

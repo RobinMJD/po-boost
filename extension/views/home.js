@@ -146,8 +146,9 @@ export function renderHome(ctx, root) {
         return { o, life, show: showOf(life) };
       });
       approval = lives.filter(({ o, show }) => mine(o) && show.has('approval')).length;
-      // Only VDoc says whose turn it is: not known until it answered.
-      you = ctx.vdoc?.enabled && ctx.vdoc.state.status === 'ok' ? lives.filter(({ show }) => show.has('you')).length : null;
+      // Only VDoc says whose turn it is: not known until it answered; what it last said then stays, unless signed out.
+      const vd = ctx.vdoc?.enabled ? ctx.vdoc.state : null;
+      you = vd && (vd.status === 'ok' || (vd.okAt && vd.status !== 'signed_out')) ? lives.filter(({ show }) => show.has('you')).length : null;
       const dues = lives.filter(({ o, show }) => mine(o) && show.has('due'));
       due = dues.length;
       // In the color of the most pressing (1.57): green at the start of the month, then yellow, orange, red.

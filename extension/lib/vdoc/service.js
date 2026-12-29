@@ -134,7 +134,7 @@ export class VdocService extends EventTarget {
     this.known = known || { get: async () => ({}), merge: async () => {} };
     this.kept = kept;
     this.ledger = ledger;
-    this.state = { status: 'idle', at: 0, message: '', user: '', categories: [], partial: false, filtered: false };
+    this.state = { status: 'idle', at: 0, okAt: 0, message: '', user: '', categories: [], partial: false, filtered: false };
     this.approvals = new Map();
     // The same PO number in another company, as VDoc's list shows it (1.98): number → entries.
     this.twins = new Map();
@@ -349,10 +349,12 @@ export class VdocService extends EventTarget {
       this.approvals = next;
       this.twins = twins;
       this.readAt = Date.now();
-      this.changed({ status: 'ok', at: Date.now(), message: '', user, categories: list.categories, partial, filtered });
+      this.changed({ status: 'ok', at: Date.now(), okAt: Date.now(), message: '', user, categories: list.categories, partial, filtered });
     } catch (err) {
       this.readAt = startedAt;
-      this.changed({ status: statusOf(err), message: err?.message || String(err), i18n: err?.i18n || null, at: Date.now() });
+      const status = statusOf(err);
+      // Signed out: what was read before is not shown as the current user's counts.
+      this.changed({ status, message: err?.message || String(err), i18n: err?.i18n || null, at: Date.now(), ...(status === 'signed_out' ? { okAt: 0 } : {}) });
     } finally {
       this.listRows = null;
     }
@@ -524,7 +526,7 @@ export class VdocService extends EventTarget {
 
   failure(err) {
     const status = statusOf(err);
-    if (status === 'signed_out') this.changed({ status, message: err.message, i18n: err.i18n || null, at: Date.now() });
+    if (status === 'signed_out') this.changed({ status, okAt: 0, message: err.message, i18n: err.i18n || null, at: Date.now() });
     return { status, found: false, message: err?.message || String(err), i18n: err?.i18n || null };
   }
 
