@@ -245,7 +245,7 @@ Each field is optional and checked (a pattern that is not a regular expression, 
 
 ## VDoc invoice table (optional)
 
-With `vdoc.invoices` (1.97), a PO the VDoc order list does not show is also found through one of its invoices: VDoc's invoice table, then an invoice's page, then the PO's page it links to. That serves the **PO PDF** button and the VDoc history on the PO's page. All four fields are needed; the values below are made up:
+With `vdoc.invoices` (1.95), a PO the VDoc order list does not show is also found through one of its invoices: VDoc's invoice table, then an invoice's page, then the PO's page it links to. That serves the **PO PDF** button and the VDoc history on the PO's page. All four fields are needed; the values below are made up:
 
 ```json
 "vdoc": {

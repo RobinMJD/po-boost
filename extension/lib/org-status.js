@@ -12,7 +12,7 @@ export const ORG_ITEMS = Object.freeze([
   { id: 'vdoc', icon: 'users', feature: 'approvals', status: (org) => (org.vdoc ? 'on' : 'off') },
   { id: 'vdocTasks', icon: 'list', feature: 'approvals', needs: 'vdoc', status: (org) => (org.vdoc.tasksBlock ? 'on' : 'limited') },
   { id: 'vdocMail', icon: 'send', feature: 'approvals', needs: 'vdoc', status: (org) => (org.vdoc.approvedState || org.vdoc.mailWord ? 'on' : 'limited') },
-  // The invoices table (1.97): the PO PDF of POs VDoc's order list does not show.
+  // The invoices table (1.95): the PO PDF of POs VDoc's order list does not show.
   { id: 'vdocInvoices', icon: 'fileText', feature: 'approvals', needs: 'vdoc', status: (org) => (org.vdoc.invoices ? 'on' : 'limited') },
   { id: 'budgetIds', icon: 'target', status: (org) => (org.budgets?.lineRef?.pattern ? 'on' : 'limited') },
   { id: 'invoiceLinks', icon: 'external', status: (org) => (org.invoiceLinks?.length ? 'on' : 'off') },

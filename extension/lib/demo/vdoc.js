@@ -29,7 +29,7 @@ export const MAIL_STEP = 'Commande';
 export const documentPath = (docId) => `${VDOC.app}/${VDOC.process}/edit-document/${docId}`;
 export const pdfKey = (order) => `${order.docId}:-mockpdf${order.raw.numeroEngagement}`;
 
-// An invoice application and its follow-up table (1.97, optional organization settings vdoc.invoices).
+// An invoice application and its follow-up table (1.95, optional organization settings vdoc.invoices).
 export const VDOC_INVOICES = Object.freeze({
   app: '/vdoc/easysite/workplace/applications/invoices-1',
   process: 'InvoiceProcess',

@@ -109,6 +109,8 @@ PO Boost is plain JavaScript modules, with no build step. Development tooling li
 2. **Load unpacked**, and choose the `extension/` folder.
 3. Pin **PO Boost** and click it.
 
+To update that copy, replace the folder's files, then click **Reload** on PO Boost's card in `edge://extensions`. Restarting the browser alone is not enough: Edge would keep running the earlier background script.
+
 ### Tests
 
 ```bash

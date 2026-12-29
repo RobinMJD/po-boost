@@ -1291,7 +1291,7 @@ button.att-open:disabled { cursor: progress; color: var(--text-2); }
 .wn-list li .icon { margin-top: 2px; color: var(--success); }
 .whats-new details { margin-top: 12px; }
 .whats-new summary { cursor: pointer; color: var(--muted); font-size: 13px; }
-.wn-earlier h3 { margin: 12px 0 6px; font-size: 13px; }
+.wn-earlier h3, .wn-earlier h4 { margin: 12px 0 6px; font-size: 13px; }
 @media (prefers-reduced-motion: reduce) { .tile, .cap-go { transition: none; } .tile:hover { transform: none; } }
 
 /* My purchase orders: all, or one group (whose turn, in approval, to receive…), each with its count. */

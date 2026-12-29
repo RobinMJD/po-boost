@@ -209,7 +209,7 @@ describe('organization settings', () => {
     assert.throws(() => ssoLoginUrl('https://acme.finance.talentiacloud.com', '../x'));
   });
 
-  it('reads the invoices table only when it names all four fields, and keeps it on export (1.97)', () => {
+  it('reads the invoices table only when it names all four fields, and keeps it on export (1.95)', () => {
     const invoices = { scope: 'uril://vdoc/workflowContainer/example', table: 'Invoice follow-up', poColumn: 'PO Number', linkColumn: 'Invoice Number' };
     const { settings, problems } = parseOrgSettings({ ...minimal, vdoc: { ...vdocOk, invoices } });
     assert.deepEqual([settings.vdoc.invoices, problems], [invoices, undefined]);

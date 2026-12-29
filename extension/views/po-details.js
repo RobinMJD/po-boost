@@ -289,7 +289,7 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
       toast(t('tp.saved'));
     }),
   }, icon('save', { size: 14 }), t('np.saveTemplate')) : null;
-  // The PO's own PDF in VDoc (1.97): at any stage, the saved copy too; the page VDoc was read on, else found on click.
+  // The PO's own PDF in VDoc (1.95): at any stage, the saved copy too; the page VDoc was read on, else found on click.
   const pdfCompany = order?.company || record?.draft?.company || record?.company || '';
   const pdfBtn = canOpenPoPdf(ctx, po) ? h('button', {
     type: 'button', class: 'btn sm', 'data-testid': 'po-pdf',

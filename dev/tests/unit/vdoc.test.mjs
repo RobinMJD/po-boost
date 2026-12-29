@@ -154,7 +154,7 @@ describe('VDoc pages (the mock\'s templates, as observed on 2026-11-26)', () => 
     assert.deepEqual(waitingFromDocument(doc), ['Max POE'], 'the approver of the current level');
   });
 
-  it('the PO PDF is the PO\'s own file, never an annex (1.97)', () => {
+  it('the PO PDF is the PO\'s own file, never an annex (1.95)', () => {
     const page = renderVdocDocument({ origin: ORIGIN, order: order('96001', '8') });
     const link = (key, name) => `<a href="/vdoc/navigation?Controller=DownloadDBFile&amp;key=${key}">${name} (1,0 Ko)</a>`;
     const preview = (key) => `<object class="pdf-preview " type="application/pdf" data="/vdoc/navigation?Controller=DownloadDBFile&amp;key=${key}&amp;inline=true"></object>`;
@@ -215,7 +215,7 @@ describe('VDoc pages (the mock\'s templates, as observed on 2026-11-26)', () => 
   });
 });
 
-describe('VDoc invoice table (1.97, optional organization settings)', () => {
+describe('VDoc invoice table (1.95, optional organization settings)', () => {
   const columns = { poColumn: 'PO Number', linkColumn: 'Invoice Number' };
   const link = (path) => `<a href='${path}' target='_blank'>INV-TEST-1</a>`;
   const app = '/vdoc/easysite/workplace/applications';

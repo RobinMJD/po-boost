@@ -1,6 +1,7 @@
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { _demoDictionaries, _dictionaries, setDemoTexts, setLanguage, t, tn, errorText, errorSummary } from '../../../extension/lib/i18n.js';
+import { PAGES } from '../../../extension/lib/features.js';
 import { TalentiaError, ErrorKind } from '../../../extension/lib/talentia/http.js';
 
 const placeholders = (s) => [...new Set(String(s).match(/\{\w+\}/g) || [])].sort();
@@ -18,6 +19,11 @@ describe('translations', () => {
     const extra = Object.keys(fr).filter((k) => !(k in en));
     const differ = Object.keys(fr).filter((k) => k in en && placeholders(en[k]).join() !== placeholders(fr[k]).join());
     assert.deepEqual({ missing, extra, differ }, { missing: [], extra: [], differ: [] });
+  });
+
+  it('every page of the menu has its name, and what it does for Home', () => {
+    const keys = PAGES.filter((p) => p.id !== 'home' && p.menu !== false).flatMap((p) => [p.label, `hm.cap.${p.id}`]);
+    assert.deepEqual(keys.filter((k) => !_dictionaries.en[k]), []);
   });
 
   it('French: no colon, question mark or « » left alone at the start of a line, one kind of apostrophe', () => {

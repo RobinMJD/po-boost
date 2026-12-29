@@ -1,6 +1,6 @@
 # PO Boost Privacy Policy
 
-Effective date: December 14, 2026
+Effective date: December 29, 2026
 
 PO Boost is a browser extension that creates, follows and receives purchase orders in Talentia Finance, through the user's own Talentia session. It has no server of its own.
 

@@ -14,15 +14,15 @@ export { vdocDocumentPath, isFinalVdocState, isMailVdocStage };
 export const VDOC_SIGN_IN = '/vdoc/navigation/openid-connect-auth';
 const VDOC_PLUGIN = '/vdoc/easysite/workplace/plugin:sys.process/edit-document/';
 const MAX_DOCUMENTS = 12;
-// A PO's document does not change: remembered long, for its PDF (1.97: 180 days and 500 POs before).
+// A PO's document does not change: remembered long, for its PDF (1.95: 180 days and 500 POs before).
 const KEEP_MS = 5 * 365 * 24 * 3600 * 1000;
 // A listed PO's document is remembered again when its document or state changed, or once a day (1.64.1): not every read.
 const RECALL_MS = 24 * 3600 * 1000;
 const MAX_KNOWN = 5000;
-// The invoices table (1.97) is one read for every PO in it: kept this long. The invoice pages tried for one PO.
+// The invoices table (1.95) is one read for every PO in it: kept this long. The invoice pages tried for one PO.
 const INVOICES_MS = 30 * 60 * 1000;
 const MAX_INVOICE_PAGES = 3;
-// Document pages read at the same time (1.97): VDoc answers them as fast as one.
+// Document pages read at the same time (1.95): VDoc answers them as fast as one.
 const DOCUMENT_READS = 3;
 
 // Two spellings of one person ("DOE John" in Talentia, "John DOE" in VDoc).
@@ -96,7 +96,7 @@ function findEither(listed, invoiced) {
 export class VdocService extends EventTarget {
   // known: { get(): Promise<{ [poNumber]: { docId, state, at } }>, merge(updates) } remembers each PO's VDoc document
   // (merge only writes the given POs, see pruneKnown). kept: { get(), set(value) } keeps the invoice table for the
-  // browser session (1.97).
+  // browser session (1.95).
   constructor({ baseUrl, fetchImpl, log, known, kept = null } = {}) {
     super();
     this.enabled = !!baseUrl && !!vdocSettings();
@@ -194,7 +194,7 @@ export class VdocService extends EventTarget {
     this.changed({ status: 'loading' });
     try {
       // The user's open tasks: an extra fact, never required (the list and the documents say where each PO is). Read at
-      // the same time as the list (1.97).
+      // the same time as the list (1.95).
       const [listHtml, tasks] = await Promise.all([
         this.page(vdocListPath(), { block: vdocListBlock() }, 'VDoc orders'),
         this.readTasks().catch((err) => {
@@ -354,7 +354,7 @@ export class VdocService extends EventTarget {
     };
   }
 
-  // The PO's own PDF (1.97), read on click:
+  // The PO's own PDF (1.95), read on click:
   //   { status: 'ok', url, name } | { status: 'not_found' | 'no_pdf' | 'signed_out' | 'unavailable' | 'error' | 'disabled' }
   async poPdf(poNumber, { company = '' } = {}) {
     if (!this.canRead) return { status: 'disabled' };
@@ -386,7 +386,7 @@ export class VdocService extends EventTarget {
   }
 
   // The PO's page in VDoc, checked to be this PO's: the document remembered for it, else found by a read of the lists
-  // or, at the same time when the organization names the invoices table (1.97), through one of its invoices. A
+  // or, at the same time when the organization names the invoices table (1.95), through one of its invoices. A
   // remembered one that turns out to be another's is forgotten and looked for again.
   //   { status: 'ok', found: true, docId, doc } | { status, found: false, partial?, invoices?, message? }
   async findPage(po, company, { always = false } = {}) {

@@ -1,4 +1,4 @@
-// A PO's own PDF in VDoc (1.97), opened in a new tab: found on click (lib/vdoc/service.js poPdf), connecting first when
+// A PO's own PDF in VDoc (1.95), opened in a new tab: found on click (lib/vdoc/service.js poPdf), connecting first when
 // VDoc asks for a sign-in, and saying why when there is none to open.
 import { t, errorText } from '../lib/i18n.js';
 import { toast } from './components.js';

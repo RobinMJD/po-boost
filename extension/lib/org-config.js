@@ -219,7 +219,7 @@ function vdocLabelsOf(given) {
   return kept;
 }
 
-// VDoc's table of invoices (1.97), through which a PO its order list does not show is found: `scope` and `table` name it
+// VDoc's table of invoices (1.95), through which a PO its order list does not show is found: `scope` and `table` name it
 // (as its page asks for it), `poColumn` and `linkColumn` its columns for the PO number and the invoice's page. All four.
 function vdocInvoicesOf(raw) {
   if (typeof raw !== 'object' || Array.isArray(raw) || typeof raw.scope !== 'string' || !BUDGET_SCOPE_RE.test(raw.scope)) return null;

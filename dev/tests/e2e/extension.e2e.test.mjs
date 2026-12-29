@@ -1834,7 +1834,7 @@ test('waiting for Talentia shows each step live, the time spent and placeholder 
 
 // ---------------------------------------------------------------- approvals from VDoc
 
-test('a PO\'s own PDF from VDoc (1.97): from its page or its ⋮ menu, any stage, read on click; signed out, VDoc\'s sign-in first; said when VDoc has none', async () => {
+test('a PO\'s own PDF from VDoc (1.95): from its page or its ⋮ menu, any stage, read on click; signed out, VDoc\'s sign-in first; said when VDoc has none', async () => {
   await closeDialogs(app);
   await app.bringToFront();
   await mock.setScenario({ latencyMs: 0, vdoc: 'ok', orders: [
@@ -2155,7 +2155,7 @@ test('VDoc: PO details show the whole timeline: each approval level with its com
   assert.equal(await details.getByTestId('po-approval-categories').locator('tr.over').count(), 1);
   const docId = mock.state.orders.find((o) => o.raw.numeroEngagement === '95982').docId;
   assert.equal(await details.getByTestId('po-approval-open').getAttribute('href'), `${mock.url}${docPath('95982')}`);
-  // The PO's own PDF, not the annex before it (1.97): shown in a tab, from the page VDoc was just read on.
+  // The PO's own PDF, not the annex before it (1.95): shown in a tab, from the page VDoc was just read on.
   const pdfUrl = `${mock.url}/vdoc/navigation?Controller=DownloadDBFile&key=${docId}:-mockpdf95982&inline=true`;
   await app.evaluate(() => {
     window.__opened = [];
@@ -2660,6 +2660,10 @@ test('settings: eight tabs, each setting in one; each choice says its default an
   await openSettings(app, 'help');
   assert.match(await app.getByTestId('shortcuts-card').innerText(), /Ctrl\+K[\s\S]*Search a PO/);
   assert.match(await app.getByTestId('settings-whats-new').innerText(), /^New in PO Boost \d+\.\d+\.\d+/);
+  // The versions first published with this one show with it, the earlier ones folded.
+  const { WHATS_NEW } = await import('../../../extension/lib/whats-new.js');
+  assert.deepEqual(await app.getByTestId('settings-whats-new').locator('> .wn-earlier').evaluateAll((els) => els.map((el) => el.dataset.version)),
+    WHATS_NEW.filter((e) => e.within === WHATS_NEW[0].version).map((e) => e.version));
   assert.deepEqual(await auditUi(app), [], 'Help');
   // An earlier address opens its tab (Data & backups, as before).
   await app.evaluate(() => { location.hash = '#settings?tab=data'; });

@@ -64,7 +64,7 @@ function annexRanges(html) {
 // A file named after the PO number and nothing else ("Cde_95223.pdf").
 const isPoFile = (name, po) => /^\d+$/.test(po) && new RegExp(`^(?:(?:cde|commande|bdc|po)[\\s_.-]*)?0*${po}\\.pdf$`, 'i').test(name.trim());
 
-// The PO's own PDF (1.97), never an annex: the one in the page's preview, or the one file named after the PO number.
+// The PO's own PDF (1.95), never an annex: the one in the page's preview, or the one file named after the PO number.
 // Neither: none, rather than a guess (a page may list an annex before the PO's file).
 function pdfOf(html, po) {
   const annexes = annexRanges(html);
@@ -88,7 +88,7 @@ function pdfOf(html, po) {
 const escapeRe = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const INVOICE_PAGE_PATH = /^\/vdoc\/easysite\/workplace\/applications\/[^/]+\/[^/]+\/edit-document\/\d+$/;
 
-// The invoices table (1.97, optional organization settings), as VDoc answers it: { rows, definition }, the link an <a>
+// The invoices table (1.95, optional organization settings), as VDoc answers it: { rows, definition }, the link an <a>
 // in its cell. Returns each PO number's invoice pages (VDoc's own paths only, in the table's order), or null when it is
 // not that table: VDoc answers an unknown one with HTTP 200 and { error }, and some rows have no PO number.
 export function parseVdocInvoices(json, { poColumn, linkColumn }, origin) {
