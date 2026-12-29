@@ -767,6 +767,32 @@ test('POs Talentia no longer lists are under Closed, saying how they ended; a se
   await app.keyboard.press('Escape');
 });
 
+test('a chosen department is readable at 1280 px, and shown in full on hover and focus when it cannot fit', async () => {
+  await app.bringToFront();
+  const size = app.viewportSize();
+  await app.setViewportSize({ width: 1280, height: 720 });
+  await app.getByTestId('nav-new').click();
+  await startOver(app);
+  await pick(app, 'department', 'entity', 'TEST-ENTITY');
+  const chosen = app.getByTestId('department-selected');
+  const name = chosen.locator('.lbl');
+  assert.ok(await name.evaluate((el) => el.textContent === 'TEST ENTITY SERVICES' && el.scrollWidth <= el.clientWidth), 'the whole name');
+
+  await app.getByTestId('department').evaluate((el) => { el.style.width = '170px'; });
+  assert.ok(await name.evaluate((el) => el.scrollWidth > el.clientWidth), 'no room for it here');
+  const full = app.getByTestId('tooltip').getByText(/^TEST ENTITY SERVICES \(TEST-ENTITY\) · /);
+  await chosen.hover();
+  await full.waitFor();
+  await app.mouse.move(0, 0);
+  await full.waitFor({ state: 'hidden' });
+  await app.getByTestId('description').click();
+  for (let i = 0; i < 6 && !(await chosen.evaluate((el) => el === document.activeElement)); i += 1) await app.keyboard.press('Tab');
+  await full.waitFor();
+
+  await app.getByTestId('department').evaluate((el) => { el.style.width = ''; });
+  await app.setViewportSize(size);
+});
+
 test('a purchase order with two lines: add a line, review both and send', async () => {
   await mock.setScenario({ orders: [] });
   await app.bringToFront();

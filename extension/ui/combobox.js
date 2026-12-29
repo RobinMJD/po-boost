@@ -47,6 +47,15 @@ export function createCombobox(opts) {
     return disabled ? whole : `${whole} · ${t('f.change')}`;
   };
 
+  // A name or code with no room (1.99): in full in PO Boost's tooltip, which the keyboard's focus shows too.
+  function tipIfCut(btn) {
+    const lbl = btn.querySelector('.lbl');
+    const code = btn.querySelector('.code');
+    const cut = lbl.scrollWidth > lbl.clientWidth || (!!code && code.offsetTop >= lbl.offsetTop + lbl.offsetHeight);
+    btn.setAttribute(cut ? 'data-tip' : 'title', chosenTitle());
+    btn.removeAttribute(cut ? 'title' : 'data-tip');
+  }
+
   function renderBox() {
     clear(box);
     box.className = 'combo-box' + (disabled ? ' disabled' : '') + (value ? ' selected' : '');
@@ -54,11 +63,12 @@ export function createCombobox(opts) {
       const btn = h('button', {
         type: 'button', class: 'combo-selected', disabled, title: chosenTitle(),
         'data-testid': testId ? `${testId}-selected` : null,
-        onclick: () => startSearch(),
+        onclick: () => startSearch(), onmouseover: (e) => tipIfCut(e.currentTarget), onfocus: (e) => tipIfCut(e.currentTarget),
       },
-      icon(value.unverified ? 'alert' : 'check', { cls: value.unverified ? 'warn-ic' : 'chk', size: 16 }),
-      h('span', { class: 'lbl' }, value.label || value.code),
-      value.code ? h('span', { class: 'code' }, value.code) : null);
+      h('span', { class: 'combo-line' },
+        icon(value.unverified ? 'alert' : 'check', { cls: value.unverified ? 'warn-ic' : 'chk', size: 16 }),
+        h('span', { class: 'lbl' }, value.label || value.code),
+        value.code ? h('span', { class: 'code' }, value.code) : null));
       box.append(btn);
       if (!disabled) {
         box.append(h('button', {
