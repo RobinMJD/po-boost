@@ -143,6 +143,46 @@ test('Purchase orders\' tabs keep their place from one to the next, whatever the
   }
 });
 
+test('the head\'s line is measured again only when something on it changed, an action added to it too (1.98)', async () => {
+  const frames = () => app.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await app.getByTestId('nav-orders').click();
+  await app.setViewportSize({ width: 1600, height: 1000 });
+  await app.waitForFunction(() => window.innerWidth === 1600);
+  await app.getByTestId('stage-active').click();
+  await app.getByTestId('orders-receive-month').waitFor();
+  await frames();
+  // The list drawn again as it is (what a link changed elsewhere does), once done; how many times the line was measured.
+  const redraw = async () => {
+    await app.evaluate(() => {
+      const actions = document.querySelector('.orders-head-actions');
+      window.__measured = 0;
+      actions.getBoundingClientRect = function measured() { window.__measured += 1; return Element.prototype.getBoundingClientRect.call(this); };
+      document.querySelector('[data-testid="talentia-table"] tbody tr').dataset.before = '1';
+      window.__poBoost.linkEvents.dispatchEvent(new CustomEvent('change', { detail: { same: false } }));
+    });
+    await app.waitForFunction(() => !document.querySelector('[data-testid="talentia-table"] tr[data-before]'));
+    await frames();
+    return app.evaluate(() => window.__measured);
+  };
+  const words = await app.getByTestId('orders-receive-month').innerText();
+  assert.equal(await redraw(), 0, 'nothing on it changed');
+  assert.equal(await app.getByTestId('orders-receive-month').innerText(), words, 'its words kept');
+  await app.evaluate(() => {
+    const b = document.createElement('button');
+    b.className = 'btn';
+    b.id = 'one-more';
+    b.textContent = 'One more action with quite a long name, so that the line is full';
+    document.querySelector('.orders-head-actions').prepend(b);
+  });
+  assert.ok(await redraw() > 0, 'an action more');
+  assert.notEqual(await app.getByTestId('orders-receive-month').innerText(), words, 'the others give way');
+  await app.evaluate(() => { document.getElementById('one-more').hidden = true; });
+  assert.ok(await redraw() > 0, 'one hidden');
+  assert.equal(await app.getByTestId('orders-receive-month').innerText(), words, 'its words back');
+  await app.evaluate(() => document.getElementById('one-more').remove());
+  assert.deepEqual(scriptErrors, []);
+});
+
 test('wide screens (1.86.1): lists take all the width, a PO list of many columns fits; settings keep a reading width; a PO wider', async () => {
   await app.evaluate(() => window.__poBoost.saveSettings({ columns: { all: ['number', 'description', 'supplier', 'amount', 'date', 'status', 'received', 'remaining', 'invoiced'] } }));
   const widthOf = () => app.evaluate(() => {

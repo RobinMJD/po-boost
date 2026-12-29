@@ -23,7 +23,7 @@ function memoryStore() {
 }
 const approved = (n, fields = {}) => ({ numeroEngagement: n, statusEngagement: '2', montantReception: 0, montantEngage: 19440, lines: [{ quantite: 27, prixUnitaire: 720, montantHT: 19440 }], ...fields });
 
-async function connected(t, orders, scenario = {}) {
+async function connected(t, orders, scenario = {}, events = null) {
   const mock = await startMockTalentia({ autoSignedIn: true, orders, ...scenario });
   t.after(() => mock.close());
   const service = new TalentiaService({ baseUrl: mock.url });
@@ -31,7 +31,7 @@ async function connected(t, orders, scenario = {}) {
   await service.receptionLoad;
   await service.closedLoad;
   const store = memoryStore();
-  const links = createLinks({ service, store, me: () => ({ login: 'jdoe', name: 'John DOE' }) });
+  const links = createLinks({ service, store, events, me: () => ({ login: 'jdoe', name: 'John DOE' }) });
   await links.load();
   return { mock, service, links, store };
 }
@@ -61,6 +61,38 @@ describe('linked POs in Talentia', () => {
     assert.equal(links.graph.has('999001|97401>999001|97402'), false);
     // A loop is refused.
     await assert.rejects(links.link(ref('97403'), ref('97401')), (e) => e.code === 'loop');
+  });
+
+  it('says when texts read again changed no link (the lists are not drawn again then), and each change made', async (t) => {
+    const events = new EventTarget();
+    const same = [];
+    events.addEventListener('change', (e) => same.push(e.detail.same));
+    const { service, links } = await connected(t, [approved('97406'), approved('97407'), approved('97408')], {}, events);
+    assert.deepEqual(same, [false], 'the first one, what was kept loaded');
+    const reread = async (po) => {
+      same.length = 0;
+      const order = service.orders.find((o) => o.number === po);
+      await links.read(order, (await service.sharedNotes(order)).notes);
+      return same;
+    };
+    assert.deepEqual(await reread('97408'), [true], 'no link in it');
+    same.length = 0;
+    await links.link(ref('97406'), ref('97407'));
+    assert.equal(same[0], false, 'a link waiting');
+    await links.flush();
+    assert.deepEqual(await reread('97406'), [true], 'read again');
+    same.length = 0;
+    await links.unlink(ref('97406'), ref('97407'));
+    assert.equal(same[0], false, 'its removal waiting');
+    await links.flush();
+    assert.deepEqual(await reread('97406'), [true]);
+    // Changed in another tab.
+    same.length = 0;
+    const read = (next) => ({ '999001|97406': { record: { previous: [], next, by: null, on: '2026-12-01', noteId: '1', verified: true }, readAt: Date.now() } });
+    links.follow({ [KEYS.linkCache]: { newValue: read([ref('97407')]) } });
+    links.follow({ [KEYS.linkCache]: { newValue: read([ref('97407')]) } });
+    links.follow({ [KEYS.linkCache]: { newValue: read([]) } });
+    assert.deepEqual(same, [false, true, false]);
   });
 
   it('keeps the side of a PO in approval waiting, then writes it once Talentia lists it approved', async (t) => {

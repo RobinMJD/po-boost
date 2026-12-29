@@ -83,3 +83,22 @@ describe('data hygiene', () => {
     assert.deepEqual(found, []);
   });
 });
+
+describe('styles', () => {
+  // The rule names them (never `*`, which slows every change of a page: 1.98): one added must be named too.
+  it('stops every endless animation of the page behind a dialog', () => {
+    const css = ['app.css', 'budgets.css'].map((f) => readFileSync(path.join(PROJECT, 'extension/styles', f), 'utf8')).join('\n').replace(/\/\*[\s\S]*?\*\//g, '');
+    const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(([, selector, body]) => ({ selector: selector.trim(), body }));
+    // "a, b" apart, but not the commas in brackets; ":is(x, y)::after" said in full.
+    const parts = (selector) => selector.split(/,(?![^(]*\))/).map((x) => x.trim());
+    const PAGE = 'body:has(> .modal-backdrop) .app ';
+    const stopped = rules.filter((r) => /animation-play-state:\s*paused/.test(r.body) && r.selector.startsWith(PAGE)).flatMap((r) => parts(r.selector)).flatMap((x) => {
+      const [, list, after] = /^:is\((.*)\)(.*)$/.exec(x.slice(PAGE.length)) || [];
+      return list ? list.split(',').map((y) => y.trim() + after) : [x.slice(PAGE.length)];
+    });
+    const endless = rules.filter((r) => /animation[^;]*\binfinite\b/.test(r.body)).flatMap((r) => parts(r.selector));
+    assert.ok(endless.length >= 9);
+    assert.deepEqual(endless.filter((x) => !stopped.some((y) => x === y || x.endsWith(` ${y}`))), []);
+    assert.equal(stopped.some((x) => x.includes('*')), false);
+  });
+});

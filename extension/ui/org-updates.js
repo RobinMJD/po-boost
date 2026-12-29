@@ -191,7 +191,8 @@ const refreshButton = (org) => h('button', {
 }, icon('refresh', { size: 16 }), t('org.checkUpdates'));
 
 // The links: when each was last loaded and checked, what went wrong and what to do; without one, whom to ask for it.
-export function linksBlock(org) {
+// `stops` (1.98): given what ends its following, for the page to call as it closes.
+export function linksBlock(org, { stops = null } = {}) {
   const el = h('div', { class: 'org-links', 'data-testid': 'org-links' });
   const fact = (id, k, v) => h('div', null, h('dt', null, k), h('dd', { 'data-testid': `org-link-${id}` }, v));
   const draw = () => {
@@ -233,6 +234,7 @@ export function linksBlock(org) {
     if (shown && !el.isConnected) return void stop();
     draw();
   });
+  stops?.push(stop);
   return el;
 }
 

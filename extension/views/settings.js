@@ -621,7 +621,9 @@ export function renderSettings(ctx, root) {
       row(h('div', { class: 'label' }, t('st.plan.results')), outbox, t('st.plan.resultsHelp')),
     ];
   }
-  const orgCard = organizationCard(ctx);
+  // What the cards follow, ended as the page closes (1.98): each page visited stayed in memory otherwise.
+  const stops = [];
+  const orgCard = organizationCard(ctx, stops);
   // The companies listed (1.71).
   const companies = companiesCard(ctx);
   // You (1.74): what is personal, then the demo's amounts.
@@ -687,6 +689,8 @@ export function renderSettings(ctx, root) {
   const panel = (id, ...cards) => h('div', {
     class: 'settings-grid settings-panel', role: 'tabpanel', id: `settings-panel-${id}`, 'aria-labelledby': `settings-tab-${id}`, 'data-testid': `settings-${id}`,
   }, h('div', { class: 'settings-panel-head' }, h('h2', { 'data-testid': 'settings-panel-title' }, t(`st.tab.${id}`)), h('p', null, t(`st.tabText.${id}`))), ...cards.filter(Boolean));
+  const syncCard = profileSyncCard(ctx, { card, checkRow });
+  stops.push(syncCard.stop);
   const panels = {
     you: panel('you', generalCard, demoCard),
     orders: panel('orders', listsCard, renewCard, tags.el),
@@ -695,7 +699,7 @@ export function renderSettings(ctx, root) {
     features: panel('features', interfaceCard),
     org: panel('org', connCard, orgCard, orgStatusCard(ctx, { card, row }), companies.el, servicesCard(ctx, { connection: serviceConnection })),
     // Talentia's lists as read (1.79): each list and company, in full or not, and diagnostics to copy.
-    data: panel('data', listReadsCard(ctx, { version: ctx.version }), profileSyncCard(ctx, { card, checkRow }).el, backupCard, resetCard),
+    data: panel('data', listReadsCard(ctx, { version: ctx.version }), syncCard.el, backupCard, resetCard),
     help: panel('help', guideCard(), newsCard, shortcutsCard, diagCard, aboutCard),
   };
   // Search settings (1.74): every tab's cards and rows, those matching shown (their tab named above them), the rows
@@ -1068,13 +1072,14 @@ export function renderSettings(ctx, root) {
       chrome.permissions?.onAdded?.removeListener(checkNotify);
       chrome.permissions?.onRemoved?.removeListener(checkNotify);
       tags.dispose();
+      for (const stop of stops) stop();
     },
   };
 }
 
 // The organization settings in use (lib/org-config.js, 1.64): shown, kept up to date from their link (ui/org-updates.js),
 // given to colleagues as a file, or changed through the setup (views/setup.js).
-function organizationCard(ctx) {
+function organizationCard(ctx, stops) {
   const org = ctx.config.org;
   const card = h('div', { class: 'card', 'data-testid': 'org-card' });
   // All of them (1.64.4): VDoc's names and states, and the starter lists' values.
@@ -1093,7 +1098,7 @@ function organizationCard(ctx) {
     h('h3', null, icon('building'), t('st.org')),
     h('p', null, t(org?.demo ? 'st.orgDemo' : 'st.orgText')),
     // The configuration links first (1.96): when they were read, what they need, Refresh now.
-    org && !org.demo ? linksBlock(org) : null,
+    org && !org.demo ? linksBlock(org, { stops }) : null,
     rows.length ? h('div', { class: 'kv', 'data-testid': 'org-kv' }, ...rows) : null,
     h('div', { class: 'bk-actions' }, changeBtn, org && !org.demo ? exportBtn : null,
       org && !org.demo ? h('a', { class: 'btn ghost', href: '#publish', 'data-testid': 'org-publish' }, icon('lock', { size: 16 }), t('pub.open')) : null),

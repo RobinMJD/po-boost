@@ -26,9 +26,14 @@ export function createLinks({ service, store, events = null, busy = () => false,
   let pending = {};
   let graph = null;
   const writing = new Set();
+  // `same` (1.98): a PO's texts were read again and no PO's links changed: the lists need not be drawn again.
+  let told = '';
   const tell = () => {
     graph = null;
-    events?.dispatchEvent(new CustomEvent('change'));
+    const now = JSON.stringify([Object.entries(cache).filter(([, e]) => e.record), pending], (k, v) => (k === 'readAt' ? undefined : v));
+    const same = now === told;
+    told = now;
+    events?.dispatchEvent(new CustomEvent('change', { detail: { same } }));
   };
 
   async function load() {

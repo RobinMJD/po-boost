@@ -333,8 +333,17 @@ export function renderOrders(ctx, root) {
   // decided by the width alone, never by the actions of the stage shown, so the stages keep their place from one to the
   // next. (New purchase order is the menu's, and VDoc is a PO's link: 1.35.)
   const ICONS_FROM = 1440;
+  let headWidth = 0;
+  // What the line holds, as last fitted (1.98): measured again only once some of it changed. Any action added to
+  // `headActions` counts, by its words (`data-full` for one whose words are shortened here).
+  let fitted = '';
+  const headHolds = () => JSON.stringify([headWidth, getLanguage(), titleEl.textContent, stage, tabsEl.textContent, tabsEl.querySelectorAll('.data-wait').length,
+    [...headActions.children].map((b) => [b.hidden, b.dataset.full ?? b.textContent, b.dataset.short, b.dataset.state])]);
   const fitHead = () => {
     if (!headEl.isConnected) return;
+    const holds = headHolds();
+    if (holds === fitted) return;
+    fitted = holds;
     headEl.classList.toggle('tight', headEl.clientWidth < ICONS_FROM);
     // Receive this month (1.66): its count alone beside the stages when its words would put it on a line of its own;
     // Refresh (1.74) gives way first: its age, then its word (an icon, named on hover).
@@ -356,7 +365,6 @@ export function renderOrders(ctx, root) {
     if (wraps()) refreshBtn.classList.add('rf-icon-only');
     if (wraps()) refreshBtn.classList.remove('rf-icon-only');
   };
-  let headWidth = 0;
   const headObserver = typeof ResizeObserver === 'function' ? new ResizeObserver(([entry]) => {
     const w = Math.round(entry.contentRect.width);
     if (w !== headWidth) {
@@ -1337,7 +1345,6 @@ export function renderOrders(ctx, root) {
     Object.assign(receiveMonthBtn.dataset, { full: t('rb.receiveMonth', { n: dueRows.length }), short: t('rb.receiveShort', { n: dueRows.length }) });
     receiveMonthBtn.setAttribute('aria-label', receiveMonthBtn.dataset.full);
     receiveMonthBtn.title = receiveMonthBtn.dataset.full;
-    receiveMonthBtn.lastChild.textContent = receiveMonthBtn.dataset.full;
     requestAnimationFrame(fitHead);
     const parts = [];
     if (!visible.length) {
@@ -1582,7 +1589,9 @@ export function renderOrders(ctx, root) {
   ctx.planEvents?.addEventListener('outbox', onOutbox);
   readWaiting();
   // Links known or changed (1.70): each row's mark follows.
-  const onLinks = debounceLinks(() => { if (!destroyed && local) paint(); }, 300);
+  const drawLinks = debounceLinks(() => { if (!destroyed && local) paint(); }, 300);
+  // Texts read again with no link changed (1.98): nothing to draw.
+  const onLinks = (e) => { if (!e.detail?.same) drawLinks(); };
   ctx.linkEvents?.addEventListener('change', onLinks);
   // Attributes read or changed (1.97): their columns, filters and sort follow.
   const onAttributes = debounceLinks(() => {
