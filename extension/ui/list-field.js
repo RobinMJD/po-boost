@@ -216,6 +216,13 @@ export function pickList(opts) {
   panel.el.append(...[search, tools, body.el, foot, body.said].filter(Boolean));
   root.append(panel.el);
 
+  // Named as its field is, by its label when it has one.
+  const nameOfField = () => label || [...(field.labels || [])].map((l) => (l.querySelector('span, b') || l).textContent.trim())[0] || '';
+  // Its cross says which field it clears (1.98), once in the page: its label is known then.
+  function nameCross() {
+    const name = nameOfField();
+    if (name) cross.setAttribute('aria-label', t('lf.clearOf', { name }));
+  }
   function drawField() {
     const from = list();
     const names = (multiple ? value : value ? [value] : []).map((v) => nameFor(v, from));
@@ -230,7 +237,10 @@ export function pickList(opts) {
     if (!attrs['data-tip']) field.title = tip || words;
     if (multiple) field.dataset.n = String(value.length);
     else field.dataset.value = value;
-    if (cross) cross.hidden = disabled || !names.length;
+    if (cross) {
+      cross.hidden = disabled || !names.length;
+      if (!cross.hidden) queueMicrotask(nameCross);
+    }
     root.classList.toggle('has-clear', !!cross && !cross.hidden);
     field.disabled = disabled;
     onDraw?.(field, value);
@@ -258,8 +268,7 @@ export function pickList(opts) {
     moved = !!typed;
     before = multiple ? value.join('\n') : null;
     find.value = typed;
-    // Named as its field is, by its label when it has one.
-    const name = label || [...(field.labels || [])].map((l) => (l.querySelector('span, b') || l).textContent.trim())[0] || '';
+    const name = nameOfField();
     find.setAttribute('aria-label', name ? t('lf.findIn', { name }) : t('lf.find'));
     if (!label && name) body.el.setAttribute('aria-label', name);
     search.classList.toggle('quiet', list().length <= SHORT);

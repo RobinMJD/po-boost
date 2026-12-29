@@ -8,7 +8,7 @@
 // page (ui/entity-link.js).
 import { financeCompanyFilter } from '../ui/companies.js';
 import { pickList } from '../ui/list-field.js';
-import { h, icon, keepFocus } from '../ui/dom.js';
+import { h, icon, keepFocus, saidWith } from '../ui/dom.js';
 import { busyClick, toast } from '../ui/components.js';
 import { createSorter } from '../ui/sort.js';
 import { t, tn, getLanguage, errorText } from '../lib/i18n.js';
@@ -248,7 +248,7 @@ export function renderAnalysis(ctx, root) {
     const inColumn = (c) => (f) => (view.split === 'parts' ? f[c] > 0 : view.split === 'month' ? f.month === c : fiscalQuarter(f.date, fyStart()) === c);
     const cellOpen = (row, c, text) => h('button', {
       type: 'button', class: 'cell-link', 'data-testid': 'ana-cell', 'data-col': c ?? 'total',
-      'aria-label': t('drill.open', { what: `${row ? groupLabel(view.by, row) : t('ana.totals')}${c ? `, ${columnLabel(view.split, c, many)}` : ''}` }),
+      'aria-label': saidWith(text, t('drill.open', { what: `${row ? groupLabel(view.by, row) : t('ana.totals')}${c ? `, ${columnLabel(view.split, c, many)}` : ''}` })),
       onclick: () => drill(row, c),
     }, text);
     const pageOf = (r) => ((view.by === 'supplier' || view.by === 'department') && r.key && entityOn(ctx, view.by) ? entityHref(view.by, r.key, ctx.financeCompany()) : '');

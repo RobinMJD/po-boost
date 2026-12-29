@@ -5874,9 +5874,12 @@ test('amounts hidden for a demo: the ghost blurs every sum of money (lists, tool
   const ghost = app.getByTestId('money-mask');
   assert.equal(await ghost.getAttribute('aria-pressed'), 'false');
   assert.match(await ghost.getAttribute('title'), /Hide amounts for a demo/);
+  const ghostName = await ghost.getAttribute('aria-label');
   await ghost.click();
   await app.waitForFunction(() => document.documentElement.classList.contains('pb-masked'));
   assert.equal(await app.getByTestId('money-mask').getAttribute('aria-pressed'), 'true');
+  assert.equal(await app.getByTestId('money-mask').getAttribute('aria-label'), ghostName, 'one name, on or off');
+  assert.equal(await app.evaluate(() => document.activeElement.dataset.testid), 'money-mask', 'the focus stays on it');
   assert.deepEqual(await leaks(), [], 'every amount on the page is blurred');
   const marks = await row.locator('.pb-money').evaluateAll((els) => els.map((el) => [el.textContent, getComputedStyle(el).filter]));
   assert.deepEqual([...new Set(marks.map(([text]) => text))].sort(), ['€24,000.00', '€6,000.00']);
@@ -5894,6 +5897,9 @@ test('amounts hidden for a demo: the ghost blurs every sum of money (lists, tool
     document.querySelector('.app').append(b);
   });
   await app.waitForFunction(() => document.getElementById('mm-native').title === 'Total ••• (37%)');
+  // A name said to screen readers too (1.98).
+  await app.evaluate(() => document.getElementById('mm-native').setAttribute('aria-label', '€1,200.00. Open the POs of ACME'));
+  await app.waitForFunction(() => document.getElementById('mm-native').getAttribute('aria-label') === '•••. Open the POs of ACME');
   // A field taking an amount: its text blurred.
   await app.evaluate(() => { location.hash = '#new?step=lines'; });
   const price = app.getByTestId('unitPrice');

@@ -165,6 +165,7 @@ export function openAdvancedFilters(ctx, { stage, filters, rowsFor, onApply, fie
       opSel.value = d.choice;
       block.el.dataset.field = d.field;
       block.el.setAttribute('aria-label', d.field ? fieldLabel(d.field) : t('af.new'));
+      remove.setAttribute('aria-label', d.field ? t('af.remove', { filter: fieldLabel(d.field) }) : t('af.removeOne'));
     }
     const hint = (key, params) => h('p', { class: 'af-hint' }, t(`af.hint.${key}`, params));
     const attribute = () => !!attributeOfColumn(d.field);
@@ -266,7 +267,7 @@ export function openAdvancedFilters(ctx, { stage, filters, rowsFor, onApply, fie
     // One value typed: a number, a day, or how many days.
     function typed(key, { bad = null, wrong = '', label, shown = true, type = 'text', mode = null, then = null }) {
       const id = `af-${n}-${key}`;
-      const error = h('span', { class: 'error', id: `${id}-e`, hidden: true }, wrong);
+      const error = h('span', { class: 'error', id: `${id}-e`, role: 'alert', hidden: true }, wrong);
       const input = h('input', {
         id, class: 'input', type, inputmode: mode, value: d[key], 'data-testid': `af-${key}`, 'aria-describedby': `${id}-e`, 'aria-label': shown ? null : label,
         oninput: () => {

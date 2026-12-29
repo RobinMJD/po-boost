@@ -8,7 +8,7 @@
 //   - Hierarchy (1.89): the budget lines a companion service knows (ui/service-hierarchy.js), in its own tab when it offers it.
 // POs come from the ledger (lib/ledger.js), their lines from Talentia, read when asked for here (about 4 s each) or when a
 // PO is opened. Everything stays in this browser; nothing is written to Talentia.
-import { h, icon, keepFocus } from '../ui/dom.js';
+import { h, icon, keepFocus, tabFor } from '../ui/dom.js';
 import { pickList } from '../ui/list-field.js';
 import { toast } from '../ui/components.js';
 import { rowMenu, followRowMenu } from '../ui/row-menu.js';
@@ -271,9 +271,16 @@ export function renderBudgets(ctx, root) {
 
   function tabBar(tabs, v) {
     const count = { lines: v?.lines.length, toLink: v?.toLink.length };
-    return h('div', { class: 'tabs bl-tabs', role: 'tablist', 'aria-label': t('bb.tabs') },
+    return h('div', { class: 'tabs bl-tabs', role: 'tablist', 'aria-label': t('bb.tabs'),
+      onkeydown: (e) => {
+        const next = tabFor(e, tabs, tab);
+        if (!next) return;
+        wanted = next;
+        render();
+        document.getElementById(`bl-tab-${next}`)?.focus();
+      } },
       ...tabs.map((id) => h('button', {
-        type: 'button', role: 'tab', id: `bl-tab-${id}`, 'aria-selected': String(tab === id), 'aria-controls': 'bl-panel', 'data-testid': `bl-tab-${id}`, 'data-tip': t(`bb.tab.${id}Tip`),
+        type: 'button', role: 'tab', id: `bl-tab-${id}`, tabindex: tab === id ? '0' : '-1', 'aria-selected': String(tab === id), 'aria-controls': 'bl-panel', 'data-testid': `bl-tab-${id}`, 'data-tip': t(`bb.tab.${id}Tip`),
         onclick: () => { wanted = id; render(); },
       }, t(`bb.tab.${id}`), count[id] == null ? null : h('span', { class: 'count' }, String(count[id])))));
   }

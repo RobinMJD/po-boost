@@ -14,8 +14,8 @@ import * as store from './lib/store.js';
 import { setLanguage, getLanguage, setDemoTexts, t, tn, errorText } from './lib/i18n.js';
 import { newDraft, isEmptyDraft, settleDraftDate, settleDraftDates } from './lib/model.js';
 import { sentDraftIds } from './lib/profile-sync-data.js';
-import { h, icon, logo, clear, debounce } from './ui/dom.js';
-import { toast, busyClick, openModal, confirmDialog } from './ui/components.js';
+import { h, icon, logo, clear, debounce, focusLater } from './ui/dom.js';
+import { toast, toastRegion, busyClick, openModal, confirmDialog } from './ui/components.js';
 import { openExternal } from './ui/open.js';
 import { installTooltips, hideTooltip } from './ui/tooltip.js';
 import { recordOrders } from './lib/ledger.js';
@@ -173,6 +173,7 @@ let welcome = null;
 
 // Amounts hidden for demos (1.45): on from the start when it was on (kept in this browser), so no amount shows first. The
 // demo's in its own page storage (1.64.4): gone with the demo's data, never the user's own choice.
+toastRegion();
 ctx.moneyMask = createMoneyMask({
   root: document.body,
   storage: DEMO ? DEMO.pageStorage : globalThis.localStorage,
@@ -421,10 +422,12 @@ async function reloadFromFiles() {
 // Amounts hidden for a demo (ui/money-mask.js): on or off in one click, beside the language.
 function maskButton() {
   const on = !!ctx.moneyMask?.on;
-  const name = t(on ? 'mm.show' : 'mm.hide');
+  const name = t('mm.hide');
   return h('button', {
     type: 'button', class: 'mask-toggle', 'data-testid': 'money-mask', 'aria-pressed': String(on), 'aria-label': name,
-    title: t(on ? 'mm.showTip' : 'mm.hideTip'), onclick: () => ctx.moneyMask.toggle(),
+    title: t(on ? 'mm.showTip' : 'mm.hideTip'),
+    // Drawn again as it switches: the focus stays on it.
+    onclick: (e) => { const back = focusLater(e.currentTarget); ctx.moneyMask.toggle(); back(); },
   }, icon('ghost', { size: 16 }));
 }
 
@@ -444,8 +447,11 @@ async function changeLanguage(lang) {
   ctx.settings = { ...ctx.settings, lang };
   // Added to the settings as they are now (another tab may have changed another one).
   ctx.settings = { ...ctx.settings, ...(await store.update(store.KEYS.settings, (s) => ({ ...(s && typeof s === 'object' ? s : {}), lang }), {})) };
+  // The control used (EN | FR, Settings' list) is drawn again: the focus stays on it (1.98).
+  const back = focusLater(document.activeElement);
   renderChrome();
   renderRoute();
+  back();
 }
 
 ctx.rerenderRoute = () => renderRoute();
@@ -458,6 +464,7 @@ function renderRoute() {
   const off = isPage(asked) && asked !== ctx.route && !pageOn(ctx.settings, asked);
   if (off) history.replaceState(null, '', hrefOf(ctx.route));
   renderNav();
+  renderTitle();
   hideTooltip();
   // The page drawn next reads the browser's data as it is now.
   dropDataChanges();
@@ -467,7 +474,11 @@ function renderRoute() {
   currentView = RENDER[ctx.route](ctx, content) || null;
   content.focus({ preventScroll: true });
   // Another page starts at its top (a Home card low on the page opens its page from the top).
-  if (ctx.route !== shown) window.scrollTo(0, 0);
+  if (ctx.route !== shown) {
+    // Under the menu on a narrow window (1.98): the page chosen there comes into view.
+    if (shown && matchMedia('(max-width: 820px)').matches) document.querySelector('.main').scrollIntoView();
+    else window.scrollTo(0, 0);
+  }
   if (off) toast(t('vw.pageOff', { page: t(pageOf(asked).label) }), 'info', 8000);
 }
 
@@ -534,13 +545,19 @@ function connectedLabel() {
   return h('span', null, before, link, after);
 }
 
+// The tab's title (1.98): the page, PO Boost, and the session while not connected.
+function renderTitle() {
+  const st = document.documentElement.dataset.session;
+  document.title = [pageOf(ctx.route) ? t(pageOf(ctx.route).label) : null, t('app.name'), !st || st === 'connected' ? null : t(`s.${st}`)].filter(Boolean).join(' · ');
+}
+
 function renderTopbar() {
   const bar = clear(document.getElementById('topbar'));
   const st = ctx.signInFlow.state ? 'waiting' : ctx.service.state.status;
   // The page knows it too: while not connected, other waits stay still (styles/app.css).
   document.documentElement.dataset.session = st;
   const label = t(`s.${st}`);
-  document.title = st === 'connected' ? t('app.name') : `${t('app.name')} · ${label}`;
+  renderTitle();
   const user = ctx.service.state.user;
   const who = user ? `${ctx.service.state.requesterLabel || user.userName} · ${ctx.service.company}${ctx.service.companies.length > 1 ? ` +${ctx.service.companies.length - 1}` : ''}` : '';
   const pill = h('span', { class: `pill ${STATUS_STYLE[st] || ''}`, 'data-testid': 'session-pill', 'data-status': st },

@@ -1,4 +1,4 @@
-import { h, icon, keepFocus, debounce as debounceLinks } from '../ui/dom.js';
+import { h, icon, keepFocus, tabFor, debounce as debounceLinks } from '../ui/dom.js';
 import { partialBanner } from '../ui/list-reads.js';
 import { attributesOn, unreadAttributes } from '../ui/attributes-state.js';
 import { readAttributes } from '../ui/attribute-job.js';
@@ -139,7 +139,15 @@ export function renderOrders(ctx, root) {
   let lastTicked = null;
   let barSig = '';
 
-  const tabsEl = h('div', { class: 'tabs stage-tabs', role: 'tablist', 'aria-label': t('or.stages') });
+  const tabsEl = h('div', {
+    class: 'tabs stage-tabs', role: 'tablist', 'aria-label': t('or.stages'),
+    onkeydown: (e) => {
+      const next = tabFor(e, STAGES, stage);
+      if (!next) return;
+      if (next !== stage) setStage(next);
+      tabButtons.get(next).focus();
+    },
+  });
   // The tabs are kept and updated in place: a click is lost when its button is replaced between press and release.
   const tabButtons = new Map(STAGES.map((id) => [id, h('button', {
     type: 'button', role: 'tab', 'data-testid': `stage-${id}`, 'data-stage': id, title: t(`or.stageHelp.${id}`),
@@ -159,7 +167,17 @@ export function renderOrders(ctx, root) {
   });
   // Typing in a long list (1.81): drawn once the typing pauses, not at each key; a short list at once.
   let searchTimer = 0;
+  // Said to screen readers once the typing stops (1.98): how many POs the search leaves.
+  const foundEl = h('div', { class: 'sr-only', role: 'status', 'data-testid': 'orders-found' });
+  let foundTimer = 0;
+  function sayFound() {
+    clearTimeout(foundTimer);
+    foundTimer = setTimeout(() => {
+      if (!destroyed) foundEl.textContent = search.trim() && stage !== 'drafts' && listsReady() ? tn('ov.k.pos', shownRows.length) : '';
+    }, SEARCH_PAUSE_MS + 700);
+  }
   function searched() {
+    sayFound();
     clearTimeout(searchTimer);
     if ((built?.rows?.length || 0) < LONG_LIST) paint();
     else searchTimer = setTimeout(() => { if (!destroyed) paint(); }, SEARCH_PAUSE_MS);
@@ -331,7 +349,7 @@ export function renderOrders(ctx, root) {
     : null;
   const headActions = h('div', { class: 'orders-head-actions' }, refreshBtn, invoicesBtn, planImport, receiveMonthBtn);
   const headEl = h('div', { class: 'orders-head' }, titleEl, tabsEl, headActions);
-  root.append(headEl, toolbar, filterRow, advancedRow, notices, vdocBanner, bulkEl, body);
+  root.append(headEl, toolbar, foundEl, filterRow, advancedRow, notices, vdocBanner, bulkEl, body);
 
   // The title and the stages on one line: when they would not fit, the stages lose their icons. (New purchase order is
   // the menu's, and VDoc is a PO's link: 1.35.)
@@ -1110,6 +1128,7 @@ export function renderOrders(ctx, root) {
       const old = n == null ? null : staleAt(id);
       const tab = tabButtons.get(id);
       tab.setAttribute('aria-selected', String(stage === id));
+      tab.tabIndex = stage === id ? 0 : -1;
       const next = n == null ? (wait ? h('span', { class: 'count wait' }, wait) : null)
         : h('span', { class: `count${old ? ' stale' : ''}`, 'data-stale': old ? '1' : null, 'data-tip': old ? t('ls.countAsOf', { when: asOfTime(old) }) : null }, String(n), wait);
       const shown = tab.querySelector(':scope > .count');

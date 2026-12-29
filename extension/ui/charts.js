@@ -2,7 +2,7 @@
 // SVG is built through DOM calls, never markup; colours come from a class per part (lib/insights.js PARTS, "Charts" in
 // styles/app.css), sizes from attributes or the CSSOM. The pointer resting on a column, bar or ring part shows its
 // figures (`data-tip`, ui/tooltip.js); screen readers get each chart's label and its figures as a table.
-import { h } from './dom.js';
+import { h, saidWith } from './dom.js';
 
 const SVG = 'http://www.w3.org/2000/svg';
 
@@ -23,7 +23,7 @@ function niceMax(n) {
 // The figures as a table, for screen readers only.
 function srTable(caption, head, rows) {
   return h('table', { class: 'sr-only' }, h('caption', null, caption),
-    h('thead', null, h('tr', null, ...head.map((x) => h('th', { scope: 'col' }, x)))),
+    h('thead', null, h('tr', null, ...head.map((x) => (x ? h('th', { scope: 'col' }, x) : h('td'))))),
     h('tbody', null, ...rows.map((r) => h('tr', null, ...r.map((x, i) => (i === 0 ? h('th', { scope: 'row' }, x) : h('td', null, x)))))));
 }
 
@@ -47,13 +47,13 @@ export function columnChart({ buckets, parts, short, full, label, totalLabel, te
     const width = Math.floor(entries[0]?.contentRect.width || 0);
     if (width < 120 || width === drawn) return;
     drawn = width;
-    fig.replaceChildren(columns({ buckets, parts, short, label, testId, W: width, H: height, previous, onOpen }), table);
+    fig.replaceChildren(columns({ buckets, parts, short, full, label, testId, W: width, H: height, previous, onOpen }), table);
   });
   observer.observe(fig);
   return fig;
 }
 
-function columns({ buckets, parts, short, label, testId, W, H, previous, onOpen }) {
+function columns({ buckets, parts, short, full, label, testId, W, H, previous, onOpen }) {
   const [left, right, top, bottom] = [62, 8, 12, 28];
   const plotW = W - left - right;
   const plotH = H - top - bottom;
@@ -75,7 +75,7 @@ function columns({ buckets, parts, short, label, testId, W, H, previous, onOpen 
     const x = previous ? mid + 1 : mid - bar / 2;
     const col = s('g', {
       class: `ch-col${onOpen ? ' open' : ''}`, 'data-tip': b.tip, 'data-testid': testId, 'data-key': b.key,
-      ...(onOpen ? { role: 'button', tabindex: 0, 'aria-label': b.openLabel || b.title } : {}),
+      ...(onOpen ? { role: 'button', tabindex: 0, 'aria-label': saidWith(full(b.total), b.openLabel || b.title) } : {}),
     });
     if (onOpen) {
       col.addEventListener('click', () => onOpen(b));
@@ -120,7 +120,7 @@ export function barList({ rows, parts, label, testId }) {
       }
       return h('li', { class: `hb-row${r.others ? ' others' : ''}`, 'data-tip': r.tip, 'data-testid': testId, 'data-key': r.key },
         r.href ? h('a', { class: 'hb-label', href: r.href }, r.label) : h('span', { class: 'hb-label' }, r.label),
-        r.onOpen ? h('button', { type: 'button', class: 'hb-value hb-open', 'aria-label': r.openLabel || null, 'data-testid': `${testId}-open`, onclick: () => r.onOpen(r) }, r.value)
+        r.onOpen ? h('button', { type: 'button', class: 'hb-value hb-open', 'aria-label': r.openLabel ? saidWith(r.value, r.openLabel) : null, 'data-testid': `${testId}-open`, onclick: () => r.onOpen(r) }, r.value)
           : h('span', { class: 'hb-value' }, r.value), track);
     }));
 }

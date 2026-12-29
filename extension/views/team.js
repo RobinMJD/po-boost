@@ -10,7 +10,7 @@
 // what PO Boost already holds (Talentia's lists, VDoc for the POs in approval).
 import { guideLink } from '../ui/guide-link.js';
 import { pickList } from '../ui/list-field.js';
-import { h, icon, keepFocus } from '../ui/dom.js';
+import { h, icon, keepFocus, tabFor } from '../ui/dom.js';
 import { busyClick, toast, dataWait } from '../ui/components.js';
 import { t, tn, getLanguage, errorText } from '../lib/i18n.js';
 import * as store from '../lib/store.js';
@@ -205,11 +205,8 @@ export function renderTeam(ctx, root) {
     if (focus) page.querySelector(`[data-testid="team-tab-${id}"]`)?.focus();
   }
   function onTabKey(e) {
-    const at = TEAM_TABS.indexOf(tab);
-    const next = { ArrowRight: at + 1, ArrowLeft: at - 1, Home: 0, End: TEAM_TABS.length - 1 }[e.key];
-    if (next == null) return;
-    e.preventDefault();
-    setTab(TEAM_TABS[(next + TEAM_TABS.length) % TEAM_TABS.length], { focus: true });
+    const next = tabFor(e, TEAM_TABS, tab);
+    if (next) setTab(next, { focus: true });
   }
 
   // Signed out: said, with the way in; Talentia's lists on their way: one small wait where the figures will be.
