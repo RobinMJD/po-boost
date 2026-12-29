@@ -457,7 +457,8 @@ function snapshotsOf(current, now) {
 function compactAll(now) {
   const keys = [KEYS.journals, KEYS.periods, KEYS.attachmentChecks, KEYS.ledger, KEYS.receiptMonths, KEYS.poUnits, KEYS.poRates, KEYS.poNotes,
     KEYS.lineLists, KEYS.followups, KEYS.ownerCache, KEYS.listSnapshot, KEYS.listSnapshotFull, KEYS.people, KEYS.companionPlan, KEYS.linkCache, KEYS.serviceOutbox, KEYS.exportCache, KEYS.attributeCache];
-  return updateMany(keys, (current) => ({
+  // A key never set is left out: written, it would be told as a change, and the page drawn again (1.100: after it shows).
+  return updateMany(keys, (current) => Object.fromEntries(Object.entries({
     ...snapshotsOf(current, now),
     [KEYS.journals]: compactJournals(current[KEYS.journals], now),
     [KEYS.periods]: compactPeriods(current[KEYS.periods]),
@@ -476,7 +477,7 @@ function compactAll(now) {
     [KEYS.serviceOutbox]: compactOutbox(current[KEYS.serviceOutbox], now),
     [KEYS.exportCache]: compactExportCache(current[KEYS.exportCache], now),
     [KEYS.attributeCache]: compactAttributeCache(current[KEYS.attributeCache], now),
-  }));
+  }).filter(([key]) => current[key] !== undefined)));
 }
 
 // Calls `fn(changes)` for each change made in this browser's storage (by any PO Boost tab); returns how to stop.

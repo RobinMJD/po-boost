@@ -174,7 +174,7 @@ export function commitWhenWhole(input, commit, group = () => [input]) {
   input.addEventListener('blur', (e) => {
     if (group().includes(e.relatedTarget)) return;
     if (!pointerDown) { run(); return; }
-    // A press cancelled (a touch that scrolls) ends with no pointerup.
+    // A press canceled (a touch that scrolls) ends with no pointerup.
     const done = () => {
       for (const type of ['pointerup', 'pointercancel']) document.removeEventListener(type, done, true);
       setTimeout(run);

@@ -180,6 +180,17 @@ describe('the ledger in buckets', () => {
     assert.equal(KEYS.attributeCache in (await stored()), false, 'absent stays absent');
   });
 
+  it('writes nothing at start when there is nothing to clean: keys never set stay absent, none told as changed', async () => {
+    await store.set(KEYS.poNotes, { '999001|1': { text: 'Ask the owner', at: NOW } });
+    const before = Object.keys(await stored()).sort();
+    writes.length = 0;
+    const seen = [];
+    const stop = store.onChange((changes) => seen.push(...Object.keys(changes)));
+    await store.compact(NOW);
+    stop();
+    assert.deepEqual([seen, writes, Object.keys(await stored()).sort()], [[], [], before]);
+  });
+
   it('never goes into a backup; "Delete all data" and forgetLedger() remove every key', async () => {
     await store.set(KEYS.ledger, ledgerOfSize(30));
     await store.set(KEYS.settings, { lang: 'en' });

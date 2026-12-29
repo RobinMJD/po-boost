@@ -1360,8 +1360,7 @@ answerUpdateAsks({
 });
 
 // What this browser keeps couldn't be read (1.100): said, and nothing started, so nothing is saved over it.
-function showReadFailure(err) {
-  console.error(err);
+function showReadFailure() {
   setLanguage(navigator.language?.startsWith('fr') ? 'fr' : 'en');
   clear(document.getElementById('content')).append(h('div', { class: 'banner bad', role: 'alert', 'data-testid': 'data-unread' }, icon('alert'),
     h('div', { class: 'grow' }, t('err.dataUnread')),
