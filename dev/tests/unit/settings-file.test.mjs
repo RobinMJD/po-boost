@@ -65,3 +65,22 @@ test('preparing a file: what is wrong is said before anything is written, and an
   const part = await prepareSettings({ format: 'po-boost-organization', version: 2, revision: 1, budgets: { lineRef: { pattern: 'B[0-9]{4}' } } }, { owners: [owner] });
   assert.deepEqual([part.problems, part.settings, part.read.signed], [undefined, null, true]);
 });
+
+test('a sync section (1.99): combinations that cannot work are refused, and check says what it does', async () => {
+  const MINE = '11111111-1111-4111-8111-111111111111';
+  const problem = async (sync) => (await prepareSettings({ ...SETTINGS, sync }, {})).problems?.[0];
+  assert.deepEqual((await problem({ accounts: 'approved' })).key, 'org.err.syncNoTenants');
+  assert.equal((await problem({ linkAndKey: { default: 'on' } })).key, 'org.err.syncNoTenants');
+  assert.equal((await problem({ accounts: 'sometimes' })).key, 'org.err.sync');
+  assert.equal((await prepareSettings({ format: 'po-boost-organization', version: 2, revision: 1, sync: { accounts: 'any' } }, {})).problems[0].key, 'org.err.syncAddOn');
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'po-boost-sync-'));
+  try {
+    const sync = { tenants: [MINE], accounts: 'approved', data: { default: 'on', userCanChange: false } };
+    await writeFile(path.join(dir, 's.json'), JSON.stringify({ ...SETTINGS, sync }));
+    assert.match(await settingsFile(['check', '--in', path.join(dir, 's.json')]), /sync on, enforced, link and key off unless changed, approved accounts, 1 approved tenant\(s\)/);
+    await writeFile(path.join(dir, 'bad.json'), JSON.stringify({ ...SETTINGS, sync: { accounts: 'approved' } }));
+    await assert.rejects(settingsFile(['check', '--in', path.join(dir, 'bad.json')]), /sync\.tenants/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

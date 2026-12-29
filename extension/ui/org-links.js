@@ -101,18 +101,18 @@ export async function letGoUnused(org = null, more = []) {
 // A settings file at a link the user gave: read once the browser let PO Boost reach its site (asked first, as the click that
 // called this allows: no await may come before). Never a page of Talentia's or VDoc's applications, and never past a
 // redirect (1.64.4, lib/org-config.js settingsLinkOf): such a request could change data there, sent as the user. The site
-// stays reachable until letGoUnused(). `key`: typed in; the keys known for this link, or for the one to the same file it replaces, are tried too. Resolves to readUrl's answer (lib/org-refresh.js), with
+// stays reachable until letGoUnused(). `key`: typed in; `keys`: received with the link from another computer. The keys known for this link, or for the one to the same file it replaces, are tried too. Resolves to readUrl's answer (lib/org-refresh.js), with
 // `wasSigned` when this link used to give signed settings and no longer does, `keyUnused` when IT gave a key for it and it gives
-// clear ones.
-export function readSettingsLink(raw, { key = '' } = {}) {
+// clear ones. `asked`: the sites already asked in the same click.
+export function readSettingsLink(raw, { key = '', keys = [], asked: given = null } = {}) {
   const { url, problem } = settingsLinkOf(raw, { insecure: INSECURE });
   if (problem) return Promise.resolve({ problems: [problem] });
   const link = url.toString();
-  const asked = askSites([link]);
+  const asked = given || askSites([link]);
   const read = (async () => {
     if (!(await asked)) return { problems: [{ key: 'org.err.urlPermission', params: { host: url.host } }], url: link };
     const known = recordFor(state.links, link);
-    const got = await readUrl(link, { keys: [key, ...(known?.keys || []), policy.key].filter(Boolean), role: 'any' }, orgRefresh().env);
+    const got = await readUrl(link, { keys: [key, ...keys, ...(known?.keys || []), policy.key].filter(Boolean), role: 'any' }, orgRefresh().env);
     return { ...got, url: link, wasSigned: !!got.raw && !got.signed && known?.signed === true, keyUnused: !!got.raw && !got.signed && !!policy.key && sameFile(link, policy.link) };
   })();
   linkReads.add(read);

@@ -17,6 +17,7 @@ import { createKeys, readOwnerKey } from '../../extension/lib/org-envelope.js';
 import { openToEdit, prepareSettings, checkFile } from '../../extension/lib/org-publish.js';
 import { shownLink } from '../../extension/lib/org-config.js';
 import { contactArg, contactDoes } from '../../extension/lib/org-contact.js';
+import { syncRules, syncSectionOf } from '../../extension/lib/sync-policy.js';
 import { t } from '../../extension/lib/i18n.js';
 
 const fail = (message) => { throw new Error(message); };
@@ -76,7 +77,14 @@ const described = ({ read }) => [
   read.signed ? 'encrypted and signed' : 'clear, not signed', read.raw.name || 'no organization name', read.raw.revision != null ? `revision ${read.raw.revision}` : 'no revision',
   ...(read.raw.contact ? [] : ['no contact']),
   ...(read.updates?.link ? [`moves the users to ${shownLink(read.updates.link)}`] : []), ...(read.updates?.nextKey ? ['gives the users their next key'] : []),
+  ...(read.raw.sync != null ? [syncSaid(read.raw.sync)] : []),
 ].join(', ') + (read.raw.contact ? `\n${contactDoes(read.raw.contact)}` : '');
+
+const syncSaid = (value) => {
+  const rules = syncRules(syncSectionOf(value).sync);
+  const part = (p) => `${p.default}${p.userCanChange ? ' unless changed' : ', enforced'}`;
+  return `sync ${part(rules.data)}, link and key ${rules.tenants.length ? part(rules.linkAndKey) : 'not offered'}, ${rules.accounts} accounts, ${rules.tenants.length} approved tenant(s)`;
+};
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
   settingsFile(process.argv.slice(2)).then((text) => console.log(text), (err) => {

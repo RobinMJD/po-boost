@@ -8,7 +8,8 @@
 // one that changed without a higher revision; and a new link on another site is read only once the user agreed (1.98).
 //
 // A link's own record (LINKS_KEY) is kept apart from the settings, because it holds the key that opens its files: the
-// settings are exported, synced and shown, that record never is.
+// settings are exported, synced and shown, that record is not; its keys go to the browser's sync only if the user turns
+// that on, on an approved work account (1.99, lib/sync-link.js).
 import {
   ORG_KEY, parseOrgSettings, exportOrgSettings, storedOrgSettings, settingsLinkOf, sameFile, orgOrigins,
 } from './org-config.js';
@@ -30,7 +31,7 @@ export const REFRESH_ALARM = 'org-refresh';
 export const REFRESH_MS = 6 * 3600e3;
 // The network was not there: tried again sooner.
 export const RETRY_MS = 30 * 60e3;
-const LOCK = 'po-boost-org-settings';
+export const ORG_LOCK = 'po-boost-org-settings';
 const LOAD_TIMEOUT_MS = 15000;
 // How many new links are followed in one go.
 const MAX_MOVES = 3;
@@ -289,7 +290,7 @@ export function createOrgRefresh({ area, permissions, managed = null, version, i
     policy: () => readPolicy(managed, { insecure }),
     allowed: async (url) => (insecure && url.protocol === 'http:') || (await permissions?.contains({ origins: [patternOf(url.origin)] }).catch(() => false)) === true,
   };
-  const inTurn = (work) => (locks ? locks.request(LOCK, work) : work());
+  const inTurn = (work) => (locks ? locks.request(ORG_LOCK, work) : work());
 
   async function load() {
     const stored = await area.get([ORG_KEY, LAYERS_KEY, LINKS_KEY]);

@@ -10,8 +10,11 @@ import { t, tn, getLanguage, setLanguage } from '../lib/i18n.js';
 import * as store from '../lib/store.js';
 import {
   ORG_KEY, parseOrgSettings, storedOrgSettings, exportOrgSettings, addressOf, isTalentiaCloud, isVdocCloud, orgOrigins,
-  demoOrgSettings, shownLink, sameFile,
+  demoOrgSettings, shownLink, sameFile, settingsLinkOf,
 } from '../lib/org-config.js';
+import { LINK_KEY, linkItem } from '../lib/sync-link.js';
+import { createAccountCheck } from '../lib/sync-account.js';
+import { syncAsk, askForAccount, stepNeeded, stepButtons } from '../ui/sync-step.js';
 import { MAX_SEALED_BYTES, readUserKey } from '../lib/org-envelope.js';
 import { LAYERS_KEY, LINKS_KEY, BEFORE_DEMO_KEY, readContent, linksAfter, linksOf, loadedRecord, recordFor, linkOrigins } from '../lib/org-refresh.js';
 import { ORG_ANEW_KEY } from '../lib/profile-sync-data.js';
@@ -69,7 +72,7 @@ export function openSetup({
   if (restored) ({ settings: candidate, layers: candidateLayers, records: candidateRecords } = restored);
   let saved = false;
   const using = current && !current.demo ? current : null;
-  const m = openModal({ title: t('setup.title'), size: first ? 'lg welcome setup' : 'lg setup', dismissible: !first, testId: 'setup', onClose: () => { stopPolicy(); letGo(); if (!saved) onKept?.(); } });
+  const m = openModal({ title: t('setup.title'), size: first ? 'lg welcome setup' : 'lg setup', dismissible: !first, testId: 'setup', onClose: () => { stopPolicy(); globalThis.chrome?.storage?.onChanged?.removeListener(watchSynced); letGo(); if (!saved) onKept?.(); } });
   let step = candidate ? 'review' : 'input';
   // What the first step shows: 'link' (and the other ways), 'manual' (the addresses typed in) or 'key'.
   let view = 'link';
@@ -278,6 +281,7 @@ export function openSetup({
       ...stepTitle(t(using ? 'cfg.link.titleChange' : 'cfg.link.title'), t('cfg.link.text')),
       restoredNote ? h('div', { class: 'banner ok', role: 'status', 'data-testid': 'setup-restored' }, icon('checkCircle'), h('span', { class: 'grow' }, t(restoredNote))) : null,
       given() ? h('div', { class: 'banner info', 'data-testid': 'setup-given' }, icon('info'), h('span', { class: 'grow' }, t('cfg.given.filled'))) : null,
+      (fillSynced(), syncedSlot),
       withNext(urlInput, t('cfg.link.label'), h('div', { class: 'help', id: 'setup-url-help' }, t('cfg.link.help')), loadUrl),
       demo,
       h('details', { class: 'setup-other', 'data-testid': 'setup-other', open: otherOpen || null, ontoggle: (e) => { otherOpen = e.target.open; } },
@@ -399,7 +403,10 @@ export function openSetup({
     problems = [];
     got = null;
     draw();
-    const read = await reading;
+    await linkRead(await reading);
+  }
+
+  async function linkRead(read) {
     busy = false;
     if (!m.open) return;
     const source = read.url ? newSource('link', { label: new URL(read.url).host, url: read.url }) : null;
@@ -407,6 +414,53 @@ export function openSetup({
     if (read.problems) return show(read.problems);
     got = { source, read };
     await toReview();
+  }
+
+  // ---- the link and key the user's other computer synced (1.99): shown, and read only at a click, from an approved account
+  let synced = null;
+  // The link used from them: sync goes on here once saved.
+  let fromSync = '';
+  const syncedSlot = h('div');
+  const fillSynced = () => {
+    const url = synced && settingsLinkOf(synced.url, { insecure: INSECURE }).url;
+    syncedSlot.replaceChildren(...(url ? [h('div', { class: 'banner info setup-synced', 'data-testid': 'setup-synced' }, icon('cloud'),
+      h('div', { class: 'grow' }, h('b', null, t('psync.new.title')),
+        h('div', { class: 'help' }, t('psync.new.from', { name: synced.name || t('cfg.noName'), from: synced.from || t('psync.new.other'), day: dayOf(synced.at) })),
+        h('div', { class: 'help', 'data-testid': 'setup-synced-site' }, t('psync.new.site', { host: url.host })),
+        h('div', { class: 'help', 'data-testid': 'setup-synced-talentia' }, t('psync.new.talentia', { url: synced.talentia })),
+        h('div', { class: 'help' }, t('psync.new.text'))),
+      h('button', { type: 'button', class: 'btn primary', 'data-testid': 'setup-synced-use', disabled: busy, onclick: useSynced }, t('psync.new.btn')))] : []));
+  };
+  const onSynced = (value) => {
+    const item = linkItem(value);
+    synced = item?.url ? item : null;
+    fillSynced();
+  };
+  const watchSynced = (changes, area) => { if (area === 'sync' && changes[LINK_KEY]) onSynced(changes[LINK_KEY].newValue); };
+  if (!using) {
+    Promise.resolve(globalThis.chrome?.storage?.sync?.get(LINK_KEY)).then((v) => onSynced(v?.[LINK_KEY]), () => {});
+    globalThis.chrome?.storage?.onChanged?.addListener(watchSynced);
+  }
+
+  async function useSynced() {
+    if (busy || !synced) return;
+    const item = synced;
+    const url = settingsLinkOf(item.url, { insecure: INSECURE }).url;
+    // The site and the account asked at once: the browser allows it in the click's own task only.
+    const asked = askForAccount(url.protocol === 'https:' ? [patternOf(url.origin)] : []);
+    busy = true;
+    problems = [];
+    got = null;
+    draw();
+    const refuse = (key) => {
+      busy = false;
+      if (m.open) show([{ key }]);
+    };
+    if (!(await asked)) return refuse('psync.refused');
+    const { state } = await createAccountCheck()(item.tenants);
+    if (state !== 'approved') return refuse(`psync.why.${state}`);
+    fromSync = item.url;
+    await linkRead(await readSettingsLink(item.url, { keys: item.keys, asked: Promise.resolve(true) }));
   }
 
   // Settings read (a file's or pasted text): their key asked for, else reviewed.
@@ -762,14 +816,30 @@ export function openSetup({
     saved = true;
     await Promise.resolve(onSaved?.()).catch(() => {});
     if (!first) toast(t('setup.saved'), 'ok', 4000);
+    // Set up from what the user's other computer synced: synced here too.
+    if (!s.demo && fromSync && got?.source.kind === 'link' && sameFile(got.source.url, fromSync)) {
+      await syncAsk('on');
+      await syncAsk('link-on');
+    }
     // A service added that works through its site (1.75): PO Boost asked there now, as a click of its own allows (it can
     // be declined, and asked later from Settings & help → Services).
     const added = connectedServices(s).filter((x) => wantsPage(x) && !connectedServices(before).some((y) => y.origin === x.origin));
     const missing = [];
     for (const x of added) if (!(await permissions()?.contains({ origins: [patternOf(x.origin)] }).catch(() => false))) missing.push(x);
-    if (missing.length) return connectStep(missing);
-    location.reload();
-    return undefined;
+    const next = () => (missing.length ? connectStep(missing) : location.reload());
+    // Sync may need one click (1.99), asked while the user is here.
+    if (!s.demo && await stepNeeded()) return syncStep(next);
+    return next();
+  }
+
+  function syncStep(next) {
+    busy = false;
+    m.setDismissible(false);
+    m.setContent(h('div', { class: 'setup-connect', 'data-testid': 'setup-sync' },
+      h('div', { class: 'banner ok' }, icon('checkCircle'), h('span', { class: 'grow' }, t('setup.saved'))),
+      h('h3', null, t('psync.title')),
+      h('p', null, t('psync.allowText'))));
+    m.setFooter(stepButtons(next));
   }
 
   // What is known of the links just read, by address, the ones that followed a service to its new site included. `links`: the

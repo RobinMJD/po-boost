@@ -6,6 +6,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { startMockTalentia } from '../../mock-talentia/server.mjs';
+import { mockOrganization } from '../../mock-talentia/organization.mjs';
 import { openPoBoost, until } from '../helpers/e2e.mjs';
 
 let mock;
@@ -78,4 +79,26 @@ test('off by default; turned on, synced; another computer\'s change brought by S
   await until(async () => !(await syncArea())['pbSync.meta'], { what: 'the copy deleted' });
   assert.equal((await settings()).csvSeparator, ';', 'the data here untouched');
   assert.deepEqual(scriptErrors, []);
+});
+
+test('settings that keep sync to work accounts (1.99): in a browser whose account can\'t be checked, the switches are off and say why', async () => {
+  const org = { ...mockOrganization(mock.url), version: 2, sync: { tenants: ['11111111-1111-4111-8111-111111111111'], accounts: 'approved', data: { default: 'on', userCanChange: false }, linkAndKey: { default: 'on', userCanChange: false } } };
+  const second = await openPoBoost({ name: 'profile-sync-approved', build: { base: mock.url, org }, errors: scriptErrors });
+  try {
+    const page = second.app;
+    await page.getByTestId('welcome').waitFor({ timeout: 20000 });
+    await page.getByTestId('welcome-advanced').click();
+    await page.goto(`chrome-extension://${second.extId}/app.html#settings?tab=data`);
+    const card = page.getByTestId('settings-data').getByTestId('profile-sync-card');
+    const why = card.getByTestId('profile-sync-why');
+    await why.waitFor();
+    assert.match(await why.innerText(), /Set by your organization.*work account/s);
+    assert.equal(await card.getByTestId('profile-sync-on').isDisabled(), true);
+    assert.equal(await card.getByTestId('profile-sync-on').isChecked(), false);
+    assert.equal(await card.getByTestId('profile-sync-link').isDisabled(), true);
+    assert.deepEqual(await page.evaluate(() => chrome.storage.sync.get(null)), {}, 'nothing sent');
+    assert.deepEqual(scriptErrors, []);
+  } finally {
+    await second.close();
+  }
 });

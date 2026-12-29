@@ -10,6 +10,8 @@ import { savedViewsOf } from '../../../extension/lib/saved-views.js';
 import { exchangePage } from '../../../extension/lib/profile-sync-page.js';
 import { usePrefsStorage, PREFS_KEY } from '../../../extension/lib/prefs-memory.js';
 import { deviceNameOf, stateOf } from '../../../extension/lib/profile-sync-run.js';
+import { createAccountCheck, domainOf, isWorkAccountId, LOOKUP_ORIGIN } from '../../../extension/lib/sync-account.js';
+import { policySyncOf, syncProblems, syncRules, syncSectionOf, syncWanted } from '../../../extension/lib/sync-policy.js';
 
 const T0 = Date.UTC(2026, 10, 2, 9, 0);
 const H = 3600000;
@@ -380,5 +382,118 @@ describe('sync texts (1.85)', () => {
     assert.ok(Object.keys(PROFILE_SYNC_EN).every((k) => k.startsWith('psync.')));
     assert.equal(_dictionaries.en['ps.title'], 'Summary · {name}');
     assert.equal(_dictionaries.fr['ps.title'], 'Synthèse · {name}');
+  });
+});
+
+// Made-up tenants and account ids.
+const MINE = '11111111-1111-4111-8111-111111111111';
+const OTHER_ONE = '33333333-3333-4333-8333-333333333333';
+const WORK = '22222222-2222-4222-8222-222222222222';
+const EDGE = 'Mozilla/5.0 Chrome/130.0 Safari/537.36 Edg/130.0';
+
+// The check with a made-up profile, and made-up sign-in metadata: `domains` maps each to its tenant (null: none).
+function checker({ email = 'jdoe@example.com', id = WORK, domains = { 'example.com': MINE }, granted = true, ua = EDGE, offline = () => false, clock = { t: T0 } } = {}) {
+  const asked = [];
+  let read = 0;
+  const check = createAccountCheck({
+    identity: () => ({ getProfileUserInfo: async () => { read += 1; return { email, id }; } }),
+    permissions: { contains: async () => granted },
+    fetch: async (url) => {
+      asked.push(url);
+      if (offline()) throw new TypeError('Failed to fetch');
+      const domain = new URL(url).pathname.split('/')[1];
+      const tenant = domains[domain];
+      return tenant
+        ? { ok: true, json: async () => ({ issuer: `${LOOKUP_ORIGIN}/${tenant}/v2.0` }) }
+        : { ok: false, json: async () => ({ error_description: 'AADSTS90002: Tenant not found.' }) };
+    },
+    userAgent: () => ua,
+    now: () => clock.t,
+  });
+  return { check, asked, reads: () => read, clock };
+}
+
+describe('sync: the account check (1.99)', () => {
+  it('approves a work id of a listed tenant only, sending the domain alone', async () => {
+    const ok = checker();
+    assert.deepEqual(await ok.check([MINE]), { state: 'approved' });
+    assert.deepEqual(ok.asked, [`${LOOKUP_ORIGIN}/example.com/v2.0/.well-known/openid-configuration`]);
+    assert.deepEqual(await checker().check([OTHER_ONE]), { state: 'other' });
+    assert.deepEqual(await checker({ email: 'jdoe@nowhere.example.com' }).check([MINE]), { state: 'none' });
+  });
+
+  it('refuses a personal or unknown id form without any lookup, even on a listed domain', async () => {
+    for (const id of ['0123456789abcdef', '000000000000000000001', '00000000-0000-0000-1111-111111111111', `{${WORK}}`]) {
+      const c = checker({ id });
+      assert.deepEqual(await c.check([MINE]), { state: 'personal' }, id);
+      assert.deepEqual(c.asked, [], id);
+    }
+  });
+
+  it('says unknown when it cannot tell, and never keeps a failure', async () => {
+    assert.deepEqual(await checker({ id: '' }).check([MINE]), { state: 'noAccount' });
+    assert.deepEqual(await checker({ email: '' }).check([MINE]), { state: 'noAccount' });
+    assert.deepEqual(await checker({ email: 'not an address' }).check([MINE]), { state: 'unknown' });
+    let down = true;
+    const c = checker({ offline: () => down });
+    assert.deepEqual(await c.check([MINE]), { state: 'unknown' });
+    down = false;
+    assert.deepEqual(await c.check([MINE]), { state: 'approved' });
+    down = true;
+    assert.deepEqual(await c.check([MINE]), { state: 'approved' }, 'a found tenant is kept a while');
+    c.clock.t += 2 * H;
+    assert.deepEqual(await c.check([MINE]), { state: 'unknown' }, 'then read again');
+    assert.equal(c.asked.length, 3);
+  });
+
+  it('reads nothing without the permission or outside Edge', async () => {
+    const no = checker({ granted: false });
+    assert.deepEqual(await no.check([MINE]), { state: 'permission' });
+    const chrome = checker({ ua: 'Mozilla/5.0 Chrome/130.0 Safari/537.36' });
+    assert.deepEqual(await chrome.check([MINE]), { state: 'browser' });
+    assert.deepEqual([no.reads(), chrome.reads(), no.asked.length + chrome.asked.length], [0, 0, 0]);
+    assert.equal(domainOf('J.Doe@Example.COM'), 'example.com');
+    assert.equal(isWorkAccountId(undefined), false);
+  });
+});
+
+describe('sync: what the organization settings say (1.99)', () => {
+  const rules = (sync, policy = null) => syncRules(syncSectionOf(sync).sync, policy);
+  const on = (r, choices) => { const w = syncWanted(r, choices); return [w.data.on, w.link.on]; };
+
+  it('says nothing: both off until the user turns them on; no list, no link and key', () => {
+    assert.deepEqual(on(rules(null), {}), [false, false]);
+    assert.deepEqual(on(rules(null), { choice: true, linkChoice: true }), [true, false]);
+    assert.deepEqual(on(rules({ tenants: [MINE] }), { choice: true, linkChoice: true }), [true, true]);
+    assert.deepEqual(on(rules({ tenants: [MINE] }), { choice: false, linkChoice: true }), [false, false]);
+  });
+
+  it('a default the user can change gives way to a choice already made; an enforced one wins', () => {
+    const soft = rules({ tenants: [MINE], data: { default: 'on' }, linkAndKey: { default: 'on' } });
+    assert.deepEqual(on(soft, {}), [true, true]);
+    assert.deepEqual(on(soft, { choice: false }), [false, false]);
+    assert.deepEqual(on(soft, { linkChoice: false }), [true, false]);
+    const enforced = rules({ tenants: [MINE], accounts: 'approved', data: { default: 'on', userCanChange: false }, linkAndKey: { default: 'on', userCanChange: false } });
+    assert.deepEqual(on(enforced, { choice: false, linkChoice: false }), [true, true]);
+    assert.equal(syncWanted(enforced, {}).data.locked, true);
+    const off = rules({ data: { default: 'off', userCanChange: false } });
+    assert.deepEqual(on(off, { choice: true }), [false, false]);
+  });
+
+  it('the browser policy replaces what it gives, value by value', () => {
+    const policy = policySyncOf({ accounts: 'approved', tenants: [OTHER_ONE], data: { default: 'on', userCanChange: 'no' } });
+    const r = rules({ tenants: [MINE], data: { default: 'off', userCanChange: false } }, policy);
+    assert.deepEqual(r, { tenants: [OTHER_ONE], accounts: 'approved', data: { default: 'on', userCanChange: false }, linkAndKey: { default: 'off', userCanChange: true } });
+  });
+
+  it('refuses values it cannot read, and lists combinations that cannot work', () => {
+    for (const [sync, path] of [
+      [{ tenants: ['contoso.example'] }, 'sync.tenants'], [{ tenants: [] }, 'sync.tenants'], [{ accounts: 'all' }, 'sync.accounts'],
+      [{ data: { default: true } }, 'sync.data.default'], [{ linkAndKey: 'on' }, 'sync.linkAndKey'],
+    ]) assert.equal(syncSectionOf(sync).problem, path);
+    const paths = (sync) => syncProblems(syncSectionOf(sync).sync).map((p) => `${p.key} ${p.path}`);
+    assert.deepEqual(paths({ accounts: 'approved', linkAndKey: { default: 'on' } }), ['org.err.syncNoTenants sync.accounts', 'org.err.syncNoTenants sync.linkAndKey']);
+    assert.deepEqual(paths({ tenants: [MINE], data: { default: 'off', userCanChange: false }, linkAndKey: { default: 'on', userCanChange: false } }), ['org.err.syncLinkWithoutData sync.linkAndKey']);
+    assert.deepEqual(paths({ tenants: [MINE], accounts: 'approved', data: { default: 'on', userCanChange: false } }), []);
   });
 });

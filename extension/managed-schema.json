@@ -10,6 +10,31 @@
       "title": "Users' key",
       "description": "The users' key of that file (it starts with POB1), when it is encrypted.",
       "type": "string"
+    },
+    "sync": {
+      "title": "Sync between computers",
+      "description": "Replaces the settings file's sync values: where sync may run, and whether it, and the configuration link and key, are on by themselves.",
+      "type": "object",
+      "properties": {
+        "tenants": { "type": "array", "items": { "type": "string" }, "title": "Approved Entra tenant IDs" },
+        "accounts": { "type": "string", "enum": ["any", "approved"], "title": "Accounts sync may run on" },
+        "data": {
+          "type": "object",
+          "title": "Sync of the data",
+          "properties": {
+            "default": { "type": "string", "enum": ["on", "off"] },
+            "userCanChange": { "type": "boolean" }
+          }
+        },
+        "linkAndKey": {
+          "type": "object",
+          "title": "Sync of the configuration link and key",
+          "properties": {
+            "default": { "type": "string", "enum": ["on", "off"] },
+            "userCanChange": { "type": "boolean" }
+          }
+        }
+      }
     }
   }
 }

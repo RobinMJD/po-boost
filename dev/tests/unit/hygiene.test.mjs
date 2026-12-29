@@ -16,6 +16,8 @@ const BINARY = /\.(png|jpe?g|gif|webp|ico|zip|crx|pem)$/i;
 const CAPTURE = /\.(har|saz|pcapng?|qlog)$/i;
 // Reserved example domains (RFC 2606) only.
 const EXAMPLE_MAIL = /@(?:[a-z0-9-]+\.)*(?:example|example\.(?:com|org|net))$/i;
+// Made-up ids (the sample's and tests' tenants): one digit repeated, as 11111111-1111-4111-8111-111111111111.
+const MADE_UP_ID = /\b([1-9a-f])\1{7}-\1{4}-4\1{3}-8\1{3}-\1{12}$/i;
 const RULES = {
   'e-mail outside example.com': /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/g,
   'JWT-like token': /eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\./g,
@@ -61,6 +63,7 @@ describe('data hygiene', () => {
       for (const [rule, rx] of Object.entries(RULES)) {
         for (const m of text.matchAll(rx)) {
           if (rule.startsWith('e-mail') && EXAMPLE_MAIL.test(m[0])) continue;
+          if (rule === 'identity GUID' && MADE_UP_ID.test(m[0])) continue;
           found.push(`${rel}:${lineOf(text, m.index)}: ${rule}`);
         }
       }

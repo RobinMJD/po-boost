@@ -12,6 +12,7 @@ import { servicesFrom, exportService } from './services.js';
 import { attributesOf, attributesForFile } from './attribute-defs.js';
 import { riskyPattern, slowPattern } from './safe-regex.js';
 import { validDayRateRange } from './companion-days.js';
+import { syncSectionOf } from './sync-policy.js';
 import { VDOC_LABELS, MAX_VDOC_LABEL } from './vdoc/labels.js';
 
 export const ORG_KEY = 'orgSettings';
@@ -325,6 +326,7 @@ export function parseOrgSettings(input, { source = null, insecure = false, store
   if (raw.invoiceLinks != null && raw.version !== 2) return { problems: [{ key: 'org.err.invoiceLinksVersion', path: 'version' }] };
   if (raw.articleGuide != null && raw.version !== 2) return { problems: [{ key: 'org.err.articleGuideVersion', path: 'version' }] };
   if (raw.attributes != null && raw.version !== 2) return { problems: [{ key: 'org.err.attributesVersion', path: 'version' }] };
+  if (raw.sync != null && raw.version !== 2) return { problems: [{ key: 'org.err.syncVersion', path: 'version' }] };
   const problems = [];
   const name = text(raw.name ?? '', 80);
   if (name == null) problems.push({ key: 'org.err.name', path: 'name' });
@@ -347,17 +349,19 @@ export function parseOrgSettings(input, { source = null, insecure = false, store
   const contact = contactOf(raw.contact, problems);
   const updates = updatesOf(raw.updates, problems, { insecure });
   const attributes = attributesOf(raw.attributes, problems);
+  const sync = syncSectionOf(raw.sync);
+  if (sync.problem) problems.push({ key: 'org.err.sync', path: sync.problem, params: { field: sync.problem } });
   const services = servicesFrom(raw.services, problems, {
     addressOf: (v) => addressOf(v, { insecure }), pathOf: apiBaseOf, scopeOf: scopeFrom, companion: raw.companion != null,
     forbidden: [address?.origin, vdoc?.url].filter(Boolean),
   });
   if (problems.length) return { problems };
-  const v2 = revision != null || !!companion || !!receipts || !!services || !!budgets || !!invoiceLinks || !!articleGuide || !!attributes;
+  const v2 = revision != null || !!companion || !!receipts || !!services || !!budgets || !!invoiceLinks || !!articleGuide || !!attributes || !!sync.sync;
   return {
     settings: {
       format: ORG_FORMAT, version: v2 ? 2 : 1, name: name || '', talentia: { url: address.origin, signInName }, vdoc, lineLists,
       ...(revision != null ? { revision } : {}), ...(companion ? { companion } : {}), ...(receipts ? { receipts } : {}), ...(services ? { services } : {}),
-      ...(budgets ? { budgets } : {}), ...(invoiceLinks ? { invoiceLinks } : {}),
+      ...(budgets ? { budgets } : {}), ...(invoiceLinks ? { invoiceLinks } : {}), ...(sync.sync ? { sync: sync.sync } : {}),
       ...(articleGuide ? { articleGuide } : {}), ...(attributes ? { attributes } : {}), ...(contact ? { contact } : {}), source: sourceOf(source),
     },
     ...(updates ? { updates } : {}),
@@ -733,7 +737,7 @@ export const DEMO_SERVICES = Object.freeze([Object.freeze({
 // The settings file to give colleagues: what any browser needs, without where this one got it from.
 export function exportOrgSettings(settings) {
   const v2 = settings.revision != null || !!settings.companion || !!settings.receipts || !!settings.services?.length || !!settings.budgets || !!settings.invoiceLinks?.length
-    || !!settings.articleGuide || !!settings.attributes;
+    || !!settings.articleGuide || !!settings.attributes || !!settings.sync;
   const out = { format: ORG_FORMAT, version: v2 ? 2 : 1 };
   if (settings.revision != null) out.revision = settings.revision;
   if (settings.name) out.name = settings.name;
@@ -748,6 +752,7 @@ export function exportOrgSettings(settings) {
   }
   if (settings.receipts) out.receipts = structuredClone(settings.receipts);
   if (settings.budgets) out.budgets = structuredClone(settings.budgets);
+  if (settings.sync) out.sync = structuredClone(settings.sync);
   if (settings.invoiceLinks?.length) out.invoiceLinks = settings.invoiceLinks.map((l) => ({ name: l.name, hosts: [...l.hosts], pathPrefix: l.pathPrefix }));
   const g = settings.articleGuide;
   if (g) {

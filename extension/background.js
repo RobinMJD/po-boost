@@ -451,22 +451,28 @@ async function fromExtension(msg) {
 }
 
 // ---------- sync between computers (1.85, lib/profile-sync-run.js) ----------
-// Off until turned on in Settings & help, Data. Then once a day, as the browser starts when the last sync is more than a
-// day old, when another computer synced, and on "Sync now". Only through the browser's own sync (chrome.storage.sync).
-const profileSync = createProfileSync({ insecure: INSECURE });
-const PROFILE_SYNC_OPS = { on: () => profileSync.turnOn(), off: () => profileSync.turnOff(), now: () => profileSync.run('now'), status: () => profileSync.status(), remove: () => profileSync.removeCopy() };
+// Off until turned on in Settings & help, Data, or by the organization's settings (1.99). Then once a day, as the browser
+// starts when the last sync is more than a day old, when another computer synced, and on "Sync now". Only through the
+// browser's own sync (chrome.storage.sync); the account it may require is read with the optional `identity` permission.
+const profileSync = createProfileSync({ insecure: INSECURE, builtIn: CONFIG.org });
+const PROFILE_SYNC_OPS = {
+  on: () => profileSync.turnOn(), off: () => profileSync.turnOff(), now: () => profileSync.run('now'), status: () => profileSync.status(), remove: () => profileSync.removeCopy(),
+  'link-on': () => profileSync.linkOn(), 'link-off': () => profileSync.linkOff(), check: () => profileSync.check(), dismiss: () => profileSync.putAway(),
+};
 async function profileSyncAsked(msg) {
   const op = PROFILE_SYNC_OPS[msg.op];
   if (!op) return null;
   const result = await op();
-  return { result, status: msg.op === 'status' ? result : await profileSync.status() };
+  return { result, status: msg.op === 'now' ? await profileSync.status() : result };
 }
 chrome.runtime.onStartup.addListener(() => { profileSync.onStart().catch(() => {}); });
 chrome.alarms.onAlarm.addListener((alarm) => { profileSync.onAlarm(alarm.name).catch(() => {}); });
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area === 'local') profileSync.onLocalChanged(changes);
   else if (area === 'sync') profileSync.onSyncChanged(changes).catch(() => {});
+  else if (area === 'managed' && changes.sync) profileSync.onSettingsChanged();
 });
+chrome.permissions.onAdded.addListener((added) => { if (added?.permissions?.includes('identity.email')) profileSync.check().catch(() => {}); });
 profileSync.onStart().catch(() => {});
 
 // Every message checked: PO Boost's own id, then either a page script on an allowed service's tab (top frame) or one of

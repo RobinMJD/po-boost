@@ -1145,6 +1145,11 @@ label.im-head:hover { background: var(--surface-2); }
 
 /* Toasts */
 .toasts { position: fixed; bottom: 24px; right: 24px; z-index: 200; display: flex; flex-direction: column; gap: 10px; }
+/* The one click sync may need (ui/sync-step.js): under dialogs, over the page. */
+.sync-step { position: fixed; bottom: 24px; right: 24px; z-index: 90; width: min(360px, calc(100vw - 48px)); padding: 14px 16px; background: var(--surface); border: 1px solid var(--border); border-radius: 14px; box-shadow: var(--shadow-lg); animation: rise .18s ease-out; }
+.sync-step > b { display: flex; gap: 8px; align-items: center; }
+.sync-step > p { margin: 6px 0 10px; }
+.sync-step .head-actions { justify-content: flex-end; }
 
 /* Explanations (ui/tooltip.js): a dotted name says there is one; the tooltip sits above it (or below), one line per part. */
 .tip-target { cursor: help; text-decoration: underline dotted; text-decoration-color: color-mix(in srgb, currentColor 45%, transparent);
@@ -1597,7 +1602,7 @@ div.kpi:hover { border-color: var(--border); transform: none; }
 
 /* Printing (the Finance overview's Print): the page alone, each card whole. */
 @media print {
-  .sidebar, .topbar, .signin-help, .no-print, .toasts, .tooltip { display: none !important; }
+  .sidebar, .topbar, .signin-help, .no-print, .toasts, .sync-step, .tooltip { display: none !important; }
   .app { display: block; }
   .content { padding: 0; max-width: none; }
   body { background: #fff; }

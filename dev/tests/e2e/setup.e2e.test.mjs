@@ -49,6 +49,22 @@ after(async () => {
   await mock?.close();
 });
 
+test('a link and key synced from the user\'s other computer are shown, never applied by themselves (1.99)', async () => {
+  const setup = app.getByTestId('setup');
+  await setup.waitFor();
+  const item = { v: 1, url: 'https://settings.example.test/po-boost.json', keys: [], tenants: ['11111111-1111-4111-8111-111111111111'], talentia: 'https://acme.finance.talentiacloud.com', name: 'ACME', from: 'Edge · Windows', at: Date.UTC(2026, 11, 1, 9) };
+  await app.evaluate((v) => chrome.storage.sync.set({ 'pbSync.link': v }), item);
+  const card = setup.getByTestId('setup-synced');
+  await card.waitFor();
+  assert.match(await card.getByTestId('setup-synced-site').innerText(), /settings\.example\.test/);
+  assert.match(await card.getByTestId('setup-synced-talentia').innerText(), /acme\.finance\.talentiacloud\.com/);
+  assert.match(await card.innerText(), /ACME[\s\S]*Edge · Windows[\s\S]*2026-12-01/);
+  assert.equal(await setup.getByTestId('setup-url').inputValue(), '', 'nothing read before the click');
+  await shot('v199-setup-synced');
+  await app.evaluate(() => chrome.storage.sync.remove('pbSync.link'));
+  await card.waitFor({ state: 'detached' });
+});
+
 test('first start without organization settings: the link first, other ways below it, says what is wrong, shows them, then PO Boost starts with them', async () => {
   const setup = app.getByTestId('setup');
   await setup.waitFor();

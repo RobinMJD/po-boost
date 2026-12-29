@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "PO Boost",
   "short_name": "PO Boost",
-  "version": "1.98.0",
+  "version": "1.99.0",
   "description": "__MSG_description__",
   "default_locale": "en_US",
   "minimum_chrome_version": "116",
@@ -34,7 +34,9 @@
     "scripting"
   ],
   "optional_permissions": [
-    "notifications"
+    "notifications",
+    "identity",
+    "identity.email"
   ],
   "optional_host_permissions": [
     "https://*/*"

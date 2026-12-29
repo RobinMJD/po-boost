@@ -9,6 +9,8 @@ import { KEYS } from '../../../extension/lib/store.js';
 import { ORG_KEY, demoOrgSettings } from '../../../extension/lib/org-config.js';
 import { withView, renamedView, savedViewsOf } from '../../../extension/lib/saved-views.js';
 import { composeOrg, newSource, parseOrgAddition } from '../../../extension/lib/org-merge.js';
+import { parseBase, linksOf, LINKS_KEY } from '../../../extension/lib/org-refresh.js';
+import { LINK_KEY } from '../../../extension/lib/sync-link.js';
 
 const PO = '999001|90001';
 const H = 3600000;
@@ -52,10 +54,10 @@ function fakeAlarms() {
   return { set, async get(n) { return set[n]; }, async create(n, o) { set[n] = o; }, async clear(n) { delete set[n]; } };
 }
 
-function computer(sync, initial, clock, name, limits) {
+function computer(sync, initial, clock, name, limits, more = {}) {
   const local = fakeLocal(initial);
   const alarms = fakeAlarms();
-  const ps = createProfileSync({ sync, local, alarms, locks: null, now: () => clock.t, deviceName: () => name, ...(limits ? { limits } : {}) });
+  const ps = createProfileSync({ sync, local, alarms, locks: null, now: () => clock.t, deviceName: () => name, ...(limits ? { limits } : {}), ...more });
   return { local, alarms, ps };
 }
 
@@ -763,5 +765,142 @@ describe('sync between two computers (1.85)', () => {
     await b.ps.run('now');
     await a.ps.run('now');
     assert.equal(a.local.data[KEYS.poNotes][PO].text, 'Quote received');
+  });
+});
+
+// The configuration link and key, and what the organization settings say of sync (1.99). Made-up tenants and keys.
+describe('sync: the link and key, on approved work accounts (1.99)', () => {
+  const MINE = '11111111-1111-4111-8111-111111111111';
+  const URL1 = 'https://settings.example.test/po-boost.json';
+  const file = (section) => ({ format: 'po-boost-organization', version: 2, revision: 1, name: 'ACME', talentia: { url: 'https://talentia.example.test', signInName: 'acme' }, ...(section ? { sync: section } : {}) });
+  const settings = (section = { tenants: [MINE] }, keys = ['key-1'], url = URL1) => {
+    const layers = [{ source: newSource('link', { label: 'settings.example.test', url }), raw: parseBase(file(section)).raw }];
+    return { [ORG_KEY]: composeOrg(layers).settings, [LAYERS_KEY]: layers, [LINKS_KEY]: { links: { [url]: { keys, checkedAt: '2026-11-01T00:00:00Z' } } } };
+  };
+  const clockOf = () => ({ t: Date.UTC(2026, 10, 2, 9) });
+  function who(state = 'approved') {
+    const it = { state, asked: 0, account: async () => { it.asked += 1; return { state: it.state }; } };
+    return it;
+  }
+  const on = async (c) => { await c.ps.turnOn(); return c.ps.linkOn(); };
+  const linkOf = (sync) => sync.data[LINK_KEY];
+  const keysOf = (c, url = URL1) => linksOf(c.local.data[LINKS_KEY]).links[url].keys;
+
+  it('off until chosen: sync alone never writes the link', async () => {
+    const sync = fakeSync();
+    const user = who();
+    const a = computer(sync, settings(), clockOf(), 'A', null, { account: user.account });
+    const status = await a.ps.turnOn();
+    assert.equal(linkOf(sync), undefined);
+    assert.equal(user.asked, 0, 'the account is not read');
+    assert.deepEqual(status.link, { offered: true, on: false, locked: false });
+    assert.equal((await computer(sync, settings(null), clockOf(), 'B').ps.status()).link.offered, false);
+  });
+
+  it('writes it from an approved account only, and follows a replaced key to the other computers', async () => {
+    const sync = fakeSync();
+    const clock = clockOf();
+    const user = who();
+    const a = computer(sync, settings(), clock, 'A', null, { account: user.account });
+    const b = computer(sync, settings(), clock, 'B', null, { account: user.account });
+    await on(a);
+    assert.deepEqual([linkOf(sync).url, linkOf(sync).keys, linkOf(sync).talentia, linkOf(sync).tenants], [URL1, ['key-1'], 'https://talentia.example.test', [MINE]]);
+    await on(b);
+    clock.t += H;
+    a.local.data[LINKS_KEY] = { links: { [URL1]: { keys: ['key-2'] } } };
+    await a.ps.run('now');
+    clock.t += H;
+    await b.ps.run('now');
+    assert.deepEqual(keysOf(b), ['key-2', 'key-1']);
+    assert.equal(b.local.data[LINKS_KEY].nextAt, 0, 'read again at once');
+    // Another link on a third computer is never applied by itself.
+    const other = 'https://other.example.test/po-boost.json';
+    const c = computer(sync, settings({ tenants: [MINE] }, ['key-9'], other), clock, 'C', null, { account: user.account });
+    await on(c);
+    assert.deepEqual(keysOf(c, other), ['key-9']);
+  });
+
+  it('unknown sends nothing and keeps it; another tenant or a personal account takes it out', async () => {
+    for (const [state, kept] of [['unknown', true], ['none', true], ['permission', true], ['other', false], ['personal', false]]) {
+      const sync = fakeSync();
+      const clock = clockOf();
+      const user = who();
+      const a = computer(sync, settings(), clock, 'A', null, { account: user.account });
+      await on(a);
+      user.state = state;
+      clock.t += H;
+      a.local.data[LINKS_KEY] = { links: { [URL1]: { keys: ['key-2'] } } };
+      await a.ps.run('now');
+      assert.deepEqual(linkOf(sync)?.keys, kept ? ['key-1'] : undefined, state);
+      assert.ok(sync.data[META_KEY], 'the rest keeps syncing');
+    }
+  });
+
+  it('turned off, or the copy deleted: the link and key go too', async () => {
+    const sync = fakeSync();
+    const user = who();
+    const a = computer(sync, settings(), clockOf(), 'A', null, { account: user.account });
+    await on(a);
+    await a.ps.linkOff();
+    assert.equal(linkOf(sync), undefined);
+    await a.ps.linkOn();
+    assert.ok(linkOf(sync));
+    await a.ps.removeCopy();
+    assert.deepEqual(sync.data, {});
+  });
+
+  it('enforced on approved accounts: off elsewhere, the copy kept; a lifted enforcement gives the choice back', async () => {
+    const enforced = { tenants: [MINE], accounts: 'approved', data: { default: 'on', userCanChange: false }, linkAndKey: { default: 'on', userCanChange: false } };
+    const sync = fakeSync();
+    const clock = clockOf();
+    const user = who();
+    const a = computer(sync, { ...settings(), [SYNC_KEYS.state]: { v: 2, on: false, deviceId: 'dA', choice: false } }, clock, 'A', null, { account: user.account });
+    Object.assign(a.local.data, settings(enforced));
+    await a.ps.reconcile();
+    assert.deepEqual([(await a.ps.status()).on, (await a.ps.status()).locked, !!linkOf(sync), !!sync.data[META_KEY]], [true, true, true, true]);
+    await a.ps.turnOff();
+    await a.ps.linkOff();
+    assert.ok((await a.ps.status()).on && linkOf(sync), 'locked');
+
+    user.state = 'other';
+    clock.t += 2 * H;
+    assert.equal((await a.ps.run('now')).error, 'account');
+    assert.equal(linkOf(sync), undefined);
+    assert.ok(sync.data[META_KEY], 'the ordinary copy stays');
+    assert.equal((await a.ps.status()).on, false);
+
+    Object.assign(a.local.data, settings({ tenants: [MINE], data: { default: 'on' } }));
+    await a.ps.reconcile();
+    assert.equal((await a.ps.status()).on, false, 'the choice made before wins over the default');
+  });
+
+  it('a default the settings give turns sync on once, never over a choice; the demo changes nothing', async () => {
+    const soft = { tenants: [MINE], data: { default: 'on' } };
+    const sync = fakeSync();
+    const user = who();
+    const a = computer(sync, settings(soft), clockOf(), 'A', null, { account: user.account });
+    await a.ps.reconcile();
+    assert.equal((await a.ps.status()).on, true);
+    await a.ps.turnOff();
+    await a.ps.reconcile();
+    assert.equal((await a.ps.status()).on, false);
+    const demo = computer(sync, { [ORG_KEY]: { demo: true } }, clockOf(), 'D', null, { account: user.account, managed: { get: async () => ({ sync: { data: { default: 'on' } } }) } });
+    await demo.ps.reconcile();
+    assert.equal((await demo.ps.status()).on, false);
+  });
+
+  it('asks for the permission when the settings want sync and it is missing; refused, nothing is sent', async () => {
+    const sync = fakeSync();
+    const user = who('permission');
+    const a = computer(sync, settings({ tenants: [MINE], accounts: 'approved', data: { default: 'on' } }), clockOf(), 'A', null, { account: user.account });
+    await a.ps.reconcile();
+    const status = await a.ps.status();
+    assert.deepEqual([status.on, status.needsPermission, status.asked], [false, true, false]);
+    assert.deepEqual(sync.data, {});
+    assert.equal((await a.ps.putAway()).asked, true);
+    user.state = 'approved';
+    await a.ps.check();
+    assert.equal((await a.ps.status()).on, true);
+    assert.ok(sync.data[META_KEY]);
   });
 });

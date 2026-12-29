@@ -10,6 +10,11 @@ import {
 } from './profile-sync.js';
 import { COLLECTIONS, LEAVE_OUT, SYNC_KEYS, DATA_KEYS, collectionNamed } from './profile-sync-data.js';
 import { BUDGET_KEYS } from './budget-ledger.js';
+import { storedOrgSettings, ORG_KEY } from './org-config.js';
+import { LAYERS_KEY, LINKS_KEY, BEFORE_DEMO_KEY, ORG_LOCK, linksOf, recordOf } from './org-refresh.js';
+import { syncRules, syncWanted, policySyncOf } from './sync-policy.js';
+import { createAccountCheck } from './sync-account.js';
+import { LINK_KEY, linkHere, linkItem, linkPrint, mergeLink } from './sync-link.js';
 
 export const SYNC_ALARM = 'profile-sync';
 export const SOON_ALARM = 'profile-sync-soon';
@@ -23,6 +28,10 @@ const REMOTE_SOON_MIN = 0.5;
 const STAMP_DELAY_MS = 2000;
 // This computer's entry in the copy written again at most every 20 hours when nothing else changed.
 const DEVICE_REFRESH_MS = 20 * 3600 * 1000;
+// The account could not be checked: tried again this long after.
+const ACCOUNT_RETRY_MIN = 60;
+// With sync off, the account checked at most this often for a link and key left in its sync.
+const ACCOUNT_AGAIN_MS = 3600 * 1000;
 
 const isMap = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
 // Read to know which drafts were sent, never written by a sync.
@@ -37,7 +46,25 @@ export function deviceNameOf(ua = globalThis.navigator?.userAgent || '') {
 
 const newDeviceId = () => `d${globalThis.crypto.randomUUID().replace(/-/g, '').slice(0, 15)}`;
 
-export const stateOf = (v) => (isMap(v) ? { on: v.on === true, deviceId: typeof v.deviceId === 'string' ? v.deviceId : '', lastSync: isMap(v.lastSync) ? v.lastSync : null, ...(v.damagedAt ? { damagedAt: Number(v.damagedAt) } : {}) } : { on: false, deviceId: '', lastSync: null });
+// `on`: whether sync is on here, as wanted (lib/sync-policy.js); `choice` and `linkChoice`: the user's own, once made.
+// `link`: the link and key last agreed (lib/sync-link.js); `account`: the last account check; `asked`: the step asking
+// for the account permission was put away.
+export function stateOf(v) {
+  if (!isMap(v)) return { on: false, deviceId: '', lastSync: null };
+  const state = { on: v.on === true, deviceId: typeof v.deviceId === 'string' ? v.deviceId : '', lastSync: isMap(v.lastSync) ? v.lastSync : null };
+  if (v.damagedAt) state.damagedAt = Number(v.damagedAt);
+  if (v.v === 2) {
+    state.v = 2;
+    for (const k of ['choice', 'linkChoice']) if (typeof v[k] === 'boolean') state[k] = v[k];
+    if (isMap(v.link)) state.link = { mine: String(v.link.mine), seen: String(v.link.seen) };
+    if (isMap(v.account)) state.account = { state: String(v.account.state), at: Number(v.account.at) || 0 };
+    if (v.asked === true) state.asked = true;
+  } else if (state.deviceId) {
+    // Turned on or off before 1.99: the user's choice.
+    state.choice = state.on;
+  }
+  return state;
+}
 
 // The local storage as the runtime uses it: PO Boost's store (its locks and its check that the data was not reset).
 const storeLocal = {
@@ -50,15 +77,61 @@ const storeLocal = {
   },
 };
 
-// `sync`: chrome.storage.sync (or a test's); `local`: as storeLocal; `alarms`: chrome.alarms (or none); `locks`: Web Locks.
+// `sync`: chrome.storage.sync (or a test's); `local`: as storeLocal; `alarms`: chrome.alarms (or none); `locks`: Web Locks;
+// `managed`: chrome.storage.managed; `account`: the account check (lib/sync-account.js).
 export function createProfileSync({
   sync = globalThis.chrome?.storage?.sync, local = storeLocal, alarms = globalThis.chrome?.alarms, locks = globalThis.navigator?.locks,
-  now = () => Date.now(), deviceName = deviceNameOf, insecure = false, limits = SYNC_LIMITS,
+  managed = globalThis.chrome?.storage?.managed, account = createAccountCheck(), now = () => Date.now(), deviceName = deviceNameOf,
+  insecure = false, limits = SYNC_LIMITS, builtIn = null,
 } = {}) {
   const withLock = (fn, { wait = false } = {}) => (locks ? locks.request(SYNC_LOCK, wait ? {} : { ifAvailable: true }, (lock) => (lock ? fn() : { busy: true })) : fn());
+  const inOrgTurn = (fn) => (locks ? locks.request(ORG_LOCK, fn) : fn());
 
   const readState = async () => stateOf((await local.get(SYNC_KEYS.state))[SYNC_KEYS.state]);
-  const saveState = (fn) => local.updateMany([SYNC_KEYS.state], (cur) => ({ [SYNC_KEYS.state]: { ...stateOf(cur[SYNC_KEYS.state]), ...fn(stateOf(cur[SYNC_KEYS.state])) } }));
+  const saveState = (fn) => local.updateMany([SYNC_KEYS.state], (cur) => ({ [SYNC_KEYS.state]: { ...stateOf(cur[SYNC_KEYS.state]), v: 2, ...fn(stateOf(cur[SYNC_KEYS.state])) } }));
+
+  // The organization's settings (those kept while the demo runs) and what they and the browser's policy say of sync.
+  async function rulesNow() {
+    const stored = await local.get([ORG_KEY, BEFORE_DEMO_KEY]);
+    const demo = stored[ORG_KEY]?.demo === true;
+    const org = storedOrgSettings((demo ? stored[BEFORE_DEMO_KEY]?.[ORG_KEY] : stored[ORG_KEY]) ?? null, { insecure })
+      || (builtIn ? storedOrgSettings({ ...builtIn, source: { kind: 'build' } }, { insecure }) : null);
+    let policy = null;
+    try { policy = policySyncOf((await managed?.get(['sync']))?.sync); } catch { /* no policy */ }
+    return { org, demo, rules: syncRules(org?.sync, policy) };
+  }
+
+  const linkFrom = async () => linkItem((await sync.get(LINK_KEY))?.[LINK_KEY]);
+  const removeLink = async () => {
+    await sync.remove(LINK_KEY);
+    await saveState(() => ({ link: null }));
+  };
+  const seen = async (tenants) => {
+    const got = await account(tenants);
+    await saveState(() => ({ account: { state: got.state, at: now() } }));
+    return got;
+  };
+  // An account that is not a work one, or of none of the tenants the link and key were kept for: they are taken out of
+  // that account's sync.
+  async function dropIfOther(item, got, tenants) {
+    if (!item) return;
+    if (got?.state === 'personal' || (got?.state === 'other' && (await account([...new Set([...tenants, ...item.tenants])])).state === 'other')) await removeLink();
+  }
+
+  // The configuration link and key, once the account allows them.
+  async function syncLink(here, item, state, t) {
+    const r = mergeLink(here, item, state.link);
+    if (r.write) await sync.set({ [LINK_KEY]: { ...r.write, from: deviceName(), by: state.deviceId, at: t } });
+    if (r.adopt) {
+      // Read again by the background at once (nextAt 0).
+      await inOrgTurn(() => local.updateMany([LINKS_KEY], (cur) => {
+        const links = linksOf(cur[LINKS_KEY]);
+        links.links[here.url] = recordOf({ ...links.links[here.url], keys: r.adopt });
+        return { [LINKS_KEY]: { ...links, nextAt: 0 } };
+      }));
+    }
+    if (r.memory) await saveState(() => ({ link: r.memory }));
+  }
 
   async function schedule(state) {
     if (!alarms) return;
@@ -115,10 +188,12 @@ export function createProfileSync({
     });
   }
 
+  // The synced copy's items (`all`), apart from the link and key (`link`), counted with the others in the space used.
   async function readRemote() {
     const all = await sync.get(null);
-    const own = Object.fromEntries(Object.entries(all || {}).filter(([k]) => isSyncKey(k)));
-    return { all: own, others: Object.fromEntries(Object.entries(all || {}).filter(([k]) => !isSyncKey(k))) };
+    const copy = (k) => isSyncKey(k) && k !== LINK_KEY;
+    const entries = Object.entries(all || {});
+    return { all: Object.fromEntries(entries.filter(([k]) => copy(k))), others: Object.fromEntries(entries.filter(([k]) => !copy(k))), link: linkItem(all?.[LINK_KEY]) };
   }
 
   async function bytesFree(all, others) {
@@ -138,13 +213,32 @@ export function createProfileSync({
       await saveState((s) => ({ lastSync: { ...(s.lastSync || {}), ...lastSync, reason } }));
       return lastSync;
     };
-    const state = await readState();
+    let state = await readState();
     if (!state.on || !state.deviceId) return { off: true };
+    const { org, demo, rules } = await rulesNow();
+    const wanted = syncWanted(rules, state);
+    if (!wanted.data.on) return { off: true };
     let remote;
     try {
       remote = await readRemote();
     } catch {
       return finish({ at: t, ok: false, error: 'unavailable' });
+    }
+    // The account checked before each sync: needed to sync at all when the settings say so, and for the link and key.
+    const linkWanted = wanted.link.on && !demo;
+    const needsAccount = rules.accounts === 'approved';
+    const got = needsAccount || linkWanted || remote.link ? await seen(rules.tenants) : null;
+    await dropIfOther(remote.link, got, rules.tenants);
+    if (needsAccount && got.state !== 'approved') {
+      // Could not tell: tried again later; nothing is sent meanwhile.
+      if (got.state === 'unknown') await soon(ACCOUNT_RETRY_MIN);
+      return finish({ at: t, ok: false, error: 'account' });
+    }
+    if (linkWanted && got.state === 'approved') {
+      const here = linkHere(org, await local.get([LAYERS_KEY, LINKS_KEY]).then((s) => ({ layers: s[LAYERS_KEY], links: s[LINKS_KEY] })), rules.tenants);
+      state = await readState();
+      // A full or unreachable sync is said by the data's sync below.
+      await syncLink(here, remote.link, state, t).catch(() => {});
     }
     let doc = null;
     let meta = null;
@@ -290,44 +384,144 @@ export function createProfileSync({
 
   const run = (reason = 'now') => withLock(() => runOnce(reason), { wait: reason === 'now' });
 
+  // Whether the account must be read for what is wanted here: sync at all (when the settings say so), or the link and key.
+  const needsAccount = (rules, wanted) => rules.tenants.length > 0 && ((rules.accounts === 'approved' && wanted.data.on) || wanted.link.on);
+  const BLOCKED = new Set(['other', 'personal', 'none', 'noAccount', 'permission', 'browser']);
+
+  // What Settings shows. Nothing is saved here: the account is only read again when what is stored cannot be relied on.
   async function status() {
     const state = await readState();
+    const { rules } = await rulesNow();
+    const wanted = syncWanted(rules, state);
+    let seenAccount = state.account?.state || '';
+    const needs = needsAccount(rules, wanted);
+    if (needs && (!seenAccount || seenAccount === 'permission' || seenAccount === 'unknown')) seenAccount = (await account(rules.tenants)).state;
+    const blocked = BLOCKED.has(seenAccount);
     let available = true;
-    try { await sync.get(null); } catch { available = false; }
-    return { on: state.on, lastSync: state.lastSync, available, device: deviceName() };
+    let copy = false;
+    try { copy = Object.keys(await sync.get(null) || {}).some(isSyncKey); } catch { available = false; }
+    return {
+      on: state.on && !(rules.accounts === 'approved' && blocked), lastSync: state.lastSync, available, copy, device: deviceName(),
+      locked: wanted.data.locked, noList: wanted.data.noList, accounts: rules.accounts, account: needs || rules.accounts === 'approved' ? seenAccount : '',
+      link: { offered: wanted.link.offered, on: wanted.link.on && !blocked, locked: wanted.link.locked },
+      needsPermission: needs && seenAccount === 'permission', asked: !!state.asked,
+    };
   }
 
-  // Turned on: this computer gets its id, its data is stamped as it is now (not as changes), and it syncs at once.
-  async function turnOn() {
+  async function startHere() {
     await saveState((s) => ({ on: true, deviceId: s.deviceId || newDeviceId() }));
     await schedule(await readState());
+  }
+  // Off here: no more syncs, this computer's ledger forgotten (turned on again, its data counts as it is then).
+  async function stopHere(more = {}) {
+    await local.updateMany([SYNC_KEYS.state, SYNC_KEYS.ledger], (cur) => ({ [SYNC_KEYS.state]: { ...stateOf(cur[SYNC_KEYS.state]), v: 2, on: false, ...more }, [SYNC_KEYS.ledger]: null }));
+    await schedule({ on: false });
+  }
+
+  // Turned on: this computer gets its id, its data is stamped as it is now (not as changes), and it syncs at once. What the
+  // organization does not let the user change is only brought up to date.
+  async function turnOn() {
+    const { rules } = await rulesNow();
+    if (!rules.data.userCanChange) return check();
+    if (!syncWanted(rules, { choice: true }).data.on) return status();
+    await saveState(() => ({ choice: true }));
+    await startHere();
     await run('on');
     return status();
   }
 
-  // Turned off: no more syncs, this computer's ledger forgotten (turned on again, its data counts as it is then). The copy
-  // stays for the other computers (removeCopy deletes it).
+  // Turned off. The copy stays for the other computers (removeCopy deletes it).
   async function turnOff() {
-    await withLock(async () => {
-      await local.updateMany([SYNC_KEYS.state, SYNC_KEYS.ledger], (cur) => ({ [SYNC_KEYS.state]: { ...stateOf(cur[SYNC_KEYS.state]), on: false }, [SYNC_KEYS.ledger]: null }));
-    }, { wait: true });
-    await schedule({ on: false });
+    const { rules } = await rulesNow();
+    if (!rules.data.userCanChange && rules.data.default === 'on') return status();
+    await withLock(() => stopHere(rules.data.userCanChange ? { choice: false } : {}), { wait: true });
     return status();
   }
 
-  // The synced copy deleted from the browser's sync (every computer's), only PO Boost's.
+  async function linkOn() {
+    const { rules } = await rulesNow();
+    if (rules.linkAndKey.userCanChange) await saveState(() => ({ linkChoice: true }));
+    return check();
+  }
+
+  // Turned off: the link and key taken out of the browser's sync too.
+  async function linkOff() {
+    const { rules } = await rulesNow();
+    if (!rules.linkAndKey.userCanChange) return status();
+    await withLock(async () => {
+      await saveState(() => ({ linkChoice: false }));
+      await removeLink();
+    }, { wait: true });
+    return status();
+  }
+
+  // What the settings and the account allow, now: brought up to date, then synced.
+  async function check() {
+    await reconcile();
+    const state = await readState();
+    if (state.on) await run('now');
+    else {
+      const { rules } = await rulesNow();
+      if (needsAccount(rules, syncWanted(rules, state))) await seen(rules.tenants);
+    }
+    return status();
+  }
+
+  // The step asking to let PO Boost read the account was put away: not shown again (the button stays in Settings).
+  async function putAway() {
+    await saveState(() => ({ asked: true }));
+    return status();
+  }
+
+  // The synced copy deleted from the browser's sync (every computer's), only PO Boost's, with the link and key.
   async function removeCopy() {
     await withLock(async () => {
       const { all } = await readRemote();
-      const keys = Object.keys(all);
-      if (keys.length) await sync.remove(keys);
+      await sync.remove([...Object.keys(all), LINK_KEY]);
       await local.updateMany([SYNC_KEYS.ledger], () => ({ [SYNC_KEYS.ledger]: null }));
+      await saveState(() => ({ link: null }));
     }, { wait: true });
     return status();
   }
 
-  // As this worker starts, or the browser: synced if the last sync is more than a day old.
+  // Sync turned on or off as the organization's settings and the user's choices now say; a link and key that may no longer
+  // be in the browser's sync taken out of it. `follow`: the settings just changed, so a sync follows shortly when the link
+  // or the account's rules did. The demo changes nothing.
+  async function reconcile({ follow = false } = {}) {
+    let turnedOn = false;
+    let again = false;
+    await withLock(async () => {
+      const state = await readState();
+      const { org, demo, rules } = await rulesNow();
+      if (demo) return;
+      const wanted = syncWanted(rules, state);
+      if (wanted.data.on && !state.on) {
+        await startHere();
+        turnedOn = true;
+      } else if (!wanted.data.on && state.on) await stopHere();
+      const item = await linkFrom().catch(() => null);
+      const lockedOff = (p) => !p.userCanChange && p.default === 'off';
+      if (item && (lockedOff(rules.linkAndKey) || lockedOff(rules.data))) await removeLink();
+      else if (item && !wanted.data.on) {
+        const at = state.account?.at || 0;
+        if (now() - at > ACCOUNT_AGAIN_MS || now() < at) await dropIfOther(item, await seen(rules.tenants.length ? rules.tenants : item.tenants), rules.tenants);
+      }
+      if (follow && state.on && wanted.data.on) {
+        if (state.lastSync?.error === 'account') again = true;
+        else if (wanted.link.on) {
+          const s = await local.get([LAYERS_KEY, LINKS_KEY]);
+          const here = linkHere(org, { layers: s[LAYERS_KEY], links: s[LINKS_KEY] }, rules.tenants);
+          again = !!here && linkPrint(here) !== state.link?.mine;
+        }
+      }
+    }, { wait: true });
+    if (turnedOn) await run('on');
+    else if (again) await soon(REMOTE_SOON_MIN);
+  }
+
+  // As this worker starts, or the browser: brought to the settings, synced if the last sync is more than a day old.
   async function onStart() {
+    await reconcile().catch(() => {});
     const state = await readState();
     await schedule(state);
     if (!state.on) return null;
@@ -341,22 +535,33 @@ export function createProfileSync({
     return run(name === SYNC_ALARM ? 'daily' : 'soon');
   }
 
-  // Local storage changed: this computer's changes stamped a moment later. Reset (all data deleted): off, alarms gone.
+  // Local storage changed: this computer's changes stamped a moment later, and sync brought to what the organization's
+  // settings now say. Reset (all data deleted): off, alarms gone.
   let stampTimer = null;
+  let settingsTimer = null;
   function onLocalChanged(changes) {
     if (changes[SYNC_KEYS.state] && !changes[SYNC_KEYS.state].newValue) { schedule({ on: false }).catch(() => {}); return; }
+    if (changes[ORG_KEY] || changes[LINKS_KEY]) onSettingsChanged();
     if (!DATA_KEYS.some((k) => changes[k])) return;
     clearTimeout(stampTimer);
     stampTimer = setTimeout(() => { stampLocal().catch(() => {}); }, STAMP_DELAY_MS);
+  }
+  function onSettingsChanged() {
+    clearTimeout(settingsTimer);
+    settingsTimer = setTimeout(() => { reconcile({ follow: true }).catch(() => {}); }, STAMP_DELAY_MS);
   }
 
   // The browser's sync changed: another computer synced (this one's own writes say its id).
   async function onSyncChanged(changes) {
     const meta = changes['pbSync.meta']?.newValue;
-    if (!meta) return;
+    const link = changes[LINK_KEY]?.newValue;
+    if (!meta && !link) return;
     const state = await readState();
-    if (state.on && meta.by !== state.deviceId) await soon(REMOTE_SOON_MIN);
+    if (state.on && ((meta && meta.by !== state.deviceId) || (link && link.by !== state.deviceId))) await soon(REMOTE_SOON_MIN);
   }
 
-  return { run, stampLocal, status, turnOn, turnOff, removeCopy, onStart, onAlarm, onLocalChanged, onSyncChanged, readState };
+  return {
+    run, stampLocal, status, turnOn, turnOff, linkOn, linkOff, check, putAway, removeCopy, reconcile,
+    onStart, onAlarm, onLocalChanged, onSettingsChanged, onSyncChanged, readState,
+  };
 }

@@ -61,7 +61,9 @@ const REQUIRED = ['manifest.json', 'managed-schema.json', 'app.html', 'app.js', 
 const PERMISSIONS = ['storage', 'unlimitedStorage', 'declarativeNetRequestWithHostAccess', 'cookies', 'tabGroups', 'alarms', 'scripting'];
 // notifications: the month-end reminder's, asked only as the user turns it on (1.66): optional, so that an update never
 // turns PO Boost off until its users accept a new permission.
-const OPTIONAL_PERMISSIONS = ['notifications'];
+// identity, identity.email (1.99): to tell a work account before the configuration link and key are synced (and sync
+// where the organization limits it to them); asked only on a click in PO Boost.
+const OPTIONAL_PERMISSIONS = ['notifications', 'identity', 'identity.email'];
 const UNEXPECTED_KEYS = ['content_scripts', 'web_accessible_resources', 'host_permissions', 'update_url', 'key', 'sandbox',
   'declarative_net_request', 'chrome_url_overrides', 'devtools_page', 'side_panel', 'oauth2', 'commands'];
 // The manifest's keys: any other one stops a release (1.47.1).

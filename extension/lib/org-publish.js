@@ -5,6 +5,7 @@ import { contactHref } from './org-config.js';
 import { composeOrg } from './org-merge.js';
 import { readContent } from './org-refresh.js';
 import { sealedOf, openSealed, readUserKey, sealSettings } from './org-envelope.js';
+import { syncProblems } from './sync-policy.js';
 
 const isObj = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
 
@@ -65,10 +66,14 @@ export async function checkFile(text, { keys = [], insecure = false } = {}) {
   for (const key of keys.length ? keys : ['']) {
     const opened = await openToEdit(text, { keys: [key] });
     if (opened.problems) return opened;
+    // Only the base settings say where sync may run: one added on top would be ignored.
+    if (roleOf(opened.raw) === 'added' && opened.raw?.sync != null) return { problems: [{ key: 'org.err.syncAddOn', path: 'sync' }] };
     read = await readContent(text, { keys: [key], role: roleOf(opened.raw), insecure });
     if (read.problems) return read;
   }
   if (roleOf(read.raw) === 'added') return { text, read, settings: null };
   const made = composeOrg([{ source: { kind: 'file', role: 'base', url: '', label: '', at: new Date().toISOString() }, raw: read.raw }], { insecure });
-  return made.problems ? made : { text, read, settings: made.settings };
+  if (made.problems) return made;
+  const problems = syncProblems(made.settings.sync);
+  return problems.length ? { problems } : { text, read, settings: made.settings };
 }

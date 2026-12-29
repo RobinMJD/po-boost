@@ -55,7 +55,8 @@ describe('release', () => {
     // sites of the services the user allowed (no warning: it needs their host permission too); no static content script.
     assert.deepEqual(manifest.permissions, ['storage', 'unlimitedStorage', 'declarativeNetRequestWithHostAccess', 'cookies', 'tabGroups', 'alarms', 'scripting']);
     assert.deepEqual([manifest.content_scripts, manifest.externally_connectable], [undefined, { ids: [] }]);
-    assert.deepEqual(manifest.optional_permissions, ['notifications']);
+    // identity and identity.email (1.99), optional too: asked only as a user turns on what needs a work account.
+    assert.deepEqual(manifest.optional_permissions, ['notifications', 'identity', 'identity.email']);
     assert.equal(files.get('config.js').toString('utf8'), RELEASED_CONFIG);
     assert.match(manifest.content_security_policy.extension_pages, /(^|; )connect-src 'self' https:(;|$)/);
     assert.ok((await checkRelease(EXTENSION, { changelog: '| 0.0.1 | x |' })).problems.includes(`CHANGELOG.md: no line for ${version}`));
@@ -241,7 +242,7 @@ describe('release', () => {
         '_locales/fr/messages.json: missing', '_locales/en_US/messages.json: no actionTitle', '_locales/en_US/messages.json: description over 132 characters',
         'manifest.json: optional host permissions are not https://*/*', 'org.js: missing',
         'manifest.json: permissions are not storage, unlimitedStorage, declarativeNetRequestWithHostAccess, cookies, tabGroups, alarms, scripting',
-        'manifest.json: optional permissions are not notifications']) {
+        'manifest.json: optional permissions are not notifications, identity, identity.email']) {
         assert.ok(problems.includes(expected), `${expected} in ${JSON.stringify(problems)}`);
       }
     } finally {

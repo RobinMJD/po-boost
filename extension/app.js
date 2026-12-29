@@ -39,6 +39,7 @@ import { BUDGET_KEYS } from './lib/budget-ledger.js';
 import { todayIso } from './lib/format.js';
 import { GROUPS, pageOn, pageOf, isPage, isOn, menuPages, menuIdOf, hrefOf, hasChosenView, sameInterface } from './lib/features.js';
 import { openWelcome } from './ui/welcome.js';
+import { watchSyncStep } from './ui/sync-step.js';
 import { renderHome } from './views/home.js';
 import { renderNewPo } from './views/new-po.js';
 import { renderOrders } from './views/orders.js';
@@ -1410,6 +1411,7 @@ answerUpdateAsks({
   if (!DEMO) {
     followSettings(ctx);
     watchForOrgNotice(ctx);
+    watchSyncStep();
   }
   await ctx.connect();
 })();

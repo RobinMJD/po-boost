@@ -7,6 +7,7 @@ import { toast, busyClick, confirmDialog } from './components.js';
 import * as store from '../lib/store.js';
 import { SYNC_KEYS } from '../lib/profile-sync-data.js';
 import { ATTRIBUTE_LIMITS } from '../lib/attribute-defs.js';
+import { BLOCKING, accountWhy, askForAccount, afterAsked } from './sync-step.js';
 
 // "2026-11-27 14:05", in this computer's time.
 export function syncTimeText(ts) {
@@ -15,7 +16,7 @@ export function syncTimeText(ts) {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 
-const ERRORS = new Set(['unavailable', 'quota', 'full', 'damaged', 'newer', 'busy']);
+const ERRORS = new Set(['unavailable', 'quota', 'full', 'damaged', 'newer', 'busy', 'account']);
 
 // What the last sync did, as a sentence (and a level: 'ok', 'warn').
 export function lastSyncText(last) {
@@ -29,18 +30,46 @@ export function lastSyncText(last) {
 // `helpers`: the Settings view's card() and checkRow() (views/settings.js).
 export function profileSyncCard(ctx, { card, checkRow }) {
   const ask = (op) => globalThis.chrome.runtime.sendMessage({ kind: 'profile-sync', op });
-  const box = h('input', { type: 'checkbox', 'data-testid': 'profile-sync-on', 'aria-describedby': 'profile-sync-help', disabled: true });
+  const box = h('input', { type: 'checkbox', 'data-testid': 'profile-sync-on', 'aria-describedby': 'profile-sync-help profile-sync-why', disabled: true });
+  const why = h('span', { class: 'help', id: 'profile-sync-why', 'data-testid': 'profile-sync-why', hidden: true });
+  const linkBox = h('input', { type: 'checkbox', 'data-testid': 'profile-sync-link', 'aria-describedby': 'profile-sync-link-help profile-sync-link-why', disabled: true });
+  const linkWhy = h('span', { class: 'help', id: 'profile-sync-link-why', 'data-testid': 'profile-sync-link-why', hidden: true });
+  const linkRow = checkRow(h('label', { class: 'pref-check' }, linkBox,
+    h('span', null, h('b', null, t('psync.linkOn')), h('span', { class: 'help', id: 'profile-sync-link-help' }, t('psync.linkHelp')), linkWhy)));
+  linkRow.hidden = true;
+  const allowBtn = h('button', { type: 'button', class: 'btn primary', 'data-testid': 'profile-sync-allow' }, icon('check', { size: 16 }), t('psync.allow'));
+  const allowRow = h('div', { hidden: true }, h('p', { class: 'help st-note' }, icon('info', { size: 14 }), h('span', null, t('psync.allowText'))), h('div', { class: 'bk-actions' }, allowBtn));
   const status = h('p', { class: 'help', 'data-testid': 'profile-sync-status', 'aria-live': 'polite' }, '…');
+  const linkHas = h('li', { hidden: true }, icon('check', { size: 14, cls: 'ok' }), h('span', null, t('psync.hasLink')));
   const notes = h('div', { 'data-testid': 'profile-sync-notes' });
   const nowBtn = h('button', { type: 'button', class: 'btn', 'data-testid': 'profile-sync-now', hidden: true }, icon('refresh', { size: 16 }), t('psync.now'));
   const removeBtn = h('button', { type: 'button', class: 'btn ghost danger', 'data-testid': 'profile-sync-remove', hidden: true }, icon('trash', { size: 16 }), t('psync.remove'));
+  let current = null;
+
+  const say = (el, ...texts) => {
+    el.textContent = texts.filter(Boolean).join(' ');
+    el.hidden = !el.textContent;
+  };
 
   function show(s) {
     if (!s) return;
+    current = s;
+    const approved = s.accounts === 'approved';
+    const blocked = BLOCKING.has(s.account);
+    const reason = accountWhy(s.account);
+    const link = s.link || {};
     box.checked = !!s.on;
-    box.disabled = !!ctx.demo;
+    box.disabled = !!ctx.demo || !!s.locked || !!s.noList || (approved && blocked);
+    say(why, s.noList && t('psync.why.noList'), s.locked && t('psync.locked'), approved && reason);
+    linkRow.hidden = !link.offered;
+    linkBox.checked = !!link.on;
+    linkBox.disabled = !!ctx.demo || !!link.locked || blocked || !s.on;
+    say(linkWhy, link.locked && t('psync.locked'), !approved && reason, !s.on && !link.locked && !(approved && reason) && t('psync.linkNeedsSync'));
+    linkHas.hidden = !link.on;
+    allowRow.hidden = !s.needsPermission;
     nowBtn.hidden = !s.on;
-    removeBtn.hidden = !s.on;
+    // An account that may no longer sync keeps its copy: the user can still delete it.
+    removeBtn.hidden = !(s.on || (approved && blocked && s.copy));
     const last = s.on ? lastSyncText(s.lastSync) : { text: t('psync.off'), level: '' };
     status.textContent = last.text;
     status.className = `help${last.level === 'warn' ? ' bad' : ''}`;
@@ -56,17 +85,40 @@ export function profileSyncCard(ctx, { card, checkRow }) {
   }
   const refresh = () => ask('status').then((r) => show(r?.status), () => show({ on: false, available: false }));
 
-  box.addEventListener('change', busyClick(async () => {
-    const on = box.checked;
-    const r = await ask(on ? 'on' : 'off').catch(() => null);
-    if (!r) {
-      box.checked = !on;
-      toast(t('psync.err.unavailable'), 'bad');
-      return;
-    }
-    show(r.status);
-    toast(t(on ? 'psync.turnedOn' : 'psync.turnedOff'));
-  }, { quiet: true }));
+  // The box's op, or back to what it was. The account's permission asked first, while the click still allows it.
+  function toggle(el, ops, needsAccount) {
+    const run = busyClick(async () => {
+      const on = el.checked;
+      const asked = on && needsAccount() ? askForAccount() : null;
+      if (asked && !(await asked)) {
+        el.checked = false;
+        await ask('dismiss').catch(() => null);
+        toast(t('psync.refused'), 'info', 6000);
+        return;
+      }
+      const r = await ask(ops[on ? 0 : 1]).catch(() => null);
+      if (!r) {
+        el.checked = !on;
+        toast(t('psync.err.unavailable'), 'bad');
+        return;
+      }
+      show(r.status);
+      const s = r.status;
+      if (on && s.account && s.account !== 'approved') toast(accountWhy(s.account), 'info', 6000);
+      else if (el === box) toast(t(on ? 'psync.turnedOn' : 'psync.turnedOff'));
+    }, { quiet: true });
+    el.addEventListener('change', async (e) => {
+      await run(e);
+      // busyClick enables it again: as the status says.
+      show(current);
+    });
+  }
+  toggle(box, ['on', 'off'], () => current?.accounts === 'approved');
+  toggle(linkBox, ['link-on', 'link-off'], () => true);
+  allowBtn.addEventListener('click', busyClick(() => {
+    const asked = askForAccount();
+    return asked.then(afterAsked).then((s) => { if (s) show(s); else refresh(); });
+  }));
   nowBtn.addEventListener('click', busyClick(async () => {
     const r = await ask('now').catch(() => null);
     show(r?.status);
@@ -76,7 +128,8 @@ export function profileSyncCard(ctx, { card, checkRow }) {
     else toast(lastSyncText(last).text, 'bad');
   }));
   removeBtn.addEventListener('click', busyClick(async () => {
-    const ok = await confirmDialog({ title: t('psync.removeTitle'), text: t('psync.removeText'), confirmLabel: t('psync.remove'), danger: true });
+    const text = t(current?.locked && current.on ? 'psync.removeTextLocked' : 'psync.removeText');
+    const ok = await confirmDialog({ title: t('psync.removeTitle'), text, confirmLabel: t('psync.remove'), danger: true });
     if (!ok) return;
     const r = await ask('remove').catch(() => null);
     show(r?.status);
@@ -89,12 +142,16 @@ export function profileSyncCard(ctx, { card, checkRow }) {
   const el = card('profile-sync-card', 'cloud', t('psync.title'), t('psync.text'),
     ctx.demo ? h('div', { class: 'banner info', 'data-testid': 'profile-sync-demo' }, icon('info'), h('div', { class: 'grow' }, t('psync.demo'))) : null,
     checkRow(h('label', { class: 'pref-check' }, box,
-      h('span', null, h('b', null, t('psync.on')), h('span', { class: 'help', id: 'profile-sync-help' }, t('psync.onHelp'))))),
+      h('span', null, h('b', null, t('psync.on')), h('span', { class: 'help', id: 'profile-sync-help' }, t('psync.onHelp')), why))),
+    linkRow,
+    allowRow,
     status,
     h('ul', { class: 'bk-list' },
       h('li', null, icon('check', { size: 14, cls: 'ok' }), h('span', null, t('psync.has'))),
+      linkHas,
       h('li', null, icon('shield', { size: 14 }), h('span', null, t('psync.hasNot'))),
-      h('li', null, icon('clock', { size: 14 }), h('span', null, t('psync.when')))),
+      h('li', null, icon('clock', { size: 14 }), h('span', null, t('psync.when'))),
+      h('li', null, icon('info', { size: 14 }), h('span', null, t('psync.browserSync')))),
     notes,
     h('div', { class: 'bk-actions' }, nowBtn, removeBtn));
   return { el, stop };
