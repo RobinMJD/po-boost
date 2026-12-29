@@ -76,6 +76,16 @@ describe("VDoc's invoice payments", () => {
     assert.equal(savedRows(mergePayments(first, many, 3000, 't')).length, 5200);
   });
 
+  it('takes a negative amount, or a type the settings name, as a credit note: subtracted and never due', () => {
+    const source = { ...SOURCE, payments: { ...SOURCE.payments, creditNoteTypes: ['Credit note'] } };
+    const rows = parsePaymentRows(table([invoiceRow(1, { Amount: -40 }), invoiceRow(2, { Amount: 30, Type: 'credit NOTE' }), invoiceRow(3, { Amount: 100 })]), source, ORIGIN);
+    assert.deepEqual(rows.map((r) => [r.amount, !!r.credit]), [[-40, true], [-30, true], [100, false]]);
+    const late = rows.map((r) => ({ ...r, paid: null, due: '2026-01-01' }));
+    assert.deepEqual(late.map((r) => invoiceState(r, '2026-03-12').kind), ['credit', 'credit', 'overdue']);
+    assert.deepEqual(totalsByCurrency(invoicesToCheck(late, '2026-03-12').overdue.map((x) => x.row)).map((s) => s.amount), [100]);
+    assert.deepEqual(supplierDelays(late, '2026-03-12').left, 1);
+  });
+
   it('gives each invoice one state', () => {
     const today = '2026-03-12';
     const kinds = [

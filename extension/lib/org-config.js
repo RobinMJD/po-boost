@@ -220,13 +220,19 @@ function vdocLabelsOf(given) {
 }
 
 // The columns of that table saying what each invoice's payment is (1.98, optional `payments`): all of these, and the type
-// and entity (company, "999100 - ACME") columns when there are some.
+// and entity (company, "999100 - ACME") columns when there are some. `creditNoteTypes` (with `typeColumn`): the types
+// that are credit notes even when their amount is positive; an older version simply ignores it.
 const PAYMENT_COLUMNS = ['supplierColumn', 'amountColumn', 'currencyColumn', 'dueDateColumn', 'paymentDateColumn', 'fiscalYearColumn'];
 function vdocPaymentsOf(raw) {
   if (typeof raw !== 'object' || Array.isArray(raw)) return null;
   const out = Object.fromEntries(PAYMENT_COLUMNS.map((k) => [k, text(raw[k], 120)]));
   const optional = ['typeColumn', 'entityColumn'].map((k) => [k, text(raw[k], 120)]);
   for (const [k, value] of optional) if (value) out[k] = value;
+  if (raw.creditNoteTypes != null) {
+    const types = Array.isArray(raw.creditNoteTypes) && raw.creditNoteTypes.length <= 10 ? raw.creditNoteTypes.map((v) => text(v, 120)) : [];
+    if (!out.typeColumn || !types.length || !types.every(Boolean)) return null;
+    out.creditNoteTypes = types;
+  }
   return optional.every(([, value]) => value != null) && PAYMENT_COLUMNS.every((k) => out[k]) ? out : null;
 }
 

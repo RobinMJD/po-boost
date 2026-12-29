@@ -62,18 +62,23 @@ export function parsePaymentRows(json, { linkColumn, poColumn, payments: columns
   const slashes = !rows.some((r) => monthFirst(r[columns.dueDateColumn]) || monthFirst(r[columns.paymentDateColumn]));
   for (const r of rows) {
     const po = cellText(r[poColumn]);
+    const type = columns.typeColumn ? cellText(r[columns.typeColumn]) : '';
+    const amount = paymentNumber(r[columns.amountColumn]);
+    // A negative amount, or a type the settings name, is a credit note: subtracted, and never one to pay.
+    const credit = amount < 0 || (columns.creditNoteTypes || []).some((c) => c.toLocaleLowerCase() === type.toLocaleLowerCase());
     const row = {
       po: /^\d+$/.test(po) ? po : '',
       number: decodeEntities(cellText(r[linkColumn])),
       path: vdocInvoicePath(r[linkColumn], origin),
       supplier: cellText(r[columns.supplierColumn]),
-      amount: paymentNumber(r[columns.amountColumn]),
+      amount: credit && amount != null ? -Math.abs(amount) : amount,
       currency: cellText(r[columns.currencyColumn]).toUpperCase(),
       due: paymentDate(r[columns.dueDateColumn], { slashes }),
       paid: paymentDate(r[columns.paymentDateColumn], { slashes }),
       fy: cellText(r[columns.fiscalYearColumn]),
-      type: columns.typeColumn ? cellText(r[columns.typeColumn]) : '',
+      type,
       entity: columns.entityColumn ? decodeEntities(cellText(r[columns.entityColumn])) : '',
+      ...(credit ? { credit: true } : {}),
     };
     if (!row.number && !row.path) continue;
     // A date there that can't be read: not "not paid" nor "no due date".
@@ -158,13 +163,17 @@ export function savedRows(saved) {
   }));
 }
 
+const isCredit = (row) => row.credit || row.amount < 0;
+
 const daysBetween = (from, to) => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86400000);
 
-// What an invoice is on `today` (yyyy-MM-dd): 'paid' (on `day`), 'paymentDated' (a payment date to come), 'overdue'
-// (by `days`), 'due' (`day`, in `days`), 'noDue' (no due date, not paid), 'unknown' (VDoc's list no longer has its
-// year, so it may have been paid since), or 'paidUnread' / 'dueUnread' (that date can't be read).
+// What an invoice is on `today` (yyyy-MM-dd): 'paid' (on `day`), 'paymentDated' (a payment date to come), 'credit' (a
+// credit note not paid or set off, never due), 'overdue' (by `days`), 'due' (`day`, in `days`), 'noDue' (no due date,
+// not paid), 'unknown' (VDoc's list no longer has its year, so it may have been paid since), or 'paidUnread' /
+// 'dueUnread' (that date can't be read).
 export function invoiceState(row, today) {
   if (row.paid) return { kind: row.paid <= today ? 'paid' : 'paymentDated', day: row.paid };
+  if (isCredit(row)) return { kind: 'credit', day: row.due || null };
   if (row.paidUnread) return { kind: 'paidUnread', day: row.due || null };
   if (row.stale) return { kind: 'unknown', day: row.due || null };
   if (row.dueUnread) return { kind: 'dueUnread' };
@@ -208,6 +217,7 @@ export function supplierDelays(rows, today) {
   let left = 0;
   let count = 0;
   for (const r of rows) {
+    if (isCredit(r)) continue;
     if (!r.paid || !r.due || r.paid > today) { left += 1; continue; }
     const key = r.supplier.toLocaleLowerCase();
     const s = by.get(key) || { supplier: r.supplier, count: 0, days: 0, late: 0 };
@@ -288,7 +298,7 @@ export function budgetInvoices({ rows, facts, allocate, fy, fyStart = 1, today, 
       if (!here.length) continue;
       const paid = r.paid && r.paid <= today ? r.amount : 0;
       // Not paid at the last read that had its year, or paid on a date that can't be read: not known.
-      const unknown = !r.paid && (r.stale || r.paidUnread) ? r.amount : 0;
+      const unknown = !r.paid && !isCredit(r) && (r.stale || r.paidUnread) ? r.amount : 0;
       for (const e of here) {
         const u = lines.get(e.line) || { invoiced: 0, paid: 0, unknown: 0 };
         u.invoiced += (r.amount * e.share) / all;

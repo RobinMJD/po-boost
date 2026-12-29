@@ -222,12 +222,13 @@ describe('organization settings', () => {
   it('reads the payment columns of the invoices table, and keeps them on export (1.98)', () => {
     const invoices = { scope: 'uril://vdoc/workflowContainer/example', table: 'Invoice follow-up', poColumn: 'PO Number', linkColumn: 'Invoice Number' };
     const payments = { supplierColumn: 'Supplier', amountColumn: 'Amount', currencyColumn: 'Currency', dueDateColumn: 'Due', paymentDateColumn: 'Paid', fiscalYearColumn: 'Year' };
-    for (const given of [payments, { ...payments, typeColumn: 'Type' }, { ...payments, entityColumn: 'Entity' }]) {
+    for (const given of [payments, { ...payments, typeColumn: 'Type' }, { ...payments, entityColumn: 'Entity' }, { ...payments, typeColumn: 'Type', creditNoteTypes: ['Credit note'] }]) {
       const { settings, problems } = parseOrgSettings({ ...minimal, vdoc: { ...vdocOk, invoices: { ...invoices, payments: given } } });
       assert.deepEqual([settings.vdoc.invoices.payments, problems], [given, undefined]);
       assert.deepEqual(parseOrgSettings(formatOrgSettings(exportOrgSettings(settings))).settings.vdoc.invoices.payments, given);
     }
-    for (const bad of [{ ...payments, dueDateColumn: '' }, { ...payments, amountColumn: undefined }, [], 'yes']) {
+    for (const bad of [{ ...payments, dueDateColumn: '' }, { ...payments, amountColumn: undefined }, { ...payments, creditNoteTypes: ['Credit note'] },
+      { ...payments, typeColumn: 'Type', creditNoteTypes: 'Credit note' }, [], 'yes']) {
       assert.deepEqual(keys(parseOrgSettings({ ...minimal, vdoc: { ...vdocOk, invoices: { ...invoices, payments: bad } } })), ['org.err.vdocPayments'], JSON.stringify(bad));
     }
   });
