@@ -91,6 +91,13 @@ describe("VDoc's invoice payments", () => {
     // Alike lines all count, and a credit note is never replaced by its invoice.
     assert.deepEqual(after([row(), row()], [row()]).map((r) => [r[1], r[3]]), [[100, false], [100, true]]);
     assert.deepEqual(after([row({ amount: -100, credit: true })], [row({ amount: 120 })]).map((r) => r[1]), [-100, 120]);
+    // VDoc's link given by one read only is the same invoice; two different links are two invoices.
+    const at = (path, more) => row({ path, ...more });
+    assert.deepEqual(after([at('')], [at('/vdoc/a', { amount: 120 })]).map((r) => [r[1], r[3]]), [[120, false]]);
+    assert.deepEqual(after([at('/vdoc/a')], [at('', { amount: 120 })]).map((r) => [r[1], r[3]]), [[120, false]]);
+    assert.deepEqual(after([at('', { amount: 50 }), at('', { amount: 70, due: '2026-05-10' })], [at('/vdoc/a', { amount: 55 })]).map((r) => r[1]), [55, 70]);
+    assert.deepEqual(after([at('/vdoc/a'), at('/vdoc/b', { amount: 200 })], [at('')]).map((r) => [r[1], r[3]]), [[100, false], [200, true]]);
+    assert.deepEqual(after([at('/vdoc/a')], [at('/vdoc/b', { amount: 120 })]).map((r) => [r[1], r[3]]), [[100, true], [120, false]]);
   });
 
   it('takes a negative amount, or a type the settings name, as a credit note: subtracted and never due', () => {
