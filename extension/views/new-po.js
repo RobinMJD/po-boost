@@ -239,7 +239,8 @@ export function renderNewPo(ctx, root) {
     if (destroyed || !likeWanted() || draft.supplier?.code !== like.code) return;
     const from = loaded.draft;
     const kept = from.copiedFrom || {};
-    await ctx.setActiveDraft({
+    // The same draft, filled in at once, saved after: this view, showing it as it was, no longer writes (1.100).
+    const saved = ctx.setActiveDraft({
       ...structuredClone(draft), department: from.department, nature: from.nature, linesSplit: from.linesSplit,
       lines: from.lines.map((l) => ({ ...l, quantity: null, description: '' })), updatedAt: Date.now(),
       copiedFrom: {
@@ -248,8 +249,10 @@ export function renderNewPo(ctx, root) {
         ...(kept.from ? { from: kept.from, basis: kept.basis } : {}),
       },
     });
+    destroyed = true;
     loaded.after?.();
     ctx.navigate('new', guided ? { step: 'order' } : null);
+    await saved;
   }
 
   // ----- order -----

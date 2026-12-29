@@ -5589,9 +5589,19 @@ test('the quote with the PO: chosen while creating it, listed in the review, att
   await app.waitForFunction(() => location.hash === '#new' && !window.__poBoost.draft.copiedFrom);
   // A PO filled in like the supplier's last one (1.31), with its own description and quantity.
   await pick(app, 'supplier', 'north', 'SUP-TEST-1');
+  // Storage slow: what is typed as soon as the PO is filled in stays with it, never back over it (1.100).
+  await app.evaluate(() => {
+    const set = chrome.storage.local.set;
+    chrome.storage.local.set = async (...args) => { await new Promise((r) => setTimeout(r, 1500)); return set.apply(chrome.storage.local, args); };
+    window.__restoreSet = () => { chrome.storage.local.set = set; };
+  });
   await app.getByTestId('like-last').getByTestId('like-last-use').click();
   await app.waitForFunction(() => window.__poBoost.draft?.copiedFrom?.kind === 'like', null, { timeout: 30000 });
   await app.getByTestId('description').fill('E2E quote attached');
+  await app.evaluate(() => window.__restoreSet());
+  await app.getByTestId('copied-banner').waitFor();
+  assert.deepEqual(await app.evaluate(() => { const d = window.__poBoost.draft; return [d.description, d.copiedFrom?.kind, !!d.department, !!d.nature, !!d.lines[0].item]; }),
+    ['E2E quote attached', 'like', true, true, true]);
   await app.getByTestId('lineDescription').fill('Quoted hours');
   await app.getByTestId('realizationDate').fill(localDay());
   await app.getByTestId('quantity').fill('2');
