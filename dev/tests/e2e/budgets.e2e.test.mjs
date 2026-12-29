@@ -152,6 +152,8 @@ test('each budget line with its budget or latest forecast, what is ordered, rece
 test('a line needs its ID alone; one already there is said; changed, then deleted, each undone', async () => {
   await id('bb-new').click();
   const editor = id('bb-editor');
+  // The year before on the left, the year after on the right, in the order the keyboard reaches them.
+  assert.deepEqual((await editor.locator('.bb-year-more button').allTextContents()).map((s) => s.trim()), ['Previous year', 'Next year']);
   await editor.getByTestId('bb-save').click();
   await editor.getByTestId('bb-problem').waitFor();
   await editor.getByTestId('bb-id').fill('bl_00002');

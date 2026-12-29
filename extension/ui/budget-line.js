@@ -162,7 +162,7 @@ export function editBudgetLine(ctx, line = null, { id = '', facts = null, onSave
       field('name', t('bb.name'), nameInput, t('bb.optional')),
       h('div', { class: 'field' }, h('table', { class: 'table compact bb-years', 'data-testid': 'bb-years' },
         h('thead', null, h('tr', null, h('th', null, t('bb.year')), h('th', null, t('bb.budget')), h('th', null, t('bb.forecast')))), yearRows),
-      h('div', { class: 'bb-year-more' }, addYear(1), addYear(-1)), h('div', { class: 'help' }, t('bb.edit.amountsHelp'))),
+      h('div', { class: 'bb-year-more' }, addYear(-1), addYear(1)), h('div', { class: 'help' }, t('bb.edit.amountsHelp'))),
       facts || line?.rule ? h('details', { class: 'bb-rule', open: !!line?.rule }, h('summary', { 'data-testid': 'bb-rule' }, t('bb.rule.title')),
         h('p', { class: 'help' }, t('bb.rule.help')), field('dim', t('bb.rule.of'), dimList.el), valuesBox) : null,
       h('label', { class: 'pref-check' }, pending, h('span', null, h('b', null, t('bb.pending')), h('span', { class: 'help' }, t('bb.pendingHelp')))),

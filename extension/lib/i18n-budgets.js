@@ -191,7 +191,7 @@ export const BUDGETS_EN = Object.freeze({
   'bb.edit.budgetOf': 'Budget of {year}',
   'bb.edit.forecastOf': 'Forecast of {year}',
   'bb.edit.nextYear': 'Next year',
-  'bb.edit.yearBefore': 'Year before',
+  'bb.edit.yearBefore': 'Previous year',
   'bb.edit.amountsHelp': 'In euros excluding tax, both optional. When there is a forecast, what is left is counted from it.',
   'bb.rule.title': 'Also take POs by supplier, department…',
   'bb.rule.help': 'For POs with no link made by hand and no ID in their external reference.',
