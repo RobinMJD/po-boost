@@ -237,3 +237,38 @@ test('a link to a PO number used in two companies never opens the first one by i
   await opened('Made-up second');
   assert.deepEqual(scriptErrors, []);
 });
+
+test('a list drawn again while a row is pressed keeps the click, and is drawn after it', async () => {
+  await app.evaluate(() => { location.hash = '#orders?stage=all'; });
+  const row = app.getByTestId('talentia-table').locator('tr[data-po="97610"]').first();
+  await row.getByText('Made-up').waitFor();
+  const drawAgain = () => app.evaluate(() => window.__poBoost.noteEvents.dispatchEvent(new Event('change')));
+  const watch = () => app.evaluate(() => {
+    window.__draws = 0;
+    window.__watched?.disconnect();
+    window.__watched = new MutationObserver(() => { window.__draws += 1; });
+    window.__watched.observe(document.querySelector('[data-testid="talentia-table"]').closest('main'), { childList: true, subtree: true });
+  });
+  const draws = () => app.evaluate(() => window.__draws);
+  const press = async () => {
+    await row.getByText('Made-up').hover();
+    await app.waitForTimeout(500);
+    await watch();
+    await app.mouse.down();
+    await drawAgain();
+  };
+  await press();
+  await app.waitForTimeout(100);
+  assert.equal(await draws(), 0, 'not drawn again under the press');
+  await app.mouse.up();
+  const details = app.getByTestId('po-details');
+  await details.waitFor();
+  await until(async () => (await draws()) > 0, { what: 'drawn again after the click' });
+  await app.keyboard.press('Escape');
+  await details.waitFor({ state: 'detached' });
+  // Held: drawn after 1.5 s all the same.
+  await press();
+  await until(async () => (await draws()) > 0, { what: 'drawn during a long press' });
+  await app.mouse.up();
+  assert.deepEqual(scriptErrors, []);
+});

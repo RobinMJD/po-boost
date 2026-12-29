@@ -41,8 +41,49 @@ export function clear(el) {
 // Runs `redraw()` and gives the focus back to the control inside `root` that had it: the same element when it is drawn
 // again (a search box keeps its caret), else the one drawn in its place (same data-testid and data-tag, in the same row
 // data-po). Typing or moving with the keyboard is never interrupted by a list drawn again. While one of its lists is open
-// (ui/list-panel.js), `root` is drawn again once it closes.
-export const keepFocus = (root, redraw) => afterList(root, () => redrawKept(root, redraw), String(redraw));
+// (ui/list-panel.js), or a press is on its way, `root` is drawn again once it closes, or once the press ends.
+export const keepFocus = (root, redraw) => {
+  const key = String(redraw);
+  const draw = () => afterList(root, () => redrawKept(root, redraw), key);
+  return afterList(root, () => afterPress(root, draw, key), key);
+};
+
+// A press on its way (1.100): drawn again under it, the pressed control is replaced and its click lost. The drawing (the
+// latest one of each kind) waits for the press to end, 1.5 s at most from its start.
+const PRESS = 1500;
+let pointerDown = false;
+let pressedAt = null;
+let held = [];
+let holdTimer = 0;
+function afterPress(root, run, key) {
+  held = held.filter((x) => x.root !== root || x.key !== key);
+  const left = pressedAt == null ? 0 : pressedAt + PRESS - performance.now();
+  if (left <= 0) return run();
+  held.push({ root, run, key, shown: root.isConnected });
+  holdTimer ||= setTimeout(releaseHeld, left);
+  return undefined;
+}
+function releaseHeld() {
+  clearTimeout(holdTimer);
+  holdTimer = 0;
+  const next = held;
+  held = [];
+  // Its place may have left the page with the click.
+  for (const x of next) if (x.root.isConnected || !x.shown) x.run();
+}
+globalThis.document?.addEventListener('pointerdown', (e) => {
+  pointerDown = true;
+  if (e.isPrimary && e.button === 0) pressedAt = performance.now();
+}, true);
+for (const type of ['pointerup', 'pointercancel']) {
+  globalThis.document?.addEventListener(type, () => {
+    pointerDown = false;
+    pressedAt = null;
+    // After the click this press makes.
+    if (held.length) setTimeout(releaseHeld);
+  }, true);
+}
+
 function redrawKept(root, redraw) {
   const el = document.activeElement;
   if (!el || el === document.body || el === root || !root.contains(el)) return redraw();
@@ -118,10 +159,6 @@ export function debounce(fn, ms) {
 // A date or month field read once whole (1.93.1: each key typed saved it and drew it again under the cursor): a date
 // picked applies at once; typed, on Enter or once left for anything outside `group()`, after the click that left it.
 // `commit()` reads the fields and does nothing when they did not change.
-let pointerDown = false;
-globalThis.document?.addEventListener('pointerdown', () => { pointerDown = true; }, true);
-for (const type of ['pointerup', 'pointercancel']) globalThis.document?.addEventListener(type, () => { pointerDown = false; }, true);
-
 export function commitWhenWhole(input, commit, group = () => [input]) {
   let typing = false;
   const run = () => {
@@ -136,8 +173,13 @@ export function commitWhenWhole(input, commit, group = () => [input]) {
   input.addEventListener('change', () => { if (!typing) run(); });
   input.addEventListener('blur', (e) => {
     if (group().includes(e.relatedTarget)) return;
-    if (pointerDown) document.addEventListener('pointerup', () => setTimeout(run), { once: true, capture: true });
-    else run();
+    if (!pointerDown) { run(); return; }
+    // A press cancelled (a touch that scrolls) ends with no pointerup.
+    const done = () => {
+      for (const type of ['pointerup', 'pointercancel']) document.removeEventListener(type, done, true);
+      setTimeout(run);
+    };
+    for (const type of ['pointerup', 'pointercancel']) document.addEventListener(type, done, true);
   });
   return input;
 }
