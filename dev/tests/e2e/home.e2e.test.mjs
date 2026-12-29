@@ -276,12 +276,23 @@ test('a search without result cleared in one click; a refresh that failed said u
   await row.waitFor();
   assert.equal(await app.getByTestId('orders-filter').inputValue(), '');
 
+  // The button says "Refresh" again as soon as the read ends, read or failed: not at the next half minute.
+  const refresh = app.getByTestId('orders-refresh');
+  const readEnds = async (state) => {
+    await app.waitForFunction(() => { const b = document.querySelector('[data-testid="orders-refresh"]'); return b.dataset.busy !== '1' && !b.disabled; }, null, { timeout: 30000 });
+    await app.waitForFunction((want) => document.querySelector('[data-testid="orders-refresh"]').dataset.state === want, state, { timeout: 2000 });
+    assert.match(await refresh.innerText(), /^Refresh/);
+    assert.equal(await refresh.getAttribute('aria-busy'), 'false');
+  };
+  await refresh.click();
+  await readEnds('fresh');
   const failed = app.getByTestId('orders-refresh-failed');
   assert.equal(await failed.count(), 0);
   await mock.setScenario({ listFailures: { ENRDE: 999, ENGDE: 999 } });
   try {
-    await app.getByTestId('orders-refresh').click();
+    await refresh.click();
     await failed.waitFor({ timeout: 30000 });
+    await readEnds('fresh');
     assert.match(await failed.innerText(), /^The last refresh failed at \d\d:\d\d\.\s+Retry$/);
     assert.doesNotMatch(await app.locator('body').innerText(), /HTTP/);
     await shot('06-refresh-failed');

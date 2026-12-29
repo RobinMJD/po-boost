@@ -170,10 +170,12 @@ export function renderOrders(ctx, root) {
   const refreshIcon = h('span', { class: 'rf-icon' }, icon('refresh', { size: 16 }));
   const refreshLabel = h('span', { class: 'rf-label' }, t('or.refresh'));
   const refreshAge = h('span', { class: 'rf-age', 'data-testid': 'orders-refresh-age' });
+  const runRefresh = busyClick(() => refreshTalentia(), { quiet: true });
   const refreshBtn = h('button', {
     type: 'button', class: 'btn rf-btn', 'data-testid': 'orders-refresh', title: t('or.refreshTip'),
     // The page shows the wait (Talentia's steps): the button only waits with it.
-    onclick: busyClick(() => refreshTalentia(), { quiet: true }),
+    // Drawn again once the click's work has ended: every paint before that still finds it busy.
+    onclick: async (event) => { await runRefresh(event); if (!destroyed) enableRefresh(); },
   }, refreshIcon, h('span', { class: 'rf-text' }, refreshLabel, refreshAge));
   // The list as shown (its stage, filters and order), each PO's state as the list says it (Reports on), with the columns
   // shown or the user's own (ui/po-export.js).
@@ -1166,6 +1168,10 @@ export function renderOrders(ctx, root) {
     coverFilter.update(coveredPeople(connected() ? service.orders || [] : [], covering()).map((p) => ({ ...p, label: knownName(p.code) || p.label, login: p.label })), shownFilter().covered);
     keepFocus(marksBar, () => marksBar.replaceChildren(...[stage !== 'drafts' && local
       ? markFilters(allMarks(), shownFilter(), onMarksFilter, { marksOn: on('marks'), whose: coverFilter.el }) : null].filter(Boolean)));
+    enableRefresh();
+  }
+
+  function enableRefresh() {
     if (refreshBtn.dataset.busy !== '1') refreshBtn.disabled = !connected() || loading;
     drawRefresh();
   }
