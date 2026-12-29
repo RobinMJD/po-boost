@@ -306,7 +306,8 @@ export function numberValue(text) {
     plain = s.replace(',', '.');
   }
   const n = Number(plain);
-  return Number.isFinite(n) && Math.abs(n) < 1e15 ? String(n) : null;
+  // A number too small to be written in full ('1e-7') is refused: Talentia would keep that text.
+  return Number.isFinite(n) && Math.abs(n) < 1e15 && !String(n).includes('e') ? String(n) : null;
 }
 function dateValue(text) {
   const s = cleanValue(text);

@@ -79,6 +79,9 @@ describe('values', () => {
     assert.deepEqual(valueFor(def('project'), 'west; south ; North'), { value: 'North; South; west' });
     assert.deepEqual(valueFor({ kind: 'number' }, '1 234,5'), { value: '1234.5' });
     assert.deepEqual(valueFor({ kind: 'number' }, '1,234'), { problem: 'number' }, 'one thousand, or one and a bit');
+    // Too small to be written in full (1.100): refused, never kept as '1e-7'.
+    assert.deepEqual(valueFor({ kind: 'number' }, '0.0000001'), { problem: 'number' });
+    assert.deepEqual(valueFor({ kind: 'number' }, '0.000001'), { value: '0.000001' });
     assert.deepEqual(valueFor({ kind: 'date' }, '31/12/2026'), { value: '2026-12-31' });
     assert.deepEqual(valueFor({ kind: 'date' }, '31/02/2026'), { problem: 'date' });
     assert.deepEqual(valueFor({ kind: 'yesno' }, 'Oui'), { value: 'yes' });
