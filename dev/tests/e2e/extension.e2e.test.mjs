@@ -2029,6 +2029,7 @@ test('VDoc: signed out at first, connects through VDoc\'s own sign-in, then show
     { numeroEngagement: '95982', libelle: 'Over its category budget', statusEngagement: '8', montantEngage: 1000,
       vdoc: { budget: { global: [{ name: 'CC-TEST-1 / PRJ-TEST', budget: 500000, committed: 470000 }], categories: [{ name: '7) Honoraires', budget: 100000, committed: 104000 }] } } },
     { numeroEngagement: '95983', libelle: 'Sent long ago', statusEngagement: '2', montantEngage: 300 },
+    { numeroEngagement: '95985', libelle: 'Not in VDoc', statusEngagement: '2', montantEngage: 200, vdoc: null },
     { numeroEngagement: '95984', libelle: 'Two approval levels', statusEngagement: '8', montantEngage: 64000,
       vdoc: {
         circuit: ['Jane ROE', 'Max POE'], step: 'Validation Niveau 2', waitingFor: ['Max POE'], comments: { 1: 'OK for the first quarter' },
@@ -2072,8 +2073,11 @@ test('VDoc: signed out at first, connects through VDoc\'s own sign-in, then show
   await two.getByText(/level 2 of 2|niveau 2 sur 2/).waitFor({ timeout: 10000 });
   assert.match(await two.getByTestId('lc-who').innerText(), /Max\sPOE/);
   assert.deepEqual(await two.locator('.lc-group .lc-seg').evaluateAll((els) => els.map((e) => e.className.replace('lc-seg', '').trim())), ['done', 'current']);
-  // Approved but never shown by VDoc yet: approved, and the supplier e-mail said unknown rather than guessed.
-  assert.equal(await cell(table, '95983').getAttribute('data-phase'), 'approved');
+  // Approved but never shown by VDoc: approved, and the supplier e-mail said unknown rather than guessed.
+  assert.equal(await cell(table, '95985').getAttribute('data-phase'), 'approved');
+  // Already sent, in another group of VDoc's list than the one it showed (1.100): read too, the group put back after.
+  assert.equal(await cell(table, '95983').getAttribute('data-phase'), 'receipt');
+  assert.ok((await mockRequests()).some((r) => r.method === 'POST' && r.path === '/vdoc/navigation'), 'switched from the extension page');
   await shot(app, '21-vdoc-progress');
 
   // 95980 is approved in VDoc (as observed on PO 96001: state "Commande validée", step "Commande"), Talentia not yet:
