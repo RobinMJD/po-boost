@@ -82,6 +82,7 @@ const LEFT_OUT = {
   svcPopupPlans: SERVICE,
   budgetLines: 'taken into budgetBook, which is in the backup', budgetFile: 'taken into budgetBook, which is in the backup',
   budgetPoLines: 'taken into budgetLinks, which is in the backup',
+  vdocInvoiceRows: 'the invoices read from VDoc, read again from there',
   profileSync: COPY, profileSyncLedger: COPY, profileSyncPage: COPY, 'poBoost.profileSyncSeen': COPY,
   orgNoticeSeen: ONCE, orgPrompts: ONCE, poBoostOrgSaid: ONCE, badgeReminded: ONCE,
   orgDataOrigin: TECHNICAL, dataGeneration: TECHNICAL, badgeState: TECHNICAL, 'cx.pace2': TECHNICAL, updateWaiting: TECHNICAL, updateSnoozeUntil: TECHNICAL,
