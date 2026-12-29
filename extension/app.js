@@ -1359,17 +1359,32 @@ answerUpdateAsks({
   save: async () => { await persistDraft.flush(); },
 });
 
+// What this browser keeps couldn't be read (1.100): said, and nothing started, so nothing is saved over it.
+function showReadFailure(err) {
+  console.error(err);
+  setLanguage(navigator.language?.startsWith('fr') ? 'fr' : 'en');
+  clear(document.getElementById('content')).append(h('div', { class: 'banner bad', role: 'alert', 'data-testid': 'data-unread' }, icon('alert'),
+    h('div', { class: 'grow' }, t('err.dataUnread')),
+    h('button', { type: 'button', class: 'btn sm', 'data-testid': 'data-unread-reload', onclick: () => location.reload() }, icon('refresh', { size: 14 }), t('g.reload'))));
+}
+
 (async function boot() {
-  // The data this tab reads from now on: a reset elsewhere is then seen (showDataReset), and stale writes refused.
-  await store.adoptGeneration();
-  // The demo's sample receipt plan (1.69), for its companion: once per demo, for this month's POs.
-  if (DEMO?.plan && (await store.get(store.KEYS.companionPlan, undefined)) === undefined) await store.set(store.KEYS.companionPlan, DEMO.plan).catch(() => {});
   const { KEYS } = store;
-  const kept = await store.getMany({
-    [KEYS.settings]: { lang: navigator.language?.startsWith('fr') ? 'fr' : 'en' }, [KEYS.receiptMonths]: null, [KEYS.periods]: {}, [KEYS.receiptLocks]: {},
-    [KEYS.poUnits]: {}, [KEYS.poRates]: {}, [KEYS.poNotes]: {}, [KEYS.people]: {}, [KEYS.peopleRead]: null, [KEYS.renewHidden]: {},
-    [KEYS.companionPlan]: null, [KEYS.companyChoices]: null,
-  });
+  let kept;
+  try {
+    // The data this tab reads from now on: a reset elsewhere is then seen (showDataReset), and stale writes refused.
+    await store.adoptGeneration();
+    // The demo's sample receipt plan (1.69), for its companion: once per demo, for this month's POs.
+    if (DEMO?.plan && (await store.get(KEYS.companionPlan, undefined)) === undefined) await store.set(KEYS.companionPlan, DEMO.plan).catch(() => {});
+    kept = await store.getMany({
+      [KEYS.settings]: { lang: navigator.language?.startsWith('fr') ? 'fr' : 'en' }, [KEYS.receiptMonths]: null, [KEYS.periods]: {}, [KEYS.receiptLocks]: {},
+      [KEYS.poUnits]: {}, [KEYS.poRates]: {}, [KEYS.poNotes]: {}, [KEYS.people]: {}, [KEYS.peopleRead]: null, [KEYS.renewHidden]: {},
+      [KEYS.companionPlan]: null, [KEYS.companyChoices]: null,
+    });
+  } catch (err) {
+    showReadFailure(err);
+    return;
+  }
   ctx.settings = kept[KEYS.settings];
   ctx.receiptMonths = receiptMonthsOf(kept[KEYS.receiptMonths]);
   ctx.periods = kept[KEYS.periods];
@@ -1403,7 +1418,12 @@ answerUpdateAsks({
   followCompanies();
   setLanguage(ctx.settings.lang || 'en');
   applyFlags();
-  await loadActiveDraft();
+  try {
+    await loadActiveDraft();
+  } catch (err) {
+    showReadFailure(err);
+    return;
+  }
   ctx.route = routeFromHash();
   renderChrome();
   renderRoute();

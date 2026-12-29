@@ -445,3 +445,25 @@ test('a start (1.100): the old data is cleaned up once, after the first screen; 
   assert.equal(notes['999001|999001']?.text, 'Made-up note kept');
   assert.deepEqual(scriptErrors, []);
 });
+
+test('a start that cannot read the data kept (1.100): said, with Reload, and nothing saved over it', async () => {
+  await app.addInitScript(() => {
+    const local = globalThis.chrome?.storage?.local;
+    if (!local || !sessionStorage.getItem('failRead')) return;
+    const get = local.get.bind(local);
+    local.get = (keys, ...rest) => (Array.isArray(keys) && keys.includes('settings') ? Promise.reject(new Error('made-up read failure')) : get(keys, ...rest));
+  });
+  const read = () => app.evaluate(async () => Object.assign({}, ...await Promise.all(['settings', 'drafts', 'activeDraft'].map((k) => chrome.storage.local.get(k)))));
+  const before = await read();
+  await app.evaluate(() => sessionStorage.setItem('failRead', '1'));
+  await app.reload();
+  await app.getByTestId('data-unread').waitFor({ timeout: 10000 });
+  await app.waitForTimeout(500);
+  assert.deepEqual(await read(), before, 'nothing saved over it');
+  assert.ok(scriptErrors.some((e) => e.includes('made-up read failure')));
+  scriptErrors.splice(0);
+  await app.evaluate(() => sessionStorage.removeItem('failRead'));
+  await app.getByTestId('data-unread-reload').click();
+  await app.getByTestId('nav-orders').waitFor();
+  assert.deepEqual(scriptErrors, []);
+});
