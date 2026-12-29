@@ -141,11 +141,13 @@ export function stamp(ledger, local, { now = Date.now(), device }) {
 // `rule.removalWins`: an item both sides knew, deleted on one and changed on the other since, is deleted, whichever is newer.
 // `rule.settle(items)` (optional): the items as agreed, tidied before they are kept.
 // `written`: when this computer's last write found in the copy was made; a later one never got there.
-// Returns { items (the collection as synced now), apply ({ key: value | undefined (deleted) }: what changes here), ledger }.
+// Returns { items (the collection as synced now), apply ({ key: value | undefined (deleted) }: what changes here), ledger,
+// unsent (whether an item missing from the copy changed here since it was last in it) }.
 export function mergeCollection({ ledger = {}, values = {}, remote = {}, rule = {}, device, env = {}, written = Infinity }) {
   const items = {};
   const apply = {};
   const bases = {};
+  let unsent = false;
   const keys = new Set([...Object.keys(ledger || {}), ...Object.keys(isMap(remote) ? remote : {})]);
   for (const key of keys) {
     const e = ledger?.[key];
@@ -154,8 +156,10 @@ export function mergeCollection({ ledger = {}, values = {}, remote = {}, rule = 
     const base = e?.w > written ? e.p : e?.b;
     bases[key] = base;
     let out;
-    if (!r) out = l;
-    else if (!l) {
+    if (!r) {
+      out = l;
+      if (e && e.h !== base) unsent = true;
+    } else if (!l) {
       out = { ...versionOf(r), ...(r.z ? {} : { x: r.x }) };
       if (!r.z) apply[key] = r.x;
       else if (own(values, key)) apply[key] = undefined;
@@ -195,7 +199,7 @@ export function mergeCollection({ ledger = {}, values = {}, remote = {}, rule = 
     const toWrite = env.now && itemHash(isMap(remote?.[key]) ? remote[key] : null) !== h;
     nextLedger[key] = { ...versionOf(item), h, ...agreedOf({ b: h, ...(toWrite ? { w: env.now, p: bases[key] } : {}) }) };
   }
-  return { items: settled, apply, ledger: nextLedger };
+  return { items: settled, apply, ledger: nextLedger, unsent };
 }
 
 // Tombstones older than they are kept (`days`, a sent draft's a year), dropped (from a collection's items or ledger entries).
