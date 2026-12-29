@@ -1,6 +1,6 @@
 // Invoices (1.98), from Purchase orders: the invoices to check and the payment delays by supplier, from VDoc's invoice
 // table read once (ui/payments.js). Each tab only while its option is on (Settings & help).
-import { t, getLanguage } from '../lib/i18n.js';
+import { t, tn, getLanguage } from '../lib/i18n.js';
 import { displayNumber, todayIso } from '../lib/format.js';
 import { hrefOf, optInOn } from '../lib/features.js';
 import { DUE_SOON_DAYS, invoiceState, invoicesToCheck, supplierDelays, totalsByCurrency } from '../lib/vdoc/payments.js';
@@ -74,10 +74,16 @@ export function renderInvoices(ctx, root) {
 
   function checkPanel(rows) {
     const found = invoicesToCheck(rows, todayIso());
+    const totals = (id, list) => {
+      const sums = totalsByCurrency(list.map((x) => x.row));
+      const unread = sums.reduce((n, s) => n + s.noAmount, 0);
+      return h('span', { class: 'inv-totals', 'data-testid': `inv-${id}-total` },
+        ...sums.filter((s) => s.count > s.noAmount).map((s) => h('b', null, amountText(s.amount, s.currency))),
+        unread ? h('span', { class: 'sub', 'data-testid': `inv-${id}-no-amount` }, tn('pay.noAmount', unread)) : null);
+    };
     const card = (id, list, title) => h('div', { class: 'card inv-card', 'data-testid': `inv-${id}`, 'data-count': String(list.length) },
       h('div', { class: 'card-head' }, h('h2', null, title, ' ', h('span', { class: 'count' }, String(list.length))),
-        list.length ? h('span', { class: 'inv-totals', 'data-testid': `inv-${id}-total` },
-          ...totalsByCurrency(list.map((x) => x.row)).map((sum) => h('b', null, amountText(sum.amount, sum.currency)))) : null),
+        list.length ? totals(id, list) : null),
       list.length ? h('div', { class: 'table-scroll' }, h('table', { class: 'table compact' },
         h('thead', null, h('tr', null, h('th', null, t('pay.col.invoice')), h('th', null, t('f.supplier')), h('th', null, t('pay.col.po')),
           h('th', { class: 'num' }, t('pay.col.amount')), h('th', null, t('pay.col.state')))),
@@ -89,7 +95,8 @@ export function renderInvoices(ctx, root) {
       card('overdue', found.overdue, t('pay.overdue')),
       card('due-soon', found.dueSoon, t('pay.dueSoon', { n: DUE_SOON_DAYS })),
       card('no-po', found.noPo, t('pay.noPo')),
-    ];
+      found.unknown.length ? h('p', { class: 'help', 'data-testid': 'inv-unknown', 'data-count': String(found.unknown.length) }, tn('pay.check.unknown', found.unknown.length)) : null,
+    ].filter(Boolean);
   }
 
   function delaysPanel(rows) {

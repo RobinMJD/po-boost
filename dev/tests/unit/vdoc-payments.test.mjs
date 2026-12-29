@@ -81,6 +81,7 @@ describe("VDoc's invoice payments", () => {
     ];
     const check = invoicesToCheck(rows, '2026-03-12');
     assert.deepEqual([check.overdue, check.dueSoon, check.noPo].map((list) => list.map((x) => x.row.number)), [['A'], ['B'], ['D']]);
+    assert.deepEqual(check.unknown.map((x) => x.row.number), ['E']);
     assert.deepEqual(totalsByCurrency(rows.slice(0, 2)), [{ currency: 'EUR', amount: 100, count: 1, noAmount: 0 }, { currency: 'USD', amount: 40, count: 1, noAmount: 0 }]);
   });
 

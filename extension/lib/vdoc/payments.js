@@ -192,11 +192,14 @@ export function invoicesToCheck(rows, today) {
     overdue: withState.filter((x) => x.state.kind === 'overdue').sort(byDue),
     dueSoon: withState.filter((x) => x.state.kind === 'due' && x.state.days <= DUE_SOON_DAYS).sort(byDue),
     noPo: withState.filter((x) => !x.row.po && !x.row.stale).sort(byDue),
+    // Whether these are paid, or due, can't be told: said, so they don't just vanish from the lists.
+    unknown: withState.filter((x) => ['unknown', 'paidUnread', 'dueUnread'].includes(x.state.kind)).sort(byDue),
   };
 }
 
 // Payment dates compared with due dates, by supplier: { suppliers: [{ supplier, count, average, late }], count, left }.
-// `average`: days paid after the due date (negative: before). `left`: invoices without both dates, or paid later on.
+// `average`: days paid after the due date (negative: before). `left`: invoices without both dates (not paid yet, no due
+// date, or a date that can't be read or a payment no longer known), or paid later on.
 export function supplierDelays(rows, today) {
   const by = new Map();
   let left = 0;
