@@ -144,6 +144,9 @@ export function parseVdocInvoices(json, { poColumn, linkColumn }, origin) {
   if (!data || data.error || !Array.isArray(data.rows)) return null;
   if (!hasColumns(data, [poColumn, linkColumn])) return null;
   const pages = new Map();
+  // VDoc says it has more rows than it gave.
+  const total = Number(data.numberOfRows ?? data.definition?.numberOfRows);
+  if (total > data.rows.length) pages.partial = { got: data.rows.length, total };
   for (const row of data.rows) {
     const po = String(row?.[poColumn] ?? '').trim();
     const path = /^\d+$/.test(po) && vdocInvoicePath(row?.[linkColumn], origin);

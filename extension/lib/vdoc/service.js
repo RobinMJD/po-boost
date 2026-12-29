@@ -25,6 +25,9 @@ const RECALL_MS = 24 * 3600 * 1000;
 const MAX_KNOWN = 5000;
 // The invoices table (1.95) is one read for every PO in it: kept this long. The invoice pages tried for one PO.
 const INVOICES_MS = 30 * 60 * 1000;
+// A table that gave fewer rows than it has is read again much sooner.
+const INVOICES_PARTIAL_MS = 60 * 1000;
+const invoicesKeptMs = (partial) => (partial ? INVOICES_PARTIAL_MS : INVOICES_MS);
 const MAX_INVOICE_PAGES = 3;
 // The pause before a page VDoc showed without its content is read once more (see page()).
 const RETRY_MS = 1000;
@@ -594,16 +597,16 @@ export class VdocService extends EventTarget {
 
   // The invoices table (null without it in the organization settings): invoice page paths by PO number (`pages`) and,
   // with the payment columns, its invoices (`rows`, 1.98). One read shared by the callers, kept INVOICES_MS for the
-  // browser session; a failed one is not kept. `force`: read it now.
+  // browser session (a short one a minute), never for another VDoc user; a failed one is not kept. `force`: read it now.
   invoiceData({ force = false } = {}) {
     const source = vdocInvoices();
     if (!source) return Promise.resolve(null);
     const key = JSON.stringify([this.origin, source]);
     const last = this.invoiceRead;
-    if (last?.key === key && (!last.done || (!force && Date.now() - last.at < INVOICES_MS))) return last.data;
-    const entry = { key, at: Date.now(), data: null, done: false };
+    if (last?.key === key && (!last.done || (!force && Date.now() - last.at < invoicesKeptMs(last.partial) && !this.otherUser(last.user)))) return last.data;
+    const entry = { key, at: Date.now(), data: null, done: false, partial: null, user: '' };
     entry.data = this.loadInvoices(source, entry, force).then((data) => {
-      entry.done = true;
+      Object.assign(entry, { done: true, partial: data.partial, user: data.user });
       return data;
     }, (err) => {
       if (this.invoiceRead === entry) this.invoiceRead = null;
@@ -619,40 +622,60 @@ export class VdocService extends EventTarget {
 
   async loadInvoices(source, entry, force) {
     const kept = !force && this.kept ? await this.kept.get().catch(() => null) : null;
-    if (kept?.key === entry.key && Date.now() - kept.at < INVOICES_MS && Array.isArray(kept.pages)) {
+    if (kept?.key === entry.key && Date.now() - kept.at < invoicesKeptMs(kept.partial) && !this.otherUser(kept.user) && Array.isArray(kept.pages)) {
       entry.at = kept.at;
-      return { pages: new Map(kept.pages), rows: kept.rows || null, partial: kept.partial || null, at: kept.at };
+      return { pages: new Map(kept.pages), rows: kept.rows || null, partial: kept.partial || null, at: kept.at, user: kept.user || '' };
     }
     const { pages, rows, partial } = await this.readInvoices(source);
     const at = entry.at;
-    if (this.kept) await this.kept.set({ key: entry.key, at, pages: [...pages], rows, partial }).catch(() => {});
+    const user = this.state.user;
+    if (this.kept) await this.kept.set({ key: entry.key, at, user, pages: [...pages], rows, partial }).catch(() => {});
     // A list that did not give all its rows never replaces what was read before.
     if (rows && this.ledger && !partial) {
       await this.ledger.update((saved) => {
         const mine = this.ownPayments(saved);
-        const user = this.state.user || mine?.user;
-        return { ...mergePayments(mine, rows, at, this.paymentsTable(source)), ...(user ? { user } : {}) };
+        const known = user || mine?.user;
+        return { ...mergePayments(mine, rows, at, this.paymentsTable(source)), ...(known ? { user: known } : {}) };
       }).catch(() => {});
     }
-    return { pages, rows, partial, at };
+    return { pages, rows, partial, at, user };
   }
 
+  // A table that gives fewer rows than it has is read once more, after a moment and in its turn; the fuller answer is
+  // kept, marked when still short.
   async readInvoices(source) {
     const { scope, table, payments, ...columns } = source;
-    const body = await this.page('/vdoc/navigation/sql', { scopeURI: scope, commandId: table }, 'VDoc invoices', { accept: 'json', ajax: true });
-    const pages = parseVdocInvoices(body, columns, this.origin);
-    if (!pages) throw new TalentiaError(ErrorKind.PROTOCOL, 'VDoc did not show its invoice list as expected.', { i18n: { key: 'err.vdocInvoices' } });
-    const rows = payments ? parsePaymentRows(body, source, this.origin) : null;
-    return { pages, rows, partial: rows?.partial || null };
+    const read = async () => {
+      const body = await this.page('/vdoc/navigation/sql', { scopeURI: scope, commandId: table }, 'VDoc invoices', { accept: 'json', ajax: true });
+      const pages = parseVdocInvoices(body, columns, this.origin);
+      if (!pages) throw new TalentiaError(ErrorKind.PROTOCOL, 'VDoc did not show its invoice list as expected.', { i18n: { key: 'err.vdocInvoices' } });
+      const rows = payments ? parsePaymentRows(body, source, this.origin) : null;
+      return { pages, rows, partial: pages.partial || null };
+    };
+    const first = await read();
+    if (!first.partial) return first;
+    await new Promise((resolve) => { setTimeout(resolve, this.retryMs); });
+    try {
+      const again = await inTurn(read, { first: true });
+      return (again.partial?.got ?? Infinity) >= first.partial.got ? again : first;
+    } catch (err) {
+      if (err?.kind === ErrorKind.SIGNED_OUT) throw err;
+      return first;
+    }
   }
 
   paymentsTable({ scope, table }) {
     return JSON.stringify([this.origin, scope, table]);
   }
 
-  // Saved invoices read by another VDoc account (a browser profile can be shared) are not this one's.
+  // Both accounts known and different: a browser profile can be shared.
+  otherUser(user) {
+    return !!user && !!this.state.user && !samePerson(user, this.state.user);
+  }
+
+  // Saved invoices read by another VDoc account are not this one's.
   ownPayments(saved) {
-    return saved?.user && this.state.user && !samePerson(saved.user, this.state.user) ? null : saved;
+    return this.otherUser(saved?.user) ? null : saved;
   }
 
   // The invoices read before, kept on this device: { readAt, rows } (see savedRows), or null. No request to VDoc.

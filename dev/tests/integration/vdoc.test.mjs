@@ -465,6 +465,91 @@ describe('VdocService', () => {
     }
   });
 
+  // VDoc's invoice table giving one row only, though it says it has two, for the first `short` answers.
+  function shortTable(short) {
+    const inner = createCookieFetch().fetch;
+    const seen = { sql: 0 };
+    const fetchImpl = async (url, init) => {
+      const res = await inner(url, init);
+      if (!String(url).includes('/vdoc/navigation/sql')) return res;
+      seen.sql += 1;
+      if (seen.sql > short) return res;
+      const body = await res.json();
+      return new Response(JSON.stringify({ ...body, numberOfRows: body.rows.length, rows: body.rows.slice(0, 1) }),
+        { status: 200, headers: { 'content-type': 'application/json' } });
+    };
+    return { fetchImpl, seen };
+  }
+
+  it('reads a short invoice table once more, and keeps one still short a minute only (1.100)', async () => {
+    find('96002').invoices = [{ number: 'INV-TEST-1', piece: '600001', amount: 100 }, { number: 'INV-TEST-2', piece: '600002', amount: 20 }];
+    const org = mockOrganization(mock.url, { invoices: true }).vdoc;
+    let stored;
+    const kept = { get: async () => structuredClone(stored), set: async (value) => { stored = structuredClone(value); } };
+    const service = (fetchImpl) => {
+      const vdoc = new VdocService({ baseUrl: mock.url, fetchImpl, known: memoryKnown(), kept });
+      vdoc.retryMs = 1;
+      return vdoc;
+    };
+    try {
+      setVdocSettings(org);
+      const once = shortTable(1);
+      const read = await service(once.fetchImpl).readPayments();
+      assert.deepEqual([once.seen.sql, read.rows.filter((r) => r.po === '96002').length, read.partial], [2, 2, undefined]);
+      stored = undefined;
+      const always = shortTable(Infinity);
+      const vdoc = service(always.fetchImpl);
+      const [first, second] = await Promise.all([vdoc.readPayments(), vdoc.readPayments()]);
+      assert.equal(always.seen.sql, 2, 'one more read, shared by the callers');
+      assert.ok(first.partial && second.partial);
+      await service(always.fetchImpl).readPayments();
+      assert.equal(always.seen.sql, 2, 'kept for the moment');
+      stored.at -= 2 * 60 * 1000;
+      assert.ok((await service(always.fetchImpl).readPayments()).partial);
+      assert.equal(always.seen.sql, 4, 'asked again after a minute');
+      // Without the payment columns: the invoice pages only.
+      setVdocSettings({ ...org, invoices: { ...org.invoices, payments: undefined } });
+      stored = undefined;
+      const links = shortTable(1);
+      assert.equal((await service(links.fetchImpl).invoiceTable()).get('96002').length, 2);
+      assert.equal(links.seen.sql, 2);
+    } finally {
+      setVdocSettings(mockOrganization(mock.url).vdoc);
+    }
+  });
+
+  it('drops the invoices kept for the browser session when another VDoc user is known (1.100)', async () => {
+    find('96002').invoices = [{ number: 'INV-TEST-1', piece: '600001', amount: 100 }];
+    let stored;
+    const kept = { get: async () => structuredClone(stored), set: async (value) => { stored = structuredClone(value); } };
+    const service = (user) => {
+      const vdoc = new VdocService({ baseUrl: mock.url, fetchImpl: createCookieFetch().fetch, known: memoryKnown(), kept });
+      vdoc.state.user = user;
+      return vdoc;
+    };
+    try {
+      setVdocSettings(mockOrganization(mock.url, { invoices: true }).vdoc);
+      const vdoc = service('Ada Example');
+      let from = mock.state.requests.length;
+      await vdoc.readPayments();
+      await service('').readPayments();
+      await service('Ada Example').readPayments();
+      assert.equal(sqlReads(from), 1, 'the same user, or one not known yet: the kept copy');
+      from = mock.state.requests.length;
+      await service('Bob Example').readPayments();
+      assert.equal(sqlReads(from), 1, 'another account: read again');
+      from = mock.state.requests.length;
+      vdoc.state.user = 'Bob Example';
+      await vdoc.readPayments();
+      assert.equal(sqlReads(from), 0, 'the copy read for Bob');
+      vdoc.state.user = 'Cyd Example';
+      await vdoc.readPayments();
+      assert.equal(sqlReads(from), 1);
+    } finally {
+      setVdocSettings(mockOrganization(mock.url).vdoc);
+    }
+  });
+
   // A fetch that answers after a moment (or as `answer` says), noting what was asked at the same time.
   function slowFetch(answer = async () => null) {
     const inner = createCookieFetch().fetch;
