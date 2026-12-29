@@ -255,6 +255,8 @@ async function reconcileServices() {
   const kept = new Set(ours.map((r) => r.id).filter((id) => !stale.includes(id)));
   const add = [...wanted.values()].filter((r) => !kept.has(r.id));
   if (add.length) await chrome.scripting.registerContentScripts(add);
+  // Without a service, and none left to clear: the tabs stay untouched.
+  if (!services.length && !ours.length) return;
   // The popup on the tabs of those services, none elsewhere.
   const tabs = await chrome.tabs.query({});
   for (const tab of tabs) await popupFor(tab, services);
@@ -267,6 +269,8 @@ async function popupFor(tab, services = null) {
     origin = tab.url ? new URL(tab.url).origin : '';
   } catch { origin = ''; }
   const list = services || (await allowedServices()).services;
+  // A tab event without a service: nothing to set (a removed one's tabs are cleared by reconcileServices).
+  if (!services && !list.length) return;
   const on = !!origin && list.some((s) => s.origin === origin);
   await chrome.action.setPopup({ tabId: tab.id, popup: on ? 'popup.html' : '' }).catch(() => {});
 }
@@ -276,16 +280,26 @@ chrome.tabs.onUpdated.addListener((tabId, change, tab) => {
 chrome.tabs.onActivated.addListener(({ tabId }) => {
   chrome.tabs.get(tabId).then((tab) => popupFor(tab), () => {});
 });
+// Tabs speak at the same time: each read, change and write of the session's maps takes its turn, and only that.
+let turns = Promise.resolve();
+function inTurn(work) {
+  const run = turns.then(work);
+  turns = run.catch(() => {});
+  return run;
+}
 chrome.tabs.onRemoved.addListener(async (tabId) => {
-  const { [TABS_KEY]: tabs = {}, [READY_KEY]: ready = {}, [BUSY_KEY]: busy = null } = await session.get([TABS_KEY, READY_KEY, BUSY_KEY]).catch(() => ({}));
-  if (tabs[tabId]) {
-    delete tabs[tabId];
-    await session.set({ [TABS_KEY]: tabs }).catch(() => {});
-  }
-  if (ready[tabId]) {
-    delete ready[tabId];
-    await session.set({ [READY_KEY]: ready }).catch(() => {});
-  }
+  const busy = await inTurn(async () => {
+    const { [TABS_KEY]: tabs = {}, [READY_KEY]: ready = {} } = await session.get([TABS_KEY, READY_KEY]).catch(() => ({}));
+    if (tabs[tabId]) {
+      delete tabs[tabId];
+      await session.set({ [TABS_KEY]: tabs }).catch(() => {});
+    }
+    if (ready[tabId]) {
+      delete ready[tabId];
+      await session.set({ [READY_KEY]: ready }).catch(() => {});
+    }
+    return lastOffer();
+  });
   // PO Boost's tab closed during an offer's review: the offer is over (said canceled to its page).
   if (busy && busy.appTabId === tabId) await endOffer(busy.id, { status: 'cancelled', summary: '' });
 });
@@ -312,18 +326,30 @@ async function offerTab(busy) {
 const toOfferTab = (busy, msg) => chrome.tabs.sendMessage(busy.tabId, { ...msg, origin: busy.origin, nonce: busy.nonce, action: busy.action }, { frameId: 0, ...(busy.documentId ? { documentId: busy.documentId } : {}) }).catch(() => {});
 // An offer's result, back to its page. Late too (1.82: its page takes it while open), unless another offer started since.
 async function endOffer(requestId, { status, summary }) {
-  const busy = await lastOffer();
-  if (!busy || busy.id !== requestId) return;
-  await session.remove(BUSY_KEY).catch(() => {});
-  if (await offerTab(busy)) await toOfferTab(busy, { kind: 'svc-result', status, summary });
+  const busy = await inTurn(async () => {
+    const last = await lastOffer();
+    if (!last || last.id !== requestId) return null;
+    await session.remove(BUSY_KEY).catch(() => {});
+    return last;
+  });
+  if (busy && (await offerTab(busy))) await toOfferTab(busy, { kind: 'svc-result', status, summary });
 }
 // PO Boost's tab still works on the offer (1.82): kept; its page told so (`progress`) every 30 s at most.
 async function offerProgress(msg) {
-  const beat = offerBeat(await lastOffer(), msg);
-  if (!beat) return;
-  await session.set({ [BUSY_KEY]: beat.busy }).catch(() => {});
-  if (beat.progress && (await offerTab(beat.busy))) await toOfferTab(beat.busy, { kind: 'svc-progress', ...beat.progress });
+  const beat = await inTurn(async () => {
+    const next = offerBeat(await lastOffer(), msg);
+    if (next) await session.set({ [BUSY_KEY]: next.busy }).catch(() => {});
+    return next;
+  });
+  if (beat?.progress && (await offerTab(beat.busy))) await toOfferTab(beat.busy, { kind: 'svc-progress', ...beat.progress });
 }
+// The offer still the latest one changed (or removed, with none given), if it is.
+const changeOffer = (id, change) => inTurn(async () => {
+  const last = await lastOffer();
+  if (last?.id !== id) return;
+  if (change) await session.set({ [BUSY_KEY]: { ...last, ...change } });
+  else await session.remove(BUSY_KEY);
+});
 
 // A request for PO Boost's page (an offer, a popup's action): kept for its tab, which takes it (ui/service-actions.js).
 async function handOver(request) {
@@ -343,25 +369,29 @@ async function fromPage(msg, sender) {
   // PO Boost's page script started on the service's tab (1.77.1): PO Boost's own requests may go there (its document,
   // the latest first); a dialog waiting for the service tries again. Nothing a page can trigger changes with it.
   if (msg.kind === 'svc-ready') {
-    const { [READY_KEY]: ready = {} } = await session.get(READY_KEY).catch(() => ({}));
-    ready[tabId] = { service: service.id, origin, at: Date.now(), ...(typeof sender.documentId === 'string' ? { documentId: sender.documentId } : {}) };
-    await session.set({ [READY_KEY]: ready });
+    await inTurn(async () => {
+      const { [READY_KEY]: ready = {} } = await session.get(READY_KEY).catch(() => ({}));
+      ready[tabId] = { service: service.id, origin, at: Date.now(), ...(typeof sender.documentId === 'string' ? { documentId: sender.documentId } : {}) };
+      await session.set({ [READY_KEY]: ready });
+    });
     tellReady(service, tabId);
     return { ok: true };
   }
   if (msg.kind === 'svc-hello') {
     if (typeof msg.nonce !== 'string' || !/^[A-Za-z0-9_-]{8,128}$/.test(msg.nonce)) return null;
-    const { [TABS_KEY]: tabs = {} } = await session.get(TABS_KEY).catch(() => ({}));
-    // The document that said hello (Chromium 106+, no permission needed): PO Boost's requests go to that one only. Its
-    // context (1.76, checked: contextOf), the latest one of that tab and page, for the popup.
-    tabs[tabId] = {
-      // Its page's address (1.76.1: origin, path and query, no fragment): the context holds for that page only. The page
-      // script's own address now (the sender's stays the document's first after an in-app navigation), on the sender's
-      // origin only.
-      nonce: msg.nonce, service: service.id, origin, at: Date.now(), context: contextOf(msg.context), url: helloUrl(msg.url, sender.url),
-      ...(typeof sender.documentId === 'string' ? { documentId: sender.documentId } : {}),
-    };
-    await session.set({ [TABS_KEY]: tabs });
+    await inTurn(async () => {
+      const { [TABS_KEY]: tabs = {} } = await session.get(TABS_KEY).catch(() => ({}));
+      // The document that said hello (Chromium 106+, no permission needed): PO Boost's requests go to that one only. Its
+      // context (1.76, checked: contextOf), the latest one of that tab and page, for the popup.
+      tabs[tabId] = {
+        // Its page's address (1.76.1: origin, path and query, no fragment): the context holds for that page only. The
+        // page script's own address now (the sender's stays the document's first after an in-app navigation), on the
+        // sender's origin only.
+        nonce: msg.nonce, service: service.id, origin, at: Date.now(), context: contextOf(msg.context), url: helloUrl(msg.url, sender.url),
+        ...(typeof sender.documentId === 'string' ? { documentId: sender.documentId } : {}),
+      };
+      await session.set({ [TABS_KEY]: tabs });
+    });
     tellReady(service, tabId);
     // The channel answered only when the service may hand pages over.
     return allows(service, 'pageHandoff') ? { ok: true, version: chrome.runtime.getManifest().version } : null;
@@ -369,8 +399,8 @@ async function fromPage(msg, sender) {
   if (!allows(service, 'pageHandoff')) return null;
   // An offer: the nonce this tab's hello gave, an action the service may do (and its manifest offers, once confirmed),
   // five a minute at most, one at a time.
-  const { [TABS_KEY]: tabs = {}, [RATES_KEY]: rates = {}, [MANIFESTS_KEY]: manifests = {} } = {
-    ...(await session.get([TABS_KEY, RATES_KEY]).catch(() => ({}))), ...(await chrome.storage.local.get(MANIFESTS_KEY).catch(() => ({}))),
+  const { [TABS_KEY]: tabs = {}, [MANIFESTS_KEY]: manifests = {} } = {
+    ...(await session.get(TABS_KEY).catch(() => ({}))), ...(await chrome.storage.local.get(MANIFESTS_KEY).catch(() => ({}))),
   };
   const known = tabs[tabId];
   if (!known || known.service !== service.id || known.nonce !== msg.nonce) return null;
@@ -379,18 +409,31 @@ async function fromPage(msg, sender) {
   if (!allows(service, FEATURE_OF[offer.action])) return { status: 'failed', summary: 'not allowed' };
   const confirmed = manifests[service.id]?.raw;
   if (confirmed && !confirmedKinds(confirmed).includes(offer.action)) return { status: 'failed', summary: 'not offered' };
-  const rate = rateCheck(rates[tabId]);
-  rates[tabId] = rate.times;
-  await session.set({ [RATES_KEY]: rates });
-  if (!rate.ok) return { status: 'failed', summary: 'rate' };
-  if (await busyNow()) return { status: 'failed', summary: 'busy' };
   const id = `of_${messageId()}`;
+  // Counted, checked and reserved in one turn: of two offers at once, one goes on.
+  const refused = await inTurn(async () => {
+    const { [RATES_KEY]: rates = {} } = await session.get(RATES_KEY).catch(() => ({}));
+    const rate = rateCheck(rates[tabId]);
+    rates[tabId] = rate.times;
+    await session.set({ [RATES_KEY]: rates });
+    if (!rate.ok) return 'rate';
+    if (await busyNow()) return 'busy';
+    await session.set({ [BUSY_KEY]: { id, tabId, nonce: msg.nonce, action: offer.action, appTabId: null, service: service.id, origin: service.origin, documentId: known.documentId || null, at: Date.now() } });
+    return '';
+  });
+  if (refused) return { status: 'failed', summary: refused };
   // Its scope (1.76): what the page offered (a person, a PO, a line), with the person's name the page gave as context.
   const label = offer.scope?.personId && known.context?.kind === 'person' && known.context.personId === offer.scope.personId ? known.context.personName : null;
   // A person's POs (1.82, a scoped snapshot): only those that tab's hello gave for that very person (10 at most).
   const pos = offer.scope?.personId && known.context?.kind === 'person' && known.context.personId === offer.scope.personId ? known.context.pos || [] : null;
-  const appTabId = await handOver({ id, action: offer.action, month: offer.month || null, scope: offer.scope || null, label, ...(pos ? { pos } : {}), service: service.id, tabId, offer: true });
-  await session.set({ [BUSY_KEY]: { id, tabId, nonce: msg.nonce, action: offer.action, appTabId, service: service.id, origin: service.origin, documentId: known.documentId || null, at: Date.now() } });
+  let appTabId;
+  try {
+    appTabId = await handOver({ id, action: offer.action, month: offer.month || null, scope: offer.scope || null, label, ...(pos ? { pos } : {}), service: service.id, tabId, offer: true });
+  } catch (e) {
+    await changeOffer(id, null);
+    throw e;
+  }
+  await changeOffer(id, { appTabId });
   return { status: 'opened' };
 }
 // PO Boost's pages told a service's tab is ready (a waiting dialog tries again): the service's id only.

@@ -1,0 +1,106 @@
+// The service worker (extension/background.js) against a fake browser whose storage answers later, as the real one does:
+// what tabs of a connected service say at the same time, and what tab events cost without a service.
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+
+import { parseOrgSettings, ORG_KEY } from '../../../extension/lib/org-config.js';
+import { TABS_KEY, READY_KEY, BUSY_KEY } from '../../../extension/lib/service-state.js';
+
+const ORIGIN = 'https://tracker.example.com';
+const ID = 'abcdefghijklmnop';
+const org = parseOrgSettings({
+  version: 2, revision: 1, talentia: { url: 'https://acme.finance.talentiacloud.com', signInName: 'acme' }, vdoc: null,
+  services: [{
+    id: 'example-tracker', name: { en: 'Example tracker', fr: 'Suivi exemple' }, origin: ORIGIN, manifest: '/api/po-boost/v1/manifest',
+    channel: 'companion/1', auth: 'session', features: { pageHandoff: 'allow', receivePlan: 'allow', peopleNames: 'deny' }, scope: { companies: ['999001'], suppliers: ['F000001'] },
+  }],
+}).settings;
+
+const later = () => new Promise((resolve) => setImmediate(resolve));
+const event = () => {
+  const fns = [];
+  return { addListener: (fn) => fns.push(fn), fire: (...args) => fns.map((fn) => fn(...args)), fns };
+};
+function area(data) {
+  return {
+    get: async (keys) => {
+      await later();
+      const list = keys == null ? Object.keys(data) : [].concat(keys);
+      return structuredClone(Object.fromEntries(list.filter((k) => k in data).map((k) => [k, data[k]])));
+    },
+    set: async (updates) => { await later(); Object.assign(data, structuredClone(updates)); },
+    remove: async (keys) => { await later(); for (const k of [].concat(keys)) delete data[k]; },
+  };
+}
+
+let loads = 0;
+// The worker started again on its own fake browser: `saved` in local storage, `registered` page scripts, open `tabs`.
+async function startWorker({ saved = {}, registered = [], tabs = [] } = {}) {
+  const local = structuredClone(saved);
+  const session = {};
+  const calls = { query: 0, setPopup: [] };
+  const events = { onMessage: event(), onActivated: event(), onRemoved: event() };
+  let scripts = registered;
+  globalThis.chrome = {
+    runtime: {
+      id: ID, getURL: (path) => `chrome-extension://${ID}/${path}`, getManifest: () => ({ version: '1.100.0' }), getContexts: async () => [], sendMessage: async () => {},
+      onMessage: events.onMessage, onInstalled: event(), onStartup: event(), onUpdateAvailable: event(), reload: () => {},
+    },
+    storage: { local: area(local), session: area(session), sync: area({}), managed: { get: async () => ({}) }, onChanged: event() },
+    action: { onClicked: event(), setPopup: async (p) => { calls.setPopup.push(p); }, setTitle: async () => {}, setBadgeText: async () => {}, setIcon: async () => {} },
+    tabs: {
+      onUpdated: event(), onActivated: events.onActivated, onRemoved: events.onRemoved, query: async () => { calls.query += 1; return tabs; },
+      get: async (id) => tabs.find((t) => t.id === id), create: async () => ({ id: 500 }), update: async () => {}, sendMessage: async () => {},
+    },
+    windows: { update: async () => {} },
+    scripting: {
+      getRegisteredContentScripts: async () => scripts,
+      registerContentScripts: async (add) => { scripts = [...scripts, ...add]; },
+      unregisterContentScripts: async ({ ids }) => { scripts = scripts.filter((s) => !ids.includes(s.id)); },
+    },
+    permissions: { contains: async () => true, onAdded: event(), onRemoved: event() },
+    alarms: { create: async () => {}, clear: async () => {}, onAlarm: event() },
+    declarativeNetRequest: { updateDynamicRules: async () => {} },
+    management: { getSelf: async () => ({ installType: 'normal' }) },
+    i18n: { getMessage: () => 'PO Boost' },
+  };
+  loads += 1;
+  await import(`../../../extension/background.js?worker=${loads}`);
+  await settle();
+  const fromTab = (tabId, msg) => new Promise((resolve) => {
+    const sender = { id: ID, url: `${ORIGIN}/months`, tab: { id: tabId }, frameId: 0 };
+    if (!events.onMessage.fns[0](msg, sender, resolve)) resolve(undefined);
+  });
+  return { local, session, calls, events, fromTab };
+}
+async function settle() {
+  for (let i = 0; i < 100; i += 1) await later();
+}
+const hello = (tabId) => ({ kind: 'svc-hello', nonce: `nonce-${tabId}-abcdefgh`, url: `${ORIGIN}/months` });
+
+describe('the worker and a service\'s tabs', () => {
+  const saved = { [ORG_KEY]: org };
+
+  it('keeps every tab that says hello at the same time, and takes one offer at a time', async () => {
+    const w = await startWorker({ saved });
+    await Promise.all([1, 2, 3].map((id) => w.fromTab(id, hello(id))));
+    await Promise.all([1, 2, 3].map((id) => w.fromTab(id, { kind: 'svc-ready' })));
+    assert.deepEqual(Object.keys(w.session[TABS_KEY]).sort(), ['1', '2', '3']);
+    assert.deepEqual(Object.keys(w.session[READY_KEY]).sort(), ['1', '2', '3']);
+    const offer = (tabId) => w.fromTab(tabId, { kind: 'svc-offer', nonce: hello(tabId).nonce, payload: { action: 'reviewPlan' } });
+    const answers = await Promise.all([offer(1), offer(2)]);
+    assert.deepEqual(answers.map((a) => a.summary || a.status).sort(), ['busy', 'opened']);
+    assert.equal(w.session[BUSY_KEY].appTabId, 500);
+  });
+
+  it('does nothing on tab events without a service, and still clears the popup of one removed', async () => {
+    const tabs = [{ id: 1, url: `${ORIGIN}/months` }, { id: 2, url: 'https://example.com/' }];
+    const none = await startWorker({ tabs });
+    none.events.onActivated.fire({ tabId: 1 });
+    await settle();
+    assert.deepEqual([none.calls.query, none.calls.setPopup.length], [0, 0]);
+    // The page script of a service no longer there: its tabs' popup cleared once.
+    const removed = await startWorker({ tabs, registered: [{ id: 'svc-example-tracker', matches: [`${ORIGIN}/*`] }] });
+    assert.deepEqual(removed.calls.setPopup, [{ tabId: 1, popup: '' }, { tabId: 2, popup: '' }]);
+  });
+});
