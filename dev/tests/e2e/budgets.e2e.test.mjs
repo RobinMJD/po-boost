@@ -385,10 +385,17 @@ test('Reports: the budget lines, their POs and those to link, as the page counts
   assert.deepEqual(scriptErrors, []);
 });
 
+// Line descriptions are only carried when ticked.
+async function copyWithDescriptions() {
+  await id('po-details').getByText('New PO from this one').click();
+  await id('carry-detail-description').check();
+  await id('carry-create').click();
+}
+
 test('a new PO: the line picked goes in the external reference, before the item\'s name; the review says what it brings the line to', async () => {
   await goTo('orders');
   await poRow('95977').getByTestId('po-open').click({ timeout: 30000 });
-  await id('po-details').getByText('New PO from this one').click();
+  await copyWithDescriptions();
   // It opens on the step that lacks something: the date, never filled in for the user.
   await id('realizationDate').fill(localDay());
   await id('wizard-step-lines').click();
@@ -422,7 +429,7 @@ test('a company picked in the Finance filter: a budget line has the same figures
     const entry = id('po-details').locator('[data-testid="po-budget-entry"][data-id="BL-00011"]');
     await until(async () => /left|over/.test(await entry.innerText()), { what: 'what is left, on the PO page' });
     page.po = await entry.innerText();
-    await id('po-details').getByText('New PO from this one').click();
+    await copyWithDescriptions();
     await id('realizationDate').fill(localDay());
     await id('wizard-step-lines').click();
     await id('lines-split-year').click({ timeout: 20000 });
