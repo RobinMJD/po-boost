@@ -369,7 +369,14 @@ export function endOf(f) {
   return f.received >= f.amount - 0.005 ? { how: 'received', on: f.lastReceipt } : { how: '', on: '' };
 }
 
+// Worked out once per fact (facts are made anew by each insights() call): a report groups them several times over.
+const spansSeen = new WeakMap();
 export function leadTimesOf(f) {
+  let spans = spansSeen.get(f);
+  if (!spans) spansSeen.set(f, (spans = spansOf(f)));
+  return spans;
+}
+function spansOf(f) {
   const span = (from, to, kind) => {
     if (!isDay(from) || !isDay(to)) return null;
     const d = daysBetween(from, to);

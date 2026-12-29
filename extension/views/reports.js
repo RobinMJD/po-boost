@@ -57,7 +57,8 @@ export function reportsData(ctx, { ledger, scope, period, state = 'all' }) {
   const data = insights(ledger, { today, scope, period, fyStart: prefs.fyStart, company, state, compare: true, dormantMonths: prefs.dormantMonths, also });
   const lines = ctx.budgets.active ? ctx.budgets.book.lines : [];
   const budgets = lines.length ? budgetYearsOf(ctx, data.range).map((fy) => ctx.budgets.view(ledger, { fy })) : [];
-  const yearFacts = insights(ledger, { today, scope, period: 'fy', fyStart: prefs.fyStart, company, also }).facts;
+  // As the page opens, the same POs as `data`'s: not worked out twice.
+  const yearFacts = period === 'fy' && state === 'all' ? data.facts : insights(ledger, { today, scope, period: 'fy', fyStart: prefs.fyStart, company, also }).facts;
   const options = {
     facts: data.facts, budgets, lines, months: data.months.map((m) => m.month), fyStart: prefs.fyStart, alertPct: prefs.alertPct, today,
     compare: data.compare, dormant: data.dormant, yearFacts, everyCompany: financePicks(ctx).length > 0,
