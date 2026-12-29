@@ -146,7 +146,10 @@ export function ring({ parts, center, sub, label, valueLabel, full }) {
     svg.append(part);
     at += len;
   }
-  svg.append(s('text', { x: 70, y: 70, class: 'ring-center', 'text-anchor': 'middle' }, center),
-    s('text', { x: 70, y: 88, class: 'ring-sub', 'text-anchor': 'middle' }, sub));
+  // A long line under the figure takes two: on one, it would run over the ring.
+  const cut = String(sub).length > 12 ? String(sub).lastIndexOf(' ') : -1;
+  const subs = cut > 0 ? [String(sub).slice(0, cut + 1), String(sub).slice(cut + 1)] : [sub];
+  svg.append(s('text', { x: 70, y: subs.length > 1 ? 66 : 70, class: 'ring-center', 'text-anchor': 'middle' }, center),
+    s('text', { x: 70, y: subs.length > 1 ? 82 : 88, class: 'ring-sub', 'text-anchor': 'middle' }, ...subs.map((x, i) => s('tspan', { x: 70, dy: i ? 13 : 0 }, x))));
   return h('figure', { class: 'ring-fig' }, svg, srTable(label, ['', valueLabel], shown.map((p) => [p.label, full(p.value)])));
 }

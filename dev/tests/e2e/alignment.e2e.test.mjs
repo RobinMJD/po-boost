@@ -147,5 +147,68 @@ test('a wide table fades on the side where there is more', async () => {
   await table.evaluate((e) => { e.scrollLeft = 9999; });
   await settled();
   assert.deepEqual(await cue(), ['32px', '0px']);
+});
+
+test('the figures of a row are on the same line, whatever the length of their names', async () => {
+  const uneven = (sel) => app.evaluate((q) => {
+    const rows = new Map();
+    for (const tile of document.querySelectorAll(q)) {
+      if (!tile.getClientRects().length) continue;
+      const row = Math.round(tile.getBoundingClientRect().top);
+      rows.set(row, [...(rows.get(row) || []), Math.round(tile.querySelector('.tile-num').getBoundingClientRect().top)]);
+    }
+    return { rows: rows.size, off: [...rows.values()].filter((tops) => Math.max(...tops) - Math.min(...tops) > 1) };
+  }, sel);
+  await size(1440);
+  for (const [route, ready, sel] of [['#home', 'nav-home', '.home-tiles .tile'], ['#budgets', 'nav-budgets', '.bl-kpi']]) {
+    await go(route, ready);
+    await app.locator(sel).first().waitFor();
+    await settled();
+    const r = await uneven(sel);
+    assert.ok(r.rows > 0, route);
+    assert.deepEqual(r.off, [], route);
+  }
+});
+
+test('Orders: the bar of the ticked POs stays under the top bar; the row\'s buttons keep an edge while the list scrolls sideways', async () => {
+  await size(1000, 600);
+  await go('#orders?stage=active', 'talentia-table');
+  await app.getByTestId('select-row').first().check();
+  await app.getByTestId('bulk-bar').waitFor();
+  await app.evaluate(() => window.scrollTo(0, document.querySelector('.orders-table').getBoundingClientRect().top + window.scrollY));
+  await settled();
+  const at = await app.evaluate(() => {
+    const [bar, top] = [document.querySelector('.bulk-bar').getBoundingClientRect(), document.getElementById('topbar').getBoundingClientRect()];
+    return { scrolled: window.scrollY > 200, gap: bar.top - top.bottom };
+  });
+  assert.equal(at.scrolled, true);
+  assert.ok(Math.abs(at.gap - 8) <= 1, `gap ${at.gap}`);
+  const edge = () => app.evaluate(() => {
+    const c = getComputedStyle(document.querySelector('.orders-table td.actions'), '::before');
+    return c.content !== 'none' && c.backgroundImage !== 'none' && c.opacity !== '0';
+  });
+  assert.equal(await edge(), true);
+  await app.locator('.table-scroll:has(> .orders-table)').evaluate((e) => { e.scrollLeft = 9999; });
+  await settled();
+  assert.equal(await edge(), false, 'nothing more under it');
+  await app.getByTestId('select-row').first().uncheck();
+});
+
+test('narrow windows: no page scrolls sideways, the search and the Demo chip are in view', async () => {
+  for (const width of [420, 320]) {
+    await size(width, 900);
+    for (const [route, ready] of [['#home', 'nav-home'], ['#orders?stage=active', 'talentia-table'], ['#team', 'team-person-open'], ['#overview', 'ov-leadtimes'], ['#attributes', 'nav-attributes'], ['#settings?tab=data', 'settings-tab-data']]) {
+      await go(route, ready);
+      await settled();
+      const r = await app.evaluate(() => ({
+        extra: document.documentElement.scrollWidth - window.innerWidth,
+        out: ['palette-open', 'demo-chip'].filter((id) => {
+          const b = document.querySelector(`[data-testid="${id}"]`)?.getBoundingClientRect();
+          return !b || b.left < 0 || b.right > window.innerWidth;
+        }),
+      }));
+      assert.deepEqual(r, { extra: 0, out: [] }, `${route} at ${width}`);
+    }
+  }
   assert.deepEqual(errors, []);
 });

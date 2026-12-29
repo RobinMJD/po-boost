@@ -354,12 +354,13 @@ export function renderOrders(ctx, root) {
   const headEl = h('div', { class: 'orders-head' }, titleEl, tabsEl, headActions);
   root.append(headEl, toolbar, foundEl, filterRow, advancedRow, notices, vdocBanner, bulkEl, body);
 
-  // The title and the stages on one line: when they would not fit, the stages lose their icons. (New purchase order is
-  // the menu's, and VDoc is a PO's link: 1.35.)
+  // The title and the stages on one line; the stages' icons only where the widest actions fit beside them too (1.98):
+  // decided by the width alone, never by the actions of the stage shown, so the stages keep their place from one to the
+  // next. (New purchase order is the menu's, and VDoc is a PO's link: 1.35.)
+  const ICONS_FROM = 1440;
   const fitHead = () => {
     if (!headEl.isConnected) return;
-    headEl.classList.remove('tight');
-    if (tabsEl.getBoundingClientRect().top > titleEl.getBoundingClientRect().top + 4) headEl.classList.add('tight');
+    headEl.classList.toggle('tight', headEl.clientWidth < ICONS_FROM);
     // Receive this month (1.66): its count alone beside the stages when its words would put it on a line of its own;
     // Refresh (1.74) gives way first: its age, then its word (an icon, named on hover).
     const label = receiveMonthBtn.lastChild;
@@ -368,12 +369,10 @@ export function renderOrders(ctx, root) {
     refreshBtn.classList.remove('rf-short', 'rf-icon-only');
     planImport?.classList.remove('compact');
     invoicesBtn?.classList.remove('compact');
-    // In turn, until they fit beside the stages: the stages' icons, Refresh's age (then in its tooltip), Receive this
-    // month's words, Import receipt plan's words (then its tooltip), Invoices' word, Refresh's word. Still on a line of
-    // their own:
+    // In turn, until they fit beside the stages: Refresh's age (then in its tooltip), Receive this month's words,
+    // Import receipt plan's words (then its tooltip), Invoices' word, Refresh's word. Still on a line of their own:
     // Refresh keeps its word there.
     const wraps = () => headActions.getBoundingClientRect().top > tabsEl.getBoundingClientRect().top + 4;
-    if (wraps()) headEl.classList.add('tight');
     if (wraps()) refreshBtn.classList.add('rf-short');
     if (!receiveMonthBtn.hidden && wraps()) {
       label.textContent = receiveMonthBtn.dataset.short || '';

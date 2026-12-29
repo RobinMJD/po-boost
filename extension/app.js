@@ -584,6 +584,8 @@ function renderTitle() {
   const st = document.documentElement.dataset.session;
   document.title = [pageOf(ctx.route) ? t(pageOf(ctx.route).label) : null, t('app.name'), !st || st === 'connected' ? null : t(`s.${st}`)].filter(Boolean).join(' · ');
 }
+// The top bar's height, which grows when it wraps in a narrow window: what stays in view under it starts there (styles/app.css).
+new ResizeObserver(([e]) => document.documentElement.style.setProperty('--topbar-h', `${e.target.offsetHeight}px`)).observe(document.getElementById('topbar'));
 
 function renderTopbar() {
   const bar = clear(document.getElementById('topbar'));

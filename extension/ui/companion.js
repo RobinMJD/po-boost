@@ -116,7 +116,8 @@ export function planChips(ctx, order) {
   const plan = planNow(ctx);
   const items = planItemsOf(plan, { company: order?.company || ctx.service?.company || '', number: order?.number });
   if (!items.length) return null;
-  const name = planServiceName(ctx);
+  // The row says how much, the tooltip where it comes from.
+  const from = t('cpl.chip.from', { name: planServiceName(ctx) });
   const sum = (list, unit) => list.filter((it) => it.unit === unit && it.quantity != null).reduce((s, it) => s + it.quantity, 0);
   const out = [];
   for (const status of ['approved', 'confirmed']) {
@@ -124,10 +125,10 @@ export function planChips(ctx, order) {
     if (!list.length) continue;
     const parts = ['day', 'month'].filter((u) => list.some((it) => it.unit === u)).map((u) => tn(`cpl.q.${u}`, sum(list, u), { qty: qty(sum(list, u)) }));
     if (list.some((it) => it.unit === 'deliverable')) parts.push(t(list.some((it) => it.quantity === 1) ? 'cpl.q.deliverable' : 'cpl.q.rest'));
-    const text = status === 'approved' ? t('cpl.chip.approved', { qty: parts.join(' + '), name }) : t('cpl.chip.waiting', { qty: parts.join(' + ') });
-    out.push(chip(text, TONES[status], { status, title: list.map((it) => itemTip(ctx, it)).join('\n\n') }));
+    const text = status === 'approved' ? t('cpl.chip.approvedOnly', { qty: parts.join(' + ') }) : t('cpl.chip.waiting', { qty: parts.join(' + ') });
+    out.push(chip(text, TONES[status], { status, title: [from, ...list.map((it) => itemTip(ctx, it))].join('\n\n') }));
   }
-  for (const it of items.filter((x) => x.status === 'needs_attention')) out.push(chip(itemText(ctx, it), 'warn', { status: it.status, title: itemTip(ctx, it) }));
+  for (const it of items.filter((x) => x.status === 'needs_attention')) out.push(chip(itemText(ctx, it), 'warn', { status: it.status, title: `${from}\n\n${itemTip(ctx, it)}` }));
   return h('div', { class: 'plan-chips', 'data-testid': 'plan-chips' }, ...out);
 }
 

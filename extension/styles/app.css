@@ -789,7 +789,8 @@ label.im-head:hover { background: var(--surface-2); }
 .nowrap { white-space: nowrap; }
 .desc-cell { min-width: 150px; }
 .orders-table td { vertical-align: top; }
-.orders-table td.actions { vertical-align: middle; }
+/* The row's buttons are on its first line, like its number. */
+.orders-table td.actions { vertical-align: top; padding-top: 7px; }
 
 .lc { --lc: var(--muted); display: flex; flex-direction: column; gap: 6px; min-width: 214px; max-width: 300px; }
 .lc[data-tone="info"], .lc-chip.info { --lc: var(--primary); }
@@ -1200,7 +1201,8 @@ body:has(.modal-backdrop) .toasts { right: auto; left: 24px; bottom: auto; top: 
   .summary { position: static; }
 }
 @media (max-width: 820px) {
-  .app { grid-template-columns: 1fr; }
+  /* The menu's row keeps its height: a page shorter than the window isn't pushed down. */
+  .app { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
   .side-toggle { display: none; }
   .sidebar { position: static; height: auto; flex-direction: row; flex-wrap: wrap; }
   .grid-2, .review-grid { grid-template-columns: 1fr; }
@@ -1324,7 +1326,7 @@ button.att-open:disabled { cursor: progress; color: var(--text-2); }
 .home-title p { margin: 0; color: var(--muted); font-size: 13px; }
 .home-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(176px, 1fr)); gap: 12px; }
 .tile {
-  display: grid; grid-template-columns: auto 1fr; grid-template-rows: auto auto auto; column-gap: 12px; align-items: center; align-content: start;
+  display: grid; grid-template-columns: auto 1fr; grid-template-rows: auto auto 1fr; column-gap: 12px; align-items: start; align-content: start;
   padding: 16px; border-radius: var(--radius); border: 1px solid var(--border); background: var(--surface); box-shadow: var(--shadow);
   color: var(--text); text-decoration: none; transition: border-color .15s, transform .15s;
 }
@@ -1752,7 +1754,7 @@ a.hb-label:hover { color: var(--primary); text-decoration: underline; }
 .xc-pos { display: inline-grid; place-items: center; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 999px; font-size: 11px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .cols-item.on .xc-pos { background: var(--primary); color: #fff; }
 /* A PO's actions stay in view at the list's right edge, however many columns it shows. */
-.orders-table td.actions { position: sticky; right: 0; background: var(--surface); box-shadow: -10px 0 10px -8px var(--cue-shade); }
+.orders-table td.actions { position: sticky; right: 0; background: var(--surface); }
 .orders-table thead th:last-child { position: sticky; right: 0; z-index: 1; }
 .table.orders-table tr.clickable:hover td.actions { background: var(--primary-50); }
 
@@ -1867,9 +1869,13 @@ kbd {
 .sel-box { width: 16px; height: 16px; margin: 0; accent-color: var(--primary); cursor: pointer; vertical-align: middle; }
 .table.orders-table tr.selected td { background: color-mix(in srgb, var(--primary) 7%, var(--surface)); }
 .table.orders-table tr.selected td.actions { background: color-mix(in srgb, var(--primary) 7%, var(--surface)); }
+/* In view under the top bar while the list scrolls: the host is as high as the bar, so it is the one that stays. */
+.bulk-host, .team-bulk-host { position: sticky; top: calc(var(--topbar-h, 63px) + 8px); z-index: 6; }
 .bulk-host:empty { display: none; }
+/* In a narrow window its buttons take several lines: it would cover the list. */
+@media (max-width: 700px) { .bulk-host, .team-bulk-host { position: static; } }
 .bulk-bar {
-  position: sticky; top: 8px; z-index: 5; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 12px; padding: 10px 12px;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 12px; padding: 10px 12px;
   border: 1px solid var(--primary-100); border-radius: 14px; background: color-mix(in srgb, var(--primary-50) 70%, var(--surface)); box-shadow: var(--shadow-lg);
 }
 @media (prefers-reduced-motion: no-preference) { .bulk-bar { animation: rise .18s ease-out; } }
@@ -2021,6 +2027,7 @@ h1, h2, h3, h4, .modal-head h2 { text-wrap: balance; }
 .rd-last-month { white-space: nowrap; }
 .rd-date.inline > label { margin: 0; }
 .rd-date.inline .help { margin: 0; }
+@media (max-width: 700px) { .rd-date.inline { grid-template-columns: minmax(0, 1fr); } .rd-date.inline > * { grid-column: 1; } }
 /* A preference's box on its name's line (a field's label style would centre it on the whole text). */
 .field > label.pref-check { align-items: flex-start; gap: 10px; font-weight: 400; font-size: 14px; color: var(--text); }
 .pref-check b { font-weight: 650; }
@@ -2034,7 +2041,7 @@ h1, h2, h3, h4, .modal-head h2 { text-wrap: balance; }
 /* A banner ending a dialog or a card leaves no empty band under it. */
 .modal-body > .banner:last-child, .card > .banner:last-child { margin-bottom: 0; }
 .pd-vdoc .head-actions { flex-basis: auto; margin-left: auto; }
-/* The title and the stages keep to one line: on a narrow screen, the stages lose their icons. */
+/* The stages keep their icons on wide screens only (views/orders.js fitHead: the same for every stage). */
 .orders-head.tight .stage-tabs button > .icon { display: none; }
 
 /* 1.38 interface review, second pass. */
@@ -2181,11 +2188,13 @@ body.setup-mode { min-height: 100vh; background: var(--bg); }
 .ov-lead-label { font-size: 12px; color: var(--muted); }
 .ov-lead-num { font-size: 19px; font-weight: 750; font-variant-numeric: tabular-nums; }
 .ov-lead-stat .sub { font-size: 11.5px; color: var(--muted); }
-.ov-lead-table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 13px; }
+/* The figures take the width their titles need, the names what is left. */
+.ov-lead-table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .ov-lead-table th, .ov-lead-table td { padding: 6px 8px; border-bottom: 1px solid var(--border); text-align: left; }
-.ov-lead-table thead th { font-size: 11.5px; font-weight: 600; color: var(--muted); }
-.ov-lead-table thead th:first-child { width: 38%; }
-.ov-lead-table tbody th { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ov-lead-table thead th { font-size: 11.5px; font-weight: 600; color: var(--muted); vertical-align: bottom; }
+.ov-lead-table thead th.num { white-space: normal; }
+.ov-lead-table thead th:first-child { width: 100%; min-width: 110px; }
+.ov-lead-table tbody th { max-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ov-lead-table .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .ov-card > .ov-lead-note { margin: 10px 0 0; font-size: 12px; }
 .ov-dm-sum { margin: 0 0 6px; font-weight: 650; font-variant-numeric: tabular-nums; }
@@ -2609,7 +2618,7 @@ button.ov-lead-stat:not(:disabled):hover { border-color: var(--primary); }
 
 /* A companion's receipt plan (1.69, ui/companion.js) */
 .plan-chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
-.plan-chip { padding: 2px 8px; font-size: 11.5px; gap: 4px; }
+.plan-chip { padding: 2px 8px; font-size: 11.5px; gap: 4px; border-radius: 12px; }
 .plan-chip.wait { background: var(--primary-50); color: var(--text-2); border-color: var(--primary-100); }
 .plan-chip.warn { background: var(--warning-50); color: var(--text); border-color: color-mix(in srgb, var(--warning) 30%, transparent); }
 .plan-note { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 4px; font-size: 12px; }
@@ -3468,12 +3477,47 @@ table.sr-only { table-layout: fixed; }
 .btn.danger.ghost.framed { border-color: color-mix(in srgb, var(--danger) 45%, var(--border-strong)); background: var(--surface); }
 .btn.danger.ghost.framed:hover:not([disabled]) { background: var(--danger-50); }
 
+/* A field's width comes from its column, never from what is chosen in it. */
+.grid-2 > * { min-width: 0; }
+/* The figures of a row share their lines, even when one of the names above them takes two. */
+.bl-kpi { grid-row: span 3; row-gap: 0; }
+@supports (grid-template-rows: subgrid) { .bl-kpi { grid-template-rows: subgrid; } .bl-kpi > .tile-label { align-self: end; } }
+/* The same columns in every PO of a batch. */
+.rb-card .rd-lines { table-layout: fixed; min-width: 720px; }
+.rb-card .rd-lines th:nth-child(1) { width: 27%; }
+.rb-card .rd-lines th:is(:nth-child(2), :nth-child(5)) { width: 12%; }
+.rb-card .rd-lines th:nth-child(3) { width: 14%; }
+.rb-card .rd-lines th:nth-child(4) { width: 16%; }
+.rb-card .rd-lines td.rd-state { min-width: 0; }
+.rv-po .rv-table { table-layout: fixed; min-width: 860px; }
+.rv-po .rv-table th { white-space: normal; vertical-align: bottom; }
+.rv-po .rv-table th:first-child { width: 42px; }
+.rv-po .rv-table th:nth-child(2) { width: 20%; }
+.rv-po .rv-table th:nth-last-child(1) { width: 23%; }
+.rv-po .rv-table th:nth-last-child(2) { width: 8%; }
+.rv-po .rv-table th:nth-last-child(3) { width: 15%; }
+.rv-po .rv-table th:is(:nth-last-child(4), :nth-last-child(5)) { width: 11%; }
+/* The guide's "?" after a name keeps its own size. */
+.pref-check .guide-help { align-self: flex-start; }
+
 /* 5. Narrow window: nothing cut on a side, no text squeezed beside buttons. */
+@media (max-width: 820px) {
+  /* The menu is above the page there: its pages side by side, so that the page is not far below. */
+  .sidebar { gap: 12px; padding-block: 14px; }
+  .nav { display: grid; grid-template-columns: repeat(auto-fill, minmax(136px, 1fr)); gap: 2px 4px; flex: 1 0 100%; }
+  .nav a { padding: 8px 10px; gap: 10px; min-width: 0; }
+  .nav a.nav-new { grid-column: 1 / -1; margin-bottom: 4px; }
+  .nav-group { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .nav-sep { display: none; }
+  .foot-row { margin-bottom: 4px; }
+}
 @media (max-width: 560px) {
   .topbar { flex-wrap: wrap; padding-inline: 16px; gap: 8px 10px; }
   .topbar .session { flex-wrap: wrap; justify-content: flex-end; flex: 1 1 0; min-width: 0; }
   .topbar .pill small { display: none; }
   .modal-foot { flex-wrap: wrap; }
+  .tabs { flex-wrap: wrap; max-width: 100%; }
+  .tabs button { white-space: nowrap; }
   /* A PO's tools go under its number: beside it, they covered the Close button. */
   .modal-head:has(> .pd-top) { flex-wrap: wrap; gap: 4px 12px; }
   .modal-head > .pd-top { order: 1; flex: 1 0 100%; }
@@ -3519,6 +3563,14 @@ table.sr-only { table-layout: fixed; }
   /* A column that stays at the edge already says there is more: only the other edge fades. */
   .table-scroll:has(> .orders-table) { animation-name: cue-t, cue-b, cue-l, none, cue-on, cue-on; }
   .table-scroll:has(> .rc-table) { animation-name: cue-t, cue-b, none, cue-r, cue-on, cue-on; }
+  /* That column's edge: a line and a shade, only while more of the list is under it (a cell of a table with collapsed borders
+     has no shadow outside it, hence the box of its own). */
+  .orders-table :is(td.actions, thead th:last-child)::before {
+    content: ''; position: absolute; inset: 0 100% 0 auto; width: 14px; pointer-events: none;
+    animation: cue-out linear both, cue-on linear both; animation-timeline: scroll(nearest x), scroll(nearest x);
+    animation-range: calc(100% - 100000px) calc(100% + 100000px), 0% 200%;
+    background: var(--cue-on) linear-gradient(to left, var(--border-strong) 1px, var(--cue-shade) 1px, transparent);
+  }
   /* A frame: shaded inside it, so that the frame stays whole. */
   :is(.menu, .bd-values, .pk-list, .guide-toc, .bb-tpl-list, .bb-check-list) {
     animation: cue-t linear both, cue-b linear both, cue-on linear both;
