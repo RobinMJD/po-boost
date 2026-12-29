@@ -408,6 +408,14 @@ describe('VdocService', () => {
       const before = mock.state.requests.length;
       assert.equal((await offline.savedPayments()).rows.length, read.rows.length);
       assert.equal(mock.state.requests.length, before, 'kept rows: no request');
+      // A new fiscal year: the table no longer lists this PO's invoices, but those read before still lead to its page.
+      const inner = createCookieFetch().fetch;
+      const emptied = new VdocService({ baseUrl: mock.url, known: memoryKnown(), ledger, fetchImpl: async (url, init) => {
+        const res = await inner(url, init);
+        if (!String(url).includes('/vdoc/navigation/sql')) return res;
+        return new Response(JSON.stringify({ ...await res.json(), rows: [] }), { status: 200, headers: { 'content-type': 'application/json' } });
+      } });
+      assert.equal((await emptied.details('96002')).found, true);
       setVdocSettings({ ...org, invoices: { ...org.invoices, table: 'Unknown' } });
       assert.equal((await service().readPayments()).status, 'unavailable');
       assert.equal(await service().savedPayments(), null, 'another table: its rows are not these');

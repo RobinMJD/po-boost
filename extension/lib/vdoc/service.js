@@ -507,11 +507,14 @@ export class VdocService extends EventTarget {
   }
 
   // The PO's page through one of its invoices: found, checked like any other; an unexpected one when its invoices lead
-  // to none; null when the table has no invoice of it. Stops once VDoc answered anyone with its sign-in page.
+  // to none; null when no invoice of it is known. The table's first, then those read before (with the payment columns):
+  // a new fiscal year's table no longer has last year's. Stops once VDoc answered anyone with its sign-in page.
   async findByInvoice(po, company) {
     const signOuts = this.signOuts;
     const goOn = () => { if (this.signOuts !== signOuts) throw signedOutError('VDoc invoice page'); };
-    const paths = (await this.invoiceTable())?.get(po) || [];
+    const listed = (await this.invoiceTable())?.get(po) || [];
+    const before = ((await this.savedPayments())?.rows || []).filter((r) => r.po === po && r.path).map((r) => r.path);
+    const paths = [...new Set([...listed, ...before])];
     const tried = new Set();
     for (const path of paths.slice(0, MAX_INVOICE_PAGES)) {
       goOn();
