@@ -5,9 +5,9 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  pathOf, pageMessageOf, offerOf, rateCheck, helloAck, resultMessage, manifestOf, manifestChanges, actionPath, followPath, actionsAllowed, actionOf,
-  requestOf, headersOf, answerProblem, answerTitle, canonicalLines, receiptKey, feedbackKey, receiptAck, snapshotReportOf, LIMITS,
-  poInfoOf, openPageUrl, poPageOf, takesScopedSnapshot, VERSION_HEADER, hierarchyPath, hierarchyOf, HIERARCHY_LIMITS, closedPeriodOf,
+  pathOf, offerOf, rateCheck, manifestOf, manifestChanges, actionPath, followPath, actionsAllowed, actionOf,
+  requestOf, answerProblem, answerTitle, canonicalLines, receiptKey, feedbackKey, receiptAck, snapshotReportOf, LIMITS,
+  poInfoOf, openPageUrl, poPageOf, takesScopedSnapshot, hierarchyPath, hierarchyOf, HIERARCHY_LIMITS, closedPeriodOf,
 } from '../../../extension/lib/service-protocol.js';
 
 const ORIGIN = 'https://tracker.example.com';
@@ -49,36 +49,14 @@ describe('paths on the service\'s own site', () => {
   });
 });
 
-describe('the page channel', () => {
-  const hello = { channel: 'companion', v: 1, type: 'hello', id: 'a1b2c3', nonce: 'n0nce-abcdefghij', payload: { provider: 'Example tracker' } };
-  it('accepts the page\'s own window and origin, the channel and version', () => {
-    assert.deepEqual(pageMessageOf(hello, { sameWindow: true, origin: ORIGIN, expected: ORIGIN }), { type: 'hello', id: 'a1b2c3', nonce: 'n0nce-abcdefghij', payload: { context: { kind: 'none' } } });
-    const offer = { ...hello, type: 'offer', payload: { action: 'reviewPlan', month: '2026-12' } };
-    assert.deepEqual(pageMessageOf(offer, { sameWindow: true, origin: ORIGIN, expected: ORIGIN }).payload, { action: 'reviewPlan', month: '2026-12' });
-  });
-  it('ignores a frame, another origin, another channel or version, a short nonce, a large message, an unknown type', () => {
-    const ok = { sameWindow: true, origin: ORIGIN, expected: ORIGIN };
-    assert.equal(pageMessageOf(hello, { ...ok, sameWindow: false }), null);
-    assert.equal(pageMessageOf(hello, { ...ok, origin: 'https://evil.example.com' }), null);
-    assert.equal(pageMessageOf({ ...hello, channel: 'other' }, ok), null);
-    assert.equal(pageMessageOf({ ...hello, v: 2 }, ok), null);
-    assert.equal(pageMessageOf({ ...hello, nonce: 'short' }, ok), null);
-    assert.equal(pageMessageOf({ ...hello, payload: { big: 'x'.repeat(LIMITS.message) } }, ok), null);
-    assert.equal(pageMessageOf({ ...hello, type: 'result' }, ok), null);
-    assert.equal(pageMessageOf({ ...hello, type: 'offer', payload: { action: 'deleteAll' } }, ok), null);
-  });
+// The page channel itself (service/page.js) is tested in service-isolation.test.mjs.
+describe('the page\'s offers', () => {
   it('takes the three offers, a month as yyyy-MM', () => {
     assert.deepEqual(offerOf({ action: 'sendSnapshot' }), { action: 'sendSnapshot' });
     assert.deepEqual(offerOf({ action: 'refreshSettings', extra: 1 }), { action: 'refreshSettings' });
     assert.equal(offerOf({ action: 'reviewPlan', month: '2026-1' }), null);
     assert.equal(offerOf({ action: 'sendReceipts' }), null);
-  });
-  it('answers hello with PO Boost\'s product, version and protocols, and results with counts only', () => {
-    assert.deepEqual(helloAck({ id: 'b1', nonce: 'n0nce-abcdefghij', version: '1.75.0' }).payload, { product: 'PO Boost', version: '1.75.0', protocols: [1], configured: true });
-    const r = resultMessage({ id: 'c1', nonce: 'n0nce-abcdefghij', action: 'reviewPlan', status: 'weird', summary: `3 receipts\u200b · 54.75 days${'x'.repeat(300)}` });
-    assert.equal(r.payload.status, 'failed');
-    assert.equal(r.payload.summary.length, 200);
-    assert.equal(r.payload.summary.includes('\u200b'), false);
+    assert.equal(offerOf({ action: 'deleteAll' }), null);
   });
   it('allows five offers a minute', () => {
     let times = [];
@@ -159,14 +137,6 @@ describe('requests and their headers', () => {
     assert.deepEqual(r.post.headers, { 'X-Act-As-Session': 'none' });
     const file = requestOf({ method: 'POST', path: '/api/talentia/snapshots', body: { file: { name: 'companion-snapshot.json', text: '{}' } } });
     assert.deepEqual(file.body, { file: { field: 'files', name: 'companion-snapshot.json', type: 'application/json', text: '{}' } });
-  });
-  it('sends X-Companion always; on POST the token, the fixed headers and the idempotency key', () => {
-    const get = requestOf({ method: 'GET', path: '/api/po-boost/receipt-plan', etag: '"abc"' });
-    assert.deepEqual(headersOf(get), { 'X-Companion': 'po-boost/1', Accept: 'application/json', 'If-None-Match': '"abc"' });
-    const post = requestOf({ method: 'POST', path: '/api/po-boost/receipts', body: { json: {} }, idempotencyKey: 'k1', post: { antiforgery: MANIFEST.antiforgery, headers: MANIFEST.postHeaders } });
-    assert.deepEqual(headersOf(post, 'tok'), {
-      'X-Companion': 'po-boost/1', Accept: 'application/json', 'X-Act-As-Session': 'none', 'X-XSRF-TOKEN': 'tok', 'Idempotency-Key': 'k1', 'Content-Type': 'application/json',
-    });
   });
 });
 
@@ -301,11 +271,7 @@ describe('a PO\'s figures, its page and the version header (1.82)', () => {
     assert.equal(takesScopedSnapshot(manifestOf({ ...raw, features: ['receiptAck'] }).manifest), false);
     assert.equal(takesScopedSnapshot(manifestOf({ ...raw, features: undefined }).manifest), false);
   });
-  it('sends its version with X-Companion, a plain semver only; never a manifest\'s own', () => {
-    const get = requestOf({ method: 'GET', path: '/api/po-boost/po-info?po=999001&company=CC-TEST' });
-    assert.deepEqual(headersOf(get, null, '1.82.0'), { 'X-Companion': 'po-boost/1', [VERSION_HEADER]: '1.82.0', Accept: 'application/json' });
-    assert.equal(headersOf(get, null, '1.82.0-beta')[VERSION_HEADER], undefined);
-    assert.equal(headersOf(get)[VERSION_HEADER], undefined);
+  it('never takes a manifest\'s own X-Companion-Version', () => {
     const post = requestOf({ method: 'POST', path: '/x', post: { headers: { 'X-Companion-Version': '9.9.9', 'X-Act-As-Session': 'none' } } });
     assert.deepEqual(post.post.headers, { 'X-Act-As-Session': 'none' });
     assert.deepEqual(manifestOf({ ...raw, postHeaders: { 'X-Companion-Version': '9.9.9' } }).problems?.map((p) => p.key), ['svc.m.postHeaders']);

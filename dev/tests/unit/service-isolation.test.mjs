@@ -18,36 +18,105 @@ const B = 'https://tracker-b.example.com';
 const PAGE = new URL('../../../extension/service/page.js', import.meta.url);
 
 // The page script run on `origin`, its fetch watched; resolves to { send(msg) → answer, fetched: [url] }.
-async function pageScript(origin, answers = () => ({ status: 200, body: '{}' })) {
+// `said`: what it says to PO Boost (`reply` answers it); `posted`: what it posts on the page; `hear(data, from)`: a
+// message event of the page.
+async function pageScript(origin, answers = () => ({ status: 200, body: '{}' }), { reply = () => null, version = '1.75.0' } = {}) {
   const listeners = [];
   const fetched = [];
+  const said = [];
+  const posted = [];
+  let onMessage;
   const response = ({ status, body = '', url, headers = {} }) => ({
     status, ok: status >= 200 && status < 300, type: 'basic', redirected: false, url, body: typeof body === 'string' ? undefined : body,
     headers: { get: (k) => ({ 'content-type': 'application/json', ...headers })[k.toLowerCase()] ?? null }, text: async () => (typeof body === 'string' ? body : ''),
   });
   const sandbox = {
     URL, URLSearchParams, TextEncoder, TextDecoder, Blob, FormData, crypto: globalThis.crypto, Error, JSON, Number, String, Object, Array, Promise, Infinity,
-    location: { origin },
+    location: { origin, href: `${origin}/po-boost` },
     fetch: async (url, init) => {
       assert.equal(typeof url, 'string', 'an absolute address, never a relative one');
-      fetched.push({ url, method: init?.method || 'GET' });
+      fetched.push({ url, method: init?.method || 'GET', headers: { ...init?.headers } });
       return response({ url, ...answers(url, init) });
     },
-    chrome: { runtime: { id: 'abcdefghijklmnop', sendMessage: async () => null, onMessage: { addListener: (fn) => listeners.push(fn) } } },
+    chrome: {
+      runtime: {
+        id: 'abcdefghijklmnop', getManifest: () => ({ version }),
+        sendMessage: async (m) => { said.push(JSON.parse(JSON.stringify(m))); return reply(m); }, onMessage: { addListener: (fn) => listeners.push(fn) },
+      },
+    },
   };
   sandbox.window = sandbox;
   sandbox.globalThis = sandbox;
   sandbox.window.top = sandbox;
-  sandbox.addEventListener = () => {};
-  sandbox.postMessage = () => {};
+  sandbox.addEventListener = (type, fn) => { if (type === 'message') onMessage = fn; };
+  sandbox.postMessage = (m, to) => posted.push([JSON.parse(JSON.stringify(m)), to]);
   vm.runInNewContext(await readFile(PAGE, 'utf8'), sandbox);
+  // The page's `window` as the script sees it (the context's global, not the sandbox object).
+  const win = vm.runInContext('window', sandbox);
   // Its answers, as plain objects (made in the page script's own realm).
   const send = (msg, url = 'chrome-extension://abcdefghijklmnop/app.html') => new Promise((resolve) => {
     const done = (v) => resolve(v === undefined ? v : JSON.parse(JSON.stringify(v)));
     if (!listeners[0](msg, { id: 'abcdefghijklmnop', url }, done)) done(undefined);
   });
-  return { send, fetched };
+  const hear = async (data, { source = win, origin: from = origin } = {}) => {
+    onMessage({ data, source, origin: from });
+    await new Promise((resolve) => setImmediate(resolve));
+  };
+  return { send, fetched, said, posted, hear };
 }
+
+describe('the page channel (service/page.js)', () => {
+  const nonce = 'n0nce-abcdefghij';
+  const hello = { channel: 'companion', v: 1, type: 'hello', id: 'a1b2c3', nonce, payload: { context: { kind: 'list' } } };
+  const offer = { ...hello, id: 'd4', type: 'offer', payload: { action: 'reviewPlan', month: '2026-12', extra: 'x' } };
+  const reply = (m) => (m.kind === 'svc-hello' ? { ok: true, version: '1.75.0' } : m.kind === 'svc-offer' ? { status: 'failed', summary: `no ${'x'.repeat(300)}` } : null);
+  const acks = (page) => page.posted.filter(([m]) => m.type === 'hello-ack');
+
+  it('answers a hello of its own window and origin once PO Boost acknowledged it, ignoring any other message', async () => {
+    const page = await pageScript(A, undefined, { reply });
+    for (const [data, from] of [[hello, { source: {} }], [hello, { origin: B }], [{ ...hello, channel: 'other' }], [{ ...hello, v: 2 }],
+      [{ ...hello, nonce: 'short' }], [{ ...hello, payload: { big: 'x'.repeat(70 * 1024) } }], [{ ...hello, type: 'result' }], [offer]]) await page.hear(data, from);
+    assert.deepEqual([page.said.filter((m) => m.kind !== 'svc-ready'), page.posted], [[], []], 'nothing passed on, nothing answered (an offer before the hello too)');
+    await page.hear(hello);
+    assert.deepEqual(page.said.at(-1), { kind: 'svc-hello', id: 'a1b2c3', nonce, context: { kind: 'list' }, url: `${A}/po-boost` });
+    const [[ack, to]] = acks(page);
+    assert.deepEqual([ack.channel, ack.v, ack.nonce, ack.payload, to], ['companion', 1, nonce, { product: 'PO Boost', version: '1.75.0', protocols: [1], configured: true }, A]);
+  });
+
+  it('passes an offer of that nonce, its fields only; results with a known status and a short summary', async () => {
+    const page = await pageScript(A, undefined, { reply });
+    await page.hear(hello);
+    const said = page.said.length;
+    await page.hear({ ...offer, nonce: 'n0nce-other-12345' });
+    assert.equal(page.said.length, said, 'another nonce: ignored');
+    await page.hear(offer);
+    assert.deepEqual(page.said.at(-1), { kind: 'svc-offer', id: 'd4', nonce, payload: { action: 'reviewPlan', month: '2026-12', scope: null } });
+    const results = () => page.posted.filter(([m]) => m.type === 'result').map(([m]) => [m.payload.status, m.payload.summary.length]);
+    assert.deepEqual(results(), [['failed', 200]], 'a refusal answered at once');
+    await page.send({ kind: 'svc-result', origin: A, nonce, action: 'reviewPlan', status: 'weird', summary: 'x' });
+    await page.send({ kind: 'svc-result', origin: A, nonce: 'n0nce-other-12345', action: 'reviewPlan', status: 'done', summary: 'x' });
+    await page.send({ kind: 'svc-result', origin: A, nonce, action: 'reviewPlan', status: 'done', summary: 'y'.repeat(300) });
+    assert.deepEqual(results(), [['failed', 200], ['done', 200]]);
+  });
+
+  it('sends X-Companion and its version always; on POST the token, the fixed headers and the idempotency key', async () => {
+    const page = await pageScript(A, (url) => (url.endsWith('/api/antiforgery') ? { status: 200, body: '{"token":"t0k"}' } : { status: 200, body: '{}' }));
+    await page.send({ kind: 'svc-fetch', origin: A, req: { method: 'GET', path: '/api/po-boost/receipt-plan', etag: '"abc"' } });
+    await page.send({ kind: 'svc-fetch', origin: A, req: { method: 'POST', path: '/api/po-boost/receipts', body: { json: {} }, idempotencyKey: 'k1', post: {
+      antiforgery: { path: '/api/antiforgery', header: 'X-XSRF-TOKEN', field: 'token' }, headers: { 'X-Act-As-Session': 'none', Cookie: 'x', 'X-Companion': 'other', 'X-Long': 'é' },
+    } } });
+    const base = { 'X-Companion': 'po-boost/1', 'X-Companion-Version': '1.75.0', Accept: 'application/json' };
+    assert.deepEqual(page.fetched.map((f) => f.headers), [
+      { ...base, 'If-None-Match': '"abc"' },
+      base,
+      { ...base, 'X-Act-As-Session': 'none', 'X-XSRF-TOKEN': 't0k', 'Idempotency-Key': 'k1', 'Content-Type': 'application/json' },
+    ]);
+    // Not a plain semver: not sent.
+    const beta = await pageScript(A, undefined, { version: '1.75.0-beta' });
+    await beta.send({ kind: 'svc-fetch', origin: A, req: { method: 'GET', path: '/x' } });
+    assert.equal(beta.fetched[0].headers['X-Companion-Version'], undefined);
+  });
+});
 
 describe('the page script\'s requests stay on its origin', () => {
   it('resolves a path against the origin only, refusing any other', () => {
@@ -63,7 +132,7 @@ describe('the page script\'s requests stay on its origin', () => {
   it('fetches absolute addresses on the origin it started on, the token too, and says its origin', async () => {
     const page = await pageScript(A, (url) => (url.endsWith('/api/antiforgery') ? { status: 200, body: '{"token":"t0k"}' } : { status: 201, body: '{}' }));
     const answer = await page.send({ kind: 'svc-fetch', origin: A, req: { method: 'POST', path: '/api/po-boost/receipts', body: { json: { a: 1 } }, post: { antiforgery: { path: '/api/antiforgery', header: 'X-XSRF-TOKEN', field: 'token' }, headers: {} } } });
-    assert.deepEqual(page.fetched, [{ url: `${A}/api/antiforgery`, method: 'GET' }, { url: `${A}/api/po-boost/receipts`, method: 'POST' }]);
+    assert.deepEqual(page.fetched.map(({ url, method }) => ({ url, method })), [{ url: `${A}/api/antiforgery`, method: 'GET' }, { url: `${A}/api/po-boost/receipts`, method: 'POST' }]);
     assert.equal(answer.status, 201);
     assert.equal(answer.origin, A);
     // A path leaving the site: refused before any request.
@@ -240,7 +309,7 @@ describe('reaching the service\'s tab (1.77.1)', () => {
     // Still not answering: said so (reloading the tab helps), not "no tab".
     live = false;
     globalThis.chrome.scripting.executeScript = async (opts) => { injected.push(opts); return [{}]; };
-    const stuck = await viaTab(service, { method: 'GET', path: '/api/po-boost/manifest' });
+    const stuck = await viaTab(service, { method: 'GET', path: '/api/po-boost/manifest' }, { restartMs: 100 });
     assert.deepEqual([stuck.problem.key, stuck.tabId], ['svc.err.unreachable', 8]);
     // No tab of the service, only another site's: nothing started there.
     injected.length = 0;
@@ -267,7 +336,7 @@ describe('reaching the service\'s tab (1.77.1)', () => {
     assert.deepEqual([lost.problem.key, lost.unknown, sends], ['svc.err.unknown', true, 1]);
     // Never received: the other tabs tried, as before.
     stub('Could not establish connection. Receiving end does not exist.');
-    assert.notEqual((await viaTab(service, post)).problem.key, 'svc.err.unknown');
+    assert.notEqual((await viaTab(service, post, { restartMs: 100 })).problem.key, 'svc.err.unknown');
     assert.equal(sends > 1, true);
     delete globalThis.chrome;
     // In the page: a POST whose answer never came is unknown; a token not read means nothing posted.

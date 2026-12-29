@@ -141,7 +141,7 @@ export async function viaTab(service, req, options = {}) {
 // answerProblem). No tab of the service: `noTab`. Tabs, but PO Boost's page script answers in none, even started again
 // there once (1.77.1): `unreachable` (reloading the tab helps). A POST is sent again only when it never left; when it may
 // have, `unknown`: whether the service did it is not known.
-async function requestViaTab(service, req, { tabId = null } = {}) {
+async function requestViaTab(service, req, { tabId = null, restartMs = 3000 } = {}) {
   const checked = requestOf(req);
   if (!checked) return { status: 0, refused: true, problem: { key: 'svc.err.refusedLocal' } };
   // A tab given (an offer's, the popup's) is used only when it shows the service's own site (1.75.1): never a request of
@@ -173,7 +173,7 @@ async function requestViaTab(service, req, { tabId = null } = {}) {
   for (const pass of ['as is', 'restarted']) {
     for (const tab of tabs) {
       // Its page script started again where it does not answer (once per tab, after every tab was tried as it is).
-      if (pass === 'restarted' && ((await answers(tab, service)) || !(await restartIn(tab, service)))) continue;
+      if (pass === 'restarted' && ((await answers(tab, service)) || !(await restartIn(tab, service, { ms: restartMs })))) continue;
       const answer = await send(tab);
       if (answer?.lost) return { status: 0, unknown: true, tabId: tab.id, problem: { key: 'svc.err.unknown' } };
       if (!answer || typeof answer !== 'object') continue;

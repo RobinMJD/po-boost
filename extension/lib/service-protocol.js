@@ -1,19 +1,15 @@
 // The `companion/1` protocol (1.75, docs/companion.md), without UI and without the browser: what PO Boost accepts from a
-// service's page and its answers, and what it sends. Pure: checked by the background, the page script's caller, the popup
-// and the app alike, and by the unit tests.
+// service's page and its answers, and what it sends. Pure: checked by the background, the popup and the app alike, and by
+// the unit tests.
 //
-//   - the page channel: `{ channel: "companion", v: 1, type, id, nonce, payload }` on the page's own window; `hello` (the
-//     page's nonce), `hello-ack` (echoes it), `offer` (an action, no data), `result` (counts only);
+//   - the page's context and offers (the page channel itself is service/page.js, which cannot import modules);
 //   - the service's manifest (`companion.manifest` v1): its revision, who is signed in (a name only), the open month, the
 //     antiforgery source, fixed POST headers, and actions of fixed kinds, each with a same-origin endpoint;
 //   - the requests PO Boost makes through the service's tab: same-origin paths only, its headers, the size limits;
 //   - receipt acknowledgments (`companion.receipt` v1) and their idempotency keys;
 //   - the service's answers, said plainly.
 
-export const CHANNEL = 'companion';
-export const CHANNEL_VERSION = 1;
-export const PROTOCOLS = Object.freeze([1]);
-export const LIMITS = Object.freeze({ message: 64 * 1024, manifest: 64 * 1024, plan: 2 * 1024 * 1024, body: 2 * 1024 * 1024, offersPerMinute: 5, actions: 12, postHeaders: 10 });
+export const LIMITS = Object.freeze({ manifest: 64 * 1024, plan: 2 * 1024 * 1024, body: 2 * 1024 * 1024, offersPerMinute: 5, actions: 12, postHeaders: 10 });
 // Each kind's method, fixed: a manifest declaring another one has that action refused.
 export const KINDS = Object.freeze({ reviewPlan: 'GET', sendReceipts: 'POST', sendSnapshot: 'POST', refreshSettings: 'GET', openPage: 'GET', poInfo: 'GET', hierarchy: 'GET' });
 // The settings' feature each kind needs (lib/services.js); openPage is always allowed (same-origin paths only). A PO's
@@ -44,18 +40,11 @@ const COMPANY_RE = /^[A-Za-z0-9_-]{1,20}$/;
 const FY_RE = /^(20\d\d|2100)$/;
 const FIXED_KEY_RE = /^[a-z][A-Za-z0-9_]{0,19}$/;
 const FIXED_VALUE_RE = /^[A-Za-z0-9_-]{1,40}$/;
-// The header every request carries.
-export const COMPANION_HEADER = Object.freeze(['X-Companion', 'po-boost/1']);
-// And (1.82) PO Boost's own version, with it: `X-Companion-Version: 1.82.0` (a plain semver only).
-export const VERSION_HEADER = 'X-Companion-Version';
-export const SEMVER_RE = /^\d{1,4}\.\d{1,4}\.\d{1,4}$/;
 // The placeholders an `openPage` endpoint's query may hold (1.82): PO Boost fills them with the PO it shows, where it
 // knows it (its PO page), each by its pattern.
 export const PLACEHOLDERS = Object.freeze({ '{po}': 'po', '{company}': 'company' });
 
 const isMap = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
-const TOKEN_RE = /^[A-Za-z0-9_-]{1,64}$/;
-const NONCE_RE = /^[A-Za-z0-9_-]{8,128}$/;
 const ACTION_ID_RE = /^[A-Za-z0-9_-]{1,40}$/;
 const HEADER_RE = /^X-[A-Za-z0-9-]{1,60}$/;
 const FIELD_RE = /^[A-Za-z0-9_]{1,40}$/;
@@ -116,25 +105,7 @@ export function sameOriginUrl(path, origin) {
 // Whether an answer from a tab comes from the service's origin (the page script says its own, 1.75.1).
 export const answerFrom = (answer, origin) => !!answer && typeof answer === 'object' && answer.origin === origin;
 
-// ---------------------------------------------------------------- the page channel
-
-// A message from the page (event.data), its event's source and origin: accepted only from the page's own window, the
-// service's origin, the channel and version, within 64 KB, of a known type with its fields. Returns it, or null.
-export function pageMessageOf(data, { sameWindow, origin, expected }) {
-  if (!sameWindow || origin !== expected) return null;
-  if (!isMap(data) || data.channel !== CHANNEL || data.v !== CHANNEL_VERSION) return null;
-  if (sizeOf(data) > LIMITS.message) return null;
-  if (!['hello', 'offer'].includes(data.type)) return null;
-  if (!TOKEN_RE.test(String(data.id ?? '')) || !NONCE_RE.test(String(data.nonce ?? ''))) return null;
-  if (data.type === 'offer' && !offerOf(data.payload)) return null;
-  if (data.type === 'hello' && data.payload != null && !isMap(data.payload)) return null;
-  // A hello's payload is the page's (its provider, version, manifest path: shown nowhere, used for nothing), and since
-  // 1.76 its context (contextOf).
-  return {
-    type: data.type, id: data.id, nonce: data.nonce,
-    payload: data.type === 'offer' ? offerOf(data.payload) : { context: contextOf(data.payload?.context) },
-  };
-}
+// ---------------------------------------------------------------- the page's context
 
 // The page's context (1.76, `hello.payload.context`): what the user looks at, kept for that tab and page: a person
 // `{ kind: "person", personId, personName }`, a PO `{ kind: "po", po, company?, line? }`, a list, or none (nothing the user
@@ -227,13 +198,6 @@ export function offerOf(payload) {
 
 // A message's id: 16 random hex digits (each reply its own).
 export const messageId = () => [...globalThis.crypto.getRandomValues(new Uint8Array(8))].map((b) => b.toString(16).padStart(2, '0')).join('');
-// PO Boost's answers on the channel.
-export const helloAck = ({ id, nonce, version }) => ({ channel: CHANNEL, v: CHANNEL_VERSION, type: 'hello-ack', id, nonce, payload: { product: 'PO Boost', version, protocols: [...PROTOCOLS], configured: true } });
-export function resultMessage({ id, nonce, action, status, summary }) {
-  return { channel: CHANNEL, v: CHANNEL_VERSION, type: 'result', id, nonce, payload: { action, status: ['done', 'cancelled', 'failed'].includes(status) ? status : 'failed', summary: summaryOf(summary) } };
-}
-// A result's summary: plain counts and words, short (never Talentia's data: the callers give counts only).
-export const summaryOf = (s) => String(s ?? '').replace(INVISIBLE, '').slice(0, 200);
 
 // At most `max` offers in a minute (`times`: those accepted before, ms): whether one more is, and the times kept.
 export function rateCheck(times, now = Date.now(), { max = LIMITS.offersPerMinute, windowMs = 60e3 } = {}) {
@@ -614,14 +578,14 @@ export function hierarchyOf(raw) {
 // ---------------------------------------------------------------- requests through the service's tab
 
 // A request PO Boost asks the page script to make, checked before it is sent (and again by the page script):
-// { method, path, accept: 'json' | 'text', max, body?: { json } | { file: { name, type, text } }, idempotencyKey?, post? }.
+// { method, path, max, body?: { json } | { file: { name, type, text } }, idempotencyKey?, post? }.
 // `post`: the manifest's antiforgery and fixed headers. Returns it normalized, or null.
 export function requestOf(req) {
   if (!isMap(req) || !['GET', 'POST'].includes(req.method)) return null;
   const path = pathOf(req.path);
   if (!path) return null;
   const max = Number.isInteger(req.max) && req.max > 0 && req.max <= LIMITS.body ? req.max : LIMITS.manifest;
-  const out = { method: req.method, path, accept: req.accept === 'text' ? 'text' : 'json', max, etag: typeof req.etag === 'string' && req.etag.length <= 200 && !/[\r\n]/.test(req.etag) ? req.etag : null };
+  const out = { method: req.method, path, max, etag: typeof req.etag === 'string' && req.etag.length <= 200 && !/[\r\n]/.test(req.etag) ? req.etag : null };
   if (req.method === 'POST') {
     const post = isMap(req.post) ? req.post : {};
     const anti = post.antiforgery && pathOf(post.antiforgery.path) && HEADER_RE.test(String(post.antiforgery.header)) && FIELD_RE.test(String(post.antiforgery.field))
@@ -638,21 +602,6 @@ export function requestOf(req) {
       if (typeof req.idempotencyKey !== 'string' || !/^[A-Za-z0-9:._-]{1,200}$/.test(req.idempotencyKey)) return null;
       out.idempotencyKey = req.idempotencyKey;
     }
-  }
-  return out;
-}
-
-// The headers of a request: `X-Companion` always; on POST the antiforgery token (read just before, never kept), the
-// manifest's fixed headers, and an idempotency key when there is one.
-export function headersOf(req, token = null, version = null) {
-  const out = { [COMPANION_HEADER[0]]: COMPANION_HEADER[1], Accept: req.accept === 'text' ? 'text/plain, application/json' : 'application/json' };
-  if (version && SEMVER_RE.test(String(version))) out[VERSION_HEADER] = String(version);
-  if (req.method === 'GET' && req.etag) out['If-None-Match'] = req.etag;
-  if (req.method === 'POST') {
-    Object.assign(out, req.post?.headers || {});
-    if (req.post?.antiforgery && token) out[req.post.antiforgery.header] = token;
-    if (req.idempotencyKey) out['Idempotency-Key'] = req.idempotencyKey;
-    if (req.body?.json) out['Content-Type'] = 'application/json';
   }
   return out;
 }
