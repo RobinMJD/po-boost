@@ -10,7 +10,7 @@
 // 1.97 adds `attributes` (lib/attribute-defs.js): the attributes people can set on POs.
 import { servicesFrom, exportService } from './services.js';
 import { attributesOf, attributesForFile } from './attribute-defs.js';
-import { riskyPattern } from './safe-regex.js';
+import { riskyPattern, slowPattern } from './safe-regex.js';
 import { validDayRateRange } from './companion-days.js';
 import { VDOC_LABELS, MAX_VDOC_LABEL } from './vdoc/labels.js';
 
@@ -304,7 +304,7 @@ function vdocOf(raw, problems, insecure) {
 
 // `input`: the settings as a file or a link gives them (JSON text or the parsed object). `insecure`: http allowed
 // (development). Resolves to { settings } (normalized: what is stored), with { updates } when the file gives some, or { problems: [{ key, path, params }] } (i18n keys).
-export function parseOrgSettings(input, { source = null, insecure = false } = {}) {
+export function parseOrgSettings(input, { source = null, insecure = false, stored = false } = {}) {
   let raw = input;
   if (typeof input === 'string') {
     if (input.length > MAX_ORG_BYTES) return { problems: [{ key: 'org.err.tooLarge' }] };
@@ -341,7 +341,7 @@ export function parseOrgSettings(input, { source = null, insecure = false } = {}
   if (revision != null && (!Number.isInteger(revision) || revision < 0 || revision > MAX_REVISION)) problems.push({ key: 'org.err.revision', path: 'revision' });
   const companion = companionOf(raw.companion, problems, insecure);
   const receipts = receiptsOf(raw.receipts, problems);
-  const budgets = budgetsOf(raw.budgets, problems, vdoc);
+  const budgets = budgetsOf(raw.budgets, problems, vdoc, stored);
   const invoiceLinks = invoiceLinksOf(raw.invoiceLinks, problems, [address?.origin, vdoc?.url]);
   const articleGuide = articleGuideOf(raw.articleGuide, problems);
   const contact = contactOf(raw.contact, problems);
@@ -411,7 +411,8 @@ function receiptsOf(raw, problems) {
 // ignored. Null when none is given.
 const BUDGET_SCOPE_RE = /^uril:\/\/vdoc\/workflowContainer\/[A-Za-z0-9._~:/-]{1,300}$/;
 export const BUDGET_TABLES = Object.freeze(['ledger', 'categories', 'chart']);
-function budgetsOf(raw, problems, orgVdoc = null) {
+// `stored`: settings in use, which a pattern an earlier version took must not close (lib/budget-ledger.js leaves it aside).
+function budgetsOf(raw, problems, orgVdoc = null, stored = false) {
   if (raw == null) return null;
   const fail = (key, path) => { problems.push({ key, path: `budgets${path ? `.${path}` : ''}` }); return null; };
   if (typeof raw !== 'object' || Array.isArray(raw)) return fail('org.err.budgets', '');
@@ -423,7 +424,7 @@ function budgetsOf(raw, problems, orgVdoc = null) {
     if (ref.pattern != null && ref.pattern !== '') {
       let ok = typeof ref.pattern === 'string' && ref.pattern.length <= 200 && !new RegExp(INVISIBLE.source).test(ref.pattern);
       if (ok) { try { new RegExp(ref.pattern); } catch { ok = false; } }
-      if (ok && riskyPattern(ref.pattern)) ok = false;
+      if (ok && (riskyPattern(ref.pattern) || (!stored && slowPattern(ref.pattern)))) ok = false;
       if (!ok) return fail('org.err.budgetsPattern', 'lineRef.pattern');
       lineRef.pattern = ref.pattern;
     }
@@ -671,7 +672,7 @@ function valueSourcesOf(raw, ids) {
 export function storedOrgSettings(value, { insecure = false } = {}) {
   if (!value || typeof value !== 'object') return null;
   if (value.demo === true) return demoOrgSettings(value);
-  const { settings } = parseOrgSettings(value, { source: value.source, insecure });
+  const { settings } = parseOrgSettings(value, { source: value.source, insecure, stored: true });
   if (!settings) return null;
   const sources = Array.isArray(value.sources) ? value.sources.filter((x) => SOURCE_ID_RE.test(x?.id) && SOURCE_KINDS.includes(x?.kind)).slice(0, 10).map(sourceRecordOf) : [];
   if (!sources.length || sources[0].role !== 'base') return settings;

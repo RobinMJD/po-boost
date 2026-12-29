@@ -72,8 +72,7 @@ export function askSites(urls) {
     return Promise.resolve(false);
   }
 }
-// Those of the links in use, and of the new links they gave.
-export const linkUrls = (org) => linksUsed(latest(org)).flatMap((s) => [s.url, state.links[s.url]?.move].filter(Boolean));
+export const linkUrls = (org) => linksUsed(latest(org)).map((s) => s.url);
 
 // Links being read: the sites they need stay reachable until they are.
 const linkReads = new Set();

@@ -52,11 +52,12 @@ const failuresOf = (reads) => reads.filter((r) => r.record.problem).map((r) => (
 // "Refresh now" (Settings & help → Organization, the popups): every link read again. What changes neither the sites used nor
 // what they get is put in use at once; the rest is shown first. Call it in the click's own task: the browser asks for the
 // links' sites as the click allows. `review`: called before another dialog opens. `key`: { url, text }, one just typed in.
+// `moves`: the new links on other sites shown to the user, who agrees to them with this click (1.98).
 // Resolves to the record of that key's link while it still needs one.
-export async function reviewUpdates(org, { review = () => {}, key = null } = {}) {
-  await askSites(linkUrls(org));
+export async function reviewUpdates(org, { review = () => {}, key = null, moves = [] } = {}) {
+  await askSites([...linkUrls(org), ...moves]);
   savedHere();
-  const done = await orgRefresh().run({ force: true, key }).catch(() => ({ failed: true }));
+  const done = await orgRefresh().run({ force: true, key, moves }).catch(() => ({ failed: true }));
   if (!done.applied) notSavedHere();
   if (done.failed) return void toast(t('org.err.save'), 'bad', 9000);
   const again = () => { sayAfterReload('cfg.said.updated'); location.reload(); };
@@ -67,7 +68,7 @@ export async function reviewUpdates(org, { review = () => {}, key = null } = {})
   // Settings to accept: other sites, an older revision, or what a service's page gives.
   const waits = reads.some((r) => r.record.need === 'confirm' || r.record.problem?.key === 'org.err.older');
   if (waits || org.sources?.some((s) => s.kind === 'service' && s.url)) {
-    const seen = await orgRefresh().preview({ read: waits });
+    const seen = await orgRefresh().preview({ read: waits, moves });
     if (!seen.none) {
       const given = await readServiceLayers(seen.org, seen.layers);
       const made = composeOrg(given.layers, { insecure: INSECURE });
@@ -89,6 +90,12 @@ export async function reviewUpdates(org, { review = () => {}, key = null } = {})
     openKeyDialog(org, locked);
     return undefined;
   }
+  const moving = reads.filter((r) => r.record.problem?.key === 'org.err.newSite');
+  if (moving.length) {
+    review();
+    openLinkPrompt(org, { kind: 'site', links: moving });
+    return undefined;
+  }
   const said = failures.map((f) => `${sourceFailed(f.source)} ${f.problems.map(problemText).join(' ')}`);
   const ask = failures.some((f) => f.problems.some(accessLost)) ? contactButton(org, { need: 'link' }) : null;
   toast([failures.length < Math.max(1, reads.length) ? t('org.upToDate') : null, ...said].filter(Boolean).join(' '), said.length ? 'bad' : 'info', said.length ? 9000 : 5000,
@@ -100,6 +107,7 @@ export async function reviewUpdates(org, { review = () => {}, key = null } = {})
 const askText = (org) => (org?.contact ? t('cfg.ask.contact', { button: contactLabel(org.contact) }) : t('cfg.ask'));
 
 const askLink = (org) => (org?.contact ? t('cfg.none.askContact', { button: contactLabel(org.contact) }) : t('cfg.none.ask'));
+const movesOf = (links) => links.map((l) => l.record?.move).filter(Boolean);
 const keyNeed = (record) => (record.keys.length ? 'key' : 'keyFirst');
 
 // The settings at a link need another key than the one kept (or a first one, encrypted since): why, what happens without
@@ -154,10 +162,10 @@ export function openLinkPrompt(org, { kind, links, link = '' }) {
   const hosts = [...new Set(links.map((l) => hostOf(l.record.move || l.source.url)))].join(', ');
   const moving = links.some((l) => l.record.move);
   const partly = kind === 'none' && partlyLinked(org);
-  const text = { none: partly ? partlyText(org) : t('cfg.none.text'), site: t(moving ? 'cfg.site.textMove' : 'cfg.site.text', { hosts }), confirm: t('cfg.confirm.text') }[kind];
+  const text = { none: partly ? partlyText(org) : t('cfg.none.text'), site: t(moving ? 'cfg.site.textMove' : 'cfg.site.text', { hosts }), confirm: t(links.every((l) => l.record.problem?.key === 'org.err.sameRevision') ? 'org.err.sameRevision' : 'cfg.confirm.text') }[kind];
   const act = kind === 'none'
     ? h('button', { type: 'button', class: `btn${org.contact ? '' : ' primary'}`, 'data-testid': 'org-prompt-add', onclick: () => { m.close(); openSetup({ current: org }); } }, icon('link', { size: 16 }), t('cfg.none.add'))
-    : h('button', { type: 'button', class: 'btn primary', 'data-testid': `org-prompt-${kind}-go`, onclick: busyClick(async () => { await reviewUpdates(org, { review: () => m.close() }); m.close(); }) },
+    : h('button', { type: 'button', class: 'btn primary', 'data-testid': `org-prompt-${kind}-go`, onclick: busyClick(async () => { await reviewUpdates(org, { review: () => m.close(), moves: movesOf(links) }); m.close(); }) },
       icon(kind === 'site' ? 'check' : 'eye', { size: 16 }), t(`cfg.${kind}.go`));
   const m = openModal({
     title: t(partly ? 'cfg.partly.title' : `cfg.${kind}.title`), testId: `org-prompt-${kind}`,
@@ -207,7 +215,7 @@ export function linksBlock(org) {
       // Not the same link with another access: both would read the same.
       const moving = record?.move && !sameFile(record.move, source.url) ? shownLink(record.move) : '';
       const act = need === 'key' ? h('button', { type: 'button', class: 'btn sm', 'data-testid': 'org-link-key', onclick: () => openKeyDialog(org, { source, record }) }, icon('lock', { size: 14 }), t('cfg.enterKey'))
-        : need ? h('button', { type: 'button', class: 'btn sm', 'data-testid': `org-link-${need}`, onclick: busyClick(() => reviewUpdates(org)) }, t(`cfg.${need}.go`)) : null;
+        : need ? h('button', { type: 'button', class: 'btn sm', 'data-testid': `org-link-${need}`, onclick: busyClick(() => reviewUpdates(org, { moves: movesOf([{ record }]) })) }, t(`cfg.${need}.go`)) : null;
       return h('div', { class: 'org-link', 'data-testid': 'org-link', 'data-need': need },
         h('div', { class: 'org-link-head' }, icon('link', { size: 16 }), h('span', { class: 'org-link-url', 'data-testid': 'org-link-url' }, shownLink(source.url)),
           record && (record.loadedAt || record.signed) ? h('span', { class: `chip${record.signed ? ' ok' : ''}`, 'data-testid': 'org-link-protected' }, icon(record.signed ? 'lock' : 'eye', { size: 12 }), t(record.signed ? 'cfg.sealed' : 'cfg.clear')) : null),

@@ -332,9 +332,11 @@ test('a companion block and a service for the same tracker (1.74.1): one service
   assert.deepEqual(scriptErrors, []);
 });
 
-test('another Talentia, the demo in between: what PO Boost kept of the first one (owners read, names) is cleared', async () => {
-  const kept = () => app.evaluate(() => chrome.storage.local.get(['poOwnerCache', 'peopleRead', 'orgDataOrigin']));
+test('another Talentia, the demo in between: what PO Boost kept of the first one (owners read, names, what waits to be written) is cleared', async () => {
+  const POS = ['poLinkCache', 'poLinkPending', 'poAttributeCache', 'poAttributeWaiting'];
+  const kept = () => app.evaluate((POS) => chrome.storage.local.get(['poOwnerCache', 'peopleRead', 'orgDataOrigin', ...POS]), POS);
   await app.evaluate(() => chrome.storage.local.set({ poOwnerCache: { '999001|1': { record: null, readAt: 1 } }, peopleRead: { x: { tried: 1 } } }));
+  await app.evaluate((POS) => chrome.storage.local.set(Object.fromEntries(POS.map((k) => [k, { '999001|1': { at: 1, readAt: 1 } }]))), POS);
   const change = async () => {
     await app.goto(`chrome-extension://${extId}/app.html#settings?tab=org`);
     await app.getByTestId('org-card').waitFor();
@@ -371,6 +373,7 @@ test('another Talentia, the demo in between: what PO Boost kept of the first one
   await applyAndLoad(setup.getByTestId('setup-use'));
   let now = await kept();
   assert.deepEqual([!!now.poOwnerCache, !!now.peopleRead, now.orgDataOrigin], [true, true, mock.url]);
+  assert.deepEqual(POS.map((k) => k in now), [true, true, true, true]);
   // Left: the settings, the additions, the link and its key are as they were.
   setup = await change();
   assert.equal(await setup.getByTestId('setup-other').evaluate((e) => e.open), false);
@@ -393,4 +396,5 @@ test('another Talentia, the demo in between: what PO Boost kept of the first one
   now = await kept();
   assert.deepEqual([!!now.poOwnerCache, !!now.peopleRead, now.orgDataOrigin], [false, false, other]);
   assert.deepEqual(await app.evaluate(() => chrome.storage.local.get('orgBeforeDemo')), {});
+  assert.deepEqual(POS.map((k) => '999001|1' in (now[k] || {})), [false, false, false, false]);
 });

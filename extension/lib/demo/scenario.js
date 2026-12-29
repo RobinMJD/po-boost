@@ -205,9 +205,9 @@ export async function withDemoAttributes(orders, { company, now = new Date() } =
   return orders;
 }
 // What the user set on a PO still in approval: it waits in this browser until Talentia accepts texts for it.
-export function demoWaiting({ company, now = new Date() } = {}) {
+export function demoWaiting({ company, origin = '', now = new Date() } = {}) {
   const changes = Object.fromEntries([[TYPE, 'Managed service'], [PERIOD, String(now.getFullYear() + 1)], [TEAM, 'Team Alpha']].map(([d, value]) => [d.key, { kind: d.kind, name: d.name, value }]));
-  return withWaiting({}, { company, number: '95984' }, changes, { by: { login: 'jdoe', name: 'John DOE' }, now: now.getTime() });
+  return withWaiting({}, { company, number: '95984' }, changes, { by: { login: 'jdoe', name: 'John DOE' }, origin, now: now.getTime() });
 }
 
 // Invoices of VDoc's table without a PO number (1.98), as of `now`.

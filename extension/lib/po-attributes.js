@@ -14,6 +14,7 @@ import { signedPayload, personOf } from './owner.js';
 import { MAX_TEXT, cleanText, sentLength, addedLines, lineLike } from './shared-notes.js';
 import { poKey, isPoKey } from './po-key.js';
 import { isValidIso } from './format.js';
+import { forOrigin, originOf } from './waiting.js';
 import { ATTRIBUTE_KINDS, ATTRIBUTE_LIMITS, BUDGET_KEY, cleanValue, isAttributeKey, nameOf, readValue, writtenValue, periodValue } from './attribute-defs.js';
 
 export const ATTRIBUTES_VERSION = 1;
@@ -277,7 +278,8 @@ export function seenAttributes(cache, waiting = {}) {
 
 // ---------------------------------------------------------------- changes waiting in this browser (KEYS.attributeWaiting)
 
-// { poKey: { changes: { key: { kind, name, value } }, base: { key: value }, by, at, state, error, conflicts, triedAt } }.
+// { poKey: { changes: { key: { kind, name, value } }, base: { key: value }, by, at, state, error, conflicts, triedAt, origin } }.
+//   origin (1.98): the Talentia it is for (lib/waiting.js), '' before.
 //   state  'approval' (Talentia has no texts for the PO yet), 'refused', 'later' (tried again at the next chance),
 //          'conflict' (someone changed the same attribute: the user chooses), 'unknown' (sent, the answer not known:
 //          never sent again unless asked)
@@ -302,21 +304,22 @@ export function waitingOf(stored) {
     out[key] = {
       changes, base, by: personOf(v.by), at: Number(v.at) || 0, state: WAITING_STATES.includes(v.state) ? v.state : 'later',
       error: typeof v.error === 'string' ? v.error.slice(0, 80) : '', triedAt: Number(v.triedAt) || 0,
+      origin: originOf(v.origin),
     };
   }
   return out;
 }
 // `changes` waiting for `order`, over those already waiting for it. `base`: what the user saw (null: not read); an attribute
 // already waiting keeps what was seen when it was first changed, unless the user just chose between two values (`chosen`).
-export function withWaiting(stored, order, changes, { base = null, by = null, state = 'approval', error = '', chosen = false, now = Date.now() } = {}) {
+export function withWaiting(stored, order, changes, { base = null, by = null, state = 'approval', error = '', chosen = false, origin = '', now = Date.now() } = {}) {
   const all = waitingOf(stored);
   const key = poKey(order?.company, order?.number);
   if (!isPoKey(key) || !order?.number) return all;
-  const had = all[key];
-  if (!had && Object.keys(all).length >= MAX_WAITING) throw new AttributesError('waitingFull', { max: MAX_WAITING });
+  const had = forOrigin(all, origin)[key];
+  if (!all[key] && Object.keys(all).length >= MAX_WAITING) throw new AttributesError('waitingFull', { max: MAX_WAITING });
   const first = chosen || !had?.base ? {} : Object.fromEntries(Object.keys(had.changes).map((k) => [k, had.base[k] || '']));
   const mixed = had?.base || base ? { ...had?.base, ...base, ...first } : null;
-  all[key] = { changes: { ...had?.changes, ...changes }, base: mixed, by, at: now, state, error, triedAt: had?.triedAt || 0 };
+  all[key] = { changes: { ...had?.changes, ...changes }, base: mixed, by, at: now, state, error, triedAt: had?.triedAt || 0, origin };
   return waitingOf(all);
 }
 // What is left waiting for `key` once Talentia holds `entries`: a change it holds is done.

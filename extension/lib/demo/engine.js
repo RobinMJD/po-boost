@@ -40,7 +40,7 @@ export async function startDemo({ origin = DEMO_ORIGIN } = {}) {
   const orders = await withDemoLinks(await withDemoOwners(demoOrders(), { company: COMPANIES[0].ukCode }), { company: COMPANIES[0].ukCode });
   // Attributes on some of them (1.97), and one's still waiting for its approval.
   await withDemoAttributes(orders, { company: COMPANIES[0].ukCode });
-  const attributeWaiting = demoWaiting({ company: COMPANIES[0].ukCode });
+  const attributeWaiting = demoWaiting({ company: COMPANIES[0].ukCode, origin });
   // Budget line IDs on their lines, and a PO ordered twice (1.80); the user's budget lines (1.93).
   const { withDemoBudgetLines, demoBudgets } = await import('./budget-lines.js');
   withDemoBudgetLines(orders);

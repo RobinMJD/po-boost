@@ -4,7 +4,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseOrgSettings, exportOrgSettings, formatOrgSettings, orgOrigins } from '../../../extension/lib/org-config.js';
 import {
-  servicesOf, serviceFor, serviceValues, serviceChanges, serviceUsable, unusableWhy, featureOf, companionService, companionAlias, SERVICE_LIMITS,
+  SERVICE_FEATURES, servicesOf, serviceFor, serviceValues, serviceChanges, serviceUsable, unusableWhy, featureOf, companionService, companionAlias, SERVICE_LIMITS,
 } from '../../../extension/lib/services.js';
 
 const minimal = { talentia: { url: 'https://acme.finance.talentiacloud.com', signInName: 'acme' }, vdoc: null };
@@ -94,7 +94,7 @@ describe('services in the organization settings (1.74)', () => {
     assert.deepEqual([cby['features.receivePlan'], cby['features.sendReceipts'], 'manifest' in cby], ['companion', 'builtin', false]);
   });
 
-  it('lists what new settings change in the services: added, removed, changed, the address, sign-in and scope sensitive', () => {
+  it('lists what new settings change in the services: added, removed, changed, what they share or connect to sensitive', () => {
     const before = settingsWith([service(), service({ id: 'old-one', origin: 'https://old-one.example.com' })]).settings;
     const after = settingsWith([
       service({ origin: 'https://tracker2.example.com', features: { receivePlan: 'allow', sendReceipts: 'allow' }, scope: { companies: ['999001', '999002'], suppliers: ['F000001'] } }),
@@ -103,11 +103,20 @@ describe('services in the organization settings (1.74)', () => {
     const changes = serviceChanges(before, after);
     assert.deepEqual(changes.map((c) => [c.id, c.kind]), [['new-one', 'added'], ['old-one', 'removed'], ['example-tracker', 'changed']]);
     const changed = changes.find((c) => c.kind === 'changed');
-    assert.deepEqual(changed.changes.map((x) => [x.field, x.sensitive]), [['origin', true], ['features.sendReceipts', false], ['scope.companies', true]]);
+    assert.deepEqual(changed.changes.map((x) => [x.field, x.sensitive]), [['origin', true], ['features.sendReceipts', true], ['scope.companies', true]]);
     assert.equal(changed.sensitive, true);
     assert.deepEqual(serviceChanges(before, before), [], 'nothing when nothing changes');
     const auth = serviceChanges(before, settingsWith([service({ auth: 'entra' }), service({ id: 'old-one', origin: 'https://old-one.example.com' })]).settings);
     assert.deepEqual(auth[0].changes.map((x) => [x.field, x.sensitive]), [['auth', true]]);
+    // A feature turned on, another description path or channel alone (1.98); turned off or renamed: not.
+    const alone = (values, was = service()) => serviceChanges(settingsWith([was]).settings, settingsWith([service(values)]).settings)[0].changes.map((x) => [x.field, x.sensitive]);
+    for (const f of SERVICE_FEATURES) {
+      const [on, off] = ['allow', 'deny'].map((v) => ({ features: { ...service().features, [f]: v } }));
+      assert.deepEqual([alone(on, service(off)), alone(off, service(on))], [[[`features.${f}`, true]], [[`features.${f}`, false]]]);
+    }
+    assert.deepEqual(alone({ manifest: '/other/po-boost.json' }), [['manifest', true]]);
+    assert.deepEqual(alone({ channel: 'page-bridge-v2' }), [['channel', true]]);
+    assert.deepEqual(alone({ name: 'Renamed' }), [['name', false]]);
   });
 
   it('reads a companion block at a service\'s address as that service\'s legacy alias: one service, the service\'s values winning (1.74.1)', () => {

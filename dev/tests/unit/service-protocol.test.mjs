@@ -44,6 +44,8 @@ describe('paths on the service\'s own site', () => {
     const fixed = { tab: 'receive' };
     assert.equal(pathOf('/projects', { fixed }), '/projects?tab=receive');
     assert.equal(pathOf('/projects?tab=other', { fixed }), null);
+    // A name every object has is not a known parameter (1.98).
+    for (const k of ['constructor', 'toString', 'valueOf']) assert.equal(pathOf(`/projects?${k}=receive`, { fixed }), null, k);
   });
 });
 

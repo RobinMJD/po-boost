@@ -129,7 +129,8 @@ test('new settings pasted (Replace all): refused when not understood; shown befo
   assert.equal(await change('origin').getAttribute('data-sensitive'), 'true');
   assert.match(await change('origin').innerText(), /Address: https:\/\/tracker\.example\.com → https:\/\/tracker2\.example\.com/);
   assert.equal(await change('scope.companies').getAttribute('data-sensitive'), 'true');
-  assert.equal(await change('features.settingsRefresh').getAttribute('data-sensitive'), 'false');
+  assert.equal(await change('features.settingsRefresh').getAttribute('data-sensitive'), 'true');
+  assert.match(await setup.getByTestId('setup-sensitive').innerText(), /tracker2\.example\.com, Settings refresh, Companies in scope/);
   assert.equal(await setup.getByTestId('setup-r-revision').getAttribute('data-changed'), 'true');
   await shot('s2-paste-review');
   // Kept as they are.

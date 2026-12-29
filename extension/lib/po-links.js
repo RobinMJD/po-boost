@@ -9,6 +9,7 @@ import { poKey, isPoKey } from './po-key.js';
 import { cleanText, cleanTitle, sentLength, byNewest, MAX_TEXT, addedLines, lineLike } from './shared-notes.js';
 import { signedPayload, personOf, parseOwnerText } from './owner.js';
 import { parseAttributesText } from './po-attributes.js';
+import { forOrigin, originOf } from './waiting.js';
 
 export const LINKS_VERSION = 1;
 // The text's title, as Talentia lists it (never signed: the text is found by its signature line).
@@ -196,7 +197,7 @@ export function compactLinkCache(stored, now = Date.now()) {
 // What waits in this browser to be written in Talentia (KEYS.linkPending): poKey → { add: { previous, next }, remove:
 // { previous, next }, by ({ login, name }), at (ms: the latest change), tries, error (an i18n key: why the last write
 // failed), refusedAt (ms: Talentia refused it, tried again a day later), unknownAt (ms: sent, its answer lost: read again,
-// never sent again unless the user asks) }.
+// never sent again unless the user asks), origin (1.98: the Talentia it is for, lib/waiting.js; '' before) }.
 const sides = (v) => ({ previous: refsOf(v?.previous), next: refsOf(v?.next) });
 export function pendingOf(stored) {
   const out = {};
@@ -210,6 +211,7 @@ export function pendingOf(stored) {
       add, remove, by: personOf(v.by), at: Number(v.at) || 0, tries: Number(v.tries) || 0,
       error: typeof v.error === 'string' ? v.error.slice(0, 60) : '', refusedAt: Number(v.refusedAt) || 0,
       ...(Number(v.unknownAt) > 0 ? { unknownAt: Number(v.unknownAt) } : {}),
+      origin: originOf(v.origin),
     };
   }
   return out;
@@ -217,14 +219,14 @@ export function pendingOf(stored) {
 
 // The pending changes once `ref` was linked (`on`: true) or unlinked to `other` as `relation` ('previous' | 'next' of
 // `ref`): a change cancels its opposite one waiting.
-export function withPendingChange(stored, ref, relation, other, on, { by = null, now = Date.now() } = {}) {
+export function withPendingChange(stored, ref, relation, other, on, { by = null, origin = '', now = Date.now() } = {}) {
   const all = pendingOf(stored);
   const key = refKey(ref);
-  const was = all[key] || { add: { previous: [], next: [] }, remove: { previous: [], next: [] }, by: null, at: 0, tries: 0, error: '', refusedAt: 0 };
+  const was = forOrigin(all, origin)[key] || { add: { previous: [], next: [] }, remove: { previous: [], next: [] }, by: null, at: 0, tries: 0, error: '', refusedAt: 0 };
   const drop = (list) => list.filter((x) => !sameRef(x, other));
   const add = { ...was.add, [relation]: on ? refsOf([...drop(was.add[relation]), other]) : drop(was.add[relation]) };
   const remove = { ...was.remove, [relation]: on ? drop(was.remove[relation]) : refsOf([...drop(was.remove[relation]), other]) };
-  all[key] = { add, remove, by: personOf(by) || was.by, at: now, tries: 0, error: '', refusedAt: 0 };
+  all[key] = { add, remove, by: personOf(by) || was.by, at: now, tries: 0, error: '', refusedAt: 0, origin };
   if (![add, remove].some((x) => x.previous.length || x.next.length)) delete all[key];
   const entries = Object.entries(all);
   return entries.length <= MAX_PENDING ? all : Object.fromEntries(entries.sort((a, b) => b[1].at - a[1].at).slice(0, MAX_PENDING));

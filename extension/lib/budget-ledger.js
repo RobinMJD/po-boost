@@ -6,7 +6,7 @@
 //   - Amounts and days as files write them.
 //   - The budget file of earlier versions (BUDGET_KEYS.file), read to convert it.
 // Pure functions: the reads are lib/po-lines-export.js's.
-import { riskyPattern } from './safe-regex.js';
+import { riskyPattern, slowPattern } from './safe-regex.js';
 
 // Where it is kept (lib/store.js areas; not in its KEYS so that this stays apart). VDoc's ledger and its consultation's
 // link, kept by versions 1.80 to 1.92, are no longer used: removed at start (OLD_KEYS).
@@ -68,7 +68,7 @@ export function lineRefOf(settings) {
   let pattern = null;
   let whole = null;
   let search = null;
-  if (typeof raw?.pattern === 'string' && raw.pattern && !riskyPattern(raw.pattern)) {
+  if (typeof raw?.pattern === 'string' && raw.pattern && !riskyPattern(raw.pattern) && !slowPattern(raw.pattern)) {
     try {
       pattern = new RegExp(raw.pattern);
       whole = new RegExp(`^(?:${raw.pattern})$`);

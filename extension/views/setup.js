@@ -630,17 +630,18 @@ export function openSetup({
       'talentia.url': () => change(before.talentia?.url, s.talentia?.url),
       'vdoc.url': () => change(before.vdoc?.url, s.vdoc?.url),
       'companion.url': () => change(before.companion?.url, s.companion?.url),
+      'companion.features': () => Object.entries(s.companion?.features || {}).filter(([f, on]) => on === true && before.companion?.features?.[f] !== true).map(([f]) => t(`org.feature.${f}`)).join(', '),
       invoiceLinks: () => change(...[before, s].map((x) => (x.invoiceLinks || []).flatMap((l) => l.hosts).join(', '))),
     };
-    const labels = { 'talentia.url': 'org.k.talentia', 'vdoc.url': 'org.k.vdoc', 'companion.url': 'org.k.companion', 'companion.scope': 'org.f.companion.scope', invoiceLinks: 'org.k.invoiceLinks' };
+    const labels = { 'talentia.url': 'org.k.talentia', 'vdoc.url': 'org.k.vdoc', 'companion.url': 'org.k.companion', 'companion.scope': 'org.f.companion.scope', 'companion.features': 'org.k.companion', 'vdoc.invoices': 'org.k.vdocInvoices', invoiceLinks: 'org.k.invoiceLinks' };
     return [
       ...sensitiveOrgChanges(before, s).map((field) => ({ field, label: t(labels[field]), value: values[field]?.() || '' })),
       ...serviceChanges(before, s).filter((c) => c.sensitive).map((c) => {
-        const sites = c.changes.find((x) => x.field === 'origin');
+        const shared = c.changes.filter((x) => x.sensitive).map((x) => (x.field === 'origin' ? change(x.before, x.after) : t(`svc.f.${x.field}`)));
         const sv = servicesOf(s).find((x) => x.id === c.id);
         return {
           field: `services.${c.id}`, label: c.name?.[lang] || c.name?.en || c.id,
-          value: c.kind === 'added' ? t('cfg.newService', { host: sv ? serviceHost(sv) : '' }) : sites ? change(sites.before, sites.after) : c.changes.filter((x) => x.sensitive).map((x) => t(`svc.f.${x.field}`)).join(', '),
+          value: c.kind === 'added' ? t('cfg.newService', { host: sv ? serviceHost(sv) : '' }) : shared.join(', '),
         };
       }),
     ];
@@ -744,14 +745,15 @@ export function openSetup({
     }
     // Another Talentia (1.66): the POs PO Boost kept of the one before are not its (the ledger, in all its keys), nor its
     // people's names (lib/people.js), nor the owners its texts gave (KEYS.ownerCache; those kept in this browser only,
-    // the user's own, stay). The Talentia those were kept for is remembered (DATA_ORIGIN_KEY), the demo in between or not:
-    // organization A, the demo, then organization B clears A's too.
+    // the user's own, stay), nor the links and attributes read or waiting to be written (1.98). The Talentia those were kept
+    // for is remembered (DATA_ORIGIN_KEY), the demo in between or not: organization A, the demo, then organization B clears
+    // A's too. What could not be cleared stays said to be A's: cleared at the next save, never taken for B's (lib/waiting.js).
     const keptFor = kept || (before && !before.demo ? before.talentia.url : null);
     if (!s.demo) {
-      if (keptFor && keptFor !== s.talentia.url) {
-        await area.remove([...store.LEDGER_STORAGE_KEYS, store.KEYS.people, store.KEYS.peopleRead, store.KEYS.ownerCache, store.KEYS.exportCache]).catch(() => {});
-      }
-      await area.set({ [DATA_ORIGIN_KEY]: s.talentia.url }).catch(() => {});
+      const { people, peopleRead, ownerCache, exportCache, linkCache, linkPending, attributeCache, attributeWaiting } = store.KEYS;
+      const others = keptFor && keptFor !== s.talentia.url ? [...store.LEDGER_STORAGE_KEYS, people, peopleRead, ownerCache, exportCache, linkCache, linkPending, attributeCache, attributeWaiting] : [];
+      const cleared = await area.remove(others).then(() => true, () => false);
+      await area.set({ [DATA_ORIGIN_KEY]: cleared ? s.talentia.url : keptFor }).catch(() => {});
     } else if (!kept && keptFor) {
       await area.set({ [DATA_ORIGIN_KEY]: keptFor }).catch(() => {});
     }
@@ -885,7 +887,7 @@ export function orgRows(s, { ids, before = null } = {}) {
   if (s.vdoc?.invoices || before?.vdoc?.invoices) {
     const invoicesOf = (v) => (v?.invoices ? [v.invoices.table, v.invoices.poColumn, v.invoices.linkColumn, ...Object.values(v.invoices.payments || {})].join(' · ') : '');
     const all = (v) => JSON.stringify(v?.invoices || null);
-    row(t('org.k.vdocInvoices'), invoicesOf(s.vdoc) || '—', 'vdoc-invoices', { sub: true, changed: !!before && all(s.vdoc) !== all(before.vdoc), from: 'vdoc' });
+    row(t('org.k.vdocInvoices'), invoicesOf(s.vdoc) || '—', 'vdoc-invoices', { sub: true, changed: !!before && all(s.vdoc) !== all(before.vdoc), sensitive: true, from: 'vdoc' });
   }
   if (s.lineLists.length || before?.lineLists?.length) {
     row(t('org.k.lists'), s.lineLists.length ? listsBox(s, ids) : '—', 'lists', { changed: !!before && listsOf(s) !== listsOf(before), from: 'lineLists' });
@@ -971,7 +973,7 @@ export function companionRows(s, { ids, before = null } = {}) {
   row(t('org.f.companion.url'), c.url, 'companion-url', { sub: true, changed: differs(c.url, b?.url), sensitive: true });
   row(t('org.f.companion.apiBase'), c.apiBase, 'companion-api', { sub: true, changed: differs(c.apiBase, b?.apiBase) });
   const on = Object.entries(c.features).filter(([, v]) => v).map(([k]) => t(`org.feature.${k}`));
-  row(t('org.f.companion.features'), on.length ? on.join(', ') : t('org.companionNoFeature'), 'companion-features', { sub: true, changed: differs(c.features, b?.features) });
+  row(t('org.f.companion.features'), on.length ? on.join(', ') : t('org.companionNoFeature'), 'companion-features', { sub: true, changed: differs(c.features, b?.features), sensitive: Object.keys(c.features).some((f) => c.features[f] && !b?.features?.[f]) });
   row(t('org.f.companion.scope'), scopeBox(c, ids), 'companion-scope', { sub: true, changed: differs(c.scope, b?.scope), sensitive: true });
   rows.push(h('div', { class: 'k sub' }), h('div', { class: 'v sub muted', 'data-testid': `${ids}companion-note` }, t('org.companionNote')));
   return rows;

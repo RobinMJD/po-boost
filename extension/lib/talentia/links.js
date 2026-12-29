@@ -11,6 +11,7 @@ import { canHoldOwnerText, OWNER_RESCAN_MS } from '../owner.js';
 import { ownerFallback, changedByHand } from './owners.js';
 import { TalentiaError, ErrorKind } from './http.js';
 import { todayIso } from '../format.js';
+import { forOrigin, madeByOther, mayWrite, originOf, withKnownOrigin } from '../waiting.js';
 import { poKey } from '../po-key.js';
 
 // A refused write (no right on the PO's texts) is tried again after this; others at the next chance.
@@ -22,6 +23,9 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 // ({ login, name }); `alsoRead(order, notes)`: texts read here, told to the owners too.
 export function createLinks({ service, store, events = null, busy = () => false, me = () => ({ login: '', name: '' }), alsoRead = null }) {
   const { KEYS } = store;
+  const origin = originOf(service.baseUrl);
+  // What waits here for this Talentia.
+  const waitingHere = (stored) => forOrigin(pendingOf(stored), origin);
   let cache = {};
   let pending = {};
   let graph = null;
@@ -33,15 +37,20 @@ export function createLinks({ service, store, events = null, busy = () => false,
     events?.dispatchEvent(new CustomEvent('change'));
   };
 
-  async function load() {
+  // `since()`: since when what waits without saying for which Talentia is this one's (lib/waiting.js ledgerSince).
+  async function load({ since = async () => Infinity } = {}) {
     cache = linkCacheOf(await store.get(KEYS.linkCache, {}));
-    pending = pendingOf(await store.get(KEYS.linkPending, {}));
+    pending = waitingHere(await store.get(KEYS.linkPending, {}));
+    if (Object.values(pending).some((p) => !p.origin)) {
+      const known = { origin, since: await since() };
+      pending = waitingHere(await store.update(KEYS.linkPending, (v) => withKnownOrigin(pendingOf(v), known), {}));
+    }
     tell();
   }
   function follow(changes) {
     let changed = false;
     if (changes[KEYS.linkCache]) { cache = linkCacheOf(changes[KEYS.linkCache].newValue); changed = true; }
-    if (changes[KEYS.linkPending]) { pending = pendingOf(changes[KEYS.linkPending].newValue); changed = true; }
+    if (changes[KEYS.linkPending]) { pending = waitingHere(changes[KEYS.linkPending].newValue); changed = true; }
     if (changed) tell();
   }
 
@@ -53,7 +62,7 @@ export function createLinks({ service, store, events = null, busy = () => false,
     cache = linkCacheOf(saved);
     // A write whose answer was lost: this read says whether Talentia holds it.
     const key = refKey(refOf({ company: order.company || service.company, number: order.number }) || order);
-    if (pending[key]?.unknownAt && !(partial && !out.links)) pending = pendingOf(await store.update(KEYS.linkPending, (v) => settled(v, key, out.links), {}));
+    if (pending[key]?.unknownAt && !(partial && !out.links)) pending = waitingHere(await store.update(KEYS.linkPending, (v) => settled(v, key, out.links), {}));
     tell();
     return out;
   }
@@ -80,10 +89,10 @@ export function createLinks({ service, store, events = null, busy = () => false,
     }
     const by = me();
     const saved = await store.update(KEYS.linkPending, (v) => {
-      const a = withPendingChange(v, from, 'next', to, on, { by });
-      return withPendingChange(a, to, 'previous', from, on, { by });
+      const a = withPendingChange(v, from, 'next', to, on, { by, origin });
+      return withPendingChange(a, to, 'previous', from, on, { by, origin });
     }, {});
-    pending = pendingOf(saved);
+    pending = waitingHere(saved);
     tell();
     flush([from, to]).catch(() => {});
   }
@@ -106,18 +115,19 @@ export function createLinks({ service, store, events = null, busy = () => false,
       if (all[key]) all[key] = { ...all[key], ...patch(all[key]) };
       return all;
     }, {});
-    pending = pendingOf(saved);
+    pending = waitingHere(saved);
     tell();
   }
 
   // Writes what waits for `order` in its text: its texts read first, its links text changed (or added, or deleted once
   // empty), read again after. Resolves to 'written', 'unchanged', 'waiting' (Talentia holds no texts for it yet, or read
-  // in part, or holding lines written by hand: `accept`, the text the user agreed to replace), 'refused' or 'unknown' (its
-  // answer lost: never sent again by itself); throws on a sign-out.
+  // in part, or holding lines written by hand: `accept`, the text the user agreed to replace; or made by another user, or
+  // for a Talentia not known), 'refused' or 'unknown' (its answer lost: never sent again by itself); throws on a sign-out.
   async function writeOne(order, { accept = null } = {}) {
     const key = poKey(order.company || service.company, order.number);
     const p = pending[key];
     if (!p || writing.has(key)) return 'unchanged';
+    if (!mayWrite(p, { origin, user: me() })) return 'waiting';
     writing.add(key);
     try {
       const before = await service.sharedNotes(order);
@@ -136,7 +146,7 @@ export function createLinks({ service, store, events = null, busy = () => false,
       const want = applyPending(base, p);
       if (sameLinks(want, base) && found.links?.verified) {
         const saved = await store.update(KEYS.linkPending, (v) => settled(v, key, base), {});
-        pending = pendingOf(saved);
+        pending = waitingHere(saved);
         tell();
         return 'unchanged';
       }
@@ -155,7 +165,7 @@ export function createLinks({ service, store, events = null, busy = () => false,
       const now = await read(order, out.notes);
       events?.dispatchEvent(new CustomEvent('notes', { detail: { key, notes: out.notes } }));
       const saved = await store.update(KEYS.linkPending, (v) => settled(v, key, now.links), {});
-      pending = pendingOf(saved);
+      pending = waitingHere(saved);
       tell();
       return 'written';
     } catch (err) {
@@ -250,6 +260,8 @@ export function createLinks({ service, store, events = null, busy = () => false,
     // The companion snapshot's links of a PO (lib/companion-snapshot.js).
     forSnapshot: (order) => linksForSnapshot({ company: order.company || service.company, number: order.number }, { cache, pending }),
     waiting: (ref) => pending[refKey(refOf(ref) || ref)] || null,
+    // Who made what waits for a PO, when that is not the user connected: it waits for them.
+    waitingFor: (ref) => { const p = pending[refKey(refOf(ref) || ref)]; return madeByOther(p, me()) ? p.by : null; },
   };
 }
 export { refsOf };

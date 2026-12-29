@@ -88,7 +88,7 @@ export function pathOf(value, { query = null, fixed = null } = {}) {
   const parts = path.split('/').slice(1);
   if (parts.some((p, i) => !(p === '' && i === parts.length - 1) && (!SEGMENT_RE.test(p) || /^\.+$/.test(p)))) return null;
   // 1.89: a `hierarchy` read's year (`fy`) too.
-  const okParam = (k, x) => (QUERY_PARAMS[k] ? QUERY_PARAMS[k].test(x)
+  const okParam = (k, x) => (Object.hasOwn(QUERY_PARAMS, k) ? QUERY_PARAMS[k].test(x)
     : (!!fixed && FIXED_KEY_RE.test(k) && FIXED_VALUE_RE.test(x) && fixed[k] === x) || (k === 'fy' && FY_RE.test(x)));
   if (search != null && search !== '') {
     const params = new URLSearchParams(search);
@@ -348,7 +348,7 @@ export function manifestOf(raw) {
         else if (a.kind === 'reviewPlan' && SCOPE_PARAMS.includes(k) && x === k) params.push(k);
         else if (a.kind === 'poInfo' && (k === 'po' || k === 'company') && x === k) params.push(k);
         else if (a.kind === 'openPage' && FIXED_KEY_RE.test(k) && typeof x === 'string' && Object.hasOwn(PLACEHOLDERS, x)) fills[k] = PLACEHOLDERS[x];
-        else if (a.kind === 'openPage' && FIXED_KEY_RE.test(k) && !QUERY_PARAMS[k] && typeof x === 'string' && FIXED_VALUE_RE.test(x)) fixed[k] = x;
+        else if (a.kind === 'openPage' && FIXED_KEY_RE.test(k) && !Object.hasOwn(QUERY_PARAMS, k) && typeof x === 'string' && FIXED_VALUE_RE.test(x)) fixed[k] = x;
         else queryOk = false;
       }
     }

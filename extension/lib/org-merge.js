@@ -248,19 +248,24 @@ const readable = (s) => (s?.kind === 'link' || s?.kind === 'service') && !!s.url
 export const readableSources = (settings) => (settings?.sources || []).filter(readable);
 
 // What sets of settings `after` changes from `before` that are sensitive (in red): Talentia's and VDoc's addresses, the
-// companion's address and scope, (1.81) the sites invoices are opened on. (A service's are lib/services.js serviceChanges'.)
+// companion's address and scope, (1.81) the sites invoices are opened on, (1.98) what is newly shared with the companion and
+// VDoc's invoice list. (A service's are lib/services.js serviceChanges'.)
 export function sensitiveOrgChanges(before, after) {
   if (!before || !after) return [];
+  // A companion block that is now a service's legacy alias (1.74): that service's changes say it (serviceChanges), but for
+  // the invoices in its snapshots.
+  const aliased = !!companionAlias(after);
+  const turnedOn = Object.entries(after.companion?.features || {}).some(([f, on]) => on === true && before.companion?.features?.[f] !== true && (!aliased || f === 'invoicesInSnapshot'));
   const pairs = {
     'talentia.url': [before.talentia?.url, after.talentia?.url],
     'vdoc.url': [before.vdoc?.url, after.vdoc?.url],
     'companion.url': [before.companion?.url, after.companion?.url],
     'companion.scope': [before.companion?.scope, after.companion?.scope],
     invoiceLinks: [before, after].map((x) => (x.invoiceLinks || []).map((l) => [l.hosts, l.pathPrefix])),
+    'companion.features': [false, turnedOn],
+    'vdoc.invoices': [before.vdoc?.invoices, after.vdoc?.invoices],
   };
-  // A companion block that is now a service's legacy alias (1.74): that service's changes say it (serviceChanges).
-  const aliased = !!companionAlias(after);
-  return Object.entries(pairs).filter(([field, [a, b]]) => !(aliased && field.startsWith('companion.')) && JSON.stringify(a ?? null) !== JSON.stringify(b ?? null)).map(([field]) => field);
+  return Object.entries(pairs).filter(([field, [a, b]]) => !(aliased && ['companion.url', 'companion.scope'].includes(field)) && JSON.stringify(a ?? null) !== JSON.stringify(b ?? null)).map(([field]) => field);
 }
 
 // What `after` adds, changes or takes out of `before`, by section of a settings file: [{ section, state: 'new' | 'changed' |

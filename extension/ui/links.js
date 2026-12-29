@@ -93,6 +93,12 @@ export function linksPanel(ctx, order, { onCount = null, onOpen = null } = {}) {
   }
 
   function waitingBanner(w) {
+    // Another user's change waits for them: nothing to send or replace here.
+    const other = ctx.links.waitingFor(me);
+    if (other) {
+      return h('div', { class: 'banner info', 'data-testid': 'lk-waiting', 'data-state': 'other' }, icon('clock'),
+        h('div', { class: 'grow' }, t('lk.waitingOther', { po: me.number, name: other.name || other.login })));
+    }
     const state = w.error === 'byHand' ? 'byHand' : w.unknownAt ? 'unknown' : w.refusedAt ? 'refused' : '';
     const text = { byHand: 'lk.waitingByHand', unknown: 'lk.waitingUnknown', refused: 'lk.waitingRefused' }[state] || 'lk.waiting';
     const asks = ['byHand', 'unknown'].includes(state);
