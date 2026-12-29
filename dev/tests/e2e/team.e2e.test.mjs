@@ -142,7 +142,7 @@ test('month-end board: the month being closed and its deadline, each person\'s r
   assert.equal(await smith.getByTestId('team-person-open').innerText(), 'Anna SMITH');
   assert.equal(await smith.locator('.sub').innerText(), 'asmith');
   assert.equal(await app.locator('[data-testid="team-person-row"][data-login="bdurand"] [data-testid="team-person-open"]').innerText(), 'Bruno DURAND');
-  assert.deepEqual(await smith.locator('td.num').allInnerTexts(), ['2', '1', '0', '0', '0', money(7000)]);
+  assert.deepEqual(await smith.locator('td.num').allInnerTexts(), ['2', '1', '0', '0', '0', '€7,000'], 'a total of several POs: whole euros');
   assert.match(await smith.locator('.team-progress-num').innerText(), /33\s?%/);
   assert.deepEqual(await rows('team-depts'), ['TEST-ENTITY', 'IT_INFRA']);
   // A figure opens the POs behind it.
@@ -211,7 +211,10 @@ test('chase: one message per person, in the app\'s language, copied for Teams or
   const text = dialog.getByTestId('chase-text');
   const day = Number(closing.dueBy.slice(8));
   const month = new Date(`${closing.dueBy}T00:00:00`).toLocaleString('en-GB', { month: 'long' });
-  const intro = `Hello Anna,\n\nCould you enter the receipts of these 2 purchase orders in Talentia by ${day} ${month}?\n\n• PO 97602 · Team - consulting · `;
+  // Finance's day passed (any day after it in the month): as soon as possible, never a day gone by.
+  const late = closing.dueBy < plusDays(0);
+  const ask = late ? `as soon as possible? They were due on ${day} ${month}.` : `by ${day} ${month}?`;
+  const intro = `Hello Anna,\n\nCould you enter the receipts of these 2 purchase orders in Talentia ${ask}\n\n• PO 97602 · Team - consulting · `;
   assert.ok((await text.inputValue()).startsWith(intro), await text.inputValue());
   // The name the greeting says, changed: the message follows.
   await dialog.getByTestId('chase-name').fill('Anna');
@@ -220,7 +223,7 @@ test('chase: one message per person, in the app\'s language, copied for Teams or
   // The e-mail draft: no recipient, its subject and body.
   const href = await dialog.getByTestId('chase-mail').getAttribute('href');
   assert.ok(href.startsWith('mailto:?subject='), href);
-  assert.match(decodeURIComponent(href), new RegExp(`subject=Receipts to enter in Talentia by ${day} ${month}&body=Hello Anna,\r\n`));
+  assert.match(decodeURIComponent(href), new RegExp(`subject=Receipts to enter in Talentia ${late ? 'as soon as possible' : `by ${day} ${month}`}&body=Hello Anna,\r\n`));
   assert.deepEqual(await auditUi(), [], 'chase dialog');
   await shot('team-chase');
   await dialog.getByTestId('chase-copy').click();

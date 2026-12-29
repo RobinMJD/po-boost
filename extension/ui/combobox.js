@@ -40,12 +40,19 @@ export function createCombobox(opts) {
   panel.el.append(pop);
   root.append(panel.el);
 
+  // The chosen item in full (1.98: its label may be shortened), and what a click does.
+  const chosenTitle = () => {
+    const label = String(value.label || value.code || '');
+    const whole = value.code && !label.includes(value.code) ? `${label} (${value.code})` : label;
+    return disabled ? whole : `${whole} · ${t('f.change')}`;
+  };
+
   function renderBox() {
     clear(box);
     box.className = 'combo-box' + (disabled ? ' disabled' : '') + (value ? ' selected' : '');
     if (value && !open) {
       const btn = h('button', {
-        type: 'button', class: 'combo-selected', disabled, title: t('f.change'),
+        type: 'button', class: 'combo-selected', disabled, title: chosenTitle(),
         'data-testid': testId ? `${testId}-selected` : null,
         onclick: () => startSearch(),
       },

@@ -6,6 +6,7 @@ import { refOf } from '../lib/po-links.js';
 import { continuationOf } from '../lib/continuation.js';
 import { draftTotal, fingerprint, findPossibleDuplicates, cloneAsNewDraft, draftSignature, lineReference, ownReference } from '../lib/model.js';
 import { displayMoney, displayNumber, displayDate, lineTotal, todayIso } from '../lib/format.js';
+import { unitName } from '../lib/po-rates.js';
 import * as store from '../lib/store.js';
 import {
   submitPurchaseOrder, Phase, UNSAFE_TO_RESEND, assessOrder, findCreatedOrder, createdOrderCandidates, expectedCentsOf, supplierAddressText,
@@ -242,7 +243,7 @@ export function openReview(ctx, draft, { onFinished, onUseAgain }) {
         h('th', { class: 'num' }, t('f.quantity')), h('th', { class: 'num' }, t('f.unitPrice')), h('th', { class: 'num' }, t('or.col.amount')))),
       h('tbody', null, ...draft.lines.map((l, i) => h('tr', null,
         h('td', null, String(i + 1)), h('td', null, `${itemLabel(i)} (${l.item.code})`, h('div', { class: 'muted', style: { fontSize: '12px' } }, `${l.category.code} › ${l.subcategory.code}`)),
-        h('td', null, reference(i)), h('td', null, l.description.trim()), h('td', { class: 'num' }, `${displayNumber(l.quantity, lang)} ${l.unit.code}`),
+        h('td', null, reference(i)), h('td', null, l.description.trim()), h('td', { class: 'num' }, `${displayNumber(l.quantity, lang)} ${unitName(l.unit.code, l.quantity, lang)}`),
         h('td', { class: 'num' }, displayMoney(l.unitPrice, lang)), h('td', { class: 'num' }, displayMoney(lineTotal(l.quantity, l.unitPrice), lang))))))));
   }
 
@@ -309,6 +310,29 @@ export function openReview(ctx, draft, { onFinished, onUseAgain }) {
   }
   const canSend = () => sendBlockers().length === 0;
 
+  // What is missing, said next to the disabled button (1.98: the box it waits for may be out of view), a click showing it.
+  const NEEDS = [
+    ['refused-codes', 'codes', 'codes-refused'], ['ack-unverified', 'ack', 'ack-unverified'], ['ack-duplicate', 'ack', 'duplicate-ack'],
+    ['ack-incomplete', 'ack', 'dup-incomplete-ack'], ['confirm', 'confirm', 'confirm-checkbox'], ['codes', 'checks'], ['duplicates', 'checks'],
+  ];
+  function missingNote() {
+    const blockers = sendBlockers();
+    if (['session', 'sending', 'link-answer'].some((b) => blockers.includes(b))) return null;
+    const need = NEEDS.find(([b]) => blockers.includes(b));
+    if (!need) return null;
+    const [, text, target] = need;
+    const words = t(`rv.need.${text}`);
+    return h('span', { class: 'foot-note', role: 'status', 'data-testid': 'review-missing', 'data-need': need[0] }, icon(target ? 'info' : 'clock', { size: 14 }),
+      target ? h('button', {
+        type: 'button', class: 'link-btn', 'data-testid': 'review-missing-show', title: t('rv.need.go'),
+        onclick: () => {
+          const el = modal.el.querySelector(`[data-testid="${target}"]`);
+          el?.scrollIntoView({ block: 'center' });
+          if (el?.matches('input')) el.focus({ preventScroll: true });
+        },
+      }, words) : words);
+  }
+
   function renderFooter() {
     if (state.view !== 'review') return;
     const st = service.state.status;
@@ -316,6 +340,7 @@ export function openReview(ctx, draft, { onFinished, onUseAgain }) {
     modal.setFooter([
       connected ? null : h('span', { class: 'foot-note', 'data-testid': 'review-signed-out' }, icon('lock', { size: 14 }), t('rv.signInToSend')),
       state.link == null && linkFrom ? h('span', { class: 'foot-note', 'data-testid': 'review-link-needed' }, icon('layers', { size: 14 }), t('lk.rv.answer', { po: linkFrom.number })) : null,
+      missingNote(),
       ['signed_out', 'expired'].includes(st) && !ctx.signInFlow?.state
         ? h('button', { type: 'button', class: 'btn', 'data-testid': 'review-signin', onclick: busyClick(() => ctx.signIn(), { quiet: true }) }, icon('login', { size: 16 }), t('s.signInAgain')) : null,
       h('button', { type: 'button', class: 'btn', 'data-testid': 'review-cancel', onclick: () => modal.close() }, t('rv.cancel')),

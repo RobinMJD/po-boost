@@ -682,11 +682,12 @@ export function renderNewPo(ctx, root) {
   const totalValue = h('div', { class: 'v', 'data-testid': 'summary-total' });
   const checklist = h('ul', { class: 'checklist', 'data-testid': 'checklist' });
   const reviewBtn = h('button', { type: 'button', class: 'btn primary lg block', 'data-testid': 'review-button', onclick: busyClick(review) }, icon('send', { size: 18 }), t('sum.review'));
-  const sumNote = h('div', { class: 'note' });
+  const sumNote = h('div', { class: 'note', 'data-testid': 'summary-note' });
   const summary = h('aside', { class: 'card summary', 'aria-label': t('sum.title') },
     h('div', { class: 'section' }, h('h3', null, t('sum.title')), sumRows,
-      h('div', { class: 'total-box' }, h('div', { class: 'k' }, t('sum.total')), totalValue)),
-    h('div', { class: 'section' }, checklist, h('div', { style: { height: '14px' } }), reviewBtn, sumNote));
+      h('div', { class: 'total-box' }, h('div', { class: 'k' }, t('sum.total')), totalValue),
+      h('div', { style: { height: '10px' } }), reviewBtn, sumNote),
+    h('div', { class: 'section' }, checklist));
 
   // ----- layout -----
   const sections = {
@@ -816,7 +817,9 @@ export function renderNewPo(ctx, root) {
     }));
     const canSend = !blocking.length && isConnected() && !locked() && service.company === draft.company;
     reviewBtn.disabled = !canSend || ctx.sending;
-    clear(sumNote).append(icon(isConnected() ? 'lock' : 'info', { size: 13 }), isConnected() ? t('sum.notSent') : t('sum.connectFirst'));
+    // Why the button above is off (1.98): what is left to fill in, then the session.
+    const why = blocking.length ? tn('sum.left', blocking.length) : isConnected() ? '' : t('sum.connectFirst');
+    clear(sumNote).append(icon(why ? 'info' : 'lock', { size: 13 }), why || t('sum.notSent'));
     fieldset.disabled = !!locked();
     renderBanners();
     renderWizard(blocking, canSend);
@@ -976,7 +979,7 @@ export function renderNewPo(ctx, root) {
     // While the sign-in window is open, the banner above the page says what is happening.
     if (['signed_out', 'expired', 'no_access', 'error'].includes(st) && !ctx.signInFlow?.state) {
       const canSignIn = st === 'signed_out' || st === 'expired';
-      const text = st === 'expired' ? t('s.expiredHelp') : st === 'no_access' ? t('s.noAccessHelp') : st === 'error' ? `${t('s.errorHelp')} ${errorText(service.state)}` : t('s.signedOutHelp');
+      const text = st === 'expired' ? t('s.expiredHelp') : st === 'no_access' ? t('s.noAccessHelp') : st === 'error' ? t('s.notAnswering') : t('s.signedOutHelp');
       banners.append(h('div', { class: `banner ${st === 'no_access' || st === 'error' ? 'bad' : 'warn'}`, 'data-testid': 'session-banner' }, icon(canSignIn ? 'login' : 'alert'),
         h('div', { class: 'grow' }, h('b', null, t(`s.${st}`)), h('div', null, text)),
         canSignIn
@@ -1016,9 +1019,11 @@ export function renderNewPo(ctx, root) {
 
   // "Draft saved 5 min ago", or the day for a draft saved more than a day ago.
   const savedText = (ts) => (Date.now() - ts < 24 * 3600 * 1000 ? t('np.savedAgo', { when: relativeTime(ts) }) : t('np.savedOn', { when: displayDateTime(ts, lang) }));
-  ctx.onDraftSaved = (ts) => { savedLabel.textContent = savedText(ts); };
-  savedLabel.textContent = draft.updatedAt ? savedText(draft.updatedAt) : '';
-  const savedTicker = setInterval(() => { if (ctx.draft?.updatedAt) savedLabel.textContent = savedText(ctx.draft.updatedAt); }, 30000);
+  // Nothing filled in yet: nothing said (1.98).
+  const showSaved = (d) => { savedLabel.textContent = d?.updatedAt && !isEmptyDraft(d) ? savedText(d.updatedAt) : ''; };
+  ctx.onDraftSaved = () => showSaved(ctx.draft);
+  showSaved(draft);
+  const savedTicker = setInterval(() => showSaved(ctx.draft), 30000);
 
   let switchingCompany = null;
   ctx.onSessionChange = () => {
