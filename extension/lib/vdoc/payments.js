@@ -29,14 +29,24 @@ export function paymentNumber(raw) {
   return Number.isFinite(n) ? (negative ? -n : n) : null;
 }
 
-// The table's dates (dd/MM/yyyy) as yyyy-MM-dd; null when empty or not a day.
-export function paymentDate(raw) {
-  const m = /^\s*(\d{1,2})\/(\d{1,2})\/(\d{4})(?!\d)/.exec(cellText(raw));
+// The table's dates (dd/MM/yyyy, yyyy-MM-dd or dd.MM.yyyy) as yyyy-MM-dd; null when empty or not one. `slashes`: false
+// when the table's slashed dates are month first, so none of them is read as day first.
+export function paymentDate(raw, { slashes = true } = {}) {
+  const s = cellText(raw);
+  const iso = /^(\d{4})-(\d{2})-(\d{2})(?!\d)/.exec(s);
+  const m = iso ? [s, iso[3], iso[2], iso[1]] : new RegExp(`^(\\d{1,2})([${slashes ? '/' : ''}.])(\\d{1,2})\\2(\\d{4})(?!\\d)`).exec(s)?.filter((_, i) => i !== 2);
   if (!m) return null;
-  const iso = `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
-  const day = new Date(`${iso}T00:00:00Z`);
-  return !Number.isNaN(day.getTime()) && day.toISOString().slice(0, 10) === iso ? iso : null;
+  const out = `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
+  const day = new Date(`${out}T00:00:00Z`);
+  return !Number.isNaN(day.getTime()) && day.toISOString().slice(0, 10) === out ? out : null;
 }
+
+const noDate = (raw) => /^[\s\-–—]*$/.test(cellText(raw));
+// A slashed date only a month-first reading makes a day of ("11/15/2026").
+const monthFirst = (raw) => {
+  const m = /^(\d{1,2})\/(\d{1,2})\/\d{4}/.exec(cellText(raw));
+  return !!m && Number(m[1]) <= 12 && Number(m[2]) > 12;
+};
 
 // Every text a table's definition names, so that a column VDoc leaves out of a row still counts as there.
 function namesIn(value, out = new Set(), depth = 0) {
@@ -59,6 +69,7 @@ export function parsePaymentRows(json, { linkColumn, poColumn, payments: columns
   }
   const seen = new Map();
   const out = [];
+  const slashes = !rows.some((r) => monthFirst(r[columns.dueDateColumn]) || monthFirst(r[columns.paymentDateColumn]));
   for (const r of rows) {
     const po = cellText(r[poColumn]);
     const row = {
@@ -68,13 +79,16 @@ export function parsePaymentRows(json, { linkColumn, poColumn, payments: columns
       supplier: cellText(r[columns.supplierColumn]),
       amount: paymentNumber(r[columns.amountColumn]),
       currency: cellText(r[columns.currencyColumn]).toUpperCase(),
-      due: paymentDate(r[columns.dueDateColumn]),
-      paid: paymentDate(r[columns.paymentDateColumn]),
+      due: paymentDate(r[columns.dueDateColumn], { slashes }),
+      paid: paymentDate(r[columns.paymentDateColumn], { slashes }),
       fy: cellText(r[columns.fiscalYearColumn]),
       type: columns.typeColumn ? cellText(r[columns.typeColumn]) : '',
       entity: columns.entityColumn ? decodeEntities(cellText(r[columns.entityColumn])) : '',
     };
     if (!row.number && !row.path) continue;
+    // A date there that can't be read: not "not paid" nor "no due date".
+    if (!row.paid && !noDate(r[columns.paymentDateColumn])) row.paidUnread = true;
+    if (!row.due && !noDate(r[columns.dueDateColumn])) row.dueUnread = true;
     // Lines alike in all that is read (one per budget imputation, say) are counted once, so that nothing is counted
     // twice, and marked: an invoice split in equal parts would read the same.
     const id = row.path ? JSON.stringify(row) : null;
@@ -140,11 +154,13 @@ export function savedRows(saved) {
 const daysBetween = (from, to) => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86400000);
 
 // What an invoice is on `today` (yyyy-MM-dd): 'paid' (on `day`), 'paymentDated' (a payment date to come), 'overdue'
-// (by `days`), 'due' (`day`, in `days`), 'noDue' (no due date, not paid), or 'unknown' (VDoc's list no longer has its
-// year, so it may have been paid since).
+// (by `days`), 'due' (`day`, in `days`), 'noDue' (no due date, not paid), 'unknown' (VDoc's list no longer has its
+// year, so it may have been paid since), or 'paidUnread' / 'dueUnread' (that date can't be read).
 export function invoiceState(row, today) {
   if (row.paid) return { kind: row.paid <= today ? 'paid' : 'paymentDated', day: row.paid };
+  if (row.paidUnread) return { kind: 'paidUnread', day: row.due || null };
   if (row.stale) return { kind: 'unknown', day: row.due || null };
+  if (row.dueUnread) return { kind: 'dueUnread' };
   if (!row.due) return { kind: 'noDue' };
   const days = daysBetween(today, row.due);
   return days < 0 ? { kind: 'overdue', day: row.due, days: -days } : { kind: 'due', day: row.due, days };
@@ -256,8 +272,8 @@ export function budgetInvoices({ rows, facts, allocate, fy, fyStart = 1, today, 
         continue;
       }
       const paid = r.paid && r.paid <= today ? r.amount : 0;
-      // Not paid at the last read that had its year: whether it was paid since is not known.
-      const unknown = r.stale && !r.paid ? r.amount : 0;
+      // Not paid at the last read that had its year, or paid on a date that can't be read: not known.
+      const unknown = !r.paid && (r.stale || r.paidUnread) ? r.amount : 0;
       for (const e of here) {
         const u = lines.get(e.line) || { invoiced: 0, paid: 0, unknown: 0 };
         u.invoiced += (r.amount * e.share) / all;

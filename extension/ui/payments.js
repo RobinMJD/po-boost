@@ -27,7 +27,7 @@ export function amountText(amount, currency) {
 
 const stamp = (ts) => `${todayIso(new Date(ts))} ${new Date(ts).toTimeString().slice(0, 5)}`;
 
-const TONES = { paid: 'ok', paymentDated: 'ok', overdue: 'bad', unknown: '', due: '', noDue: '' };
+const TONES = { paid: 'ok', paymentDated: 'ok', overdue: 'bad', unknown: '', due: '', noDue: '', paidUnread: '', dueUnread: '' };
 
 export function stateText(state) {
   if (state.kind === 'overdue') return t(state.days === 1 ? 'pay.state.overdue.one' : 'pay.state.overdue', { n: state.days, date: state.day });

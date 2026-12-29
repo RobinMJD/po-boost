@@ -21,7 +21,17 @@ describe("VDoc's invoice payments", () => {
   it('reads amounts and dates as the table writes them', () => {
     assert.deepEqual(['1 234,56', '1,234.56', '1.234.567', '(12.50)', '-3', 'EUR 9', 'n/a', ''].map(paymentNumber), [1234.56, 1234.56, 1234567, -12.5, -3, 9, null, null]);
     assert.deepEqual(['1,234', '12.345', '(1,234)', '19 440,00', '0,500', '1234,567', 1234.567].map(paymentNumber), [1234, 12345, -1234, 19440, 0.5, 1234.567, 1234.567]);
-    assert.deepEqual(['05/01/2026', '31/02/2026', '2026-01-05', ''].map(paymentDate), ['2026-01-05', null, null, null]);
+    assert.deepEqual(['05/01/2026', '31/02/2026', '2026-01-05', '05.01.2026', '2026-01-05 00:00', '', 'soon'].map((d) => paymentDate(d)), ['2026-01-05', null, '2026-01-05', '2026-01-05', '2026-01-05', null, null]);
+  });
+
+  it('never calls an invoice unpaid or overdue on a date it cannot read', () => {
+    const read = (over) => parsePaymentRows(table(over.map((o, i) => invoiceRow(i + 1, o))), SOURCE, ORIGIN);
+    const states = (rows) => rows.map((r) => invoiceState(r, '2026-12-28').kind);
+    assert.deepEqual(states(read([{ Paid: 'June' }, { Due: 'June' }, { Paid: '&nbsp;', Due: '-' }, { Paid: '2026-04-01' }])), ['paidUnread', 'dueUnread', 'noDue', 'paid']);
+    // One date the table writes month first: no slashed date of it is read as day first.
+    const us = read([{ Due: '03/04/2026' }, { Due: '11/15/2026' }, { Due: '', Paid: '2026-04-01' }]);
+    assert.deepEqual([states(us), us[0].due], [['dueUnread', 'dueUnread', 'paid'], null]);
+    assert.deepEqual(invoicesToCheck(read([{ Paid: 'June' }]), '2026-12-28').overdue, []);
   });
 
   it('reads one row per invoice, and refuses a table without the payment columns', () => {
