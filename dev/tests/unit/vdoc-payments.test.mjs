@@ -104,6 +104,13 @@ describe("VDoc's invoice payments", () => {
     assert.deepEqual([out.totals.unknown, out.totals.repeated], [100, 1]);
   });
 
+  it('knows nothing of a fiscal year VDoc’s list was never read for, rather than 0', () => {
+    const line = { id: 'BL-00001' };
+    const allocate = () => ({ entries: [{ line, fy: 2026, share: 1, counted: { share: 1 } }] });
+    const read = (rows) => budgetInvoices({ rows, facts: [{ number: '999001' }], allocate, fy: 2026, today: '2026-03-12' }).notRead;
+    assert.deepEqual([read([row({ fy: '2027' })]), read([]), read([row(), row({ fy: '2027' })]), read([row({ fy: '' })])], [true, true, false, false]);
+  });
+
   it("does not take another company's PO of the same number for this one", () => {
     const companies = companiesByPo(['999100|999001', '999200|999001', '999100|999002']);
     assert.deepEqual([

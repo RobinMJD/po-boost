@@ -2236,6 +2236,7 @@ const en = {
   'pay.budget.why.otherYear': '{n} of a PO on budget lines of another year ({amounts})',
   'pay.budget.why.currency': '{n} in another currency ({amounts})',
   'pay.budget.why.amount': '{n} whose amount PO Boost cannot read',
+  'pay.budget.notRead': 'VDoc’s list was not read for {fy}: what was invoiced and paid in that year is not known.',
 
   's.connecting': 'Connecting to Talentia…',
   's.connected': 'Connected to Talentia',
@@ -7052,6 +7053,7 @@ const fr = {
   'pay.budget.why.otherYear': '{n} d’une commande sur des lignes budgétaires d’une autre année ({amounts})',
   'pay.budget.why.currency': '{n} dans une autre devise ({amounts})',
   'pay.budget.why.amount': '{n} dont PO Boost ne peut pas lire le montant',
+  'pay.budget.notRead': 'La liste de VDoc n’a pas été lue pour {fy}\u00a0: ce qui a été facturé et payé cette année-là n’est pas connu.',
 
   's.connecting': 'Connexion à Talentia…',
   's.connected': 'Connecté à Talentia',

@@ -75,7 +75,7 @@ export function renderBudgets(ctx, root) {
     line: { type: 'text', value: (u) => u.line.id }, costCenter: { type: 'text', value: (u) => u.line.costCenter },
     budget: { type: 'number', value: (u) => u.budget }, forecast: { type: 'number', value: (u) => u.forecast },
     ordered: { type: 'number', value: (u) => u.ordered }, received: { type: 'number', value: (u) => u.received }, left: { type: 'number', value: (u) => u.left, first: 'asc' },
-    invoiced: { type: 'number', value: (u) => invoiced?.lines.get(u.line)?.invoiced ?? null },
+    invoiced: { type: 'number', value: (u) => (invoiced && !invoiced.notRead ? invoiced.lines.get(u.line)?.invoiced ?? null : null) },
   }, render);
   // VDoc's invoices (1.98), beside the figures and never in place of them: read once lines are there.
   const payments = paymentsReady(ctx) ? createPayments(ctx, () => render()) : null;
@@ -301,7 +301,9 @@ export function renderBudgets(ctx, root) {
   function invoicedNote() {
     if (!payments) return null;
     const parts = [paymentsStatus(ctx, payments)];
-    if (invoiced) {
+    if (invoiced?.notRead) {
+      parts.push(h('p', { class: 'help', 'data-testid': 'bb-invoiced-not-read' }, t('pay.budget.notRead', { fy: formats().fyName(fy) })));
+    } else if (invoiced) {
       const f = formats();
       const { totals, unmatched } = invoiced;
       const off = Object.keys(unmatched).filter((k) => unmatched[k].length);
@@ -371,6 +373,7 @@ export function renderBudgets(ctx, root) {
   }
 
   const invoicedCell = (line, f) => {
+    if (invoiced.notRead) return h('td', { class: 'num bb-quiet', 'data-testid': 'bb-line-invoiced' }, '—');
     const got = invoiced.lines.get(line);
     return h('td', { class: 'num', 'data-testid': 'bb-line-invoiced' }, f.money(got?.invoiced || 0), h('span', { class: 'sub' }, t('pay.budget.paid', { amount: f.money(got?.paid || 0) })),
       got?.unknown ? h('span', { class: 'sub', 'data-testid': 'bb-line-unknown' }, t('pay.budget.unknown.line', { amount: f.money(got.unknown) })) : null);

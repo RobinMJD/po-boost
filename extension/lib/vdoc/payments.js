@@ -274,5 +274,8 @@ export function budgetInvoices({ rows, facts, allocate, fy, fyStart = 1, today, 
   }
   const round = (n) => Math.round(n * 100) / 100;
   for (const u of [...lines.values(), totals]) { u.invoiced = round(u.invoiced); u.paid = round(u.paid); u.unknown = round(u.unknown); }
-  return { lines, totals, unmatched };
+  // VDoc's list was never read for `fy`: nothing is known of what was invoiced or paid in it (not 0).
+  const years = new Set(rows.map((r) => invoiceYear(r.fy, fyStart)));
+  const notRead = !years.has(fy) && (!rows.length || [...years].some((y) => y != null));
+  return { lines, totals, unmatched, notRead };
 }
