@@ -166,7 +166,7 @@ export class Receipt {
       if (refused.length) {
         return {
           outcome: 'refused',
-          lines: refused.map((l) => ({ index: l.planIndex ?? l.index, status: l.status, message: l.message, error: l.error, received: l.received, entered: l.entered, unitPrice: l.unitPrice })),
+          lines: refused.map((l) => ({ index: l.planIndex ?? l.index, status: l.status, message: l.message, error: l.error, received: l.received, entered: l.entered, unitPrice: l.unitPrice, expected: l.expected })),
         };
       }
       if (Math.abs(receipt.amount - amount) > 0.01) return { outcome: 'changed', reason: 'amount', amount: receipt.amount };
@@ -248,6 +248,7 @@ export class Receipt {
     if (info.accesses) line.open = info.accesses[line.byAmount ? 'montantRecu' : 'quantiteRecu'] === true;
     // Half-up on the exact product, as Talentia computes it (0.5 × 300.03 = 150.02, 1.64.1).
     const expected = line.byAmount ? roundMoney(quantity) : lineTotalCents(quantity, line.unitPrice) / 100;
+    line.expected = expected;
     if (info.status === 'error') Object.assign(line, { status: 'error', message: String(info.statusMessage || '') });
     else if (Math.abs(line.received - expected) > 0.01) Object.assign(line, { status: 'mismatch', message: '' });
     else Object.assign(line, { status: info.status || null, message: '' });

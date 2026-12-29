@@ -39,20 +39,25 @@ export function receiptPlan(order, lines) {
       const byAmount = byAmountLine(l);
       let expectedQuantity = null;
       let expectedAmount = null;
+      // Worked out here rather than said by a receipt page: a quantity found from a rounded amount.
+      let computed = true;
       if (l.expectedAmount != null && (byAmount || l.expectedQuantity != null)) {
+        computed = false;
         expectedQuantity = byAmount ? null : n(l.expectedQuantity);
         expectedAmount = n(l.expectedAmount);
       } else if (list.length === 1) {
         expectedAmount = left;
         expectedQuantity = !byAmount && unitPrice > 0 ? round3(left / unitPrice) : null;
       } else if (sums) {
-        expectedQuantity = byAmount ? null : round3(Math.max(0, n(l.quantity) - n(l.receivedQuantity)));
+        // From the amount received: Talentia's received quantity is not reliable (lib/companion-days.js).
+        const received = unitPrice > 0 ? n(l.receivedAmount) / unitPrice : n(l.receivedQuantity);
+        expectedQuantity = byAmount ? null : round3(Math.max(0, n(l.quantity) - received));
         expectedAmount = roundMoney(Math.max(0, n(l.amount) - n(l.receivedAmount)));
       }
       return {
         index, id: String(l.id || ''), unitPrice, quantity: n(l.quantity), unit: String(l.unit || ''), amount: n(l.amount), byAmount,
         description: String(l.description || ''), reference: String(l.reference || ''), item: String(l.item || ''),
-        expectedQuantity, expectedAmount,
+        expectedQuantity, expectedAmount, computed,
         // A line with nothing left to receive takes nothing.
         open: byAmount ? expectedAmount == null || expectedAmount > 0 : expectedQuantity == null || expectedQuantity > 0,
       };
@@ -72,9 +77,12 @@ export function checkReceipt(plan, entries, lang) {
       const over = qty > 0 && line.expectedAmount != null && qty > line.expectedAmount + 0.005;
       return { index: line.index, error: null, qty, amount: roundMoney(qty), over };
     }
-    const over = qty > 0 && line.expectedQuantity != null && qty > line.expectedQuantity + 1e-9;
-    // As Talentia counts it: half-up on the exact product (0.5 × 300.03 = 150.02).
-    return { index: line.index, error: null, qty, amount: lineTotal(qty, line.unitPrice), over };
+    // As Talentia counts it: half-up on the exact product (0.5 × 300.03 = 150.02). A worked-out quantity may fall a
+    // little short of the whole one (13.65 / 0.041): more than it only when its amount is more too.
+    const amount = lineTotal(qty, line.unitPrice);
+    const over = qty > 0 && line.expectedQuantity != null && qty > line.expectedQuantity + 1e-9
+      && !(line.computed && line.expectedAmount != null && amount <= line.expectedAmount + 0.01);
+    return { index: line.index, error: null, qty, amount, over };
   });
   const amount = roundMoney(lines.reduce((s, l) => s + l.amount, 0));
   const overTotal = amount > plan.left + 0.01;

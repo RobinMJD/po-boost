@@ -2,6 +2,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseQuantity, receiptPlan, checkReceipt, unitsOfLines } from '../../../extension/lib/receipt-plan.js';
+import { Receipt } from '../../../extension/lib/talentia/receipt.js';
 
 const line = (fields) => ({ description: 'Data Engineer', unit: 'J', quantity: 27, unitPrice: 720, amount: 19440, receivedQuantity: 0, receivedAmount: 0, ...fields });
 const entries = (o) => new Map(Object.entries(o).map(([k, v]) => [Number(k), v]));
@@ -63,6 +64,29 @@ describe('receipt plan', () => {
     assert.equal(checkReceipt(plan, entries({ 1: '43106,79' }), 'fr').lines[1].over, true);
     const page = receiptPlan({ amount: 301747.48, received: 43106.78 }, lines.map((l, i) => ({ ...l, expectedAmount: [215533.92, 0][i] })));
     assert.deepEqual(page.lines.map((l) => l.open), [true, false], 'a receipt page says what is still expected');
+  });
+
+  it('works out the quantity left from the amount received, and takes a full quantity a rounded price falls short of (1.100)', () => {
+    // Talentia's received quantity is not reliable: here it says all 20 were received, for €4,000 of €800 each.
+    const plan = receiptPlan({ amount: 20000, received: 4000 }, [
+      line({ quantity: 20, unitPrice: 800, amount: 16000, receivedAmount: 4000, receivedQuantity: 20 }), line({ quantity: 5, unitPrice: 800, amount: 4000 }),
+    ]);
+    assert.deepEqual([plan.lines[0].expectedQuantity, plan.lines[0].open], [15, true]);
+    assert.equal(checkReceipt(plan, entries({ 0: '15' }), 'en').ready, true);
+    assert.equal(checkReceipt(plan, entries({ 0: '15.001' }), 'en').lines[0].over, true);
+    // 333 × €0.041 is €13.65: 13.65 / 0.041 is a little under 333.
+    const tiny = receiptPlan({ amount: 13.65, received: 0 }, [line({ quantity: 333, unitPrice: 0.041, amount: 13.65 })]);
+    assert.equal(checkReceipt(tiny, entries({ 0: '333' }), 'en').ready, true);
+    assert.equal(checkReceipt(tiny, entries({ 0: '340' }), 'en').ready, false);
+    // What a receipt page says is expected stays as it is.
+    const page = receiptPlan({ amount: 13.65, received: 0 }, [line({ quantity: 333, unitPrice: 0.041, amount: 13.65, expectedQuantity: 100, expectedAmount: 4.1 })]);
+    assert.equal(checkReceipt(page, entries({ 0: '100.1' }), 'en').lines[0].over, true);
+  });
+
+  it('keeps what Talentia should have computed when its figure differs (1.100)', () => {
+    const received = { row: {}, byAmount: true, unitPrice: 0 };
+    Receipt.prototype.take(received, { montantReceptionne: '90,00', tsweRowInfo: {} }, 100);
+    assert.deepEqual([received.status, received.expected], ['mismatch', 100]);
   });
 
   it('counts a PO in units when every line has the same unit at the same price; otherwise none (percentages only)', () => {

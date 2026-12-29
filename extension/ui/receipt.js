@@ -280,7 +280,7 @@ export function openReceiptDialog(ctx, order, { onDone = null, onClose = null } 
   // A line Talentia refused, in its own words when it gave some.
   function refusal(l) {
     if (l.status === 'error') return l.message || t('rd.refused');
-    if (l.status === 'mismatch') return t('rd.mismatch', { got: money(l.received), expected: money(roundMoney(l.entered * l.unitPrice)) });
+    if (l.status === 'mismatch') return t('rd.mismatch', { got: money(l.received), expected: money(l.expected) });
     return l.error ? errorText(l.error) : t('rd.refused');
   }
 
