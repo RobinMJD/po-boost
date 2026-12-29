@@ -4,6 +4,7 @@ import { t, tn, getLanguage } from '../lib/i18n.js';
 import { displayNumber, todayIso } from '../lib/format.js';
 import { hrefOf, optInOn } from '../lib/features.js';
 import { DUE_SOON_DAYS, invoiceState, invoicesToCheck, supplierDelays, totalsByCurrency } from '../lib/vdoc/payments.js';
+import { companyCode } from '../lib/vdoc/service.js';
 import { h, icon, keepFocus } from '../ui/dom.js';
 import { createSorter } from '../ui/sort.js';
 import { recall, remember } from '../lib/prefs-memory.js';
@@ -13,7 +14,8 @@ import { advancedChips, fieldReader, filterEnv, openAdvancedFilters } from '../u
 
 const TABS = Object.freeze([['check', 'payToCheck', 'alert'], ['delays', 'payDelays', 'clock']]);
 
-const poLink = (po) => (po ? h('a', { href: hrefOf('orders', { stage: 'all', po }), 'data-testid': 'inv-po' }, po) : h('span', { class: 'muted' }, '—'));
+// With the invoice's company when VDoc gives it: a PO number may be used in several.
+const poLink = ({ po, entity }) => (po ? h('a', { href: hrefOf('orders', { stage: 'all', po, company: companyCode(entity) }), 'data-testid': 'inv-po' }, po) : h('span', { class: 'muted' }, '—'));
 
 const delayText = (days) => {
   const n = displayNumber(Math.abs(days), getLanguage(), 1);
@@ -131,7 +133,7 @@ export function renderInvoices(ctx, root) {
           companies ? h('th', null, t('inv.f.entity')) : null,
           h('th', { class: 'num' }, t('pay.col.amount')), h('th', null, t('pay.col.state')))),
         h('tbody', null, ...list.map(({ row, state }) => h('tr', { 'data-testid': 'inv-row' },
-          h('td', { class: 'nowrap' }, invoiceLink(ctx, row)), h('td', null, row.supplier || '—'), h('td', null, poLink(row.po)),
+          h('td', { class: 'nowrap' }, invoiceLink(ctx, row)), h('td', null, row.supplier || '—'), h('td', null, poLink(row)),
           companies ? h('td', { 'data-testid': 'inv-entity' }, row.entity || '—') : null,
           h('td', { class: 'num' }, amountText(row.amount, row.currency), repeatedNote(row)), h('td', null, stateChip(state))))))) : h('div', { class: 'muted inv-none' }, t('pay.none.list')));
     // Those without a PO: also shown paid ones, their state saying so.

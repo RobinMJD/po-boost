@@ -2,7 +2,7 @@ import { h, icon, keepFocus, tabFor, debounce as debounceLinks } from '../ui/dom
 import { partialBanner } from '../ui/list-reads.js';
 import { attributesOn, unreadAttributes } from '../ui/attributes-state.js';
 import { readAttributes } from '../ui/attribute-job.js';
-import { toast, confirmDialog, busyClick, progressPanel, connectPanel, copyText, attachMenu, menuItem, dataWait } from '../ui/components.js';
+import { toast, confirmDialog, openModal, busyClick, progressPanel, connectPanel, copyText, attachMenu, menuItem, dataWait } from '../ui/components.js';
 import { connectText, readErrorText } from '../ui/connect-note.js';
 import { rowMenu, rowOpener, followRowMenu } from '../ui/row-menu.js';
 import { poMenu, managedItem } from '../ui/po-actions.js';
@@ -19,6 +19,7 @@ import { financeOf, periodRange, PERIODS } from '../lib/insights.js';
 import { hrefOf, isOn, optInOn } from '../lib/features.js';
 import { checkJournalStatus } from './review.js';
 import { openPoDetails } from './po-details.js';
+import { companyCode } from '../lib/vdoc/service.js';
 import { openReceiptDialog, receivable, afterReceipt } from '../ui/receipt.js';
 import { renderVdocChip, renderVdocBanner } from '../ui/approval.js';
 import { updateLifecycleCells, lifeOf, phaseText } from '../ui/lifecycle.js';
@@ -44,7 +45,7 @@ import { shownLists, asOfMark, asOfTime, fullListRecent, leftSince } from '../ui
 import { tabHidden, onShown } from '../lib/visibility.js';
 import { recall, remember, forget, remembers } from '../lib/prefs-memory.js';
 import { scopeCompanies, companyPicks, picksIn, pickTest, pickedScope } from '../lib/companies.js';
-import { manyCompanies, companyPicker, picksLong } from '../ui/companies.js';
+import { manyCompanies, companyPicker, picksLong, companyText } from '../ui/companies.js';
 import { createPreloader } from '../ui/po-preload.js';
 import { viewsMenu, viewItems } from '../ui/saved-views.js';
 import { findView, viewState, sameViewState } from '../lib/saved-views.js';
@@ -1559,21 +1560,43 @@ export function renderOrders(ctx, root) {
 
   function openAsked(rows) {
     if (!openPo) return;
-    const asked = (r) => r.o.number === openPo && (!openCompany || String(r.o.company || '') === openCompany);
-    const row = rows.find((r) => asked(r) && r.kind !== 'record') || rows.find(asked);
-    if (!row) {
-      // Talentia's lists read, and no such PO: said once. Until they are read (approved POs too, and its full list the
-      // first time, 1.66), it waits.
-      if (stageReady('all') && keptAt() == null && !(fullListComing() && service.closedOrders?.company !== service.scope)) {
+    const sameCompany = (code) => String(code || '') === openCompany || (!!companyCode(openCompany) && companyCode(code) === companyCode(openCompany));
+    const found = rows.filter((r) => r.o.number === openPo && (!openCompany || sameCompany(r.o.company)));
+    // Talentia's lists read: approved POs too, and its full list the first time (1.66).
+    const read = stageReady('all') && keptAt() == null && !(fullListComing() && service.closedOrders?.company !== service.scope);
+    // A number given without a company may be used in several (1.100): all read first.
+    if (!read && !openCompany && scopeCompanies(service.scope).length > 1) return;
+    if (!found.length) {
+      // No such PO: said once. Until the lists are read, it waits.
+      if (read) {
         toast(t('pal.notFound', { po: openPo }), 'info', 6000);
         openPo = null;
         keepAddress();
       }
       return;
     }
+    const po = openPo;
     openPo = null;
     keepAddress();
-    setTimeout(() => { if (!destroyed) openRow(row, null, { receive: openReceive }); }, 0);
+    const open = (company) => {
+      const own = company == null ? found : found.filter((r) => String(r.o.company || '') === company);
+      const row = own.find((r) => r.kind !== 'record') || own[0];
+      if (!destroyed) openRow(row, null, { receive: openReceive });
+    };
+    const companies = [...new Set(found.map((r) => String(r.o.company || '')).filter(Boolean))];
+    setTimeout(() => {
+      if (companies.length < 2) open(null);
+      else if (!destroyed) chooseCompany(po, companies, open);
+    }, 0);
+  }
+
+  function chooseCompany(po, companies, pick) {
+    const modal = openModal({
+      title: t('or.whichCompany', { po }), size: 'sm', testId: 'po-company-choice',
+      content: h('div', { class: 'stack' }, h('p', null, t('or.whichCompany.text')), ...companies.sort().map((code) => h('button', {
+        type: 'button', class: 'btn', 'data-testid': 'po-company-pick', 'data-company': code, onclick: () => { modal.close(); pick(code); },
+      }, companyText(ctx, code)))),
+    });
   }
 
   // The person's POs (1.77) once the lists are read: none found, the whole list shown and said so.

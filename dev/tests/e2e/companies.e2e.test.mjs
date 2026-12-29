@@ -215,3 +215,25 @@ test('a long list sorted by approver follows what VDoc says next', async () => {
   await until(async () => (await first()) === '94002');
   assert.deepEqual(scriptErrors, []);
 });
+
+// One PO number in two companies (1.100): a link with the company opens that one, with no company the user chooses.
+test('a link to a PO number used in two companies never opens the first one by itself', async () => {
+  const both = [approved('97610', '999001', { libelle: 'Made-up first', montantEngage: 100 }), approved('97610', '999002', { libelle: 'Made-up second', montantEngage: 200 })];
+  await mock.setScenario({ orders: both, companyChoices: ['999001', '999002'] });
+  await app.evaluate(() => window.__poBoost.service.refreshOrders());
+  const details = app.getByTestId('po-details');
+  const opened = async (text) => {
+    await until(async () => (await details.innerText().catch(() => '')).includes(text));
+    await app.keyboard.press('Escape');
+    await details.waitFor({ state: 'detached' });
+  };
+  await app.evaluate(() => { location.hash = '#orders?stage=all&po=97610&company=0999002'; });
+  await opened('Made-up second');
+  await app.evaluate(() => { location.hash = '#orders?stage=all&po=97610'; });
+  const choice = app.getByTestId('po-company-choice');
+  await choice.waitFor({ timeout: 20000 });
+  assert.equal(await choice.getByTestId('po-company-pick').count(), 2);
+  await choice.locator('[data-company="999002"]').click();
+  await opened('Made-up second');
+  assert.deepEqual(scriptErrors, []);
+});
