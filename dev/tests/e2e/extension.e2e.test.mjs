@@ -2164,8 +2164,11 @@ test('VDoc: PO details show the whole timeline: each approval level with its com
   });
   const from = mock.state.requests.length;
   await details.getByTestId('po-pdf').click();
+  await until(() => app.evaluate(() => window.__opened.length > 0), { timeout: 15000, what: 'the PDF opened' });
   assert.deepEqual(await app.evaluate(() => { chrome.tabs.create = window.__create; return window.__opened; }), [pdfUrl]);
-  assert.equal(mock.state.requests.slice(from).filter((r) => r.path.startsWith('/vdoc/')).length, 0, 'already read');
+  // The PO's page is read again on the click (1.98), the order list is not.
+  assert.deepEqual(mock.state.requests.slice(from).filter((r) => r.path.startsWith('/vdoc/')).map((r) => r.path),
+    [new URL(docPath('95982'), mock.url).pathname]);
   assert.equal(await details.getByTestId('po-approval-open').getAttribute('rel'), 'noopener');
   await shot(app, '24-vdoc-budget');
   await app.keyboard.press('Escape');
