@@ -317,9 +317,12 @@ describe('month-end closing pack (1.66)', () => {
     assert.deepEqual([receivedAt(facts[2], rm.pos['999001|3'], '2026-10'), receivedAt(facts[0], null, '2026-10'), receivedAt(facts[2], null, '2026-08')], [1000, 6000, 0]);
     const acc = accrualsIn(facts, rm, '2026-10', periods);
     assert.deepEqual(acc.pos.map((p) => [p.fact.number, p.expected, p.received, p.accrual]),
-      [['3', 4153.01, 1000, 3153.01], ['1', 7956.52, 6000, 1956.52], ['2', null, 0, null], ['4', null, 0, null], ['5', null, 0, null], ['8', null, 100, null], ['9', null, 300, null]]);
-    assert.deepEqual(acc.centres.map((c) => [c.key, c.count, c.accrual, c.noPeriod, c.noPeriodLeft]), [['C2', 2, 3153.01, 1, 3000], ['C1', 5, 1956.52, 4, 2900]]);
-    assert.equal(acc.total, 5109.53);
+      [['3', 4180.33, 1000, 3180.33], ['1', 8021.74, 6000, 2021.74], ['2', null, 0, null], ['4', null, 0, null], ['5', null, 0, null], ['8', null, 100, null], ['9', null, 300, null]]);
+    assert.deepEqual(acc.centres.map((c) => [c.key, c.count, c.accrual, c.noPeriod, c.noPeriodLeft]), [['C2', 2, 3180.33, 1, 3000], ['C1', 5, 2021.74, 4, 2900]]);
+    assert.equal(acc.total, 5202.07);
+    // A month's end counts its last day: a December PO of 3,100 expects all of it on the 31st.
+    const lastDay = accrualsIn([fact('14', { amount: 3100, approvedOn: '2026-12-01' })], null, '2026-12', { '999001|14': { start: '2026-12-01', end: '2026-12-31' } });
+    assert.equal(lastDay.total, 3100);
     const ahead = accrualsIn([fact('10', { amount: 1000, received: 900, approvedOn: '2026-06-01', lastReceipt: '2026-10-01' })], null, '2026-10', { '999001|10': { start: '2026-06-01', end: '2026-12-31' } });
     assert.equal(ahead.pos[0].accrual, 0, 'received ahead of time: nothing to accrue');
     const closing = (closedOn) => accrualsIn([fact('12', { amount: 1200, received: 0, approvedOn: '2026-01-01', closed: true, closedOn })], null, '2026-10', {}).pos.length;
@@ -352,7 +355,7 @@ describe('month-end closing pack (1.66)', () => {
     assert.deepEqual(rows('Received not invoiced').map((r) => [r[0], r[9]]), [['1', 6000], ['7', 1500], ['9', 300], ['8', 100]],
       'last received by the month\'s end (not 3); 7 received in full too, 6 closed not');
     assert.deepEqual(rows('Dormant commitments').map((r) => [r[0], r[7]]), [['4', 4], ['8', 4]], 'as of the month\'s end');
-    assert.deepEqual(rows('Summary').slice(4, 11).map((r) => [r[1], r[2]]), [[1, 4000], [4, 6600], [1, 800], [1, 500], [4, 7900], [2, 1800], [7, 5109.53]]);
+    assert.deepEqual(rows('Summary').slice(4, 11).map((r) => [r[1], r[2]]), [[1, 4000], [4, 6600], [1, 800], [1, 500], [4, 7900], [2, 1800], [7, 5202.07]]);
     assert.deepEqual(pack.tables[2].facts.map((f) => f.number), ['2', '3', '5', '9']);
   });
 });

@@ -6,7 +6,7 @@
 // PO's latest receipt and the months it watched: the sheets that cannot be complete say "as PO Boost saw".
 import { t } from './i18n.js';
 import { addMonths, monthEnd, ymOf, inValidationWindow } from './receipt-months.js';
-import { poPeriod, periodKey, receivedPace } from './pace.js';
+import { poPeriod, periodKey, receivedPace, addDays } from './pace.js';
 import { dormantList, FINANCE_DEFAULTS } from './insights.js';
 import { col, totalRow, sumOf, day } from './reports.js';
 
@@ -36,11 +36,12 @@ export function receivedAt(f, entry, ym) {
   return months.length ? entry.got[months.at(-1)].total : null;
 }
 
-// What a PO's period and pace expect received by `on` (lib/pace.js receivedPace): null without a period, or once nothing
-// is left to expect; `accrual`: that less what was received then, never below 0.
+// What a PO's period and pace expect received by the end of `on` (lib/pace.js receivedPace, which counts the days
+// before the date it is given): null without a period, or once nothing is left to expect; `accrual`: that less what was
+// received then, never below 0.
 export function accrualOf(f, period, on, received = f.received) {
   if (!period) return { expected: null, accrual: null, timeShare: null };
-  const pace = receivedPace({ amount: f.amount, received }, period, on);
+  const pace = receivedPace({ amount: f.amount, received }, period, addDays(on, 1));
   if (pace.expected == null) return { expected: null, accrual: null, timeShare: pace.time?.share ?? null };
   return { expected: pace.expected, accrual: round(Math.max(0, pace.expected - received)), timeShare: pace.time.share };
 }
