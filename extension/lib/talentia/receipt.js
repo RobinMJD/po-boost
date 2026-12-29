@@ -10,7 +10,8 @@
 import { uuid, sameOrder } from './engde.js';
 import { TalentiaError, ErrorKind, readOnceMore } from './http.js';
 import * as P from './parse.js';
-import { roundMoney, lineTotalCents } from '../format.js';
+import { roundMoney, lineTotalCents, todayIso } from '../format.js';
+import { totalDateProblem, poDateOf } from '../total-receipt.js';
 
 // Statuses that stop "Réceptionner": Talentia's error (a quantity above what is still expected, observed), and PO Boost's
 // own: being checked, Talentia's amount not quantity × unit price, the check failed.
@@ -43,6 +44,29 @@ function lineOf(row, index, editable) {
     // status and message.
     entered: 0, received: 0, status: null, message: '', error: null,
   };
+}
+
+// The receipt of this PO sent from PO Boost and not confirmed yet, unless it is the one the user was shown (`seen`: its
+// id). Asked under the PO's receipt lock, so another tab's receipt is seen; its record not readable, nothing is entered.
+export async function pendingReceipt(journal, company, poId, seen = null) {
+  const found = journal?.pending ? await journal.pending(company, String(poId)) : null;
+  return found && found.id !== seen ? found : null;
+}
+
+// The record of a write completed, once Talentia answered. A failure here (this browser's storage) changes nothing to what
+// Talentia did: the write's own outcome is told, and its record stays 'sending', said as not confirmed next time.
+export async function finishRecord(journal, entry) {
+  try {
+    await journal?.finish(entry);
+  } catch { /* its record left 'sending' says it */ }
+}
+
+// A receipt's date fits: not after today, not before the PO's own date (as "Réception totale", 1.77).
+function checkDate(date, order) {
+  const problem = date ? totalDateProblem(date, { today: todayIso(), poDate: poDateOf(order) }) : null;
+  if (!problem) return;
+  const po = String(order.number);
+  throw new TalentiaError(ErrorKind.VALIDATION, `The receipt date of PO ${po} cannot be used.`, { code: 'date', i18n: { key: `err.totalDate.${problem}`, params: { po } } });
 }
 
 export class Receipt {
@@ -107,7 +131,11 @@ export class Receipt {
   // lines, date or amount are not the ones confirmed; 'received': a receipt booked or cancelled since the list the user
   // saw, with what Talentia's list says now). Throws when nothing was written for another reason.
   // `final` (1.77): a final receipt ("Réception avec blocage"): its ordered amount must be the one shown too.
-  static async receive(service, order, { plan, values, amount, date = null, journal = null, final = false }) {
+  // `seen`: the unconfirmed receipt of this PO the user was shown and went past; any other stops this one ('pending').
+  static async receive(service, order, { plan, values, amount, date = null, journal = null, final = false, seen = null }) {
+    const pending = await pendingReceipt(journal, order.company || service.company, order.id, seen);
+    if (pending) return { outcome: 'changed', reason: 'pending', pending };
+    checkDate(date, order);
     const receipt = await Receipt.open(service, order, { final });
     try {
       // What was received when the user planned this receipt (`order`, the list the dialog opened on, maybe hours old)
@@ -121,6 +149,7 @@ export class Receipt {
       if (reordered || Math.abs(now - shown) > 0.005 || (lastShown && lastNow && lastShown !== lastNow)) {
         return { outcome: 'changed', reason: 'received', before: now, last: lastNow || null, by: String(receipt.order.raw?.receptionBy || '') || null };
       }
+      checkDate(date, receipt.order);
       // Each line received now, on the receipt page: the line of the same id (the page leaves out lines with nothing left
       // to receive, observed 2026-11-28); without ids, the same place in the same number of lines. Same unit price, same
       // way of receiving it (quantity or amount), open.
@@ -295,7 +324,7 @@ export class Receipt {
       amount, date, before: current.received, response, failure,
       ...(await (this.final ? this.verifyFinal(amount, current.received, date, now.session, clean) : this.verify(amount, current.received, date, now.session))),
     };
-    if (journal) await journal.finish({ ...entry, outcome: result.outcome, after: result.after ?? null, checkedAt: Date.now() });
+    await finishRecord(journal, { ...entry, outcome: result.outcome, after: result.after ?? null, checkedAt: Date.now() });
     // Booked: Talentia left the page (and released the PO). Otherwise the page may still hold the PO: left with Abandonner,
     // which drops only what was not saved (a saved receipt is cancelled only by Réception Annulation, never sent here).
     if (result.outcome === 'booked' || result.outcome === 'left') this.untrack();

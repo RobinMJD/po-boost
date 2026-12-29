@@ -5,6 +5,7 @@
 import { h, icon, debounce } from './dom.js';
 import { pickList, textList } from './list-field.js';
 import { openModal, confirmDialog, toast, busyClick, dataWait } from './components.js';
+import { handLinesNode } from './text-by-hand.js';
 import { t, tn, getLanguage } from '../lib/i18n.js';
 import { ATTRIBUTE_KINDS, ATTRIBUTE_LIMITS, nameIn, valueFor, shownValue, splitValues, joinValues, foldValue, periodRangeOf, periodText, periodLine, ownAttribute, personValue } from '../lib/attribute-defs.js';
 import { canHoldOwnerText } from '../lib/owner.js';
@@ -203,14 +204,18 @@ function editOne(ctx, order, { focus, onDone }) {
     }
     draw();
   }
+  // Texts missing or changed by hand: what someone wrote there shown, replaced once the box is ticked.
+  function askAccept(known) {
+    const hand = ctx.attributes.byHand(order);
+    accept = false;
+    say('warn', h('span', null, t(known.state === 'incomplete' ? 'at.state.incompleteText' : 'at.state.unverifiedText'), hand ? handLinesNode(hand.lines) : null),
+      h('label', { class: 'at-accept' }, h('input', { type: 'checkbox', 'data-testid': 'at-accept', onchange: (e) => { accept = e.target.checked && (hand?.texts || []); update(); } }), h('span', null, t('at.edit.accept'))));
+  }
   function draw() {
     const known = ctx.attributes.of(order);
     base = baseOf(ctx, order);
     if (!ctx.attributes.canRead(order)) say('info', t('at.edit.approval'));
-    else if (['incomplete', 'unverified'].includes(known.state)) {
-      say('warn', t(known.state === 'incomplete' ? 'at.state.incompleteText' : 'at.state.unverifiedText'),
-        h('label', { class: 'at-accept' }, h('input', { type: 'checkbox', 'data-testid': 'at-accept', onchange: (e) => { accept = e.target.checked; update(); } }), h('span', null, t('at.edit.accept'))));
-    }
+    else if (['incomplete', 'unverified'].includes(known.state)) askAccept(known);
     rows = ctx.attributes.defs.map((def) => {
       const value = known.entries.find((e) => e.key === def.key)?.value || '';
       const problem = errorLine(def.key);
@@ -274,7 +279,10 @@ function editOne(ctx, order, { focus, onDone }) {
         onDone?.();
         return;
       }
-      say(state === 'denied' ? 'bad' : 'warn', text);
+      if (state === 'unsure') {
+        askAccept(ctx.attributes.of(order));
+        update();
+      } else say(state === 'denied' ? 'bad' : 'warn', text);
       status.scrollIntoView?.({ block: 'nearest' });
     }
   }

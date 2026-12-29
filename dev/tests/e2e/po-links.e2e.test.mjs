@@ -206,3 +206,46 @@ test('a new PO made from another one asks whether it continues it: Yes advised w
   await review.getByTestId('review-cancel').click();
   assert.deepEqual(scriptErrors, []);
 });
+
+test('this browser failing to keep its records (1.98): nothing sent when it cannot before, the PO said sent when it cannot after; the PO date reviewed', async () => {
+  // The storage refusing one of PO Boost's keys, in this page.
+  const refuse = (key) => app.evaluate((k) => {
+    const area = chrome.storage.local;
+    window.__set ??= area.set.bind(area);
+    area.set = (items) => (k && k in items ? Promise.reject(new Error('QUOTA_BYTES')) : window.__set(items));
+  }, key);
+  const open = async () => {
+    await app.getByTestId('review-button').click();
+    const review = app.getByTestId('review-modal');
+    await review.getByTestId('review-link-no').check();
+    assert.match(await review.getByTestId('review-po-date').innerText(), new RegExp(String(new Date().getFullYear())));
+    await until(async () => !/duplicates|codes/.test(await review.getByTestId('send-button').getAttribute('data-blockers')), { timeout: 30000 });
+    if (await review.getByTestId('duplicate-ack').count()) await review.getByTestId('duplicate-ack').check();
+    await review.getByTestId('confirm-checkbox').check();
+    await until(async () => !(await review.getByTestId('send-button').isDisabled()), { timeout: 30000 });
+    return review;
+  };
+  const headers = () => mock.state.requests.filter((r) => r.path.includes('createEntete')).length;
+  const before = headers();
+  try {
+    let review = await open();
+    await refuse('journals');
+    await review.getByTestId('send-button').click();
+    await review.getByTestId('send-result-error').waitFor({ timeout: 60000 });
+    assert.equal(headers(), before);
+    await refuse(null);
+    await review.getByTestId('result-back').click();
+    await review.waitFor({ state: 'detached' });
+    review = await open();
+    await refuse('history');
+    await review.getByTestId('send-button').click();
+    await review.getByTestId('send-result').waitFor({ timeout: 60000 });
+    assert.equal(headers(), before + 1);
+    await app.locator('.toast').filter({ hasText: 'This browser could not keep everything about this send: QUOTA_BYTES' }).waitFor();
+    await review.getByTestId('new-po-after-send').click();
+    await review.waitFor({ state: 'detached' });
+  } finally {
+    await refuse(null);
+  }
+  assert.deepEqual(scriptErrors, []);
+});

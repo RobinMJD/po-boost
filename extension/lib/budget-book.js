@@ -15,6 +15,7 @@ import { fiscalYear } from './insights.js';
 import { projection, atAlert, BUDGET_DIMS, budgetLinesOf } from './budgets.js';
 import { lineCodes, lineRefOf, storedBudgetFile } from './budget-ledger.js';
 import { isPoKey } from './po-key.js';
+import { todayIso } from './format.js';
 
 export const BOOK_KEYS = Object.freeze({ book: 'budgetBook', links: 'budgetLinks' });
 export const BOOK_LIMITS = Object.freeze({ lines: 5000, years: 12, id: 60, name: 120, costCenter: 60, values: 50, amount: 1e12, links: 20000, parts: 12 });
@@ -262,7 +263,7 @@ const referenceYear = (reference) => { const m = /^(20\d{2}) - \S/.exec(String(r
 function slicesOf(engine, f) {
   const kept = engine.poLines[f.key];
   const read = Array.isArray(kept?.lines) && kept.lines.length ? kept.lines : null;
-  const own = yearOfDay(engine, f.date) ?? (f.firstSeen ? yearOfDay(engine, new Date(f.firstSeen).toISOString()) : null);
+  const own = yearOfDay(engine, f.date) ?? (f.firstSeen ? yearOfDay(engine, todayIso(new Date(f.firstSeen))) : null);
   const lines = read || [{ reference: '', label: '', amount: f.amount || 1, received: f.received, date: '' }];
   const sum = lines.reduce((n, l) => n + num(l.amount), 0);
   const slices = lines.map((l, i) => ({

@@ -31,8 +31,6 @@ export function openBatchReceipt(ctx, orders, { onDone = null } = {}) {
   let date = todayIso();
   let booking = false;
   let closed = false;
-  // A receipt of one of these POs sent from PO Boost after this screen opened, not confirmed yet, stops its booking.
-  const openedAt = Date.now();
 
   const m = openModal({
     title: tn('rb.title', list.length), size: 'xl', testId: 'batch-dialog', help: guideLink('receiveMonth', { dialog: true }),
@@ -142,8 +140,9 @@ export function openBatchReceipt(ctx, orders, { onDone = null } = {}) {
     fillAll.hidden = !items.some((it) => it.lines?.hasLast);
     summary.textContent = ready.length ? tn('rb.ready', ready.length, { amount: money(total) }) : '';
     bookBtn.lastChild.textContent = ready.length ? tn('rb.book', ready.length, { amount: money(total) }) : t('rb.bookNone');
-    bookBtn.disabled = booking || !ready.length || wrong;
-    why.textContent = booking ? '' : wrong ? t('rb.why.error') : !ready.length ? (opening ? t('rb.why.opening') : t('rb.why.none')) : '';
+    const badDate = !!dateField.check((chosen.length ? chosen : all).map(({ it }) => it.order));
+    bookBtn.disabled = booking || !ready.length || wrong || badDate;
+    why.textContent = booking ? '' : wrong ? t('rb.why.error') : !ready.length ? (opening ? t('rb.why.opening') : t('rb.why.none')) : badDate ? t('rd.why.date') : '';
   }
 
   // ----- reading: one PO at a time, from Talentia's view (nothing locked)
@@ -186,7 +185,7 @@ export function openBatchReceipt(ctx, orders, { onDone = null } = {}) {
 
   async function book() {
     const chosen = checked().filter(({ res }) => res.ready);
-    if (!chosen.length || booking) return;
+    if (!chosen.length || booking || dateField.check(chosen.map(({ it }) => it.order))) return;
     const total = roundMoney(chosen.reduce((s, { res }) => s + res.amount, 0));
     const ok = await confirmDialog({
       title: tn('rb.confirmTitle', chosen.length),
@@ -212,8 +211,6 @@ export function openBatchReceipt(ctx, orders, { onDone = null } = {}) {
       const run = async (lock) => {
         if (!lock) return { state: 'busy' };
         try {
-          const pending = await unconfirmedReceipt(company, it.order.id).catch(() => null);
-          if (pending && Number(pending.at) > openedAt) return { state: 'changed', result: { outcome: 'changed', reason: 'pending', pending } };
           const result = await ctx.service.receive(it.order, { plan: it.plan, values: res.values, amount: res.amount, date, journal: receiptJournal });
           // Booked only when Talentia's list confirms it ('left': found received in full); any other outcome, one this
           // screen does not know included, stops the others as not confirmed (1.64.4).

@@ -6,7 +6,7 @@
 // without opening a PO's view when it can (scanTexts).
 import { ownerNotesOf, ownerText, mergeOwners, localOwnersOf, ownerCacheOf, withCachedOwner, withLocalOwner, ownerScanQueue,
   canHoldOwnerText, scanRank, textsFlag, withOwnerReadAgain } from '../owner.js';
-import { TEXT_ENTITY, COPY_TEXT_ENTITY, mergeNotes, byNewest } from '../shared-notes.js';
+import { TEXT_ENTITY, COPY_TEXT_ENTITY, mergeNotes, byNewest, handLines } from '../shared-notes.js';
 import { orderKey } from '../po-key.js';
 import { TalentiaError, ErrorKind, readOnceMore } from './http.js';
 import { listModeOf } from './service.js';
@@ -14,6 +14,13 @@ import { todayIso } from '../format.js';
 import { knownName, splitName, formatName } from '../people.js';
 
 export const SCAN = Object.freeze({ max: 40, startMs: 5000, gapMs: 1500, failures: 3, busyMs: 30000 });
+
+// A text of PO Boost's that someone changed in Talentia is never replaced nor deleted without asking (1.98): thrown before
+// anything is sent. `text`: that text, to give back as `accept` once the user agreed; `lines`: what to show of it.
+export function changedByHand(order, note, added) {
+  return Object.assign(new TalentiaError(ErrorKind.VALIDATION, `A text of PO ${order.number} was changed by hand in Talentia.`, { code: 'byHand', i18n: { key: 'err.textByHand', params: { po: order.number } } }),
+    { text: note.text, lines: handLines(note.text, added) });
+}
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -23,7 +30,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 // changed meanwhile (read again first), when another tab is saving it, or once signed out.
 export function ownerFallback(err) {
   if (!err) return false;
-  if (err.outcome === 'unknown' || err.busy || err.code === 'changed' || err.code === 'gone') return false;
+  if (err.outcome === 'unknown' || err.busy || ['changed', 'gone', 'byHand'].includes(err.code)) return false;
   if (err instanceof TalentiaError && [ErrorKind.SIGNED_OUT, ErrorKind.NETWORK, ErrorKind.TIMEOUT].includes(err.kind)) return false;
   return true;
 }
@@ -112,8 +119,9 @@ export function createOwnership({ service, store, events, onOwners = () => {}, b
   // its owner text changed (the one that counts, else the newest one), or added; deleted when cleared. The owner kept in
   // this browser for it, if any, goes once Talentia holds one. Resolves to { notes (the PO's, read after), unchanged };
   // throws as saveSharedNote and deleteSharedNote do, or a VALIDATION error when Talentia holds no texts for the PO
-  // (ownerFallback says when keeping it in this browser can be offered).
-  async function setTalentia(order, owner) {
+  // (ownerFallback says when keeping it in this browser can be offered), or changedByHand's when that text was changed by
+  // hand and is not the one the user agreed to replace (`accept`: its text).
+  async function setTalentia(order, owner, { accept = null } = {}) {
     const key = orderKey(order);
     if (!canHoldOwnerText(order)) throw new TalentiaError(ErrorKind.VALIDATION, 'Talentia offers texts once the PO is approved.', { code: 'notApproved', i18n: { key: 'err.notesNone' } });
     if (writing.has(key)) throw new TalentiaError(ErrorKind.VALIDATION, `The owner of PO ${order.number} is being saved: try again in a moment.`, { busy: true, i18n: { key: 'err.noteBusy', params: { po: order.number } } });
@@ -125,6 +133,8 @@ export function createOwnership({ service, store, events, onOwners = () => {}, b
       if (!before.available) throw new TalentiaError(ErrorKind.VALIDATION, `Talentia offers no texts for PO ${order.number}.`, { code: 'noTexts', i18n: { key: 'err.notesNone' } });
       const now = await read(order, before.notes);
       const target = now.note || now.texts[0]?.note || null;
+      const hand = target ? now.texts.find((x) => x.note === target && !x.verified) : null;
+      if (hand && !target.cut && target.text !== accept) throw changedByHand(order, target, hand.added);
       let out;
       if (!owner) {
         if (!target) return { notes: before.notes, unchanged: true };
@@ -150,8 +160,9 @@ export function createOwnership({ service, store, events, onOwners = () => {}, b
   }
 
   // The owner texts of `order` but the one that counts (a race between two users, or texts edited by hand), deleted
-  // once the user asked, one at a time, each read again first. Resolves to how many went.
-  async function cleanUp(order) {
+  // once the user asked, one at a time, each read again first. Those changed by hand go only when the user saw them
+  // (`accept`: their texts). Resolves to how many went.
+  async function cleanUp(order, { accept = [] } = {}) {
     const key = orderKey(order);
     if (writing.has(key)) return 0;
     writing.add(key);
@@ -160,7 +171,8 @@ export function createOwnership({ service, store, events, onOwners = () => {}, b
       const before = await service.sharedNotes(order);
       if (!before.available) return 0;
       let now = await read(order, before.notes);
-      for (const note of now.others) {
+      const byHand = new Set(now.texts.filter((x) => !x.verified && !accept.includes(x.note.text)).map((x) => x.note));
+      for (const note of now.others.filter((x) => !byHand.has(x))) {
         const out = await service.deleteSharedNote(order, note);
         now = await read(order, out.notes);
         events?.dispatchEvent(new CustomEvent('notes', { detail: { key, notes: out.notes } }));

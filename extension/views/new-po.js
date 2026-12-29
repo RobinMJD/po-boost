@@ -787,7 +787,7 @@ export function renderNewPo(ctx, root) {
     maxLinesNote.textContent = draft.lines.length >= LIMITS.maxLines ? t('np.maxLines', { max: LIMITS.maxLines }) : '';
     const st = service.state;
     requesterInput.value = st.requesterLabel ? `${st.requesterLabel} (${st.requester})` : '—';
-    poDateInput.value = displayDate(st.poDate || todayIso(), lang);
+    poDateInput.value = displayDate(service.poDate, lang);
 
     // summary
     const total = draftTotal(draft);

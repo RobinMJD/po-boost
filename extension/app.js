@@ -6,7 +6,7 @@ import { createAuthTabs } from './lib/auth-tab.js';
 import { createMoneyMask } from './ui/money-mask.js';
 import { SIDEBAR_KEY } from './ui/page-choices.js';
 import { followPage as followSyncedPage } from './lib/profile-sync-page.js';
-import { VdocService, pruneKnown } from './lib/vdoc/service.js';
+import { VdocService, pruneKnown, sharedNumbers } from './lib/vdoc/service.js';
 import { withLastSeen } from './lib/lifecycle.js';
 import { marksOf, matchFingerprints, resolvePending, withDescriptions } from './lib/marks.js';
 import { createVdocConnect } from './lib/vdoc/connect.js';
@@ -719,6 +719,15 @@ ctx.vdoc = new VdocService({
     update: (change) => store.update(store.KEYS.vdocInvoiceRows, change),
   },
 });
+// The PO numbers of several companies in Talentia's lists, worked out once per read of them.
+{
+  let read = null;
+  ctx.vdoc.isShared = (po) => {
+    const [open, full] = [ctx.service.orders, ctx.service.closedOrders?.orders];
+    if (!read || read.open !== open || read.full !== full) read = { open, full, numbers: sharedNumbers([...(open || []), ...(full || [])]) };
+    return read.numbers.has(po);
+  };
+}
 // How old what PO Boost shows is, in the top bar, with a Refresh of each source (1.66, ui/freshness.js).
 ctx.freshness = createFreshness(ctx);
 
@@ -1030,7 +1039,7 @@ const learnPeople = (list) => {
 };
 ctx.service.onRequester = (found) => learnPeople([{ ...found, source: 'talentia', order: 'lastFirst' }]);
 const learnVdocPeople = debounce(() => {
-  if (ctx.vdoc?.enabled) learnPeople(vdocCreatorNames(ctx.service.orders || [], (po) => ctx.vdoc.approval(po)));
+  if (ctx.vdoc?.enabled) learnPeople(vdocCreatorNames(ctx.service.orders || [], (po, company) => ctx.vdoc.approval(po, company)));
 }, 1000);
 ctx.vdoc.addEventListener('change', learnVdocPeople);
 ctx.service.addEventListener('orders', learnVdocPeople);

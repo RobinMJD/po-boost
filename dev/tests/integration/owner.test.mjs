@@ -106,6 +106,27 @@ describe('PO owners in Talentia', () => {
     }
   });
 
+  it('a text someone added a line to is neither changed nor deleted without asking (1.98)', async (t) => {
+    const { mock, service, ownership } = await connected(t, { orders: [approved({ numeroEngagement: '96202' })] });
+    const order = service.orders.find((o) => o.number === '96202');
+    await ownership.setTalentia(order, { login: 'asmith', name: 'Alice SMITH' });
+    const [kept] = textsOf(mock, '96202');
+    kept.textAttachment += '\r\nCall me first';
+    const sent = writes(mock).length;
+    for (const owner of [{ login: 'bdurand', name: '' }, null]) {
+      const err = await ownership.setTalentia(order, owner).catch((e) => e);
+      assert.deepEqual([err.code, err.lines, ownerFallback(err)], ['byHand', ['Call me first'], false]);
+    }
+    assert.equal(writes(mock).length, sent, 'nothing sent');
+    const { text } = await ownership.setTalentia(order, null).catch((e) => e);
+    // Changed again since the user agreed: asked again.
+    kept.textAttachment += '\r\nReally';
+    const again = await ownership.setTalentia(order, { login: 'bdurand', name: '' }, { accept: text }).catch((e) => e);
+    assert.deepEqual(again.lines, ['Call me first', 'Really']);
+    await ownership.setTalentia(order, { login: 'bdurand', name: '' }, { accept: again.text });
+    assert.match(textsOf(mock, '96202')[0].textAttachment, /^Responsable \/ Owner : bdurand\r\n/);
+  });
+
   it('an owner text read only in part (its form refused: Talentia lists its first line only) keeps the owner known, and is never changed from that', async (t) => {
     const { mock, service, ownership, ctx } = await connected(t, { orders: [approved({ numeroEngagement: '96202' })] });
     const order = service.orders.find((o) => o.number === '96202');
@@ -161,7 +182,9 @@ describe('PO owners in Talentia', () => {
     const read = await ownership.read(order, (await service.sharedNotes(order)).notes);
     assert.equal(ownerOf(order, ctx.owners).login, 'bdurand', 'the newest verified one; the one edited by hand (newer) is not');
     assert.deepEqual(read.texts.map((x) => x.verified), [false, true, true]);
-    assert.equal(await ownership.cleanUp(order), 2);
+    assert.equal(await ownership.cleanUp(order), 1, 'the one edited by hand stays until the user saw it');
+    assert.equal(textsOf(mock, '96204').length, 2);
+    assert.equal(await ownership.cleanUp(order, { accept: [read.texts[0].note.text] }), 1);
     assert.equal(textsOf(mock, '96204').length, 1);
     assert.equal(ownerOf(order, ctx.owners).login, 'bdurand');
     assert.equal(ownership.lastRead(order).others.length, 0);

@@ -53,6 +53,11 @@ describe('the texts', () => {
     const [note] = asNotes(texts);
     const edited = await attributeNotesOf([{ ...note, text: note.text.replace('one', 'two') }], ORDER);
     assert.deepEqual([edited.state, valuesOf(edited.entries)], ['unverified', { a: 'two' }]);
+    // A line someone added, wherever it is (1.98: those after the signature were not seen).
+    for (const text of [`${note.text}\nMind the gap`, note.text.replace('\n', '\nMind the gap\n'), note.text.replace(/\n(\[PO)/, '\nMind the gap\n$1')]) {
+      const got = await attributeNotesOf([{ ...note, text }], ORDER);
+      assert.deepEqual([got.state, valuesOf(got.entries), got.texts], ['unverified', { a: 'one' }, [{ text, added: ['Mind the gap'] }]]);
+    }
     const cut = await attributeNotesOf([{ ...note, text: 'A [a, text] : one', cut: true }], ORDER);
     assert.deepEqual([cut.state, cut.unread], ['none', true]);
   });

@@ -351,6 +351,31 @@ describe('submitPurchaseOrder: failures', () => {
   });
 });
 
+describe('submitPurchaseOrder: this browser failing to keep its record (1.98)', () => {
+  const failing = (...failed) => {
+    const journal = testJournal();
+    return { ...journal, update: async (p) => { if (failed.includes(p.phase)) throw new Error('QUOTA_BYTES'); journal.entries.push(p); } };
+  };
+
+  it('says the PO done as Talentia confirmed it, what follows a write not kept', async (t) => {
+    const { mock, service } = await connectedService(t);
+    const journal = failing(Phase.VALIDATION_RETURNED, Phase.DONE);
+    const result = await submitPurchaseOrder({ service, draft: testDraft(), journal });
+    assert.deepEqual([result.poNumber, result.reason], ['95962', undefined]);
+    assert.equal(orderNumbered(mock, '95962').raw.statusEngagement, '8');
+    assert.equal(phases(journal).at(-1), Phase.VALIDATION_SENDING, 'never one that allows sending again');
+  });
+
+  it('writes nothing when the header cannot be recorded first; stops with the PO number when what follows cannot', async (t) => {
+    const { mock, service } = await connectedService(t);
+    await rejection(submitPurchaseOrder({ service, draft: testDraft(), journal: failing(Phase.HEADER_SENDING) }));
+    assert.equal(requestsTo(mock, 'createEntete').length, 0);
+    const err = await rejection(submitPurchaseOrder({ service, draft: testDraft(), journal: failing(Phase.HEADER_CREATED, Phase.NEEDS_ATTENTION) }));
+    assert.deepEqual([err.message, err.poNumber], ['QUOTA_BYTES', '95962']);
+    assert.equal(requestsTo(mock, 'createEntete').length, 1);
+  });
+});
+
 describe('sends exactly what the review showed', () => {
   // What the review shows: Talentia's supplier and department as read then, and each line's external reference.
   async function reviewedOf(service, draft) {
@@ -365,7 +390,7 @@ describe('sends exactly what the review showed', () => {
   it('sends the external reference the review showed, whatever Talentia puts in from the item', async (t) => {
     const { mock, service } = await connectedService(t);
     const draft = testDraft();
-    const reviewed = { ...(await reviewedOf(service, draft)), references: ['Revue - Prestations IT'] };
+    const reviewed = { ...(await reviewedOf(service, draft)), references: ['Revue - Prestations IT'], poDate: service.poDate };
     const result = await submitPurchaseOrder({ service, draft, journal: testJournal(), reviewed });
     assert.equal(orderNumbered(mock, result.poNumber).lines[0].referenceExterne, 'Revue - Prestations IT');
   });
@@ -390,6 +415,15 @@ describe('sends exactly what the review showed', () => {
     // The requester the review showed, not the one connected now (1.64.4: a sign-in elsewhere may have changed it).
     const shownOther = await rejection(submitPurchaseOrder({ service, draft, journal: testJournal(), reviewed: { ...reviewed, requester: 'asmith' } }));
     assert.deepEqual([shownOther.i18n?.key, shownOther.i18n?.params?.expected], ['err.requesterChanged', 'asmith']);
+    // Reviewed on 31 December, sent on 1 January (1.98): what the next review shows is Talentia's date.
+    Object.assign(service.state, { poDate: '2020-12-31', poDateAt: Date.now() });
+    assert.equal(service.poDate, '2020-12-31');
+    const date = await rejection(submitPurchaseOrder({ service, draft, journal: testJournal(), reviewed: { ...reviewed, poDate: service.poDate } }));
+    assert.deepEqual([date.i18n?.key, date.i18n?.params], ['err.poDateChanged', { got: todayIso(), expected: '2020-12-31' }]);
+    assert.equal(service.poDate, todayIso());
+    // Still connected since an earlier day: today, never that day.
+    Object.assign(service.state, { poDate: '2020-12-31', poDateAt: Date.now() - 48 * 3600 * 1000 });
+    assert.equal(service.poDate, todayIso());
     service.state.requester = 'asmith';
     const requester = await rejection(submitPurchaseOrder({ service, draft, journal: testJournal(), reviewed }));
     assert.equal(requester.i18n?.key, 'err.requesterChanged');
@@ -1392,6 +1426,29 @@ describe('Talentia\'s full list read after connecting (1.66)', () => {
     assert.ok(receiptsAt > 0 && Date.parse(pressed[0].time) >= receiptsAt, 'after the receipts list');
     assert.deepEqual([service.closedOrders.orders.map((o) => o.number), service.closedOrders.ok, service.closedLoading], [['95521'], true, null]);
     assert.deepEqual(told, [['999001', true, true], ['999001', false, false]]);
+  });
+
+  it('a list whose read began before a PO was read alone (just received or closed) does not undo it (1.98)', async (t) => {
+    const mock = await startMock(t, { autoSignedIn: true, orders: [
+      approved({ numeroEngagement: '90101', montantEngage: 1000, montantReception: 0 }), approved({ numeroEngagement: '90102' }),
+    ] });
+    const service = new TalentiaService({ baseUrl: mock.url });
+    assert.equal((await service.connect()).status, 'connected');
+    await service.receptionLoad;
+    await service.closedLoad;
+    const was = service.orders.find((o) => o.number === '90101');
+    const full = { ...was, status: '3', raw: { ...was.raw, statusEngagement: '3', valueSatut: 'Réceptionné' } };
+    const shown = () => [service.orders.map((o) => o.number).sort(), service.closedOrders.orders.map((o) => o.number)];
+    // The mock's lists still show the PO as it was: what a read begun before the receipt gives.
+    mock.setScenario({ latencyMs: 30 });
+    const reads = [service.refreshOrders(), service.loadClosedOrders()];
+    await new Promise((r) => { setTimeout(r, 45); });
+    service.applyRow(full);
+    await Promise.all(reads);
+    assert.deepEqual(shown(), [['90102'], ['90101']], 'the row read meanwhile kept, in the list it belongs to now');
+    await new Promise((r) => { setTimeout(r, 5); });
+    await Promise.all([service.refreshOrders(), service.loadClosedOrders()]);
+    assert.deepEqual(shown(), [['90101', '90102'], []], 'a read begun after it is believed');
   });
 
   it('read at once when a page asks before the approved POs are, not again after them; never without the receipts function', async (t) => {

@@ -326,6 +326,22 @@ describe('month-end closing pack (1.66)', () => {
     assert.deepEqual([closing('2026-11-02'), closing('2026-10-31'), closing('')], [1, 0, 0], 'closed after the month: still open at its end, accrued');
   });
 
+  it('received in full after the month, its receipts then not seen: listed and counted apart, never dropped without a word', () => {
+    const late = fact('13', { amount: 1200, received: 1200, status: '3', approvedOn: '2026-06-01', firstReceipt: '2026-08-05', lastReceipt: '2026-11-04', costCenter: 'C3' });
+    const own = { '999001|13': { start: '2026-06-01', end: '2026-12-31' } };
+    const acc = accrualsIn([late], null, '2026-10', own);
+    assert.deepEqual([acc.pos, acc.total, acc.unknown.map((p) => [p.fact.number, p.received, p.accrual])], [[], 0, [['13', null, null]]]);
+    assert.deepEqual(acc.centres.map((c) => [c.key, c.count, c.ordered, c.unknown]), [['C3', 0, 0, 1]]);
+    // Seen in full by the month's end, or its month's total seen: known.
+    assert.deepEqual(accrualsIn([{ ...late, lastReceipt: '2026-10-30' }], null, '2026-10', own).unknown, []);
+    const seen = accrualsIn([late], { v: 1, pos: { '999001|13': { got: { '2026-10': { day: '2026-10-04', total: 500 } }, nr: {}, none: [] } } }, '2026-10', own);
+    assert.deepEqual([seen.unknown.length, seen.pos.map((p) => p.received)], [0, [500]]);
+    const pack = closingPack({ ym: '2026-10', facts: [late], periods: own, today: '2026-11-27' });
+    const table = (id) => pack.tables.find((tb) => tb.id === id);
+    assert.deepEqual(table('summary').rows.find((r) => r[0] === t('rp.cl.notKnown.line')), [t('rp.cl.notKnown.line'), 1, '']);
+    assert.deepEqual([table('accrualPos').rows[0][9], table('accrualPos').rows[0][11], table('accruals').total[8]], ['', t('rp.cl.notKnownNote'), 1]);
+  });
+
   it('one workbook: its summary, then each part with its POs', () => {
     const pack = closingPack({ ym: '2026-10', facts, rm, periods, today: '2026-11-27', madeAt: 'now', scopeText: 'Mine', monthText: 'October 2026' });
     assert.deepEqual(pack.tables.map((tb) => tb.name), ['Summary', 'Receipts booked', 'Receipts missing', 'Approved', 'Closed', 'Received not invoiced', 'Dormant commitments',

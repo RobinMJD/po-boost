@@ -8,7 +8,7 @@ import {
   wouldLoop, LinksError, MAX_LINKS, RELATIONS, linksForSnapshot,
 } from '../po-links.js';
 import { canHoldOwnerText, OWNER_RESCAN_MS } from '../owner.js';
-import { ownerFallback } from './owners.js';
+import { ownerFallback, changedByHand } from './owners.js';
 import { TalentiaError, ErrorKind } from './http.js';
 import { todayIso } from '../format.js';
 import { poKey } from '../po-key.js';
@@ -26,6 +26,8 @@ export function createLinks({ service, store, events = null, busy = () => false,
   let pending = {};
   let graph = null;
   const writing = new Set();
+  // The links texts changed by hand in Talentia that a change waits on, as last read in this page: key → { text, lines }.
+  const byHand = new Map();
   const tell = () => {
     graph = null;
     events?.dispatchEvent(new CustomEvent('change'));
@@ -49,6 +51,9 @@ export function createLinks({ service, store, events = null, busy = () => false,
     const out = await linkNotesOf(notes, order);
     const saved = await store.update(KEYS.linkCache, (v) => withCachedLinks(v, order, out.links, { partial: partial && !out.links }), {});
     cache = linkCacheOf(saved);
+    // A write whose answer was lost: this read says whether Talentia holds it.
+    const key = refKey(refOf({ company: order.company || service.company, number: order.number }) || order);
+    if (pending[key]?.unknownAt && !(partial && !out.links)) pending = pendingOf(await store.update(KEYS.linkPending, (v) => settled(v, key, out.links), {}));
     tell();
     return out;
   }
@@ -107,8 +112,9 @@ export function createLinks({ service, store, events = null, busy = () => false,
 
   // Writes what waits for `order` in its text: its texts read first, its links text changed (or added, or deleted once
   // empty), read again after. Resolves to 'written', 'unchanged', 'waiting' (Talentia holds no texts for it yet, or read
-  // in part) or 'refused'; throws on a sign-out.
-  async function writeOne(order) {
+  // in part, or holding lines written by hand: `accept`, the text the user agreed to replace), 'refused' or 'unknown' (its
+  // answer lost: never sent again by itself); throws on a sign-out.
+  async function writeOne(order, { accept = null } = {}) {
     const key = poKey(order.company || service.company, order.number);
     const p = pending[key];
     if (!p || writing.has(key)) return 'unchanged';
@@ -134,6 +140,9 @@ export function createLinks({ service, store, events = null, busy = () => false,
         tell();
         return 'unchanged';
       }
+      const hand = target ? found.texts.find((x) => x.note === target && !x.verified) : null;
+      if (hand && !target.cut && target.text !== accept) throw changedByHand(order, target, hand.parsed.added);
+      byHand.delete(key);
       let out;
       if (!want.previous.length && !want.next.length) {
         out = target ? await service.deleteSharedNote(order, target) : { notes: before.notes };
@@ -150,8 +159,16 @@ export function createLinks({ service, store, events = null, busy = () => false,
       tell();
       return 'written';
     } catch (err) {
+      const unknown = err?.outcome === 'unknown';
+      if (unknown) await mark(key, (x) => ({ error: err?.i18n?.key || 'failed', tries: x.tries + 1, unknownAt: Date.now() })).catch(() => {});
       if (err instanceof TalentiaError && err.kind === ErrorKind.SIGNED_OUT) throw err;
       if (Array.isArray(err?.notes)) await read(order, err.notes).catch(() => {});
+      if (unknown) return pending[key] ? 'unknown' : 'written';
+      if (err?.code === 'byHand') {
+        byHand.set(key, { text: err.text, lines: err.lines });
+        await mark(key, (x) => ({ error: 'byHand', tries: x.tries + 1 })).catch(() => {});
+        return 'waiting';
+      }
       const refused = ownerFallback(err) && !(err instanceof LinksError);
       await mark(key, (x) => ({ error: err?.i18n?.key || 'failed', tries: x.tries + 1, ...(refused ? { refusedAt: Date.now() } : {}) })).catch(() => {});
       return refused ? 'refused' : 'waiting';
@@ -161,7 +178,8 @@ export function createLinks({ service, store, events = null, busy = () => false,
   }
 
   // Writes, one PO at a time, what waits for the POs `refs` (all those waiting when none given) that Talentia can hold
-  // texts for now; a PO Talentia refused is tried again a day later. Never while something is being sent, nor signed out.
+  // texts for now; a PO Talentia refused is tried again a day later, one whose answer was lost is only
+  // read again. Never while something is being sent, nor signed out.
   let chain = Promise.resolve();
   function flush(refs = null) {
     const run = chain.then(async () => {
@@ -176,13 +194,22 @@ export function createLinks({ service, store, events = null, busy = () => false,
         const order = listed({ company: key.slice(0, i), number: key.slice(i + 1) });
         if (!order || !canHoldOwnerText(order)) continue;
         try {
-          await writeOne(order);
+          if (!p.unknownAt) await writeOne(order);
+          else if (refs || !(cache[key]?.readAt > p.unknownAt)) await check([{ company: key.slice(0, i), number: key.slice(i + 1) }], { force: true });
         } catch (err) {
           service.handleSignedOut?.(err);
           return;
         }
       }
     });
+    chain = run.catch(() => {});
+    return run;
+  }
+  // What waits for `ref` written because the user asked (sent again after a lost answer, or in place of a text changed by
+  // hand: `accept`, that text). Resolves as writeOne; throws on a sign-out.
+  function writeNow(ref, { accept = null } = {}) {
+    const order = listed(refOf(ref) || ref);
+    const run = chain.then(() => (order && canHoldOwnerText(order) ? writeOne(order, { accept }) : 'waiting'));
     chain = run.catch(() => {});
     return run;
   }
@@ -212,7 +239,8 @@ export function createLinks({ service, store, events = null, busy = () => false,
   }
 
   return {
-    load, follow, read, flush, check, writeOne,
+    load, follow, read, flush, check, writeOne, writeNow,
+    byHand: (ref) => byHand.get(refKey(refOf(ref) || ref)) || null,
     link: (from, to) => setLink(from, to, true),
     unlink: (from, to) => setLink(from, to, false),
     linksOf, listed,

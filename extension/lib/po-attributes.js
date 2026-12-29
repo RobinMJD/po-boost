@@ -11,7 +11,7 @@
 // short leaves the values as they were. A part missing says incomplete, never empty. The signing key is public
 // (lib/owner.js): it tells a text changed by hand, not a deliberate forgery. Pure: no DOM, no Talentia.
 import { signedPayload, personOf } from './owner.js';
-import { MAX_TEXT, cleanText, sentLength } from './shared-notes.js';
+import { MAX_TEXT, cleanText, sentLength, addedLines, lineLike } from './shared-notes.js';
 import { poKey, isPoKey } from './po-key.js';
 import { isValidIso } from './format.js';
 import { ATTRIBUTE_KINDS, ATTRIBUTE_LIMITS, BUDGET_KEY, cleanValue, isAttributeKey, nameOf, readValue, writtenValue, periodValue } from './attribute-defs.js';
@@ -134,11 +134,12 @@ const SP = '[ \\t\\u00a0\\u202f]*';
 const SIGNATURE = new RegExp(`^${SP}\\[${SP}PO Boost attributes v1${SP}·${SP}(\\d{1,2})${SP}/${SP}(\\d{1,2})${SP}·${SP}([a-z0-9]{10,12})${SP}·${SP}([\\w-]{0,64})${SP}\\]${SP}$`, 'im');
 const SET_BY = new RegExp(`^${SP}D[ée]fini par / Set by${SP}:${SP}(.*?)${SP},${SP}(\\d{4}-\\d{2}-\\d{2})${SP}$`, 'im');
 const ENTRY = new RegExp(`^${SP}(.+?)${SP}\\[${SP}([a-z0-9-]{1,32})${SP},${SP}([a-z]+)${SP}\\]${SP}:${SP}(.*?)${SP}$`, 'i');
+const NOTICE = lineLike(MANAGED);
 const DASH = /[\u2010-\u2015\u2212]/g;
 const PERSON = /^(.*?)\s*\(([^()\s]+)\)$/;
 
-// One text as read: { set, part, parts, entries, by, on, signature }, or null when it is not one of PO Boost's attribute
-// texts. A line it cannot read is left out (`lost`: how many). `written`: the entries with their periods as the text spells
+// One text as read: { set, part, parts, entries, by, on, signature, added }, or null when it is not one of PO Boost's
+// attribute texts. `added`: the lines it cannot read or PO Boost did not write, wherever they are. `written`: the entries with their periods as the text spells
 // them, when it was written with another spelling than today's; null when it was not.
 export function parseAttributesText(note) {
   const text = cleanText(note?.text).normalize('NFC');
@@ -149,8 +150,9 @@ export function parseAttributesText(note) {
   const by = set ? personOf(who ? { login: who[2], name: who[1] } : { login: set[1], name: '' }) : null;
   const entries = [];
   const written = [];
-  let lost = 0;
-  for (const line of text.slice(0, set ? set.index : sign.index).split('\n')) {
+  const added = [];
+  const end = set ? set.index : sign.index;
+  for (const line of text.slice(0, end).split('\n')) {
     if (!line.trim()) continue;
     const m = ENTRY.exec(line);
     const names = m ? m[1].split(' / ') : [];
@@ -158,21 +160,23 @@ export function parseAttributesText(note) {
     if (entry && !entries.some((e) => e.key === entry.key)) {
       entries.push(entry);
       written.push(entry.kind === 'period' ? { ...entry, value: cleanValue(m[4]).replace(DASH, '-') } : entry);
-    } else lost += 1;
+    } else added.push(line.trim());
   }
-  return { set: sign[3].toLowerCase(), part: Number(sign[1]), parts: Number(sign[2]), entries, by, on: set?.[2] || '', signature: sign[4], lost, written: written.some((e, i) => e.value !== entries[i].value) ? written : null };
+  added.push(...addedLines(text.slice(end), [SET_BY, NOTICE, SIGNATURE]));
+  return { set: sign[3].toLowerCase(), part: Number(sign[1]), parts: Number(sign[2]), entries, by, on: set?.[2] || '', signature: sign[4], added, written: written.some((e, i) => e.value !== entries[i].value) ? written : null };
 }
 
 async function verify(parsed, order, options) {
-  if (!parsed.by || parsed.lost || !isValidIso(parsed.on)) return false;
+  if (!parsed.by || parsed.added.length || !isValidIso(parsed.on)) return false;
   const signs = async (entries) => parsed.signature === await signedPayload(payload(order, parsed.set, parsed.part, parsed.parts, parsed.by, parsed.on, entries), options);
   return await signs(parsed.entries) || (!!parsed.written && signs(parsed.written));
 }
 
-// `order`'s attributes among its texts: { state, entries, by, on, set, parts, missing, notes, others, unread }.
+// `order`'s attributes among its texts: { state, entries, by, on, set, parts, missing, notes, others, unread, texts }.
 //   state   'none', 'ok', 'incomplete' (a part missing: `missing`, their numbers) or 'unverified' (changed by hand)
 //   notes   the texts of the set that counts, in order; `others`: every other attribute text ({ note, verified })
 //   unread  an attribute text Talentia listed cut and that could not be read whole: nothing sure can be said
+//   texts   those of the set that counts changed by hand: [{ text, added }]
 // The newest whole and verified set counts; without one, the newest set.
 export async function attributeNotesOf(notes, order, options) {
   const sets = new Map();
@@ -201,7 +205,7 @@ export async function attributeNotesOf(notes, order, options) {
     return { set, parts, missing, used, state };
   }).sort((a, b) => setTime(b.set) - setTime(a.set) || (a.set < b.set ? 1 : -1));
   const best = read.find((s) => s.state === 'ok') || read[0] || null;
-  if (!best) return { state: 'none', entries: [], by: null, on: '', set: '', parts: 0, missing: [], notes: [], others: [], unread };
+  if (!best) return { state: 'none', entries: [], by: null, on: '', set: '', parts: 0, missing: [], notes: [], others: [], unread, texts: [] };
   const entries = [];
   for (const x of best.used) for (const e of x.parsed.entries) if (!entries.some((y) => y.key === e.key)) entries.push(e);
   const notesUsed = new Set(best.used.map((x) => x.note));
@@ -209,7 +213,7 @@ export async function attributeNotesOf(notes, order, options) {
     state: best.state, entries, by: best.used[0].parsed.by, on: best.used[0].parsed.on, set: best.set, parts: best.parts, missing: best.missing,
     notes: best.used.map((x) => x.note),
     others: [...sets].flatMap(([set, texts]) => texts.filter((x) => !notesUsed.has(x.note)).map((x) => ({ note: x.note, verified: x.verified, set, entries: x.parsed.entries, parts: x.parsed.parts }))),
-    unread,
+    unread, texts: best.used.filter((x) => !x.verified).map((x) => ({ text: x.note.text, added: x.parsed.added })),
   };
 }
 

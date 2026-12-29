@@ -48,6 +48,17 @@ describe('budget lines: the book', () => {
 });
 
 describe('budget lines: which PO is on which', () => {
+  it('a PO without a date is of the year of the day it was first seen here, not that day in UTC', (t) => {
+    const was = process.env.TZ;
+    t.after(() => { if (was === undefined) delete process.env.TZ; else process.env.TZ = was; });
+    const yearAt = (tz, at) => {
+      process.env.TZ = tz;
+      return allocate(engineOf([L('A1', 10, 10)]), { ...fact(1, { date: '' }), firstSeen: Date.parse(at) }).entries.map((e) => e.fy);
+    };
+    assert.deepEqual(yearAt('Asia/Tokyo', '2026-12-31T20:00:00Z'), [2027]);
+    assert.deepEqual(yearAt('America/New_York', '2027-01-01T02:00:00Z'), [2026]);
+  });
+
   it('finds the known IDs in a reference: whole, or among other text, never part of a longer code', () => {
     const byKey = new Map(['BL-100', 'BL-100-2', 'XX-GR-99901', '4711', 'OPS'].map((id) => [idKey(id), id]));
     const ids = (s) => knownIdsIn(s, byKey);

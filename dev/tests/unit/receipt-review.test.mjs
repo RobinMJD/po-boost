@@ -118,6 +118,10 @@ describe('a receipt plan\'s review (1.74)', () => {
     assert.equal(text.split('\n')[1], '2 received · 9.5 days · 1 skipped · 1 blocked');
     assert.match(text, /PO 97001 \(999001\) · Engineer - days · 6 days · Received/);
     assert.match(text, /PO 97003 \(999001\) · Engineer - days · — · Blocked: Nothing left/);
+    // 1.98: its answer lost, it may be booked: never counted as not entered.
+    const lost = summaryText([{ row: a, outcome: 'unknown', value: 6 }, { row: c, outcome: 'notEntered', value: 3 }], { month: '2026-12', date: '2026-12-14' });
+    assert.equal(lost.split('\n')[1], '0 received · 0 days · 1 not entered · 1 not confirmed');
+    assert.match(lost, /6 days · Not confirmed: check in Talentia/);
     assert.equal(/€|\d{2}\/\d{2}\/\d{4}/.test(text), false, 'no amounts, dates as yyyy-MM-dd');
   });
 

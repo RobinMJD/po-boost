@@ -48,8 +48,6 @@ export function openReceiptDialog(ctx, order, { onDone = null, onClose = null } 
   let lockOffered = false;
   let locked = false;
   let readLines = [];
-  // A receipt of this PO sent from PO Boost after this dialog opened, not confirmed yet, stops the booking.
-  const openedAt = Date.now();
   const m = openModal({
     title: t('rd.title', { po: order.number }), size: 'xl', testId: 'receipt-dialog', help: guideLink('receipt', { dialog: true }),
     onClose: () => {
@@ -127,11 +125,12 @@ export function openReceiptDialog(ctx, order, { onDone = null, onClose = null } 
     lines.setDisabled(booking);
     const res = lines.paint();
     drawFigures(res);
-    submitBtn.disabled = booking || !res.ready;
+    const badDate = !!dateField?.check([order]);
+    submitBtn.disabled = booking || !res.ready || badDate;
     submitBtn.lastChild.textContent = t(locked ? 'blk.submit' : 'rd.submit', { amount: money(res.amount) });
     paintLock(res);
     why.textContent = booking ? '' : res.invalid || res.lines.some((l) => l.over) ? t('rd.why.fix')
-      : res.overTotal ? t('rd.why.overTotal', { left: money(plan.left) }) : !res.entered ? t('rd.why.none') : '';
+      : res.overTotal ? t('rd.why.overTotal', { left: money(plan.left) }) : !res.entered ? t('rd.why.none') : badDate ? t('rd.why.date') : '';
   }
 
   // Received already this month (Talentia's list says its latest receipt): said first, a new one adds to it.
@@ -195,7 +194,7 @@ export function openReceiptDialog(ctx, order, { onDone = null, onClose = null } 
 
   async function book() {
     const res = lines?.check();
-    if (!res?.ready || booking) return;
+    if (!res?.ready || booking || dateField.check([order])) return;
     const lockNow = locked && lockOffered;
     const text = t(lockNow ? 'blk.confirmText' : 'rd.confirmText', { amount: money(res.amount), po: order.number, date: displayDate(date, lang) });
     const released = lockNow ? releasedOf(res) : null;
@@ -219,9 +218,7 @@ export function openReceiptDialog(ctx, order, { onDone = null, onClose = null } 
       m.setFooter([]);
       let result;
       try {
-        const pending = await unconfirmedReceipt(company, order.id).catch(() => null);
-        result = pending && Number(pending.at) > openedAt ? { outcome: 'changed', reason: 'pending', pending }
-          : await ctx.service[lockNow ? 'receiveFinal' : 'receive'](order, { plan, values: res.values, amount: res.amount, date, journal: receiptJournal });
+        result = await ctx.service[lockNow ? 'receiveFinal' : 'receive'](order, { plan, values: res.values, amount: res.amount, date, journal: receiptJournal, seen: earlier?.id ?? null });
         if (lockNow) result = { ...result, locked: true, never: released.text };
       } catch (err) {
         // Nothing was written (stopped before "Réceptionner"); the receipt page was left.

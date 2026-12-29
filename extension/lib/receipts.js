@@ -13,6 +13,8 @@ const kept = (entries, now = Date.now()) => entries.filter((e) => now - (Number(
 export const receiptJournal = Object.freeze({
   start: (entry) => store.update(store.KEYS.receipts, (all) => kept([entry, ...list(all).filter((e) => e.id !== entry.id)]), []),
   finish: (entry) => store.update(store.KEYS.receipts, (all) => kept(list(all).map((e) => (e.id === entry.id ? entry : e))), []),
+  // Asked before a receipt is entered (lib/talentia/receipt.js pendingReceipt): one not confirmed yet stops it.
+  pending: (company, poId) => unconfirmedReceipt(company, poId),
 });
 
 // The latest receipt of this PO that Talentia did not confirm (being sent, or its outcome unknown), within 30 days.

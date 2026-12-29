@@ -92,6 +92,8 @@ export function openReview(ctx, draft, { onFinished, onUseAgain }) {
   };
   // The requester this review shows: the PO is sent for them only (1.64.4).
   const requester = reviewRequester(service);
+  // The PO's date, as this review shows it (1.98): Talentia giving another one stops the send before anything is written.
+  const poDate = service.poDate;
   // Made from a PO (1.70, lib/po-links.js): linked to it once sent, as its next one. A renewal is, unless unticked; any
   // other copy asks, advised by how alike the two are (lib/continuation.js): the same key attributes, Yes chosen; else no
   // answer chosen, what changed said.
@@ -170,7 +172,7 @@ export function openReview(ctx, draft, { onFinished, onUseAgain }) {
         h('div', { class: 'review-block' }, h('h4', null, t('rv.header')), kv([
           [t('f.supplier'), supplierText], [t('f.address'), address], [t('f.description'), draft.description.trim()],
           [t('f.department'), `${dep?.label || draft.department.label} (${draft.department.code})`], [t('f.analytics'), axes],
-          [t('f.nature'), draft.nature.label], [t('f.realizationDate'), displayDate(draft.realizationDate, lang)],
+          [t('f.nature'), draft.nature.label], [t('f.poDate'), h('span', { 'data-testid': 'review-po-date' }, displayDate(poDate, lang))], [t('f.realizationDate'), displayDate(draft.realizationDate, lang)],
           [t('f.company'), draft.company], [t('f.requester'), requester.shown.label || requester.shown.requester], [t('f.headerNote'), draft.headerNote],
         ]), draft.nature?.manualReceipt != null ? h('p', { class: 'help np-receipt-mode', 'data-testid': 'review-receipt-mode', 'data-mode': draft.nature.manualReceipt ? 'manual' : 'auto' },
           icon(draft.nature.manualReceipt ? 'truck' : 'zap', { size: 13 }), ' ', t(draft.nature.manualReceipt ? 'np.receiptManual' : 'np.receiptAuto')) : null),
@@ -439,12 +441,30 @@ export function openReview(ctx, draft, { onFinished, onUseAgain }) {
     }
     ctx.sending = true;
     modal.setDismissible(false);
-    const snap = snapshot(draft);
-    const fp = fingerprint(draft);
+    let snap = null;
+    let fp = null;
     // The link chosen (1.70), kept with the send record: made whichever way the new PO's number is learnt (1.93.1).
     const link = state.link === true && linkFrom ? linkFrom : null;
-    await journal.update({ phase: Phase.PREPARING, attemptAt: Date.now(), fingerprint: fp, draft: snap, link, poNumber: null, error: null, reason: null });
-    renderProgress();
+    // What this send did, also when this browser cannot keep it (1.98, its storage full): a phase counts once kept, except
+    // those said after Talentia answered.
+    let record = null;
+    const told = {
+      update: async (patch) => {
+        const after = ![Phase.PREPARING, Phase.HEADER_SENDING].includes(patch.phase);
+        if (after) record = { ...record, ...patch };
+        await journal.update(patch);
+        if (!after) record = { ...record, ...patch };
+      },
+    };
+    // This browser's own records, each apart: one that fails is said, and changes nothing to what Talentia did.
+    let localError = null;
+    const local = async (fn) => {
+      try {
+        await fn();
+      } catch (err) {
+        localError = err;
+      }
+    };
     // Under the send lock, on the lists read just before writing: a similar PO that appeared since the review opened,
     // or lists read only partly without the user's word, stop the send before anything is written.
     const guard = async ({ orders, complete }) => {
@@ -456,6 +476,10 @@ export function openReview(ctx, draft, { onFinished, onUseAgain }) {
       if (!complete && !state.ackIncomplete) throw new TalentiaError(ErrorKind.VALIDATION, t('rv.dupPartial'), { code: 'lists_incomplete' });
     };
     try {
+      snap = snapshot(draft);
+      fp = fingerprint(draft);
+      await told.update({ phase: Phase.PREPARING, attemptAt: Date.now(), fingerprint: fp, draft: snap, link, poNumber: null, error: null, reason: null });
+      renderProgress();
       // Exactly what this review shows: sent as is, or nothing is written when Talentia now has other values.
       const shown = supplierView();
       const reviewed = {
@@ -464,45 +488,47 @@ export function openReview(ctx, draft, { onFinished, onUseAgain }) {
         axes: (state.facts.department?.axes || draft.department?.axes || []).map((a) => a.code),
         // The requester this review showed (1.64.4): Talentia's form must open for them, whoever PO Boost is connected as now.
         requester: requester.shown.requester,
+        poDate,
       };
-      const res = await submitPurchaseOrder({ service, draft, journal, onStep: markStep, guard, lineCodesAcknowledged: unverified() && state.ackUnverified, reviewed });
+      const res = await submitPurchaseOrder({ service, draft, journal: told, onStep: markStep, guard, lineCodesAcknowledged: unverified() && state.ackUnverified, reviewed });
       const entry = {
         id: 'h_' + Date.now().toString(36), draftId: draft.id, poNumber: res.poNumber, sentAt: Date.now(), draft: snap, fingerprint: fp,
         amount: res.order?.amount ?? total, status: res.order?.status ?? null, statusLabel: res.order?.statusLabel ?? '',
         phase: res.reason ? Phase.NEEDS_ATTENTION : Phase.DONE, reason: res.reason || null,
       };
-      await addHistory(entry);
+      await local(() => addHistory(entry));
       state.sentRecord = entry;
       // Linked to the PO it was made from, as the user said (1.70): waits in this browser until each can hold the text.
       await linkSent(ctx, journal, link, draft.company, res.poNumber);
       if (!res.reason) {
-        await ctx.deleteDraft(draft.id);
-        await ctx.startNewDraft();
+        await local(() => ctx.deleteDraft(draft.id));
+        await local(() => ctx.startNewDraft());
         state.finished = 'new';
         showSuccess(res);
       } else {
         state.finished = 'attention';
-        showAttention(await journal.get());
+        showAttention(record);
       }
     } catch (err) {
       failRunningStep();
-      const j = await journal.get();
+      const j = record;
       if (!j || j.phase === Phase.PREPARING || j.phase === Phase.REJECTED) {
         // Nothing was written: unlock the draft so it can be corrected and sent again.
-        await journal.clear();
+        await local(() => journal.clear());
         state.finished = 'failed';
         showNothingCreated(err, j?.phase === Phase.REJECTED);
       } else {
         await linkSent(ctx, journal, link, draft.company, j.poNumber || err.poNumber);
-        await addHistory({
+        await local(() => addHistory({
           id: 'h_' + Date.now().toString(36), draftId: draft.id, poNumber: j.poNumber || err.poNumber || null, sentAt: Date.now(),
           draft: snap, fingerprint: fp, amount: total, status: null, statusLabel: '', phase: Phase.NEEDS_ATTENTION, reason: j.reason || 'after_header',
-        });
+        }));
         state.finished = 'attention';
         showAttention(j, err);
       }
     } finally {
       ctx.sending = false;
+      if (localError) toast(t('rv.localFailed', { error: errorText(localError) }), 'bad', 12000);
       // Files chosen with the PO still to send (attachAfterSend): the dialog stays until they are (1.67.0).
       modal.setDismissible(!attachBlock?.busy);
     }

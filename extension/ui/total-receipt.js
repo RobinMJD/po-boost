@@ -12,6 +12,7 @@ import { openModal, toast } from './components.js';
 import { t, getLanguage, errorText } from '../lib/i18n.js';
 import { displayMoney, todayIso } from '../lib/format.js';
 import { totalDateProblem, NOTE_MAX } from '../lib/total-receipt.js';
+import { financeOf, otherFiscalYear } from '../lib/insights.js';
 import { receiptJournal, unconfirmedReceipt } from '../lib/receipts.js';
 
 // Days in numbers (yyyy-mm-dd), as said everywhere numerically.
@@ -28,7 +29,6 @@ export function totalReceiptDialog(ctx, order, { onDone = null, onClose = null }
   const company = order.company || ctx.service.company;
   const body = h('div', { class: 'cl-body', 'data-testid': 'total-body' });
   const modal = openModal({ title: t('tr.titleChecking', { po }), testId: 'total-dialog', size: 'md', content: body, onClose: () => onClose?.() });
-  const openedAt = Date.now();
   let busy = false;
   const cancelBtn = (label = t('g.cancel'), primary = false) => h('button', { type: 'button', class: primary ? 'btn primary' : 'btn', 'data-testid': 'total-cancel', onclick: () => modal.close() }, label);
 
@@ -72,6 +72,7 @@ export function totalReceiptDialog(ctx, order, { onDone = null, onClose = null }
     function update() {
       const p = problem();
       dateHelp.textContent = p ? t(`tr.date.${p}`, { date: dayText(facts.poDate) }) : t(facts.poDate ? 'tr.dateHelp' : 'tr.dateHelpNoPo', { date: dayText(facts.poDate), day: dayText(date) });
+      if (!p && otherFiscalYear(date, today, financeOf(ctx.settings).fyStart)) dateHelp.textContent += ` ${t('rd.otherYear')}`;
       dateHelp.classList.toggle('bad-text', !!p);
       what.textContent = t('tr.what', { po, left: money(facts.left), ordered: money(facts.ordered), pct: facts.pct, date: dayText(date) });
       go.lastChild.textContent = t('tr.confirm');
@@ -101,10 +102,7 @@ export function totalReceiptDialog(ctx, order, { onDone = null, onClose = null }
         go.lastChild.textContent = t('tr.sending', { po });
         let result;
         try {
-          // A receipt of this PO sent from another tab since this dialog opened, not confirmed yet: nothing is sent.
-          const newer = await unconfirmedReceipt(company, order.id).catch(() => null);
-          result = newer && Number(newer.at) > openedAt ? { outcome: 'pending', pending: newer }
-            : await ctx.service.receiveAll(order, { expected: { ordered: facts.ordered, received: facts.received, left: facts.left }, date, note: note.value, journal: receiptJournal });
+          result = await ctx.service.receiveAll(order, { expected: { ordered: facts.ordered, received: facts.received, left: facts.left }, date, note: note.value, journal: receiptJournal, seen: pending?.id ?? null });
         } catch (err) {
           result = { outcome: 'failed', error: err };
         } finally {

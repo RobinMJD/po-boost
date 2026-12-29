@@ -52,6 +52,12 @@ describe('the owner text in Talentia', () => {
     const older = text.replace(/^Géré par PO Boost.*$/m, 'Texte tenu par PO Boost : merci de ne pas le modifier, il est vérifié. / Kept by PO Boost: please do not edit it, it is checked.');
     assert.match(older, /Texte tenu par PO Boost/);
     assert.deepEqual([(await read(older)).verified, (await read(older)).owner.login], [true, 'asmith']);
+    // A line someone added, before the signature or after it (1.98): no longer verified, that line told apart.
+    for (const edited of [`${text}\nCall me first`, text.replace('\n', '\nCall me first\n'), `Call me first\n${older}`]) {
+      const got = await read(edited);
+      assert.deepEqual([got.verified, got.owner.login, got.added], [false, 'asmith', ['Call me first']], edited);
+    }
+    assert.deepEqual((await read(`${text}\n${text.split('\n')[0]}`)).verified, false, 'a line of its own twice');
     for (const [what, edit] of [
       ['the owner\'s name', (t) => t.replace('Alice SMITH', 'Alice SMYTH')],
       ['the owner\'s code', (t) => t.replace('(asmith)', '(bdurand)')],

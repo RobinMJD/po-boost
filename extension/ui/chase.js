@@ -78,7 +78,7 @@ const isMe = (ctx, name) => !!ctx.vdoc?.isMe?.(name);
 export function approveGroups(ctx, entries) {
   const groups = new Map();
   for (const { order, life } of entries) {
-    const { ts } = waitingSince(order, life, ctx.vdoc?.approval?.(order.number));
+    const { ts } = waitingSince(order, life, ctx.vdoc?.approval?.(order.number, order.company));
     const days = ts ? Math.max(0, Math.floor((Date.now() - ts) / 864e5)) : null;
     const step = life?.byId?.approval || {};
     for (const name of (life?.who || []).filter((n) => !isMe(ctx, n))) {

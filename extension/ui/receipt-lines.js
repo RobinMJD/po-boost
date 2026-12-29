@@ -7,6 +7,8 @@ import { displayMoney, displayNumber, displayDate, todayIso, isValidIso, roundMo
 import { checkReceipt, parseQuantity } from '../lib/receipt-plan.js';
 import { unitsText } from '../lib/po-rates.js';
 import { addMonths, monthEnd, validationDate, validationDayOf } from '../lib/receipt-months.js';
+import { totalDateProblem, poDateOf } from '../lib/total-receipt.js';
+import { financeOf, otherFiscalYear } from '../lib/insights.js';
 import * as store from '../lib/store.js';
 import { lifeOf } from './lifecycle.js';
 import { savedPeriodOf } from './pace.js';
@@ -20,11 +22,13 @@ export async function openLastMonth(ctx, orders) {
 }
 
 // The receipt date: today unless changed. With `lastMonth` (a month still open: openLastMonth), a one-click switch to
-// its last day, and back to today (1.37). `onChange(iso)` after each change; `get()` the date now.
+// its last day, and back to today (1.37). `onChange(iso)` after each change; `get()` the date now; `check(orders)`: the date
+// against the POs it is for (as "Réception totale": not after today, not before the PO's date), said under the field with
+// another fiscal year's; returns what is wrong, or null.
 export function receiptDateField(ctx, { id, prefix, help, lastMonth = null, tipKey = 'rd.lastMonthTip', onChange = () => {} }) {
   const lang = getLanguage();
   let current = todayIso();
-  const input = h('input', { type: 'date', class: 'input', id, value: current, min: '2000-01-01', max: '2099-12-31', 'data-testid': `${prefix}-date`, 'aria-describedby': `${id}-help` });
+  const input = h('input', { type: 'date', class: 'input', id, value: current, min: '2000-01-01', max: current, 'data-testid': `${prefix}-date`, 'aria-describedby': `${id}-help` });
   const end = lastMonth ? monthEnd(lastMonth) : null;
   const month = lastMonth ? dateFormat(localeOf(lang), { month: 'long' }).format(new Date(`${lastMonth}-01T00:00:00`)) : '';
   const until = lastMonth ? displayDate(validationDate(lastMonth, validationDayOf(ctx.settings)), lang) : '';
@@ -48,9 +52,25 @@ export function receiptDateField(ctx, { id, prefix, help, lastMonth = null, tipK
     else sync();
   });
   sync();
-  const el = h('div', { class: 'field rd-date inline' }, h('label', { for: id }, t('rd.date')), h('div', { class: 'rd-date-input' }, input, btn),
-    h('div', { class: 'help', id: `${id}-help` }, help));
-  return { el, get: () => current };
+  const helpEl = h('div', { class: 'help', id: `${id}-help`, 'data-testid': `${prefix}-date-help`, 'aria-live': 'polite' }, help);
+  function check(orders) {
+    const today = todayIso();
+    const other = otherFiscalYear(current, today, financeOf(ctx.settings).fyStart);
+    let text = other ? t('rd.otherYear') : help;
+    let problem = null;
+    for (const order of orders) {
+      const poDate = poDateOf(order);
+      problem = totalDateProblem(current, { today, poDate });
+      if (!problem) continue;
+      text = problem === 'beforePo' ? t('rd.date.beforePo', { po: order.number, date: displayDate(poDate, lang) }) : t(`tr.date.${problem}`);
+      break;
+    }
+    if (helpEl.textContent !== text) helpEl.textContent = text;
+    helpEl.className = problem ? 'error' : other ? 'warn' : 'help';
+    return problem;
+  }
+  const el = h('div', { class: 'field rd-date inline' }, h('label', { for: id }, t('rd.date')), h('div', { class: 'rd-date-input' }, input, btn), helpEl);
+  return { el, get: () => current, check };
 }
 
 // `plan`: lib/receipt-plan.js receiptPlan(); `prefix`: the test ids' ('rd' alone, 'rb' in Receive this month); `po`: the

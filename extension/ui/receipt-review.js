@@ -613,7 +613,7 @@ export function openPlanReview(ctx, { orders, onDone = null, onWithout = null, l
           for (const x of mine) Object.assign(x, { outcome: 'notEntered', detail: t('rpr.stoppedBefore', { po: stoppedAt }) });
         } else {
           const detail = state === 'busy' ? t('rpr.busy') : error ? errorText(error) : notBookedText(result);
-          for (const x of mine) Object.assign(x, { outcome: 'notEntered', detail });
+          for (const x of mine) Object.assign(x, { outcome: state === 'unknown' ? 'unknown' : 'notEntered', detail });
           stopped = rec.order.number;
         }
         draw();
@@ -639,7 +639,7 @@ export function openPlanReview(ctx, { orders, onDone = null, onWithout = null, l
       received: results.filter((x) => x.outcome === 'received').length,
       days: results.filter((x) => x.outcome === 'received' && x.row.unit === 'day').reduce((s, x) => s + (Number(x.value) || 0), 0),
       skipped: results.filter((x) => x.outcome === 'skipped').length, blocked: results.filter((x) => x.outcome === 'blocked').length,
-      notEntered: results.filter((x) => x.outcome === 'notEntered').length,
+      notEntered: results.filter((x) => x.outcome === 'notEntered').length, unknown: results.filter((x) => x.outcome === 'unknown').length,
     }, lang);
     const text = () => summaryText(results, { month: plan.month, date, service, lang });
     const exportAs = (format) => busyClick(async () => {
@@ -732,11 +732,11 @@ export function openPlanReview(ctx, { orders, onDone = null, onWithout = null, l
       h('span', { class: 'grow' }, t('svc.r.confirmed', { service: name, summary: resultSummary(out.entries.filter((e) => e.status === 'sent')) }), out.problems ? ` ${tn('svc.ob.problems', out.problems)}` : ''));
   }
 
-  const OUT = { waiting: ['clock', 'muted'], entering: ['truck', 'info'], received: ['checkCircle', 'ok'], skipped: ['minus', 'muted'], blocked: ['x', 'bad'], notEntered: ['alert', 'bad'] };
+  const OUT = { waiting: ['clock', 'muted'], entering: ['truck', 'info'], received: ['checkCircle', 'ok'], skipped: ['minus', 'muted'], blocked: ['x', 'bad'], notEntered: ['alert', 'bad'], unknown: ['alert', 'warn'] };
   function resultRow(x) {
     const [iconName, tone] = OUT[x.outcome];
     const it = x.row.item;
-    const days = x.outcome === 'received' || x.outcome === 'entering' || x.outcome === 'waiting' ? (x.row.byAmount ? displayMoney(x.value, lang) : qty(x.value)) : '—';
+    const days = ['received', 'unknown', 'entering', 'waiting'].includes(x.outcome) ? (x.row.byAmount ? displayMoney(x.value, lang) : qty(x.value)) : '—';
     return h('tr', { 'data-testid': 'rv-result', 'data-ref': x.row.ref, 'data-outcome': x.outcome },
       h('td', { class: 'mono' }, it.poNumber), h('td', null, x.row.line?.description || it.lineLabel || '—'), h('td', { class: 'num' }, days),
       h('td', { class: `rv-out ${tone}` }, icon(iconName, { size: 14 }), h('span', null, t(`rpr.out.${x.outcome}`)), x.detail ? h('span', { class: 'muted' }, ` · ${x.detail}`) : null));
@@ -756,8 +756,8 @@ export function openPlanReview(ctx, { orders, onDone = null, onWithout = null, l
   function notBookedText(result) {
     if (!result) return t('rpr.notConfirmed');
     if (result.outcome === 'refused') return result.lines.map((l) => (l.status === 'error' ? l.message || t('rd.refused') : l.error ? errorText(l.error) : t('rd.refused'))).join(' · ');
-    if (result.outcome === 'changed') return result.reason === 'received' ? t('rpr.changedReceived') : t('rpr.changed');
-    return result.failure ? errorText(result.failure) : t('rpr.notConfirmed');
+    if (result.outcome === 'changed') return result.reason === 'received' ? t('rpr.changedReceived') : result.reason === 'pending' ? t('rb.changed.pending') : t('rpr.changed');
+    return result.failure ? errorText(result.failure) : result.outcome === 'unknown' ? '' : t('rpr.notConfirmed');
   }
 
   function notNowBox(r) {
