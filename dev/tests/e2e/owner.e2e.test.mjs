@@ -243,6 +243,23 @@ test('a PO in approval: said kept in this browser only; everyone Talentia names 
   assert.equal(await app.evaluate(() => window.__poBoost.owners['999001|97403']?.source), 'local');
 });
 
+test('the owner dialog starts in its search box, unless the user is already typing a code', async () => {
+  await list('active', 'all');
+  await openPo('97402');
+  const focusAfter = (first) => app.evaluate(async (id) => {
+    document.querySelector('[data-testid="po-owner-change"]').click();
+    while (!document.querySelector('[data-testid="owner-dialog"]')) await new Promise((r) => setTimeout(r, 0));
+    if (id) document.querySelector(`[data-testid="${id}"]`).click();
+    await new Promise((r) => setTimeout(r, 200));
+    return document.activeElement?.dataset.testid;
+  }, first);
+  assert.equal(await focusAfter(null), 'owner-search');
+  await app.getByTestId('owner-cancel').click();
+  await app.getByTestId('owner-dialog').waitFor({ state: 'detached' });
+  assert.equal(await focusAfter('owner-manual'), 'owner-login', 'the code being typed keeps the focus');
+  await closeDialogs();
+});
+
 test('Talentia refusing the owner text (no right): said, kept in this browser when asked; a code typed proposes the person it is; the PO joins Mine', async () => {
   await mock.setScenario({ textSave: 'denied' });
   try {

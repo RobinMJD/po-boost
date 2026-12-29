@@ -273,6 +273,8 @@ export function openOwnerDialog(ctx, orders) {
     },
   });
   picker.input.id = `${uid}-search`;
+  // The dialog's first focus, unless the user is already in it (ui/components.js).
+  picker.input.autofocus = true;
   const loginIn = h('input', { class: 'input', id: `${uid}-login`, 'data-testid': 'owner-login', maxlength: '64', autocomplete: 'off', spellcheck: 'false', disabled: true });
   const nameIn = h('input', { class: 'input', id: `${uid}-name`, 'data-testid': 'owner-name', maxlength: String(MAX_OWNER_NAME), autocomplete: 'off', disabled: true });
   const fill = (p) => {
@@ -505,6 +507,5 @@ export function openOwnerDialog(ctx, orders) {
   });
   m.setFooter([h('button', { type: 'button', class: 'btn', 'data-testid': 'owner-cancel', onclick: () => m.close() }, t('g.cancel')), saveBtn]);
   update();
-  setTimeout(() => { if (m.open) picker.focus(); }, 40);
   return closed;
 }
