@@ -454,6 +454,7 @@ function summary(added, language) {
     language ? t('im.what.language') : null,
     added.startPage ? t('im.what.startPage') : null,
     added.interface ? t('im.what.interface') : null,
+    added.views ? tn('im.what.views', added.views) : null,
     added.choices ? t('im.what.choices') : null,
   ].filter(Boolean);
   return parts.length ? t('im.done', { what: parts.join(', ') }) : '';
@@ -479,6 +480,8 @@ function limits(added) {
     added.tagsLeftOut ? tn('im.tagsFull', added.tagsLeftOut) : null,
     added.marksNoRoom ? tn('im.marksNoRoom', added.marksNoRoom) : null,
     added.marksLeftOut ? tn('im.marksLeftOut', added.marksLeftOut) : null,
+    added.viewsLeft ? tn('im.viewsNoRoom', added.viewsLeft) : null,
+    added.coveringLeft ? tn('im.coveringNoRoom', added.coveringLeft) : null,
   ].filter(Boolean).join(' ');
 }
 
@@ -658,7 +661,8 @@ function importDialog(ctx, plan, { fileName, access }) {
         }) : null,
         plan.interface ? part({
           id: 'interface', title: t('im.part.interface'), can: true, checked: choice.interface, onToggle: (v) => { choice.interface = v; },
-          numbers: [interfaceText(plan.interface.value)], notes: [t('im.interfaceNow', { what: interfaceText(interfaceOf(ctx.settings)) })],
+          numbers: [interfaceText(plan.interface.value), plan.interfaceAdds.views ? tn('im.what.views', plan.interfaceAdds.views) : null].filter(Boolean),
+          notes: [t('im.interfaceNow', { what: interfaceText(interfaceOf(ctx.settings)) }), limits(plan.interfaceAdds) || null],
         }) : null,
         plan.choices ? part({
           id: 'choices', title: t('im.part.choices'), can: true, checked: choice.choices, onToggle: (v) => { choice.choices = v; },

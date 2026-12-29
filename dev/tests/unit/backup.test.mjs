@@ -628,6 +628,30 @@ describe('import', () => {
       'a mode this PO Boost does not know is left out');
   });
 
+  it('adds a file\'s saved views and covered colleagues to those here, never replacing one', () => {
+    const view = (id, name) => ({ id, name, state: { stage: 'active' } });
+    const settings = (views, covering) => ({ view: 'simple', savedViews: views, covering });
+    const file = (views, covering) => roundTrip(buildBackup({ settings: settings(views, covering) }, { now: NOW }).file);
+    const take = (backup, current) => applyImport(planImport(backup, current, { now: NOW, unlocked: true }), { templates: new Set(), interface: true }, current, { now: NOW });
+    const here = { settings: settings([view('v_here01', 'Due'), view('v_here02', 'Late')], ['asmith']) };
+    const two = take(file([view('v_file01', 'late'), view('v_file02', 'Big ones')], ['bdurand', 'ASmith']), here);
+    assert.deepEqual(two.updates.settings.savedViews.map((v) => v.name), ['Due', 'Late', 'Big ones'], 'the same name is the same view');
+    assert.deepEqual(two.updates.settings.covering, ['asmith', 'bdurand']);
+    assert.deepEqual([two.added.views, two.added.viewsLeft], [1, undefined]);
+    // At the limit, nothing here is lost, and what did not fit is said.
+    const full = { settings: settings(Array.from({ length: 19 }, (_, i) => view(`v_here${10 + i}`, `View ${i}`)), []) };
+    const over = take(file([view('v_file01', 'One'), view('v_file02', 'Two')], []), full);
+    assert.equal(over.updates.settings.savedViews.length, 20);
+    assert.deepEqual(over.updates.settings.savedViews.slice(0, 19).map((v) => v.id), full.settings.savedViews.map((v) => v.id));
+    assert.deepEqual([over.added.views, over.added.viewsLeft], [1, 1]);
+    const plan = planImport(file([view('v_file01', 'One'), view('v_file02', 'Two')], []), full, { now: NOW, unlocked: true });
+    assert.deepEqual(plan.interfaceAdds, { views: 1, viewsLeft: 1, coveringLeft: 0 });
+    // A view deleted since the dialog opened is not brought back by the file that never had it.
+    const before = planImport(file([view('v_file02', 'Big ones')], []), here, { now: NOW, unlocked: true });
+    const later = { settings: settings([view('v_here01', 'Due')], ['asmith']) };
+    assert.deepEqual(applyImport(before, { templates: new Set(), interface: true }, later, { now: NOW }).updates.settings.savedViews.map((v) => v.name), ['Due', 'Big ones']);
+  });
+
   it('keeps codes only from a backup: whatever else it holds is never imported, and what is here wins', () => {
     const draft = (id, description = id) => ({ ...newDraft({ company: '999001' }), id, description });
     const fake = {

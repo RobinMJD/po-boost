@@ -26,9 +26,9 @@ import { Phase, UNSAFE_TO_RESEND } from './talentia/service.js';
 import { KEYS, START_PAGES, startPageOf, startPageId } from './store.js';
 import { FEATURES, OPT_INS, VIEWS, interfaceOf, withInterface } from './features.js';
 import { CREATE_MODES } from './wizard.js';
-import { coveringOf } from './cover.js';
+import { coveringOf, MAX_COVERING } from './cover.js';
 import { roleSetting } from './roles.js';
-import { savedViewsSetting } from './saved-views.js';
+import { savedViewsOf, savedViewsSetting, VIEW_LIMITS } from './saved-views.js';
 import { columnsSetting, exportColumnsSetting } from './stages.js';
 import { readMarksSection, mapTags, mergeMarks, addPending, marksOf, newSalt, FINGERPRINT } from './marks.js';
 import { receiptMonthsOf } from './receipt-months.js';
@@ -903,10 +903,33 @@ export function planImport(file, current = {}, { scope = 'all', language = null,
   // chose a view.
   if (data.interface) {
     const here = interfaceOf(mapOf(current[KEYS.settings]));
-    const value = Object.fromEntries(Object.entries(here).map(([k, v]) => [k, data.interface[k] ?? v]));
-    if (JSON.stringify(value) !== JSON.stringify(here)) plan.interface = { value, suggested: here.view == null };
+    const file = { savedViews: data.interface.savedViews, covering: data.interface.covering };
+    const taken = Object.fromEntries(Object.entries(here).map(([k, v]) => [k, data.interface[k] ?? v]));
+    const { value, adds } = interfaceOver(here, taken, file);
+    if (JSON.stringify(value) !== JSON.stringify(here) || adds.viewsLeft || adds.coveringLeft) {
+      plan.interface = { value, suggested: here.view == null };
+      plan.interfaceFile = file;
+      plan.interfaceAdds = adds;
+    }
   }
   return plan;
+}
+
+// A file's interface (`taken`) over this browser's (`here`): its saved views with another id and name are added to those
+// here, up to the limit, and the colleagues covered for are both; the other choices are the file's.
+function interfaceOver(here, taken, file) {
+  const views = savedViewsOf(here.savedViews);
+  const ids = new Set(views.map((v) => v.id));
+  const names = new Set(views.map((v) => v.name.toLowerCase()));
+  const fresh = savedViewsOf(file?.savedViews).filter((v) => !ids.has(v.id) && !names.has(v.name.toLowerCase()));
+  const added = fresh.slice(0, Math.max(0, VIEW_LIMITS.views - views.length));
+  const mine = coveringOf({ covering: here.covering });
+  const theirs = coveringOf({ covering: file?.covering }).filter((c) => !mine.includes(c));
+  const covering = [...mine, ...theirs].slice(0, MAX_COVERING);
+  return {
+    value: { ...taken, savedViews: views.length + added.length ? [...views, ...added] : null, covering: covering.length ? covering : null },
+    adds: { views: added.length, viewsLeft: fresh.length - added.length, coveringLeft: mine.length + theirs.length - covering.length },
+  };
 }
 
 // The values to write, from what this browser holds *now* (`current`, read under the store's locks, so that a change
@@ -1102,11 +1125,14 @@ export function applyImport(plan, choice, current, { now = Date.now(), newId = r
   }
   if (choice.interface && plan.interface) {
     const settings = settingsNow();
-    const next = withInterface(settings, plan.interface.value);
+    // Against the settings as they are now: a view saved or deleted meanwhile stays so.
+    const { value, adds } = interfaceOver(interfaceOf(settings), plan.interface.value, plan.interfaceFile);
+    const next = withInterface(settings, value);
     if (JSON.stringify(interfaceOf(next)) !== JSON.stringify(interfaceOf(settings))) {
       updates[KEYS.settings] = next;
       added.interface = interfaceOf(next);
     }
+    for (const [key, n] of Object.entries(adds)) if (n) added[key] = n;
   }
   if (choice.choices && plan.choices) {
     const settings = settingsNow();
