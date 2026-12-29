@@ -180,6 +180,43 @@ test('nothing to receive nor report: the main button is Close, never a disabled 
   assert.deepEqual(scriptErrors, []);
 });
 
+test('Purchase orders opened again within a minute does not read Talentia again; after a minute or on Refresh it does (1.100)', async () => {
+  const reads = () => mock.state.requests.filter((r) => r.path.includes('/listviews/finance/functions/')).length;
+  // Nothing read for a moment.
+  const settled = async () => {
+    for (let last = -1; last !== reads();) {
+      last = reads();
+      await app.waitForTimeout(800);
+    }
+    return reads();
+  };
+  const open = async () => {
+    await app.getByTestId('nav-home').click();
+    await app.getByTestId('nav-orders').click();
+    await app.getByTestId('stage-all').click();
+    await app.getByTestId('talentia-table').locator('tr[data-po="97722"]').waitFor();
+  };
+  await open();
+  let before = await settled();
+  await open();
+  await open();
+  assert.equal(await settled(), before, 'read under a minute ago: not read again');
+  // A minute later: read again, the rows shown meanwhile.
+  await app.evaluate(() => { window.__poBoost.service.ordersAt -= 61000; });
+  let held = 0;
+  const release = mock.hold(({ path }) => path.includes('/listviews/finance/functions/') && !!++held);
+  await open();
+  await until(() => held > 0, { what: 'read again after a minute' });
+  assert.equal(await app.getByTestId('talentia-table').locator('tr[data-po="97721"]').isVisible(), true, 'the rows kept shown while read');
+  assert.equal(await app.getByTestId('orders-progress').count(), 0);
+  release();
+  before = await settled();
+  await app.getByTestId('orders-refresh').click();
+  await until(() => reads() > before, { what: 'read on Refresh' });
+  await settled();
+  assert.deepEqual(scriptErrors, []);
+});
+
 test('a plan read late never replaces the receipts being entered (1.100)', async () => {
   tracker.setPlan(plan([item('rf_1', '97721', 1, 5, 5), item('rf_2', '97722', 2, 0, 2)], 30));
   const review = await openReview();

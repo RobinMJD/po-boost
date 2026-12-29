@@ -1537,7 +1537,8 @@ export class TalentiaService extends EventTarget {
       this.setOrders(orders, complete, receptionOk);
     } else if (this.orders && read.every((c) => inScope(this.scope, c))) {
       const others = this.orders.filter((o) => !read.includes(String(o.company || '')));
-      this.setOrders([...others, ...orders], this.ordersComplete !== false && complete, this.receptionListOk === false ? false : receptionOk);
+      // Some companies only: the scope's lists are not read as a whole.
+      this.setOrders([...others, ...orders], this.ordersComplete !== false && complete, this.receptionListOk === false ? false : receptionOk, false);
     }
   }
 
@@ -1561,11 +1562,13 @@ export class TalentiaService extends EventTarget {
     return [...others, ...rows.filter((r) => (r.source === 'reception' || r.source === 'entry') === open)];
   }
 
-  setOrders(orders, complete, receptionOk = null) {
+  // `whole`: every company of the scope read now.
+  setOrders(orders, complete, receptionOk = null, whole = true) {
     this.orders = orders;
     this.ordersComplete = complete;
     this.receptionListOk = receptionOk;
     this.ordersAt = Date.now();
+    if (whole) this.ordersScope = this.scope;
     this.ordersFailedAt = 0;
     // Read again: what PO pages read before is read again too (1.66).
     this.listsVersion += 1;

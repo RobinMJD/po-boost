@@ -78,6 +78,8 @@ import { openAdvancedFilters, advancedChips, fieldReader, filterEnv, fieldLabel,
 const ROWS_STEP = 100;
 // How long typing pauses before a long list is searched (1.81).
 const SEARCH_PAUSE_MS = 160;
+// Lists read this recently are not read again as the page opens (1.100).
+const LISTS_FRESH_MS = 60000;
 export function renderOrders(ctx, root) {
   const service = ctx.service;
   const lang = getLanguage();
@@ -448,8 +450,12 @@ export function renderOrders(ctx, root) {
     if (service.ordersComplete === false || service.receptionListOk === false || service.state.receptions === false) return 'partial';
     return 'full';
   }
+  // This company's lists as read live: shown while they are read again (1.100).
+  const liveRows = () => service.ordersScope === service.scope;
+  // Read again with nothing live to show meanwhile.
+  const blank = () => loading && !liveRows();
   // Whether Talentia's lists are there to show (the stages but Drafts and Closed need them).
-  const listsReady = () => connected() && !loading;
+  const listsReady = () => connected() && !blank();
   // Approved POs (Talentia's receipts list) still read in the background after connecting: Active and All wait for them,
   // their progress shown, never an empty list or counts of 0 meanwhile (1.63.1).
   const receptionsPending = () => connected() && service.receptionLoading === true;
@@ -1368,7 +1374,7 @@ export function renderOrders(ctx, root) {
     if (fromTalentia(stage) && keptAt() == null) {
       const st = service.state.status;
       // Waiting shows what Talentia is doing (connection, then each list), never a blank or a misleading message.
-      if (st === 'connecting' || !connected() || loading || !stageReady(stage)) {
+      if (st === 'connecting' || !connected() || blank() || !stageReady(stage)) {
         dueRows = [];
         receiveMonthBtn.hidden = true;
       }
@@ -1379,7 +1385,7 @@ export function renderOrders(ctx, root) {
         return [card(empty(connectText(ctx, 'or.signInToSee'), st === 'error' ? 'alert' : 'lock',
           canSignIn ? signInBtn : null, ['error', 'no_access'].includes(st) ? retryConnectBtn : null))];
       }
-      if (loading) {
+      if (blank()) {
         return [card(progressPanel({
           service, task: 'orders', title: t('or.loading'), testId: 'orders-progress', framed: false,
           steps: [['window', t('pp.window')], ['entry', t('pp.entry')], ['reception', t('pp.reception')]],
@@ -1599,12 +1605,21 @@ export function renderOrders(ctx, root) {
     paint();
   }
 
+  const listsJustRead = () => Date.now() - (service.ordersAt || 0) < LISTS_FRESH_MS && liveRows() && !service.ordersFailedAt
+    && service.ordersComplete === true && service.receptionListOk !== false
+    && (service.receptionListOk === true || service.receptionLoading === true || service.state.receptions === false);
+
   // Talentia's lists read again (Refresh, and as the page opens), its full list too on Refresh (`full`): that one
   // followed on its own (1.66), the lists shown once read, its POs joining when it is.
   async function refreshTalentia({ full = true } = {}) {
     if (!connected() || loading) return;
-    loading = true;
     forceVdoc = true;
+    // As the page opens, lists read in full under a minute ago are not read again (1.100).
+    if (!full && listsJustRead()) {
+      paint();
+      return;
+    }
+    loading = true;
     paint();
     const closed = full ? readClosed({ force: true }) : null;
     // A failure stays said above the list (renderNotices); a sign-out, or on Drafts, by a message.
