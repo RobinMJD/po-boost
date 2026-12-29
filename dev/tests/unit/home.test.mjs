@@ -2,6 +2,7 @@
 // and how old the data shown is (lib/freshness.js).
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { connectNeed } from '../../../extension/lib/connect-need.js';
 import { poLifecycle } from '../../../extension/lib/lifecycle.js';
 import { recordOrders } from '../../../extension/lib/ledger.js';
 import { ownerOf } from '../../../extension/lib/owner.js';
@@ -117,5 +118,15 @@ describe('data freshness', () => {
     assert.deepEqual(freshnessOf([lists, { ...full, reading: true }]), { reading: true, at: 1000, shown: true });
     assert.deepEqual(freshnessOf([{ ...lists, at: null }, { ...full, at: null }]), { reading: false, at: null, shown: false });
     assert.deepEqual(freshnessOf([]), { reading: false, at: null, shown: false });
+  });
+});
+
+describe('what a page needs from the session', () => {
+  it('asks to sign in only when signed out: Talentia not answering is tried again', () => {
+    assert.deepEqual(connectNeed('error'), { state: 'unreachable', button: 'retry' });
+    assert.deepEqual(connectNeed('no_access'), { state: 'no-access', button: 'retry' });
+    for (const status of ['idle', 'expired', 'signed_out']) assert.deepEqual(connectNeed(status), { state: 'signed-out', button: 'signin' }, status);
+    assert.equal(connectNeed('signed_out', true).button, null, 'the sign-in is under way');
+    assert.deepEqual([connectNeed('connected'), connectNeed('connecting')].map((n) => n.button), [null, null]);
   });
 });

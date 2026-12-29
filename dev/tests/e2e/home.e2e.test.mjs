@@ -265,3 +265,49 @@ test('for every role, at start: what to check again today first, the pinned view
   await app.evaluate(() => window.__poBoost.saveSettings({ role: null, savedViews: null }));
   assert.deepEqual(scriptErrors, []);
 });
+
+test('a search without result cleared in one click; a refresh that failed said until one succeeds; Talentia not answering: Retry on each page, never "sign in"', async () => {
+  await app.getByTestId('nav-orders').click();
+  await app.getByTestId('stage-active').click();
+  const row = app.locator('[data-testid="talentia-table"] tr[data-po="95990"]');
+  await row.waitFor({ timeout: 30000 });
+  await app.getByTestId('orders-filter').fill('nothing like it');
+  await app.getByTestId('search-clear-empty').click();
+  await row.waitFor();
+  assert.equal(await app.getByTestId('orders-filter').inputValue(), '');
+
+  const failed = app.getByTestId('orders-refresh-failed');
+  assert.equal(await failed.count(), 0);
+  await mock.setScenario({ listFailures: { ENRDE: 999, ENGDE: 999 } });
+  try {
+    await app.getByTestId('orders-refresh').click();
+    await failed.waitFor({ timeout: 30000 });
+    assert.match(await failed.innerText(), /^The last refresh failed at \d\d:\d\d\.\s+Retry$/);
+    assert.doesNotMatch(await app.locator('body').innerText(), /HTTP/);
+    await shot('06-refresh-failed');
+    // PO Boost opened while Talentia is down.
+    await app.reload();
+    await app.waitForFunction(() => document.querySelector('[data-testid="session-pill"]')?.dataset.status === 'error', null, { timeout: 30000 });
+    for (const [page, id] of [['home', 'home'], ['team', 'team'], ['person', 'person']]) {
+      await app.evaluate((hash) => { location.hash = hash; }, page === 'person' ? '#person?login=asmith' : `#${page}`);
+      await app.getByTestId(`${id}-unreachable`).waitFor();
+      assert.match(await app.getByTestId(`${id}-unreachable`).innerText(), /Talentia isn't answering\. Try again in a few minutes\./, page);
+      assert.equal(await app.getByTestId(`${id}-retry`).count(), 1, page);
+      assert.equal(await app.getByTestId(`${id}-signin`).count(), 0, page);
+      await shot(`07-unreachable-${page}`);
+    }
+    await app.getByTestId('nav-orders').click();
+    await app.waitForFunction(() => /isn't answering/.test(document.querySelector('#content')?.innerText || ''));
+    assert.doesNotMatch(await app.locator('#content').innerText(), /Sign in/);
+    await shot('07-unreachable-orders');
+  } finally {
+    await mock.setScenario({ listFailures: null });
+  }
+  await app.getByTestId('nav-home').click();
+  await app.getByTestId('home-retry').click();
+  await app.waitForFunction(() => document.querySelector('[data-testid="session-pill"]')?.dataset.status === 'connected', null, { timeout: 30000 });
+  await app.getByTestId('home-unreachable').waitFor({ state: 'detached' });
+  await app.getByTestId('nav-orders').click();
+  await row.waitFor({ timeout: 30000 });
+  assert.equal(await failed.count(), 0);
+});

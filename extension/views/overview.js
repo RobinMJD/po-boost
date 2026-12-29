@@ -10,7 +10,8 @@ import { pickList } from '../ui/list-field.js';
 import { financeCompanyFilter } from '../ui/companies.js';
 import { h, icon, keepFocus } from '../ui/dom.js';
 import { busyClick, toast } from '../ui/components.js';
-import { t, tn, getLanguage, errorText } from '../lib/i18n.js';
+import { connectEmpty, refreshTip, readErrorText } from '../ui/connect-note.js';
+import { t, tn, getLanguage } from '../lib/i18n.js';
 import * as store from '../lib/store.js';
 import {
   insights, groupBy, topOf, financeOf, leadTimes, changeOf, isPeriod, PARTS, DIMENSIONS, SCOPES, WATCH, LEAD_KINDS, LEAD_GROUPS, STATE_FILTERS,
@@ -116,13 +117,13 @@ export function renderOverview(ctx, root) {
   function head() {
     const connected = service.state.status === 'connected';
     const refresh = h('button', {
-      type: 'button', class: 'btn', 'data-testid': 'ov-refresh', disabled: !connected, title: connected ? t('ov.refreshTip') : t('ov.refreshSignedOut'),
+      type: 'button', class: 'btn', 'data-testid': 'ov-refresh', disabled: !connected, title: refreshTip(ctx),
       onclick: busyClick(async () => {
         try {
           await Promise.all([service.refreshOrders(), fullList({ force: true })]);
           toast(t('ov.refreshed'));
         } catch (err) {
-          toast(errorText(err), 'bad', 6000);
+          toast(readErrorText(err), 'bad', 6000);
         }
       }),
     }, icon('refresh', { size: 16 }), t('or.refresh'));
@@ -201,10 +202,7 @@ export function renderOverview(ctx, root) {
 
   function body(data) {
     if (!data.coverage.pos) {
-      const connected = service.state.status === 'connected';
-      return [h('div', { class: 'card empty', 'data-testid': 'ov-empty' }, icon('pieChart', { size: 36 }),
-        h('div', null, t(connected ? 'ov.emptyConnected' : 'ov.empty')), fullListStatus(ctx),
-        h('div', { class: 'empty-actions' }, h('a', { class: 'btn sm', href: hrefOf('orders') }, icon('list', { size: 14 }), t('nav.orders'))))];
+      return [connectEmpty(ctx, { prefix: 'ov', iconName: 'pieChart', signIn: 'ov.empty', extra: fullListStatus(ctx) })];
     }
     const out = [budgetBanner(), kpis(data)].filter(Boolean);
     if (!data.facts.length) {

@@ -3,6 +3,7 @@ import { partialBanner } from '../ui/list-reads.js';
 import { attributesOn, unreadAttributes } from '../ui/attributes-state.js';
 import { readAttributes } from '../ui/attribute-job.js';
 import { toast, confirmDialog, busyClick, progressPanel, connectPanel, copyText, attachMenu, menuItem, dataWait } from '../ui/components.js';
+import { connectText, readErrorText } from '../ui/connect-note.js';
 import { rowMenu, rowOpener, followRowMenu } from '../ui/row-menu.js';
 import { poMenu, managedItem } from '../ui/po-actions.js';
 import { poPdfItem } from '../ui/po-pdf.js';
@@ -633,7 +634,7 @@ export function renderOrders(ctx, root) {
     if (!service.closedLoading && !force && (tried || fullListRecent(ctx, service.scope, { ledger: local?.ledger }))) return null;
     closedReading = true;
     if (local) paint();
-    return service.loadClosedOrders().catch((err) => toast(errorText(err), 'bad')).finally(() => {
+    return service.loadClosedOrders().catch((err) => toast(readErrorText(err), 'bad', 6000)).finally(() => {
       closedReading = false;
       if (!destroyed && local) paint();
     });
@@ -793,7 +794,7 @@ export function renderOrders(ctx, root) {
       if (details.truncated) toast(t('np.copiedTruncated', { total: details.lineCount, kept: details.lines.length }), 'bad', 9000);
       ctx.navigate('new');
     } catch (err) {
-      toast(errorText(err), 'bad', 6000);
+      toast(readErrorText(err), 'bad', 6000);
     } finally {
       usingOrder = false;
     }
@@ -1171,8 +1172,10 @@ export function renderOrders(ctx, root) {
 
   // Refresh's words: Reading… while read; else how old the list shown is, tinted when it is as last read (not live yet).
   function drawRefresh() {
-    const reading = loading || refreshBtn.dataset.busy === '1' || service.state.status === 'connecting';
     const kept = stage !== 'drafts' && inStage(tabRows, stage, true, []).some((r) => r.stale);
+    // The tab's own list not read yet (1.98): no age, whatever the other lists say.
+    const unread = !kept && (receptionsPending() || (readsClosed(stage) && !fullListKnown() && fullListReading()));
+    const reading = loading || refreshBtn.dataset.busy === '1' || service.state.status === 'connecting' || unread;
     const at = kept ? lists().keptAt : service.ordersAt || lists().keptAt;
     const age = ageOf(at);
     refreshBtn.dataset.state = reading ? 'reading' : kept ? 'old' : 'fresh';
@@ -1209,10 +1212,16 @@ export function renderOrders(ctx, root) {
   // "as of" their time, and why (connecting, being read, signed out: with a way to sign in).
   function renderNotices() {
     const parts = [];
+    // A refresh that failed (1.98): said until one succeeds, the lists shown being those read before it.
+    if (stage !== 'drafts' && connected() && service.ordersFailedAt && !loading) {
+      parts.push(h('div', { class: 'banner warn', role: 'status', 'data-testid': 'orders-refresh-failed' }, icon('alert'),
+        h('div', { class: 'grow' }, t('or.refreshFailed', { when: asOfTime(service.ordersFailedAt) })),
+        h('button', { type: 'button', class: 'btn sm', 'data-testid': 'orders-refresh-again', onclick: () => refreshTalentia() }, icon('refresh', { size: 14 }), t('s.retry'))));
+    }
     const kept = fromTalentia(stage) ? keptAt() : null;
     if (kept != null) {
       const st = service.state.status;
-      const why = st === 'connecting' ? 'ls.connecting' : connected() ? 'ls.receipts' : 'ls.signedOut';
+      const why = st === 'connecting' ? 'ls.connecting' : connected() ? 'ls.receipts' : st === 'error' ? 'ls.unreachable' : st === 'no_access' ? 'ls.noAccess' : 'ls.signedOut';
       const canSignIn = ['signed_out', 'expired', 'idle'].includes(st) && !ctx.signInFlow?.state;
       parts.push(h('div', { class: 'banner info as-of-banner', 'data-testid': 'orders-as-of', 'data-why': why }, icon('clock'),
         h('div', { class: 'grow' }, asOfMark(kept, { testId: 'orders-as-of-time' }), ' ', t(why)),
@@ -1284,6 +1293,17 @@ export function renderOrders(ctx, root) {
     if (ctx.vdoc?.enabled && (poNumbers.length || force)) ctx.vdoc.refresh({ poNumbers, force });
   }
 
+  // The way out of a search which finds nothing (1.98).
+  const clearSearchBtn = () => h('button', {
+    type: 'button', class: 'btn sm', 'data-testid': 'search-clear-empty',
+    onclick: () => {
+      searchInput.value = '';
+      search = '';
+      searched();
+      searchInput.focus();
+    },
+  }, icon('x', { size: 14 }), t('or.clearSearch'));
+
   // Nothing here, but the search finds POs in other stages: said, one click away.
   function elsewhere(rows) {
     if (!words()) return null;
@@ -1309,7 +1329,7 @@ export function renderOrders(ctx, root) {
       if (!connected()) {
         shownPos = [];
         const canSignIn = ['signed_out', 'expired', 'idle'].includes(st) && !ctx.signInFlow?.state;
-        return [card(empty(st === 'no_access' ? t('or.noAccess') : t('or.signInToSee'), 'lock',
+        return [card(empty(connectText(ctx, 'or.signInToSee'), st === 'error' ? 'alert' : 'lock',
           canSignIn ? signInBtn : null, ['error', 'no_access'].includes(st) ? retryConnectBtn : null))];
       }
       if (loading) {
@@ -1356,7 +1376,7 @@ export function renderOrders(ctx, root) {
         parts.push(card(empty(t('or.filterNone', { filter: t(`or.f.${quick}`) }), 'filter',
           h('button', { type: 'button', class: 'btn sm', 'data-testid': 'quick-all-empty', onclick: () => setQuick(null) }, t('or.f.all')))));
       } else if (words() && base.length) {
-        parts.push(card(empty(t('or.noMatch', { q: search.trim() }), 'search', elsewhere(rows))));
+        parts.push(card(empty(t('or.noMatch', { q: search.trim() }), 'search', clearSearchBtn(), elsewhere(rows))));
       } else if (filtering(shownFilter())) {
         parts.push(card(empty(t('mk.noneMatch'), 'search',
           h('button', { type: 'button', class: 'btn sm', 'data-testid': 'filter-clear-empty', onclick: () => onMarksFilter({ favorites: false, managed: false, tags: [], covered: [] }) }, t('mk.clear')))));
@@ -1433,8 +1453,8 @@ export function renderOrders(ctx, root) {
     const allDrafts = otherDrafts();
     const drafts = draftSort.apply(draftsShown());
     if (!drafts.length) {
-      return [card(allDrafts.length ? empty(t('or.noMatch', { q: search.trim() }), 'search', elsewhere(rows))
-        : empty(t('or.empty.drafts'), 'edit', h('a', { class: 'btn sm primary', href: hrefOf('new'), 'data-testid': 'drafts-new' }, icon('plus', { size: 14 }), t('nav.new')), elsewhere(rows)))];
+      return [card(allDrafts.length ? empty(t('or.noMatch', { q: search.trim() }), 'search', clearSearchBtn(), elsewhere(rows))
+        : empty(t(ctx.draft && !isEmptyDraft(ctx.draft) ? 'or.empty.drafts' : 'or.empty.noDraft'), 'edit', h('a', { class: 'btn sm primary', href: hrefOf('new'), 'data-testid': 'drafts-new' }, icon('plus', { size: 14 }), t('nav.new')), elsewhere(rows)))];
     }
     return [listCard(h('table', { class: 'table', 'data-testid': 'drafts-table' },
       h('thead', null, h('tr', null, draftSort.th('description', t('or.col.description')), draftSort.th('supplier', t('or.col.supplier')), draftSort.th('amount', t('or.col.amount'), { class: 'num' }),
@@ -1537,7 +1557,8 @@ export function renderOrders(ctx, root) {
     forceVdoc = true;
     paint();
     const closed = full ? readClosed({ force: true }) : null;
-    try { await service.refreshOrders(); } catch (err) { toast(errorText(err), 'bad'); }
+    // A failure stays said above the list (renderNotices); a sign-out, or on Drafts, by a message.
+    try { await service.refreshOrders(); } catch (err) { if (stage === 'drafts' || !service.ordersFailedAt) toast(readErrorText(err), 'bad', 6000); }
     loading = false;
     if (!destroyed) await renderAll();
     await closed;
@@ -1602,6 +1623,8 @@ export function renderOrders(ctx, root) {
   const READS = new Set([store.KEYS.history, store.KEYS.drafts, store.KEYS.journals, store.KEYS.periods, store.KEYS.marks, store.KEYS.ledger,
     store.KEYS.receiptMonths, store.KEYS.receiptLocks, store.KEYS.people, ...ctx.budgets.keys]);
   ctx.onSessionChange = () => renderAll();
+  const onFailed = () => { if (!destroyed && local && !loading) renderNotices(); };
+  service.addEventListener('orders-failed', onFailed);
   ctx.onOrdersChange = () => {
     if (loading) return;
     clearTimeout(ordersTimer);
@@ -1643,6 +1666,7 @@ export function renderOrders(ctx, root) {
       clearTimeout(searchTimer);
       ctx.onSessionChange = null;
       ctx.onOrdersChange = null;
+      service.removeEventListener('orders-failed', onFailed);
       ctx.onLocalDataChange = null;
       ctx.onLedgerChange = null;
       ctx.vdoc?.removeEventListener('change', onVdocChange);

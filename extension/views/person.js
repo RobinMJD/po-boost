@@ -3,6 +3,7 @@
 // their POs. Reads only what PO Boost already holds; prints on one page where it can (styles/app.css "Team 1.66").
 import { h, icon, keepFocus } from '../ui/dom.js';
 import { dataWait } from '../ui/components.js';
+import { connectBanner } from '../ui/connect-note.js';
 import { t, tn, getLanguage } from '../lib/i18n.js';
 import { hrefOf } from '../lib/features.js';
 import { stageOf } from '../lib/stages.js';
@@ -13,6 +14,7 @@ import { followupOf, lastChase } from '../lib/followups.js';
 import { noteOf } from '../lib/po-notes.js';
 import { validationDayOf } from '../lib/receipt-months.js';
 import { displayMoney, displayDate, dateFormat, localeOf, todayIso } from '../lib/format.js';
+import { scopeText } from '../ui/companies.js';
 import { receiptDueOf, phaseText, monthName, dayMonth, whoText } from '../ui/lifecycle.js';
 import { followupEvents, loadFollowups, followupsNow, chaseText } from '../ui/followups.js';
 import { readTeamData, teamEntries, askVdocFor, timeLeftText } from './team.js';
@@ -74,12 +76,12 @@ export function renderPerson(ctx, root) {
       h('div', { class: 'sub person-desc' }, e.order.description || ''));
     const table = (testId, headers, rows) => h('table', { class: 'table person-table', 'data-testid': testId },
       h('thead', null, h('tr', null, ...headers.map(([label, cls]) => h('th', { class: cls || null }, label)))), h('tbody', null, ...rows));
-    const status = !connected() ? [h('div', { class: 'banner info no-print', 'data-testid': 'person-signed-out' }, icon('lock'), h('div', { class: 'grow' }, t('tm.signIn')))]
-      : !local || service.receptionLoading ? [h('div', { class: 'card team-wait no-print' }, dataWait(t('tm.loading'), { testId: 'person-wait' }), h('span', null, t('tm.loading')))] : [];
+    const status = !connected() && service.state.status !== 'connecting' ? [connectBanner(ctx, { prefix: 'person', signIn: 'tm.signIn' })]
+      : !connected() || !local || service.receptionLoading ? [h('div', { class: 'card team-wait no-print' }, dataWait(t('tm.loading'), { testId: 'person-wait' }), h('span', null, t('tm.loading')))] : [];
     page.replaceChildren(
       h('div', { class: 'page-head person-head' },
         h('div', null, h('h1', { 'data-testid': 'person-name' }, t('ps.title', { name })),
-          h('p', null, [when, service.scope ? t('hm.company', { company: service.scope.split(',').join(', ') }) : null, login && name !== login ? login : null].filter(Boolean).join(' · '))),
+          h('p', null, [when, service.scope ? scopeText(service.scope) : null, login && name !== login ? login : null].filter(Boolean).join(' · '))),
         h('div', { class: 'head-actions no-print' },
           h('a', { class: 'btn', href: hrefOf('team'), 'data-testid': 'person-back' }, icon('arrowLeft', { size: 16 }), t('ps.back')), print)),
       ...status,

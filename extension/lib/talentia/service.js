@@ -246,6 +246,8 @@ export class TalentiaService extends EventTarget {
     this.viewed = new Set();
     // When Talentia's usual lists were last read live (setOrders), or 0.
     this.ordersAt = 0;
+    // When the last read of them failed (1.98; a sign-out apart), or 0. Told as 'orders-failed'.
+    this.ordersFailedAt = 0;
     // When each PO was read alone since (applyRow, 1.83), by detailKey; and the writes to POs running now, by detailKey
     // (writing): told as 'writing'.
     this.rowsAt = new Map();
@@ -1515,6 +1517,7 @@ export class TalentiaService extends EventTarget {
     this.ordersComplete = complete;
     this.receptionListOk = receptionOk;
     this.ordersAt = Date.now();
+    this.ordersFailedAt = 0;
     // Read again: what PO pages read before is read again too (1.66).
     this.listsVersion += 1;
     this.details.clear();
@@ -1892,6 +1895,10 @@ export class TalentiaService extends EventTarget {
         this.receptionSession = null;
         this.closedSession = null;
         this.handleSignedOut(err);
+        if (this.state.status === 'connected') {
+          this.ordersFailedAt = Date.now();
+          this.dispatchEvent(new Event('orders-failed'));
+        }
       }
       throw err;
     }

@@ -8,7 +8,8 @@
 //   VDoc               the approvals, when used (ctx.vdoc.refresh)
 import { h, icon, keepFocus } from './dom.js';
 import { toast, dataWait } from './components.js';
-import { t, tn, getLanguage, errorText } from '../lib/i18n.js';
+import { readErrorText } from './connect-note.js';
+import { t, tn, getLanguage } from '../lib/i18n.js';
 import { dateFormat, localeOf, todayIso } from '../lib/format.js';
 import * as store from '../lib/store.js';
 import { fullListAt } from '../lib/ledger.js';
@@ -119,7 +120,7 @@ export function createFreshness(ctx) {
       else if (id === 'full') await readFullList(ctx, { force: true });
       else await ctx.vdoc.refresh({ force: true });
     } catch (err) {
-      toast(errorText(err), 'bad', 6000);
+      toast(readErrorText(err), 'bad', 6000);
     } finally {
       busy.delete(id);
       draw();
