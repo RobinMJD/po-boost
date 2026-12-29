@@ -34,7 +34,7 @@ const ORDERS = [
   // Approved, nothing received nor invoiced.
   po('97703', { libelle: 'Training - unused', statusEngagement: '2', montantEngage: 5000, montantReception: 0, montantFacture: 0 }),
   // Received in full.
-  po('97704', { libelle: 'Licences', statusEngagement: '3', valueSatut: 'Réceptionné', montantEngage: 3000, montantReception: 3000, montantFacture: 3000, dateReception: daysAgo(40) }),
+  po('97704', { libelle: 'Licences - Q4 2025', statusEngagement: '3', valueSatut: 'Réceptionné', montantEngage: 3000, montantReception: 3000, montantFacture: 3000, dateReception: daysAgo(40) }),
 ];
 const solderCalls = () => mock.state.requests.filter((r) => r.path.includes('solder.action')).length;
 const closedRow = (n) => app.getByTestId('talentia-table').locator(`tr[data-po="${n}"]`);
@@ -226,5 +226,30 @@ test('blocked, closed anyway (1.77): Keep the PO open is the default; a stronger
   await closed.getByTestId('po-closed-missing').waitFor();
   assert.match(await closed.getByTestId('po-closed-missing').innerText(), /Closed with PO Boost on .+ with €2,200\.00 received and not invoiced/);
   await closed.getByTestId('po-details-close').click();
+  assert.deepEqual(scriptErrors, []);
+});
+
+test('a closed PO is copied and renewed like an active one: row menu, its page and Start from…', async () => {
+  await app.getByTestId('nav-orders').click();
+  await app.getByTestId('stage-closed').click();
+  await closedRow('97704').getByTestId('row-menu').click();
+  const menu = app.getByTestId('row-menu-list');
+  await menu.getByTestId('row-menu-use').waitFor();
+  await menu.getByTestId('row-menu-renew').waitFor();
+  await app.keyboard.press('Escape');
+  const page = await openPo('97704');
+  await page.getByTestId('po-details-use').waitFor();
+  await page.getByTestId('po-details-renew').click();
+  await app.getByTestId('copied-banner').waitFor({ timeout: 30000 });
+  assert.match(await app.getByTestId('copied-banner').innerText(), /PO 97704/);
+  assert.equal(await app.getByTestId('description').inputValue(), 'Licences - Q1 2026');
+  await app.getByTestId('wizard-step-start').click();
+  await app.getByTestId('start-search').fill('97702');
+  const item = app.getByTestId('start-lists').locator('button', { hasText: '97702' });
+  await item.first().waitFor({ timeout: 30000 });
+  assert.match(await item.first().innerText(), /Closed/);
+  await item.first().click();
+  await until(async () => /PO 97702/.test(await app.getByTestId('copied-banner').innerText()), { what: 'copied from the closed PO', timeout: 30000 });
+  assert.equal(await app.getByTestId('description').inputValue(), 'Network audit');
   assert.deepEqual(scriptErrors, []);
 });
