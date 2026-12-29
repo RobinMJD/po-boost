@@ -44,6 +44,8 @@ export async function prepareSettings(raw, { contact, revision, link, owners = [
   if (contact && !contactHref(contact)) return { problems: [{ key: 'org.err.contact' }] };
   put(out, 'contact', contact);
   put(out, 'revision', revision);
+  // Without one, an older signed file put back at the link could not be told from the present one (1.98).
+  if (owners.length && !Number.isInteger(out.revision)) return { problems: [{ key: 'org.pub.err.revision' }] };
   const updates = isObj(out.updates) ? { ...out.updates } : {};
   put(updates, 'link', link);
   put(updates, 'nextKey', next === undefined ? undefined : next?.user ?? null);

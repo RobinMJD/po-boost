@@ -4,7 +4,8 @@
 //
 // What was read replaces the layer it came from (lib/org-merge.js) and nothing else. It applies by itself, unless it
 // changes the sites PO Boost connects to or what it shares with them: then nothing of that link applies until the user
-// has seen it. A file that is not signed any more, or older than the one in use, never applies by itself either.
+// has seen it. A file that is not signed any more, or older than the one in use, never applies by itself either, nor does
+// one that changed without a higher revision; and a new link on another site is read only once the user agreed (1.98).
 //
 // A link's own record (LINKS_KEY) is kept apart from the settings, because it holds the key that opens its files: the
 // settings are exported, synced and shown, that record never is.
@@ -18,6 +19,7 @@ import { cappedText } from './talentia/http.js';
 import { patternOf } from './host-access.js';
 import { connectedServices } from './service-state.js';
 import { readPolicy, adoptedLink } from './org-policy.js';
+import { originOf } from './waiting.js';
 
 // The layers the settings in use are made of (1.74): each source's settings.
 export const LAYERS_KEY = 'orgLayers';
@@ -106,7 +108,8 @@ export async function readUrl(raw, { keys = [], role = 'base' } = {}, env) {
 // for a page to let go (the service worker only checks access). `policy`: the link IT gave, once used (lib/org-policy.js). A record: `keys`, those that open its files (the one in use, then the next
 // one the settings gave); `signed`, whether a signed file was read there; `loadedAt`, when its settings were last put in
 // use, or found to be those in use; `checkedAt`, when it was last tried; `problem` ({ key, params }) and `need` (what only
-// the user can do: 'key', 'site', 'confirm'); `move`, the new link the settings gave, not read yet.
+// the user can do: 'key', 'site', 'confirm'); `move`, the new link the settings gave, not used yet; `by`, the version of PO Boost
+// that last put its settings in use.
 export function linksOf(value) {
   const out = {
     version: typeof value?.version === 'string' ? value.version : '', nextAt: Number.isFinite(value?.nextAt) ? value.nextAt : 0, links: {}, left: value?.left === true,
@@ -119,7 +122,7 @@ export function recordOf(r) {
   return {
     keys: Array.isArray(r?.keys) ? r.keys.filter((k) => typeof k === 'string').slice(0, 2) : [], signed: r?.signed === true, loadedAt: isoOf(r?.loadedAt), checkedAt: isoOf(r?.checkedAt),
     problem: isMap(r?.problem) && typeof r.problem.key === 'string' ? { key: r.problem.key, params: isMap(r.problem.params) ? r.problem.params : {} } : null,
-    need: NEEDS.includes(r?.need) ? r.need : '', move: typeof r?.move === 'string' ? r.move : '',
+    need: NEEDS.includes(r?.need) ? r.need : '', move: typeof r?.move === 'string' ? r.move : '', by: typeof r?.by === 'string' ? r.by : '',
   };
 }
 
@@ -156,11 +159,26 @@ function refusal(read, signed, current) {
   return null;
 }
 
+// Whether `next` keeps every value of `was`, at most adding some: a file read by a newer PO Boost, which knows more of it.
+function keeps(was, next) {
+  if (!was || !next || typeof was !== 'object' || typeof next !== 'object') return was === next;
+  if (Array.isArray(was) !== Array.isArray(next) || (Array.isArray(was) && was.length !== next.length)) return false;
+  return Object.keys(was).every((k) => Object.hasOwn(next, k) && keeps(was[k], next[k]));
+}
+
+// Settings that changed though their revision did not (1.98), or signed ones without any: which are the newer ones cannot
+// be told, so an older file put back at the link could be them. `known`: the link's record; `was`: the layer in use.
+function sameRevision(read, was, known, version) {
+  if ((read.raw.revision ?? null) !== (was.revision ?? null) || (read.raw.revision == null && !read.signed)) return false;
+  return known?.by === version ? JSON.stringify(read.raw) !== JSON.stringify(was) : !keeps(was, read.raw);
+}
+
 // One link read again, then the new links it gives, one after the other: { url, read, record } (`read` null when nothing
 // there may be used). Of a new link, only a file that could be read counts: until then the present one stays in use.
 // `key`: one just typed in, kept only once it opened a file; `policy`: what IT gave (lib/org-policy.js): its key is tried last, and
-// its link too when it is this one renewed.
-async function followLink(layer, record, env, { older = false, key = '', policy = null } = {}) {
+// its link too when it is this one renewed. `moves`: the new links the user agreed to; one on any other site waits (1.98).
+async function followLink(layer, record, env, { older = false, key = '', policy = null, moves = [] } = {}) {
+  const agreed = [layer.source.url, ...moves].map(originOf);
   const role = layer.source.role;
   const seen = new Set();
   const out = { url: layer.source.url, read: null, record: { ...record, checkedAt: new Date(env.now()).toISOString(), problem: null, need: '', move: '' }, offline: false };
@@ -183,6 +201,11 @@ async function followLink(layer, record, env, { older = false, key = '', policy 
   const follow = async (start) => {
     let target = start;
     for (let i = 0; i < MAX_MOVES && target && !seen.has(target); i += 1) {
+      if (!agreed.includes(originOf(target))) {
+        r.move = target;
+        last = { problem: { key: 'org.err.newSite', params: { host: new URL(target).host } }, need: 'site' };
+        return;
+      }
       const got = await step(target);
       if (got.problem) {
         r.move = target;
@@ -209,9 +232,10 @@ async function followLink(layer, record, env, { older = false, key = '', policy 
 export const sensitiveChanges = (before, after) => sensitiveOrgChanges(before, after).length > 0 || serviceChanges(before, after).some((c) => c.sensitive);
 
 // Every link of `org` read again. `hold`: what changes the sites used, or what is shared with them, is left out and its
-// link marked 'confirm'; else (the review) it is part of the result, as are older settings. Resolves to { settings, layers,
+// link marked 'confirm', as are settings changed without a higher revision; else (the review) it is part of the result, as
+// are older settings. `moves`: the links on other sites the user agreed to. Resolves to { settings, layers,
 // records, reads: [{ source, record }], changed, offline } or { problems }.
-export async function readLinks({ org, layers, state, env, hold = true, key = null }) {
+export async function readLinks({ org, layers, state, env, hold = true, key = null, moves = [] }) {
   let list = layers;
   let settings = org;
   const records = {};
@@ -219,7 +243,7 @@ export async function readLinks({ org, layers, state, env, hold = true, key = nu
   let offline = false;
   const policy = await env.policy?.();
   const all = await Promise.all(layers.map((layer) => (layer.source.kind === 'link' && layer.source.url
-    ? followLink(layer, state.links[layer.source.url] || recordOf(null), env, { older: !hold, key: key?.url === layer.source.url ? key.text : '', policy }) : null)));
+    ? followLink(layer, state.links[layer.source.url] || recordOf(null), env, { older: !hold, key: key?.url === layer.source.url ? key.text : '', policy, moves }) : null)));
   for (const [i, got] of all.entries()) {
     if (!got) continue;
     const { record } = got;
@@ -231,17 +255,20 @@ export async function readLinks({ org, layers, state, env, hold = true, key = nu
       const source = { ...layers[i].source, at: record.checkedAt, ...(moved ? { url: got.url, label: new URL(got.url).host } : {}) };
       const next = list.map((l, j) => (j === i ? { source, raw: got.read.raw } : l));
       const made = same ? { settings } : composeOrg(next, { insecure: env.insecure });
-      if (made.problems) Object.assign(record, { problem: { key: made.problems[0].key, params: made.problems[0].params || {} }, need: '' });
-      else if (!same && hold && sensitiveChanges(settings, made.settings)) Object.assign(record, { problem: { key: 'org.err.confirm', params: {} }, need: 'confirm' });
-      else {
+      const waits = !hold || same || made.problems ? '' : sensitiveChanges(settings, made.settings) ? 'org.err.confirm'
+        : sameRevision(got.read, layers[i].raw, state.links[url], env.version) && !sameSettings(made.settings, settings) ? 'org.err.sameRevision' : '';
+      if (made.problems || waits) {
+        Object.assign(record, made.problems ? { problem: { key: made.problems[0].key, params: made.problems[0].params || {} }, need: '' } : { problem: { key: waits, params: {} }, need: 'confirm' });
+        if (moved) record.move = got.url;
+      } else {
         record.loadedAt = record.checkedAt;
+        record.by = env.version;
         if (!same) {
           list = next;
           settings = made.settings;
           url = got.url;
         }
       }
-      if (record.problem && moved) record.move = got.url;
     }
     records[url] = record;
     reads.push({ source: list[i].source, record });
@@ -253,10 +280,10 @@ export async function readLinks({ org, layers, state, env, hold = true, key = nu
 
 // `area`: chrome.storage.local; `permissions`: { contains }, chrome.permissions'; `managed`: chrome.storage.managed; `version`: PO Boost's
 // own. `run()` resolves to { none } (no link in use), { skipped } (not due), or readLinks' answer, with `applied` (what PO Boost does changed). `key`:
-// { url, text }, one just typed in for that link.
+// { url, text }, one just typed in for that link. `moves`: as readLinks'.
 export function createOrgRefresh({ area, permissions, managed = null, version, insecure = false, fetch = (...args) => globalThis.fetch(...args), locks = globalThis.navigator?.locks, now = Date.now }) {
   const env = {
-    insecure, fetch, now,
+    insecure, fetch, now, version,
     policy: () => readPolicy(managed, { insecure }),
     allowed: async (url) => (insecure && url.protocol === 'http:') || (await permissions?.contains({ origins: [patternOf(url.origin)] }).catch(() => false)) === true,
   };
@@ -268,11 +295,11 @@ export function createOrgRefresh({ area, permissions, managed = null, version, i
     return { org, stored, state: linksOf(stored[LINKS_KEY]), layers: org && !org.demo ? layersOf(org, stored[LAYERS_KEY]) : [] };
   }
 
-  async function once({ force, key }) {
+  async function once({ force, key, moves }) {
     const { org, stored, state, layers } = await load();
     if (!org || org.demo || !linksUsed(org).length) return { none: true };
     if (!force && !refreshDue(state, version, now())) return { skipped: true, nextAt: state.nextAt };
-    const result = await readLinks({ org, layers, state, env, key });
+    const result = await readLinks({ org, layers, state, env, key, moves });
     const nextAt = now() + (result.offline ? RETRY_MS : REFRESH_MS);
     // Other settings saved meanwhile (another part of PO Boost, without this lock): read again on them.
     const again = await area.get([ORG_KEY, LAYERS_KEY]);
@@ -289,12 +316,12 @@ export function createOrgRefresh({ area, permissions, managed = null, version, i
 
   return {
     env, inTurn,
-    run: ({ force = false, key = null } = {}) => inTurn(async () => (await once({ force, key })) || (await once({ force, key })) || { skipped: true, nextAt: now() + RETRY_MS }),
+    run: ({ force = false, key = null, moves = [] } = {}) => inTurn(async () => (await once({ force, key, moves })) || (await once({ force, key, moves })) || { skipped: true, nextAt: now() + RETRY_MS }),
     // The same, nothing saved: for the review of what only the user may accept. `read` false: the settings in use alone.
-    async preview({ read = true } = {}) {
+    async preview({ read = true, moves = [] } = {}) {
       const { org, state, layers } = await load();
       if (org && !org.demo && !read) return { org, layers, records: state.links, reads: [] };
-      return org && !org.demo ? { org, ...(await readLinks({ org, layers, state, env, hold: false })) } : { none: true };
+      return org && !org.demo ? { org, ...(await readLinks({ org, layers, state, env, hold: false, moves })) } : { none: true };
     },
     // When the next one is due (ms), or null without a link in use.
     async nextAt() {
@@ -312,7 +339,7 @@ export function linksAfter(stored, settings, { added = {}, renamed = [], version
   const state = linksOf(stored);
   for (const { from, to } of renamed) if (state.links[from]) state.links[to] = state.links[from];
   const links = {};
-  for (const { url } of linksUsed(settings)) if (added[url] || state.links[url]) links[url] = added[url] || state.links[url];
+  for (const { url } of linksUsed(settings)) if (added[url] || state.links[url]) links[url] = added[url] ? { ...added[url], by: version } : state.links[url];
   return { version, nextAt: now + REFRESH_MS, links, policy: policy ?? state.policy };
 }
 

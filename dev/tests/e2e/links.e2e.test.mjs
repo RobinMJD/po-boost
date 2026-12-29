@@ -4,7 +4,7 @@
 // keys are made for each run.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { startMockTalentia } from '../../mock-talentia/server.mjs';
 import { mockOrganization } from '../../mock-talentia/organization.mjs';
 import { createKeys, readOwnerKey, sealSettings, sealedOf } from '../../../extension/lib/org-envelope.js';
@@ -19,6 +19,7 @@ const SERVICE = {
   channel: 'companion/1', auth: 'session', features: { receivePlan: 'allow' }, scope: { companies: ['999001'], suppliers: ['F000001'] },
 };
 let mock;
+let there; // another site, for a link that moves to it
 let app;
 let extId;
 let closeBrowser;
@@ -62,16 +63,23 @@ async function backgroundCheck() {
   await until(async () => (await stored('orgLinks')).orgLinks.nextAt > from, { what: 'the link read in the background' });
 }
 
+// The copy may call the second site too: a development build names only one.
+async function twoSites(dir) {
+  const file = `${dir}/manifest.json`;
+  await writeFile(file, (await readFile(file, 'utf8')).replace(`connect-src 'self' ${mock.url}`, `$& ${there.url}`));
+}
+
 before(async () => {
-  mock = await startMockTalentia({ port: 0, autoSignedIn: true });
+  [mock, there] = [await startMockTalentia({ port: 0, autoSignedIn: true }), await startMockTalentia({ port: 0, autoSignedIn: true })];
   [first, second, third] = [await keys(), await keys(), await keys()];
-  ({ app, extId, close: closeBrowser } = await openPoBoost({ name: 'links', build: { base: mock.url, org: null }, launch: { acceptDownloads: true }, errors: scriptErrors }));
+  ({ app, extId, close: closeBrowser } = await openPoBoost({ name: 'links', build: { base: mock.url, org: null }, launch: { acceptDownloads: true }, errors: scriptErrors, adjust: twoSites }));
   if (process.env.E2E_MOTION) await app.emulateMedia({ reducedMotion: 'no-preference' });
 });
 
 after(async () => {
   await closeBrowser?.();
   await mock?.close();
+  await there?.close();
 });
 
 // Continue beside its field, on its row and nearer to it than to what follows; under the help, full width, when narrow.
@@ -248,6 +256,39 @@ test('a new link in the settings: followed only once it can be read, with nothin
   await loaded;
   assert.equal(await revision(), 10);
   assert.deepEqual(scriptErrors, []);
+});
+
+test('a new link on another site: named, and read only once the user agrees (1.98)', async () => {
+  const source = async () => (await stored('orgLayers')).orgLayers[0].source.url;
+  const [old, moved] = [`${mock.url}${NEW_PATH}`, `${there.url}${PATH}`];
+  const to = async (url) => sealSettings(JSON.stringify(settings({ revision: 10, ...(url ? { updates: { link: url } } : {}) })), [third.owner]);
+  there.serve(PATH, await to());
+  mock.serve(NEW_PATH, await to(moved));
+  await backgroundCheck();
+  const { need, problem } = await link();
+  assert.deepEqual([await source(), need, problem.key, problem.params.host], [old, 'site', 'org.err.newSite', new URL(moved).host]);
+  // "Refresh now" does not take it either: it asks.
+  await openHome({ at: Date.now() });
+  let card = await openCard();
+  await card.getByTestId('org-check-updates').click();
+  const popup = app.getByTestId('org-prompt-site');
+  await popup.waitFor({ timeout: 20000 });
+  assert.ok((await popup.innerText()).includes(new URL(moved).host));
+  assert.equal(await source(), old);
+  await popup.getByTestId('org-prompt-later').click();
+  await card.getByTestId('org-link-site').click();
+  await until(async () => (await source()) === moved, { what: 'the new link used' });
+  // And back, from the popup.
+  mock.serve(NEW_PATH, await to());
+  there.serve(PATH, await to(old));
+  await openHome({ at: Date.now() });
+  card = await openCard();
+  await card.getByTestId('org-check-updates').click();
+  await popup.waitFor({ timeout: 20000 });
+  await app.waitForTimeout(500);
+  await popup.getByTestId('org-prompt-site-go').click();
+  await until(async () => (await source()) === old, { what: 'the first site used again' });
+  assert.deepEqual([(await link()).need, scriptErrors], ['', []]);
 });
 
 test('a link that holds an access: never shown whole; one that ran out says who to ask; the new one replaces it, its key kept', async () => {

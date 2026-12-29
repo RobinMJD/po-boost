@@ -136,20 +136,71 @@ test('a key given in a file nobody signed is not kept', async () => {
   assert.deepEqual(b.record().keys, []);
 });
 
-test('the new link is used once it was read, and the site it is on allowed', async () => {
+test('the new link is used once it was read, the user having agreed to its site, and the browser too', async () => {
   const files = { [LINK]: file({ revision: 2, name: 'ACME 2', updates: { link: MOVED } }), [MOVED]: 404 };
   const b = browser(linkOnly(), files);
-  await b.make().run({ force: true });
+  await b.make().run({ force: true, moves: [MOVED] });
   assert.deepEqual([b.name(), b.record().move, b.data[ORG_KEY].sources[0].url], ['ACME 2', MOVED, LINK]);
   // The old link gone, the new one there: found through what the settings said before.
   Object.assign(b.files, { [LINK]: 404, [MOVED]: file({ revision: 3, name: 'ACME 3', updates: { link: LINK } }) });
-  await b.make().run({ force: true });
+  await b.make().run({ force: true, moves: [MOVED] });
   assert.deepEqual([b.name(), b.data[ORG_KEY].sources[0].url, Object.keys(b.data[LINKS_KEY].links)], ['ACME 3', MOVED, [MOVED]]);
   assert.equal(b.data[LINKS_KEY].left, true, 'the old site is to be let go');
 
   const c = browser(linkOnly(), { [LINK]: file({ revision: 2, updates: { link: MOVED } }), [MOVED]: file({ revision: 3 }) }, { sites: ['https://settings.example.test/*'] });
-  await c.make().run();
+  await c.make().run({ moves: [MOVED] });
   assert.deepEqual([c.record().need, c.record().problem.params, c.data[ORG_KEY].revision], ['site', { host: 'new.example.test' }, 2]);
+});
+
+test('a new link on another site waits for the user, though PO Boost may read that site already; on the same one it does not (1.98)', async () => {
+  const there = file({ revision: 3, name: 'ACME 3' });
+  const b = browser(linkOnly(), { [LINK]: file({ revision: 2, name: 'ACME 2', updates: { link: MOVED } }), [MOVED]: there });
+  await b.make().run({ force: true });
+  assert.deepEqual(b.asked, [LINK], 'nothing asked there');
+  assert.deepEqual([b.name(), b.record().need, b.record().problem, b.record().move], ['ACME 2', 'site', { key: 'org.err.newSite', params: { host: 'new.example.test' } }, MOVED]);
+  // The present link gone: still not without the user.
+  b.files[LINK] = 404;
+  await b.make().run({ force: true });
+  assert.deepEqual([b.asked.includes(MOVED), b.record().need, b.data[ORG_KEY].sources[0].url], [false, 'site', LINK]);
+  // Agreed to one site, not to the next.
+  const far = 'https://far.example.test/po-boost.json';
+  b.files[MOVED] = { ...there, updates: { link: far } };
+  await b.make().run({ force: true, moves: [MOVED] });
+  assert.deepEqual([b.name(), b.record(MOVED).need, b.record(MOVED).move, b.asked.includes(far)], ['ACME 3', 'site', far, false]);
+
+  const near = 'https://settings.example.test/v2.json';
+  const c = browser(linkOnly(), { [LINK]: file({ revision: 2, updates: { link: near } }), [near]: there });
+  await c.make().run();
+  assert.deepEqual([c.name(), c.record(near).need, c.data[ORG_KEY].sources[0].url], ['ACME 3', '', near]);
+});
+
+test('settings changed without a higher revision wait for the user; a newer PO Boost that reads more of the same file does not (1.98)', async () => {
+  const at = file({ revision: 17, receipts: { validationDay: 3 } });
+  const signed = { keys: [A.text], signed: true };
+  const run = async (was, now, { by = '1.98.0', links = signed } = {}) => {
+    const b = browser(linkOnly(was), { [LINK]: links.signed ? await seal(now, A) : now }, { version: '1.98.0', links: { [LINK]: RECORD({ ...links, by }) } });
+    const { applied } = await b.make().run({ force: true });
+    return { b, said: [applied, b.record().need, b.record().problem?.key || ''] };
+  };
+  const waits = [false, 'confirm', 'org.err.sameRevision'];
+  const { b, said } = await run(at, { ...at, name: 'Older' });
+  assert.deepEqual([said, b.name()], [waits, 'ACME']);
+  const seen = await b.make().preview();
+  assert.deepEqual([seen.settings.name, seen.records[LINK].need], ['Older', ''], 'shown to the user');
+  assert.deepEqual((await run(at, { ...at, name: 'ACME 2' }, { links: {} })).said, waits, 'a clear file too');
+  assert.deepEqual((await run(at, { ...at, updates: { nextKey: B.text } })).said, [false, '', ''], 'the same settings');
+  assert.deepEqual((await run(at, { ...at, revision: 18, name: 'ACME 2' })).said, [true, '', '']);
+  // Saved by a version that did not know a part of the file: only that part is new.
+  const { receipts, ...less } = at;
+  assert.deepEqual((await run(less, at, { by: '1.97.0' })).said, [true, '', '']);
+  assert.deepEqual((await run(less, at)).said, waits);
+  assert.deepEqual((await run(at, less, { by: '1.97.0' })).said, waits, 'a part taken out');
+  assert.deepEqual((await run(less, { ...at, name: 'Older' }, { by: '1.97.0' })).said, waits);
+  // Without any revision: a signed file waits, a clear one goes on.
+  const none = file({ revision: undefined });
+  assert.deepEqual((await run(none, { ...none, name: 'ACME 2' })).said, waits);
+  assert.deepEqual((await run(none, { ...none, name: 'ACME 2' }, { links: {} })).said, [true, '', '']);
+  assert.deepEqual((await run(none, { ...none, name: 'ACME 2', revision: 1 })).said, [true, '', '']);
 });
 
 const [ONE, TWO] = ['one', 'two'].map((x) => `${LINK}?se=2027-01-01&sig=made-up-${x}`);
@@ -256,7 +307,7 @@ test('the key IT gave opens a file encrypted anew, with nothing to do; it is kep
 test('settings from the link IT gave stay so once they moved to another link; others wait for the user', async () => {
   const policy = { configurationLink: LINK };
   const b = browser(linkOnly(), { [LINK]: file({ revision: 2, updates: { link: MOVED } }), [MOVED]: file({ revision: 3 }) }, { policy });
-  await b.make().run({ force: true });
+  await b.make().run({ force: true, moves: [MOVED] });
   await b.make().run({ force: true });
   const { [ORG_KEY]: org, [LINKS_KEY]: state } = b.data;
   assert.equal(org.sources[0].url, MOVED);

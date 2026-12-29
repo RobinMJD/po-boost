@@ -21,7 +21,7 @@ Settings of format 2 (1.69) may also give the organization's defaults for three 
 **Settings that keep themselves up to date** (1.96). With a configuration link, PO Boost reads it again every 6 hours while your browser is open, when the browser starts if the last check is older, and after each PO Boost update. Changes apply by themselves; an open page says *New organization settings are ready* and never reloads while you are typing or doing something. Another address for Talentia or VDoc, another site, or something more shared with a service waits for you: **Review the change** shows it before anything is used. *Settings & help → Organization* shows for each link when its settings were **last loaded**, **last checked** and the next check, what went wrong, and **Refresh now**. PO Boost may ask you, one popup at a time and never twice in a day:
 
 * **for a new key**, when your organization changed it. Without it, PO Boost keeps working with your current settings, but they no longer update;
-* **to allow a site**, for a link added before 1.96 or one that moved to another site: your browser requires a click;
+* **to allow a site**, for a link added before 1.96 or one that moves to another site: PO Boost names it and reads it only once you agree;
 * **to ask for a link**, when your settings came from a file, copied text or typed addresses (again after 30 days).
 
 If the link no longer gives access, PO Boost keeps your settings and says so: ask for a new link, and add it with **Add or replace settings…**. It replaces the old one, and your key is kept if it still opens the settings. Links are shown without what follows their `?`, which may give access to the file.

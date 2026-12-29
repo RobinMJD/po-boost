@@ -66,6 +66,7 @@ PO Boost keeps the browser's permission for the sites of the links in use, and g
 |---|---|
 | A change that adds no address and shares nothing more | Applied. Open pages say *New organization settings are ready* with **Reload**; a page left hidden for 5 minutes with nothing being typed or done reloads itself. Nothing reloads under a form, a dialog or work in progress. |
 | Another address for Talentia or VDoc, another VDoc invoice list, another site for invoice links, a service or companion added, or changed in its address, manifest, channel, sign-in or scope, or with a feature turned on | Not applied: the user reviews and confirms it. Until then the settings in use stay as they are. |
+| Settings changed without a higher `revision` (1.98), or signed ones without any | Not applied: PO Boost can't tell which are the newer ones, so the user reviews and confirms them. A clear file that never had a revision goes on applying. |
 | A lower `revision` than the one in use | Not applied by itself; **Refresh now** offers it for review. |
 | A clear file where a signed one was read before | Refused. Adding the link again by hand accepts it, with a warning. |
 | A file no kept key opens | A popup asks for the new key, says why, and that the settings in use keep working but no longer update without it. |
@@ -101,7 +102,7 @@ Three optional fields help whoever manages the settings:
 | Field | Meaning |
 |---|---|
 | `contact` | An e-mail address, the link of a Teams chat, or another `https://` page: a button then reaches you, instead of *ask whoever manages PO Boost*. See [below](#the-contact-button). |
-| `updates.link` | The settings moved: PO Boost reads the new link, and switches to it only once that worked. Until then the present link stays in use. A new link on another site needs one click, because the browser requires it. Publish the settings at the new link first, then add this field at the old one, and leave the old file there until everyone has moved. |
+| `updates.link` | The settings moved: PO Boost reads the new link, and switches to it only once that worked. Until then the present link stays in use. A new link on another site is not even read until the user agrees to that site, named on screen (1.98); one on the same site is followed by itself. Publish the settings at the new link first, then add this field at the old one, and leave the old file there until everyone has moved. |
 | `updates.nextKey` | The users' key of the next key pair, for encrypted settings only: see below. |
 
 `updates` belongs to the file at the link: it is never shown, exported or merged.
@@ -136,7 +137,7 @@ The users' key is asked once per computer and kept in this browser's local stora
 
 ### Preparing the file
 
-*Settings & help → Organization → Prepare the settings file* makes it in the browser and sends nothing: start from the settings in use or a file, set the revision, the contact (*E-mail*, *Teams chat* or *Web page*, with a button to try it) and the new link, choose *Encrypted and signed* or *Clear text*, create or open your keys, then **Make and check the file**, which opens the result as users will before it is saved.
+*Settings & help → Organization → Prepare the settings file* makes it in the browser and sends nothing: start from the settings in use or a file, set the revision (required for an encrypted file since 1.98: it is what tells an older file put back at the link), the contact (*E-mail*, *Teams chat* or *Web page*, with a button to try it) and the new link, choose *Encrypted and signed* or *Clear text*, create or open your keys, then **Make and check the file**, which opens the result as users will before it is saved.
 
 For automated publishing, the same from the command line (Node.js 24):
 

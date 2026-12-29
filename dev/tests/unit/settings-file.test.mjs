@@ -51,11 +51,17 @@ test('preparing a file: what is wrong is said before anything is written, and an
   assert.equal(await problem(SETTINGS, { contact: 'nobody' }), 'org.err.contact');
   assert.equal(await problem(SETTINGS, { link: 'http://acme.example.test/' }), 'org.err.updatesLink');
   assert.equal(await problem({ ...SETTINGS, talentia: { url: 'http://acme.example.test', signInName: 'acme' } }, { owners: [owner] }), 'org.err.talentiaUrl');
+  // Signed settings need a revision (1.98): an older file put back at the link is told by it. Clear ones do not.
+  const { revision, ...none } = SETTINGS;
+  assert.equal(await problem(none, { owners: [owner] }), 'org.pub.err.revision');
+  assert.equal(await problem(SETTINGS, { owners: [owner], revision: '' }), 'org.pub.err.revision');
+  assert.equal(await problem(none, { owners: [owner], revision: 0 }), undefined);
+  assert.equal(await problem(none, {}), undefined);
   const made = await prepareSettings(SETTINGS, { owners: [owner], contact: 'https://acme.example.test/chat' });
   assert.equal(made.settings.contact, 'https://acme.example.test/chat');
   assert.deepEqual((await openToEdit(made.text, { keys: [owner.user] })).raw, { ...SETTINGS, contact: 'https://acme.example.test/chat' });
   assert.equal((await openToEdit(made.text)).need, 'key');
   // Only services: settings to add on top of others.
-  const part = await prepareSettings({ format: 'po-boost-organization', version: 2, budgets: { lineRef: { pattern: 'B[0-9]{4}' } } }, { owners: [owner] });
+  const part = await prepareSettings({ format: 'po-boost-organization', version: 2, revision: 1, budgets: { lineRef: { pattern: 'B[0-9]{4}' } } }, { owners: [owner] });
   assert.deepEqual([part.problems, part.settings, part.read.signed], [undefined, null, true]);
 });
