@@ -15,7 +15,7 @@ import { displayMoney, displayDate, displayNumber, todayIso, dateFormat, localeO
 import { unitName } from '../lib/po-rates.js';
 import { receiptRows, cancellableOf } from '../lib/receipt-history.js';
 import { monthsOfOrder, validationDayOf, dayOfMonthText } from '../lib/receipt-months.js';
-import { receiptsOf, receiptJournal, unconfirmedCancel } from '../lib/receipts.js';
+import { receiptsOf, receiptJournal, unconfirmedCancel, unconfirmedReceipt } from '../lib/receipts.js';
 import { invoiceLink, invoiceLinkServices } from '../lib/order-history.js';
 import { openExternal } from './open.js';
 import { personEl, nameOfLogin } from './people.js';
@@ -52,6 +52,23 @@ export function settledCancel(entry, { history, order, readAt = Date.now() } = {
   return null;
 }
 
+// A receipt PO Boost could not confirm ('unknown', or 'sending' left by a tab closed meanwhile), settled as booked by
+// Talentia's history read at `readAt`, after it was sent: its total is the amount before plus this receipt, its latest
+// receipt that day's for that amount, and Talentia's list says it is by `me`. Null otherwise: never said not booked.
+export function settledReceipt(entry, { history, order, me, readAt = Date.now() } = {}) {
+  if (!entry || entry.kind === 'cancel' || !['unknown', 'sending'].includes(entry.outcome)) return null;
+  if (!history?.consistent || !Array.isArray(history.receipts)) return null;
+  const since = Math.max(Number(entry.at) || 0, Number(entry.checkedAt) || 0);
+  const [before, amount, now] = [Number(entry.before ?? NaN), Number(entry.amount), Number(history.received ?? NaN)];
+  const near = (a, b) => Math.abs(a - b) <= 0.005;
+  if (!(readAt > since) || !Number.isFinite(before) || !(amount > 0) || !near(now, before + amount)) return null;
+  const latest = history.receipts.reduce((top, r) => (!top || r.n > top.n ? r : top), null);
+  if (!latest || latest.day !== entry.date || !near(latest.amount, amount)) return null;
+  const user = String(me || '').toLowerCase();
+  if (!user || String(order?.raw?.receptionBy || '').toLowerCase() !== user || String(order?.raw?.dateReception || '').slice(0, 10) !== entry.date) return null;
+  return { ...entry, outcome: 'booked', after: now, checkedAt: readAt, settledBy: 'history' };
+}
+
 // `order`: the PO as Talentia's list shows it (kept up to date by the page); `units()`: the PO in units (the page's, null
 // without); `onChanged()`: after a cancellation, the page reads Talentia's list again.
 // `invoiced`: say what is invoiced in all above the list (the page's key figures do not, 1.62). `onCount(n)`: how many
@@ -86,17 +103,22 @@ export function receiptHistory(ctx, order, { units = () => null, onChanged = nul
     render();
   }
 
-  // A cancellation not confirmed, settled by Talentia's history just read (1.64.4, settledCancel), under the PO's receipt
-  // lock: never while a tab is canceling or receiving it. Settled or not, the list is drawn again from the record.
+  // A cancellation or a receipt not confirmed, settled by Talentia's history just read (1.64.4, settledCancel;
+  // settledReceipt), under the PO's receipt lock: never while a tab is canceling or receiving it. Settled or not, the
+  // list is drawn again from the record.
   async function settle(read, readAt) {
     try {
-      if (!read || disposed || !(await unconfirmedCancel(company(), order.id))) return;
+      if (!read || disposed || !(await unconfirmedCancel(company(), order.id) || await unconfirmedReceipt(company(), order.id))) return;
       const run = async (lock) => {
         if (!lock) return false;
-        const entry = await unconfirmedCancel(company(), order.id);
-        const done = entry ? settledCancel(entry, { history: read, order, readAt }) : null;
-        if (done) await receiptJournal.finish(done);
-        return !!done;
+        const cancel = await unconfirmedCancel(company(), order.id);
+        const receipt = await unconfirmedReceipt(company(), order.id);
+        const done = [
+          cancel && settledCancel(cancel, { history: read, order, readAt }),
+          receipt && settledReceipt(receipt, { history: read, order, me: ctx.service.state?.requester, readAt }),
+        ].filter(Boolean);
+        for (const entry of done) await receiptJournal.finish(entry);
+        return done.length > 0;
       };
       const locks = globalThis.navigator?.locks;
       const settled = locks ? await locks.request(`po-boost-receipt:${company()}:${order.id}`, { ifAvailable: true }, run) : await run({ name: 'po-boost-receipt' });

@@ -1,6 +1,38 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { settledCancel, SETTLE_AFTER_MS } from '../../../extension/ui/receipt-history.js';
+import { settledCancel, settledReceipt, SETTLE_AFTER_MS } from '../../../extension/ui/receipt-history.js';
+
+describe('receipts: a receipt not confirmed, settled by a later read (1.100)', () => {
+  const at = Date.UTC(2026, 11, 7, 9);
+  const entry = { id: 'r_2', company: '999001', poId: '7', po: '97301', at, outcome: 'unknown', date: '2026-12-07', amount: 1440, before: 1440 };
+  const history = { receipts: [{ n: 1, day: '2026-11-20', amount: 1440 }, { n: 2, day: '2026-12-07', amount: 1440 }], received: 2880, consistent: true };
+  const order = { raw: { dateReception: '2026-12-07T00:00:00', receptionBy: 'JDoe' } };
+  const settle = (over = {}) => settledReceipt({ ...entry, ...over.entry }, { history, order, me: 'jdoe', readAt: at + 10000, ...over });
+
+  it('booked only when the history, the latest receipt and the user all agree', () => {
+    const done = settle();
+    assert.deepEqual([done.outcome, done.after, done.checkedAt, done.id], ['booked', 2880, at + 10000, 'r_2']);
+    assert.equal(settle({ entry: { outcome: 'sending' } })?.outcome, 'booked', 'one a closed tab left being sent');
+  });
+
+  it('stays not confirmed whenever one of them does not', () => {
+    for (const over of [
+      { readAt: at },
+      { history: { ...history, consistent: false } },
+      { history: { ...history, received: 4320 } },
+      { history: { ...history, receipts: [...history.receipts, { n: 3, day: '2026-12-07', amount: 500 }] } },
+      { history: { ...history, receipts: [history.receipts[0], { n: 2, day: '2026-12-06', amount: 1440 }] } },
+      { order: { raw: { ...order.raw, receptionBy: 'adam' } } },
+      { order: { raw: { ...order.raw, dateReception: '2026-11-20' } } },
+      { me: '' },
+      { history: null },
+      { entry: { outcome: 'booked' } },
+      { entry: { outcome: 'notBooked' } },
+      { entry: { kind: 'cancel' } },
+      { entry: { before: null } },
+    ]) assert.equal(settle(over), null, JSON.stringify(over));
+  });
+});
 
 // A cancellation PO Boost could not confirm (1.64.4): settled only by what Talentia's history and list say afterward.
 describe('receipts: a cancellation not confirmed, settled by a later read (1.64.4)', () => {
