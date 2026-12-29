@@ -1428,6 +1428,29 @@ describe('Talentia\'s full list read after connecting (1.66)', () => {
     assert.deepEqual(told, [['999001', true, true], ['999001', false, false]]);
   });
 
+  it('a list whose read began before a PO was read alone (just received or closed) does not undo it (1.98)', async (t) => {
+    const mock = await startMock(t, { autoSignedIn: true, orders: [
+      approved({ numeroEngagement: '90101', montantEngage: 1000, montantReception: 0 }), approved({ numeroEngagement: '90102' }),
+    ] });
+    const service = new TalentiaService({ baseUrl: mock.url });
+    assert.equal((await service.connect()).status, 'connected');
+    await service.receptionLoad;
+    await service.closedLoad;
+    const was = service.orders.find((o) => o.number === '90101');
+    const full = { ...was, status: '3', raw: { ...was.raw, statusEngagement: '3', valueSatut: 'Réceptionné' } };
+    const shown = () => [service.orders.map((o) => o.number).sort(), service.closedOrders.orders.map((o) => o.number)];
+    // The mock's lists still show the PO as it was: what a read begun before the receipt gives.
+    mock.setScenario({ latencyMs: 30 });
+    const reads = [service.refreshOrders(), service.loadClosedOrders()];
+    await new Promise((r) => { setTimeout(r, 45); });
+    service.applyRow(full);
+    await Promise.all(reads);
+    assert.deepEqual(shown(), [['90102'], ['90101']], 'the row read meanwhile kept, in the list it belongs to now');
+    await new Promise((r) => { setTimeout(r, 5); });
+    await Promise.all([service.refreshOrders(), service.loadClosedOrders()]);
+    assert.deepEqual(shown(), [['90101', '90102'], []], 'a read begun after it is believed');
+  });
+
   it('read at once when a page asks before the approved POs are, not again after them; never without the receipts function', async (t) => {
     const mock = await startMock(t, { autoSignedIn: true, receptionListDelayMs: 150 });
     const service = new TalentiaService({ baseUrl: mock.url });
