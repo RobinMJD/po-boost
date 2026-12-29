@@ -76,6 +76,23 @@ describe("VDoc's invoice payments", () => {
     assert.equal(savedRows(mergePayments(first, many, 3000, 't')).length, 5200);
   });
 
+  it('never counts an invoice corrected since both as it was and as it is, after a partial read', () => {
+    const after = (before, now) => savedRows(mergePayments(mergePayments(null, before, 1000, 't'), now, 2000, 't', { partial: true }))
+      .map((r) => [r.number, r.amount, r.due, r.stale]).sort();
+    const other = row({ number: 'INV-TEST-9', amount: 9 });
+    const kept = ['INV-TEST-9', 9, '2026-03-10', true];
+    assert.deepEqual(after([row(), other], [row({ amount: 120 })]), [['INV-TEST-1', 120, '2026-03-10', false], kept]);
+    assert.deepEqual(after([row(), other], [row({ due: '2026-04-30' })]), [['INV-TEST-1', 100, '2026-04-30', false], kept]);
+    // Two shares of one invoice, one corrected and the other not given: both kept, each once.
+    const shares = [row({ amount: 50 }), row({ amount: 70, due: '2026-05-10' })];
+    assert.deepEqual(after(shares, [row({ amount: 55 })]).map((r) => r[1]), [55, 70]);
+    // Which share was corrected can't be told: the invoice as read now, never more.
+    assert.deepEqual(after([row({ amount: 50 }), row({ amount: 70 })], [row({ amount: 75 })]).map((r) => r[1]), [75]);
+    // Alike lines all count, and a credit note is never replaced by its invoice.
+    assert.deepEqual(after([row(), row()], [row()]).map((r) => [r[1], r[3]]), [[100, false], [100, true]]);
+    assert.deepEqual(after([row({ amount: -100, credit: true })], [row({ amount: 120 })]).map((r) => r[1]), [-100, 120]);
+  });
+
   it('takes a negative amount, or a type the settings name, as a credit note: subtracted and never due', () => {
     const source = { ...SOURCE, payments: { ...SOURCE.payments, creditNoteTypes: ['Credit note'] } };
     const rows = parsePaymentRows(table([invoiceRow(1, { Amount: -40 }), invoiceRow(2, { Amount: 30, Type: 'credit NOTE' }), invoiceRow(3, { Amount: 100 })]), source, ORIGIN);

@@ -147,11 +147,32 @@ export function mergePayments(saved, rows, at, table, { partial = false } = {}) 
   return { table, readAt: at, years: Object.fromEntries(kept.map(([fy, y]) => [fy, { at: y.at, rows: y.rows }])) };
 }
 
-// The rows of a year read before that this read did not give again, each with when it was last read.
+// The rows of a year read before that this read did not give again, each with when it was last read. A row read now that
+// is new for its invoice replaces the one old row it matches by amount or due date (a correction). When which it
+// replaces can't be told, the invoice is kept as read now: never both versions.
 function notGiven(year, rows) {
-  const id = (r) => JSON.stringify([r.path || r.number, r.po, r.amount, r.due]);
-  const given = new Set(rows.map(id));
-  return (year?.rows || []).filter((r) => !given.has(id(r))).map((r) => ({ ...r, at: r.at ?? year.at }));
+  const invoice = (r) => JSON.stringify([r.path || r.number, r.po, r.entity || '', isCredit(r)]);
+  const now = new Map();
+  for (const r of rows) now.set(invoice(r), [...(now.get(invoice(r)) || []), r]);
+  const before = new Map();
+  for (const r of year?.rows || []) before.set(invoice(r), [...(before.get(invoice(r)) || []), r]);
+  return [...before].flatMap(([key, old]) => {
+    const fresh = [...(now.get(key) || [])];
+    const left = [];
+    // Given again as it was, one for one.
+    for (const r of old) {
+      const i = fresh.findIndex((x) => x.amount === r.amount && x.due === r.due);
+      if (i < 0) left.push(r);
+      else fresh.splice(i, 1);
+    }
+    for (const x of [...fresh]) {
+      const like = left.filter((r) => r.amount === x.amount || r.due === x.due);
+      if (like.length !== 1) continue;
+      left.splice(left.indexOf(like[0]), 1);
+      fresh.splice(fresh.indexOf(x), 1);
+    }
+    return fresh.length ? [] : left;
+  }).map((r) => ({ ...r, at: r.at ?? year.at }));
 }
 
 // The kept invoices, each with when it was last read (`readAt`) and `stale` when the last read did not have it.
