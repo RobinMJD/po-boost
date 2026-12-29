@@ -181,7 +181,7 @@ export function confirmDialog({ title, text, confirmLabel = t('g.ok'), cancelLab
       onClose: () => { if (!done) { done = true; resolve(false); } },
     });
     m.setFooter([
-      h('button', { type: 'button', class: 'btn', 'data-testid': 'confirm-cancel', onclick: () => finish(false) }, cancelLabel),
+      cancelLabel === null ? null : h('button', { type: 'button', class: 'btn', 'data-testid': 'confirm-cancel', onclick: () => finish(false) }, cancelLabel),
       h('button', { type: 'button', class: `btn ${danger ? 'danger' : 'primary'}`, 'data-testid': 'confirm-ok', onclick: () => finish(true) }, confirmLabel),
     ]);
   });

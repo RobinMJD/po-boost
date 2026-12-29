@@ -76,8 +76,8 @@ export function profileSyncCard(ctx, { card, checkRow }) {
     linkHas.hidden = !link.on;
     allowRow.hidden = !s.needsPermission;
     nowBtn.hidden = !s.on;
-    // An account that may no longer sync keeps its copy: the user can still delete it.
-    removeBtn.hidden = !(s.on || (approved && blocked && s.copy));
+    // An account that may no longer sync keeps its copy, and so does sync turned off: the user can still delete it.
+    removeBtn.hidden = !(s.on || s.copy);
     const last = s.on ? lastSyncText(s.lastSync) : { text: t('psync.off'), level: '' };
     status.textContent = last.text;
     status.className = `help${last.level === 'warn' ? ' bad' : ''}`;
@@ -115,7 +115,7 @@ export function profileSyncCard(ctx, { card, checkRow }) {
       const s = r.status;
       if (on && s.account && s.account !== 'approved') toast(accountWhy(s.account), 'info', 6000);
       else if (el === box) toast(t(on ? 'psync.turnedOn' : 'psync.turnedOff'));
-      else if (!on) toast(t('psync.linkOffDone'), 'info', 6000);
+      else if (!on) toast(t(s.linkCopy ? 'psync.linkOffKept' : 'psync.linkOffDone'), 'info', 6000);
     }, { quiet: true });
     el.addEventListener('change', async (e) => {
       await run(e);

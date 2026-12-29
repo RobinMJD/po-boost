@@ -945,6 +945,57 @@ describe('sync: the link and key, on approved work accounts (1.99)', () => {
     assert.deepEqual(keysOf(b), ['key-2', 'key-1']);
   });
 
+  it('only the computer that sent the link and key takes them out; deleting the copy always does (1.100)', async () => {
+    const sync = fakeSync();
+    const clock = clockOf();
+    const user = who();
+    const a = computer(sync, settings(), clock, 'A', null, { account: user.account, locks: fakeLocks() });
+    const b = computer(sync, settings(), clock, 'B', null, { account: user.account, locks: fakeLocks() });
+    await on(a);
+    await on(b);
+    await b.ps.linkOff();
+    assert.ok(linkOf(sync), 'b only agreed with it: link off there leaves it');
+    await b.ps.linkOn();
+    await b.ps.turnOff();
+    assert.ok(linkOf(sync), 'sync off there leaves it');
+
+    await on(b);
+    clock.t += H;
+    b.local.data[LINKS_KEY] = { links: { [URL1]: { keys: ['key-2'] } } };
+    await b.ps.run('now');
+    await a.ps.linkOff();
+    assert.deepEqual(linkOf(sync)?.keys, ['key-2'], 'b\'s newer one stays');
+    await a.ps.removeCopy();
+    assert.equal(linkOf(sync), undefined);
+  });
+
+  it('"Delete all data": the link and key removal is tried again, and said when it fails (1.100)', async () => {
+    const sync = fakeSync();
+    const user = who();
+    const a = computer(sync, settings(), clockOf(), 'A', null, { account: user.account, locks: fakeLocks() });
+    const remove = sync.remove.bind(sync);
+    let failures = 1;
+    sync.remove = async (keys) => { if (failures-- > 0) throw new Error('offline'); return remove(keys); };
+    await on(a);
+    assert.deepEqual(await a.ps.removeForReset(), { left: false });
+    assert.equal(linkOf(sync), undefined);
+    assert.equal((await a.ps.status()).on, false);
+
+    failures = 0;
+    await on(a);
+    failures = Infinity;
+    assert.deepEqual(await a.ps.removeForReset(), { left: true });
+    assert.ok(linkOf(sync));
+    await a.ps.reconcile();
+    assert.equal((await a.ps.status()).on, false, 'not turned on again before the data goes');
+
+    failures = 0;
+    await on(a);
+    await sync.set({ [LINK_KEY]: { ...linkOf(sync), by: 'another' } });
+    assert.deepEqual(await a.ps.removeForReset(), { left: false });
+    assert.ok(linkOf(sync), 'another computer\'s stays');
+  });
+
   it('turned off, or the copy deleted: the link and key go too', async () => {
     const sync = fakeSync();
     const user = who();

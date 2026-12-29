@@ -49,6 +49,7 @@ import { serviceConnection } from '../ui/service-actions.js';
 import { servicesWith } from '../ui/companion.js';
 import { serviceName } from '../lib/services.js';
 import { SETTINGS_TAB_ORDER, OLD_SETTINGS_TABS as OLD_TABS } from '../lib/tab-order.js';
+import { SYNC_KEYS } from '../lib/profile-sync-data.js';
 
 // Settings & help, in tabs (the address keeps the one shown: #settings?tab=data), each setting in one of them (1.60;
 // 1.74: by what it is about), in the order they are used (1.83: those set once, at setup, after those changed now and
@@ -1056,6 +1057,8 @@ export function renderSettings(ctx, root) {
     const files = Object.values(all[store.KEYS.attachmentChecks] || {}).flat().filter((e) => e && (e.state ?? 'unconfirmed') === 'unconfirmed').length;
     const text = [t('st.resetConfirm'), sends ? tn('st.resetOpenSends', sends) : '', files ? tn('st.resetOpenFiles', files) : ''].filter(Boolean).join(' ');
     if (!(await confirmDialog({ title: t('st.reset'), text, confirmLabel: t('st.reset'), danger: true }))) return;
+    // The link and key this computer put in the browser's sync go first; a demo's reset leaves them.
+    const linkLeft = store.areaInUse() !== 'memory' && await removeSyncedLink();
     try {
       await store.resetAll();
     } catch (err) {
@@ -1073,8 +1076,18 @@ export function renderSettings(ctx, root) {
         localStorage.clear();
       } catch { /* no page storage */ }
     }
+    if (linkLeft) await confirmDialog({ title: t('st.linkLeftTitle'), text: t('st.linkLeft'), cancelLabel: null });
     ctx.draft = null; // nothing of it left to save as the page goes
     location.reload();
+  }
+
+  // True when the link and key may still be in the browser's sync.
+  async function removeSyncedLink() {
+    if (!globalThis.chrome?.runtime?.sendMessage) return false;
+    const r = await globalThis.chrome.runtime.sendMessage({ kind: 'profile-sync', op: 'reset' }).catch(() => null);
+    if (r?.result) return !!r.result.left;
+    const stored = await globalThis.chrome.storage.local.get(SYNC_KEYS.state).catch(() => ({}));
+    return !!stored[SYNC_KEYS.state]?.link;
   }
 
   ctx.onSessionChange = () => {

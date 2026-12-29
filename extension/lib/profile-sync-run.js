@@ -106,6 +106,13 @@ export function createProfileSync({
     await sync.remove(LINK_KEY);
     await saveState(() => ({ link: null }));
   };
+  // Put there by this computer, and still as it wrote it (a later write by another one says its id).
+  const ownLink = (item, state) => !!item && !!state.deviceId && item.by === state.deviceId;
+  // Sync or the link turned off here, or a default changed: only this computer's own link and key are taken out.
+  async function removeOwnLink() {
+    if (ownLink(await linkFrom(), await readState())) await sync.remove(LINK_KEY);
+    await saveState(() => ({ link: null }));
+  }
   const seen = async (tenants) => {
     const got = await account(tenants);
     await saveState(() => ({ account: { state: got.state, at: now() } }));
@@ -401,9 +408,14 @@ export function createProfileSync({
     const blocked = BLOCKED.has(seenAccount);
     let available = true;
     let copy = false;
-    try { copy = Object.keys(await sync.get(null) || {}).some(isSyncKey); } catch { available = false; }
+    let linkCopy = false;
+    try {
+      const keys = Object.keys(await sync.get(null) || {});
+      copy = keys.some(isSyncKey);
+      linkCopy = keys.includes(LINK_KEY);
+    } catch { available = false; }
     return {
-      on: state.on && !(rules.accounts === 'approved' && blocked), lastSync: state.lastSync, available, copy, device: deviceName(),
+      on: state.on && !(rules.accounts === 'approved' && blocked), lastSync: state.lastSync, available, copy, linkCopy, device: deviceName(),
       locked: wanted.data.locked, noList: wanted.data.noList, accounts: rules.accounts, account: needs || rules.accounts === 'approved' ? seenAccount : '',
       link: { offered: wanted.link.offered, on: wanted.link.on && !blocked, locked: wanted.link.locked },
       needsPermission: needs && seenAccount === 'permission', asked: !!state.asked,
@@ -415,11 +427,11 @@ export function createProfileSync({
     await schedule(await readState());
   }
   // Off here: no more syncs, this computer's ledger forgotten (turned on again, its data counts as it is then). The link
-  // and key go only with sync on, so they are taken out (a computer still syncing them writes them again).
+  // and key go only with sync on, so this computer's are taken out; another's stay.
   async function stopHere(more = {}) {
     await local.updateMany([SYNC_KEYS.state, SYNC_KEYS.ledger], (cur) => ({ [SYNC_KEYS.state]: { ...stateOf(cur[SYNC_KEYS.state]), v: 2, on: false, ...more }, [SYNC_KEYS.ledger]: null }));
     await schedule({ on: false });
-    await removeLink().catch(() => {});
+    await removeOwnLink().catch(() => {});
   }
 
   // Turned on: this computer gets its id, its data is stamped as it is now (not as changes), and it syncs at once. What the
@@ -448,13 +460,13 @@ export function createProfileSync({
     return check();
   }
 
-  // Turned off: the link and key taken out of the browser's sync too.
+  // Turned off: this computer's link and key taken out of the browser's sync too.
   async function linkOff() {
     const { rules } = await rulesNow();
     if (!rules.linkAndKey.userCanChange) return status();
     await withLock(async () => {
       await saveState(() => ({ linkChoice: false }));
-      await removeLink();
+      await removeOwnLink();
     }, { wait: true });
     return status();
   }
@@ -506,7 +518,7 @@ export function createProfileSync({
       const item = await linkFrom().catch(() => null);
       const lockedOff = (p) => !p.userCanChange && p.default === 'off';
       // Put there by this computer and no longer wanted: taken out, again if it failed before. Another computer's stays.
-      const unwanted = async () => !wanted.link.on && !item.newer && !!(await readState()).link;
+      const unwanted = async () => !wanted.link.on && ownLink(item, await readState());
       if (item && (lockedOff(rules.linkAndKey) || lockedOff(rules.data) || await unwanted())) await removeLink().catch(() => {});
       else if (item && !wanted.data.on) {
         const at = state.account?.at || 0;
@@ -550,7 +562,24 @@ export function createProfileSync({
     if (!before.on) return;
     // Not removeLink(): nothing is written in a browser just emptied. Turned on again meanwhile: left as it is.
     await withLock(async () => {
-      if (!(await readState()).on) await sync.remove(LINK_KEY);
+      if (!(await readState()).on && ownLink(await linkFrom(), before)) await sync.remove(LINK_KEY);
+    }, { wait: true });
+  }
+  // "Delete all data" (views/settings.js), before the local data goes: this computer's link and key taken out, tried
+  // twice, and sync off so that nothing writes them again. `left`: they may still be in the browser's sync.
+  async function removeForReset() {
+    return withLock(async () => {
+      const state = await readState();
+      // Off and not to be turned on again by the settings check of this very moment: the data is about to go.
+      if (state.on) await saveState(() => ({ on: false, choice: false, linkChoice: false }));
+      await schedule({ on: false });
+      for (let tries = 0; tries < 2; tries++) {
+        try {
+          if (ownLink(await linkFrom(), state)) await sync.remove(LINK_KEY);
+          return { left: false };
+        } catch { /* once more */ }
+      }
+      return { left: !!state.link };
     }, { wait: true });
   }
   function onLocalChanged(changes) {
@@ -576,7 +605,7 @@ export function createProfileSync({
   }
 
   return {
-    run, stampLocal, status, turnOn, turnOff, linkOn, linkOff, check, putAway, removeCopy, reconcile,
+    run, stampLocal, status, turnOn, turnOff, linkOn, linkOff, check, putAway, removeCopy, removeForReset, reconcile,
     onStart, onAlarm, onLocalChanged, onSettingsChanged, onSyncChanged, readState,
   };
 }

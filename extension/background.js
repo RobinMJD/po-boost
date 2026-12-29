@@ -501,11 +501,13 @@ const profileSync = createProfileSync({ insecure: INSECURE, builtIn: CONFIG.org 
 const PROFILE_SYNC_OPS = {
   on: () => profileSync.turnOn(), off: () => profileSync.turnOff(), now: () => profileSync.run('now'), status: () => profileSync.status(), remove: () => profileSync.removeCopy(),
   'link-on': () => profileSync.linkOn(), 'link-off': () => profileSync.linkOff(), check: () => profileSync.check(), dismiss: () => profileSync.putAway(),
+  reset: () => profileSync.removeForReset(),
 };
 async function profileSyncAsked(msg) {
   const op = PROFILE_SYNC_OPS[msg.op];
   if (!op) return null;
   const result = await op();
+  if (msg.op === 'reset') return { result };
   return { result, status: msg.op === 'now' ? await profileSync.status() : result };
 }
 chrome.runtime.onStartup.addListener(() => { profileSync.onStart().catch(() => {}); });
