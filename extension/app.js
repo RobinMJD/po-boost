@@ -312,7 +312,9 @@ function routeFromHash() {
 // The menu: the New purchase order button, Home, then each section under its name, then Settings & help. Icons only,
 // each entry keeps its name, for screen readers and on hover; a section's name becomes a line between icons.
 function renderNav() {
-  const nav = clear(document.getElementById('nav'));
+  const nav = document.getElementById('nav');
+  const { scrollTop } = nav;
+  clear(nav);
   const current = menuIdOf(ctx.route);
   const newName = t('nav.new');
   nav.append(h('a', {
@@ -336,7 +338,20 @@ function renderNav() {
       nav.append(...savedViewsNav(ctx, { collapsed: sidebarCollapsed, current: shown }));
     }
   }
+  // Where it was scrolled, then the page shown brought into view: never one hidden above or below.
+  nav.scrollTop = scrollTop;
+  showInNav(nav);
 }
+// Only the menu moves (scrollIntoView would move the page too, in a narrow window where the menu is part of it).
+function showInNav(nav = document.getElementById('nav')) {
+  const el = nav.querySelector('[aria-current="true"]') || nav.querySelector('[aria-current="page"]');
+  if (!el || nav.scrollHeight <= nav.clientHeight) return;
+  const [box, at] = [nav.getBoundingClientRect(), el.getBoundingClientRect()];
+  const margin = 44;
+  if (at.top < box.top + margin) nav.scrollTop -= box.top + margin - at.top;
+  else if (at.bottom > box.bottom - margin) nav.scrollTop += at.bottom - box.bottom + margin;
+}
+addEventListener('resize', () => showInNav());
 ctx.rerenderNav = () => renderNav();
 
 // Put back as a backup had it (ui/page-choices.js).
@@ -527,10 +542,11 @@ function renderTopbar() {
   const label = t(`s.${st}`);
   document.title = st === 'connected' ? t('app.name') : `${t('app.name')} · ${label}`;
   const user = ctx.service.state.user;
+  const who = user ? `${ctx.service.state.requesterLabel || user.userName} · ${ctx.service.company}${ctx.service.companies.length > 1 ? ` +${ctx.service.companies.length - 1}` : ''}` : '';
   const pill = h('span', { class: `pill ${STATUS_STYLE[st] || ''}`, 'data-testid': 'session-pill', 'data-status': st },
     h('span', { class: 'dot' }),
     st === 'connected' ? connectedLabel() : label,
-    st === 'connected' && user ? h('small', null, `· ${ctx.service.state.requesterLabel || user.userName} · ${ctx.service.company}${ctx.service.companies.length > 1 ? ` +${ctx.service.companies.length - 1}` : ''}`) : null);
+    st === 'connected' && who ? h('small', { title: who }, `· ${who}`) : null);
   const actions = [];
   if (['signed_out', 'expired'].includes(st)) {
     // Every Sign in button waits quietly: the sign-in banner shows the wait (one loading animation, 1.44.3).

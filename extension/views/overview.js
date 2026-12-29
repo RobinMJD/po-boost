@@ -416,7 +416,7 @@ export function renderOverview(ctx, root) {
       h('div', { class: 'ov-card-head' }, h('h3', null, icon('activity'), t('ov.lt.title')), h('div', { class: 'ov-card-tools' }, list.el)),
       h('p', { class: 'help' }, t('ov.lt.help')),
       h('div', { class: 'ov-lead-stats' }, ...LEAD_KINDS.map(stat)),
-      rows.length ? h('table', { class: 'ov-lead-table', 'data-testid': 'ov-lead-table' },
+      rows.length ? h('div', { class: 'table-scroll' }, h('table', { class: 'ov-lead-table', 'data-testid': 'ov-lead-table' },
         h('caption', { class: 'sr-only' }, t('ov.lt.caption', { by: t(`ana.g.${lt.by}`) })),
         h('thead', null, h('tr', null, h('th', { scope: 'col' }, t(`ana.g.${lt.by}`)), h('th', { scope: 'col', class: 'num' }, t('rp.col.pos')),
           ...LEAD_KINDS.map((k) => h('th', { scope: 'col', class: 'num', title: t(`ov.lt.${k}`) }, t(`ov.lt.col.${k}`))))),
@@ -426,7 +426,7 @@ export function renderOverview(ctx, root) {
           h('td', { class: 'num' }, h('button', {
             type: 'button', class: 'link-btn ov-lead-open', 'data-testid': 'ov-lead-open', 'aria-label': t('drill.open', { what: name(g) }),
             onclick: () => open(`${t(`ana.g.${lt.by}`)}: ${name(g)}`, g.facts),
-          }, String(g.count))), ...LEAD_KINDS.map((k) => cell(g[k]))))))
+          }, String(g.count))), ...LEAD_KINDS.map((k) => cell(g[k])))))))
         : h('p', { class: 'help', 'data-testid': 'ov-lead-none' }, t('ov.lt.none')),
       lt.groups.length > rows.length ? h('div', { class: 'help' }, tn('ov.more', lt.groups.length - rows.length)) : null,
       rows.length ? h('p', { class: 'help ov-lead-note' }, t('ov.lt.note')) : null);
@@ -481,7 +481,7 @@ export function renderOverview(ctx, root) {
       h('div', { class: 'ov-card-head' }, h('h3', null, icon('trendUp'), t('ov.fc.title', { name: fyLabel(year) })),
         h('span', { class: 'help-tip', 'data-testid': 'ov-forecast-how', tabindex: '0', 'data-tip': t('ov.fc.how'), 'aria-label': t('ov.fc.how') }, icon('info', { size: 15 }))),
       h('p', { class: 'help' }, t('ov.fc.help', { gone: pct(list[0].timeShare) })),
-      h('table', { class: 'ov-lead-table ov-fc-table', 'data-testid': 'ov-forecast-table' },
+      h('div', { class: 'table-scroll' }, h('table', { class: 'ov-lead-table ov-fc-table', 'data-testid': 'ov-forecast-table' },
         h('caption', { class: 'sr-only' }, t('ov.fc.title', { name: fyLabel(year) })),
         h('thead', null, h('tr', null, h('th', { scope: 'col' }, t('ana.g.department')), h('th', { scope: 'col', class: 'num' }, t('ov.fc.committed')),
           h('th', { scope: 'col', class: 'num' }, t('ov.fc.received')), h('th', { scope: 'col', class: 'num' }, t('ov.fc.projection')),
@@ -494,7 +494,7 @@ export function renderOverview(ctx, root) {
           }, big(d.committed))), h('td', { class: 'num' }, big(d.received)),
           h('td', { class: 'num', 'data-tip': method(d) }, big(d.projection), h('span', { class: 'sr-only' }, ` (${method(d)})`),
             d.risk && d.risk !== 'ok' ? h('span', { class: `ov-fc-risk ${d.risk}`, 'data-testid': 'ov-forecast-risk' }, t(`ov.fc.risk.${d.risk}`)) : null),
-          h('td', { class: 'num' }, d.budget ? big(d.budget) : '—'))))),
+          h('td', { class: 'num' }, d.budget ? big(d.budget) : '—')))))),
       rows.some((d) => d.budget) ? everyCompanyNote(ctx) : null,
       list.length > rows.length ? h('div', { class: 'help' }, tn('ov.more', list.length - rows.length)) : null);
   }

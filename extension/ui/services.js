@@ -14,6 +14,11 @@ export function sourceLabel(src) {
   const kind = src?.kind === 'url' ? 'link' : src?.kind;
   return { file: t('org.from.file', { name: src?.label }), link: t('org.from.url', { url: shownLink(src?.url) }), manual: t('org.from.manual'), demo: t('org.demo'), build: t('org.from.build'), paste: t('org.from.paste'), service: t('org.from.service', { name: src?.label }) }[kind] || '';
 }
+// A source that could not be read again: a sentence of its own, so its first word takes a capital ("The link…", 1.98).
+export function sourceFailed(src) {
+  const text = t('org.updateFailed', { source: sourceLabel(src) });
+  return text.charAt(0).toLocaleUpperCase() + text.slice(1);
+}
 // The source a service's values came from (the file or link of the settings that set it), or ''.
 const serviceSource = (org, sv) => sourcesOfSection(org, sv.files ? 'companion' : `services.${sv.id}`).map(sourceLabel).join(', ');
 
