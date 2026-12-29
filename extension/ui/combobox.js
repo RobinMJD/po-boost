@@ -12,6 +12,9 @@ export function createCombobox(opts) {
   const {
     placeholder = '', minChars = 2, search, loadAll, recent, allowCustomCode, onChange,
     leadingIcon = 'search', testId, searchText = null, decorate = null, label = null,
+    // (1.100) `listAll()`: { items, total }, shown as the list opens, the recently used first; read again when `listKey()`
+    // changes. A total above what it gave: the list says so, and `search` finds the others as one types.
+    listAll = null, listKey = null, allLabel = null, partialNote = null,
   } = opts;
   // (1.88) `searchText(item)`: more text an item is found by; `decorate(item, query)`: { el, title } drawn under its label
   // (null: none), the option as before.
@@ -25,7 +28,9 @@ export function createCombobox(opts) {
   let open = false;
   let seq = 0;
   let allCache = null;
+  let listCache = null;
   let lastQuery = '';
+  const complete = () => !!listCache && listCache.total <= listCache.items.length;
 
   const input = h('input', {
     type: 'text', id: `${id}-input`, role: 'combobox', autocomplete: 'off', spellcheck: 'false',
@@ -100,31 +105,38 @@ export function createCombobox(opts) {
       retry ? h('button', { type: 'button', class: 'btn sm', 'aria-label': t('s.retry'), title: t('s.retry'), onmousedown: (e) => e.preventDefault(), onclick: retry }, icon('refresh', { size: 14 })) : null));
   }
 
-  function renderItems(list, query, { group, custom } = {}) {
-    items = list;
+  // `groups`: [{ label, items }] instead of `list`; `note` above them, `loading` under them.
+  function renderItems(list, query, { group, custom, groups = null, note = null, loading = false } = {}) {
+    items = groups ? groups.flatMap((g) => g.items) : list;
     clear(pop);
     queueMicrotask(() => panel.place());
-    if (group) pop.append(h('div', { class: 'combo-group' }, group));
-    list.forEach((it, i) => {
-      const deco = decorate?.(it, query) || null;
-      const label = h('span', { class: 'main-l' }, marked(it.label, query));
-      pop.append(h('div', {
-        class: `combo-opt${deco ? ' decorated' : ''}`, role: 'option', id: `${id}-opt-${i}`, 'aria-selected': String(i === active),
-        'data-code': it.code, title: deco?.title || null,
-        onmousedown: (e) => e.preventDefault(),
-        onclick: () => choose(it),
-      }, deco ? h('span', { class: 'opt-text' }, label, deco.el) : label, it.hint ? h('span', { class: 'muted mono' }, it.hint) : null,
-      h('span', { class: 'code' }, marked(it.code, query))));
-    });
+    if (note) pop.append(h('div', { class: 'combo-note' }, note));
+    let i = 0;
+    for (const g of groups || [{ label: group, items: list }]) {
+      if (g.label && g.items.length) pop.append(h('div', { class: 'combo-group' }, g.label));
+      for (const it of g.items) pop.append(option(it, i++, query));
+    }
     if (custom) {
-      const i = list.length;
-      items = [...list, custom];
+      items = [...items, custom];
       pop.append(h('div', {
         class: 'combo-opt', role: 'option', id: `${id}-opt-${i}`, 'aria-selected': String(i === active),
         onmousedown: (e) => e.preventDefault(), onclick: () => choose(custom),
       }, icon('edit', { size: 14 }), h('span', { class: 'main-l' }, t('f.useCode', { code: custom.code }))));
     }
-    if (!items.length) renderMessage(t('f.noResults'));
+    if (loading) pop.append(h('div', { class: 'combo-msg' }, h('span', { class: 'spinner' }), h('span', null, t('f.loading'))));
+    else if (!items.length) renderMessage(t('f.noResults'));
+  }
+
+  function option(it, i, query) {
+    const deco = decorate?.(it, query) || null;
+    const label = h('span', { class: 'main-l' }, marked(it.label, query));
+    return h('div', {
+      class: `combo-opt${deco ? ' decorated' : ''}`, role: 'option', id: `${id}-opt-${i}`, 'aria-selected': String(i === active),
+      'data-code': it.code, title: deco?.title || null,
+      onmousedown: (e) => e.preventDefault(),
+      onclick: () => choose(it),
+    }, deco ? h('span', { class: 'opt-text' }, label, deco.el) : label, it.hint ? h('span', { class: 'muted mono' }, it.hint) : null,
+    h('span', { class: 'code' }, marked(it.code, query)));
   }
 
   function moveActive(delta) {
@@ -138,11 +150,52 @@ export function createCombobox(opts) {
     }
   }
 
+  // The whole list (listAll): as it opens, the recently used then the others; typed, those it matches, and Talentia's
+    // own matches when it holds more than it gave.
+  async function runList(q, my) {
+    const key = listKey?.() ?? '';
+    if (!listCache || listCache.key !== key) {
+      listCache = null;
+      renderMessage(t('f.loading'), { spinner: true });
+      const res = await listAll();
+      if (my !== seq) return;
+      listCache = { key, items: res.items, total: res.total };
+    }
+    const all = listCache.items;
+    if (!q) {
+      const rec = recent ? await recent() : [];
+      if (my !== seq) return;
+      const byCode = new Map(all.map((it) => [it.code, it]));
+      // A recently used one Talentia does not list is another company's, unless the list is partial.
+      const recents = rec.map((r) => byCode.get(r.code) || (complete() ? null : r)).filter(Boolean);
+      const seen = new Set(recents.map((r) => r.code));
+      const rest = all.filter((it) => !seen.has(it.code));
+      active = -1;
+      return renderItems(null, '', {
+        groups: [{ label: t('f.recent'), items: recents }, { label: recents.length ? allLabel : null, items: rest }],
+        note: complete() ? null : partialNote?.(all.length, listCache.total),
+      });
+    }
+    const local = all.filter((it) => found(it, q));
+    active = local.length ? 0 : -1;
+    if (complete()) return renderItems(local, q);
+    renderItems(local, q, { loading: true });
+    const res = await search(q);
+    if (my !== seq) return;
+    const codes = new Set(local.map((it) => it.code));
+    const list = [...local, ...res.items.filter((it) => !codes.has(it.code))];
+    const total = Math.max(res.total, list.length);
+    const chosen = items[active]?.code;
+    active = Math.max(list.findIndex((it) => it.code === chosen), list.length ? 0 : -1);
+    renderItems(list, q, { note: total > list.length ? t('f.matchesShown', { shown: list.length, total }) : null });
+  }
+
   async function runQuery(query) {
     const my = ++seq;
     lastQuery = query;
     const q = query.trim();
     try {
+      if (listAll) return await runList(q, my);
       if (loadAll) {
         if (!allCache) {
           renderMessage(t('f.loading'), { spinner: true });
@@ -175,6 +228,7 @@ export function createCombobox(opts) {
       if (my !== seq) return;
       status.replaceChildren();
       if (loadAll) allCache = null;
+      listCache = null;
       renderMessage(t('f.lookupError'), { retry: () => runQuery(lastQuery) });
       opts.onError?.(err);
     }
@@ -230,7 +284,7 @@ export function createCombobox(opts) {
       if (open && input.value !== lastQuery) {
         debounced.cancel();
         runQuery(input.value);
-        if (!loadAll || !allCache) return e.preventDefault();
+        if (!(loadAll && allCache) && !(listAll && complete())) return e.preventDefault();
       }
       if (open && active >= 0 && items[active]) { e.preventDefault(); choose(items[active]); }
     } else if (e.key === 'Escape') {
@@ -266,7 +320,7 @@ export function createCombobox(opts) {
       if (d) setOpen(false);
       if (!open) renderBox();
     },
-    resetCache() { allCache = null; },
+    resetCache() { allCache = null; listCache = null; },
     focus() { if (value) root.querySelector('.combo-selected')?.focus(); else input.focus(); },
   };
 }

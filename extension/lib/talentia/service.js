@@ -65,6 +65,9 @@ export const RECEIPT_RETRY_MS = 15 * 60 * 1000;
 export const RECEIPT_RECOVER_MS = 12 * 3600 * 1000;
 // How many POs' views line lookups try before giving up (ensureLineLookups, 1.64.4).
 const LINE_SAMPLE_TRIES = 3;
+// How many pages of departments are read for the PO form's list (listDepartments): 30 a page, as Talentia sends them.
+const DEPARTMENT_PAGES = 10;
+const departmentItem = (r) => ({ code: r.ukCode, label: r.libelle || r.ukCode });
 
 // `receipt`: a row of a receipt page, which says what is still expected (earlier receipts deducted, observed); what a
 // view's row says there is not known, and is left out.
@@ -534,7 +537,35 @@ export class TalentiaService extends EventTarget {
 
   async searchDepartments(text) {
     const { rows, total } = await this.withHeader((s) => s.consult(s.headerForm, 'fkCodeService', text));
-    return { total, items: rows.map((r) => ({ code: r.ukCode, label: r.libelle || r.ukCode })) };
+    return { total, items: rows.map(departmentItem) };
+  }
+
+  // The company's departments (1.100), read once per company and connection: a page at a time while each brings new
+  // ones, DEPARTMENT_PAGES at most. `total` above `items.length`: Talentia has more, found by searching.
+  listDepartments() {
+    const key = `${this.generation}|${this.company}`;
+    if (this.departmentList?.key === key) return this.departmentList.promise;
+    const promise = this.withHeader(async (s) => {
+      const found = new Map();
+      let total = 0;
+      for (let page = 0; page < DEPARTMENT_PAGES; page++) {
+        let res;
+        try {
+          res = await s.consult(s.headerForm, 'fkCodeService', '', { page });
+        } catch (err) {
+          if (!page || staleRead(err) || err?.kind === ErrorKind.SIGNED_OUT) throw err;
+          break;
+        }
+        if (!page) total = res.total;
+        const before = found.size;
+        for (const r of res.rows) if (!found.has(r.ukCode)) found.set(r.ukCode, departmentItem(r));
+        if (found.size >= total || found.size === before) break;
+      }
+      return { items: [...found.values()], total: Math.max(total, found.size) };
+    });
+    this.departmentList = { key, promise };
+    promise.catch(() => { if (this.departmentList?.promise === promise) this.departmentList = null; });
+    return promise;
   }
 
   async departmentDetails(code) {

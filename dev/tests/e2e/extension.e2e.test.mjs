@@ -793,6 +793,42 @@ test('a chosen department is readable at 1280 px, and shown in full on hover and
   await app.setViewportSize(size);
 });
 
+test('Department shows the list at the first click, the recently used first; past one page too, and said when partial (1.100)', async () => {
+  await app.bringToFront();
+  await app.getByTestId('nav-new').click();
+  await startOver(app);
+  const box = app.getByTestId('department');
+  const codes = () => box.locator('.combo-opt').evaluateAll((els) => els.map((e) => e.dataset.code));
+  await app.getByTestId('department-input').click();
+  await box.locator('.combo-opt[data-code="RH_PAIE"]').waitFor();
+  assert.deepEqual((await codes()).slice(0, 1), ['TEST-ENTITY'], 'the recently used one first');
+  assert.equal((await codes()).length, 4, 'each once');
+  assert.equal(await box.locator('.combo-group').count(), 2);
+  assert.equal(await box.locator('.combo-note').count(), 0);
+  // The keyboard moves through both groups.
+  await app.keyboard.press('ArrowDown');
+  await app.keyboard.press('ArrowDown');
+  await app.keyboard.press('Enter');
+  await app.getByTestId('department-selected').waitFor();
+  assert.notEqual(await app.getByTestId('department-selected').locator('.code').innerText(), 'TEST-ENTITY');
+  await mock.setScenario({ moreDepartments: 400 });
+  await app.reload();
+  await waitStatus(app, 'connected', 30000);
+  await app.getByTestId('nav-new').click();
+  await startOver(app);
+  await app.getByTestId('department-input').click();
+  await box.locator('.combo-note').getByText(/300.*404/).waitFor({ timeout: 30000 });
+  assert.equal((await codes()).filter((c) => c.startsWith('SVC-')).length, 296);
+  await app.getByTestId('department-input').fill('SVC-399');
+  await box.locator('.combo-opt[data-code="SVC-399"]').click();
+  await app.getByTestId('department-selected').waitFor();
+  await mock.setScenario({ moreDepartments: 0 });
+  await app.reload();
+  await waitStatus(app, 'connected', 30000);
+  await app.getByTestId('nav-new').click();
+  await startOver(app);
+});
+
 test('a purchase order with two lines: add a line, review both and send', async () => {
   await mock.setScenario({ orders: [] });
   await app.bringToFront();

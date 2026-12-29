@@ -153,6 +153,29 @@ describe('lookups', () => {
     assert.notDeepEqual(other.axes, cyber.axes);
   });
 
+  it('lists every department once per connection, a page at a time, ten at most; an error is read again (1.100)', async (t) => {
+    const { mock, service } = await connectedService(t, { moreDepartments: 70 });
+    mock.setScenario({ consultation500Once: true });
+    const from = mock.state.requests.length;
+    const first = await service.listDepartments();
+    assert.equal(first.total, 74);
+    assert.equal(first.items.length, 74);
+    assert.equal(new Set(first.items.map((d) => d.code)).size, 74);
+    const asked = mock.state.requests.length;
+    assert.ok(asked - from >= 3, 'three pages');
+    assert.equal(await service.listDepartments(), first);
+    assert.equal(mock.state.requests.length, asked, 'kept');
+    mock.setScenario({ moreDepartments: 400 });
+    service.departmentList = null;
+    const cut = await service.listDepartments();
+    assert.deepEqual([cut.items.length, cut.total], [300, 404]);
+    assert.ok((await service.searchDepartments('SVC-399')).items.some((d) => d.code === 'SVC-399'), 'found by searching');
+    mock.setScenario({ moreDepartments: 0, expireAfter: { path: 'consultation', count: 1 } });
+    service.departmentList = null;
+    await rejection(service.listDepartments());
+    assert.equal(service.departmentList, null, 'not kept');
+  });
+
   it('lists the natures allowed for TEST-ENTITY and their receipt mode', async (t) => {
     const { service } = await connectedService(t);
     assert.deepEqual((await service.listNatures('TEST-ENTITY')).map((n) => n.code), ['AUTRE', 'IMMO', 'LOYER']);

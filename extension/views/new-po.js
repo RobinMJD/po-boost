@@ -252,9 +252,11 @@ export function renderNewPo(ctx, root) {
   // ----- order -----
   const descInput = textInput({ value: draft.description, max: LIMITS.description, testId: 'description', fieldKey: 'description', onInput: (v) => commit((d) => { d.description = v; }) });
   const departmentCb = createCombobox({
-    testId: 'department', placeholder: t('f.department.ph'), leadingIcon: 'wallet', value: draft.department, minChars: 2,
+    testId: 'department', placeholder: t('f.department.ph'), leadingIcon: 'wallet', value: draft.department,
+    listAll: () => service.listDepartments(), listKey: () => service.company,
     search: (q) => service.searchDepartments(q),
     recent: () => store.recentValues('department'),
+    allLabel: t('f.allDepartments'), partialNote: (shown, total) => t('f.departmentsShown', { shown, total }),
     onChange: async (v) => {
       commit((d) => { d.department = v; }, { touch: 'department' });
       natureCb.resetCache();

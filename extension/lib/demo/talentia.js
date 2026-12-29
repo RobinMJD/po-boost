@@ -209,6 +209,8 @@ export const DEFAULT_SCENARIO = Object.freeze({
   // The user lookup of the criteria pages (1.66, Inferred): null (every user, as asked), 'refused' (HTTP 500), 'empty' (no
   // user) or 'paged' (pageSize 0 gives the first few only; asked page by page, all of them).
   userLookup: null,
+  // More departments than the demo's four (1.100: SVC-001…, pages of 30).
+  moreDepartments: 0,
   // Talentia's USERS function (1.66, observed 2026-12-09): usersDenied, refused as other administration functions are
   // (login/accessDenied); usersEmpty, its list holds nobody.
   usersDenied: false,
@@ -1275,7 +1277,10 @@ function consultation(ctx) {
   let extended = false;
   switch (body.property) {
     case 'fkCodeService':
-      if (!body.collection || body.collection === 'services') items = D.DEPARTMENTS.map((d) => ({ keys: [d.code, d.label], row: D.serviceRow(d) }));
+      if (!body.collection || body.collection === 'services') {
+        items = [...D.DEPARTMENTS, ...Array.from({ length: scenario.moreDepartments || 0 }, (_, i) => D.extraDepartment(i + 1))]
+          .map((d) => ({ keys: [d.code, d.label], row: D.serviceRow(d) }));
+      }
       break;
     case 'fkFournisseur': {
       const type = param('fkTypeTiers');

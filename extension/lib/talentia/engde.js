@@ -647,11 +647,11 @@ export class EngdeSession {
     return all[0];
   }
 
-  async consult(form, property, search, { params = {}, dateIso, cancellable = true, pageSize = 30 } = {}) {
+  async consult(form, property, search, { params = {}, dateIso, cancellable = true, pageSize = 30, page = 0 } = {}) {
     const base = this.findConsultation(form, property);
     if (!base) throw new TalentiaError(ErrorKind.PROTOCOL, `Talentia offers no lookup for ${property} on this page.`, { i18n: { key: 'err.noLookup', params: { property } } });
     const body = JSON.parse(JSON.stringify(base));
-    body.page = 0;
+    body.page = page;
     body.pageSize = pageSize;
     body.search = search ?? '';
     body.cancellable = cancellable;

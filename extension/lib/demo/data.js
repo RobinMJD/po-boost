@@ -160,7 +160,14 @@ export const ARTICLES = Object.freeze([
 ]);
 
 const byCode = (list) => (code) => list.find((x) => x.code === String(code ?? '').trim()) || null;
-export const findDepartment = byCode(DEPARTMENTS);
+export const extraDepartment = (i) => {
+  const n = String(i).padStart(3, '0');
+  return { code: `SVC-${n}`, label: `SERVICE TEST ${n}`, id: String(900 + i), natures: ['AUTRE'], axes: [[`CC-TEST-${n}`, `SERVICE TEST ${n}`], ['PRJ-TEST', 'Projet par défaut'], ['IT500', 'Digital'], ['', '']] };
+};
+export const findDepartment = (code) => {
+  const extra = /^SVC-(\d{3})$/.exec(String(code ?? '').trim());
+  return extra ? extraDepartment(Number(extra[1])) : byCode(DEPARTMENTS)(code);
+};
 export const findSupplier = byCode(SUPPLIERS);
 export const findNature = byCode(NATURES);
 export const findCategory = byCode(CATEGORIES);
