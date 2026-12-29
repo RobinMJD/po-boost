@@ -7,7 +7,7 @@ import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { startMockTalentia } from '../../mock-talentia/server.mjs';
 import { mockOrganization } from '../../mock-talentia/organization.mjs';
-import { openPoBoost, until } from '../helpers/e2e.mjs';
+import { openPoBoost, until, pickFrom } from '../helpers/e2e.mjs';
 
 const shots = process.env.E2E_SHOTS;
 const shot = async (page, name) => {
@@ -109,6 +109,20 @@ test('invoice payments: off until turned on, then on the PO, the invoices page a
     await delay.waitFor();
     assert.match(await delay.innerText(), /SUP-TEST-1\s+1\s+1\s+10 d late/);
     await shot(app, 'pay-delays-en');
+
+    // The advanced filters, as on Purchase orders: by invoice number, on both tabs, the totals saying what they leave out.
+    await id('inv-tab-check').click();
+    await id('inv-advanced').click();
+    await pickFrom(id('advanced-filters').locator('[data-testid="af-block"][data-field=""] [data-testid="af-field"]'), 'inv:number');
+    await id('advanced-filters').getByTestId('af-text').fill('TEST-3');
+    await id('af-apply').click();
+    await id('advanced-filters').waitFor({ state: 'detached' });
+    assert.deepEqual([await count('overdue'), await count('due-soon'), await count('no-po')], [0, 1, 0]);
+    assert.equal(Number(await id('inv-hidden').getAttribute('data-count')) > 1, true);
+    await shot(app, 'pay-filtered-en');
+    await id('af-remove-inv:number').click();
+    assert.deepEqual([await count('overdue'), await count('due-soon'), await count('no-po')], [1, 1, 1]);
+    await id('inv-tab-delays').click();
 
     // French.
     await id('nav-budgets').click();

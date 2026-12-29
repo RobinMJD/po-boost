@@ -43,12 +43,14 @@ export function advancedChips(ctx, { filters, stage, onEdit, onRemove, onClear }
 // ---------------------------------------------------------------- the dialog
 
 // `rowsFor(filters)`: the tab's POs with everything else the page filters on, and these filters. `field`: opened on it.
-export function openAdvancedFilters(ctx, { stage, filters, rowsFor, onApply, field = null }) {
+// On the invoices page (stage 'invoices', 1.98) the rows are invoices, and `offered` lists the fields they have.
+export function openAdvancedFilters(ctx, { stage, filters, rowsFor, onApply, field = null, offered = filterFields(stage) }) {
   const lang = getLanguage();
   const read = fieldReader(ctx);
   const env = filterEnv(ctx);
+  const words = (key) => (stage === 'invoices' ? `inv.${key}` : key);
   const byName = (a, b) => FIELD_GROUPS.indexOf(groupOfField(a)) - FIELD_GROUPS.indexOf(groupOfField(b)) || fieldLabel(a).localeCompare(fieldLabel(b), lang);
-  const fields = [...filterFields(stage)].sort(byName);
+  const fields = [...offered].sort(byName);
   const several = (d) => !attributeOfColumn(d.field) || attributeDef(attributeOfColumn(d.field))?.multiple !== false;
   const choices = (d) => choicesOf(d.field, d.kind, { ...(several(d) ? {} : { several: false }), fyStart: env.fyStart, now: d.choice });
   // Each block's filter as being set: { field, kind, choice (lib/po-filters.js choicesOf), text, matchCase, values: Set, one,
@@ -110,7 +112,7 @@ export function openAdvancedFilters(ctx, { stage, filters, rowsFor, onApply, fie
     if (!modal.open) return;
     const n = refused() ? null : rowsFor(now()).length;
     count.dataset.n = n == null ? '' : String(n);
-    count.textContent = n == null ? t('af.fixFirst') : tn('af.match', n);
+    count.textContent = n == null ? t('af.fixFirst') : tn(words('af.match'), n);
     for (const b of blocks) {
       if (b !== dirtyFrom) b.refresh?.();
       b.live?.();
@@ -176,7 +178,7 @@ export function openAdvancedFilters(ctx, { stage, filters, rowsFor, onApply, fie
       const { choice } = d;
       if (!d.field) return draw();
       if (choice === 'unread' || choice === 'unverified') return draw(hint(choice));
-      if (choice === 'empty') return draw(hint(d.field === 'currency' ? 'currency' : attribute() ? 'none' : 'empty'));
+      if (choice === 'empty') return draw(stage === 'invoices' ? h('p', { class: 'af-hint' }, t('inv.af.hint.empty')) : hint(d.field === 'currency' ? 'currency' : attribute() ? 'none' : 'empty'));
       if (choice === 'notEmpty' || choice === 'yes' || choice === 'no') return draw();
       if (choice === 're' || choice === 'notRe') return drawPattern();
       if (['has', 'hasNot', 'is'].includes(choice) || (choice === 'starts' && kind === 'text')) return drawText();
@@ -222,7 +224,7 @@ export function openAdvancedFilters(ctx, { stage, filters, rowsFor, onApply, fie
       const help = h('details', { class: 'af-re-help', 'data-testid': 'af-re-help' }, h('summary', null, t('af.re.help')),
         h('p', null, t('af.re.help1')),
         h('dl', null, ...examples.flatMap(([code, key]) => [h('dt', null, h('code', null, code)), h('dd', null, t(`af.re.${key}`))])),
-        h('p', null, t('af.re.help2')));
+        h('p', null, t(words('af.re.help2'))));
       // Among the rows already loaded, by this filter alone: nothing more is read. A PO is shown by the text that passes.
       block.live = () => {
         const f = asFilter(d);
@@ -241,7 +243,7 @@ export function openAdvancedFilters(ctx, { stage, filters, rowsFor, onApply, fie
           if (shown) said.add(shown.length > 60 ? `${shown.slice(0, 59)}…` : shown);
         }
         found.dataset.n = String(total);
-        found.textContent = said.size ? tn('af.re.found', total, { list: [...said].join(' · ') }) : tn('af.re.foundBare', total);
+        found.textContent = said.size ? tn(words('af.re.found'), total, { list: [...said].join(' · ') }) : tn(words('af.re.foundBare'), total);
       };
       draw(h('div', { class: 'af-re-row' }, input, h('label', { class: 'check' }, matchCase, h('span', null, t('af.re.case')))), error, found, help);
       check();
@@ -308,7 +310,7 @@ export function openAdvancedFilters(ctx, { stage, filters, rowsFor, onApply, fie
         }).sort((x, y) => y.first - x.first || x.label.localeCompare(y.label, lang, { numeric: true }))];
       }
       const values = pickList({
-        testId: 'af-values', multiple: true, label: fieldLabel(d.field), placeholder: t('af.values'), empty: t('af.noValues'), clearable: true, options: load(), value: [...d.values],
+        testId: 'af-values', multiple: true, label: fieldLabel(d.field), placeholder: t('af.values'), empty: t(words('af.noValues')), clearable: true, options: load(), value: [...d.values],
         nameOf: (v) => valueText(ctx, d.field, v, d.kind), onChange: (list) => { d.values = new Set(list); changed(block); },
       });
       const said = () => { note.textContent = withoutText(got); };
@@ -316,7 +318,7 @@ export function openAdvancedFilters(ctx, { stage, filters, rowsFor, onApply, fie
       block.refresh = () => { values.setOptions(load()); said(); };
       draw(values.el, note, negative());
     }
-    const withoutText = (got) => [got.none ? tn('af.without', got.none) : '', got.unread ? tn('af.unread', got.unread) : '', got.unverified ? tn('af.unverified', got.unverified) : ''].filter(Boolean).join(' · ');
+    const withoutText = (got) => [got.none ? tn(words('af.without'), got.none) : '', got.unread ? tn('af.unread', got.unread) : '', got.unverified ? tn('af.unverified', got.unverified) : ''].filter(Boolean).join(' · ');
     // The periods to compare with: those that move with time, the ranges the POs have, then years, halves, quarters and
     // months around today and the POs' own; any other one typed. Each with the POs it would show on its own.
     function drawPeriods() {
@@ -401,7 +403,7 @@ export function openAdvancedFilters(ctx, { stage, filters, rowsFor, onApply, fie
   const modal = openModal({
     title: t('af.title'), size: 'lg', testId: 'advanced-filters',
     content: h('form', { class: 'af-form', novalidate: true, onsubmit: (e) => { e.preventDefault(); if (!apply.disabled) submit(); } },
-      h('p', { class: 'af-intro' }, t('af.intro', { stage: t(`or.stage.${stage}`) })), problem, listEl, offEl, addBtn,
+      h('p', { class: 'af-intro' }, t(words('af.intro'), { stage: t(`or.stage.${stage}`) })), problem, listEl, offEl, addBtn,
       // Enter in a field applies.
       h('button', { type: 'submit', hidden: true, tabindex: '-1' })),
     footer: [clearAll, count, h('button', { type: 'button', class: 'btn', 'data-testid': 'af-cancel', onclick: () => modal.close() }, t('g.cancel')), apply],

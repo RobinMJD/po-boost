@@ -37,10 +37,16 @@ export const FIELD_KINDS = Object.freeze({
   amount: 'number', received: 'number', remaining: 'number', invoiced: 'number', amountInCurrency: 'number', waiting: 'number',
   date: 'date', approvedOn: 'date', realizationDate: 'date', lastReceipt: 'date',
 });
+// The invoices VDoc's list gives (1.98), filtered with the same dialog (views/invoices.js): each field a row property.
+export const INVOICE_KINDS = Object.freeze({
+  'inv:supplier': 'pick', 'inv:po': 'text', 'inv:number': 'text', 'inv:currency': 'pick', 'inv:entity': 'pick',
+  'inv:amount': 'number', 'inv:due': 'date', 'inv:paid': 'date',
+});
 // The parts of the field list: the PO itself, its people, amounts, dates, then its attributes.
 const GROUP_OF = { person: 'people', number: 'amounts', date: 'dates' };
 export const FIELD_GROUPS = Object.freeze(['po', 'people', 'amounts', 'dates', 'attributes']);
-export const groupOfField = (field) => (attributeOfColumn(field) ? 'attributes' : field === 'waiting' ? 'dates' : GROUP_OF[FIELD_KINDS[field]] || 'po');
+export const groupOfField = (field) => (Object.hasOwn(INVOICE_KINDS, field) ? 'invoice'
+  : attributeOfColumn(field) ? 'attributes' : field === 'waiting' ? 'dates' : GROUP_OF[FIELD_KINDS[field]] || 'po');
 const TEXTS = ['has', 'hasNot', 're', 'notRe'];
 const OPS = Object.freeze({
   text: ['has', 'hasNot', 'is', 'starts', 're', 'notRe', 'empty', 'notEmpty'],
@@ -57,6 +63,7 @@ export const NEGATIVE = Object.freeze(['notIn', 'hasNot', 'notRe', 'ne', 'notTou
 // What a field is filtered as. `kind`: an attribute's, as kept with its filter (else as defined now).
 export function fieldKind(field, kind = null) {
   if (Object.hasOwn(FIELD_KINDS, field)) return FIELD_KINDS[field];
+  if (Object.hasOwn(INVOICE_KINDS, field)) return INVOICE_KINDS[field];
   return attributeOfColumn(field) ? ATTRIBUTE_AS[kind || attributeKindOf(field)] || null : null;
 }
 // A yes or no: only those two.
@@ -69,7 +76,8 @@ export function opsOf(field, kind = null) {
   return attributeOfColumn(field) && ops.length ? [...ops, 'unread', 'unverified'] : ops;
 }
 // The fields stage `stage` can be filtered on: those it can show now (the budget line: while the user has some, 1.93).
-export const filterFields = (stage) => (STAGE_COLUMNS[stage] ? offeredColumns(stage) : []).filter((id) => fieldKind(id));
+export const filterFields = (stage) => (stage === 'invoices' ? Object.keys(INVOICE_KINDS)
+  : (STAGE_COLUMNS[stage] ? offeredColumns(stage) : []).filter((id) => fieldKind(id)));
 export const appliesTo = (filter, stage) => filterFields(stage).includes(filter?.field);
 // The stages a field can be filtered on.
 export const stagesOfField = (field) => Object.keys(STAGE_COLUMNS).filter((id) => stageHas(id, field));

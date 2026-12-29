@@ -2,7 +2,7 @@
 // what a row says of a field, who and when they are read for (`filterEnv`), and each filter as a sentence.
 import { t, tn, getLanguage } from '../lib/i18n.js';
 import { displayDate, displayNumber, todayIso } from '../lib/format.js';
-import { fieldKind, isYesNo, choiceOf, isRelative, isPattern, periodOn, problemOf, FIELD_KINDS, ME, PATTERN_LIMITS } from '../lib/po-filters.js';
+import { fieldKind, isYesNo, choiceOf, isRelative, isPattern, periodOn, problemOf, FIELD_KINDS, INVOICE_KINDS, ME, PATTERN_LIMITS } from '../lib/po-filters.js';
 import { ownerOf, ownersOf, sameUser } from '../lib/owner.js';
 import { samePerson } from '../lib/vdoc/service.js';
 import { financeOf } from '../lib/insights.js';
@@ -15,8 +15,13 @@ import { attributeRead, attributeText, attributeDef } from './attributes-state.j
 import { companyText } from './companies.js';
 import { nameOfLogin } from './people.js';
 
+const INVOICE_LABELS = Object.freeze({
+  'inv:supplier': 'f.supplier', 'inv:po': 'pay.col.po', 'inv:number': 'pay.col.invoice', 'inv:currency': 'inv.f.currency', 'inv:entity': 'inv.f.entity',
+  'inv:amount': 'pay.col.amount', 'inv:due': 'inv.f.due', 'inv:paid': 'inv.f.paid',
+});
 // A field this version does not know keeps the name it came with.
-export const fieldLabel = (id) => (Object.hasOwn(FIELD_KINDS, id) || attributeOfColumn(id) ? columnLabel(id) : String(id));
+export const fieldLabel = (id) => (Object.hasOwn(INVOICE_KINDS, id) ? t(INVOICE_LABELS[id])
+  : Object.hasOwn(FIELD_KINDS, id) || attributeOfColumn(id) ? columnLabel(id) : String(id));
 
 // ---------------------------------------------------------------- what a row says
 
@@ -40,6 +45,8 @@ const stateText = (code) => (code.startsWith('other.') ? code.slice(6) || '—' 
 export function fieldReader(ctx) {
   const owners = ownersOf(ctx);
   return (field, r) => {
+    // An invoice row of VDoc's list.
+    if (Object.hasOwn(INVOICE_KINDS, field)) return { v: r[field.slice(4)] ?? '' };
     const attribute = attributeOfColumn(field);
     if (attribute) return attributeRead(r.o, attribute);
     const kind = fieldKind(field);
