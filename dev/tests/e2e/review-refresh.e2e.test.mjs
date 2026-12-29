@@ -217,6 +217,31 @@ test('Purchase orders opened again within a minute does not read Talentia again;
   assert.deepEqual(scriptErrors, []);
 });
 
+test('supplier details read late are not put on a supplier cleared meanwhile (1.100)', async () => {
+  let held = 0;
+  const release = mock.hold(({ path }) => path.includes('oncomboFkFournisseurchange') && !!++held);
+  const supplier = () => app.evaluate(async () => {
+    const { drafts, activeDraftId } = await chrome.storage.local.get(['drafts', 'activeDraftId']);
+    return Object.values(drafts || {}).find((d) => d.id === activeDraftId)?.supplier ?? null;
+  });
+  await app.getByTestId('nav-new').click();
+  if (await app.getByTestId('create-mode-page').count()) await app.getByTestId('create-mode-page').click();
+  const combo = app.getByTestId('supplier');
+  await combo.locator('input').fill('NORTH');
+  await app.getByTestId('supplier-list').locator('[role="option"]').first().click();
+  await until(async () => (await supplier())?.code === 'SUP-TEST-1');
+  // Read again as the draft is opened again, then cleared.
+  await app.reload();
+  await until(() => held >= 2, { what: 'the details asked again' });
+  await combo.getByTestId('supplier-selected').waitFor();
+  await combo.locator('button[aria-label="Change"]').click();
+  await until(async () => (await supplier()) === null);
+  release();
+  await app.waitForTimeout(1500);
+  assert.equal(await supplier(), null);
+  assert.deepEqual(scriptErrors, []);
+});
+
 test('a plan read late never replaces the receipts being entered (1.100)', async () => {
   tracker.setPlan(plan([item('rf_1', '97721', 1, 5, 5), item('rf_2', '97722', 2, 0, 2)], 30));
   const review = await openReview();
