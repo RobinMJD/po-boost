@@ -26,6 +26,12 @@ const keptKeys = () => {
   }
 };
 
+// Ticked rows no longer listed are unticked, in one pass over each: a long list stays quick (1.100).
+export function untickGone(ticked, rows) {
+  const listedKeys = new Set(rows.map((r) => r.key));
+  for (const key of ticked) if (!listedKeys.has(key)) ticked.delete(key);
+}
+
 // `open(order)`: its details. `draw()`: draws the page again. `controls(...)`: the page's Mine/Everyone and stage.
 export function createMissingTab(ctx, { open, draw, controls }) {
   let keys = keptKeys();
@@ -173,7 +179,7 @@ export function createMissingTab(ctx, { open, draw, controls }) {
     const unread = unreadAttributes(fillable);
     const rows = rowsOf(orders, defs, withApproval);
     listed = rows;
-    for (const key of ticked) if (!rows.some((r) => r.key === key)) ticked.delete(key);
+    untickGone(ticked, rows);
     const unreadNote = unread.read.length ? h('div', { class: 'banner info', 'data-testid': 'at-miss-unread' }, icon('info'),
       h('div', { class: 'grow' }, tn('at.miss.unread', unread.read.length)),
       h('button', { type: 'button', class: 'btn sm', 'data-testid': 'at-miss-read', onclick: () => readAttributes(ctx, unread) }, t('at.miss.read'))) : null;

@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import {
   attributeTexts, attributeNotesOf, newSetId, setTime, mergeChanges, valuesOf, withCachedAttributes, withWaiting, settleWaiting, knownAttributes, seenAttributes,
 } from '../../../extension/lib/po-attributes.js';
+import { untickGone } from '../../../extension/ui/attribute-missing.js';
 import { MAX_TEXT, sentLength } from '../../../extension/lib/shared-notes.js';
 import { technicalKind } from '../../../extension/lib/po-links.js';
 
@@ -126,5 +127,21 @@ describe('what this browser knows', () => {
     waiting = withWaiting(waiting, ORDER, { a: change('two') }, { base: { a: 'later' } });
     assert.deepEqual(waiting[KEY].base, { a: 'zero' });
     assert.deepEqual(withWaiting(waiting, ORDER, { a: change('two') }, { base: { a: 'theirs' }, chosen: true })[KEY].base, { a: 'theirs' });
+  });
+});
+
+describe('the ticked rows of Missing values', () => {
+  it('are pruned in one pass, however many are listed', () => {
+    for (const size of [5000, 20000]) {
+      let reads = 0;
+      const rows = Array.from({ length: size }, (_, i) => ({ get key() { reads += 1; return `999001|${i}`; } }));
+      const ticked = new Set([...Array.from({ length: size }, (_, i) => `999001|${i}`), '999001|gone']);
+      untickGone(ticked, rows);
+      assert.equal(ticked.size, size);
+      assert.ok(!ticked.has('999001|gone'));
+      assert.equal(reads, size);
+      untickGone(ticked, rows.slice(0, 10));
+      assert.equal(ticked.size, 10, 'a narrower list keeps only what it still holds');
+    }
   });
 });
