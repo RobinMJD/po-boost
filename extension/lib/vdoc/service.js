@@ -422,8 +422,9 @@ export class VdocService extends EventTarget {
     });
   }
 
-  // Puts VDoc's group back to `label`: from the switched answer's own link, else (once) from a fresh page, unless the
-  // user picked another group there meanwhile. It only changes what VDoc shows: given up quietly.
+  // Puts VDoc's group back to `label`: at once from the switched answer's own link, else (once) from a fresh page. Only
+  // that second way can see another group picked there meanwhile, and leaves it. It only changes what VDoc shows: given up
+  // quietly.
   async restoreGroup(label, answer, fields) {
     const back = async (page, options, previous) => {
       const link = vdocGroupSwitch(page, label, options);
