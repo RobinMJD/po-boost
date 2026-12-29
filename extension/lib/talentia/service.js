@@ -247,8 +247,10 @@ export class TalentiaService extends EventTarget {
     // The POs whose view ("Visualiser") this page opened (1.66): opening it moves their texts to its working copy
     // (README §7.8), so only these are read ahead through it (ui/po-preload.js).
     this.viewed = new Set();
-    // When Talentia's usual lists were last read live (setOrders), or 0.
+    // When Talentia's usual lists were last read live (setOrders), or 0: the oldest of the listed companies' reads
+    // (listedAtOf), each read's start. By company, `listedAt`: { entry, reception } (noteListed).
     this.ordersAt = 0;
+    this.listedAt = new Map();
     // When the last read of them failed (1.98; a sign-out apart), or 0. Told as 'orders-failed'.
     this.ordersFailedAt = 0;
     // When each PO was read alone since (applyRow, 1.83), by detailKey; and the writes to POs running now, by detailKey
@@ -405,6 +407,7 @@ export class TalentiaService extends EventTarget {
         return null;
       });
       const companies = chosenCompanies({ chosen: this.wantedCompanies, available: (choices || []).map((c) => c.code), main: chosen });
+      const listSince = Date.now();
       const entry = await header.listCompanies(companies.length ? companies : [chosen]);
       const entryOrders = entry.orders;
       // The new-PO form opens for the company connected to.
@@ -427,6 +430,7 @@ export class TalentiaService extends EventTarget {
         poDate: frToIso(header.defaults?.dateEngagement) || todayIso(), poDateAt: Date.now(), connectedAt: Date.now(),
       });
       this.noteListRead('entry', entry);
+      this.noteListed(companies.length ? companies : [chosen], listSince, 'entry');
       this.setOrders(mergeOrderLists(entryOrders, [], requester), entry.complete !== false);
       const scope = scopeKey(companies);
       // Approved POs (receipts list) load in the background so that connecting stays fast.
@@ -1527,9 +1531,10 @@ export class TalentiaService extends EventTarget {
   // receptionOk: true/false once the receipts list was (not) read, null when unknown or not available to the user.
   // The usual lists of `companies` read now, applied: those listed, in place of what was; some of them only (1.71, as a PO
   // just sent's company), their POs in place of theirs, the others' kept; other companies': not applied. `refused`: the
-  // companies Talentia refused to list.
-  applyLists(companies, orders, complete, receptionOk, refused = []) {
+  // companies Talentia refused to list. `at`: when the read began.
+  applyLists(companies, orders, complete, receptionOk, refused = [], at = Date.now()) {
     const read = [].concat(companies).map(String);
+    this.noteListed(read, at, 'entry', 'reception');
     if (scopeKey(read) === this.scope) {
       this.receptionLoading = false;
       const now = [...new Set(refused)];
@@ -1562,12 +1567,32 @@ export class TalentiaService extends EventTarget {
     return [...others, ...rows.filter((r) => (r.source === 'reception' || r.source === 'entry') === open)];
   }
 
+  // The usual lists of `companies` named by `kinds` ('entry', 'reception') read, by a read that began at `at`.
+  noteListed(companies, at, ...kinds) {
+    for (const c of [].concat(companies).map(String)) {
+      this.listedAt.set(c, { ...this.listedAt.get(c), ...Object.fromEntries(kinds.map((k) => [k, at])) });
+    }
+  }
+
+  // When `company`'s usual lists were read, the older of the two; 0: not read.
+  listedAtOf(company) {
+    const times = Object.values(this.listedAt.get(String(company)) || {});
+    return times.length ? Math.min(...times) : 0;
+  }
+
+  // When `row`, as the lists hold it, was read (ms, 0: not known): read alone since (applyRow), else with its list
+  // (`listed`, by default its company's usual list).
+  rowReadAt(row, listed = this.listedAt.get(String(row.company || this.company))?.[row.source === 'reception' ? 'reception' : 'entry']) {
+    return Math.max(this.rowsAt.get(this.detailKey(row))?.at || 0, listed || 0);
+  }
+
   // `whole`: every company of the scope read now.
   setOrders(orders, complete, receptionOk = null, whole = true) {
     this.orders = orders;
     this.ordersComplete = complete;
     this.receptionListOk = receptionOk;
-    this.ordersAt = Date.now();
+    this.ordersAt = Math.min(...this.companies.map((c) => this.listedAtOf(c)));
+    if (!Number.isFinite(this.ordersAt)) this.ordersAt = 0;
     if (whole) this.ordersScope = this.scope;
     this.ordersFailedAt = 0;
     // Read again: what PO pages read before is read again too (1.66).
@@ -1589,15 +1614,16 @@ export class TalentiaService extends EventTarget {
 
   // `row` (read now) in place of the PO's in the lists PO Boost holds: the POs to receive, or its full list (received in
   // full, marked received, closed), as its status says. Its `source` and whether it is `mine` kept as the lists tag them.
-  // Told as the lists' own reads are ('orders', 'closed'). Returns the row as the lists now hold it.
-  applyRow(row) {
+  // Told as the lists' own reads are ('orders', 'closed'). Returns the row as the lists now hold it. `at`: when the read
+  // that gave it began.
+  applyRow(row, at = Date.now()) {
     const company = String(row.company || '');
     const same = (o) => sameOrder(o, row) && String(o.company || '') === company;
     const before = (this.orders || []).find(same) || (this.closedOrders?.orders || []).find(same) || null;
     const source = listedAsOf(row.raw) || (String(row.status) === '2' ? 'reception' : before?.source || 'entry');
     const now = { ...(before || {}), ...row, source, mine: before?.mine ?? isMine(row, this.state.requester) };
     this.forgetDetails(now);
-    this.rowsAt.set(this.detailKey(now), { at: Date.now(), row: now });
+    this.rowsAt.set(this.detailKey(now), { at, row: now });
     // The lists to receive and in entry or approval are held together (`orders`).
     const open = source === 'reception' || source === 'entry';
     if (this.orders) {
@@ -1623,12 +1649,13 @@ export class TalentiaService extends EventTarget {
     const row = await this.refreshOrder(order);
     if (row || this.state.receptions === false) return row;
     const company = String(order.company || this.company);
+    const since = Date.now();
     let lists = [await this.readModeList('all', company)];
     if (!lists[0].ok && lists[0].error?.kind === ErrorKind.PROTOCOL) {
       lists = await Promise.all([this.readModeList('received', company), this.readModeList('closed', company)]);
     }
     const now = lists.flatMap((l) => l.orders).find((o) => sameOrder(o, order) && (!o.company || String(o.company) === company));
-    if (now) return this.applyRow(now);
+    if (now) return this.applyRow(now, since);
     const failed = lists.find((l) => !l.ok || !l.complete);
     if (failed) throw failed.error || new TalentiaError(ErrorKind.SERVER, 'Talentia did not show the list of POs asked for.', { i18n: { key: 'err.listMode' } });
     return null;
@@ -1640,6 +1667,7 @@ export class TalentiaService extends EventTarget {
   async rereadOrder(order, { row = null, strict = false } = {}) {
     const company = String(order.company || this.company);
     const same = (o) => sameOrder(o, order) && (!o.company || String(o.company) === company);
+    const since = Date.now();
     let now = row && same(row) ? row : null;
     // Not read (Talentia's lists refused or failed): null, never the old figures as current.
     if (!now) {
@@ -1655,7 +1683,7 @@ export class TalentiaService extends EventTarget {
         return null;
       });
     }
-    return now ? this.applyRow(now) : null;
+    return now ? this.applyRow(now, since) : null;
   }
 
   // A PO's page's Refresh (1.83): what was kept of `order` forgotten (a read under way is not kept either), then the PO
@@ -1679,10 +1707,8 @@ export class TalentiaService extends EventTarget {
   // its list.
   orderReadAt(order) {
     if (!order?.number) return 0;
-    const alone = this.rowsAt.get(this.detailKey(order))?.at || 0;
     const closed = this.closedOrders?.orders?.some((o) => sameOrder(o, order) && String(o.company || '') === String(order.company || '')) ? this.closedOrders.at || 0 : 0;
-    const listed = order.source === 'reception' || !closed ? this.ordersAt || 0 : closed;
-    return Math.max(alone, listed);
+    return this.rowReadAt(order, order.source === 'reception' || !closed ? undefined : closed);
   }
 
   // Whether a write to `order` is running (writing).
@@ -1800,6 +1826,7 @@ export class TalentiaService extends EventTarget {
     this.noteListRead('reception', reception);
     const entry = (this.orders || []).filter((o) => o.source !== 'reception');
     this.receptionLoading = false;
+    this.noteListed(companies, since, 'reception');
     this.setOrders(this.newerRows(mergeOrderLists(entry, reception.orders, this.state.requester), companies, since, true), this.ordersComplete !== false && reception.complete, receptionOk(reception));
   }
 
@@ -1858,7 +1885,7 @@ export class TalentiaService extends EventTarget {
         if (company === this.scope) {
           this.closedOrders = {
             company, orders: this.newerRows(orders, list, since, false), complete: lists.every((l) => l.complete), ok: lists.every((l) => l.ok), error: lists.find((l) => l.error)?.error || null,
-            at: Date.now(), via, generation,
+            at: since, via, generation,
             // Each company's read (1.79): Talentia's total, the rows read, whether in full (lib/list-reads.js).
             parts: lists.flatMap((l, i) => (l.parts || []).map((x) => ({ ...x, list: via === 'all' ? 'all' : i === 0 ? 'received' : 'closed' }))),
           };
@@ -1938,7 +1965,7 @@ export class TalentiaService extends EventTarget {
           this.noteListRead('entry', entry);
           this.noteListRead('reception', reception);
         }
-        this.applyLists(companies, orders, entry.complete && reception.complete, receptionOk(reception), [...(entry.refused || []), ...(reception.refused || [])]);
+        this.applyLists(companies, orders, entry.complete && reception.complete, receptionOk(reception), [...(entry.refused || []), ...(reception.refused || [])], since);
       }
       this.progress('orders', 'end', 'done');
       return orders;
@@ -2080,7 +2107,7 @@ export class TalentiaService extends EventTarget {
       complete: entry.complete && reception.complete,
       receptionOk: receptionOk(reception),
     };
-    this.applyLists([].concat(company), result.orders, result.complete, result.receptionOk, [...(entry.refused || []), ...(reception.refused || [])]);
+    this.applyLists([].concat(company), result.orders, result.complete, result.receptionOk, [...(entry.refused || []), ...(reception.refused || [])], since);
     return result;
   }
 

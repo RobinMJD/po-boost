@@ -31,6 +31,27 @@ describe('PO ledger', () => {
     assert.equal(ledgerOf(later)['999001|2'].goneAt, null, 'a read not complete says nothing of the POs it did not list');
   });
 
+  it('an older read never writes over a newer one, nor brings back a PO gone since (1.100)', () => {
+    const newer = recordOrders(null, [po(1, { received: 400 })], { company: '999001', now: NOW });
+    // Another tab's older list, written later.
+    const older = { company: '999001', complete: true, now: NOW + 2000, readAt: () => NOW - 1000, listedAt: () => NOW - 1000 };
+    assert.equal(recordOrders(newer, [po(1, { received: 100 })], older), null);
+    assert.equal(recordOrders(newer, [], older), null, 'nor says it gone');
+    const gone = recordOrders(newer, [], { company: '999001', complete: true, now: NOW + DAY });
+    assert.equal(recordOrders(gone, [po(1, { received: 400 })], { company: '999001', now: NOW + 2 * DAY, at: NOW + 3600e3 }), null, 'gone since: not back');
+    // A company not read says nothing of its POs.
+    assert.equal(recordOrders(newer, [], { company: '999001,999002', complete: true, now: NOW + DAY, listedAt: () => 0 }), null);
+    // A row written as read, not as written.
+    assert.equal(ledgerOf(recordOrders(null, [po(2)], { company: '999001', now: NOW + DAY, readAt: () => NOW }))['999001|2'].lastSeen, NOW);
+  });
+
+  it('the full list\'s time is each company\'s own: one due does not move the others (1.100)', () => {
+    const closed = (stored, company, now, at = now) => recordOrders(stored, [], { company, complete: true, lists: 'closed', now, at }) || stored;
+    let stored = closed(closed(null, '999002', NOW - 2 * DAY), '999001', NOW);
+    stored = closed(stored, '999001,999002', NOW + 1000, NOW - DAY);
+    assert.deepEqual([fullListAt(stored, '999001'), fullListAt(stored, '999002')], [NOW, NOW - DAY]);
+  });
+
   it('a PO that complete lists no longer show has left them; listed again, it is back', () => {
     let stored = recordOrders(null, [po(1), po(2, { company: '999002' })], { company: '999001', now: NOW });
     stored = recordOrders(stored, [], { company: '999001', complete: true, now: NOW + DAY });

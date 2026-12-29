@@ -91,8 +91,10 @@ export async function installLastLists(ctx, { origin = '' } = {}) {
     const company = service.scope;
     const orders = service.orders || [];
     const complete = service.ordersComplete === true && (service.receptionListOk === true || service.state.receptions === false);
-    // Kept with the time Talentia's lists were read (service.ordersAt), not the time of this event.
-    const at = service.ordersAt || Date.now();
+    // Kept with the time Talentia's lists were read (service.ordersAt), not the time of this event; a company of the
+    // scope not read yet: not kept.
+    const at = service.ordersAt;
+    if (!at) return;
     const now = [orders, at, complete, service.receptionListOk];
     if (usualSaved.get(company)?.every((v, i) => v === now[i])) return;
     usualSaved.set(company, now);

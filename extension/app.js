@@ -942,13 +942,20 @@ ctx.service.addEventListener('closed', (e) => {
   // `at`: when the list was read (a row updated in it does not read it again).
   const { company, orders, complete, ok, at } = e.detail || {};
   if (!ok || !company) return;
-  store.update(store.KEYS.ledger, (stored) => recordOrders(stored, orders, { company, complete, lists: 'closed', at }) || stored, null).catch(() => {});
+  const readAt = readTimes(orders, at);
+  store.update(store.KEYS.ledger, (stored) => recordOrders(stored, orders, { company, complete, lists: 'closed', at, readAt }) || stored, null).catch(() => {});
 });
 // One PO received in full or closed, read while the full list was not (1.95, TalentiaService.applyRow).
 ctx.service.addEventListener('closed-row', (e) => {
   const row = e.detail;
-  store.update(store.KEYS.ledger, (stored) => recordOrders(stored, [row], { company: row.company, lists: 'closed' }) || stored, null).catch(() => {});
+  const at = ctx.service.rowReadAt(row) || undefined;
+  store.update(store.KEYS.ledger, (stored) => recordOrders(stored, [row], { company: row.company, lists: 'closed', at }) || stored, null).catch(() => {});
 });
+// When each row of `orders` was read, as told now (`listed`: their list's time, else their company's).
+function readTimes(orders, listed) {
+  const times = new Map((orders || []).map((o) => [o, ctx.service.rowReadAt(o, listed)]));
+  return (o) => times.get(o);
+}
 // Its read beginning and ending (1.66: it follows the approved POs after connecting): the pages say it is on its way.
 ctx.service.addEventListener('closed-loading', () => ctx.onOrdersChange?.());
 ctx.service.addEventListener('orders', () => {
@@ -972,7 +979,11 @@ ctx.service.addEventListener('orders', () => {
   if (orders.length || complete) {
     const at = ctx.service.ordersAt || undefined;
     // A PO gone from the lists makes the full list due again (ui/last-lists.js leftSince).
-    ctx.ledgerWrite = store.update(store.KEYS.ledger, (stored) => recordOrders(stored, orders, { company, complete, at }) || stored, null)
+    // Each row, and each company's absences, as old as their own read: a redraw or one company read changes no other.
+    const readAt = readTimes(orders);
+    const listed = new Map(ctx.service.companies.map((c) => [c, ctx.service.listedAtOf(c)]));
+    const listedAt = (c) => listed.get(c) || 0;
+    ctx.ledgerWrite = store.update(store.KEYS.ledger, (stored) => recordOrders(stored, orders, { company, complete, at, readAt, listedAt }) || stored, null)
       .then((ledger) => noteLeft(ctx, company, ledger)).catch(() => {});
   }
 });

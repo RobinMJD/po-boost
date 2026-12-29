@@ -82,6 +82,23 @@ describe('several companies (1.71)', () => {
     assert.deepEqual(service.orders.map((o) => o.number), ['96102']);
   });
 
+  it('one company read again leaves the others\' rows, and the lists, as old as before (1.100)', async (t) => {
+    const { service } = await connected(t, {
+      companyChoices: ['999001', '999002'],
+      orders: [approved({ numeroEngagement: '96102', fkSociete: '999001' }), approved({ numeroEngagement: '96202', fkSociete: '999002' })],
+    });
+    const before = service.ordersAt;
+    const of = (company) => service.orders.find((o) => o.company === company);
+    const read = service.rowReadAt(of('999002'));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    await service.freshOrders('999001');
+    assert.equal(service.ordersAt, before);
+    assert.equal(service.rowReadAt(of('999002')), read);
+    assert.ok(service.rowReadAt(of('999001')) > read);
+    await service.refreshOrders();
+    assert.ok(service.ordersAt > before);
+  });
+
   it('a PO sent in one of the companies listed: that company read again, the others kept', async (t) => {
     const { mock, service } = await connected(t, {
       companyChoices: ['999001', '999002'],

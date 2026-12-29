@@ -87,8 +87,11 @@ const firstReceiptOf = (old, values) => {
 //   'closed'  the receipts function's lists of POs received in full and closed POs (1.65, TalentiaService.closedOrders).
 //             `complete`: read in full, so a PO they showed and no longer show has left them; and when they were last
 //             read in full is kept (`full`, by company: what the Finance pages count is all Talentia shows since).
+// `at`: when the lists were read; `readAt(order)` and `listedAt(company)`: when a row, and a company's lists, were read,
+// where that differs (0: that company's lists not read, nothing said gone). What was read before what the ledger holds is
+// not written (1.100), and a PO's `lastSeen` is when it was read.
 // Returns null when nothing changes (nothing to write).
-export function recordOrders(kept, orders, { company = '', complete = false, now = Date.now(), lists = 'open', at = now } = {}) {
+export function recordOrders(kept, orders, { company = '', complete = false, now = Date.now(), lists = 'open', at = now, readAt = null, listedAt = null } = {}) {
   const stored = upgraded(kept);
   const prev = ledgerOf(stored);
   const pos = { ...prev };
@@ -103,23 +106,27 @@ export function recordOrders(kept, orders, { company = '', complete = false, now
     const key = ledgerKey(values.company, values.number);
     listed.add(key);
     const old = isMap(prev[key]) ? prev[key] : null;
+    const seen = Number(readAt?.(o)) || at;
+    if (old && (Number(old.lastSeen) > seen || Number(old.goneAt) > seen)) continue;
     const firstReceipt = firstReceiptOf(old, values);
-    if (old && !old.goneAt && sameValues(old, values) && (old.firstReceipt ?? '') === firstReceipt && now - (Number(old.lastSeen) || 0) < REFRESH_MS) continue;
-    pos[key] = { ...values, firstReceipt, firstSeen: Number(old?.firstSeen) || now, lastSeen: now, goneAt: null };
+    if (old && !old.goneAt && sameValues(old, values) && (old.firstReceipt ?? '') === firstReceipt && seen - (Number(old.lastSeen) || 0) < REFRESH_MS) continue;
+    pos[key] = { ...values, firstReceipt, firstSeen: Number(old?.firstSeen) || seen, lastSeen: seen, goneAt: null };
     changed = true;
   }
   if (complete && company) {
     for (const [key, e] of Object.entries(prev)) {
-      // A PO seen after this list was read cannot be told gone by it.
-      if (!isMap(e) || !inScope(company, e.company) || e.goneAt || listed.has(key) || !!e.listedAs !== closedLists || Number(e.lastSeen) > at) continue;
-      pos[key] = { ...e, goneAt: at };
+      if (!isMap(e) || !inScope(company, e.company) || e.goneAt || listed.has(key) || !!e.listedAs !== closedLists) continue;
+      // A PO seen after its company's list was read cannot be told gone by it.
+      const read = listedAt ? Number(listedAt(e.company)) : at;
+      if (!read || Number(e.lastSeen) > read) continue;
+      pos[key] = { ...e, goneAt: read };
       changed = true;
     }
     // Read again at each Refresh, and as PO Boost connects or a page opens once 6 hours old (1.66): written again at most
-    // every REFRESH_MS, not each time.
+    // every REFRESH_MS, not each time, and no company's time ever goes back.
     const each = scopeCompanies(company);
     if (closedLists && each.some((c) => !(at - (Number(full[c]) || 0) < REFRESH_MS))) {
-      full = { ...full, ...Object.fromEntries(each.map((c) => [c, at])) };
+      full = { ...full, ...Object.fromEntries(each.map((c) => [c, Math.max(Number(full[c]) || 0, at)])) };
       cut = cut.filter((c) => !each.includes(c));
       changed = true;
     }
