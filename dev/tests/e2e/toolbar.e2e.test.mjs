@@ -117,6 +117,32 @@ test('nothing of the toolbar over its neighbour or cut at the right, on the tabs
   }
 });
 
+test('Purchase orders\' tabs keep their place from one to the next, whatever the actions beside them (1.98)', { timeout: 120000 }, async () => {
+  const places = () => app.evaluate(() => [...document.querySelectorAll('.stage-tabs button')].map((b) => {
+    const r = b.getBoundingClientRect();
+    return [r.left, r.top + window.scrollY];
+  }));
+  await app.getByTestId('nav-orders').click();
+  for (const lang of ['fr', 'en']) {
+    await app.getByTestId(`lang-${lang}`).click();
+    for (const width of [600, 1280, 1440, 1720]) {
+      await app.setViewportSize({ width, height: 1000 });
+      await app.waitForFunction((w) => window.innerWidth === w, width);
+      let first = null;
+      for (const tab of ['active', 'drafts', 'closed', 'all']) {
+        await app.getByTestId(`stage-${tab}`).click();
+        if (tab === 'active') await app.getByTestId('orders-receive-month').waitFor();
+        else await app.getByTestId('orders-receive-month').waitFor({ state: 'hidden' });
+        await app.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        const now = await places();
+        first ||= now;
+        const moved = Math.max(...now.flatMap(([x, y], i) => [Math.abs(x - first[i][0]), Math.abs(y - first[i][1])]));
+        assert.ok(moved <= 1.5, `${lang}, ${width} px: ${tab} moves the tabs by ${moved} px`);
+      }
+    }
+  }
+});
+
 test('wide screens (1.86.1): lists take all the width, a PO list of many columns fits; settings keep a reading width; a PO wider', async () => {
   await app.evaluate(() => window.__poBoost.saveSettings({ columns: { all: ['number', 'description', 'supplier', 'amount', 'date', 'status', 'received', 'remaining', 'invoiced'] } }));
   const widthOf = () => app.evaluate(() => {

@@ -104,7 +104,8 @@ test('the demo: made-up purchase orders from the built-in copy of Talentia and V
   assert.equal(await app.locator('.orders-head [data-testid="plan-import"]').count(), 1);
   // The demo service's sample receipt plan (1.69, 1.74): its chips, and a PO the lists do not show.
   await app.getByTestId('plan-banner').getByTestId('plan-not-found').waitFor({ timeout: 30000 });
-  assert.equal(await table.locator('tr[data-po="90100"]').getByTestId('plan-chip').innerText(), '8 days approved (Demo consumption tracker)');
+  assert.equal(await table.locator('tr[data-po="90100"]').getByTestId('plan-chip').innerText(), '8 days approved');
+  assert.match(await table.locator('tr[data-po="90100"] [data-testid="plan-chip"]').evaluate((e) => e.title || e.dataset.tip || ''), /^From Demo consumption tracker/);
   // Receive this month opens the plan's review first (1.74): every state of it; this month's screen one click away.
   await app.getByTestId('orders-receive-month').click();
   const planReview = app.getByTestId('review-dialog');
