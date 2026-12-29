@@ -4,6 +4,8 @@ import {
   paymentNumber, paymentDate, parsePaymentRows, mergePayments, savedRows, invoiceState, totalsByCurrency, invoicesToCheck, supplierDelays, budgetInvoices,
   companiesByPo, invoiceMatch,
 } from '../../../extension/lib/vdoc/payments.js';
+import { coverageText } from '../../../extension/ui/payments.js';
+import { todayIso } from '../../../extension/lib/format.js';
 
 const ORIGIN = 'https://vdoc.example.test';
 const SOURCE = {
@@ -55,8 +57,12 @@ describe("VDoc's invoice payments", () => {
     const first = mergePayments(null, [row({ fy: '2025', number: 'INV-TEST-0' })], 1000, 't');
     const next = mergePayments(first, [row()], 2000, 't');
     const saved = savedRows(next);
-    assert.deepEqual(saved.map((r) => [r.number, r.stale]).sort(), [['INV-TEST-0', true], ['INV-TEST-1', false]]);
+    assert.deepEqual(saved.map((r) => [r.number, r.stale, r.readAt]).sort(), [['INV-TEST-0', true, 1000], ['INV-TEST-1', false, 2000]]);
     assert.deepEqual(savedRows(mergePayments(next, [row()], 3000, 'other table')).map((r) => r.number), ['INV-TEST-1']);
+    // Each year's own read date is said, not the last one for all of them.
+    const at = (ts) => new Date(ts).toTimeString().slice(0, 5);
+    const later = [{ ...saved[0], readAt: 60e3 }, { ...saved[1], readAt: 3600e3 }];
+    assert.equal(coverageText({ rows: later, readAt: 3600e3 }), `VDoc’s list: fiscal year 2025 read ${todayIso(new Date(60e3))} ${at(60e3)}; fiscal year 2026 read ${todayIso(new Date(3600e3))} ${at(3600e3)}.`);
   });
 
   it('gives each invoice one state', () => {

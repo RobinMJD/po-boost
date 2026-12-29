@@ -146,9 +146,13 @@ export function mergePayments(saved, rows, at, table) {
   return { table, readAt: at, years: Object.fromEntries(kept.map(([fy, y]) => [fy, { at: y.at, rows: y.rows.slice(0, MAX_ROWS) }])) };
 }
 
-// The kept invoices, each marked `stale` when the last read no longer had its fiscal year.
+// The kept invoices, each with when it was last read (`readAt`) and `stale` when the last read did not have it.
 export function savedRows(saved) {
-  return Object.values(saved?.years || {}).flatMap((y) => (y.rows || []).map((r) => ({ ...r, stale: y.at !== saved.readAt })));
+  return Object.values(saved?.years || {}).flatMap((y) => (y.rows || []).map((r) => {
+    const readAt = r.at ?? y.at;
+    const { at: _at, ...row } = r;
+    return { ...row, readAt, stale: readAt !== saved.readAt };
+  }));
 }
 
 const daysBetween = (from, to) => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86400000);

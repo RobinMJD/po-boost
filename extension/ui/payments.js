@@ -52,12 +52,16 @@ export function invoiceLink(ctx, row) {
   }, label);
 }
 
-// What a figure covers: the fiscal years of the rows it is made of, and when VDoc's table was last read.
+// What a figure covers: the fiscal years of the rows it is made of, and when VDoc's table was last read for each.
 export function coverageText({ rows, readAt }) {
-  const years = [...new Set((rows || []).map((r) => r.fy).filter(Boolean))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
-  const at = readAt ? stamp(readAt) : '—';
-  if (!years.length) return t('pay.coverage.none', { at });
-  return t(years.length > 1 ? 'pay.coverage.years' : 'pay.coverage', { years: years.join(', '), at });
+  const dates = new Map();
+  for (const r of rows || []) if (r.fy) dates.set(r.fy, Math.min(dates.get(r.fy) ?? Infinity, r.readAt || readAt || 0));
+  const years = [...dates.keys()].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  const when = (ts) => (ts ? stamp(ts) : '—');
+  if (!years.length) return t('pay.coverage.none', { at: when(readAt) });
+  const each = years.map((y) => when(dates.get(y)));
+  if (new Set(each).size === 1) return t(years.length > 1 ? 'pay.coverage.years' : 'pay.coverage', { years: years.join(', '), at: each[0] });
+  return t('pay.coverage.each', { list: years.map((year, i) => t('pay.coverage.year', { year, at: each[i] })).join('; ') });
 }
 
 // The invoices for one page: what was read before at once, then VDoc's table (its kept copy when recent; `force` reads
