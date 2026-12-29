@@ -170,7 +170,7 @@ export function compactPeople(value, now = Date.now()) {
   return Object.fromEntries(kept.sort((a, b) => b[1].at - a[1].at).slice(0, MAX_PEOPLE));
 }
 
-// The names VDoc gives for sure: a PO's "Créateur de la commande" (`approvalOf(number)?.creator`, "First LAST") is its
+// The names VDoc gives for sure: a PO's "Créateur de la commande" (`approvalOf(number, company)?.creator`, "First LAST") is its
 // requester's only when Talentia says its creator is its requester (createdBy, in capitals, is fkDemandeur). Approvers and
 // everyone else: never matched. → sightings for withPeople.
 export function vdocCreatorNames(orders, approvalOf) {
@@ -179,7 +179,7 @@ export function vdocCreatorNames(orders, approvalOf) {
   for (const o of orders || []) {
     const login = loginKey(o?.requester);
     if (!login || seen.has(login) || loginKey(o?.createdBy) !== login) continue;
-    const creator = cleanName(approvalOf(o.number)?.creator);
+    const creator = cleanName(approvalOf(o.number, o.company)?.creator);
     if (!creator) continue;
     seen.add(login);
     out.push({ login, name: creator, source: 'vdoc', order: 'firstLast' });

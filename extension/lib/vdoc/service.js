@@ -44,14 +44,33 @@ export function waitingFromDocument(doc) {
 // PO with the row they were read for (`rowKey`): the step only holds while the row is the same, the circuit stays.
 export const rowKey = (row) => `${row.state}|${row.waitingFor.join(', ')}`;
 
+// A company's numeric code as VDoc writes it ("999100 - ACME") or as Talentia does; '' when it gives none.
+export function companyCode(text) {
+  const code = String(text ?? '').split(' - ')[0].trim();
+  return /^\d+$/.test(code) ? String(Number(code)) : '';
+}
+
+// The PO numbers `orders` give in several companies.
+export function sharedNumbers(orders) {
+  const company = new Map();
+  const shared = new Set();
+  for (const o of orders || []) {
+    const [po, of] = [String(o?.number || ''), String(o?.company || '')];
+    if (!po || !of) continue;
+    if (!company.has(po)) company.set(po, of);
+    else if (company.get(po) !== of) shared.add(po);
+  }
+  return shared;
+}
+
 // `creator`: VDoc's "Créateur de la commande" ("First LAST"; lib/people.js matches it to a login only when certain, 1.66).
 const fromRow = (row, known) => ({
   poNumber: row.poNumber, docId: row.docId, state: row.state, step: known?.rowKey === rowKey(row) ? known.step || '' : '',
-  waitingFor: row.waitingFor, directReport: row.directReport, approvers: known?.approvers || [], source: 'list', at: Date.now(), creator: row.creator || '',
+  company: companyCode(row.company), waitingFor: row.waitingFor, directReport: row.directReport, approvers: known?.approvers || [], source: 'list', at: Date.now(), creator: row.creator || '',
 });
 
 const fromDocument = (doc, docId, directReport = '') => ({
-  poNumber: doc.poNumber, docId, state: doc.state, step: doc.step, waitingFor: waitingFromDocument(doc), directReport,
+  poNumber: doc.poNumber, docId, company: companyCode(doc.details?.company), state: doc.state, step: doc.step, waitingFor: waitingFromDocument(doc), directReport,
   approvers: doc.approvers, source: 'document', at: Date.now(), creator: doc.details?.creator || '',
 });
 
@@ -69,9 +88,8 @@ const statusOf = (err) => (err?.kind === ErrorKind.SIGNED_OUT ? 'signed_out'
 // ("999100 - ACME" on the page).
 function isPageOf(doc, po, company) {
   if (!doc?.ok || doc.poNumber !== po) return false;
-  const theirs = String(doc.details?.company || '').split(' - ')[0].trim();
-  const mine = String(company || '').trim();
-  return !(/^\d+$/.test(theirs) && /^\d+$/.test(mine) && Number(theirs) !== Number(mine));
+  const [theirs, mine] = [companyCode(doc.details?.company), companyCode(company)];
+  return !(theirs && mine && theirs !== mine);
 }
 
 const unexpectedPage = () => ({ status: 'unavailable', found: false, message: 'VDoc did not show this PO as expected.', i18n: { key: 'err.vdocPo' } });
@@ -106,6 +124,11 @@ export class VdocService extends EventTarget {
     this.kept = kept;
     this.state = { status: 'idle', at: 0, message: '', user: '', categories: [], partial: false };
     this.approvals = new Map();
+    // The same PO number in another company, as VDoc's list shows it (1.98): number → entries.
+    this.twins = new Map();
+    // Whether a PO number is one of several companies' in Talentia's lists (set by the app): an approval VDoc gives no
+    // company for is then nobody's.
+    this.isShared = () => false;
     this.asked = new Set();
     this.lastAsked = [];
     this.pending = new Set();
@@ -118,8 +141,16 @@ export class VdocService extends EventTarget {
     this.lastDocs = new Map();
   }
 
-  approval(poNumber) {
-    return this.approvals.get(String(poNumber)) || null;
+  // The approval of PO `poNumber` of `company`: never another company's PO of the same number (1.98), null when it cannot
+  // be told.
+  approval(poNumber, company = '') {
+    const po = String(poNumber);
+    const all = [this.approvals.get(po), ...(this.twins.get(po) || [])].filter(Boolean);
+    const mine = companyCode(company);
+    const own = mine ? all.find((a) => a.company === mine) : null;
+    if (own) return own;
+    if (all.length !== 1 || (mine && all[0].company) || this.isShared(po)) return null;
+    return all[0];
   }
 
   isMe(name) {
@@ -213,12 +244,23 @@ export class VdocService extends EventTarget {
       const updates = {};
       const remember = (po, entry) => { known[po] = entry; updates[po] = entry; };
       const next = new Map();
-      const rows = new Map(list.rows.map((row) => [row.poNumber, row]));
+      // The same number in several companies: the row of the document remembered for it, else the last; the others apart.
+      const rows = new Map();
       for (const row of list.rows) {
-        next.set(row.poNumber, fromRow(row, known[row.poNumber]));
-        const k = known[row.poNumber];
+        const now = rows.get(row.poNumber);
+        if (!now || !now.docId || now.docId !== known[row.poNumber]?.docId || now.company === row.company) rows.set(row.poNumber, row);
+      }
+      const twins = new Map();
+      for (const row of list.rows) {
+        if (rows.get(row.poNumber).company !== row.company) twins.set(row.poNumber, [...(twins.get(row.poNumber) || []), fromRow(row, null)]);
+      }
+      for (const row of rows.values()) {
+        let k = known[row.poNumber];
+        // Remembered for another company's PO of the same number: its step and circuit are not this one's.
+        if (k?.company && companyCode(row.company) && k.company !== companyCode(row.company)) k = null;
+        next.set(row.poNumber, fromRow(row, k));
         if (row.docId && (k?.docId !== row.docId || k.state !== row.state || !(Date.now() - (Number(k.at) || 0) < RECALL_MS))) {
-          remember(row.poNumber, { ...k, docId: row.docId, state: row.state, at: Date.now() });
+          remember(row.poNumber, { ...k, docId: row.docId, state: row.state, company: companyCode(row.company), at: Date.now() });
         }
       }
       // A task names its PO's document: an asked PO the list does not show can be followed through it.
@@ -266,16 +308,18 @@ export class VdocService extends EventTarget {
           && (!prev.task || !tasks || taskOf.has(String(prev.docId)))) next.set(po, prev);
       }
       for (const [po, entry] of next) next.set(po, withTask(entry, taskOf.get(String(entry.docId)), user));
+      for (const [po, others] of twins) twins.set(po, others.map((entry) => withTask(entry, taskOf.get(String(entry.docId)), user)));
       // A final PO that is not listed shows its last known state.
       for (const po of this.asked) {
         if (!next.has(po) && isFinalVdocState(known[po]?.state)) {
           next.set(po, {
-            poNumber: po, docId: known[po].docId, state: known[po].state, step: '', waitingFor: [], directReport: '',
+            poNumber: po, docId: known[po].docId, company: known[po].company || '', state: known[po].state, step: '', waitingFor: [], directReport: '',
             approvers: known[po].approvers || [], source: 'known', at: known[po].at,
           });
         }
       }
       this.approvals = next;
+      this.twins = twins;
       this.readAt = Date.now();
       const all = list.categories.some((c) => c.selected && /^tous$/i.test(c.label));
       const hidden = !all && list.categories.some((c) => !c.selected && !/^tous$/i.test(c.label) && c.count > 0);
@@ -338,15 +382,17 @@ export class VdocService extends EventTarget {
     if (!page.found) return page;
     const { doc, docId } = page;
     // Who it waits for: VDoc's own list column when it describes this same state, else the approver of the step.
-    const listed = this.approvals.get(po);
+    const listed = this.approval(po, company);
     const fromList = listed?.source === 'list' && listed.state === doc.state && listed.waitingFor.length > 0;
     // The user's task as the last read found it, while the PO is still in the state it was found in.
     const task = listed?.docId === docId && listed.state === doc.state ? listed.task : null;
     const entry = withTask({ ...fromDocument(doc, docId, listed?.directReport), waitingFor: fromList ? listed.waitingFor : waitingFromDocument(doc), source: fromList ? 'list' : 'document' },
       task, this.state.user || doc.user);
+    const other = this.approvals.get(po);
     this.approvals.set(po, entry);
+    this.twins.set(po, [...(this.twins.get(po) || []), ...(other?.company && entry.company && other.company !== entry.company ? [other] : [])].filter((a) => a.docId !== docId));
     const prev = (await this.known.get().catch(() => ({})))[po];
-    await this.known.merge({ [po]: { ...prev, docId, state: doc.state, step: doc.step, approvers: doc.approvers, at: Date.now() } }).catch(() => {});
+    await this.known.merge({ [po]: { ...prev, docId, company: entry.company, state: doc.state, step: doc.step, approvers: doc.approvers, at: Date.now() } }).catch(() => {});
     this.changed(doc.user && !this.state.user ? { user: doc.user } : null);
     return {
       status: 'ok', found: true, docId, doc, url: this.documentUrl(docId), taskUrl: this.taskUrl(entry.task, docId),
@@ -369,7 +415,7 @@ export class VdocService extends EventTarget {
     if (!page.found) return page.status === 'ok' ? { status: 'not_found', partial: !!page.partial, invoices: !!page.invoices } : page;
     const { doc, docId } = page;
     const prev = (await this.known.get().catch(() => ({})))[po];
-    await this.known.merge({ [po]: { ...prev, docId, state: doc.state, at: Date.now() } }).catch(() => {});
+    await this.known.merge({ [po]: { ...(prev?.docId === docId ? prev : null), docId, company: companyCode(doc.details?.company), state: doc.state, at: Date.now() } }).catch(() => {});
     const url = doc.pdf ? this.fileUrl(doc.pdf.key) : null;
     return url ? { status: 'ok', url, name: doc.pdf.name } : { status: 'no_pdf' };
   }
@@ -381,8 +427,8 @@ export class VdocService extends EventTarget {
   }
 
   // PO → its VDoc document: as this session saw it, else as remembered.
-  async docIdOf(po) {
-    return this.approvals.get(po)?.docId || (await this.known.get().catch(() => ({})))[po]?.docId || null;
+  async docIdOf(po, company = '') {
+    return (this.approval(po, company) || this.approvals.get(po))?.docId || (await this.known.get().catch(() => ({})))[po]?.docId || null;
   }
 
   // The PO's page in VDoc, checked to be this PO's: the document remembered for it, else found by a read of the lists
@@ -390,7 +436,7 @@ export class VdocService extends EventTarget {
   // remembered one that turns out to be another's is forgotten and looked for again.
   //   { status: 'ok', found: true, docId, doc } | { status, found: false, partial?, invoices?, message? }
   async findPage(po, company, { always = false } = {}) {
-    const remembered = await this.docIdOf(po);
+    const remembered = await this.docIdOf(po, company);
     if (remembered) {
       // Asked from here on; a PO never asked is looked for by a read of its own (1.64.1: asked first, the read would have
       // found nothing new to read).
@@ -409,7 +455,7 @@ export class VdocService extends EventTarget {
     const since = Date.now();
     await this.refresh({ poNumbers: [po], force: !!remembered, always });
     if (this.state.status !== 'ok') return { status: this.state.status, found: false, message: this.state.message, i18n: this.state.i18n || null };
-    const docId = await this.docIdOf(po);
+    const docId = await this.docIdOf(po, company);
     // VDoc's list may still name the page that was not this PO's.
     if (docId && docId !== remembered) {
       const read = this.lastDocs.get(String(docId));
@@ -483,6 +529,7 @@ export function pruneKnown(known) {
     .filter(([po, v]) => /^\d+$/.test(po) && /^\d+$/.test(String(v?.docId ?? '')) && now - (Number(v.at) || 0) < KEEP_MS)
     .map(([po, v]) => {
       const entry = { docId: String(v.docId), state: text(v.state, 200) || '', at: Number(v.at) };
+      if (companyCode(v.company)) entry.company = companyCode(v.company);
       if (typeof v.step === 'string') entry.step = text(v.step, 200);
       if (typeof v.rowKey === 'string') entry.rowKey = text(v.rowKey, 600);
       if (Number(v.docAt) > 0) entry.docAt = Number(v.docAt);

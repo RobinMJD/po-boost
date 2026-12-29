@@ -74,7 +74,7 @@ export function teamEntries(ctx, local, { scope = 'all', dept = '' } = {}) {
     const sent = byOrder.get(o) || null;
     return {
       order: o, sent, life: lifeOf(ctx, { order: o, sent, period: savedPeriodOf(local.periods, o) }), owner: namedOwner(ownerOf(o, owners)),
-      approval: ctx.vdoc?.enabled ? ctx.vdoc.approval(o.number) : null,
+      approval: ctx.vdoc?.enabled ? ctx.vdoc.approval(o.number, o.company) : null,
     };
   });
 }

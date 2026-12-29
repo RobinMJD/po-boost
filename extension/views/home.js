@@ -164,7 +164,7 @@ export function renderHome(ctx, root) {
       // Everyone's, each PO under its owner (lib/owner.js), once the approved POs are there (1.66).
       if (monitors(role) && receiptsKnown) {
         const owners = ownersOf(ctx);
-        figures = monitorFigures(lives.map(({ o, life }) => ({ order: o, life, owner: ownerOf(o, owners), approval: ctx.vdoc?.enabled ? ctx.vdoc.approval(o.number) : null })), {
+        figures = monitorFigures(lives.map(({ o, life }) => ({ order: o, life, owner: ownerOf(o, owners), approval: ctx.vdoc?.enabled ? ctx.vdoc.approval(o.number, o.company) : null })), {
           today: todayIso(), receiptDue: receiptDueOf(ctx.settings), validationDay: validationDayOf(ctx.settings),
         });
       }

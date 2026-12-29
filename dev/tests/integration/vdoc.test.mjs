@@ -4,7 +4,7 @@ import { describe, it, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { startMockTalentia } from '../../mock-talentia/server.mjs';
 import { createCookieFetch } from '../helpers/cookie-fetch.mjs';
-import { VdocService, pruneKnown } from '../../../extension/lib/vdoc/service.js';
+import { VdocService, pruneKnown, sharedNumbers } from '../../../extension/lib/vdoc/service.js';
 import { VDOC_STATES, MAIL_STEP } from '../../mock-talentia/vdoc.mjs';
 import { setVdocSettings } from '../../../extension/lib/vdoc/settings.js';
 import { mockOrganization } from '../../mock-talentia/organization.mjs';
@@ -61,6 +61,37 @@ describe('VdocService', () => {
     assert.ok(reqs.length >= 1);
     assert.ok(reqs.every((r) => r.method === 'GET' && r.path.startsWith('/vdoc/easysite/workplace/applications/')), JSON.stringify(reqs.map((r) => r.path)));
     assert.equal(vdoc.isMe('DOE John'), true);
+  });
+
+  it('one PO number in two companies: each its own approval, and none when VDoc does not say whose it is (1.98)', async () => {
+    mock.setScenario({ orders: [
+      { numeroEngagement: '96001', fkSociete: '999001', statusEngagement: '8' }, { numeroEngagement: '96001', fkSociete: '999002', statusEngagement: '8' },
+      { numeroEngagement: '96004', fkSociete: '999001', statusEngagement: '8' },
+    ] });
+    const [one, two] = ['999001', '999002'].map((c) => mock.state.orders.find((o) => o.raw.numeroEngagement === '96001' && o.raw.fkSociete === c));
+    one.vdoc = { waitingFor: ['Jane ROE'] };
+    two.vdoc = { waitingFor: ['Max POE'] };
+    const { vdoc, known } = makeService();
+    await vdoc.refresh({ poNumbers: ['96001', '96004'] });
+    const seen = (v) => ['999001', '999002', '999003', ''].map((c) => v.approval('96001', c)?.waitingFor[0] ?? null);
+    assert.deepEqual(seen(vdoc), ['Jane ROE', 'Max POE', null, null]);
+    assert.notEqual(one.docId, two.docId);
+    for (const [c, o] of [['999001', one], ['999002', two], ['999001', one]]) {
+      const got = await vdoc.details('96001', { company: c });
+      assert.deepEqual([got.found, got.docId], [true, o.docId], c);
+      assert.deepEqual(seen(vdoc), ['Jane ROE', 'Max POE', null, null]);
+    }
+    assert.equal(vdoc.approval('96004', '999002'), null, 'another company\'s');
+    // Remembered without its company, as before 1.98: shown unless the number is known in several companies.
+    const old = memoryKnown({ 97001: { docId: '5', state: 'Mail Commande envoyé', at: Date.now() } });
+    const before = makeService(old).vdoc;
+    await before.refresh({ poNumbers: ['97001'] });
+    assert.equal(before.approval('97001', '999001')?.state, 'Mail Commande envoyé');
+    const shared = sharedNumbers([{ number: '97001', company: '999001' }, { number: '97001', company: '999002' }, { number: '5', company: '999001' }, { number: '5', company: '999001' }]);
+    assert.deepEqual([...shared], ['97001']);
+    before.isShared = (po) => shared.has(po);
+    assert.equal(before.approval('97001', '999001'), null);
+    assert.equal(known.peek()['96001'].company, '999001');
   });
 
   it('follows a PO VDoc no longer lists through its own page, and does not read a sent one again', async () => {

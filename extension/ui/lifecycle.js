@@ -41,7 +41,7 @@ export const dayMonth = (iso) => dates({ day: 'numeric', month: 'short' }).forma
 // period is used).
 export function lifeOf(ctx, { order = null, sent = null, history = null, compared = 'full', period = null } = {}) {
   const vdoc = ctx.vdoc?.enabled ? ctx.vdoc : null;
-  const approval = order && vdoc ? vdoc.approval(order.number) : null;
+  const approval = order && vdoc ? vdoc.approval(order.number, order.company) : null;
   const status = !vdoc || !order || (order.mine === false && !approval) ? 'disabled' : vdoc.state.status;
   return poLifecycle({
     order, sent, approval, history, compared, vdoc: status, isMe: (name) => !!vdoc?.isMe(name),
@@ -243,7 +243,7 @@ const daysSince = (at) => (at?.ts ? Math.floor((Date.now() - at.ts) / DAY_MS) : 
 // Where the approval stands, in words, for the approval cell's tooltip: VDoc's own words, then each level with its
 // approver and where it stands.
 function approvalTip(ctx, life, src) {
-  const approval = src.order && ctx.vdoc?.enabled ? ctx.vdoc.approval(src.order.number) : null;
+  const approval = src.order && ctx.vdoc?.enabled ? ctx.vdoc.approval(src.order.number, src.order.company) : null;
   const lines = [];
   if (approval?.state) lines.push(t('lc.vdocState', { state: [approval.state, approval.step && approval.step !== approval.state ? approval.step : ''].filter(Boolean).join(' · ') }));
   for (const l of life.byId?.approval?.levels || []) {
@@ -275,7 +275,7 @@ function fillApproval(ctx, el) {
   }
   const step = life.phase === 'approval' ? life.byId.approval : null;
   if (life.who.length) {
-    const approval = src.order && ctx.vdoc?.enabled ? ctx.vdoc.approval(src.order.number) : null;
+    const approval = src.order && ctx.vdoc?.enabled ? ctx.vdoc.approval(src.order.number, src.order.company) : null;
     const stale = approval && ['signed_out', 'unavailable', 'error'].includes(ctx.vdoc.state.status);
     const days = daysSince(step?.since);
     parts.push(h('div', { class: `lc-who${life.me ? ' me' : ''}${stale ? ' stale' : ''}`, 'data-testid': 'lc-who', title: stale ? t('lc.asOf', { time: timeOf(approval.at) }) : null },
@@ -363,7 +363,7 @@ function fillCell(ctx, el) {
   markCell(el, life);
   // When the pointer rests on it (ui/tooltip.js), what matters at the PO's stage: its approval levels until the supplier
   // has it, then what this month's receipt state means. Screen readers get it with the cell's text.
-  const approval = src.order && ctx.vdoc?.enabled ? ctx.vdoc.approval(src.order.number) : null;
+  const approval = src.order && ctx.vdoc?.enabled ? ctx.vdoc.approval(src.order.number, src.order.company) : null;
   const tip = stateTip(el, life, src.order && stageOf(life) === 'approval' ? approvalTip(ctx, life, src) : null);
   const parts = [cellTitle(life, tip.replace(/\n/g, '. '))];
   if (src.order) parts.push(progressBar(life));
