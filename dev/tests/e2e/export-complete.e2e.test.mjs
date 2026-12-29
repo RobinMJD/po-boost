@@ -204,7 +204,11 @@ test('a ledger an earlier version cut to 12,000 POs, saying its full list was re
     const pos = Object.entries(all).filter(([k]) => /^poLedger:\d+$/.test(k)).flatMap(([, v]) => Object.values(v));
     return { back: pos.filter((e) => e.company === '999002' && e.listedAs && !e.goneAt).length, total: pos.length, cut: all['poLedger:meta'].cut || [], full: Object.keys(all['poLedger:meta'].full || {}) };
   });
-  await until(async () => (await kept()).full.length === 3, { what: 'read in full again', timeout: 90000 });
+  // The data set says "read in full" until PO Boost writes the ledger again (the clean-up no longer does before the first screen).
+  await until(async () => {
+    const { back, full } = await kept();
+    return back === 65 && full.length === 3;
+  }, { what: 'read in full again', timeout: 90000 });
   const now = await kept();
   assert.ok(mock.state.requests.length > before);
   assert.equal(now.back, 65, 'every PO of 999002 received in full or closed is back');
