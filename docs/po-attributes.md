@@ -22,7 +22,7 @@ Géré par PO Boost : modifiez-les depuis PO Boost. / Managed by PO Boost: chang
 - A line is `Name in French / Name in English [key, kind] : value`; a name that is the same in both languages is written once. Keys of attributes added by a user start with `x-`.
 - *Set by*: who last changed the attributes (name and Talentia code) and the day, as `yyyy-MM-dd`.
 - The last line: the part and how many there are (`1/1`), the set's id (when it was written, plus random characters), and the signature.
-- The signature: HMAC-SHA256 with a key built into PO Boost, over the PO (company, number) and everything the text says; 18 bytes, base64url. PO Boost's code is public, and so is the key: it tells a text PO Boost wrote from one edited by hand or copied to another PO. It does not prove who wrote it.
+- The signature: HMAC-SHA256 with a key built into PO Boost, over the PO (company, number) and everything the text says; 18 bytes, base64url. PO Boost's code is public, and so is the key: it tells a text PO Boost wrote from one edited by hand or copied to another PO. It does not prove who wrote it. A line added by hand, before or after PO Boost's own, also makes it unverified: that line is shown, and the text is replaced only when the user agrees.
 
 ### Values
 

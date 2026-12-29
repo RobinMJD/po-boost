@@ -11,6 +11,7 @@ import { ledgerOf } from '../lib/ledger.js';
 import { closedStateOf, closedParams } from '../lib/stages.js';
 import { chainOf, linkState, refOf, refKey, MAX_LINKS } from '../lib/po-links.js';
 import { poKey } from '../lib/po-key.js';
+import { askByHand } from './text-by-hand.js';
 
 // What PO Boost knows of a PO: Talentia's lists now, else the ledger (what they said once), else nothing but its number.
 function infoOf(ctx, ref, ledger) {
@@ -86,10 +87,32 @@ export function linksPanel(ctx, order, { onCount = null, onOpen = null } = {}) {
     el.replaceChildren(...[
       h('div', { class: 'lk-head' }, h('p', { class: 'help' }, t('lk.text')),
         h('button', { type: 'button', class: 'btn sm primary', 'data-testid': 'lk-add', onclick: () => linkDialog(ctx, me, { onDone: render }) }, icon('plus', { size: 14 }), t('lk.add'))),
-      waiting ? h('div', { class: 'banner info', 'data-testid': 'lk-waiting' }, icon('clock'),
-        h('div', { class: 'grow' }, t(waiting.refusedAt ? 'lk.waitingRefused' : 'lk.waiting', { po: me.number }), waiting.error ? h('div', { class: 'muted' }, t(`lk.why.${['notesNone', 'partial'].includes(waiting.error) ? waiting.error : 'other'}`)) : null)) : null,
+      waiting ? waitingBanner(waiting) : null,
       section('previous'), section('next'),
     ].filter(Boolean));
+  }
+
+  function waitingBanner(w) {
+    const state = w.error === 'byHand' ? 'byHand' : w.unknownAt ? 'unknown' : w.refusedAt ? 'refused' : '';
+    const text = { byHand: 'lk.waitingByHand', unknown: 'lk.waitingUnknown', refused: 'lk.waitingRefused' }[state] || 'lk.waiting';
+    const asks = ['byHand', 'unknown'].includes(state);
+    return h('div', { class: `banner ${asks ? 'warn' : 'info'}`, 'data-testid': 'lk-waiting', 'data-state': state || 'waiting' }, icon(asks ? 'alert' : 'clock'),
+      h('div', { class: 'grow' }, t(text, { po: me.number }), w.error && !asks ? h('div', { class: 'muted' }, t(`lk.why.${['notesNone', 'partial'].includes(w.error) ? w.error : 'other'}`)) : null),
+      asks ? h('button', { type: 'button', class: 'btn sm', 'data-testid': 'lk-write-now', onclick: busyClick(writeNow) }, t(state === 'byHand' ? 'lk.replace' : 'lk.sendAgain')) : null);
+  }
+  // Its text read again, then written because the user asked: again after a lost answer, or in place of one changed by hand.
+  async function writeNow() {
+    try {
+      let out = await ctx.links.writeNow(me);
+      for (let hand; out === 'waiting' && (hand = ctx.links.byHand(me));) {
+        if (!(await askByHand({ po: me.number, lines: hand.lines })) || disposed) return;
+        out = await ctx.links.writeNow(me, { accept: hand.text });
+      }
+      if (['written', 'unchanged'].includes(out)) toast(t('lk.writtenToast', { po: me.number }));
+      else toast(t(out === 'unknown' ? 'lk.waitingUnknown' : out === 'refused' ? 'lk.waitingRefused' : 'lk.why.other', { po: me.number }), 'bad', 9000);
+    } catch (err) {
+      toast(errorText(err), 'bad', 9000);
+    }
   }
 
   async function removeLink(item, side) {

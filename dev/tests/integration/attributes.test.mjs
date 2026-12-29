@@ -90,6 +90,22 @@ describe('attributes in Talentia', () => {
     assert.equal(attributes.of(order()).state, 'ok');
   });
 
+  it('with a line someone added are never saved over without asking, wherever it is (1.98)', async (t) => {
+    const mock = await mockWith(t);
+    const { attributes, order } = await person(mock, 'jdoe');
+    await attributes.change(order(), ch({ team: 'Alpha' }));
+    texts(mock)[0].textAttachment += '\r\nMind the gap';
+    await assert.rejects(attributes.change(order(), ch({ team: 'Beta' }), { base: { team: 'Alpha' } }), code('unsure'));
+    const hand = attributes.byHand(order());
+    assert.deepEqual(hand.lines, ['Mind the gap']);
+    // Changed again since it was shown: asked again.
+    texts(mock)[0].textAttachment += '\r\nReally';
+    await assert.rejects(attributes.change(order(), ch({ team: 'Beta' }), { base: { team: 'Alpha' }, accept: hand.texts }), code('unsure'));
+    assert.match(texts(mock)[0].textAttachment, /Alpha[^]*Mind the gap\r\nReally$/);
+    assert.equal((await attributes.change(order(), ch({ team: 'Beta' }), { base: { team: 'Alpha' }, accept: attributes.byHand(order()).texts })).state, 'saved');
+    assert.deepEqual([texts(mock).length, attributes.of(order()).state], [1, 'ok']);
+  });
+
   it('refused half way: what was there stays, the new texts taken back', async (t) => {
     const mock = await mockWith(t);
     const { attributes, order, service } = await person(mock, 'jdoe');

@@ -80,6 +80,52 @@ describe('linked POs in Talentia', () => {
     assert.deepEqual(linkState(links.graph.get('999001|97411>999001|97412')), { state: 'both' });
   });
 
+  it('never replaces a links text someone added a line to without asking (1.98)', async (t) => {
+    const { mock, links } = await connected(t, [approved('97431'), approved('97432'), approved('97433')]);
+    await links.link(ref('97431'), ref('97432'));
+    await links.flush();
+    const kept = textsOf(mock, '97431').find((x) => x.name === LINKS_TITLE);
+    kept.textAttachment += '\r\nAsk Jane';
+    await links.link(ref('97431'), ref('97433'));
+    await links.flush();
+    assert.match(linkText(mock, '97431'), /Next : 97432\r\n[^]*Ask Jane$/);
+    assert.equal(links.waiting(ref('97431')).error, 'byHand');
+    const hand = links.byHand(ref('97431'));
+    assert.deepEqual(hand.lines, ['Ask Jane']);
+    assert.equal(await links.writeNow(ref('97431'), { accept: hand.text }), 'written');
+    assert.match(linkText(mock, '97431'), /Next : 97432, 97433\r\n/);
+    assert.deepEqual([links.pending, links.byHand(ref('97431'))], [{}, null]);
+  });
+
+  it('a write whose answer was lost is read again, never sent again by itself (1.98)', async (t) => {
+    const { mock, links, service } = await connected(t, [approved('97441'), approved('97442')]);
+    const save = service.saveSharedNote.bind(service);
+    const sent = [];
+    let lands = true;
+    service.saveSharedNote = async (order, note) => {
+      sent.push(order.number);
+      if (lands) await save(order, note);
+      throw Object.assign(new Error('no answer'), { outcome: 'unknown' });
+    };
+    lands = false;
+    await links.link(ref('97441'), ref('97442'));
+    await links.flush();
+    await links.flush([ref('97441'), ref('97442')]);
+    await links.flush();
+    assert.deepEqual(sent, ['97441', '97442'], 'each sent once');
+    assert.ok(links.waiting(ref('97441')).unknownAt > 0);
+    assert.equal(linkText(mock, '97441'), null);
+    // It had arrived after all: the next read says so, nothing sent.
+    lands = true;
+    assert.equal(await links.writeNow(ref('97441')), 'unknown');
+    await links.flush([ref('97441')]);
+    assert.deepEqual([links.waiting(ref('97441')), sent.length], [null, 3]);
+    // The user asks for the other one.
+    service.saveSharedNote = save;
+    assert.equal(await links.writeNow(ref('97442')), 'written');
+    assert.deepEqual(links.pending, {});
+  });
+
   it('keeps a side Talentia refuses waiting, says why, and leaves other texts alone', async (t) => {
     const { mock, links } = await connected(t, [approved('97421', { texts: [{ name: 'Delivery', text: 'Monday' }] }), approved('97422')], { textSave: 'denied' });
     await links.link(ref('97421'), ref('97422'));

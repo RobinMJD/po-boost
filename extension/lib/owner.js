@@ -14,7 +14,7 @@
 // another PO). PO Boost's code is public, and so is this key: it does not stop someone who sets out to forge a text. A
 // text that fails it is ignored for ownership, and shown as a shared note "not verified".
 import { poKey, orderKey, isPoKey } from './po-key.js';
-import { cleanText, cleanTitle, sentLength, byNewest, MAX_TITLE, MAX_TEXT } from './shared-notes.js';
+import { cleanText, cleanTitle, sentLength, byNewest, MAX_TITLE, MAX_TEXT, addedLines, lineLike } from './shared-notes.js';
 
 export const OWNER_VERSION = 1;
 // The text's title, as Talentia lists it (never part of the signature: found by its signature line).
@@ -100,6 +100,7 @@ export async function signedPayload(text, { key = SIGNING_KEY } = {}) {
 // The signature of `owner` (ownerRecord's, with `by` and `on`) on `order`, base64url. `key`: another key (tests).
 export const ownerSignature = (order, owner, options) => signedPayload(payload(order, owner), options);
 
+const MANAGED = 'Géré par PO Boost : modifiez-le depuis PO Boost. / Managed by PO Boost: change it from PO Boost.';
 // `order`'s owner text ({ title, text }, as lib/shared-notes.js checkSharedNote takes it): `owner` set by `owner.by` on
 // `owner.on`. Throws when the owner cannot be written (no code, nobody who set it, no day).
 export async function ownerText(order, owner, options) {
@@ -110,8 +111,8 @@ export async function ownerText(order, owner, options) {
     `Responsable / Owner : ${ownerLabel(rec)}`,
     // The day as international dates are written (1.67: DD/MM/YYYY before, still read).
     `Défini par / Set by : ${ownerLabel(rec.by)}, ${rec.on}`,
-    // Never signed nor read (texts written before 1.66 said "Texte tenu par PO Boost : merci de ne pas le modifier…").
-    'Géré par PO Boost : modifiez-le depuis PO Boost. / Managed by PO Boost: change it from PO Boost.',
+    // Not signed (texts written before 1.66 said "Texte tenu par PO Boost : merci de ne pas le modifier…").
+    MANAGED,
     `[PO Boost owner v${OWNER_VERSION} · ${signature}]`,
   ].join('\n');
   // Within Talentia's limits whatever the names (MAX_OWNER_NAME, 64-character codes): never cut by Talentia.
@@ -123,6 +124,8 @@ const SIGNATURE_LINE = /^[ \t\u00a0]*\[[ \t\u00a0]*PO[ \t\u00a0]*Boost[ \t\u00a0
 const OWNER_LINE = /^[ \t\u00a0]*Responsable[ \t\u00a0]*\/[ \t\u00a0]*Owner[ \t\u00a0]*:[ \t\u00a0]*(.+?)[ \t\u00a0]*$/im;
 const BY_LINE = /^[ \t\u00a0]*D[ée]fini[ \t\u00a0]+par[ \t\u00a0]*\/[ \t\u00a0]*Set[ \t\u00a0]+by[ \t\u00a0]*:[ \t\u00a0]*(.+?)[ \t\u00a0]*,[ \t\u00a0]*(?:(\d{1,2})\/(\d{1,2})\/(\d{4})|(\d{4})-(\d{2})-(\d{2}))[ \t\u00a0]*$/im;
 const TITLE = /PO\s*Boost.*\b(Responsable|Owner)\b/i;
+const NOTICE_LINE = new RegExp(`${lineLike(MANAGED).source}|^Texte\\s+tenu\\s+par\\s+PO\\s+Boost\\s+:.*$`, 'i');
+const OWN_LINES = [OWNER_LINE, BY_LINE, NOTICE_LINE, SIGNATURE_LINE];
 
 // "John DOE (jdoe)" or "jdoe" → { login, name } (personOf's), or null.
 function personIn(s) {
@@ -132,8 +135,8 @@ function personIn(s) {
 }
 
 // What an owner text says (a note as lib/shared-notes.js sharedNoteOf reads it; spaces and line breaks as Talentia gives
-// them back): { version, signature ('' without one), owner ({ login, name } or null when not understood), by, on }, or
-// null for a note that is not an owner text (neither its signature line nor its title and owner line).
+// them back): { version, signature ('' without one), owner ({ login, name } or null when not understood), by, on, added
+// (the lines PO Boost did not write) }, or null for a note that is not an owner text (neither its signature line nor its title and owner line).
 export function parseOwnerText(note) {
   const text = cleanText(note?.text);
   const sig = SIGNATURE_LINE.exec(text);
@@ -147,25 +150,27 @@ export function parseOwnerText(note) {
     owner: ownerLine ? personIn(ownerLine[1]) : null,
     by: by ? personIn(by[1]) : null,
     on: day && !Number.isNaN(Date.parse(`${day}T00:00:00Z`)) ? day : '',
+    added: addedLines(text, OWN_LINES),
   };
 }
 
-// Whether `parsed` (parseOwnerText's) is signed by PO Boost for `order`.
+// Whether `parsed` (parseOwnerText's) is signed by PO Boost for `order`, and holds nothing else (1.98: a line added by hand
+// makes it a text changed by hand, never replaced without asking).
 async function signedFor(parsed, order, options) {
-  if (!parsed?.signature || parsed.version !== OWNER_VERSION || !parsed.owner || !parsed.by || !parsed.on || !order?.number) return false;
+  if (parsed?.added.length || !parsed?.signature || parsed.version !== OWNER_VERSION || !parsed.owner || !parsed.by || !parsed.on || !order?.number) return false;
   return parsed.signature === await ownerSignature(order, { ...parsed.owner, by: parsed.by, on: parsed.on }, options);
 }
 
 // `order`'s owner texts among its shared notes (`notes`: the PO's, lib/talentia/service.js sharedNotes): { owner (the
 // newest verified one's: an ownerRecord with source 'talentia', verified, noteId, at: when Talentia last changed it) or
-// null, note (its text), texts ([{ note, verified, owner }], newest first: every owner text, verified or not), others
+// null, note (its text), texts ([{ note, verified, owner, added }], newest first: every owner text, verified or not), others
 // (the owner texts but `note`: older ones, or not verified, to clean up) }.
 export async function ownerNotesOf(notes, order, options) {
   const texts = [];
   for (const note of [...(Array.isArray(notes) ? notes : [])].sort(byNewest)) {
     const parsed = parseOwnerText(note);
     if (!parsed) continue;
-    texts.push({ note, verified: await signedFor(parsed, order, options), owner: parsed.owner, by: parsed.by, on: parsed.on });
+    texts.push({ note, verified: await signedFor(parsed, order, options), owner: parsed.owner, by: parsed.by, on: parsed.on, added: parsed.added });
   }
   const win = texts.find((x) => x.verified) || null;
   const owner = win ? { ...ownerRecord({ ...win.owner, by: win.by, on: win.on, at: win.note.modifiedAt || win.note.createdAt || 0 }), source: 'talentia', verified: true, noteId: win.note.id } : null;

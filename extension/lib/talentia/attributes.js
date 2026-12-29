@@ -14,7 +14,7 @@ import { ownerFallback } from './owners.js';
 import { TalentiaError, ErrorKind, readOnceMore } from './http.js';
 import { listModeOf } from './service.js';
 import { RETRY_REFUSED_MS } from './links.js';
-import { sameNote } from '../shared-notes.js';
+import { sameNote, handLines } from '../shared-notes.js';
 import { todayIso } from '../format.js';
 import { poKey } from '../po-key.js';
 
@@ -96,6 +96,11 @@ export function createAttributes({ service, store, events = null, busy = () => f
     return found;
   }
 
+  // `order`'s attribute texts someone changed by hand, as last read in this page: { texts, lines } (what to show of them
+  // before they are replaced: `texts` is then change's `accept`), or null.
+  const byHand = (order) => (last?.key === keyOf(order) && last.found.texts.length
+    ? { texts: last.found.texts.map((x) => x.text), lines: last.found.texts.flatMap((x) => handLines(x.text, x.added)) } : null);
+
   // Lists hold a PO as its page shows it.
   const lists = () => [...(service.orders || []), ...(service.closedOrders?.company === service.scope ? service.closedOrders.orders || [] : [])];
   const listed = (key) => lists().find((o) => keyOf(o) === key) || null;
@@ -171,7 +176,7 @@ export function createAttributes({ service, store, events = null, busy = () => f
 
   // `changes` ({ key: { kind, name, value } }) made to `order`'s attributes in Talentia. `base`: the values the user saw
   // ({ key: value }, null: none read). `accept`: the user agreed to save although a text of them is missing or was changed
-  // by hand. Resolves to { state: 'saved' | 'unchanged', found (attributeNotesOf), notes, left }.
+  // by hand (`true`, or the texts shown: byHand). Resolves to { state: 'saved' | 'unchanged', found (attributeNotesOf), notes, left }.
   // Throws an AttributesError: 'conflict' (`conflicts`: someone changed the same attributes; the user's other changes are
   // saved: nothing of the two is lost while they choose), 'unsure' (`found`), 'partial', 'notKept' (`found`: Talentia holds
   // something else than what was saved), 'moving' (someone keeps changing it); or as saveSharedNote does (outcome
@@ -202,10 +207,12 @@ export function createAttributes({ service, store, events = null, busy = () => f
       let known = new Set([found.set, ...found.others.map((x) => x.set)]);
       let theirs = found;
       let wrote = false;
+      // The texts changed by hand the user agreed to replace: those shown, else those there now, not one changed since.
+      const agreed = new Set(Array.isArray(accept) ? accept : accept ? found.texts.map((x) => x.text) : []);
       for (let turn = 0; ; turn += 1) {
         if (turn >= TURNS) throw new AttributesError('moving', { po: order.number });
         if (theirs.unread || (theirs.state === 'none' && isCut(notes))) throw new AttributesError('partial', { po: order.number });
-        if (['incomplete', 'unverified'].includes(theirs.state) && !accept) throw Object.assign(new AttributesError('unsure', { po: order.number }), { found: theirs });
+        if (['incomplete', 'unverified'].includes(theirs.state) && (!accept || theirs.texts.some((x) => !agreed.has(x.text)))) throw Object.assign(new AttributesError('unsure', { po: order.number }), { found: theirs });
         const merged = mergeChanges(theirs.entries, todo, seenBase);
         conflicts = [...conflicts, ...merged.conflicts];
         if (conflicts.length) todo = Object.fromEntries(Object.entries(changes).filter(([k]) => !conflicts.some((c) => c.key === k)));
@@ -214,7 +221,7 @@ export function createAttributes({ service, store, events = null, busy = () => f
         if (same && !mine) break;
         // What an interrupted write left goes with the text replaced: verified (or the user agreed), and not being written.
         const { others } = await attributeNotesOf(notes, at);
-        const goes = (x) => x.set === mine || x.set === theirs.set || ((x.verified || accept) && Date.now() - setTime(x.set) > BEING_WRITTEN_MS);
+        const goes = (x) => x.set === mine || ((x.verified || accept) && (x.set === theirs.set || Date.now() - setTime(x.set) > BEING_WRITTEN_MS));
         const old = [...new Map([...theirs.notes, ...others.filter(goes).map((x) => x.note), ...(mine ? mineNotes : [])].map((n) => [n.id, n])).values()];
         let out;
         try {
@@ -408,7 +415,7 @@ export function createAttributes({ service, store, events = null, busy = () => f
   }
 
   return {
-    load, follow, read, save, change, wait, cancel, flush, readMany, canRead, of, keyOf, listed,
+    load, follow, read, save, change, wait, cancel, flush, readMany, canRead, of, keyOf, listed, byHand,
     // The user's own attributes: added, renamed or forgotten here only; the POs that hold them keep them.
     addOwn: (def) => setOwn((list) => [...list, def]),
     changeOwn: (key, patch) => setOwn((list) => list.map((d) => (d.key === key ? { ...d, ...patch, key: d.key } : d))),

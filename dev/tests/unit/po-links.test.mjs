@@ -33,6 +33,11 @@ describe('linked POs: the text', () => {
     const hand = await linkNotesOf([edited], order);
     assert.deepEqual([hand.links.verified, hand.links.next], [false, [po('97011')]]);
     assert.equal((await linkNotesOf([note(5, sent)], po('97003'))).links.verified, false, 'another PO\'s');
+    // A line someone added, before the signature or after it (1.98): not verified, that line told apart.
+    for (const text of [`${sent.text}\nAsk Jane`, sent.text.replace('\n', '\nAsk Jane\n')]) {
+      const { links, texts } = await linkNotesOf([note(5, { ...sent, text })], order);
+      assert.deepEqual([links.verified, links.next, texts[0].parsed.added], [false, [po('97010')], ['Ask Jane']]);
+    }
     // The newest verified one counts; an empty side said "—".
     const empty = await linksText(order, { previous: [], next: [po('97010')], by, on: '2026-12-12' });
     assert.match(empty.text, /^Précédente\(s\) \/ Previous : —$/m);

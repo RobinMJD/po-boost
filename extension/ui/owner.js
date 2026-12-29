@@ -10,7 +10,9 @@ import { ownerOf, ownersOf, ownerLabel, canHoldOwnerText, isOwnerLogin, cleanOwn
 import { ownerFallback } from '../lib/talentia/owners.js';
 import { colleaguesOf } from '../lib/cover.js';
 import { orderKey } from '../lib/po-key.js';
+import { handLines } from '../lib/shared-notes.js';
 import { namedOwner, knownName } from './people.js';
+import { askingByHand, handLinesNode } from './text-by-hand.js';
 import { personPicker, loginOf } from './person-picker.js';
 import * as peopleLib from '../lib/people.js';
 import * as store from '../lib/store.js';
@@ -69,7 +71,8 @@ export function ownerPanel(ctx, order) {
       return;
     }
     try {
-      const out = await ctx.ownership.setTalentia(order, null);
+      const out = await askingByHand((accept) => ctx.ownership.setTalentia(order, null, { accept }), { po: order.number, remove: true });
+      if (!out) return;
       toast(t(out.unchanged ? 'ow.removedAlready' : 'ow.removedToast', { po: order.number }), out.unchanged ? 'info' : 'ok');
     } catch (err) {
       if (!ownerFallback(err) || !requester.login) {
@@ -87,13 +90,18 @@ export function ownerPanel(ctx, order) {
     }
   }
 
+  // The owner texts someone changed in Talentia, as last read.
+  const changedTexts = () => (ctx.ownership?.lastRead(order)?.texts || []).filter((x) => !x.verified);
+
   async function cleanUp(owner) {
+    const changed = changedTexts();
+    const said = t('ow.cleanupText', { po: order.number, name: ownerLabel(owner) });
     const ok = await confirmDialog({
-      title: t('ow.cleanupTitle'), text: t('ow.cleanupText', { po: order.number, name: ownerLabel(owner) }), confirmLabel: t('ow.cleanupConfirm'), danger: true,
+      title: t('ow.cleanupTitle'), text: changed.length ? h('span', null, said, ' ', t('ow.cleanupByHand'), handLinesNode(changed.flatMap((x) => handLines(x.note.text, x.added)))) : said, confirmLabel: t('ow.cleanupConfirm'), danger: true,
     });
     if (!ok || disposed) return;
     try {
-      const n = await ctx.ownership.cleanUp(order);
+      const n = await ctx.ownership.cleanUp(order, { accept: changed.map((x) => x.note.text) });
       toast(tn('ow.cleaned', n, { po: order.number }), n ? 'ok' : 'info');
     } catch (err) {
       toast(errorText(err), 'bad', 12000);
@@ -119,6 +127,7 @@ export function ownerPanel(ctx, order) {
         owner.by && owner.source !== 'requester' ? h('div', { class: 'ow-sub muted', 'data-testid': 'po-owner-by' },
           owner.on ? t('ow.setBy', { name: personText(ctx, owner.by), date: displayDate(owner.on, lang) }) : t('ow.setByNoDate', { name: personText(ctx, owner.by) })) : null,
         rec?.other ? h('div', { class: 'ow-sub muted', 'data-testid': 'po-owner-other' }, t(`ow.other.${rec.other.source}`, { name: ownerLabel(rec.other) })) : null,
+        owner.source !== 'talentia' && changedTexts().length ? h('div', { class: 'ow-extra', 'data-testid': 'po-owner-by-hand' }, icon('alert', { size: 14 }), h('span', null, t('ow.byHand'))) : null,
         extra ? h('div', { class: 'ow-extra', 'data-testid': 'po-owner-extra' }, icon('alert', { size: 14 }), h('span', null, tn('ow.extra', extra)),
           h('button', { type: 'button', class: 'btn sm', 'data-testid': 'po-owner-cleanup', onclick: busyClick(() => cleanUp(owner)) }, t('ow.cleanup'))) : null),
       h('div', { class: 'ow-actions' },
@@ -453,7 +462,9 @@ export function openOwnerDialog(ctx, orders) {
       for (const [i, o] of shared.entries()) {
         saveLabel.textContent = one ? t('ow.saving') : t('ow.savingMany', { i: i + 1, n: shared.length });
         try {
-          const out = await ctx.ownership.setTalentia(o, owner);
+          const write = (accept) => ctx.ownership.setTalentia(o, owner, { accept });
+          const out = one ? await askingByHand(write, { po: o.number }) : await write(null);
+          if (!out) return;
           if (out.unchanged) unchanged += 1;
           else kept += 1;
         } catch (err) {

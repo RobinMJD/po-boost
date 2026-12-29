@@ -6,7 +6,7 @@
 // "previous". While one of them cannot hold a text yet (in approval: Talentia keeps texts once a PO is approved), or
 // Talentia refuses it, that side waits in this browser and is written once it can (lib/talentia/links.js). Pure.
 import { poKey, isPoKey } from './po-key.js';
-import { cleanText, cleanTitle, sentLength, byNewest, MAX_TEXT } from './shared-notes.js';
+import { cleanText, cleanTitle, sentLength, byNewest, MAX_TEXT, addedLines, lineLike } from './shared-notes.js';
 import { signedPayload, personOf, parseOwnerText } from './owner.js';
 import { parseAttributesText } from './po-attributes.js';
 
@@ -75,6 +75,7 @@ export class LinksError extends Error {
   }
 }
 
+const MANAGED = 'Géré par PO Boost : modifiez-le depuis PO Boost. / Managed by PO Boost: change it from PO Boost.';
 // `order`'s links text ({ title, text }, as lib/shared-notes.js checkSharedNote takes it): `rec` (linkRecord's input,
 // with `by` and `on`). Throws a LinksError when it cannot be written.
 export async function linksText(order, rec, options) {
@@ -87,7 +88,7 @@ export async function linksText(order, rec, options) {
     `Précédente(s) / Previous : ${sideText(r.previous, order)}`,
     `Suivante(s) / Next : ${sideText(r.next, order)}`,
     `Défini par / Set by : ${label(r.by)}, ${r.on}`,
-    'Géré par PO Boost : modifiez-le depuis PO Boost. / Managed by PO Boost: change it from PO Boost.',
+    MANAGED,
     `[PO Boost links v${LINKS_VERSION} · ${signature}]`,
   ].join('\n');
   if (sentLength(text) > MAX_TEXT) throw new LinksError('tooLong', { po: order.number });
@@ -101,6 +102,7 @@ const PREVIOUS_LINE = SIDE_LINE('Pr[ée]c[ée]dente\\(s\\)\\s*\\/\\s*Previous');
 const NEXT_LINE = SIDE_LINE('Suivante\\(s\\)\\s*\\/\\s*Next');
 const BY_LINE = new RegExp(`^${SP}D[ée]fini${SP}par${SP}\\/${SP}Set${SP}by${SP}:${SP}(.+?)${SP},${SP}(\\d{4}-\\d{2}-\\d{2})${SP}$`, 'im');
 const TITLE = /PO\s*Boost.*\b(li[ée]es|Linked)\b/i;
+const OWN_LINES = [PREVIOUS_LINE, NEXT_LINE, BY_LINE, lineLike(MANAGED), SIGNATURE_LINE];
 
 // "12345, 12346 (999002)" in `order`'s text → refs (its own company when none is said), or null when not understood.
 function refsIn(text, order) {
@@ -121,7 +123,7 @@ function personIn(s) {
 }
 
 // What a links text says (a note as lib/shared-notes.js sharedNoteOf reads it, of `order`): { version, signature, previous,
-// next, by, on } (previous/next null when not understood), or null for a note that is not a links text.
+// next, by, on, added (the lines PO Boost did not write) } (previous/next null when not understood), or null for a note that is not a links text.
 export function parseLinksText(note, order) {
   const text = cleanText(note?.text);
   const sig = SIGNATURE_LINE.exec(text);
@@ -133,11 +135,13 @@ export function parseLinksText(note, order) {
     version: sig ? Number(sig[1]) : 0, signature: sig ? sig[2] : '',
     previous: prev ? refsIn(prev[1], order) : null, next: next ? refsIn(next[1], order) : null,
     by: by ? personIn(by[1]) : null, on: by && !Number.isNaN(Date.parse(`${by[2]}T00:00:00Z`)) ? by[2] : '',
+    added: addedLines(text, OWN_LINES),
   };
 }
 
+// Signed by PO Boost for `order`, and holding nothing else (as lib/owner.js).
 async function signedFor(parsed, order, options) {
-  if (!parsed?.signature || parsed.version !== LINKS_VERSION || !parsed.previous || !parsed.next || !parsed.by || !parsed.on || !order?.number) return false;
+  if (parsed?.added.length || !parsed?.signature || parsed.version !== LINKS_VERSION || !parsed.previous || !parsed.next || !parsed.by || !parsed.on || !order?.number) return false;
   return parsed.signature === await linksSignature(order, parsed, options);
 }
 
@@ -191,7 +195,8 @@ export function compactLinkCache(stored, now = Date.now()) {
 
 // What waits in this browser to be written in Talentia (KEYS.linkPending): poKey → { add: { previous, next }, remove:
 // { previous, next }, by ({ login, name }), at (ms: the latest change), tries, error (an i18n key: why the last write
-// failed), refusedAt (ms: Talentia refused it, tried again a day later) }.
+// failed), refusedAt (ms: Talentia refused it, tried again a day later), unknownAt (ms: sent, its answer lost: read again,
+// never sent again unless the user asks) }.
 const sides = (v) => ({ previous: refsOf(v?.previous), next: refsOf(v?.next) });
 export function pendingOf(stored) {
   const out = {};
@@ -204,6 +209,7 @@ export function pendingOf(stored) {
     out[key] = {
       add, remove, by: personOf(v.by), at: Number(v.at) || 0, tries: Number(v.tries) || 0,
       error: typeof v.error === 'string' ? v.error.slice(0, 60) : '', refusedAt: Number(v.refusedAt) || 0,
+      ...(Number(v.unknownAt) > 0 ? { unknownAt: Number(v.unknownAt) } : {}),
     };
   }
   return out;

@@ -18,6 +18,8 @@ Géré par PO Boost : modifiez-le depuis PO Boost. / Managed by PO Boost: change
 - *Set by*: who last changed the links (name and Talentia code) and the day, as `yyyy-MM-dd`.
 - 20 POs on each side at most; the text stays within Talentia's 1,000 characters (line breaks counted as two).
 - The signature: HMAC-SHA256 with a key built into PO Boost, over the PO (company, number), both sides, who set it and the day; 18 bytes, base64url. PO Boost's code is public, and so is the key: the signature tells a text PO Boost wrote from one edited by hand or copied to another PO; it does not prove who wrote it. A text that fails it is shown as *edited outside PO Boost* and never counted as written by PO Boost.
+- A line added by hand, before or after PO Boost's own, also makes the text unverified. PO Boost shows that line and replaces the text only when the user agrees. The same goes for owner texts.
+- A write whose answer was lost is never sent again by itself: PO Boost only reads the PO again, and the user decides whether to send it again.
 
 ## Both sides
 

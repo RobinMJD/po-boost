@@ -30,6 +30,22 @@ const stamp = (ms) => (Number.isFinite(Number(ms)) && Number(ms) > 0 ? Number(ms
 
 // A text as kept: line breaks as \n, no invisible characters, no trailing blank.
 export const cleanText = (text) => String(text ?? '').replace(/\r\n?/g, '\n').replace(INVISIBLE, '').replace(/\s+$/, '');
+// The lines of one of PO Boost's own texts that PO Boost did not write (someone added them in Talentia), each trimmed.
+// `known`: a pattern for each line PO Boost writes there, each matching one line at most (the same line twice is unexpected).
+export function addedLines(text, known) {
+  const left = [...known];
+  return cleanText(text).split('\n').map((line) => line.trim()).filter((line) => {
+    if (!line) return false;
+    const i = left.findIndex((re) => re.test(line));
+    if (i < 0) return true;
+    left.splice(i, 1);
+    return false;
+  });
+}
+// The pattern of a fixed line of such a text, whatever its spaces.
+export const lineLike = (line) => new RegExp(`^${line.split(' ').map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s+')}$`, 'i');
+// What to show of a text changed by hand before it is replaced: the lines added, else all of it (a value changed).
+export const handLines = (text, added) => (added?.length ? added : cleanText(text).split('\n').map((line) => line.trim()).filter(Boolean));
 // A title on one line, its spaces squeezed.
 export const cleanTitle = (title) => String(title ?? '').replace(INVISIBLE, '').replace(/\s+/g, ' ').trim();
 
