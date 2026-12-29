@@ -168,3 +168,23 @@ test('Finance counts every company listed, or one; a company unticked leaves the
   assert.equal(await app.evaluate(() => window.__poBoost.settings.companies ?? null), null, 'all of them: nothing chosen');
   assert.deepEqual(scriptErrors, []);
 });
+
+test('a long list shown whole starts again at its first rows when another company is picked', async () => {
+  const many = Array.from({ length: 300 }, (_, i) => approved(String(98000 + i), i % 2 ? '999002' : '999001', { libelle: `Made-up PO ${i}`, montantEngage: 100 }));
+  await mock.setScenario({ orders: many, companyChoices: ['999001', '999002'] });
+  await app.getByTestId('nav-orders').click();
+  await app.evaluate(() => window.__poBoost.service.refreshOrders());
+  await app.getByTestId('stage-all').click();
+  const table = app.getByTestId('talentia-table');
+  const rows = table.locator('tr[data-po]');
+  // The three POs of the tests before stay listed, as last read.
+  await until(async () => Number(await table.getAttribute('data-rows')) >= 300);
+  await app.getByTestId('orders-show-all').click();
+  await until(async () => (await rows.count()) >= 300);
+  await app.getByTestId('orders-company').click();
+  await app.getByTestId('orders-company-only-999002').click();
+  await until(async () => Number(await table.getAttribute('data-rows')) < 200);
+  assert.equal(await rows.count(), 100);
+  await app.keyboard.press('Escape');
+  assert.deepEqual(scriptErrors, []);
+});

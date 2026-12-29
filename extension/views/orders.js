@@ -1025,7 +1025,7 @@ export function renderOrders(ctx, root) {
     // Long lists (1.66): ROWS_STEP rows drawn, ROWS_STEP more as the list scrolls near its end, or all at once; as many as
     // before when the same list is drawn again (its data read again), ROWS_STEP again for another list or order. Search,
     // filters, counts, the selection, Copy and Export cover every row, drawn or not.
-    const sig = JSON.stringify([id, quick, words(), shownFilter(), scope, period, sorter.state, advanced]);
+    const sig = JSON.stringify([id, quick, words(), shownFilter(), scope, period, companiesOn(), sorter.state, advanced]);
     if (sig !== drawn.sig) Object.assign(drawn, { sig, count: ROWS_STEP });
     const tbody = h('tbody', null, ...ordered.slice(0, drawn.count).map(rowEl));
     const more = h('tr', { class: 'more-row', 'data-testid': 'orders-more' }, h('td', { colspan: String(cols.length + 2) },
