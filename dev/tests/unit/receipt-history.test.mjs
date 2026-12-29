@@ -80,7 +80,7 @@ describe('receipt history', () => {
   });
 
   it('with Talentia\'s history: each receipt it keeps, who entered it when known, its invoices; those PO Boost cancelled stay struck through', () => {
-    const inv = { id: '9', number: '0000002366', day: '2026-11-25', amount: 720, piece: '673117', files: true, receipt: 2 };
+    const inv = { id: '9', number: '0000999009', day: '2026-11-25', amount: 720, piece: '999117', files: true, receipt: 2 };
     const history = { receipts: [{ n: 1, day: '2026-10-30', amount: 3600, invoiced: 0, invoices: [] }, { n: 2, day: '2026-11-27', amount: 720, invoiced: 720, invoices: [inv] }], invoices: [inv], received: 4320, invoiced: 720, consistent: true };
     const cancel = { id: 'c', kind: 'cancel', company: '999001', poId: '1', at: 9, outcome: 'cancelled', before: 5040, after: 4320, amount: 720, target: { day: '2026-11-30', by: 'jdoe', entryId: 'x' } };
     const entries = [booked('b', '2026-11-27', 720, 3600, 2), booked('x', '2026-11-30', 720, 4320, 3), cancel];

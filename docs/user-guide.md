@@ -655,7 +655,7 @@ A shared templates file is JSON, readable in any text editor:
       "purchaseOrder": {
         "supplier": { "code": "SUP-TEST-1", "label": "NORTHWIND IT" },
         "description": "Data Engineer - A. MARTIN",
-        "department": { "code": "IT_CYBER_S", "label": "IT CYBER SECURITY" },
+        "department": { "code": "DEPT-TEST", "label": "TEST DEPARTMENT" },
         "nature": { "code": "AUTRE" },
         "headerNote": "",
         "lines": [

@@ -3528,10 +3528,10 @@ test('a PO\'s receipts as Talentia keeps them (its Révision), each with the inv
   const day = (back, d) => localDay(new Date(y, m - 1 - back, d));
   // As observed on a PO: receipts month after month by colleagues, two invoices on the first one, the last one not invoiced yet.
   await mock.setScenario({ orders: [
-    { numeroEngagement: '97303', libelle: 'Managed SOC - monthly', statusEngagement: '2', montantEngage: 118578.8, montantReception: 37378.1, montantFacture: 23200.17,
+    { numeroEngagement: '97303', libelle: 'Managed SOC - monthly', statusEngagement: '2', montantEngage: 118000, montantReception: 37200.8, montantFacture: 23200.75,
       dateReception: day(0, 1), receptionBy: 'tnguyen',
-      receipts: [{ amount: 23200.2, date: day(2, 24), by: 'kmiller' }, { amount: 14177.9, date: day(0, 1), by: 'tnguyen' }],
-      invoices: [{ number: '0000001792', date: day(1, 7), amount: 1159.35, receipt: 1 }, { number: '0000001791', date: day(1, 7), amount: 22040.82, receipt: 1, link: null }] },
+      receipts: [{ amount: 23200.8, date: day(2, 24), by: 'kmiller' }, { amount: 14000, date: day(0, 1), by: 'tnguyen' }],
+      invoices: [{ number: '0000999003', date: day(1, 7), amount: 1200.5, receipt: 1 }, { number: '0000999002', date: day(1, 7), amount: 22000.25, receipt: 1, link: null }] },
   ] });
   // The tab PO Boost opens (chrome.tabs.create) is recorded, not opened: nothing is asked of the invoice service itself.
   await app.evaluate(() => {
@@ -3554,13 +3554,13 @@ test('a PO\'s receipts as Talentia keeps them (its Révision), each with the inv
   await receipts.getByTestId('rh-row').first().waitFor({ timeout: 20000 });
   assert.equal((mock.state.revisionReads || 0) - readsBefore, 1, 'Talentia\'s history read once');
   assert.deepEqual(await receipts.getByTestId('rh-row').evaluateAll((els) => els.map((e) => `${e.dataset.n}:${e.dataset.day}`)), [`2:${day(0, 1)}`, `1:${day(2, 24)}`]);
-  assert.match(await receipts.getByTestId('rh-row').nth(0).innerText(), /Receipt 2 · latest[\s\S]*€14,177\.90[\s\S]*(tnguyen|Tam NGUYEN)/);
-  assert.match(await receipts.getByTestId('rh-row').nth(1).innerText(), /Receipt 1[\s\S]*€23,200\.20/);
-  assert.match(await receipts.getByTestId('rh-invoiced-all').innerText(), /^Invoiced in all: €23,200\.17$/);
+  assert.match(await receipts.getByTestId('rh-row').nth(0).innerText(), /Receipt 2 · latest[\s\S]*€14,000\.00[\s\S]*(tnguyen|Tam NGUYEN)/);
+  assert.match(await receipts.getByTestId('rh-row').nth(1).innerText(), /Receipt 1[\s\S]*€23,200\.80/);
+  assert.match(await receipts.getByTestId('rh-invoiced-all').innerText(), /^Invoiced in all: €23,200\.75$/);
   assert.equal(await page.getByTestId('pd-tab-receipts-count').innerText(), '2');
   const invoices = receipts.getByTestId('rh-invoice');
-  assert.deepEqual(await invoices.evaluateAll((els) => els.map((e) => e.dataset.number)), ['0000001792', '0000001791'], 'under the receipt they are matched to');
-  assert.match(await invoices.nth(0).innerText(), /Invoice 0000001792[\s\S]*€1,159\.35/);
+  assert.deepEqual(await invoices.evaluateAll((els) => els.map((e) => e.dataset.number)), ['0000999003', '0000999002'], 'under the receipt they are matched to');
+  assert.match(await invoices.nth(0).innerText(), /Invoice 0000999003[\s\S]*€1,200\.50/);
   assert.equal(await invoices.nth(1).getByTestId('rh-invoice-nofile').count(), 1, 'no file in Talentia: said so');
   assert.equal(await receipts.getByTestId('rh-history-failed').count(), 0);
   assert.deepEqual(await auditUi(app), [], 'receipts and invoices');
@@ -3604,17 +3604,17 @@ test('Closed: Talentia\'s POs received in full and closed POs, read from its own
     // As observed on a PO: received in full, its first receipt invoiced, its latest one not.
     { numeroEngagement: '97401', libelle: 'Data run - received in full', statusEngagement: '3', valueSatut: 'Réceptionné', montantEngage: 11400, montantReception: 11400, montantFacture: 8930,
       dateReception: day(0, 1), receptionBy: 'jdoe', receipts: [{ amount: 8930, date: day(1, 30), by: 'kmiller' }, { amount: 2470, date: day(0, 1), by: 'jdoe' }],
-      invoices: [{ number: '0000002163', date: day(1, 26), amount: 8930, receipt: 1 }], lines: [{ libelle: 'Data run', quantite: 0, prixUnitaire: 0, montantHT: 11400 }] },
+      invoices: [{ number: '0000999007', date: day(1, 26), amount: 8930, receipt: 1 }], lines: [{ libelle: 'Data run', quantite: 0, prixUnitaire: 0, montantHT: 11400 }] },
     { numeroEngagement: '97402', libelle: 'Licences - closed', statusEngagement: '3', valueSatut: 'Réceptionné', isSolde: 'true', dateSolde: day(0, 1), montantEngage: 9135, montantReception: 9135, dateReception: day(1, 12), receptionBy: 'kmiller' },
     // As observed on a PO: to receive, its latest receipt invoiced (Talentia refuses to cancel it).
     { numeroEngagement: '97403', libelle: 'Consulting - invoiced', statusEngagement: '2', montantEngage: 9500, montantReception: 3800, dateReception: day(0, 1), receptionBy: 'jdoe',
       receipts: [{ amount: 1330, date: day(0, 1), by: 'jdoe' }, { amount: 2470, date: day(0, 1), by: 'jdoe' }],
-      invoices: [{ number: '0000002376', date: day(0, 1), amount: 1330, receipt: 1 }, { number: '0000002376', date: day(0, 1), amount: 2470, receipt: 2 }] },
+      invoices: [{ number: '0000999010', date: day(0, 1), amount: 1330, receipt: 1 }, { number: '0000999010', date: day(0, 1), amount: 2470, receipt: 2 }] },
     // As observed: no invoice matched to its latest receipt, but more of it invoiced than would stay received (refused).
     { numeroEngagement: '97404', libelle: 'Data advisor - invoiced beyond', statusEngagement: '2', montantEngage: 45000, montantReception: 33375, montantFacture: 22500,
       dateReception: day(0, 1), receptionBy: 'jdoe',
       receipts: [{ amount: 5250, date: day(3, 24), by: 'kmiller' }, { amount: 9750, date: day(2, 5), by: 'kmiller' }, { amount: 7125, date: day(1, 28), by: 'kmiller' }, { amount: 11250, date: day(0, 1), by: 'jdoe' }],
-      invoices: [{ number: '0000001700', date: day(2, 1), amount: 5625, receipt: 1 }, { number: '0000001919', date: day(1, 2), amount: 9750, receipt: 2 }, { number: '0000002201', date: day(0, 1), amount: 7125, receipt: 3 }] },
+      invoices: [{ number: '0000999001', date: day(2, 1), amount: 5625, receipt: 1 }, { number: '0000999004', date: day(1, 2), amount: 9750, receipt: 2 }, { number: '0000999008', date: day(0, 1), amount: 7125, receipt: 3 }] },
   ] });
   const cancels = () => mock.state.requests.filter((r) => r.path.includes('receptionAnnulation')).length;
   const cancelsBefore = cancels();

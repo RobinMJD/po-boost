@@ -411,7 +411,7 @@ describe('receipts: entering one (ENRDE, Réception partielle)', () => {
     const { mock, service } = await connected(t, { orders: [days({
       montantEngage: 45000, montantReception: 33375, montantFacture: 22500, dateReception: '2026-11-30', receptionBy: 'jdoe',
       receipts: [{ amount: 22125, date: '2026-10-30', by: 'adam' }, { amount: 11250, date: '2026-11-30', by: 'jdoe' }],
-      invoices: [{ number: '0000002201', date: '2026-10-31', amount: 22500, receipt: 1 }],
+      invoices: [{ number: '0000999008', date: '2026-10-31', amount: 22500, receipt: 1 }],
     })] });
     await service.refreshOrders();
     const order = service.orders.find((o) => o.number === '90100');
@@ -759,7 +759,7 @@ describe('a PO\'s history ("Révision", observed 2026-11-30): its receipts and t
     const { mock, service } = await connected(t, { orders: [days({
       montantReception: 4320, montantFacture: 3600, dateReception: '2026-11-27', receptionBy: 'adam',
       receipts: [{ amount: 3600, date: '2026-10-30', by: 'adam' }, { amount: 720, date: '2026-11-27', by: 'adam' }],
-      invoices: [{ number: '0000002153', date: '2026-10-29', amount: 2880, receipt: 1 }, { number: '0000002154', date: '2026-10-31', amount: 720, receipt: 1, link: null }],
+      invoices: [{ number: '0000999005', date: '2026-10-29', amount: 2880, receipt: 1 }, { number: '0000999006', date: '2026-10-31', amount: 720, receipt: 1, link: null }],
     })] });
     await service.refreshOrders();
     const order = service.orders.find((o) => o.number === '90100');
@@ -768,7 +768,7 @@ describe('a PO\'s history ("Révision", observed 2026-11-30): its receipts and t
     const writesBefore = writes();
     const history = await service.orderHistory(order);
     assert.deepEqual(history.receipts.map((r) => [r.n, r.day, r.amount, r.invoices.map((i) => [i.number, i.files])]), [
-      [1, '2026-10-30', 3600, [['0000002153', true], ['0000002154', false]]], [2, '2026-11-27', 720, []],
+      [1, '2026-10-30', 3600, [['0000999005', true], ['0000999006', false]]], [2, '2026-11-27', 720, []],
     ]);
     assert.equal(history.consistent, true);
     const files = await service.invoiceFiles(order, history.receipts[0].invoices[0]);
@@ -813,7 +813,7 @@ describe('POs received in full and closed POs (the receipts list\'s "Réceptionn
     const { mock, service } = await connected(t, { orders: [
       days({ montantReception: 720, dateReception: '2026-11-27' }),
       approved({ numeroEngagement: '95521', statusEngagement: '3', valueSatut: 'Réceptionné', montantEngage: 11400, montantReception: 11400, dateReception: '2026-11-30', receptionBy: 'jroe',
-        receipts: [{ amount: 8930, date: '2026-10-30', by: 'kmiller' }, { amount: 2470, date: '2026-11-30', by: 'jroe' }], invoices: [{ number: '0000002163', date: '2026-10-26', amount: 8930, receipt: 1 }],
+        receipts: [{ amount: 8930, date: '2026-10-30', by: 'kmiller' }, { amount: 2470, date: '2026-11-30', by: 'jroe' }], invoices: [{ number: '0000999007', date: '2026-10-26', amount: 8930, receipt: 1 }],
         lines: [{ quantite: 1, prixUnitaire: 11400, montantHT: 11400 }] }),
       approved({ numeroEngagement: '95100', statusEngagement: '3', valueSatut: 'Réceptionné', isSolde: 'true', dateSolde: '2026-11-13', montantEngage: 9135, montantReception: 9135, dateReception: '2026-11-12' }),
     ] });
@@ -905,10 +905,10 @@ describe('POs received in full and closed POs (the receipts list\'s "Réceptionn
   it('cancels the latest receipt of a PO received in full (it is to receive again), never an invoiced one: Talentia\'s words then', async (t) => {
     const { mock, service } = await connected(t, { orders: [
       approved({ numeroEngagement: '95521', statusEngagement: '3', valueSatut: 'Réceptionné', montantEngage: 11400, montantReception: 11400, dateReception: '2026-11-30', receptionBy: 'jroe',
-        receipts: [{ amount: 8930, date: '2026-10-30', by: 'kmiller' }, { amount: 2470, date: '2026-11-30', by: 'jroe' }], invoices: [{ number: '0000002163', date: '2026-10-26', amount: 8930, receipt: 1 }] }),
+        receipts: [{ amount: 8930, date: '2026-10-30', by: 'kmiller' }, { amount: 2470, date: '2026-11-30', by: 'jroe' }], invoices: [{ number: '0000999007', date: '2026-10-26', amount: 8930, receipt: 1 }] }),
       approved({ numeroEngagement: '96005', montantEngage: 9500, montantReception: 3800, dateReception: '2026-11-30', receptionBy: 'jroe',
         receipts: [{ amount: 1330, date: '2026-11-30', by: 'jroe' }, { amount: 2470, date: '2026-11-30', by: 'jroe' }],
-        invoices: [{ number: '0000002376', date: '2026-11-28', amount: 1330, receipt: 1 }, { number: '0000002376', date: '2026-11-28', amount: 2470, receipt: 2 }] }),
+        invoices: [{ number: '0000999010', date: '2026-11-28', amount: 1330, receipt: 1 }, { number: '0000999010', date: '2026-11-28', amount: 2470, receipt: 2 }] }),
     ] });
     const journal = [];
     const record = { start: (e) => journal.push(e), finish: (e) => journal.push(e) };
