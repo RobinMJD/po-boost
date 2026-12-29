@@ -77,6 +77,7 @@
 //   vdoc                 VDoc (/vdoc/, see vdoc.mjs): 'ok' (default) | 'down' (HTTP 503) | 'other_page' (the order list URL
 //                        answers another VDoc page, "Mes tâches à traiter")
 //   vdocCategory         the state category VDoc's order list shows (as if picked in VDoc; 'Tous' = all); null = the first
+//   vdocSwitch           'off': the list's group links post nothing (VDoc shows the other groups only when picked there)
 //   vdocSso              VDoc's sign-in at Microsoft (/__idp/authorize): 'silent' (default, as observed on a company device)
 //                        signs in without a page; 'refused' shows a sign-in page, which goes on once submitted
 //   orders[].vdoc        a PO's VDoc record over the one its Talentia status gives (8 → waiting for approval, 2 → mail sent):
@@ -99,7 +100,7 @@ import { utf8, textOf, randomBytes, hex, base64, concat, indexOf, block, sameTex
 import { crc32 } from '../zip.js';
 import { zonedMidnight, zonedDay } from '../days.js';
 import { VDOC, vdocRecord, renderVdocList, renderVdocTasks, renderVdocOtherPage, renderVdocDocument, renderVdocSignedOut, renderIdpSignIn, pdfKey, MOCK_PDF, documentPath,
-  VDOC_INVOICES, invoicePath, vdocInvoiceTable, vdocInvoicesOf, renderVdocInvoice } from './vdoc.js';
+  VDOC_INVOICES, invoicePath, vdocInvoiceTable, vdocInvoicesOf, renderVdocInvoice, renderVdocAnswer, vdocPickedGroup } from './vdoc.js';
 import { MOCK_SIGN_IN } from './organization.js';
 import { talentiaNameOf, DEMO_PEOPLE, demoUserRows } from './people.js';
 
@@ -205,6 +206,8 @@ export const DEFAULT_SCENARIO = Object.freeze({
   validerKeepsMode: false,
   vdoc: 'ok',
   vdocCategory: null,
+  // VDoc's group links (1.100): 'off', its list's links post nothing, so only the group shown can be read.
+  vdocSwitch: null,
   vdocSso: 'silent',
   // The user lookup of the criteria pages (1.66, Inferred): null (every user, as asked), 'refused' (HTTP 500), 'empty' (no
   // user) or 'paged' (pageSize 0 gives the first few only; asked page by page, all of them).
@@ -276,6 +279,8 @@ export function setScenario(state, patch = {}) {
       state.scenario[key] = value;
     }
   }
+  // Picked in VDoc again: every session shows it.
+  if (patch && 'vdocCategory' in patch) for (const s of state.sessions?.values() || []) delete s.vdocGroup;
   if (patch?.autoSignedIn) state.autoSuspended = false;
   if (patch && 'expireAfter' in patch) state.expireMatches = 0;
   return state.scenario;
@@ -708,7 +713,7 @@ function portal(ctx) {
 `);
 }
 
-// ---------------------------------------------------------------- VDoc (Moovapps), read-only pages
+// ---------------------------------------------------------------- VDoc (Moovapps): pages read, and the list's group link
 
 // Where VDoc's sign-in may send the browser back: a VDoc page of this host, else VDoc's home.
 function vdocReturn(ctx, url) {
@@ -727,6 +732,14 @@ function idp(ctx) {
   return redirect(ctx, 302, `${back}?code=mock-code&state=${encodeURIComponent(ctx.query.get('state') || '')}`);
 }
 
+// The orders list with the group this session shows; its links get new ids each time, as VDoc's do.
+function vdocListPage(ctx) {
+  const s = ctx.session;
+  s.vdocTid = (s.vdocTid || 0) + 1;
+  const tid = ctx.state.scenario.vdocSwitch === 'off' ? '' : String(s.vdocTid);
+  return renderVdocList({ origin: ctx.origin, orders: ctx.state.orders, category: s.vdocGroup || ctx.state.scenario.vdocCategory, tid });
+}
+
 function vdoc(ctx) {
   const { state } = ctx;
   if (state.scenario.vdoc === 'down') return send(ctx, 503, '<html><body><h1>503 Service Unavailable</h1></body></html>');
@@ -743,6 +756,13 @@ function vdoc(ctx) {
   }
   // Signed out of VDoc: its sign-in page, on any page (observed: HTTP 200, no redirect).
   if (!ctx.session?.vdoc) return html(ctx, 200, renderVdocSignedOut());
+  // The orders list's own group link (1.100): it changes the group this session's list shows, and answers that list.
+  if (ctx.req.method === 'POST' && ctx.path === '/vdoc/navigation') {
+    const s = ctx.session;
+    const picked = vdocPickedGroup(state.orders, String(s.vdocTid), ctx.form || new URLSearchParams());
+    if (picked) s.vdocGroup = picked;
+    return send(ctx, 200, renderVdocAnswer(vdocListPage(ctx)), 'text/xml;charset=UTF-8');
+  }
   if (ctx.req.method !== 'GET') return notFound(ctx);
   if (ctx.path === '/vdoc/ping') return json(ctx, []);
   if (ctx.path === '/vdoc/navigation/sql') {
@@ -760,7 +780,7 @@ function vdoc(ctx) {
   if (ctx.path === `${VDOC.app}/index`) {
     if (ctx.query.get('block') === VDOC.tasksBlock) return html(ctx, 200, renderVdocTasks({ origin: ctx.origin, orders: state.orders }));
     if (ctx.query.get('block') !== VDOC.listBlock || state.scenario.vdoc === 'other_page') return html(ctx, 200, renderVdocOtherPage({ origin: ctx.origin }));
-    return html(ctx, 200, renderVdocList({ origin: ctx.origin, orders: state.orders, category: state.scenario.vdocCategory }));
+    return html(ctx, 200, vdocListPage(ctx));
   }
   if (ctx.path.startsWith(VDOC.plugin)) return redirect(ctx, 302, documentPath(ctx.path.slice(VDOC.plugin.length)));
   const doc = ctx.path.startsWith(documentPath('')) ? /^(\d+)$/.exec(ctx.path.slice(documentPath('').length)) : null;

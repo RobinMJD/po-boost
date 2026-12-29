@@ -1,13 +1,15 @@
 // Approval facts from VDoc (Moovapps), the workflow that approves Talentia POs.
-// Read-only: the GET pages a user opens, on VDoc's own host, without following redirects. Signed out, VDoc answers its
-// sign-in page (HTTP 200, observed); a redirect or a password field is taken as signed out too. Per PO: its VDoc state,
-// who it waits for, its approvers and the user's own task on it.
+// It never changes an order: the GET pages a user opens, on VDoc's own host, without following redirects, and one POST,
+// the orders list's own group link, to show every PO for a moment before the user's group is put back (1.100,
+// showGroup). Signed out, VDoc answers its sign-in page (HTTP 200, observed); a redirect or a password field is taken as
+// signed out too. Per PO: its VDoc state, who it waits for, its approvers and the user's own task on it.
 //   state.status: idle | loading | ok | signed_out | unavailable (VDoc answered, but not the expected page) | error
 import { createTransport, ErrorKind, TalentiaError } from '../talentia/http.js';
-import { parseVdocOrderList, parseVdocDocument, parseVdocTasks, parseVdocInvoices, vdocPoOfInvoice, vdocUser, isVdocSignInPage } from './parse.js';
+import { parseVdocOrderList, parseVdocDocument, parseVdocTasks, parseVdocInvoices, vdocPoOfInvoice, vdocUser, isVdocSignInPage, vdocGroupSwitch, vdocAnswerHtml } from './parse.js';
 import { parsePaymentRows, mergePayments, savedRows } from './payments.js';
 import { inTurn } from './queue.js';
-import { vdocSettings, vdocAppPath, vdocListPath, vdocListBlock, vdocTasksBlock, vdocDocumentPath, vdocInvoices, isFinalVdocState, isMailVdocStage } from './settings.js';
+import { vdocLabel } from './labels.js';
+import { vdocSettings, vdocAppPath, vdocListPath, vdocListBlock, vdocTasksBlock, vdocDocumentPath, vdocInvoices, isFinalVdocState, isMailVdocStage, fold } from './settings.js';
 
 // The application, its lists, its process and the states its workflow ends on come from the organization settings
 // (lib/vdoc/settings.js, 1.64).
@@ -93,6 +95,10 @@ function isPageOf(doc, po, company) {
   const [theirs, mine] = [companyCode(doc.details?.company), companyCode(company)];
   return !(theirs && mine && theirs !== mine);
 }
+
+// The orders list's group of every order, and the group a list shows ('' when it is not the list).
+const isAllGroup = (label) => fold(label) === fold(vdocLabel('list.all'));
+const shownGroup = (list) => (list.ok && list.categories.find((c) => c.selected)?.label) || '';
 
 const unexpectedPage = () => ({ status: 'unavailable', found: false, message: 'VDoc did not show this PO as expected.', i18n: { key: 'err.vdocPo' } });
 const signedOutError = (label) => new TalentiaError(ErrorKind.SIGNED_OUT, 'VDoc signed you out.', { label, i18n: { key: 'err.vdocSignedOut' } });
@@ -231,8 +237,7 @@ export class VdocService extends EventTarget {
     const startedAt = Date.now();
     this.changed({ status: 'loading' });
     try {
-      const listHtml = await this.page(vdocListPath(), { block: vdocListBlock() }, 'VDoc orders', { has: (html) => parseVdocOrderList(html).ok });
-      const list = parseVdocOrderList(listHtml);
+      const list = await this.readList();
       if (!list.ok) {
         throw new TalentiaError(ErrorKind.PROTOCOL, `VDoc did not show "${list.title || 'its order list'}" as expected.`, {
           i18n: list.title ? { key: 'err.vdocPage', params: { title: list.title } } : { key: 'err.vdocList' },
@@ -275,7 +280,7 @@ export class VdocService extends EventTarget {
         if (po && this.asked.has(po) && !rows.has(po) && known[po]?.docId !== task.docId) remember(po, { ...known[po], docId: task.docId, state: '', at: Date.now() });
       }
       // Pages to read, in the order last asked: listed POs whose row changed (their step and approval circuit), and
-      // POs VDoc does not list now (it lists one state at a time). Never a PO already sent to its supplier. The least
+      // POs VDoc does not list now (when it shows one group only). Never a PO already sent to its supplier. The least
       // recently read first (1.93.1): beyond MAX_DOCUMENTS, the others have their turn at the next read.
       const docs = [...new Set([...this.lastAsked, ...this.asked])].filter((po) => {
         const k = known[po];
@@ -304,8 +309,8 @@ export class VdocService extends EventTarget {
       // A filter set in VDoc's own list, which VDoc keeps for the session, shows fewer rows than the selected group counts.
       const selected = list.categories.find((c) => c.selected);
       const filtered = !!selected && selected.count > (list.range ? list.range.total : list.shown);
-      const all = !!selected && /^tous$/i.test(selected.label);
-      const hidden = !all && list.categories.some((c) => !c.selected && !/^tous$/i.test(c.label) && c.count > 0);
+      const all = !!selected && isAllGroup(selected.label);
+      const hidden = !all && list.categories.some((c) => !c.selected && !isAllGroup(c.label) && c.count > 0);
       const partial = filtered || hidden || (!!list.range && list.range.to < list.range.total);
       // From here to the new approvals without waiting: a PO page read meanwhile (details) is not dropped.
       const taskOf = new Map((tasks || []).map((t) => [t.docId, t]));
@@ -350,27 +355,92 @@ export class VdocService extends EventTarget {
     }
   }
 
-  // GET a VDoc page; VDoc's sign-in page, a redirect or a sign-in form means signed out. HTML pages are read one at a
-  // time (queue.js; `first`: the user waits for this one). `has`: whether the page holds what was asked; one that does
-  // not, though the user is signed in, is read once more (VDoc mixes up pages read while its own tab is used).
+  // One request to VDoc; its sign-in page, a redirect or a sign-in form means signed out.
+  async answer(path, options, label) {
+    const res = await this.http.request(path, { label, timeoutMs: 20000, redirect: 'manual', ...options });
+    if (res.redirect || isVdocSignInPage(res.text) || /<input\b[^<>]*type="password"/i.test(res.text)) {
+      this.signOuts++;
+      throw signedOutError(label);
+    }
+    if (!res.ok) throw new TalentiaError(ErrorKind.SERVER, `VDoc answered HTTP ${res.status} (${label}).`, { status: res.status, i18n: { key: 'err.vdocHttp', params: { code: res.status, label } } });
+    return res.text;
+  }
+
+  // GET a VDoc page. HTML pages are read one at a time (queue.js; `first`: the user waits for this one).
   async page(path, query, label, { first = false, has = null, ...options } = {}) {
-    const get = async () => {
-      const res = await this.http.request(path, { query, label, timeoutMs: 20000, redirect: 'manual', ...options });
-      if (res.redirect || isVdocSignInPage(res.text) || /<input\b[^<>]*type="password"/i.test(res.text)) {
-        this.signOuts++;
-        throw signedOutError(label);
-      }
-      if (!res.ok) throw new TalentiaError(ErrorKind.SERVER, `VDoc answered HTTP ${res.status} (${label}).`, { status: res.status, i18n: { key: 'err.vdocHttp', params: { code: res.status, label } } });
-      return res.text;
-    };
     // The invoices table is not a page: it can be read along one.
-    if (options.accept === 'json') return get();
+    if (options.accept === 'json') return this.answer(path, { query, ...options }, label);
+    return inTurn(() => this.readPage(path, query, label, { has, ...options }), { first });
+  }
+
+  // A page read within a turn. `has`: whether it holds what was asked; one that does not, though the user is signed in,
+  // is read once more (VDoc mixes up pages read while its own tab is used).
+  async readPage(path, query, label, { has = null, ...options } = {}) {
+    const get = () => this.answer(path, { query, ...options }, label);
+    const text = await get();
+    if (!has || has(text) || !vdocUser(text)) return text;
+    await new Promise((resolve) => { setTimeout(resolve, this.retryMs); });
+    return get();
+  }
+
+  listPage() {
+    return this.readPage(vdocListPath(), { block: vdocListBlock() }, 'VDoc orders', { has: (html) => parseVdocOrderList(html).ok });
+  }
+
+  // The orders list, of every group (1.100): read, then VDoc's own switch to all POs and back, in one turn, so that no
+  // other page is read between. When VDoc does not switch, the group it shows.
+  readList() {
     return inTurn(async () => {
-      const text = await get();
-      if (!has || has(text) || !vdocUser(text)) return text;
-      await new Promise((resolve) => { setTimeout(resolve, this.retryMs); });
-      return get();
-    }, { first });
+      const html = await this.listPage();
+      const list = parseVdocOrderList(html);
+      const selected = list.categories.find((c) => c.selected);
+      const all = list.categories.find((c) => isAllGroup(c.label));
+      if (!list.ok || !selected || !all || all === selected || !list.categories.some((c) => c !== selected && c !== all && c.count > 0)) return list;
+      const link = vdocGroupSwitch(html, all.label);
+      if (!link) return list;
+      let answer = '';
+      try {
+        answer = await this.showGroup(link);
+      } catch (err) {
+        if (err?.kind === ErrorKind.SIGNED_OUT) throw err;
+      }
+      const switched = parseVdocOrderList(answer, { fragment: true });
+      const complete = isAllGroup(shownGroup(switched));
+      await this.restoreGroup(selected.label, complete ? answer : '', link.fields);
+      return complete ? { ...switched, user: list.user } : list;
+    });
+  }
+
+  // Puts VDoc's group back to `label`: from the switched answer's own link, else (once) from a fresh page, unless the
+  // user picked another group there meanwhile. It only changes what VDoc shows: given up quietly.
+  async restoreGroup(label, answer, fields) {
+    const back = async (page, options, previous) => {
+      const link = vdocGroupSwitch(page, label, options);
+      if (!link) return false;
+      try {
+        return shownGroup(parseVdocOrderList(await this.showGroup(link, previous), { fragment: true })) === label;
+      } catch (err) {
+        if (err?.kind === ErrorKind.SIGNED_OUT) throw err;
+        return false;
+      }
+    };
+    if (answer && await back(answer, { fragment: true }, fields)) return;
+    try {
+      const fresh = await this.listPage();
+      if (isAllGroup(shownGroup(parseVdocOrderList(fresh)))) await back(fresh, {}, null);
+    } catch (err) {
+      if (err?.kind === ErrorKind.SIGNED_OUT) throw err;
+    }
+  }
+
+  // The one POST PO Boost sends VDoc: the orders list's own group link, as VDoc's page posts it to /vdoc/navigation (the
+  // form's hidden fields and the link's widget). It only changes which group the list shows. Nothing else is posted, and
+  // the form's fields are neither stored nor logged.
+  async showGroup(link, previous = null) {
+    const fields = new Map(link.fields || previous || []);
+    if (!link.fields) { fields.set('NID', link.nid); fields.set('TID', link.tid); }
+    for (const [name, value] of [['USEAJAX', 'true'], ['WID', link.wid], ['WVALUE', '1'], ['MODIFIED', 'false']]) fields.set(name, value);
+    return vdocAnswerHtml(await this.answer('/vdoc/navigation', { method: 'POST', form: [...fields] }, 'VDoc orders group'));
   }
 
   // The user's open tasks on orders, or null when VDoc did not show that list as expected (or the organization names none).

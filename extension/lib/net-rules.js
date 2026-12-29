@@ -28,7 +28,8 @@ export function headerRules(config, extensionId) {
   // Finance (/talentiafinance/) and its portal (/talentiaAdmin/).
   const rules = [headerRule(HEADER_RULE_ID, 1, extensionId, origin, `${origin}/talentiafinance/`, { regexFilter: `^${escapeRegex(origin)}/(talentiafinance|talentiaAdmin)/` })];
   if (config.vdocBaseUrl) {
-    // VDoc pages only (/vdoc/), which PO Boost only reads, so it also holds when VDoc shares Talentia's host (development mock).
+    // VDoc pages only (/vdoc/), GETs only: they also hold when VDoc shares Talentia's host (development mock). Its one
+    // POST (the list's group, lib/vdoc/service.js) needs no header change.
     const vdoc = new URL(config.vdocBaseUrl).origin;
     rules.push(headerRule(VDOC_RULE_ID, 2, extensionId, vdoc, config.vdocOrdersUrl || `${vdoc}/vdoc/`, { urlFilter: `|${vdoc}/vdoc/`, requestMethods: ['get'] }));
   }

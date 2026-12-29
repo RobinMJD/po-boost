@@ -23,6 +23,8 @@ export const VDOC_LABELS = Object.freeze({
   'list.approver2': 'Valideur N2',
   'list.approver3': 'Valideur N3',
   'list.pdf': 'Image',
+  // The list's group of every order (1.100).
+  'list.all': 'Tous',
   // The tasks list's columns.
   'tasks.poNumber': 'N° de commande',
   'tasks.order': 'No de Commande',

@@ -164,33 +164,61 @@ function listRow(order, rec) {
 const EMPTY_VIEW = '<table border="0" cellspacing="0" cellpadding="0">\r\n\t\t<tr>\r\n\t\t\t<td valign="top" width="100%">\t\t\r\n\t\t\t\t'
   + '<div class="empty">\r\n\t\t\t\t\tAucun élément\r\n\t\t\t\t</div>\t\t\t\t\r\n\t\t\t</td>\r\n\t\t</tr>\r\n\t</table>';
 
-// Category facets, two per row: the shown one in <strong>, the others are VDoc post actions.
-function facets(categories, shown) {
+// Category facets, two per row: the shown one in <strong>, the others VDoc's own post actions (1.100), whose ids are
+// new at each page (`tid`). Without `tid`, links that post nothing.
+function facets(categories, shown, tid) {
   const cells = categories.map(({ label, count }, i) => `<td valign="top" width="50%">\r\n\t\t\t\t<div class="detail">${label === shown
     ? `<strong>${escapeHtml(label)} (${count})</strong>`
-    : `<a href="javascript:void(0)" data-facet="${i}" target="_self" class="postaction">${escapeHtml(label)} (${count})</a>`}</div></td>`);
+    : `<a href=${tid ? `'javascript:vdpFireMessage("FRM_${VDOC_NID}_${tid}","${vdocWid(tid, i)}","1")'` : '"javascript:void(0)"'} target="_self" class="postaction">${escapeHtml(label)} (${count})</a>`}</div></td>`);
   if (cells.length % 2) cells.push('<td valign="top" width="50%">\t\t\t\t\t\t\t\r\n\t\t\t</td>');
   const rows = [];
   for (let i = 0; i < cells.length; i += 2) rows.push(`\r\n\t\t<tr>\r\n\t\t\t${cells[i]}${cells[i + 1]}</tr>`);
   return rows.join('');
 }
 
-// "Liste des Commandes où je suis intervenu": one category at a time (`category`, default the first), 25 rows a page.
-export function renderVdocList({ origin, orders, user = VDOC_USER, category = null }) {
-  const items = orders.map((o) => [o, vdocRecord(o)]).filter(([, r]) => r);
+const VDOC_NID = '1001';
+const vdocWid = (tid, i) => `WID_${tid}_${i}`;
+
+// The list's groups: one per state, then "Tous".
+export function vdocGroups(orders) {
   const counts = new Map();
-  for (const [, r] of items) counts.set(r.state, (counts.get(r.state) || 0) + 1);
-  const categories = [...counts].sort(([a], [b]) => a.localeCompare(b, 'fr')).map(([label, count]) => ({ label, count }));
-  if (categories.length) categories.push({ label: 'Tous', count: items.length });
+  const items = orders.map(vdocRecord).filter(Boolean);
+  for (const r of items) counts.set(r.state, (counts.get(r.state) || 0) + 1);
+  const groups = [...counts].sort(([a], [b]) => a.localeCompare(b, 'fr')).map(([label, count]) => ({ label, count }));
+  if (groups.length) groups.push({ label: 'Tous', count: items.length });
+  return groups;
+}
+
+// The group a post of the list's link picks, or null for a link of another page (VDoc then shows what it showed).
+export function vdocPickedGroup(orders, tid, form) {
+  if (form.get('NID') !== VDOC_NID || form.get('TID') !== tid || form.get('USEAJAX') !== 'true' || form.get('WVALUE') !== '1') return null;
+  return vdocGroups(orders).find((_, i) => form.get('WID') === vdocWid(tid, i))?.label ?? null;
+}
+
+const listForm = (tid) => `<form name="FRM_${VDOC_NID}_${tid}" action="/vdoc/navigation" method="post">`
+  + Object.entries({ NID: VDOC_NID, TID: tid, MODIFIED: 'false', SID: 'mock-sid', DEFAULTWID: '', DEFAULTWVALUE: '' })
+    .map(([name, value]) => `<input type="hidden" name="${name}" value="${value}">`).join('');
+
+// "Liste des Commandes où je suis intervenu": one category at a time (`category`, default the first), 25 rows a page.
+export function renderVdocList({ origin, orders, user = VDOC_USER, category = null, tid = '' }) {
+  const items = orders.map((o) => [o, vdocRecord(o)]).filter(([, r]) => r);
+  const categories = vdocGroups(orders);
   const shown = categories.some((c) => c.label === category) ? category : categories[0]?.label;
   const rows = items.filter(([, r]) => shown === 'Tous' || r.state === shown)
     .sort(([a], [b]) => Number(a.raw.numeroEngagement) - Number(b.raw.numeroEngagement));
   const page = rows.slice(0, 25);
   return fill(fixture('vdoc-list.html'), {
-    ORIGIN: origin, USER: escapeHtml(user), FACETS: facets(categories, shown),
+    ORIGIN: origin, USER: escapeHtml(user), FACETS: facets(categories, shown, tid), FORM: tid ? listForm(tid) : '', FORM_END: tid ? '</form>' : '',
     ITEMS: rows.length ? `éléments 1 - ${page.length} / ${rows.length}` : '',
     TABLE: rows.length ? fill(fixture('vdoc-list-table.html'), { ROWS: page.map(([o, r]) => listRow(o, r)).join('\r\n') }) : EMPTY_VIEW,
   });
+}
+
+// What VDoc answers to a post of the list's link: XML holding the list's part of the page, its markup escaped.
+export function renderVdocAnswer(page) {
+  const from = page.indexOf('<h1>', page.indexOf('<div class="panel-content">'));
+  const part = page.slice(from, page.indexOf('</body>', from));
+  return `<?xml version="1.0" encoding="UTF-8"?>\r\n<response><content>${escapeHtml(part)}</content></response>`;
 }
 
 // "Mes tâches à traiter" as observed on 2026-11-27 (an e-mail task): a header row, then per task a row whose
@@ -213,14 +241,14 @@ export function renderVdocTasks({ origin, orders, user = VDOC_USER }) {
   });
   const table = `<table border="0" cellspacing="0" cellpadding="0" class="table">\r\n\t\t<tr> \r\n\t\t${head}\r\n\t\t</tr> \r\n${rows.join('\r\n')}\r\n</table>`;
   return fill(fixture('vdoc-list.html').replace(`<h1>${VDOC.listTitle}</h1>`, `<h1>${VDOC.tasksTitle}</h1>`), {
-    ORIGIN: origin, USER: escapeHtml(user), FACETS: '', ITEMS: `éléments 1 - ${items.length} / ${items.length}`, TABLE: table,
+    ORIGIN: origin, USER: escapeHtml(user), FACETS: '', FORM: '', FORM_END: '', ITEMS: `éléments 1 - ${items.length} / ${items.length}`, TABLE: table,
   });
 }
 
 // Any other page of the application (its home, …): the same layout with another title.
 export function renderVdocOtherPage({ origin, user = VDOC_USER, title = 'Mes tâches à traiter' }) {
   return fill(fixture('vdoc-list.html').replace(`<h1>${VDOC.listTitle}</h1>`, `<h1>${escapeHtml(title)}</h1>`), {
-    ORIGIN: origin, USER: escapeHtml(user), FACETS: '', ITEMS: '', TABLE: EMPTY_VIEW,
+    ORIGIN: origin, USER: escapeHtml(user), FACETS: '', FORM: '', FORM_END: '', ITEMS: '', TABLE: EMPTY_VIEW,
   });
 }
 

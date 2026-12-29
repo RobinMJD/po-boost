@@ -29,9 +29,10 @@ const titleOf = (page) => text(firstInner(page, /class="panel-content"[^<>]*>\s*
 
 // The list titled `wanted` on a page: from its title to the next one. A page can hold several lists, one after the other
 // (observed when pages are read at the same moment). Without it: `found` false, and the page's own title.
-function sectionOf(page, wanted) {
+// `fragment`: a part of a page VDoc answered to one of its own actions, without that content area around it.
+function sectionOf(page, wanted, { fragment = false } = {}) {
   const from = page.search(/class="panel-content"/);
-  const content = from < 0 ? '' : page.slice(from);
+  const content = from >= 0 ? page.slice(from) : fragment ? page : '';
   const starts = [...content.matchAll(/<h1\b[^<>]*>/g)];
   for (const [i, m] of starts.entries()) {
     const html = content.slice(m.index + m[0].length, starts[i + 1]?.index);
@@ -170,16 +171,60 @@ export function vdocPoOfInvoice(html, appPath) {
   return ids.size === 1 ? [...ids][0] : null;
 }
 
+// The groups above a list ("<state> (n)"): the one shown in <strong>, each other one a link.
+const groupsOf = (list) => {
+  const listView = firstInner(list, /<div\s+class="list-view"[^<>]*>/, /<div\s+class="view-area"/) || '';
+  return [...listView.matchAll(/<(strong|a)\b([^<>]*)>([^<]*?)\((\d+)\)\s*<\/\1>/g)]
+    .map((m) => ({ label: decodeEntities(m[3]).trim(), count: Number(m[4]), selected: m[1] === 'strong', attrs: m[2] }));
+};
+
+// VDoc's own link to show another group of the list (1.100): `javascript:vdpFireMessage("FRM_<nid>_<tid>","<WID>","1",…)`.
+const FIRE_RE = /^\s*javascript:\s*vdpFireMessage\(\s*(["'])FRM_([^"'_]+)_([^"']+)\1\s*,\s*(["'])([^"'\\]{1,200})\4\s*,\s*(["'])1\6/;
+
+// The hidden fields of the form VDoc names `name` (or that holds position `at`), or null when the page has no such form.
+function formFields(page, name, at) {
+  const forms = [...page.matchAll(/<form\b[^<>]*>/gi)];
+  const named = forms.find((f) => new RegExp(`\\b(?:name|id)=["']${escapeRe(name)}["']`).test(f[0]));
+  const form = named || forms.filter((f) => f.index < at && !/<\/form\s*>/i.test(page.slice(f.index, at))).pop();
+  if (!form) return null;
+  const end = page.slice(form.index).search(/<\/form\s*>/i);
+  const inner = end < 0 ? page.slice(form.index) : page.slice(form.index, form.index + end);
+  const fields = [];
+  for (const [tag] of inner.matchAll(/<input\b[^<>]*>/gi)) {
+    const attr = (a) => { const m = new RegExp(`\\s${a}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`, 'i').exec(tag); return m ? decodeEntities(m[1] ?? m[2]) : null; };
+    if (/^hidden$/i.test(attr('type') || '') && attr('name')) fields.push([attr('name'), attr('value') || '']);
+  }
+  return fields.length ? fields : null;
+}
+
+// How VDoc's orders list, recognized by its title, shows the group `label`: { wid, nid, tid, fields } where `fields` are
+// those of the form it posts (null when this answer has none); null without that link.
+export function vdocGroupSwitch(html, label, options = {}) {
+  const page = String(html || '');
+  const { found, html: list } = sectionOf(page, vdocListTitle(), options);
+  if (!found) return null;
+  const group = groupsOf(list).find((g) => !g.selected && g.label === label);
+  const href = group && /\bhref\s*=\s*(?:"([^"]*)"|'([^']*)')/.exec(group.attrs);
+  const fire = href && FIRE_RE.exec(decodeEntities(href[1] ?? href[2]));
+  if (!fire) return null;
+  const [nid, tid, wid] = [fire[2], fire[3], fire[5]];
+  return { wid, nid, tid, fields: formFields(page, `FRM_${nid}_${tid}`, page.indexOf(list)) };
+}
+
+// What VDoc answers to such a post: XML holding the list's HTML with its markup escaped.
+export function vdocAnswerHtml(answer) {
+  const s = String(answer || '');
+  return /<h1\b/i.test(s) ? s : decodeEntities(s);
+}
+
 // The orders list of the organization's VDoc application (lib/vdoc/settings.js: its block and title).
 // The page shows one state category at a time (the first one unless the user picked another): `categories` lists
 // them all with their counts, `rows` only the shown one. `range` is VDoc's "éléments 1 - n / total".
 // `ok` only for that list (its title), never for another VDoc page: an empty list must not be read from a wrong page.
-export function parseVdocOrderList(html) {
+export function parseVdocOrderList(html, options = {}) {
   const page = String(html || '');
-  const { found: ok, title, html: list } = sectionOf(page, vdocListTitle());
-  const listView = firstInner(list, /<div\s+class="list-view"[^<>]*>/, /<div\s+class="view-area"/) || '';
-  const categories = [...listView.matchAll(/<(strong|a)\b[^<>]*>([^<]*?)\((\d+)\)\s*<\/\1>/g)]
-    .map((m) => ({ label: decodeEntities(m[2]).trim(), count: Number(m[3]), selected: m[1] === 'strong' }));
+  const { found: ok, title, html: list } = sectionOf(page, vdocListTitle(), options);
+  const categories = groupsOf(list).map(({ label, count, selected }) => ({ label, count, selected }));
   const rows = [];
   // Every row the list shows, with or without a PO number (see the service: a filter set in VDoc shows fewer).
   let shown = 0;

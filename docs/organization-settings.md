@@ -371,6 +371,7 @@ Each value is a text of 120 characters at most, never empty; a key PO Boost does
 | `list.approver2` | Valideur N2 |
 | `list.approver3` | Valideur N3 |
 | `list.pdf` | Image |
+| `list.all` | Tous |
 | `tasks.poNumber` | N° de commande |
 | `tasks.order` | No de Commande |
 | `tasks.title` | Titre |

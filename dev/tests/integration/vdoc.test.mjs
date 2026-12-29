@@ -5,8 +5,9 @@ import assert from 'node:assert/strict';
 import { startMockTalentia } from '../../mock-talentia/server.mjs';
 import { createCookieFetch } from '../helpers/cookie-fetch.mjs';
 import { VdocService, pruneKnown, sharedNumbers } from '../../../extension/lib/vdoc/service.js';
-import { VDOC_STATES, MAIL_STEP, VDOC_USER, renderVdocList } from '../../mock-talentia/vdoc.mjs';
-import { setVdocSettings } from '../../../extension/lib/vdoc/settings.js';
+import { VDOC_STATES, MAIL_STEP, VDOC_USER, renderVdocList, renderVdocAnswer } from '../../mock-talentia/vdoc.mjs';
+import { setVdocSettings, vdocListPath, vdocListBlock, vdocTasksBlock } from '../../../extension/lib/vdoc/settings.js';
+import { parseVdocOrderList } from '../../../extension/lib/vdoc/parse.js';
 import { mockOrganization } from '../../mock-talentia/organization.mjs';
 
 let mock;
@@ -46,20 +47,20 @@ describe('VdocService', () => {
     ] });
   });
 
-  it('reads who each PO waits for from the order list, with GETs on VDoc only and no redirect followed', async () => {
+  it('reads who each PO waits for from the order list, of every group, with GETs and the group link only on VDoc', async () => {
     const { vdoc, known } = makeService();
     const st = await vdoc.refresh({ poNumbers: ['96001', '96004', '96002'] });
     assert.equal(st.status, 'ok');
     assert.equal(st.user, 'John DOE');
-    assert.equal(st.partial, true, 'VDoc hides the other categories');
+    assert.equal(st.partial, false, 'every group read (1.100)');
     assert.deepEqual(vdoc.approval('96001').waitingFor, ['Jane ROE']);
     assert.equal(vdoc.approval('96001').docId, find('96001').docId);
-    assert.equal(vdoc.approval('96002'), null, 'in a category VDoc does not show, and never seen');
+    assert.equal(vdoc.approval('96002').source, 'list', 'in a group VDoc did not show');
     assert.equal(vdoc.approval('96003'), null);
-    assert.deepEqual(Object.keys(known.peek()).sort(), ['96001', '96004']);
+    assert.deepEqual(Object.keys(known.peek()).sort(), ['96001', '96002', '96004']);
     const reqs = vdocRequests();
-    assert.ok(reqs.length >= 1);
-    assert.ok(reqs.every((r) => r.method === 'GET' && r.path.startsWith('/vdoc/easysite/workplace/applications/')), JSON.stringify(reqs.map((r) => r.path)));
+    assert.ok(reqs.every((r) => (r.method === 'GET' && r.path.startsWith('/vdoc/easysite/workplace/applications/')) || (r.method === 'POST' && r.path === '/vdoc/navigation')), JSON.stringify(reqs.map((r) => r.path)));
+    assert.equal(reqs.filter((r) => r.method === 'POST').length, 2, 'to all, and back');
     assert.equal(vdoc.isMe('DOE John'), true);
   });
 
@@ -95,6 +96,7 @@ describe('VdocService', () => {
   });
 
   it('follows a PO VDoc no longer lists through its own page, and does not read a sent one again', async () => {
+    mock.setScenario({ vdocSwitch: 'off' });
     const { vdoc } = makeService();
     await vdoc.refresh({ poNumbers: ['96001', '96004'] });
     // 96001 is sent to its supplier; 96004 waits for level 2: both leave the first category.
@@ -121,7 +123,7 @@ describe('VdocService', () => {
   it('reads the unlisted POs in turn and keeps what it read before (1.93.1)', async () => {
     const pos = Array.from({ length: 15 }, (_, i) => String(95101 + i));
     // 95100 alone is in VDoc's first category, the one its list shows.
-    mock.setScenario({ orders: ['95100', ...pos].map((po) => ({ numeroEngagement: po, statusEngagement: '8' })) });
+    mock.setScenario({ vdocSwitch: 'off', orders: ['95100', ...pos].map((po) => ({ numeroEngagement: po, statusEngagement: '8' })) });
     for (const po of pos) find(po).vdoc = { state: 'Validation Niveau 2 en attente', step: 'Validation Niveau 2', circuit: ['Jane ROE', 'Max POE'], waitingFor: ['Max POE'] };
     const { vdoc } = makeService(memoryKnown(Object.fromEntries(pos.map((po) => [po, { docId: find(po).docId, state: '', at: Date.now() }]))));
     const known = () => pos.filter((po) => vdoc.approval(po)).length;
@@ -234,6 +236,7 @@ describe('VdocService', () => {
 
   it('a new PO Boost finds an approved PO through its task when VDoc shows another group', async () => {
     // 96001 approved (its creator's e-mail task); VDoc's list shows the first group, where 96004 waits: not 96001.
+    mock.setScenario({ vdocSwitch: 'off' });
     find('96001').vdoc = { state: VDOC_STATES.mail, step: MAIL_STEP, waitingFor: ['John DOE'] };
     const { vdoc } = makeService();
     const from = mock.state.requests.length;
@@ -287,6 +290,7 @@ describe('VdocService', () => {
 
   it('details: a PO never asked is looked for by a read of its own, even right after another read (1.64.1)', async () => {
     // 96001 approved: VDoc's list shows another group; its page is found through the user's task.
+    mock.setScenario({ vdocSwitch: 'off' });
     find('96001').vdoc = { state: VDOC_STATES.mail, step: MAIL_STEP, waitingFor: ['John DOE'] };
     const { vdoc } = makeService();
     await vdoc.refresh({ poNumbers: ['96004'] });
@@ -362,6 +366,7 @@ describe('VdocService', () => {
 
   it('a PO the order list does not show is found through its invoice (1.95, optional settings)', async () => {
     // 96002 is sent: not in the state the list shows.
+    mock.setScenario({ vdocSwitch: 'off' });
     find('96002').invoices = [{ number: 'INV-TEST-1', piece: '600001' }, { number: 'INV-TEST-2', piece: '600002' }];
     assert.equal((await makeService().vdoc.poPdf('96002')).status, 'not_found', 'without the settings');
     assert.equal((await makeService().vdoc.details('96002')).found, false, 'without the settings');
@@ -618,5 +623,134 @@ describe('VdocService', () => {
       release();
       setVdocSettings(mockOrganization(mock.url).vdoc);
     }
+  });
+
+  // VDoc's list shows one group (the first: the orders waiting for level 2, 96001 and 96004); 96002 is sent, another one.
+  describe('every PO of the list, whatever group VDoc shows (1.100)', () => {
+    const PO = ['96001', '96004', '96002'];
+    // PO Boost's requests to VDoc, `intercept` answering one in VDoc's place.
+    function watched(intercept = async () => null) {
+      const inner = createCookieFetch().fetch;
+      const sent = [];
+      const fetchImpl = async (url, init = {}) => {
+        const u = new URL(url);
+        const request = { method: init.method || 'GET', path: u.pathname, block: u.searchParams.get('block'), form: init.body ? new URLSearchParams(String(init.body)) : null };
+        sent.push(request);
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        return await intercept(request, sent.filter((r) => r.method === 'POST').length) || inner(url, init);
+      };
+      return { fetchImpl, inner, sent, posts: () => sent.filter((r) => r.method === 'POST') };
+    }
+    const shownInVdoc = async (fetch) => {
+      const page = await (await fetch(`${mock.url}${vdocListPath()}?block=${vdocListBlock()}`)).text();
+      return parseVdocOrderList(page).categories.find((c) => c.selected).label;
+    };
+    const serviceWith = (watch) => new VdocService({ baseUrl: mock.url, fetchImpl: watch.fetchImpl, known: memoryKnown() });
+    const read = async (watch, options = {}) => {
+      const vdoc = serviceWith(watch);
+      await vdoc.refresh({ poNumbers: PO, ...options });
+      return vdoc;
+    };
+    const failed = () => new Response('', { status: 500 });
+    let first;
+    beforeEach(async () => {
+      const watch = watched();
+      first = await shownInVdoc(watch.inner);
+      assert.notEqual(first, 'Tous');
+    });
+
+    it('switches to all, reads them and puts the group back, with VDoc\'s own link from its latest answer', async () => {
+      const watch = watched();
+      const vdoc = await read(watch);
+      assert.deepEqual([vdoc.state.status, vdoc.state.partial, vdoc.state.filtered, vdoc.state.hidden?.length || 0], ['ok', false, false, 0]);
+      assert.equal(vdoc.approval('96002').source, 'list');
+      assert.equal(await shownInVdoc(watch.inner), first);
+      const posts = watch.posts();
+      assert.deepEqual(posts.map((r) => r.path), ['/vdoc/navigation', '/vdoc/navigation']);
+      for (const { form } of posts) {
+        assert.deepEqual([...form.keys()].sort(), ['DEFAULTWID', 'DEFAULTWVALUE', 'MODIFIED', 'NID', 'SID', 'TID', 'USEAJAX', 'WID', 'WVALUE']);
+        assert.deepEqual([form.get('USEAJAX'), form.get('WVALUE'), form.get('MODIFIED'), form.get('SID')], ['true', '1', 'false', 'mock-sid']);
+      }
+      assert.notEqual(posts[0].form.get('TID'), posts[1].form.get('TID'), 'from the answer\'s own links');
+      assert.equal(JSON.stringify([vdoc.state, vdoc.tasks]).includes('mock-sid'), false);
+      // No other VDoc page between the three.
+      const read1 = vdoc.refresh({ poNumbers: PO, force: true });
+      const at = watch.sent.length;
+      await Promise.all([read1, vdoc.details('96001')]);
+      const after = watch.sent.slice(at).map((r) => `${r.method} ${r.block || r.path.split('/').pop()}`);
+      const list = after.findIndex((s) => s === `GET ${vdocListBlock()}`);
+      assert.deepEqual(after.slice(list, list + 3), [`GET ${vdocListBlock()}`, 'POST navigation', 'POST navigation']);
+    });
+
+    it('posts nothing when VDoc already shows all, or has nothing hidden', async () => {
+      mock.setScenario({ vdocCategory: 'Tous' });
+      const watch = watched();
+      const vdoc = await read(watch);
+      assert.deepEqual([vdoc.state.partial, watch.posts().length], [false, 0]);
+      mock.setScenario({ vdocCategory: null, orders: [{ numeroEngagement: '96001', statusEngagement: '8' }] });
+      await vdoc.refresh({ poNumbers: PO, force: true });
+      assert.deepEqual([vdoc.state.partial, watch.posts().length], [false, 0]);
+    });
+
+    it('keeps the group shown, partial, when VDoc does not switch', async () => {
+      for (const answer of [failed, () => new Response('<?xml version="1.0"?><response/>', { status: 200 })]) {
+        const watch = watched(async (r) => (r.method === 'POST' ? answer() : null));
+        const vdoc = await read(watch);
+        assert.deepEqual([vdoc.state.status, vdoc.state.partial, vdoc.approval('96001').source, vdoc.approval('96002')], ['ok', true, 'list', null]);
+        assert.equal(watch.posts().length, 1, 'no switch back: the page shows the group still');
+      }
+    });
+
+    it('tries once more to put the group back, from a fresh page', async () => {
+      const watch = watched(async (r, n) => (r.method === 'POST' && n === 2 ? failed() : null));
+      const vdoc = await read(watch);
+      assert.deepEqual([vdoc.state.status, vdoc.state.partial], ['ok', false]);
+      assert.equal(watch.posts().length, 3);
+      assert.equal(await shownInVdoc(watch.inner), first);
+      const lists = watch.sent.filter((r) => r.block === vdocListBlock()).length;
+      assert.equal(lists, 2);
+    });
+
+    it('leaves alone a group the user picked in VDoc meanwhile', async () => {
+      const groups = () => parseVdocOrderList(renderVdocList({ origin: mock.url, orders: mock.state.orders })).categories.map((c) => c.label);
+      let picked;
+      const watch = watched(async (r, n) => {
+        if (r.method !== 'POST' || n !== 2) return null;
+        picked = groups().find((l) => l !== first && l !== 'Tous');
+        mock.setScenario({ vdocCategory: picked });
+        return failed();
+      });
+      const vdoc = await read(watch);
+      assert.deepEqual([vdoc.state.status, vdoc.state.partial, watch.posts().length], ['ok', false, 2]);
+      assert.equal(await shownInVdoc(watch.inner), picked);
+    });
+
+    it('is signed out when VDoc answers the switch with its sign-in page', async () => {
+      const watch = watched(async (r) => (r.method === 'POST' ? signInPage() : null));
+      const vdoc = await read(watch);
+      assert.equal(vdoc.state.status, 'signed_out');
+      assert.equal(watch.posts().length, 1);
+      assert.equal(watch.sent.filter((r) => r.block === vdocTasksBlock()).length, 0, 'nothing read after');
+    });
+
+    it('still says a filter set in VDoc leaves POs out', async () => {
+      const watch = watched(async (r, n) => (r.method === 'POST' && n === 1
+        ? new Response(renderVdocAnswer(renderVdocList({ origin: mock.url, orders: mock.state.orders, category: 'Tous', tid: '1' }).replace(/Tous \(\d+\)/, 'Tous (40)')), { status: 200 })
+        : null));
+      const vdoc = await read(watch);
+      assert.deepEqual([vdoc.state.status, vdoc.state.partial, vdoc.state.filtered], ['ok', true, true]);
+    });
+
+    it('reads no page of the finished POs it now lists', async () => {
+      const sent = Array.from({ length: 20 }, (_, i) => String(96100 + i));
+      mock.setScenario({ orders: ['96001', ...sent].map((po) => ({ numeroEngagement: po, statusEngagement: po === '96001' ? '8' : '2' })) });
+      const watch = watched();
+      const vdoc = serviceWith(watch);
+      const from = mock.state.requests.length;
+      await vdoc.refresh({ poNumbers: ['96001', ...sent] });
+      await vdoc.refresh({ poNumbers: ['96001', ...sent], force: true });
+      assert.equal(vdoc.approval(sent[19]).source, 'list');
+      assert.ok(docReads(from) <= 1, `${docReads(from)} PO pages read`);
+    });
   });
 });

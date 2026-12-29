@@ -151,12 +151,12 @@ Where each part of PO Boost lives, for contributors. Paths are from the reposito
 | `extension/ui/entity-link.js`, `extension/ui/entity-drill.js`, `extension/ui/entity-parts.js` | Links to a supplier's or a department's page from any name; opening a PO from those pages and drill-downs; what those pages share (Mine / Everyone's, key figures, PO tables) |
 | `extension/lib/closing.js` | The month-end closing pack (1.66), without UI: receipts booked and missing in a month (as PO Boost saw), POs approved and closed in it, received not invoiced, dormant commitments, accruals by cost center and by PO |
 | `extension/lib/talentia/http.js` | Transport: credentials, CSRF header, signed-out detection, timeouts; a file read never past 100 MB, any other answer never past 20 MB; writes never follow a redirect |
-| `extension/lib/net-rules.js` | The network rules `background.js` installs: Origin and Referer on PO Boost's own XHR to Talentia's paths and VDoc's pages (GET) only; checked by the release |
+| `extension/lib/net-rules.js` | The network rules `background.js` installs: Origin and Referer on PO Boost's own XHR to Talentia's paths and VDoc's pages (GET) only; checked by the release. VDoc's one POST (1.100, the list's group) goes with the browser's own headers |
 | `extension/lib/talentia/parse.js` | Parsers for Talentia pages, widget payloads, `<ajax-response>` XML, `x-tswe-*` formats; raw control characters inside JSON strings escaped first (1.71, `parseJsonText`); (1.77) the total receipt's form (`totalReceiptFormOf`) |
 | `extension/lib/talentia/client.js` | Window session, access check, user context, function sessions: only `ENGDE`, `ENRDE` and `USERS` open (1.66, `OPENABLE_FUNCTIONS`, checked by the release) |
 | `extension/lib/talentia/portal.js` | Talentia portal: finds the Finance tile (read-only) |
 | `extension/lib/vdoc/parse.js` | Parsers for VDoc's order list, task list, order pages and sign-in page |
-| `extension/lib/vdoc/service.js` | VDoc approvals: GET only, redirects not followed, PO → document memory, the user's tasks, one read at a time |
+| `extension/lib/vdoc/service.js` | VDoc approvals: GET, plus one POST that only switches the order list to all POs and back (1.100, `showGroup`), redirects not followed, PO → document memory, the user's tasks, one read at a time |
 | `extension/lib/vdoc/queue.js` | VDoc's pages one at a time, across PO Boost's tabs (a Web Lock), a page the user waits for first (1.99) |
 | `extension/lib/vdoc/connect.js` | Connecting to VDoc: its own sign-in (Microsoft) in a tab of the "PO Boost" group, closed once VDoc answers; brought forward when Microsoft asks something, said first otherwise |
 | `extension/lib/talentia/session-mark.js` | Which Finance session this is: a digest of the session cookies the browser sends to Finance, never the cookies |
