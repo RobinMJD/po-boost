@@ -1,9 +1,10 @@
 // What changed in each version, newest first, as Home shows it (texts in lib/i18n.js, "wn." keys). `within`: the version
 // it was first published in, when not on its own: shown with that one.
 export const WHATS_NEW = Object.freeze([
-  { version: '1.97.0', items: ['wn.1970.attributes', 'wn.1970.many', 'wn.1970.lists', 'wn.1970.filters', 'wn.1970.date'] },
-  { version: '1.96.0', within: '1.97.0', items: ['wn.1960.link', 'wn.1960.key', 'wn.1960.import', 'wn.1960.backup'] },
-  { version: '1.95.0', within: '1.97.0', items: ['wn.1950.settings', 'wn.1950.pdf'] },
+  { version: '1.98.0', items: ['wn.1980.payments', 'wn.1980.budgets', 'wn.1980.screens'] },
+  { version: '1.97.0', within: '1.98.0', items: ['wn.1970.attributes', 'wn.1970.many', 'wn.1970.lists', 'wn.1970.filters', 'wn.1970.date'] },
+  { version: '1.96.0', within: '1.98.0', items: ['wn.1960.link', 'wn.1960.key', 'wn.1960.import', 'wn.1960.backup'] },
+  { version: '1.95.0', within: '1.98.0', items: ['wn.1950.settings', 'wn.1950.pdf'] },
   { version: '1.94.1', items: ['wn.1941.days'] },
   { version: '1.94.0', items: ['wn.1940.update', 'wn.1940.templates', 'wn.1940.csv'] },
   { version: '1.93.1', items: ['wn.1931.figures', 'wn.1931.services', 'wn.1931.sync', 'wn.1931.fixes'] },

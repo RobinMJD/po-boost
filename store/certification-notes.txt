@@ -12,11 +12,11 @@ TEST:
 7. Attributes > "Read the other…" > Start > Close > "POs by value". Purchase orders > All > "Advanced filters" > "Period covered" > "is running now" > Apply.
 8. Budgets: lines and their POs; "To link" tab.
 9. Team > "Ask to receive".
-10. Settings & help > Data & backups: sync is off, not in the demo.
+10. Pages & features > "Invoices to check" on; Purchase orders > "Invoices".
 
-NEW SINCE 1.93.1: PO attributes, kept in the PO's texts in Talentia; filters by type; lists drawn in the page; full encrypted backups; budget import templates; a PO's PDF from VDoc and settings from a link, read every 6 h (not in the demo). No new permission.
+NEW SINCE 1.94.1: PO attributes, kept in Talentia; filters by type; own lists; full encrypted backups; VDoc invoice payments (off by default) and PO PDF; settings from a link, read every 6 h (not in the demo). No new permission.
 
-DATA: No password stored; "cookies": only a SHA-256 digest of Talentia's session cookies is kept, to detect a new session. No server of ours: data goes only to addresses the organization sets. chrome.storage.sync: only if the user turns sync on.
+DATA: No password stored; "cookies": only a SHA-256 digest of Talentia's session cookies is kept, to detect a new session. No server of ours: data goes only to addresses the organization sets. chrome.storage.sync: only if the user turns sync on (not in demo).
 
 PERMISSIONS: Host access (https://*/*): optional, asked only for the organization's Talentia/VDoc, configuration link and services. "unlimitedStorage": data over 10 MB. "alarms": icon counts, settings refresh, sync, optional reminder ("notifications", optional). "scripting": its own script, only on a service site the organization names, if allowed. "tabGroups": its sign-in tabs.
 
