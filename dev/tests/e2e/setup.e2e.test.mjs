@@ -235,7 +235,9 @@ test('settings added on top (1.74): a service\'s file, its review with the sensi
   await applyAndLoad(review.getByTestId('setup-use'));
   await card.waitFor();
   assert.deepEqual(await card.getByTestId('org-source-item').evaluateAll((els) => els.map((e) => e.dataset.kind)), ['file', 'link']);
-  assert.match(await card.getByTestId('org-links-note').innerText(), /every 6 hours/);
+  // The base is a file, a link adds to it: which part updates by itself, and which does not (1.98).
+  assert.match(await card.getByTestId('org-links-note').innerText(), /^The settings from a link are checked every 6 hours/);
+  assert.match(await card.getByTestId('org-no-link').innerText(), /^Only a part of your settings updates by itself.*Your base settings \(the file acme\.json\) do not/);
   assert.equal(await card.getByTestId('org-link-url').innerText(), `${mock.url}/intranet/po-boost/tracker.json`);
   assert.equal(await app.getByTestId('orgst-check').count(), 1, 'the settings card offers it too (1.95)');
   await card.getByTestId('org-check-updates').click();
@@ -254,7 +256,10 @@ test('settings added on top (1.74): a service\'s file, its review with the sensi
   await shot('v196-org-card');
   mock.unserve('/intranet/po-boost/tracker.json');
   await card.getByTestId('org-check-updates').click();
-  await app.locator('.toasts .toast', { hasText: /could not be read again; its last settings are kept/ }).waitFor();
+  const failed = app.locator('.toasts .toast', { hasText: /could not be read again; its last settings are kept/ });
+  await failed.waitFor();
+  assert.match((await failed.innerText()).trim(), /^The link http/, 'a sentence starts with a capital');
+  assert.match(await card.getByTestId('org-no-link').innerText(), /^Only a part/);
   assert.equal((await stored()).orgSettings.services[0].origin, 'https://tracker2.example.com');
   assert.deepEqual(scriptErrors, []);
 });

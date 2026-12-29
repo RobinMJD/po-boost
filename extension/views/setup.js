@@ -24,7 +24,7 @@ import { dayOfMonthText } from '../lib/receipt-months.js';
 import { guideLabels } from '../lib/article-guide.js';
 import { nameIn } from '../lib/attribute-defs.js';
 import { guideButton, openArticleGuide } from '../ui/article-guide.js';
-import { serviceRows, sourceLabel, scopeView } from '../ui/services.js';
+import { serviceRows, sourceLabel, sourceFailed, scopeView } from '../ui/services.js';
 export { sourceLabel, problemText, LAYERS_KEY };
 import { servicesOf, serviceName, serviceHost, serviceChanges, companionAlias } from '../lib/services.js';
 import {
@@ -545,7 +545,7 @@ export function openSetup({
       identity(s, before),
       howUsed(),
       failures.length ? h('div', { class: 'banner warn', role: 'status', 'data-testid': 'setup-failures' }, icon('alert'),
-        h('ul', { class: 'grow' }, ...failures.map((f) => h('li', null, t('org.updateFailed', { source: sourceLabel(f.source) }), ' ', f.problems.map(problemText).join(' ')))),
+        h('ul', { class: 'grow' }, ...failures.map((f) => h('li', null, sourceFailed(f.source), ' ', f.problems.map(problemText).join(' ')))),
         askNewLink(failures.flatMap((f) => f.problems))) : null,
       before && !changing ? h('div', { class: 'banner info', 'data-testid': 'setup-same' }, icon('info'), h('span', { class: 'grow' }, t(renewed ? 'cfg.sameNewLink' : 'setup.same'))) : null,
       sensitive.length ? h('div', { class: 'banner bad setup-sensitive', role: 'alert', 'data-testid': 'setup-sensitive' }, icon('alert'),

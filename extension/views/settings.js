@@ -673,7 +673,7 @@ export function renderSettings(ctx, root) {
   // Deleting PO Boost's data: its own card, apart (1.74).
   const resetCard = card('reset-card', 'trash', t('st.resetTitle'), t('st.resetText'),
     h('div', { class: 'bk-danger' },
-      h('button', { type: 'button', class: 'btn ghost danger', 'data-testid': 'data-reset', onclick: busyClick(resetData) }, icon('trash', { size: 16 }), t('st.reset'))));
+      h('button', { type: 'button', class: 'btn ghost danger framed', 'data-testid': 'data-reset', onclick: busyClick(resetData) }, icon('trash', { size: 16 }), t('st.reset'))));
   const diagCard = card('diag-card', 'activity', t('st.diag'), t('st.diagText'), h('div', { class: 'head-actions' }, runBtn, copyBtn), diagList);
   const aboutCard = card('about-card', 'info', t('st.about'), t('st.aboutText'), h('p', { class: 'mono' }, `PO Boost ${ctx.version} · ${ctx.config.baseUrl}`));
   // Keyboard shortcuts, wherever they work.

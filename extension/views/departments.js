@@ -216,7 +216,7 @@ export function renderDepartments(ctx, root) {
     return [h('section', { class: 'card ana-card' }, h('p', { class: 'help', 'data-testid': 'dep-summary' }, tn('ent.dep.count', rows.length)),
       rows.some((r) => r.budgets.length) ? everyCompanyNote(ctx) : null, table(rows)),
       h('p', { class: 'rp-note muted', 'data-testid': 'dep-notes' }, icon('info', { size: 14 }),
-        h('span', null, data.connected() ? t('ent.dep.monthNote') : t('ent.dep.monthSignedOut')), ' ', fullListNote(ctx, fullListAt(data.state.stored, data.company())))];
+        h('span', null, data.connected() ? t('ent.dep.monthNote') : t('ent.dep.monthSignedOut'), ' ', fullListNote(ctx, fullListAt(data.state.stored, data.company()))))];
   }
 
   const sorterOf = (redraw) => createSorter('departments', {
@@ -338,7 +338,7 @@ export function renderDepartment(ctx, root) {
         poTable(ctx, { facts: pos, ledger: data.state.stored, listId: 'department.pos', testId: 'dpt-pos-table', redraw: render, caption: tn('ent.dpt.pos', pos.length),
           columns: ['number', 'description', 'supplier', 'date', 'state', 'amount', 'received', 'toReceive'] })),
       h('p', { class: 'rp-note muted', 'data-testid': 'dpt-notes' }, icon('info', { size: 14 }),
-        h('span', null, data.connected() ? t('ent.dep.monthNote') : t('ent.dep.monthSignedOut')), ' ', fullListNote(ctx, fullListAt(data.state.stored, data.company())))];
+        h('span', null, data.connected() ? t('ent.dep.monthNote') : t('ent.dep.monthSignedOut'), ' ', fullListNote(ctx, fullListAt(data.state.stored, data.company()))))];
   }
 
   function kpis(d) {

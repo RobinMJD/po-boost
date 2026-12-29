@@ -927,6 +927,16 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
   const uid = key.replace(/[^A-Za-z0-9_-]/g, '-');
   // `focus`: 'attachments' (after a send), or a tab (a page opened again after a refresh, on the tab it showed).
   let current = focus === 'attachments' && tabIds.includes('files') ? 'files' : typeof focus === 'string' && tabIds.includes(focus) ? focus : 'overview';
+  // In a narrow window, the tab chosen is brought into the bar's view, with a part of the next one.
+  function showTab(tab) {
+    if (!tab.isConnected) {
+      requestAnimationFrame(() => { if (tab.isConnected) showTab(tab); });
+      return;
+    }
+    const [box, at] = [tabBar.getBoundingClientRect(), tab.getBoundingClientRect()];
+    if (at.left < box.left + 48) tabBar.scrollLeft -= box.left + 48 - at.left;
+    else if (at.right > box.right - 48) tabBar.scrollLeft += at.right - box.right + 48;
+  }
   function select(id, { focusTab = false } = {}) {
     if (!panels[id]) return;
     current = id;
@@ -937,7 +947,8 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
       tabButtons[tid].classList.toggle('on', on);
       panels[tid].hidden = !on;
     }
-    if (focusTab) tabButtons[id].focus();
+    if (focusTab) tabButtons[id].focus({ preventScroll: true });
+    showTab(tabButtons[id]);
     if (id === 'links') linksBox?.shown();
     if (id === 'attributes') attributesBox?.shown();
   }

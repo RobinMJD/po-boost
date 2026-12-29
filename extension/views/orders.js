@@ -1382,10 +1382,10 @@ export function renderOrders(ctx, root) {
     const asOf = full ? h('span', { class: 'rp-note-asof' }, ' ', asOfMark(full.at, { testId: 'closed-as-of', tip: full.kept ? 'ls.fullKeptTip' : 'ls.fullTip' })) : null;
     const read = fullListReading() ? h('span', { class: 'rp-note-read' }, ' ', dataWait(closedReadingText(), { testId: 'closed-wait' }), ' ', closedReadingText())
       : known && known.ok === false ? h('span', { class: 'rp-note-read', 'data-testid': 'closed-failed' }, ' ', t('or.closedFailed')) : null;
-    if (status) return read || asOf ? h('p', { class: 'rp-note muted', 'data-testid': 'closed-note' }, icon('info', { size: 14 }), asOf, read) : null;
+    if (status) return read || asOf ? h('p', { class: 'rp-note muted', 'data-testid': 'closed-note' }, icon('info', { size: 14 }), h('span', null, asOf, read)) : null;
     const since = Object.values(local?.ledger?.pos || {}).reduce((m, e) => Math.min(m, Number(e?.firstSeen) || Infinity), Infinity);
     return h('p', { class: 'rp-note muted', 'data-testid': 'closed-note' }, icon('info', { size: 14 }),
-      Number.isFinite(since) ? t('or.closedNote', { since: displayDate(todayIso(new Date(since)), lang) }) : t('or.closedNoteNone'), asOf, read);
+      h('span', null, Number.isFinite(since) ? t('or.closedNote', { since: displayDate(todayIso(new Date(since)), lang) }) : t('or.closedNoteNone'), asOf, read));
   }
 
   // A draft opens in the form (a click on its row); its ⋮ menu also deletes it.

@@ -68,7 +68,7 @@ export function listReadsCard(ctx, { version = '' } = {}) {
     onclick: () => copyText(diagnosticsText({ version, reads, kept: { 'usual lists POs': kept.usual, 'full list POs': kept.full, 'full list POs kept compact': kept.compact } }), t('pl.copied')),
   }, icon('copy', { size: 14 }), t('pl.copy'));
   return h('div', { class: 'card lr', 'data-testid': 'list-reads' }, h('h3', null, icon('list'), t('pl.diagTitle')), h('p', null, t('pl.diagText')),
-    rows.length ? h('div', { class: 'table-wrap' }, h('table', { class: 'table' },
+    rows.length ? h('div', { class: 'table-scroll' }, h('table', { class: 'table' },
       h('thead', null, h('tr', null, ...['list', 'companies', 'at', 'total', 'read', 'state'].map((k) => h('th', { class: k === 'total' || k === 'read' ? 'num' : null }, t(`pl.col.${k}`))))),
       h('tbody', null, ...rows))) : h('p', { class: 'muted', 'data-testid': 'lr-none' }, t('pl.none')),
     h('p', { class: 'help', 'data-testid': 'lr-kept' }, t('pl.kept', { usual: kept.usual, full: kept.full, compact: kept.compact })),

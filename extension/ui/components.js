@@ -230,10 +230,19 @@ export function attachMenu(button, build) {
     list[next].focus();
   }
 
+  // Moved sideways when a window's edge would cut it.
+  function keepInside() {
+    menu.style.translate = '';
+    const { left, right } = menu.getBoundingClientRect();
+    const by = left < 8 ? 8 - left : Math.min(0, document.documentElement.clientWidth - 8 - right);
+    if (by) menu.style.translate = `${by}px`;
+  }
+
   async function openMenu() {
     const my = ++seq;
     clear(menu).append(h('div', { class: 'combo-msg' }, h('span', { class: 'spinner' })));
     menu.hidden = false;
+    keepInside();
     button.setAttribute('aria-expanded', 'true');
     document.addEventListener('mousedown', onDocMouseDown);
     document.addEventListener('keydown', onDocKey, true);
@@ -243,6 +252,7 @@ export function attachMenu(button, build) {
     } catch (err) {
       if (my === seq && !menu.hidden) clear(menu).append(h('div', { class: 'combo-msg' }, icon('alert', { size: 16 }), h('span', null, errorText(err))));
     }
+    if (my === seq && !menu.hidden) keepInside();
   }
   function closeMenu() {
     seq++;
