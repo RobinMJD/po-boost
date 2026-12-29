@@ -4,6 +4,7 @@
 //   - By value: one attribute's values with their POs, what they amount to and what is received; a click shows those POs in
 //     Purchase orders. POs with no value and POs not read yet each have their own row: never confused.
 //   - Suggestions: values found in the POs' descriptions, checked by the user in the review before anything is written.
+//   - Missing values (1.100): the POs with no value for the attributes chosen, to fill in (ui/attribute-missing.js).
 // Attributes are read PO by PO: the strip on top says how many are not read yet and reads them once the user agrees
 // (ui/attribute-job.js). Importing them from a file: ui/attribute-import.js.
 import { h, icon, keepFocus, debounce } from '../ui/dom.js';
@@ -26,8 +27,9 @@ import { attributeOf, attributeText, attributeNode, unknownAttribute, unreadAttr
 import { openOwnAttribute, reviewChanges } from '../ui/attributes.js';
 import { readAttributes } from '../ui/attribute-job.js';
 import { importAttributes } from '../ui/attribute-import.js';
+import { createMissingTab } from '../ui/attribute-missing.js';
 
-const TABS = Object.freeze(['defs', 'groups', 'suggest']);
+const TABS = Object.freeze(['defs', 'groups', 'suggest', 'missing']);
 const STATES = Object.freeze(['all', 'approval', 'active', 'closed']);
 const SAMPLES = 3;
 const num = (v) => Number(v) || 0;
@@ -71,7 +73,13 @@ export function renderAttributes(ctx, root) {
     const all = everyOrder();
     const orders = chosen(all);
     page.replaceChildren(...[head(all, orders), waitingNote(all), strip(all), tabBar(),
-      h('div', { id: 'at-panel', role: 'tabpanel', 'aria-labelledby': `at-tab-${tab}` }, tab === 'defs' ? defsCard(all) : tab === 'groups' ? groupsCard(orders) : suggestCard(orders))].filter(Boolean));
+      h('div', { id: 'at-panel', role: 'tabpanel', 'aria-labelledby': `at-tab-${tab}` }, panel(all, orders))].filter(Boolean));
+  }
+  const missing = createMissingTab(ctx, { open: (o) => open(o), draw, controls });
+  function panel(all, orders) {
+    if (tab === 'defs') return defsCard(all);
+    if (tab === 'groups') return groupsCard(orders);
+    return tab === 'suggest' ? suggestCard(orders) : missing.card(orders, state);
   }
   function head(all, orders) {
     return h('div', { class: 'page-head' },

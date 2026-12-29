@@ -3368,6 +3368,15 @@ textarea.input.setup-paste { width: 100%; height: auto; min-height: 64px; margin
 .at-def-values { max-width: 420px; }
 .at-def-do { text-align: right; white-space: nowrap; }
 .at-sample { font-size: 12px; color: var(--muted); }
+.at-page .list-card > .check-row, .at-page .list-card > .help { margin: 10px 16px 0; }
+.at-page .list-card > .empty { margin: 14px 16px; }
+.at-missing td { vertical-align: top; }
+.at-missing th.sel, .at-missing td.sel { width: 34px; padding-left: 14px; padding-right: 0; }
+.at-miss-desc { min-width: 180px; max-width: 320px; }
+.at-miss-field { min-width: 180px; }
+.at-miss-field > .input, .at-miss-field > .lf { width: 100%; }
+.at-miss-field .at-period .input { width: 150px; }
+.at-offer { display: block; margin-top: 4px; font-size: 12px; }
 tr.at-quiet td { color: var(--muted); }
 .at-unread, .at-wait { color: var(--muted); font-style: italic; }
 .at-wait { margin-left: 5px; }
