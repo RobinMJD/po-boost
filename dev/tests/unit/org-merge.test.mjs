@@ -120,6 +120,23 @@ describe('organization settings in layers (1.74)', () => {
     assert.equal(sameSettings(before, after), false);
   });
 
+  it('flags what is newly shared with the companion, and another VDoc invoice list (1.98)', () => {
+    const using = (features, { url = 'https://companion.example.com', ...more } = {}) => {
+      const out = parseOrgSettings({ ...base, version: 2, companion: { protocol: 1, name: 'Tracker', url, apiBase: '/api/v1', features }, ...more });
+      assert.deepEqual(keys(out), []);
+      return out.settings;
+    };
+    const service = { url: 'https://tracker.example.com' };
+    assert.deepEqual(sensitiveOrgChanges(using({ fileExchange: true }), using({ fileExchange: true, peopleNames: true })), ['companion.features']);
+    assert.deepEqual(sensitiveOrgChanges(using({ fileExchange: true, peopleNames: true }), using({ fileExchange: true })), [], 'less shared');
+    // Its address a service's: that service says its features, but not the invoices.
+    assert.deepEqual(sensitiveOrgChanges(using({}, service), using({ peopleNames: true }, service)), []);
+    assert.deepEqual(sensitiveOrgChanges(using({}, service), using({ invoicesInSnapshot: true }, service)), ['companion.features']);
+    const list = (table) => using({}, { vdoc: { ...base.vdoc, invoices: { scope: 'uril://vdoc/workflowContainer/example', table, poColumn: 'PO Number', linkColumn: 'Invoice Number' } } });
+    assert.deepEqual(sensitiveOrgChanges(using({}), list('Invoices')), ['vdoc.invoices']);
+    assert.deepEqual(sensitiveOrgChanges(list('Invoices'), list('Other')), ['vdoc.invoices']);
+  });
+
   it('replaces the invoice services as a whole, a change of their sites being sensitive (1.81)', () => {
     const inv = (name, host) => ({ name, hosts: [host], pathPrefix: '/doc/' });
     const before = composeOrg([baseLayer({ ...base, invoiceLinks: [inv('A', 'a.example.com'), inv('B', 'b.example.com')] })]).settings;

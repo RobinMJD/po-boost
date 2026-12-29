@@ -182,8 +182,10 @@ export function serviceValues(service) {
 
 // What settings `after` would change in the services of `before` (a refresh: a file, a link or pasted text), readably:
 // [{ id, name, kind: 'added' | 'removed' | 'changed', changes: [{ field, before, after, sensitive }] }]. A change of its
-// address (`origin`), sign-in (`auth`) or scope is sensitive: shown in red. Unchanged services are left out.
-export const SENSITIVE_FIELDS = Object.freeze(['origin', 'auth', 'scope']);
+// address (`origin`), description path, channel, sign-in (`auth`) or scope, or (1.98) a feature turned on, is sensitive: shown in
+// red. Unchanged services are left out.
+export const SENSITIVE_FIELDS = Object.freeze(['origin', 'manifest', 'channel', 'auth', 'scope']);
+const isSensitive = (field, after) => SENSITIVE_FIELDS.includes(field.split('.')[0]) || (field.startsWith('features.') && after === 'allow');
 export function serviceChanges(before, after) {
   // One service is the same before and after by its id, or else by its address (1.74: another id for the same service,
   // or a companion block now the legacy alias of a service): then changed, the one it replaces said (`replaces`).
@@ -212,7 +214,7 @@ export function serviceChanges(before, after) {
     const x = fields(was);
     const y = fields(s);
     const changes = Object.keys(y).filter((k) => JSON.stringify(x[k] ?? null) !== JSON.stringify(y[k] ?? null))
-      .map((field) => ({ field, before: x[field] ?? null, after: y[field] ?? null, sensitive: SENSITIVE_FIELDS.includes(field.split('.')[0]) }));
+      .map((field) => ({ field, before: x[field] ?? null, after: y[field] ?? null, sensitive: isSensitive(field, y[field]) }));
     const replaces = was.id !== s.id ? was.id : null;
     if (changes.length || replaces) out.push({ id: s.id, name: s.name, kind: 'changed', changes, sensitive: changes.some((c) => c.sensitive), replaces, replacesName: replaces ? was.name : null });
   }

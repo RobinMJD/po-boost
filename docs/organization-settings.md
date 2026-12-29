@@ -41,7 +41,7 @@ A `companion` block whose `url` is the `origin` of an entry of `services` is tha
 
 ### Sensitive changes
 
-Shown in red in the review, counted above it, before anything is used: Talentia's and VDoc's addresses (`talentia.url`, `vdoc.url`), a service's `origin`, `auth` and `scope` (and a service added), the companion's `url`, `auth` and `scope`, and (1.81) the sites and paths of `invoiceLinks`.
+Shown in red in the review, counted above it, before anything is used: Talentia's and VDoc's addresses (`talentia.url`, `vdoc.url`), a service's `origin`, `auth` and `scope` (and a service added), the companion's `url`, `auth` and `scope`, (1.81) the sites and paths of `invoiceLinks`, and (1.98) a service's `manifest` and `channel`, a feature turned on for a service or the companion, and `vdoc.invoices`.
 
 ### Sources
 
@@ -65,7 +65,7 @@ PO Boost keeps the browser's permission for the sites of the links in use, and g
 | Read from the link | What happens |
 |---|---|
 | A change that adds no address and shares nothing more | Applied. Open pages say *New organization settings are ready* with **Reload**; a page left hidden for 5 minutes with nothing being typed or done reloads itself. Nothing reloads under a form, a dialog or work in progress. |
-| Another address for Talentia or VDoc, another site for invoice links, a service or companion added, or changed in its address, sign-in, features or scope | Not applied: the user reviews and confirms it. Until then the settings in use stay as they are. |
+| Another address for Talentia or VDoc, another VDoc invoice list, another site for invoice links, a service or companion added, or changed in its address, manifest, channel, sign-in or scope, or with a feature turned on | Not applied: the user reviews and confirms it. Until then the settings in use stay as they are. |
 | A lower `revision` than the one in use | Not applied by itself; **Refresh now** offers it for review. |
 | A clear file where a signed one was read before | Refused. Adding the link again by hand accepts it, with a warning. |
 | A file no kept key opens | A popup asks for the new key, says why, and that the settings in use keep working but no longer update without it. |

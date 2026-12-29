@@ -78,7 +78,7 @@ export function servicesCard(ctx, { connection = null } = {}) {
 
 // The services of settings `s`, as rows of a .kv grid (the settings' review, Settings & help → Organization): each one's name
 // and address, what it may do, its scope; with `before` (the settings in use), what would change, the sensitive changes
-// (address, sign-in, scope) in red.
+// (address, manifest, channel, sign-in, scope, a feature turned on) in red.
 export function serviceRows(s, { ids, before = null } = {}) {
   const lang = getLanguage();
   const list = servicesOf(s);
