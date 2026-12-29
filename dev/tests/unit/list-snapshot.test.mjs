@@ -60,6 +60,11 @@ describe('the lists as last read', () => {
     assert.equal(fullListDue({ company, ledger, live: [po('90100')], complete: true, now: NOW + 4 * HOUR }), null);
     assert.equal(fullListDue({ company, ledger: gone, live: [], complete: true, now: NOW + 4 * HOUR }), 'left', 'the ledger saw 90100 go after the last full read');
     assert.equal(fullListDue({ company: 'OTHER', ledger, live: [], now: NOW }), 'never');
+    // The lists read before the full list, written after it: what they no longer show left before that read.
+    const read = NOW + 3 * HOUR;
+    const written = recordOrders(ledger, [], { company, complete: true, at: read - 1000, now: read + 25 });
+    const full = listsOf(withClosed(null, { origin: ORIGIN, company, closed: { ok: true, at: read, orders: [], complete: true }, now: read }), company, { origin: ORIGIN, now: read });
+    assert.equal(fullListDue({ company, ledger: written, kept: full, live: [], now: read + HOUR }), null, 'read once, not again');
   });
 
   it('shows what is kept until the lists are read live: all of it before connecting, the approved POs while their list is read (ui/last-lists.js)', () => {

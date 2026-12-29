@@ -112,7 +112,7 @@ export function recordOrders(kept, orders, { company = '', complete = false, now
     for (const [key, e] of Object.entries(prev)) {
       // A PO seen after this list was read cannot be told gone by it.
       if (!isMap(e) || !inScope(company, e.company) || e.goneAt || listed.has(key) || !!e.listedAs !== closedLists || Number(e.lastSeen) > at) continue;
-      pos[key] = { ...e, goneAt: now };
+      pos[key] = { ...e, goneAt: at };
       changed = true;
     }
     // Read again at each Refresh, and as PO Boost connects or a page opens once 6 hours old (1.66): written again at most
