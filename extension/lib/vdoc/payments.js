@@ -57,7 +57,7 @@ export function parsePaymentRows(json, { linkColumn, poColumn, payments: columns
     const all = [poColumn, linkColumn, ...REQUIRED.map((k) => columns[k])];
     if (all.some((c) => !named.has(c) && !rows.some((r) => Object.hasOwn(r, c)))) return null;
   }
-  const seen = new Set();
+  const seen = new Map();
   const out = [];
   for (const r of rows) {
     const po = cellText(r[poColumn]);
@@ -72,15 +72,43 @@ export function parsePaymentRows(json, { linkColumn, poColumn, payments: columns
       paid: paymentDate(r[columns.paymentDateColumn]),
       fy: cellText(r[columns.fiscalYearColumn]),
       type: columns.typeColumn ? cellText(r[columns.typeColumn]) : '',
+      entity: columns.entityColumn ? decodeEntities(cellText(r[columns.entityColumn])) : '',
     };
     if (!row.number && !row.path) continue;
-    // The same invoice twice (one line per budget imputation, say) is one; different amounts stay apart.
+    // Lines alike in all that is read (one per budget imputation, say) are counted once, so that nothing is counted
+    // twice, and marked: an invoice split in equal parts would read the same.
     const id = row.path ? JSON.stringify(row) : null;
-    if (id && seen.has(id)) continue;
-    if (id) seen.add(id);
+    const first = id && seen.get(id);
+    if (first) {
+      first.repeated = (first.repeated || 1) + 1;
+      continue;
+    }
+    if (id) seen.set(id, row);
     out.push(row);
   }
   return out;
+}
+
+// The companies each PO number is used in, of the POs given as "company|number" keys.
+export function companiesByPo(keys) {
+  const out = new Map();
+  for (const key of keys) {
+    const at = String(key).indexOf('|');
+    if (at < 0) continue;
+    const number = String(key).slice(at + 1);
+    if (!out.has(number)) out.set(number, new Set());
+    out.get(number).add(String(key).slice(0, at));
+  }
+  return out;
+}
+
+// Whether an invoice with the PO number of `company`'s PO is that PO's: 'yes', 'no' (its entity, "999100 - ACME", names
+// another company) or 'unsure' (VDoc does not say which company, and the number is used in more than one).
+export function invoiceMatch(row, company, companies) {
+  const theirs = String(row.entity || '').split(' - ')[0].trim();
+  const mine = String(company || '').trim();
+  if (/^\d+$/.test(theirs) && /^\d+$/.test(mine)) return Number(theirs) === Number(mine) ? 'yes' : 'no';
+  return (companies?.get(row.po)?.size || 0) > 1 ? 'unsure' : 'yes';
 }
 
 // What was read kept with what was read before: a read replaces the fiscal years it has and keeps the others (the table
@@ -184,28 +212,35 @@ export function invoiceYear(value, fyStart = 1) {
 // fiscal year, or over all of them when it has none. An invoice that can't be placed on a line is counted in
 // `unmatched`, never dropped: without a readable amount or a PO number, of a PO PO Boost does not know, of a PO on no
 // budget line or on lines of another year only, or in another currency.
-export function budgetInvoices({ rows, facts, allocate, fy, fyStart = 1, today, currency = 'EUR' }) {
+export function budgetInvoices({ rows, facts, allocate, fy, fyStart = 1, today, currency = 'EUR', companies }) {
   const lines = new Map();
-  const totals = { invoiced: 0, paid: 0, count: 0 };
-  const unmatched = { noPo: [], unknownPo: [], noLine: [], otherYear: [], currency: [], amount: [] };
+  const totals = { invoiced: 0, paid: 0, unknown: 0, count: 0, repeated: 0 };
+  const unmatched = { noPo: [], unknownPo: [], twoCompanies: [], noLine: [], otherYear: [], currency: [], amount: [] };
   const byNumber = new Map();
   for (const f of facts) {
     const n = String(f.number || '');
-    if (n) byNumber.set(n, byNumber.has(n) ? null : f);
+    if (!n) continue;
+    if (!byNumber.has(n)) byNumber.set(n, []);
+    byNumber.get(n).push(f);
   }
+  const used = companies || companiesByPo(facts.map((f) => `${f.company || ''}|${f.number || ''}`));
   const perPo = new Map();
   for (const r of rows) {
     if (r.amount == null) unmatched.amount.push(r);
     else if (r.currency !== currency) unmatched.currency.push(r);
     else if (!r.po) unmatched.noPo.push(r);
-    else if (!byNumber.get(r.po)) unmatched.unknownPo.push(r);
     else {
-      if (!perPo.has(r.po)) perPo.set(r.po, []);
-      perPo.get(r.po).push(r);
+      const found = (byNumber.get(r.po) || []).map((f) => [f, invoiceMatch(r, f.company, used)]);
+      const sure = found.filter(([, how]) => how === 'yes');
+      if (sure.length === 1) {
+        if (!perPo.has(sure[0][0])) perPo.set(sure[0][0], []);
+        perPo.get(sure[0][0]).push(r);
+      } else if (sure.length || found.some(([, how]) => how === 'unsure')) unmatched.twoCompanies.push(r);
+      else unmatched.unknownPo.push(r);
     }
   }
-  for (const [po, invoices] of perPo) {
-    const entries = allocate(byNumber.get(po)).entries;
+  for (const [fact, invoices] of perPo) {
+    const entries = allocate(fact).entries;
     for (const r of invoices) {
       const year = invoiceYear(r.fy, fyStart);
       const own = year == null ? [] : entries.filter((e) => e.fy === year);
@@ -221,20 +256,23 @@ export function budgetInvoices({ rows, facts, allocate, fy, fyStart = 1, today, 
         continue;
       }
       const paid = r.paid && r.paid <= today ? r.amount : 0;
+      // Not paid at the last read that had its year: whether it was paid since is not known.
+      const unknown = r.stale && !r.paid ? r.amount : 0;
       for (const e of here) {
-        const u = lines.get(e.line) || { invoiced: 0, paid: 0 };
+        const u = lines.get(e.line) || { invoiced: 0, paid: 0, unknown: 0 };
         u.invoiced += (r.amount * e.share) / all;
         u.paid += (paid * e.share) / all;
+        u.unknown += (unknown * e.share) / all;
         lines.set(e.line, u);
         totals.invoiced += (r.amount * e.counted.share) / all;
         totals.paid += (paid * e.counted.share) / all;
+        totals.unknown += (unknown * e.counted.share) / all;
       }
       totals.count += 1;
+      if (r.repeated) totals.repeated += 1;
     }
   }
   const round = (n) => Math.round(n * 100) / 100;
-  for (const u of lines.values()) { u.invoiced = round(u.invoiced); u.paid = round(u.paid); }
-  totals.invoiced = round(totals.invoiced);
-  totals.paid = round(totals.paid);
+  for (const u of [...lines.values(), totals]) { u.invoiced = round(u.invoiced); u.paid = round(u.paid); u.unknown = round(u.unknown); }
   return { lines, totals, unmatched };
 }

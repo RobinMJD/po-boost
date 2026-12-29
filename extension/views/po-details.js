@@ -912,7 +912,7 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
   budgetLine = order && ctx.budgets ? budgetLineBlock(ctx, order) : null;
   ctx.budgets?.addEventListener('change', onBudgets);
   // Its invoices' payment status from VDoc's invoice table (1.98, off until turned on).
-  if (order?.number && payOn(ctx, 'payStatus')) payBox = poPaymentsBlock(ctx, order.number, { onChange: () => receiptsBox?.render() });
+  if (order?.number && payOn(ctx, 'payStatus')) payBox = poPaymentsBlock(ctx, order, { onChange: () => receiptsBox?.render() });
   const sections = {
     overview: h('div', { class: 'pd-overview' }, overview, budgetLine?.el, payBox?.el),
     receipts: receiptsBox ? h('div', { class: 'review-block', 'data-testid': 'po-receipts-block' }, receiptsBox.el) : null,

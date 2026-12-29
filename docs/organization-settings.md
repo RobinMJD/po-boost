@@ -279,13 +279,14 @@ With `vdoc.invoices.payments`, PO Boost also reads what the table says of each i
       "dueDateColumn": "Due Date",
       "paymentDateColumn": "Payment Date",
       "fiscalYearColumn": "Fiscal Year",
-      "typeColumn": "Type"
+      "typeColumn": "Type",
+      "entityColumn": "Entity"
     }
   }
 }
 ```
 
-All are needed but `typeColumn`. Each names a column as the table writes it (120 characters at most). Dates are read as `dd/MM/yyyy`. An amount is taken as the table writes it (the table does not say whether it includes tax), a negative one as a credit; written as text, one mark followed by exactly three digits separates thousands (`1,234` is 1234). The fiscal year (`2026`, or `2026/27` for one that does not start in January) places an invoice of a PO spread over several years on that year's lines in *Budgets*. A read whose rows lack one of these columns fails, saying so.
+All are needed but `typeColumn` and `entityColumn`. Each names a column as the table writes it (120 characters at most). `entityColumn` (for example `"Entity"`) is the company of each invoice, written as `999100 - ACME`: the same PO number can exist in two companies, and without it an invoice of such a number is shown as *company not certain* on a PO, and is not counted on a budget line. Invoices listed more than once with exactly the same details are counted once, and said so. Dates are read as `dd/MM/yyyy`. An amount is taken as the table writes it (the table does not say whether it includes tax), a negative one as a credit; written as text, one mark followed by exactly three digits separates thousands (`1,234` is 1234). The fiscal year (`2026`, or `2026/27` for one that does not start in January) places an invoice of a PO spread over several years on that year's lines in *Budgets*. A read whose rows lack one of these columns fails, saying so.
 
 That turns on, in *Budgets*, the **invoiced** and **paid** amounts of each line (approved or paid invoices of the table's fiscal years, next to the received figures, which do not change); and three options of *Settings → Pages & features*, each off until the user turns it on: **payment status on each PO**, **invoices to check** (overdue, due in the next 14 days, without PO) and **payment delays by supplier**. They share one read of the table, never one per PO; nothing is read for an option that is off. The invoices read are kept on this device (3 fiscal years, 5,000 rows at most), so that a year the table no longer shows stays, marked as last seen then. An invoice the table does not list is said *not in VDoc's list*, never *unpaid*.
 

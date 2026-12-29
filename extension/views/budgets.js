@@ -25,7 +25,7 @@ import { openBudgetLink } from '../ui/budget-link.js';
 import { importBudgetLines, importBudgetLinks } from '../ui/budget-imports.js';
 import { t, tn, getLanguage, errorText } from '../lib/i18n.js';
 import * as store from '../lib/store.js';
-import { fullListOfAll } from '../lib/ledger.js';
+import { fullListOfAll, ledgerOf } from '../lib/ledger.js';
 import { scopeCompanies } from '../lib/companies.js';
 import { financeOf } from '../lib/insights.js';
 import { budgetReport } from '../lib/reports.js';
@@ -34,7 +34,7 @@ import { idKey, countsForBudget } from '../lib/budget-book.js';
 import { fold } from '../lib/org-config.js';
 import { orderKey, poKey } from '../lib/po-key.js';
 import { displayDate, displayNumber, todayIso } from '../lib/format.js';
-import { budgetInvoices, totalsByCurrency } from '../lib/vdoc/payments.js';
+import { budgetInvoices, companiesByPo, totalsByCurrency } from '../lib/vdoc/payments.js';
 import { amountText, createPayments, paymentsReady, paymentsStatus } from '../ui/payments.js';
 
 const TABS = Object.freeze(['lines', 'toLink', 'hierarchy']);
@@ -112,6 +112,7 @@ export function renderBudgets(ctx, root) {
     invoiced = has && payments?.state.rows
       ? budgetInvoices({
         rows: payments.state.rows, facts: facts().filter(countsForBudget), allocate: budgets.factAllocation, fy, fyStart: financeOf(ctx.settings).fyStart, today: todayIso(),
+        companies: companiesByPo(Object.keys(ledgerOf(ledger))),
       })
       : null;
     page.replaceChildren(...[
@@ -308,6 +309,8 @@ export function renderBudgets(ctx, root) {
       const sums = (list) => totalsByCurrency(list).map((s) => amountText(s.amount, s.currency)).join(', ');
       parts.push(h('p', { class: 'bb-invoiced-total', 'data-testid': 'bb-invoiced-total', 'data-invoiced': String(totals.invoiced), 'data-paid': String(totals.paid) },
         tn('pay.budget.total', totals.count, { invoiced: f.money(totals.invoiced), paid: f.money(totals.paid) }), ' ', t('pay.budget.tax')),
+      totals.unknown ? h('p', { class: 'help', 'data-testid': 'bb-invoiced-unknown' }, t('pay.budget.unknown', { amount: f.money(totals.unknown) })) : null,
+      totals.repeated ? h('p', { class: 'help', 'data-testid': 'bb-invoiced-repeated' }, t('pay.budget.repeated', { n: totals.repeated })) : null,
       count ? h('details', { class: 'bb-unmatched', 'data-testid': 'bb-unmatched' }, h('summary', null, tn('pay.budget.unmatched', count)),
         h('ul', null, ...off.map((k) => h('li', { 'data-why': k, 'data-count': String(unmatched[k].length) },
           t(`pay.budget.why.${k}`, { n: unmatched[k].length, amounts: sums(unmatched[k]) }))))) : null);
@@ -369,7 +372,8 @@ export function renderBudgets(ctx, root) {
 
   const invoicedCell = (line, f) => {
     const got = invoiced.lines.get(line);
-    return h('td', { class: 'num', 'data-testid': 'bb-line-invoiced' }, f.money(got?.invoiced || 0), h('span', { class: 'sub' }, t('pay.budget.paid', { amount: f.money(got?.paid || 0) })));
+    return h('td', { class: 'num', 'data-testid': 'bb-line-invoiced' }, f.money(got?.invoiced || 0), h('span', { class: 'sub' }, t('pay.budget.paid', { amount: f.money(got?.paid || 0) })),
+      got?.unknown ? h('span', { class: 'sub', 'data-testid': 'bb-line-unknown' }, t('pay.budget.unknown.line', { amount: f.money(got.unknown) })) : null);
   };
 
   // How much of the line is received: a share in words, the bar for the eye.

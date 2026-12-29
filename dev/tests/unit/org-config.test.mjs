@@ -222,7 +222,7 @@ describe('organization settings', () => {
   it('reads the payment columns of the invoices table, and keeps them on export (1.98)', () => {
     const invoices = { scope: 'uril://vdoc/workflowContainer/example', table: 'Invoice follow-up', poColumn: 'PO Number', linkColumn: 'Invoice Number' };
     const payments = { supplierColumn: 'Supplier', amountColumn: 'Amount', currencyColumn: 'Currency', dueDateColumn: 'Due', paymentDateColumn: 'Paid', fiscalYearColumn: 'Year' };
-    for (const given of [payments, { ...payments, typeColumn: 'Type' }]) {
+    for (const given of [payments, { ...payments, typeColumn: 'Type' }, { ...payments, entityColumn: 'Entity' }]) {
       const { settings, problems } = parseOrgSettings({ ...minimal, vdoc: { ...vdocOk, invoices: { ...invoices, payments: given } } });
       assert.deepEqual([settings.vdoc.invoices.payments, problems], [given, undefined]);
       assert.deepEqual(parseOrgSettings(formatOrgSettings(exportOrgSettings(settings))).settings.vdoc.invoices.payments, given);

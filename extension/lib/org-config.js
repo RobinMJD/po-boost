@@ -220,14 +220,14 @@ function vdocLabelsOf(given) {
 }
 
 // The columns of that table saying what each invoice's payment is (1.98, optional `payments`): all of these, and the type
-// column when there is one.
+// and entity (company, "999100 - ACME") columns when there are some.
 const PAYMENT_COLUMNS = ['supplierColumn', 'amountColumn', 'currencyColumn', 'dueDateColumn', 'paymentDateColumn', 'fiscalYearColumn'];
 function vdocPaymentsOf(raw) {
   if (typeof raw !== 'object' || Array.isArray(raw)) return null;
   const out = Object.fromEntries(PAYMENT_COLUMNS.map((k) => [k, text(raw[k], 120)]));
-  const type = text(raw.typeColumn, 120);
-  if (type) out.typeColumn = type;
-  return type != null && PAYMENT_COLUMNS.every((k) => out[k]) ? out : null;
+  const optional = ['typeColumn', 'entityColumn'].map((k) => [k, text(raw[k], 120)]);
+  for (const [k, value] of optional) if (value) out[k] = value;
+  return optional.every(([, value]) => value != null) && PAYMENT_COLUMNS.every((k) => out[k]) ? out : null;
 }
 
 // VDoc's table of invoices (1.95), through which a PO its order list does not show is found: `scope` and `table` name it

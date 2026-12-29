@@ -3,8 +3,11 @@
 import { t, getLanguage, errorText } from '../lib/i18n.js';
 import { displayMoney, displayNumber, todayIso } from '../lib/format.js';
 import { optInOn } from '../lib/features.js';
-import { invoiceState } from '../lib/vdoc/payments.js';
+import { invoiceState, invoiceMatch, companiesByPo } from '../lib/vdoc/payments.js';
 import { vdocInvoices } from '../lib/vdoc/settings.js';
+import * as store from '../lib/store.js';
+import { ledgerOf } from '../lib/ledger.js';
+import { orderKey } from '../lib/po-key.js';
 import { h, icon } from './dom.js';
 import { busyClick } from './components.js';
 import { openExternal } from './open.js';
@@ -32,6 +35,8 @@ export function stateText(state) {
 }
 
 export const stateChip = (state) => h('span', { class: `chip pay-chip ${TONES[state.kind]}`.trim(), 'data-testid': 'pay-state', 'data-kind': state.kind }, stateText(state));
+
+export const repeatedNote = (row) => (row.repeated ? h('span', { class: 'sub', 'data-testid': 'pay-repeated' }, t('pay.repeated', { n: row.repeated })) : null);
 
 // The invoice's page in VDoc, in a new tab.
 export function invoiceLink(ctx, row) {
@@ -87,48 +92,64 @@ export function createPayments(ctx, onChange) {
 
 // The invoices of one PO in VDoc's list, with their payment: the PO window's block, and the chip by each invoice of its
 // receipts (`chipOf(number)`, null until the list is there). `onChange` redraws what uses the chips.
-export function poPaymentsBlock(ctx, number, { onChange = () => {} } = {}) {
-  const po = String(number);
+export function poPaymentsBlock(ctx, order, { onChange = () => {} } = {}) {
+  const po = String(order.number);
   const body = h('div', { class: 'pay-body' });
   const el = h('div', { class: 'review-block pay-block', 'data-testid': 'po-payments' }, h('h4', null, t('pay.title')), body);
   let disposed = false;
-  const mine = () => (payments.state.rows || []).filter((r) => r.po === po);
-  const payments = createPayments(ctx, () => {
+  // The companies each PO number is used in, of every PO PO Boost knows: VDoc's list may not say whose an invoice is.
+  let companies = null;
+  const numbered = () => (payments.state.rows || []).filter((r) => r.po === po);
+  const match = (r) => invoiceMatch(r, order.company, companies);
+  const mine = () => numbered().filter((r) => match(r) !== 'no');
+  const changed = () => {
     if (disposed) return;
     draw();
     onChange();
-  });
+  };
+  const payments = createPayments(ctx, changed);
 
   function draw() {
     const { rows, status } = payments.state;
-    const list = mine();
+    const list = companies ? mine() : [];
     const today = todayIso();
     let content = null;
-    if (rows && !list.length && status !== 'reading') content = h('p', { class: 'muted', 'data-testid': 'pay-none' }, t('pay.none'));
-    else if (list.length) {
+    if (companies && rows && !list.length && status !== 'reading') {
+      content = h('p', { class: 'muted', 'data-testid': 'pay-none' }, t(numbered().length ? 'pay.none.otherCompany' : 'pay.none'));
+    } else if (list.length) {
       content = h('div', { class: 'table-scroll' }, h('table', { class: 'table compact' },
         h('thead', null, h('tr', null, h('th', null, t('pay.col.invoice')), h('th', { class: 'num' }, t('pay.col.amount')), h('th', null, t('pay.col.state')))),
         h('tbody', null, ...[...list].sort((a, b) => (a.due || '').localeCompare(b.due || '')).map((r) => h('tr', { 'data-testid': 'pay-row' },
           h('td', null, invoiceLink(ctx, r)),
-          h('td', { class: 'num' }, amountText(r.amount, r.currency)),
+          h('td', { class: 'num' }, amountText(r.amount, r.currency), repeatedNote(r)),
           h('td', null, stateChip(invoiceState(r, today))))))));
     }
-    body.replaceChildren(...[content, paymentsStatus(ctx, payments)].filter(Boolean));
+    const unsure = list.some((r) => match(r) === 'unsure');
+    body.replaceChildren(...[
+      unsure ? h('div', { class: 'banner warn', 'data-testid': 'pay-uncertain' }, icon('alert'), h('div', { class: 'grow' }, t('pay.uncertain'))) : null,
+      content, paymentsStatus(ctx, payments),
+    ].filter(Boolean));
   }
 
   draw();
   payments.load();
+  store.get(store.KEYS.ledger, null).catch(() => null).then((ledger) => {
+    const listed = [order, ...(ctx.service?.orders || []), ...(ctx.service?.closedOrders?.orders || [])];
+    companies = companiesByPo([...Object.keys(ledgerOf(ledger)), ...listed.map(orderKey)]);
+    changed();
+  });
   return {
     el,
     chipOf(invoiceNumber) {
       const { rows } = payments.state;
-      if (!rows) return null;
+      if (!rows || !companies) return null;
       const key = String(invoiceNumber || '').trim().toLocaleLowerCase();
       const found = mine().filter((r) => r.number.trim().toLocaleLowerCase() === key);
       if (!key || !found.length) return h('div', { class: 'sub', 'data-testid': 'pay-not-listed' }, t('pay.notListed'));
       const today = todayIso();
       const states = new Map(found.map((r) => [stateText(invoiceState(r, today)), invoiceState(r, today)]));
-      return h('div', { class: 'pay-chips' }, ...[...states.values()].map(stateChip));
+      return h('div', { class: 'pay-chips' }, ...[...states.values()].map(stateChip),
+        found.some((r) => match(r) === 'unsure') ? h('span', { class: 'sub', 'data-testid': 'pay-uncertain-chip' }, t('pay.uncertain.short')) : null);
     },
     dispose() {
       disposed = true;

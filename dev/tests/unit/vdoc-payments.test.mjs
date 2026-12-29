@@ -2,6 +2,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   paymentNumber, paymentDate, parsePaymentRows, mergePayments, savedRows, invoiceState, totalsByCurrency, invoicesToCheck, supplierDelays, budgetInvoices,
+  companiesByPo, invoiceMatch,
 } from '../../../extension/lib/vdoc/payments.js';
 
 const ORIGIN = 'https://vdoc.example.test';
@@ -28,9 +29,12 @@ describe("VDoc's invoice payments", () => {
     assert.equal(rows.length, 2);
     assert.deepEqual(rows[0], {
       po: '999001', number: 'INV-TEST-1', path: '/vdoc/easysite/workplace/applications/test/invoices/edit-document/1', supplier: 'SUP-TEST-1', amount: 1200.5, currency: 'EUR',
-      due: '2026-03-15', paid: null, fy: '2026', type: 'Invoice',
+      due: '2026-03-15', paid: null, fy: '2026', type: 'Invoice', entity: '', repeated: 2,
     });
-    assert.deepEqual([rows[1].po, rows[1].paid], ['', '2026-03-14']);
+    assert.deepEqual([rows[1].po, rows[1].paid, rows[1].repeated], ['', '2026-03-14', undefined]);
+    // The company of each invoice, when the settings name its column.
+    const withEntity = { ...SOURCE, payments: { ...SOURCE.payments, entityColumn: 'Entity' } };
+    assert.equal(parsePaymentRows(table([invoiceRow(1, { Entity: '999100 - ACME' })]), withEntity, ORIGIN)[0].entity, '999100 - ACME');
     assert.equal(parsePaymentRows(JSON.stringify({ error: { message: 'unknown table' } }), SOURCE, ORIGIN), null);
     const bare = invoiceRow(3);
     delete bare.Due;
@@ -86,9 +90,33 @@ describe("VDoc's invoice payments", () => {
       ],
       facts, allocate, fy: 2026, today: '2026-03-12',
     });
-    assert.deepEqual([...out.lines], [[line, { invoiced: 90, paid: 100 }], [other, { invoiced: 270, paid: 300 }]]);
-    assert.deepEqual(out.totals, { invoiced: 360, paid: 400, count: 2 });
-    assert.deepEqual(Object.values(out.unmatched).map((l) => l.length), [1, 1, 1, 1, 1, 1]);
+    assert.deepEqual([...out.lines], [[line, { invoiced: 90, paid: 100, unknown: 0 }], [other, { invoiced: 270, paid: 300, unknown: 0 }]]);
+    assert.deepEqual(out.totals, { invoiced: 360, paid: 400, unknown: 0, count: 2, repeated: 0 });
+    assert.deepEqual(Object.values(out.unmatched).map((l) => l.length), [1, 1, 0, 1, 1, 1, 1]);
+  });
+
+  it('says what is not known of an unpaid invoice of a year VDoc no longer lists, and of repeated rows', () => {
+    const line = { id: 'BL-00001' };
+    const allocate = () => ({ entries: [{ line, fy: 2026, share: 1, counted: { share: 1 } }] });
+    const rows = [row({ amount: 100, stale: true, repeated: 2 }), row({ amount: 50, stale: true, paid: '2026-03-01' }), row({ amount: 10 })];
+    const out = budgetInvoices({ rows, facts: [{ number: '999001' }], allocate, fy: 2026, today: '2026-03-12' });
+    assert.deepEqual([...out.lines], [[line, { invoiced: 160, paid: 50, unknown: 100 }]]);
+    assert.deepEqual([out.totals.unknown, out.totals.repeated], [100, 1]);
+  });
+
+  it("does not take another company's PO of the same number for this one", () => {
+    const companies = companiesByPo(['999100|999001', '999200|999001', '999100|999002']);
+    assert.deepEqual([
+      invoiceMatch(row(), '999100', companies), invoiceMatch(row({ po: '999002' }), '999100', companies),
+      invoiceMatch(row({ entity: '999100 - ACME' }), '999100', companies), invoiceMatch(row({ entity: '999200 - CONTOSO' }), '999100', companies),
+    ], ['unsure', 'yes', 'yes', 'no']);
+    const line = { id: 'BL-00001' };
+    const allocate = () => ({ entries: [{ line, fy: 2026, share: 1, counted: { share: 1 } }] });
+    // Only one of the two companies' POs is counted: without the entity, the number alone does not say it is that one.
+    const read = (rows) => budgetInvoices({ rows, facts: [{ company: '999100', number: '999001' }], allocate, fy: 2026, today: '2026-03-12', companies });
+    assert.deepEqual([read([row()]).unmatched.twoCompanies.length, read([row()]).totals.invoiced], [1, 0]);
+    assert.equal(read([row({ entity: '999100 - ACME' })]).totals.invoiced, 100);
+    assert.equal(read([row({ entity: '999200 - CONTOSO' })]).unmatched.unknownPo.length, 1);
   });
 
   it("shares each invoice over its PO's lines of the invoice's own fiscal year", () => {
@@ -97,7 +125,7 @@ describe("VDoc's invoice payments", () => {
     const allocate = () => ({ entries: [[line, 2026], [later, 2027]].map(([l, fy]) => ({ line: l, fy, share: 0.5, counted: { share: 0.5 } })) });
     const read = (fy, rows, fyStart = 1) => budgetInvoices({ rows, facts: [{ number: '999001' }], allocate, fy, fyStart, today: '2026-03-12' });
     const rows = [row({ amount: 300 }), row({ amount: 100, paid: '2026-03-01' })];
-    assert.deepEqual([...read(2026, rows).lines], [[line, { invoiced: 400, paid: 100 }]]);
+    assert.deepEqual([...read(2026, rows).lines], [[line, { invoiced: 400, paid: 100, unknown: 0 }]]);
     const next = read(2027, rows);
     assert.deepEqual([[...next.lines], next.unmatched.otherYear.length], [[], 2]);
     // "2026/27" for a year from April; a year the table's form can't tell is shared over the whole PO, as is one
