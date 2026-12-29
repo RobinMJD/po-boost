@@ -8,7 +8,7 @@ import { startMockTalentia } from '../../mock-talentia/server.mjs';
 import { unprotectBackup } from '../../../extension/lib/protect.js';
 import { daysLeftUntil, alertLevel, dayTimeLeft, receiptDueDay } from '../../../extension/lib/receipt-months.js';
 import { unzip } from '../helpers/unzip.mjs';
-import { openPoBoost, localDay, localMonth, keyHandled, pressHandled, until, pickFrom, optionsOf } from '../helpers/e2e.mjs';
+import { openPoBoost, localDay, localMonth, keyHandled, pressHandled, until, pickFrom, optionsOf, confirmCopy } from '../helpers/e2e.mjs';
 import { EARLIER_FORMATS } from '../../../extension/lib/backup.js';
 
 let mock;
@@ -454,14 +454,19 @@ test('sent PO is listed in Talentia\'s list, tagged PO Boost, and can be reused 
   assert.ok(!groups.some((g) => /\bPOS\b/.test(g)), `no "POS" in the headings, as shown in capitals: ${JSON.stringify(groups)}`);
   await shot(app, '05-start-from');
   await sent.click();
+  await confirmCopy(app);
   await app.getByTestId('copied-banner').getByText(/PO 95962/).waitFor();
   assert.equal(await app.locator('.toast').filter({ hasText: /Reading PO 95962|Lecture de la commande 95962/ }).count(), 0, 'exactly what was sent: nothing read from Talentia');
   assert.equal(await app.getByTestId('description').inputValue(), 'TEST-002 - Data Engineer - A. MARTIN');
-  // All but its expected delivery date, which the new PO asks for (1.97).
+  // All but its expected delivery date, which the new PO asks for (1.97), and its line descriptions, left unticked: both
+  // said missing at once (1.100).
   assert.equal(await app.getByTestId('realizationDate').inputValue(), '');
-  assert.match(await app.getByTestId('checklist').locator('li.todo').first().innerText(), /Expected delivery date/);
+  assert.equal(await app.getByTestId('lineDescription').inputValue(), '');
+  await app.locator('.field.invalid').filter({ has: app.getByTestId('lineDescription') }).waitFor();
   assert.equal(await app.getByTestId('review-button').isDisabled(), true);
   await app.getByTestId('realizationDate').fill(localDay());
+  assert.equal(await app.getByTestId('review-button').isDisabled(), true, 'not without the line description');
+  await app.getByTestId('lineDescription').fill('Days of the new period');
   await app.getByTestId('review-button').click();
   await app.getByTestId('review-modal').getByTestId('duplicate-warning').waitFor({ timeout: 20000 });
   await app.keyboard.press('Escape');
@@ -574,6 +579,7 @@ test('validation failure after the header: draft locked, attention shown', async
 
 test('a header Talentia never confirmed: the POs that could be it are shown, and only the one named is checked', async () => {
   await app.getByTestId('locked-banner').getByRole('button', { name: /Make a copy|Faire une copie/ }).click();
+  await confirmCopy(app, { lineDescriptions: true });
   await app.getByTestId('copied-banner').waitFor();
   await app.getByTestId('description').fill('TEST-004b - header not confirmed');
   await app.getByTestId('realizationDate').fill(localDay());
@@ -604,6 +610,7 @@ test('a header Talentia never confirmed: the POs that could be it are shown, and
 
 test('a second PO Boost tab locks the draft as soon as the first tab sends it', async () => {
   await app.getByTestId('locked-banner').getByRole('button', { name: /Make a copy|Faire une copie/ }).click();
+  await confirmCopy(app, { lineDescriptions: true });
   await app.getByTestId('copied-banner').waitFor();
   await app.getByTestId('description').fill('TEST-005 - two tabs');
   await app.getByTestId('realizationDate').fill(localDay());
@@ -1109,6 +1116,7 @@ test('PO details show the lines Talentia offers to view, read-only', async () =>
   assert.equal(receiptPages(), 0, 'showing a PO never opens its receipt page');
   // Copying an approved PO Talentia offers no view of: its lines as its receipt page shows them, nothing entered there.
   await app.getByTestId('po-details').getByTestId('po-details-use').click();
+  await confirmCopy(app);
   await app.getByTestId('copied-banner').waitFor({ timeout: 20000 });
   await app.waitForFunction(() => window.__poBoost.draft?.description === 'Approved PO' && window.__poBoost.draft.lines[0]?.unitPrice != null, null, { timeout: 20000 });
   assert.equal(await app.getByTestId('copied-banner').getByTestId('copied-missing').count(), 0, 'nothing missing');
@@ -1212,6 +1220,7 @@ async function draftFromSentPo() {
   // The first PO sent with PO Boost, wherever it stands (a send record keeps what was sent).
   await app.waitForFunction(() => document.querySelector('[data-testid="talentia-table"] tr[data-poboost="1"]'), null, { timeout: 20000 }).catch(() => {});
   await rowAction(app.locator('[data-testid="talentia-table"] tr[data-poboost="1"]').first(), 'use');
+  await confirmCopy(app, { lineDescriptions: true });
   await app.waitForFunction(() => location.hash === '#new');
   const review = app.getByTestId('review-button');
   await app.getByTestId('realizationDate').fill(localDay());
@@ -5495,13 +5504,15 @@ test('renew and like last time: a PO whose period ends soon is offered for renew
   await table.locator('tr[data-po="96901"] td.desc-cell').click();
   await note.waitFor({ timeout: 20000 });
   await note.getByTestId('po-renew').click();
+  // The line descriptions ticked: carried over, moved to the new period (the dialog shows old → new).
+  await confirmCopy(app, { lineDescriptions: true });
   await app.waitForFunction(() => window.__poBoost.draft?.copiedFrom?.kind === 'renewal', null, { timeout: 30000 });
   await app.getByTestId('copied-banner').waitFor();
   assert.equal(await app.getByTestId('copied-banner').getAttribute('data-kind'), 'renewal');
   assert.match(await app.getByTestId('copied-banner').innerText(), /Renewal of PO 96901 for .+ Its description says the new period/s);
   await app.waitForFunction((want) => document.querySelector('[data-testid="description"]')?.value === want, `Run ${nextMonth} - Cloud`);
   const d = await app.evaluate(() => window.__poBoost.draft);
-  assert.deepEqual([d.copiedFrom.label, d.copiedFrom.text, d.supplier?.code, d.lines[0].quantity, d.lines[0].unitPrice], ['PO 96901', 'updated', 'SUP-TEST-1', 1, 3000]);
+  assert.deepEqual([d.copiedFrom.label, d.copiedFrom.text, d.supplier?.code, d.lines[0].description, d.lines[0].quantity, d.lines[0].unitPrice], ['PO 96901', 'updated', 'SUP-TEST-1', 'Cloud - month', 1, 3000]);
   assert.equal(await app.getByTestId('realizationDate').inputValue(), '', 'to be chosen, not moved with the period (1.97)');
   await shot(app, '95-renewed-draft');
   // Renewed: no longer to renew; any active PO with a period can still be renewed from its menu.
@@ -5513,8 +5524,8 @@ test('renew and like last time: a PO whose period ends soon is offered for renew
   await app.getByTestId('row-menu-list').getByTestId('row-menu-renew').waitFor();
   await app.keyboard.press('Escape');
 
-  // Like last time: a supplier picked on an empty PO offers its latest purchase, filling in all but the description and
-  // the quantities.
+  // Like last time: a supplier picked on an empty PO offers its latest purchase, filling in all but the description, the
+  // line descriptions and the quantities.
   await app.getByTestId('nav-new').click();
   await startOver(app);
   await app.waitForFunction(() => !window.__poBoost.draft.description && !window.__poBoost.draft.copiedFrom);
@@ -5532,6 +5543,9 @@ test('renew and like last time: a PO whose period ends soon is offered for renew
   const l = await app.evaluate(() => window.__poBoost.draft);
   assert.deepEqual([l.description, l.supplier?.code, !!l.department, !!l.nature, l.lines.length, l.lines[0].quantity, l.lines[0].unitPrice, l.copiedFrom.label],
     ['', 'SUP-TEST-1', true, true, 1, null, 500, 'PO 96902']);
+  // Its line description is this purchase's to write, said missing at once (1.100).
+  assert.equal(l.lines[0].description, '');
+  await app.locator('.field.invalid').filter({ has: app.getByTestId('lineDescription') }).waitFor();
   assert.equal(await app.getByTestId('like-last').count(), 0, 'offered no more once filled in');
   assert.equal(writes(), writesBefore, 'nothing written to Talentia');
   assert.equal(receiptPages(), receiptPagesBefore, 'approved POs read through Visualiser, never their receipt page');
@@ -5551,6 +5565,7 @@ test('the quote with the PO: chosen while creating it, listed in the review, att
   await app.getByTestId('like-last').getByTestId('like-last-use').click();
   await app.waitForFunction(() => window.__poBoost.draft?.copiedFrom?.kind === 'like', null, { timeout: 30000 });
   await app.getByTestId('description').fill('E2E quote attached');
+  await app.getByTestId('lineDescription').fill('Quoted hours');
   await app.getByTestId('realizationDate').fill(localDay());
   await app.getByTestId('quantity').fill('2');
   // The quote, chosen with the PO: listed, removable, and a file chosen twice is kept once.
@@ -5859,6 +5874,7 @@ test('guided start: a template or a PO bought before, found with one search, ope
     await po.waitFor({ timeout: 20000 });
     await shot(app, '01d-start-search');
     await po.click();
+    await confirmCopy(app);
     await app.waitForFunction(() => location.hash === '#new?step=order');
     // The PO's draft drawn (the template's, before it, has a description too).
     await app.getByTestId('copied-banner').filter({ hasText: '95962' }).waitFor();

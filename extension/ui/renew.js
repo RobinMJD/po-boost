@@ -7,6 +7,7 @@ import { readSource, unlistedOrder } from '../lib/model.js';
 import { todayIso, displayDate, numberFormat, localeOf } from '../lib/format.js';
 import { savedPeriodOf } from './pace.js';
 import { toast, openModal, busyClick } from './components.js';
+import { startCarried } from './carry-over.js';
 import { h, icon } from './dom.js';
 
 // A PO's period: the user's own, else its description's, else its dates (lib/pace.js poPeriod).
@@ -68,7 +69,7 @@ export async function renewOrder(ctx, order, { sent = null, periods = null } = {
       };
     }
     const { draft } = renewDraft(source, { order, period, lang: getLanguage(), copiedFrom: flags });
-    await ctx.startNewDraft(draft);
+    if (!(await startCarried(ctx, draft, { before: source }))) return false;
     ctx.navigate('new');
     return true;
   } catch (err) {

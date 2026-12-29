@@ -115,3 +115,11 @@ export const planGeneratedAt = (minutes = 30) => `${new Date(Date.now() - minute
 
 export const localDay = (d = new Date()) => `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
 export const localMonth = (d = new Date()) => localDay(d).slice(0, 7);
+
+// The dialog in front of a copy or a renewal (ui/carry-over.js), as it opens: a copy's line descriptions unticked
+// unless `lineDescriptions` asks for the old ones.
+export async function confirmCopy(page, { lineDescriptions = false } = {}) {
+  const dialog = page.getByTestId('carry-dialog');
+  if (lineDescriptions) await dialog.getByTestId('carry-detail-description').check();
+  await dialog.getByTestId('carry-create').click();
+}

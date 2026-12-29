@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { startMockTalentia } from '../../mock-talentia/server.mjs';
-import { openPoBoost, until, pickFrom } from '../helpers/e2e.mjs';
+import { openPoBoost, until, pickFrom, confirmCopy } from '../helpers/e2e.mjs';
 import { todayIso } from '../../../extension/lib/format.js';
 
 let mock;
@@ -240,16 +240,49 @@ test('a closed PO is copied and renewed like an active one: row menu, its page a
   const page = await openPo('97704');
   await page.getByTestId('po-details-use').waitFor();
   await page.getByTestId('po-details-renew').click();
+  // Cancel: no draft made, the one there left as it was.
+  const before = await app.evaluate(() => window.__poBoost.draft);
+  const dialog = app.getByTestId('carry-dialog');
+  assert.match(await dialog.innerText(), /Renewal of PO 97704[\s\S]*Licences - Q4 2025 → Licences - Q1 2026/);
+  await dialog.getByTestId('carry-cancel').click();
+  await dialog.waitFor({ state: 'detached' });
+  assert.deepEqual(await app.evaluate(() => window.__poBoost.draft), before);
+  await closedRow('97704').getByTestId('row-menu').click();
+  await menu.getByTestId('row-menu-renew').click();
+  await confirmCopy(app);
   await app.getByTestId('copied-banner').waitFor({ timeout: 30000 });
   assert.match(await app.getByTestId('copied-banner').innerText(), /PO 97704/);
   assert.equal(await app.getByTestId('description').inputValue(), 'Licences - Q1 2026');
+  // A renewal's line descriptions start unticked too: empty, to be written for the new period.
+  const kept = await app.evaluate(() => window.__poBoost.draft.lines.map((l) => l.description));
+  assert.ok(kept.every((x) => x === ''), JSON.stringify(kept));
   await app.getByTestId('wizard-step-start').click();
   await app.getByTestId('start-search').fill('97702');
   const item = app.getByTestId('start-lists').locator('button', { hasText: '97702' });
   await item.first().waitFor({ timeout: 30000 });
   assert.match(await item.first().innerText(), /Closed/);
   await item.first().click();
+  // A copy's line descriptions start unticked, their old text shown.
+  assert.equal(await dialog.getByTestId('carry-detail-description').isChecked(), false);
+  await dialog.getByTestId('carry-description-0').waitFor();
+  assert.equal(await dialog.getByTestId('carry-detail-unitPrice').isChecked(), true);
+  // Left out: the description and the department, whose nature and item codes go with it.
+  await dialog.getByTestId('carry-field-description').uncheck();
+  await dialog.getByTestId('carry-field-department').uncheck();
+  assert.equal(await dialog.getByTestId('carry-field-nature').isDisabled(), true);
+  assert.equal(await dialog.getByTestId('carry-field-nature').isChecked(), false);
+  assert.match(await dialog.innerText(), /Not copied without the department/);
+  await shot('cy-dialog-one-line');
+  await dialog.getByTestId('carry-create').click();
   await until(async () => /PO 97702/.test(await app.getByTestId('copied-banner').innerText()), { what: 'copied from the closed PO', timeout: 30000 });
-  assert.equal(await app.getByTestId('description').inputValue(), 'Network audit');
+  assert.equal(await app.getByTestId('description').inputValue(), '');
+  const draft = await app.evaluate(() => window.__poBoost.draft);
+  assert.deepEqual([draft.department, draft.nature, draft.supplier?.code, draft.copiedFrom?.chosen], [null, null, 'SUP-TEST-1', true]);
+  assert.ok(draft.lines.every((l) => l.description === ''), 'line descriptions left to write');
+  // Opened on the first step with something to fill in, its empty fields said at once.
+  await until(async () => (await app.getByTestId('wizard-step-order').getAttribute('aria-current')) === 'step', { what: 'the order step' });
+  await app.locator('.field.invalid').filter({ has: app.getByTestId('description') }).waitFor();
+  await app.locator('.field.invalid').filter({ has: app.getByTestId('department') }).waitFor();
+  await shot('cy-form-highlighted');
   assert.deepEqual(scriptErrors, []);
 });

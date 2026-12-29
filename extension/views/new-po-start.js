@@ -12,6 +12,7 @@ import { STEPS, matchesQuery } from '../lib/wizard.js';
 import { closedEntries, closedKey, orderFromLedger, closedEntryOf, closedStateOf, closedParams } from '../lib/stages.js';
 import { orderKey, poKey } from '../lib/po-key.js';
 import { shownLists } from '../ui/last-lists.js';
+import { startCarried } from '../ui/carry-over.js';
 
 const fromSent = (hi, po, linked = true) => async () => ({
   draft: cloneAsNewDraft(hi.draft, { copiedFrom: { kind: 'history', label: po ? `PO ${po}` : hi.draft.description, ...(po && linked ? { from: { company: String(hi.draft.company || ''), number: String(po) } } : {}) } }),
@@ -85,6 +86,8 @@ export async function reuseSources(ctx) {
       kind: 'template', key: `t:${tp.id}`, iconName: 'layers', title: tp.name,
       subtitle: [tp.draft.supplier?.label, displayMoney(draftTotal(tp.draft), lang)].filter(Boolean).join(' · '),
       text: [tp.name, tp.draft.supplier?.label, tp.draft.supplier?.code, tp.draft.description, tp.draft.department?.label].join(' '),
+      // A template is what its user wants in a new PO: used whole, without asking.
+      direct: true,
       load: async () => ({ draft: cloneAsNewDraft(tp.draft, { copiedFrom: { kind: 'template', label: tp.name } }) }),
     })),
     orders: orders.map(({ o, sent, closed }) => {
@@ -137,15 +140,17 @@ export async function lastPurchaseFrom(ctx, { supplierCode, company = '' }) {
   };
 }
 
-// Makes `source` the draft being edited (the one edited before stays in the drafts, unless empty). One at a time: a
-// second pick while a PO is read from Talentia would race the first. Resolves to whether a draft was started.
+// Makes `source` the draft being edited (the one edited before stays in the drafts, unless empty), once the user chose
+// what to take from it (ui/carry-over.js). One at a time: a second pick while a PO is read from Talentia would race the
+// first. Resolves to whether a draft was started.
 let starting = false;
 export async function useSource(ctx, source) {
   if (starting) return false;
   starting = true;
   try {
     const { draft, after } = await source.load();
-    await ctx.startNewDraft(draft);
+    if (source.direct) await ctx.startNewDraft(draft);
+    else if (!(await startCarried(ctx, draft))) return false;
     after?.();
     return true;
   } catch (err) {

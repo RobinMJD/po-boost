@@ -18,6 +18,7 @@ import { poBoostTag } from '../ui/lifecycle.js';
 import { isOn, hrefOf } from '../lib/features.js';
 import { createModeOf, STEPS, isStep, stepOfField, stepCounts, landingStep, nextStep, previousStep } from '../lib/wizard.js';
 import { reuseSources, useSource, startScreen, lastPurchaseFrom } from './new-po-start.js';
+import { startCarried } from '../ui/carry-over.js';
 import { fileSize, kindIcon } from '../ui/attachments.js';
 import { budgetLinePicker, lineValue } from '../ui/budget-link.js';
 import { articleGuideFor, guideEntry, guideSearchText, guideLabels } from '../lib/article-guide.js';
@@ -31,6 +32,8 @@ const LINE_CHECKS = [['category', 'f.category'], ['subcategory', 'f.subcategory'
   ['description', 'f.lineDescription'], ['quantity', 'f.quantity'], ['unit', 'f.unit'], ['unitPrice', 'f.unitPrice']];
 // Line 1 keeps the historic test ids; line n+1 gets a "-n" suffix.
 const tid = (base, i) => (i === 0 ? base : `${base}-${i}`);
+// Validation codes that say a field is empty.
+const MISSING = new Set(['v.required', 'v.pickFromList', 'v.dateChoose', 'v.number', 'v.chooseSplit', 'v.oneLine']);
 
 // Where a copied draft comes from, in a sentence: a PO (its label is "PO <number>", as stored), a template, or a draft.
 function sourceText(from) {
@@ -238,9 +241,9 @@ export function renderNewPo(ctx, root) {
     const kept = from.copiedFrom || {};
     await ctx.setActiveDraft({
       ...structuredClone(draft), department: from.department, nature: from.nature, linesSplit: from.linesSplit,
-      lines: from.lines.map((l) => ({ ...l, quantity: null })), updatedAt: Date.now(),
+      lines: from.lines.map((l) => ({ ...l, quantity: null, description: '' })), updatedAt: Date.now(),
       copiedFrom: {
-        kind: 'like', label: kept.label || s.title, ...(kept.headerOnly ? { headerOnly: true } : {}), ...(kept.asRead ? { asRead: true } : {}), ...(kept.truncated ? { truncated: kept.truncated } : {}),
+        kind: 'like', chosen: true, label: kept.label || s.title, ...(kept.headerOnly ? { headerOnly: true } : {}), ...(kept.asRead ? { asRead: true } : {}), ...(kept.truncated ? { truncated: kept.truncated } : {}),
         // The PO it is like, and what it was (1.70): its review asks whether the new PO continues it.
         ...(kept.from ? { from: kept.from, basis: kept.basis } : {}),
       },
@@ -755,10 +758,12 @@ export function renderNewPo(ctx, root) {
     if (destroyed) return;
     const issues = validateDraft(draft);
     const blocking = blockingIssues(issues);
+    // A copy whose fields were chosen: what is missing shows at once, without waiting for the field to be left.
+    const asks = !!draft.copiedFrom?.chosen;
     for (const [key, f] of Object.entries(fields)) {
       const issue = issues.find((i) => i.field === key);
       // Guidance on naming lines shows at once; other messages once the field was left, or on review.
-      const visible = issue && (showAll || touched.has(key) || issue.always);
+      const visible = issue && (showAll || touched.has(key) || issue.always || (asks && MISSING.has(issue.code)));
       f.el.classList.toggle('invalid', !!(visible && issue.severity !== 'warning'));
       f.err.hidden = !visible;
       f.err.className = issue?.severity === 'warning' ? 'warn' : 'error';
@@ -865,7 +870,7 @@ export function renderNewPo(ctx, root) {
     for (const it of stepItems) {
       const { id } = it;
       const done = id === 'start' ? !isEmptyDraft(draft) : id === 'send' ? false : !counts[id];
-      const left = STEPS.includes(id) && counts[id] && id !== step && (visited.has(id) || showAll) ? counts[id] : 0;
+      const left = STEPS.includes(id) && counts[id] && id !== step && (visited.has(id) || showAll || draft.copiedFrom?.chosen) ? counts[id] : 0;
       it.li.dataset.state = id === step ? 'current' : done ? 'done' : left ? 'todo' : 'upcoming';
       if (id === step) it.btn.setAttribute('aria-current', 'step');
       else it.btn.removeAttribute('aria-current');
@@ -1078,11 +1083,20 @@ export function renderNewPo(ctx, root) {
       } catch { /* keep the code */ }
     };
     await fix(() => draft.department, (v) => { commit((d) => { d.department = v; }, { auto: true }); departmentCb.setValue(v); }, (c) => service.searchDepartments(c));
+    // Each read's answer goes to the choice it was asked for only: the user may have changed or cleared it meanwhile.
     if (draft.department && !draft.department.axes) {
-      try { const det = await service.departmentDetails(draft.department.code); commit((d) => { d.department = { ...d.department, axes: det.axes }; }, { auto: true }); } catch { /* optional */ }
+      const { code } = draft.department;
+      try {
+        const det = await service.departmentDetails(code);
+        if (draft.department?.code === code) commit((d) => { d.department = { ...d.department, axes: det.axes }; }, { auto: true });
+      } catch { /* optional */ }
     }
     if (draft.supplier && !draft.supplier.details) {
-      try { const det = await service.supplierDetails(draft.supplier.code); commit((d) => { d.supplier = { ...d.supplier, details: det }; }, { auto: true }); } catch { /* optional */ }
+      const { code } = draft.supplier;
+      try {
+        const det = await service.supplierDetails(code);
+        if (draft.supplier?.code === code) commit((d) => { d.supplier = { ...d.supplier, details: det }; }, { auto: true });
+      } catch { /* optional */ }
     }
     if (draft.nature) {
       try {
@@ -1151,8 +1165,7 @@ export function renderNewPo(ctx, root) {
 
   async function makeCopy() {
     const copy = cloneAsNewDraft(draft, { copiedFrom: { kind: 'draft', label: journal?.poNumber ? `PO ${journal.poNumber}` : draft.description, ...(journal?.poNumber ? { from: { company: String(draft.company || ''), number: String(journal.poNumber) } } : {}) } });
-    await ctx.startNewDraft(copy);
-    rerender();
+    if (await startCarried(ctx, copy)) rerender();
   }
 
   async function checkStatus() {
@@ -1161,8 +1174,9 @@ export function renderNewPo(ctx, root) {
     refresh();
   }
 
+  // From the review, once it closed: drawn again even when canceled, the draft may be a new one by now.
   async function useAsStart(source) {
-    await ctx.startNewDraft(source);
+    await startCarried(ctx, source);
     rerender();
   }
 

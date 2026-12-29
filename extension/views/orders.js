@@ -30,6 +30,7 @@ import { poTables } from '../lib/reports.js';
 import { createSorter, LONG_LIST } from '../ui/sort.js';
 import { savedPeriodOf } from '../ui/pace.js';
 import { renewalsOf, renewOrder, renewItem, periodOfOrder } from '../ui/renew.js';
+import { startCarried } from '../ui/carry-over.js';
 import { markFilters, storedFilters, saveFilters, filtering, toggleFavorite, coveredFilter } from '../ui/marks.js';
 import { marksOf, emptyMarks, isFollowed, isFavorite, isManaged, matchesMarks, tagsOfOrder, markKey } from '../lib/marks.js';
 import { monthsOfOrder } from '../lib/receipt-months.js';
@@ -813,8 +814,8 @@ export function renderOrders(ctx, root) {
 
   // `from`: the PO it was sent as (1.70: its review asks whether the new PO continues it).
   async function useAsStart(draft, label, from = null) {
-    await ctx.startNewDraft(cloneAsNewDraft(draft, { copiedFrom: { kind: 'history', label, ...(from?.number ? { from: { company: String(from.company || draft.company || ''), number: String(from.number) } } : {}) } }));
-    ctx.navigate('new');
+    const copy = cloneAsNewDraft(draft, { copiedFrom: { kind: 'history', label, ...(from?.number ? { from: { company: String(from.company || draft.company || ''), number: String(from.number) } } : {}) } });
+    if (await startCarried(ctx, copy)) ctx.navigate('new');
   }
 
   let usingOrder = false;
@@ -825,7 +826,7 @@ export function renderOrders(ctx, root) {
     if (!unlistedOrder(o)) toast(t('sf.loadingPo', { po: o.number }), 'info');
     try {
       const details = await readSource(service, o);
-      await ctx.startNewDraft(cloneAsNewDraft(details, { copiedFrom: copiedFromOrder(o, details) }));
+      if (!(await startCarried(ctx, cloneAsNewDraft(details, { copiedFrom: copiedFromOrder(o, details) })))) return;
       if (details.headerOnly && !details.asRead) toast(t('sf.headerOnly', { po: o.number }), 'info', 7000);
       if (details.truncated) toast(t('np.copiedTruncated', { total: details.lineCount, kept: details.lines.length }), 'bad', 9000);
       ctx.navigate('new');

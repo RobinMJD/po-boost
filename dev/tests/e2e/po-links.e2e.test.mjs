@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { startMockTalentia } from '../../mock-talentia/server.mjs';
-import { openPoBoost, localDay, until } from '../helpers/e2e.mjs';
+import { openPoBoost, localDay, until, confirmCopy } from '../helpers/e2e.mjs';
 
 let mock;
 let app;
@@ -149,8 +149,16 @@ test('a renewal sent is linked to its PO (the box ticked by default)', async () 
   await app.getByTestId('stage-active').click();
   await table().locator('tr[data-po="97601"]').getByTestId('row-menu').click();
   await app.getByTestId('row-menu-list').getByTestId('row-menu-renew').click();
+  await confirmCopy(app);
   await app.waitForFunction(() => window.__poBoost.draft?.copiedFrom?.kind === 'renewal', null, { timeout: 30000 });
   await app.getByTestId('realizationDate').fill(localDay());
+  // Its line description, left unticked, is empty, said missing at once, and needed to send.
+  assert.equal(await app.getByTestId('lineDescription').inputValue(), '');
+  await app.locator('.field.invalid[data-field="lines.0.description"] .error:not([hidden])').waitFor({ state: 'attached' });
+  assert.equal(await app.getByTestId('review-button').isDisabled(), true);
+  const linesStep = app.getByTestId('wizard-step-lines');
+  if (await linesStep.isVisible()) await linesStep.click();
+  await app.getByTestId('lineDescription').fill('Renewed seats');
   await app.waitForFunction(() => !document.querySelector('[data-testid="review-button"]')?.disabled, null, { timeout: 30000 });
   await app.getByTestId('review-button').click();
   const review = app.getByTestId('review-modal');
@@ -178,6 +186,7 @@ test('a new PO made from another one asks whether it continues it: Yes advised w
   await app.getByTestId('stage-active').click();
   await table().locator('tr[data-po="97603"]').getByTestId('row-menu').click();
   await app.getByTestId('row-menu-list').getByTestId('row-menu-use').click();
+  await confirmCopy(app, { lineDescriptions: true });
   await app.waitForFunction(() => window.__poBoost.draft?.copiedFrom?.from?.number === '97603', null, { timeout: 30000 });
   await app.getByTestId('realizationDate').fill(localDay());
   await app.waitForFunction(() => !document.querySelector('[data-testid="review-button"]')?.disabled, null, { timeout: 30000 });
