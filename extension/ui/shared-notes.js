@@ -237,6 +237,9 @@ export function sharedNotes(ctx, order, { available = true, onCount = null } = {
       if (err?.code === 'changed' || err?.code === 'gone' || err?.outcome === 'unknown') {
         editing = null;
         load();
+      } else {
+        // Refused or not reached: a new editor with what was typed (the one left sending stays locked).
+        open = { for: null, el: null };
       }
       toast(errorText(err), 'bad', 12000);
     } finally {

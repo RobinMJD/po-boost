@@ -104,7 +104,9 @@ test('a PO split in three: linked from its Linked POs tab, written on both POs, 
   await closeAll();
   // The list says it.
   await until(async () => (await table().locator('tr[data-po="97602"]').getByTestId('row-linked').innerText()) === '2', { timeout: 10000 });
-  // A PO's texts read again with no link changed: the list stays as drawn (1.98).
+  // A PO's texts read again with no link changed: the list stays as drawn (1.98). The people directory, read meanwhile,
+  // draws it again: waited for.
+  await until(() => app.evaluate(async () => Object.values((await chrome.storage.local.get('peopleRead')).peopleRead || {}).some((r) => r.complete)), { timeout: 30000, what: 'the people read' });
   await app.waitForTimeout(600);
   await app.evaluate(async () => {
     const { links, service } = window.__poBoost;
@@ -141,6 +143,29 @@ test('technical notes: hidden in the Notes tab unless shown, one choice for ever
   await page.getByTestId('po-shared-technical-toggle').uncheck();
   await page.locator('[data-testid="po-shared-note"]').first().waitFor({ state: 'detached' });
   assert.equal(await app.evaluate(async () => (await chrome.storage.local.get('settings')).settings.technicalNotes), false);
+  await closeAll();
+});
+
+test('a shared note Talentia refuses stays in its editor, as typed and editable again', async () => {
+  const page = await openPo('97605');
+  await page.getByTestId('pd-tab-notes').click();
+  const shared = page.getByTestId('po-shared-notes');
+  await shared.getByTestId('po-shared-add').click();
+  const editor = shared.getByTestId('po-shared-editor');
+  await editor.getByTestId('po-shared-title').fill('Contact');
+  await editor.getByTestId('po-shared-input').fill('Ask the owner');
+  await mock.setScenario({ textSave: 'fail' });
+  const writes = mock.state.textWrites || 0;
+  await editor.getByTestId('po-shared-save').click();
+  await until(() => mock.state.textWrites > writes, { what: 'the note sent' });
+  await until(() => editor.getByTestId('po-shared-input').isEditable(), { timeout: 20000, what: 'editable again' });
+  assert.equal(await editor.getByTestId('po-shared-title').inputValue(), 'Contact');
+  assert.equal(await editor.getByTestId('po-shared-input').inputValue(), 'Ask the owner');
+  assert.equal(await editor.getByTestId('po-shared-cancel').isEnabled(), true);
+  assert.equal(await editor.getByTestId('po-shared-save').innerText(), 'Share in Talentia');
+  assert.equal(mock.state.textWrites, writes + 1, 'not sent again');
+  await mock.setScenario({ textSave: null });
+  await editor.getByTestId('po-shared-cancel').click();
   await closeAll();
 });
 
