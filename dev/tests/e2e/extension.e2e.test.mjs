@@ -4237,7 +4237,9 @@ test('a long list (1.66): its first 100 rows drawn, more as it scrolls or all at
   // Read ahead while the pointer rests on a row: its receipts ("Révision"), never its view (opening it moves the PO's
   // texts, README §7.8: only the user does).
   await app.evaluate(() => window.scrollTo(0, 0));
-  const views = () => mock.state.requests.filter((r) => r.path.includes('initSaisie')).length;
+  // This PO's views only: the background owner scan opens other POs' views on its own.
+  const id = await app.evaluate(() => window.__poBoost.service.orders.find((o) => o.number === '98005').id);
+  const views = () => mock.state.requests.filter((r) => r.path.includes('initSaisie') && new URL(r.path, mock.url).searchParams.get('id') === String(id)).length;
   const viewsBefore = views();
   const row = table.locator('tr[data-po="98005"]');
   await row.hover();
