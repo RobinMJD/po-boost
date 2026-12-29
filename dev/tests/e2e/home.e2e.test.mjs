@@ -125,6 +125,22 @@ test('the role chosen at the first start: a user who monitors sees what they fol
   const dormant = app.getByTestId('home-tile-dormant');
   await app.waitForFunction(() => Number(document.querySelector('[data-testid="home-tile-dormant"]')?.dataset.count) >= 1, null, { timeout: 30000 });
   assert.match(await dormant.getAttribute('href'), /^#reports\?report=dormant&scope=all$/);
+  // A status filtered before, on Reports or the overview, does not empty what a link opens (1.100).
+  await app.evaluate(() => {
+    localStorage.setItem('poBoost.prefs', JSON.stringify({
+      ...JSON.parse(localStorage.getItem('poBoost.prefs') || '{}'), 'reports.state': 'entry', 'overview.state': 'entry', 'overview.scope': 'mine',
+    }));
+    // As another tab's write would say it (no reload: the data stays "just read" for the tests after).
+    window.dispatchEvent(new StorageEvent('storage', { key: 'poBoost.prefs' }));
+  });
+  await dormant.click();
+  await app.waitForFunction(() => Number(document.querySelector('[data-testid="rp-dormant"]')?.dataset.count) >= 1, null, { timeout: 30000 });
+  // Home's link when Reports is off.
+  await app.evaluate(() => { location.hash = '#overview?scope=all'; });
+  await app.waitForFunction(() => Number(document.querySelector('[data-testid="ov-dormant"]')?.dataset.count) >= 1, null, { timeout: 30000 });
+  assert.equal(await app.getByTestId('ov-scope-all').getAttribute('aria-pressed'), 'true');
+  await app.getByTestId('nav-home').click();
+  await app.getByTestId('home-monitor').waitFor();
   // The user's own after: as before.
   assert.equal(await app.getByTestId('home-own').getByTestId('home-tile-receive').count(), 1);
   await settled();

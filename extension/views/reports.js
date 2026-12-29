@@ -119,6 +119,8 @@ export function renderReports(ctx, root) {
   for (const [key, list] of [['scope', SCOPES], ['state', STATE_FILTERS]]) {
     if (shown && list.includes(params.get(key))) remember(`reports.${key}`, params.get(key));
   }
+  // The link names no status: every one of them, not the one filtered before.
+  if (shown && !STATE_FILTERS.includes(params.get('state'))) remember('reports.state', 'all');
   let scope = kept('reports.scope', among(SCOPES), financeOf(ctx.settings).scope);
   let period = kept('reports.period', isPeriod, 'fy');
   let state = kept('reports.state', among(STATE_FILTERS), 'all');

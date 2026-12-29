@@ -62,6 +62,12 @@ export function renderOverview(ctx, root) {
   };
   // Settings gives the scope shown first. 1.66: compared with last year (off unless turned on), lead times grouped by.
   const among = (list) => (v) => list.includes(v);
+  // A link with a scope (Home's Dormant commitments with Reports off): that scope, every status.
+  const asked = ctx.routeParams?.get('scope');
+  if (SCOPES.includes(asked)) {
+    remember('overview.scope', asked);
+    remember('overview.state', 'all');
+  }
   let scope = kept('overview.scope', among(SCOPES), financeOf(ctx.settings).scope);
   let period = kept('overview.period', isPeriod, 'fy');
   let dim = kept('overview.dim', among(BY), 'department');
