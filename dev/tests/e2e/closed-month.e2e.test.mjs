@@ -217,7 +217,7 @@ test('the plan already kept (304, the same ETag): warned too', async () => {
   assert.deepEqual(scriptErrors, []);
 });
 
-test('Talentia refuses the receipt: said plainly, never tried again', async () => {
+test('Talentia does not confirm the receipt: said plainly, never tried again', async () => {
   tracker.setPlan(plan([item('cm_4', '97804')]));
   tracker.setScenario({ closedPeriod: { closedOn } });
   await mock.setScenario({ receiptResponse: 'fail' });
@@ -229,8 +229,8 @@ test('Talentia refuses the receipt: said plainly, never tried again', async () =
     await app.getByTestId('confirm-ok').click();
     await review().getByTestId('rv-done').waitFor({ timeout: 60000 });
     const row = review().locator('[data-testid="rv-result"][data-ref="cm_4"]');
-    assert.equal(await row.getAttribute('data-outcome'), 'notEntered');
-    assert.match(await row.innerText(), /Not entered/i);
+    assert.equal(await row.getAttribute('data-outcome'), 'unknown');
+    assert.match(await row.innerText(), /Not confirmed: check in Talentia/i);
     assert.equal(await review().getByTestId('rv-closed-warning').innerText(), WARNING.en);
     await app.waitForTimeout(1500);
     assert.equal(talentiaWrites(), writes + 1, 'once, never again by itself');

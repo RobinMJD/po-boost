@@ -59,6 +59,15 @@ describe('closing a PO (Solder, 1.72)', () => {
     assert.equal(service.closedOrders.orders.find((o) => o.number === '97603').source, 'closed');
   });
 
+  it('says it closed even when its record cannot be completed (1.98)', async (t) => {
+    const { mock, service } = await connected(t, { orders: [approved({ numeroEngagement: '97612', statusEngagement: '3', montantReception: 10000, montantFacture: 10000 })] });
+    const order = listed(service, '97612');
+    const check = await service.closeCheck(order);
+    const result = await service.closeOrder(order, { expected: check.facts, journal: { start: async () => {}, finish: async () => { throw new Error('storage full'); } } });
+    assert.equal(result.outcome, 'closed');
+    assert.equal(solderRequests(mock).length, 1);
+  });
+
   it('closes anyway what is received and not invoiced only for the amount the user confirmed (1.77), recorded so', async (t) => {
     const { mock, service } = await connected(t, { orders: [
       approved({ numeroEngagement: '97611', montantEngage: 42900, montantReception: 38500, montantFacture: 33000, nombreFacture: '2' }),

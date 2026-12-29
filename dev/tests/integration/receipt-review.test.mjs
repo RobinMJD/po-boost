@@ -59,8 +59,8 @@ describe('a receipt plan\'s review, entered (1.74)', () => {
         if (s.state === 'booked') mock.setScenario({ receiptResponse: 'fail' });
       },
     });
-    assert.deepEqual(out.map((s) => [s.rec.order.number, s.state]), [['97201', 'booked'], ['97202', 'notBooked'], ['97203', 'notSent']]);
-    assert.deepEqual(steps.filter(([, s]) => s !== 'entering'), [['97201', 'booked'], ['97202', 'notBooked'], ['97203', 'notSent']]);
+    assert.deepEqual(out.map((s) => [s.rec.order.number, s.state]), [['97201', 'booked'], ['97202', 'unknown'], ['97203', 'notSent']]);
+    assert.deepEqual(steps.filter(([, s]) => s !== 'entering'), [['97201', 'booked'], ['97202', 'unknown'], ['97203', 'notSent']]);
     assert.equal(out[2].stoppedAt, '97202');
     const received = (po) => mock.state.orders.find((o) => o.raw.numeroEngagement === po).lines[0].quantiteReceptionne;
     assert.deepEqual([received('97201'), received('97202'), received('97203')], [2, 0, 0], 'by quantity; the stopped ones never sent');

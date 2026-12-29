@@ -219,7 +219,7 @@ export function receiptsOf(review, selected, reads, finals = new Set()) {
 // confirmed, each line checked by Talentia, "Réceptionner" sent once and checked on Talentia's list), one PO at a time
 // across PO Boost's tabs (a Web Lock per PO: another tab receiving it, `busy`). The first not confirmed stops the others
 // (`notSent`); nothing is sent again. `onStep({ rec, state })` as each one goes: 'entering', then 'booked', 'notBooked'
-// (Talentia answered otherwise: `result`), 'failed' (`error`), 'busy' or 'notSent' (`stoppedAt`: the PO it stopped at).
+// (Talentia answered otherwise: `result`), 'unknown' (sent, its answer lost: it may be booked), 'failed' (`error`), 'busy' or 'notSent' (`stoppedAt`: the PO it stopped at).
 // A final receipt (1.77, `rec.final`) goes through TalentiaService.receiveFinal: Talentia's "Réception avec blocage",
 // never the partial receipt in its place (its menu no longer offering it: 'failed', nothing entered).
 export async function enterReceipts(service, receipts, { date, journal = null, onStep = () => {}, locks = globalThis.navigator?.locks } = {}) {
@@ -238,7 +238,8 @@ export async function enterReceipts(service, receipts, { date, journal = null, o
       try {
         const options = { plan: rec.plan, values: rec.values, amount: rec.amount, date, journal };
         const result = rec.final ? await service.receiveFinal(rec.order, options) : await service.receive(rec.order, options);
-        return { state: result.outcome === 'booked' || result.outcome === 'left' ? 'booked' : 'notBooked', result };
+        const state = result.outcome === 'booked' || result.outcome === 'left' ? 'booked' : ['refused', 'changed', 'notBooked'].includes(result.outcome) ? 'notBooked' : 'unknown';
+        return { state, result };
       } catch (err) {
         return { state: 'failed', error: err };
       }
@@ -261,28 +262,29 @@ export function quantityText(unit, value, lang = 'en') {
 }
 
 // The results as plain text (Copy summary): its title, the counts, then one line per row; days as numbers, dates as
-// yyyy-MM-dd. `results`: [{ row, outcome: 'received' | 'skipped' | 'blocked' | 'notEntered', value, detail }].
+// yyyy-MM-dd. `results`: [{ row, outcome: 'received' | 'skipped' | 'blocked' | 'notEntered' | 'unknown', value, detail }].
 export function summaryText(results, { month, date, service = '', lang = 'en' } = {}) {
   const count = (o) => results.filter((r) => r.outcome === o).length;
   const days = round4(results.filter((r) => r.outcome === 'received' && r.row.unit === 'day').reduce((s, r) => s + num(r.value), 0));
   const head = [
     t('rpr.sum.title', { month, date, service }),
-    summaryCounts({ received: count('received'), days, skipped: count('skipped'), blocked: count('blocked'), notEntered: count('notEntered') }, lang),
+    summaryCounts({ received: count('received'), days, skipped: count('skipped'), blocked: count('blocked'), notEntered: count('notEntered'), unknown: count('unknown') }, lang),
   ];
   const lines = results.map((r) => {
     const it = r.row.item;
     const what = r.row.line?.description || it.lineLabel || t('rpr.lineId', { id: it.lineId || '—' });
-    const qty = r.outcome === 'received' ? (r.row.byAmount ? t('rpr.unit.rest') : quantityText(r.row.unit, r.value, lang)) : '—';
+    const qty = r.outcome === 'received' || r.outcome === 'unknown' ? (r.row.byAmount ? t('rpr.unit.rest') : quantityText(r.row.unit, r.value, lang)) : '—';
     return `PO ${it.poNumber} (${it.company}) · ${what} · ${qty} · ${t(`rpr.out.${r.outcome}`)}${r.detail ? `: ${r.detail}` : ''}`;
   });
   return [...head, '', ...lines].join('\n');
 }
 
 // "2 received · 54.75 days · 1 skipped · 1 blocked" (the counts that are not 0, received and days always).
-export function summaryCounts({ received = 0, days = 0, skipped = 0, blocked = 0, notEntered = 0 }, lang = 'en') {
+export function summaryCounts({ received = 0, days = 0, skipped = 0, blocked = 0, notEntered = 0, unknown = 0 }, lang = 'en') {
   return [
     tn('rpr.n.received', received), tn('rpr.unit.day', days, { qty: displayNumber(days, lang) }),
     skipped ? tn('rpr.n.skipped', skipped) : null, blocked ? tn('rpr.n.blocked', blocked) : null, notEntered ? tn('rpr.n.notEntered', notEntered) : null,
+    unknown ? tn('rpr.n.unknown', unknown) : null,
   ].filter(Boolean).join(' · ');
 }
 

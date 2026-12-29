@@ -115,6 +115,9 @@ export function fiscalYear(iso, start = 1) {
   return { from: `${first}-${pad(s)}-01`, to: `${last}-${pad(endMonth)}-${pad(lastDay(last, endMonth))}`, first, last };
 }
 
+// Whether day `iso` is in another fiscal year than `today`.
+export const otherFiscalYear = (iso, today, start = 1) => isValidIso(iso) && fiscalYear(iso, start).first !== fiscalYear(today, start).first;
+
 // Any period (1.66): besides the presets (PERIODS, which lists keep to), one month ('m:2026-11'), one fiscal quarter
 // ('q:2026-Q4': the fourth quarter of the fiscal year starting in 2026, as fiscalQuarter names it) or a range of days,
 // both included ('r:2026-10-01..2026-11-30', ten years at most). periodOf() reads one: { kind: 'preset', id } |

@@ -2686,6 +2686,7 @@ button.ov-lead-stat:not(:disabled):hover { border-color: var(--primary); }
 .rv-out { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 .rv-out.ok { color: var(--success); }
 .rv-out.bad { color: var(--danger); }
+.rv-out.warn { color: var(--warning); }
 .rv-out.info { color: var(--primary); }
 
 /* Connected services (1.74, ui/services.js) */

@@ -91,6 +91,17 @@ describe('receiving everything left on a PO ("Réception totale", 1.77)', () => 
   });
 });
 
+describe('a write whose record cannot be completed (1.98)', () => {
+  it('still tells what Talentia did: received, then cancelled', async (t) => {
+    const { service, order } = await connected(t);
+    const failing = { start: async () => {}, finish: async () => { throw new Error('storage full'); } };
+    assert.equal((await service.receiveAll(order('97801'), { expected, date: todayIso(), journal: failing })).outcome, 'received');
+    const done = (await service.readModeList('received', '999001')).orders.find((o) => o.number === '97801');
+    const shown = { day: done.raw.dateReception, by: done.raw.receptionBy, total: done.received };
+    assert.equal((await service.cancelReceipt(done, { shown, target: { day: todayIso(), by: 'jdoe', amount: 32725 }, journal: failing })).outcome, 'cancelled');
+  });
+});
+
 describe('cancelling after a total or a final receipt (1.77.1, observed 2026-12-15)', () => {
   const received = async (service, po) => (await service.readModeList('received', '999001')).orders.find((o) => o.number === po);
   const shownOf = (o) => ({ day: o.raw.dateReception, by: o.raw.receptionBy, total: o.received });

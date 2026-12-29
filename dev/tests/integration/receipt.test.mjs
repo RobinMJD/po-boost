@@ -204,6 +204,53 @@ describe('receipts: entering one (ENRDE, Réception partielle)', () => {
     assert.equal(requests(mock, 'tableENRDE.action').length, 1);
   });
 
+  it('enters nothing while another receipt of the PO is not confirmed, whoever asks, unless it is the one the user was shown (1.98)', async (t) => {
+    const { mock, service } = await connected(t, { orders: [days()] });
+    const order = service.orders.find((o) => o.number === '90100');
+    const { lines } = await service.orderLines(order, { receiptPage: true });
+    const asked = [];
+    const other = { id: 'r-other', po: '90100', amount: 720, date: todayIso(), outcome: 'unknown' };
+    let pending = async (company, id) => { asked.push([company, id]); return other; };
+    const journal = { start: async () => {}, finish: async () => {}, pending: (...a) => pending(...a) };
+    const options = { plan: receiptPlan(order, lines), values: new Map([[0, 1]]), amount: 720, date: todayIso(), journal };
+    for (const call of ['receive', 'receiveFinal']) assert.deepEqual(await service[call](order, options), { outcome: 'changed', reason: 'pending', pending: other });
+    assert.deepEqual(asked[0], [order.company, order.id]);
+    assert.equal((await service.receiveAll(order, { expected: { ordered: 19440, received: 0, left: 19440 }, date: todayIso(), journal })).outcome, 'pending');
+    pending = async () => { throw new Error('storage unavailable'); };
+    await assert.rejects(service.receive(order, options), /storage unavailable/);
+    assert.equal(requests(mock, 'tableENRDE.action').length + requests(mock, 'enrdeReceptionTotale').length, 0, 'nothing sent');
+    pending = async () => other;
+    assert.equal((await service.receive(order, { ...options, seen: 'r-other' })).outcome, 'booked');
+  });
+
+  it('refuses a partial receipt dated after today or before the PO, before opening anything (1.98)', async (t) => {
+    const { mock, service } = await connected(t, { orders: [days()] });
+    const order = service.orders.find((o) => o.number === '90100');
+    const { lines } = await service.orderLines(order, { receiptPage: true });
+    const options = { plan: receiptPlan(order, lines), values: new Map([[0, 1]]), amount: 720 };
+    const before = mock.state.requests.length;
+    for (const [date, key] of [['2099-01-01', 'err.totalDate.future'], ['2001-01-01', 'err.totalDate.beforePo']]) {
+      await assert.rejects(service.receive(order, { ...options, date }), (err) => err.code === 'date' && err.i18n.key === key, date);
+    }
+    assert.equal(mock.state.requests.length, before);
+  });
+
+  it('tells what Talentia did when the record of the receipt cannot be completed (1.98)', async (t) => {
+    const { mock, service } = await connected(t, { orders: [days()] });
+    const order = service.orders.find((o) => o.number === '90100');
+    const { lines } = await service.orderLines(order, { receiptPage: true });
+    const journal = { start: async () => {}, finish: async () => { throw new Error('storage full'); } };
+    const result = await service.receive(order, { plan: receiptPlan(order, lines), values: new Map([[0, 1]]), amount: 720, date: todayIso(), journal });
+    assert.deepEqual([result.outcome, result.after], ['booked', 720]);
+    assert.deepEqual([mock.state.locks.size, service.openReceipts.size], [0, 0], 'its page left');
+    // A record that cannot be started still stops everything.
+    const strict = { start: async () => { throw new Error('storage full'); }, finish: async () => {} };
+    await service.refreshOrders();
+    const fresh = service.orders.find((o) => o.number === '90100');
+    await assert.rejects(service.receive(fresh, { plan: receiptPlan(fresh, (await service.orderLines(fresh, { receiptPage: true })).lines), values: new Map([[0, 1]]), amount: 720, date: todayIso(), journal: strict }));
+    assert.equal(requests(mock, 'tableENRDE.action').length, 1);
+  });
+
   it('follows only the exact "Réception Annulation" action of the row', () => {
     const at = (url) => cancelActionPath({ url }, { id: '90000100', sid: '0.1' });
     const base = '/engagement/enggestion/engagement/enggestion/engEngagementLigne';

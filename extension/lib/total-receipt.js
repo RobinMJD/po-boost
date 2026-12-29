@@ -29,6 +29,9 @@ export const leftToReceive = (row) => round(Math.max(0, num(row?.amount) - num(r
 export const totalOffered = (order, offered) => offered === true && order?.source === 'reception' && String(order?.status) === '2'
   && !!order?.id && leftToReceive(order) > TOTAL_TOLERANCE;
 
+// A PO's own date (yyyy-mm-dd), or null.
+export const poDateOf = (row) => isoDay(row?.date ?? row?.raw?.dateEngagement) || null;
+
 // The figures the confirmation shows, from the PO's row read now: ordered, received so far, invoiced, left (what this
 // receipt takes), its share of the ordered amount (a whole percentage), the latest receipt (its day and who).
 export function totalFacts(row) {
@@ -38,11 +41,11 @@ export function totalFacts(row) {
     ordered, received: round(row?.received), invoiced: round(row?.invoiced), left,
     pct: ordered > 0 ? Math.round((left / ordered) * 100) : 0,
     lastReceipt: isoDay(row?.raw?.dateReception) || null, lastBy: String(row?.raw?.receptionBy || '') || null,
-    poDate: isoDay(row?.date ?? row?.raw?.dateEngagement) || null,
+    poDate: poDateOf(row),
   };
 }
 
-// What is wrong with a receipt date (yyyy-mm-dd): 'invalid', 'future' (after today), 'beforePo' (before the PO's date);
+// What is wrong with any receipt's date (yyyy-mm-dd): 'invalid', 'future' (after today), 'beforePo' (before the PO's date);
 // null when it can be used.
 export function totalDateProblem(iso, { today, poDate = null }) {
   const day = String(iso || '');

@@ -1,7 +1,7 @@
 // High-level Talentia service used by the PO Boost UI: connection state, live lookups,
 // guarded PO submission with a persistent journal, and verification.
 import { TalentiaClient } from './client.js';
-import { Receipt } from './receipt.js';
+import { Receipt, finishRecord, pendingReceipt } from './receipt.js';
 import { EngdeSession, LINE_AJAX, uuid, sameOrder } from './engde.js';
 import { TalentiaError, ErrorKind, readOnceMore, staleRead } from './http.js';
 import { isoToFr, frToIso, todayIso, lineTotalCents, toCents, fmtMoney, fmtQty, parseUserNumber } from '../format.js';
@@ -2147,7 +2147,7 @@ export class TalentiaService extends EventTarget {
       }
     } catch { /* unknown */ }
     const amount = outcome === 'cancelled' ? Math.round((before - after) * 100) / 100 : null;
-    if (journal) await journal.finish({ ...entry, outcome, after, amount, checkedAt: Date.now(), ...(refusal ? { message: refusal } : {}) });
+    await finishRecord(journal, { ...entry, outcome, after, amount, checkedAt: Date.now(), ...(refusal ? { message: refusal } : {}) });
     if (failure) this.handleSignedOut(failure);
     return { outcome: refusal && outcome === 'notCancelled' ? 'refused' : outcome, message: refusal, before, after, amount, last, failure, row };
   }
@@ -2253,7 +2253,7 @@ export class TalentiaService extends EventTarget {
       closedOn = closed ? isoDay(now.raw?.dateSolde) || null : null;
       outcome = closed ? 'closed' : failure ? 'unknown' : 'notClosed';
     } catch { /* unknown */ }
-    if (journal) await journal.finish({ ...entry, outcome, closedOn, checkedAt: Date.now(), ...(refusal ? { message: refusal } : {}) });
+    await finishRecord(journal, { ...entry, outcome, closedOn, checkedAt: Date.now(), ...(refusal ? { message: refusal } : {}) });
     if (failure) this.handleSignedOut(failure);
     return { outcome: outcome === 'notClosed' && refusal ? 'refused' : outcome, message: refusal, closedOn, failure, row, ...(entry.forced ? { forced: true, notInvoiced: entry.notInvoiced } : {}) };
   }
@@ -2290,7 +2290,8 @@ export class TalentiaService extends EventTarget {
 
   // WRITE (1.77): receives everything left on `order` in Talentia ("Réception totale"), once the user
   // confirmed it with the figures shown (`expected`: { ordered, received, left }), dated `date` (yyyy-mm-dd), with an
-  // optional delivery note. Nothing is sent unless, read again just before in the window that sends it, the PO is still to
+  // optional delivery note. Another receipt of the PO not confirmed yet stops it: { outcome: 'pending', pending } (`seen`:
+  // the one the user was shown). Nothing is sent unless, read again just before in the window that sends it, the PO is still to
   // receive with the same figures, its date fits, Talentia's row menu still offers it, and its form names this PO with
   // exactly the amount left shown (to the cent): otherwise { outcome: 'changed', reason: 'number' | 'amount' | 'blocking'
   // | 'form', formLeft } (the form opened, not posted), or a throw (nothing opened). Then the one POST, recorded before (no
@@ -2303,8 +2304,10 @@ export class TalentiaService extends EventTarget {
     return this.writing(order, () => this.receiveAllOnce(order, options)).then((r) => this.withRow(r));
   }
 
-  async receiveAllOnce(order, { expected = null, date, note = '', journal = null } = {}) {
+  async receiveAllOnce(order, { expected = null, date, note = '', journal = null, seen = null } = {}) {
     const company = order.company || this.company;
+    const pending = await pendingReceipt(journal, company, order.id, seen);
+    if (pending) return { outcome: 'pending', pending };
     const po = String(order.number);
     const fail = (code, key, message) => new TalentiaError(ErrorKind.VALIDATION, message, { code, i18n: { key, params: { po } } });
     let found;
@@ -2361,7 +2364,7 @@ export class TalentiaService extends EventTarget {
       }
     } catch { /* unknown */ }
     const recorded = outcome === 'received' ? 'left' : outcome === 'notReceived' ? 'notBooked' : 'unknown';
-    if (journal) await journal.finish({ ...entry, outcome: recorded, after, checkedAt: Date.now(), ...(refusal ? { message: refusal } : {}) });
+    await finishRecord(journal, { ...entry, outcome: recorded, after, checkedAt: Date.now(), ...(refusal ? { message: refusal } : {}) });
     if (failure) this.handleSignedOut(failure);
     return { outcome: outcome === 'notReceived' && refusal ? 'refused' : outcome, message: refusal, amount: left, before, after, receivedOn, failure, row };
   }
