@@ -9,6 +9,7 @@ import { displayDate } from '../lib/format.js';
 import { ownerOf, ownersOf, ownerLabel, canHoldOwnerText, isOwnerLogin, cleanOwnerName, sameUser, MAX_OWNER_NAME } from '../lib/owner.js';
 import { ownerFallback } from '../lib/talentia/owners.js';
 import { colleaguesOf } from '../lib/cover.js';
+import { ErrorKind } from '../lib/talentia/http.js';
 import { orderKey } from '../lib/po-key.js';
 import { handLines } from '../lib/shared-notes.js';
 import { namedOwner, knownName } from './people.js';
@@ -17,6 +18,9 @@ import { personPicker, loginOf } from './person-picker.js';
 import * as peopleLib from '../lib/people.js';
 import * as store from '../lib/store.js';
 
+// Several POs' owners: how many failures in a row end them, and each outcome's tone (ui/attribute-job.js).
+const OWNER_FAILURES = 3;
+const OUTCOME_TONE = { saved: 'ok', unchanged: 'ok', local: 'info', byHand: 'warn', notTried: '' };
 const SOURCE_ICONS = { talentia: 'shield', local: 'lock', requester: 'user' };
 
 // The user, as Talentia names them.
@@ -443,7 +447,69 @@ export function openOwnerDialog(ctx, orders) {
     toast(targets.length === 1 ? t('ow.localToast', { po: targets[0].number, name: ownerLabel(owner) }) : tn('ow.localManyToast', targets.length, { name: ownerLabel(owner) }));
   }
 
-  // Each approved PO in Talentia, then the others in this browser; those Talentia refused wait for the user's word.
+  // Several POs, not all saved (1.98): what became of each, in the dialog. Nothing is sent again from here; those Talentia
+  // refused can be kept in this browser. `error`: what stopped it before the last one.
+  function showResults(owner, results, error) {
+    const rowOf = (r) => h('li', { 'data-po': r.order.number, 'data-state': r.state },
+      h('b', null, r.order.number), h('span', { class: 'grow ellipsis' }, r.order.description || ''), h('span', { class: `pill ${OUTCOME_TONE[r.state] ?? 'bad'}` }, r.text));
+    const rows = h('ul', { class: 'at-results', 'data-testid': 'owner-results' }, results.map(rowOf));
+    const saved = results.filter((r) => ['saved', 'unchanged', 'local'].includes(r.state)).length;
+    const denied = results.filter((r) => r.state === 'denied');
+    const closeBtn = h('button', { type: 'button', class: 'btn primary', 'data-testid': 'owner-results-close', onclick: () => m.close() }, t('g.close'));
+    const keepBtn = denied.length ? h('button', { type: 'button', class: 'btn', 'data-testid': 'owner-results-keep', onclick: busyClick(async () => {
+      await keepLocal(owner, denied.map((r) => r.order));
+      for (const r of denied) Object.assign(r, { state: 'local', text: t('ow.out.local') });
+      rows.replaceChildren(...results.map(rowOf));
+      keepBtn.remove();
+      closeBtn.focus();
+    }) }, icon('lock', { size: 14 }), t('ow.keepLocal')) : null;
+    m.setContent(h('div', { class: 'ow-dialog' },
+      h('div', { class: `banner ${error ? 'bad' : 'warn'}`, role: 'status', 'data-testid': 'owner-results-said' }, icon('alert'), h('div', { class: 'grow' },
+        h('div', null, tn('ow.resultsSaved', saved, { total: results.length, name: ownerLabel(owner) })),
+        error ? h('div', null, t('at.write.stopped', { error: errorText(error) })) : null)),
+      rows));
+    m.setFooter([keepBtn, closeBtn].filter(Boolean));
+    m.setDismissible(true);
+    closeBtn.focus();
+  }
+
+  // Several POs, one after another: stopped once signed out, or after OWNER_FAILURES in a row (Talentia, or the user's
+  // rights, would refuse the rest too). One changed by hand in Talentia is left as it is: said, to do on its own page.
+  async function saveMany(owner) {
+    const results = [];
+    let error = null;
+    let inARow = 0;
+    for (const [i, o] of shared.entries()) {
+      if (error) {
+        results.push({ order: o, state: 'notTried', text: t('at.out.notTried') });
+        continue;
+      }
+      saveLabel.textContent = t('ow.savingMany', { i: i + 1, n: shared.length });
+      try {
+        const out = await ctx.ownership.setTalentia(o, owner);
+        const state = out.unchanged ? 'unchanged' : 'saved';
+        results.push({ order: o, state, text: t(`at.out.${state}`) });
+        inARow = 0;
+      } catch (err) {
+        const state = err.outcome === 'unknown' ? 'unknown' : err.code === 'byHand' ? 'byHand' : ownerFallback(err) ? 'denied' : 'failed';
+        results.push({ order: o, state, text: state === 'unknown' ? t('at.out.unknown') : errorText(err) });
+        inARow = state === 'byHand' ? 0 : inARow + 1;
+        if (err.kind === ErrorKind.SIGNED_OUT || (inARow >= OWNER_FAILURES && i < shared.length - 1)) error = err;
+      }
+    }
+    if (localOnly.length) {
+      let failed = null;
+      await keepLocal(owner, localOnly).catch((err) => { failed = err; });
+      results.push(...localOnly.map((order) => (failed ? { order, state: 'failed', text: errorText(failed) } : { order, state: 'local', text: t('ow.out.local') })));
+    }
+    done = results.some((r) => ['saved', 'unchanged', 'local'].includes(r.state));
+    if (results.every((r) => ['saved', 'unchanged', 'local'].includes(r.state))) {
+      if (shared.length) toast(tn('ow.savedManyToast', shared.length, { name: ownerLabel(owner) }));
+      m.close();
+    } else showResults(owner, results, error);
+  }
+
+  // One approved PO in Talentia, else in this browser; refused by Talentia, it waits for the user's word.
   async function save() {
     const owner = chosen();
     if (!owner) return;
@@ -454,43 +520,30 @@ export function openOwnerDialog(ctx, orders) {
       return;
     }
     lock(true);
+    if (!one) {
+      await saveMany(owner);
+      return;
+    }
     refused.hidden = true;
-    const failed = [];
-    let kept = 0;
-    let unchanged = 0;
     try {
-      for (const [i, o] of shared.entries()) {
-        saveLabel.textContent = one ? t('ow.saving') : t('ow.savingMany', { i: i + 1, n: shared.length });
-        try {
-          const write = (accept) => ctx.ownership.setTalentia(o, owner, { accept });
-          const out = one ? await askingByHand(write, { po: o.number }) : await write(null);
-          if (!out) return;
-          if (out.unchanged) unchanged += 1;
-          else kept += 1;
-        } catch (err) {
-          if (!ownerFallback(err)) {
-            // Not known, changed meanwhile, signed out: said, nothing more done.
-            toast(`${list.length > 1 ? `${o.number}: ` : ''}${errorText(err)}`, 'bad', 12000);
-            if (!one) continue;
-            return;
-          }
-          failed.push({ order: o, err });
-        }
-      }
-      if (localOnly.length) await keepLocal(owner, localOnly);
-      if (one && !failed.length && shared.length) toast(t(unchanged ? 'ow.unchangedToast' : 'ow.savedToast', { po: one.number, name: ownerLabel(owner) }), unchanged ? 'info' : 'ok');
-      else if (!one && kept + unchanged) toast(tn('ow.savedManyToast', kept + unchanged, { name: ownerLabel(owner) }));
-      if (!failed.length) {
-        done = true;
-        m.close();
+      if (shared.length) {
+        saveLabel.textContent = t('ow.saving');
+        const out = await askingByHand((accept) => ctx.ownership.setTalentia(one, owner, { accept }), { po: one.number });
+        if (!out) return;
+        toast(t(out.unchanged ? 'ow.unchangedToast' : 'ow.savedToast', { po: one.number, name: ownerLabel(owner) }), out.unchanged ? 'info' : 'ok');
+      } else await keepLocal(owner, localOnly);
+      done = true;
+      m.close();
+    } catch (err) {
+      if (!ownerFallback(err)) {
+        // Not known, changed meanwhile, signed out: said, nothing more done.
+        toast(errorText(err), 'bad', 12000);
         return;
       }
-      // Talentia refused some: kept in this browser instead, once the user says so.
-      pendingLocal = failed.map((f) => f.order);
+      // Talentia refused it: kept in this browser instead, once the user says so.
+      pendingLocal = [one];
       refusedNow = true;
-      refused.replaceChildren(icon('alert'), h('div', { class: 'grow' }, one
-        ? t('ow.refused', { error: errorText(failed[0].err) })
-        : tn('ow.refusedMany', failed.length, { pos: failed.map((f) => f.order.number).join(', ') })));
+      refused.replaceChildren(icon('alert'), h('div', { class: 'grow' }, t('ow.refused', { error: errorText(err) })));
       refused.hidden = false;
     } finally {
       if (!done) {

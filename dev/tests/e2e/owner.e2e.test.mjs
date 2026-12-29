@@ -349,6 +349,51 @@ test('several POs at once: one dialog saying how many go where, someone typed in
   assert.deepEqual(scriptErrors, []);
 });
 
+test('several POs, not all saved (1.98): the dialog stays and says what became of each; stopped once signed out, nothing sent again', async () => {
+  const outcomes = (dialog) => dialog.getByTestId('owner-results').locator('li').evaluateAll((els) => els.map((e) => [e.dataset.po, e.dataset.state]));
+  const open = async (login) => {
+    await closeDialogs();
+    await app.getByTestId('bulk-owner').click();
+    const dialog = app.getByTestId('owner-dialog');
+    await dialog.getByTestId('owner-manual').click();
+    await dialog.getByTestId('owner-login').fill(login);
+    await dialog.getByTestId('owner-save').click();
+    await dialog.getByTestId('owner-results').waitFor({ timeout: 30000 });
+    return dialog;
+  };
+  await list('active', 'all');
+  for (const n of ['97401', '97402']) if (!(await row(n).getByTestId('select-row').isChecked())) await row(n).getByTestId('select-row').check();
+  try {
+    // The answer lost: never said saved.
+    await mock.setScenario({ textSave: 'cut' });
+    let dialog = await open('nlow');
+    assert.deepEqual((await outcomes(dialog)).map(([, s]) => s), ['unknown', 'unknown']);
+    assert.match(await dialog.getByTestId('owner-results-said').innerText(), /^Owner set for 0 POs of 2: nlow\. See the others below\.$/);
+    assert.deepEqual(await auditUi('owner-dialog'), []);
+    await shot('v198-owner-results');
+    // No right: kept in this browser when asked.
+    await mock.setScenario({ textSave: 'denied' });
+    dialog = await open('nlow');
+    assert.deepEqual((await outcomes(dialog)).map(([, s]) => s), ['denied', 'denied']);
+    await dialog.getByTestId('owner-results-keep').click();
+    await toastSaying('Owner of 2 POs kept in this browser only: nlow.');
+    assert.deepEqual((await outcomes(dialog)).map(([, s]) => s), ['local', 'local']);
+    await dialog.getByTestId('owner-results-close').click();
+    // Signed out: the rest not tried.
+    await mock.setScenario({ textSave: null, autoSignedIn: false });
+    mock.expire('all');
+    const writes = mock.state.textWrites;
+    dialog = await open('zlow');
+    assert.deepEqual((await outcomes(dialog)).map(([, s]) => s), ['failed', 'notTried']);
+    assert.match(await dialog.getByTestId('owner-results-said').innerText(), /Stopped: /);
+    assert.equal(mock.state.textWrites, writes);
+  } finally {
+    await mock.setScenario({ textSave: null, autoSignedIn: true });
+  }
+  await closeDialogs();
+  assert.deepEqual(scriptErrors, []);
+});
+
 test('the owner dialog at a narrow width and at 125% zoom: nothing cut or overflowing', async () => {
   await list('active', 'all');
   const sizes = [['narrow', { width: 400, height: 860 }, 1], ['zoom-125', { width: 1440, height: 1000 }, 1.25]];
