@@ -404,7 +404,7 @@ export function renderSettings(ctx, root) {
           sections.length > 1 ? h('div', { class: 'feature-group-name' }, t(g.label)) : null, ...list.map(feature))),
         h('div', { class: 'feature-group', 'data-group': 'payments', 'data-testid': 'payment-options' },
           h('div', { class: 'feature-group-name' }, t('vw.payments')),
-          ready ? null : h('p', { class: 'warn-text', 'data-testid': 'payments-needs-settings' }, t('vw.paymentsNeed')),
+          ready ? h('p', { class: 'help', 'data-testid': 'payments-budgets-too' }, t('vw.paymentsBudgets')) : h('p', { class: 'warn-text', 'data-testid': 'payments-needs-settings' }, t('vw.paymentsNeed')),
           ...OPT_INS.map(optIn))),
       h('div', { class: 'always', 'data-testid': 'features-always' }, h('div', { class: 'features-head' }, icon('lock', { size: 13 }), t('vw.always')),
         h('ul', null, ...ESSENTIALS.map((id) => h('li', null, icon('check', { size: 13, cls: 'ok' }), h('span', null, t(`vw.has.${id}`)))))));
