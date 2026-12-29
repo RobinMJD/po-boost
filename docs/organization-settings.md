@@ -129,7 +129,7 @@ A settings file is either clear JSON, as before, or encrypted **and** signed. PO
 - **Your key file** (`po-boost-owner-key`) encrypts and signs. Keep it safe and share it with nobody. Without it you cannot publish with that key again.
 - **The users' key** (`POB1…`, one line of 164 characters) opens the settings and checks who signed them. It cannot sign: someone who has it cannot publish settings PO Boost would accept. Give it with the link, by another way if you can.
 
-The users' key is asked once per computer and kept in this browser's local storage only (`orgLinks`). It is never in an exported settings file, the sync between computers, a log or a message. A user's own backup can hold it with the link, encrypted twice: with the backup's password, and with a recovery code shown once at export ([backups](user-guide.md#backups-and-shared-templates)). Encryption protects the file where it is published. It does not protect the settings from someone who can use the computer.
+The users' key is asked once per computer and kept in this browser's local storage (`orgLinks`). It is never in an exported settings file, a log or a message. It leaves the computer in one case only: with [sync of the link and key](#sync-between-computers-199), in the browser's sync of an approved work account. A user's own backup can hold it with the link, encrypted twice: with the backup's password, and with a recovery code shown once at export ([backups](user-guide.md#backups-and-shared-templates)). Encryption protects the file where it is published. It does not protect the settings from someone who can use the computer.
 
 **Changing the key without asking anyone.** Publish the file for the current and the next key pair, with the next users' key inside (*Create the next key*, or `--next`). Each PO Boost keeps the next key when it refreshes. Once everyone has refreshed, publish for the next pair only. Someone who missed that period is asked for the new key.
 
@@ -176,6 +176,8 @@ On managed computers, IT can give the link and the users' key through the browse
 | `configurationLink` | The `https://` link of the settings file. |
 | `configurationKey` | The users' key (`POB1…`), when the file is encrypted. |
 
+An object, `sync`, sets what the settings file's [`sync` section](#sync-between-computers-199) sets (1.99), with the same names; each value the policy gives replaces the file's. A value that cannot be read is ignored.
+
 `<extension id>` is the one shown on the browser's extensions page (`edge://extensions`).
 
 - **Edge on Windows** (Group Policy or Intune): two string values under `HKEY_LOCAL_MACHINE\SOFTWARE\Policies\Microsoft\Edge\3rdparty\extensions\<extension id>\policy`. For Chrome, `SOFTWARE\Policies\Google\Chrome` instead.
@@ -198,6 +200,48 @@ A policy is not a safe: anyone using the computer can read the key in `edge://po
 
 Settings a service gave from its page (1.75, `refreshSettings`: source *{service}'s page*) are read again only on **Refresh now**, through that service's signed-in tab, never anonymously; a service not connected then is named and keeps its last settings. A link on the site of a connected service that moves to another site (its `origin` changed, its `id` the same) follows it once the new settings are applied: same path, new site, said in the review (1.89.1, [a service that moves](companion.md#services-format-2-po-boost-174)).
 
+## Sync between computers (1.99)
+
+*Settings & help → Data → Sync between my computers* copies the user's preferences and own work to their other computers through the browser profile's sync ([user guide](user-guide.md#sync-between-my-computers)). Without a `sync` section, it works as before: off until the user turns it on. The optional section (format 2) sets where it may run, whether it starts on by itself, and whether the **configuration link and users' key** go too, so that a new computer can set itself up.
+
+```json
+{
+  "version": 2,
+  "sync": {
+    "tenants": ["11111111-1111-4111-8111-111111111111"],
+    "accounts": "approved",
+    "data": { "default": "on", "userCanChange": false },
+    "linkAndKey": { "default": "on", "userCanChange": false }
+  }
+}
+```
+
+| Field | Meaning | Without it |
+|---|---|---|
+| `tenants` | The IDs of your Microsoft Entra tenants (1 to 20). Needed for `"accounts": "approved"` and for the link and key. | No tenant: the link and key are not offered. |
+| `accounts` | Where sync may run: `any` account, or `approved` work accounts of these tenants only. | `any` |
+| `data.default`, `linkAndKey.default` | `on`: turned on by itself. `off`: the user turns it on. | `off` |
+| `data.userCanChange`, `linkAndKey.userCanChange` | `true`: the default is a starting value only, a choice the user made always wins, and a new revision never overwrites it. `false`: the default is enforced, the switch is locked with *Set by your organization*; the user's own choice is kept for when it is unlocked. | `true` |
+
+Common settings: sync where it is wanted, `{ "data": { "default": "on" } }`; on by itself on work accounts only, add `"accounts": "approved"` and `tenants`; never, `{ "data": { "default": "off", "userCanChange": false } }`.
+
+**The link and key** go only with sync turned on, only from an approved work account, whatever `accounts` says. What goes: the link, the users' key (and the next one, while keys change), the tenant list, Talentia's address, the organization's name, the computer's name and the date. Only settings that come from a configuration link are shared. A computer without settings shows them in the setup (*Settings from your other computer*) with the settings' site and Talentia's address, and waits for a click: nothing is applied by itself. A computer already set up takes a changed key of its own link; it never switches to another link by itself. Turning the option off, or *Delete the synced copy*, removes them.
+
+**Approved work accounts.** PO Boost reads the account of the browser profile (**Microsoft Edge only**; in other browsers no account is approved). The account's ID must have the form of a work account's (a GUID; personal Microsoft accounts have another form, observed in Edge 159 on macOS and documented by neither browser nor Microsoft, so any other form is refused). Then the domain of its address, and nothing else, is sent to `https://login.microsoftonline.com/<domain>/v2.0/.well-known/openid-configuration`, which names that domain's tenant. The address stays on the computer. A tenant found is kept one hour. The account is checked before each sync.
+
+| Account | With `"accounts": "approved"` | Link and key |
+|---|---|---|
+| Work account of a listed tenant | Sync runs | Synced |
+| Work account of another tenant, or personal account | Sync off; the account's copy of the data is kept | Removed from that account's sync |
+| Not signed in, no tenant for the domain | Sync off | Not sent |
+| Could not be checked (offline, an error) | Nothing sent; checked again later; Settings says so | Not sent, nothing removed |
+
+**The permission.** Reading the account needs the browser's `identity.email` permission, which a browser only grants at a click. It is optional, so an update never disables PO Boost: when the settings turn sync or the link and key on, one step (at setup, or a banner for people already set up) asks for it with a single button. Refused, sync stays off and everything else works; *Settings* offers the button again.
+
+**Limits.** PO Boost cannot turn the browser's own sync on, or see whether it is on: if it is off in the profile or blocked by IT, the copy stays on the computer. With `data` enforced on, *Delete the synced copy* deletes it, and the next sync makes a new one from this computer.
+
+`settings-file.mjs check` refuses `"accounts": "approved"` or `linkAndKey` on without `tenants`, and `linkAndKey` enforced on while `data` is enforced off. PO Boost treats them as off. Only whole settings carry `sync`: an addition's is ignored. PO Boost 1.96 to 1.98 accept a file with `sync` and ignore it (their *Export the settings file* leaves it out).
+
 ## Settings not set up (1.95)
 
 `extension/lib/org-status.js` says what each setting turns on. A popup (`ui/org-notice.js`) announces, once, those missing whose features are **off** or **limited** (the invoice payments only while *Budgets* is on); *Settings & help → Organization → What your settings turn on* shows them all.
@@ -216,7 +260,7 @@ Settings a service gave from its page (1.75, `refreshSettings`: source *{service
 | `receipts.fiscalYearStart`, `yearEndDay`, `validationDay` | not all given | **Default values** (not announced): fiscal year from January, accruals on day 1, the year's last month due day 15, or the user's own in *Settings → Receipts*. |
 | `lineLists` | none | **Default values** (not announced): Talentia's lists; codes of a nature with no PO yet are typed by hand. |
 
-`companion`, `services`, `name`, `revision`, `vdoc.labels`, `receipts.dayRateRange` and `receipts.askReason` (companion only) and `budgets.vdoc` (unused) are not listed. The ids announced are kept in `chrome.storage.local` (`orgNoticeSeen`): a later setting missing is announced once more.
+`companion`, `services`, `name`, `revision`, `vdoc.labels`, `receipts.dayRateRange` and `receipts.askReason` (companion only), `budgets.vdoc` (unused) and `sync` (a choice, not a missing feature) are not listed. The ids announced are kept in `chrome.storage.local` (`orgNoticeSeen`): a later setting missing is announced once more.
 
 ## Receipts: a reason for a lowered quantity (1.76)
 
