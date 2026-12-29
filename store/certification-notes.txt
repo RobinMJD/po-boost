@@ -1,6 +1,6 @@
 PURPOSE: PO Boost creates, follows and receives purchase orders (POs) in an organization's Talentia Finance, in the user's session.
 
-ACCESS: No real Talentia account can be given. Use the BUILT-IN DEMO: made-up data, no login, no permission, nothing sent.
+ACCESS: No real account can be given. Use the BUILT-IN DEMO: made-up data, no login, no permission, nothing sent.
 
 TEST:
 1. Click the toolbar icon: "Set up PO Boost" opens.
@@ -9,15 +9,15 @@ TEST:
 4. Open PO 90100: star, tag, Refresh, tabs.
 5. Active > "Receive this month" > "Receive 2 lines…" > "Enter 2 receipts".
 6. "New purchase order" > template "Data Engineer (quarter)" > choose delivery date > "Review & send": tick box > "Create purchase order".
-7. Attributes > "Read the other…" > Start > "POs by value". Purchase orders > All > "Advanced filters" > "Period covered" > "is running now" > Apply.
+7. Attributes > "Read the other…" > Start > "POs by value", "Missing values". Purchase orders > All > "Advanced filters" > "Period covered" > "is running now" > Apply.
 8. Budgets: lines and their POs; "To link" tab.
 9. Team > "Ask to receive".
 10. Pages & features > "Invoices to check" on; Purchase orders > "Invoices".
 
-SINCE 1.94.1: PO attributes; filters by type; encrypted backups; VDoc invoice payments (off) and PO PDF; settings from a link. 1.99: sync of that link and key (not in demo).
+SINCE 1.98.0: 1.99 sync of settings link and key (work accounts). 1.100: copy choices and closed POs; "Missing values" tab; VDoc: one POST (the order list's group link) shows all POs, then restores the user's group; no order changes.
 
 DATA: No password stored; "cookies": only a SHA-256 digest of Talentia's session cookies. No server of ours: data goes only to addresses the organization sets (and that lookup). chrome.storage.sync: only if the user or organization settings turn sync on.
 
-PERMISSIONS: Host access (https://*/*): optional, only for the organization's Talentia/VDoc, settings link and services. "unlimitedStorage": data over 10 MB. "alarms": counts, refresh, sync, reminder ("notifications", optional). "scripting": own script, only on a named service site, if allowed. "tabGroups": sign-in tabs. "identity", "identity.email" (optional, asked at a click): to sync only on the organization's work accounts; only the address's domain goes to login.microsoftonline.com.
+PERMISSIONS: Host access (https://*/*): optional, only for the organization's Talentia/VDoc, settings link and services. "unlimitedStorage": data over 10 MB. "alarms": counts, refresh, sync, reminder ("notifications", optional). "scripting": own script, only on a named service site, if allowed. "tabGroups": sign-in tabs. "identity", "identity.email" (optional, asked at a click): to sync only on approved work accounts; only the address's domain goes to login.microsoftonline.com.
 
-NO REMOTE CODE: all code is in the package. NO TRACKING, analytics, ads.
+NO REMOTE CODE. NO TRACKING, analytics, ads.
