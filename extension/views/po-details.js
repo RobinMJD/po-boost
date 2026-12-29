@@ -17,7 +17,6 @@ import { paceCard, lineMeter } from '../ui/pace.js';
 import { wholePct } from '../lib/pace.js';
 import { markEditor, managedSwitch } from '../ui/marks.js';
 import { canOpenPoPdf, openPoPdf } from '../ui/po-pdf.js';
-import { openExternal } from '../ui/open.js';
 import { attachmentsBlock } from '../ui/attachments.js';
 import { createSorter } from '../ui/sort.js';
 import { isOn } from '../lib/features.js';
@@ -292,14 +291,12 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
       toast(t('tp.saved'));
     }),
   }, icon('save', { size: 14 }), t('np.saveTemplate')) : null;
-  // The PO's own PDF in VDoc (1.95): at any stage, the saved copy too; the page VDoc was read on, else found on click.
+  // The PO's own PDF in VDoc (1.95): at any stage, the saved copy too. Its page is read again on each click (the window
+  // may have been open a long time).
   const pdfCompany = order?.company || record?.draft?.company || record?.company || '';
   const pdfBtn = canOpenPoPdf(ctx, po) ? h('button', {
     type: 'button', class: 'btn sm', 'data-testid': 'po-pdf',
-    onclick: busyClick(async () => {
-      if (vdoc?.found && vdoc.pdfUrl) openExternal(vdoc.pdfUrl);
-      else await openPoPdf(ctx, { number: po, company: pdfCompany });
-    }),
+    onclick: busyClick(() => openPoPdf(ctx, { number: po, company: pdfCompany })),
   }, icon('file', { size: 14 }), t('vd.pdf')) : null;
 
   const head = h('div', { class: 'pd-head' });

@@ -52,20 +52,29 @@ function previewKey(html) {
   return '';
 }
 
-// Where the page lists annexes: from that title to the end of its table.
+// Where the page lists annexes: from that title to the end of its table, the tables inside it included.
 function annexRanges(html) {
   const title = new RegExp(`>(?:\\s|&nbsp;)*${accented(L('doc.annexes'))}(?:\\s|&nbsp;|:)*<`, 'g');
   return [...html.matchAll(title)].map((m) => {
-    const end = html.indexOf('</table>', m.index);
-    return [m.index, end < 0 ? html.length : end];
+    const tags = /<(\/?)table\b/gi;
+    tags.lastIndex = m.index;
+    let depth = 0;
+    for (let tag = tags.exec(html); tag; tag = tags.exec(html)) {
+      depth += tag[1] ? -1 : 1;
+      if (tag[1] && depth <= 0) return [m.index, tag.index];
+    }
+    return [m.index, html.length];
   });
 }
 
-// A file named after the PO number and nothing else ("Cde_95223.pdf").
-const isPoFile = (name, po) => /^\d+$/.test(po) && new RegExp(`^(?:(?:cde|commande|bdc|po)[\\s_.-]*)?0*${po}\\.pdf$`, 'i').test(name.trim());
+// The number of a file named after a PO and nothing else ("Cde_95223.pdf").
+const fileNumber = (name) => (/^(?:(?:cde|commande|bdc|po)[\s_.-]*)?0*(\d+)\.pdf$/i.exec(name.trim()) || [])[1];
+const isPoFile = (name, po) => /^\d+$/.test(po) && fileNumber(name) === String(Number(po));
+const namesPo = (name, po) => /^\d+$/.test(po) && new RegExp(`(?<!\\d)0*${po}(?!\\d)`).test(name);
 
 // The PO's own PDF (1.95), never an annex: the one in the page's preview, or the one file named after the PO number.
-// Neither: none, rather than a guess (a page may list an annex before the PO's file).
+// Neither: none, rather than a guess (a page may list an annex before the PO's file). Never a file named after another
+// PO; one whose name lacks the number is `unsure`: its name is shown before it opens.
 function pdfOf(html, po) {
   const annexes = annexRanges(html);
   const annexKeys = new Set();
@@ -80,9 +89,14 @@ function pdfOf(html, po) {
   for (const key of annexKeys) files.delete(key);
   const named = [...files.values()].filter((f) => isPoFile(f.name, po));
   const key = previewKey(html);
-  const shown = key && !annexKeys.has(key) ? files.get(key) || { key, name: '', size: '' } : null;
-  if (shown && (!named.length || isPoFile(shown.name, po))) return shown;
-  return named.length === 1 ? named[0] : null;
+  let shown = key && !annexKeys.has(key) ? files.get(key) || { key, name: '', size: '' } : null;
+  const number = shown && fileNumber(shown.name);
+  if (number && /^\d+$/.test(po) && number !== String(Number(po))) shown = null;
+  const chosen = shown && (!named.length || isPoFile(shown.name, po)) ? shown : named.length === 1 ? named[0] : null;
+  if (!chosen || namesPo(chosen.name, po)) return chosen;
+  // Without the annex title, one of several files could be any of them.
+  if (!annexes.length && files.size > 1) return null;
+  return { ...chosen, unsure: true };
 }
 
 const escapeRe = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');

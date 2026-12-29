@@ -373,7 +373,7 @@ export class VdocService extends EventTarget {
     const prev = (await this.known.get().catch(() => ({})))[po];
     await this.known.merge({ [po]: { ...prev, docId, state: doc.state, at: Date.now() } }).catch(() => {});
     const url = doc.pdf ? this.fileUrl(doc.pdf.key) : null;
-    return url ? { status: 'ok', url, name: doc.pdf.name } : { status: 'no_pdf' };
+    return url ? { status: 'ok', url, name: doc.pdf.name, unsure: !!doc.pdf.unsure } : { status: 'no_pdf' };
   }
 
   failure(err) {

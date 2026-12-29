@@ -167,6 +167,18 @@ describe('VDoc pages (the mock\'s templates, as observed on 2026-11-26)', () => 
     assert.equal(pdfFor(link('1:-a', 'Terms.pdf') + link('1:-b', 'Cde_96001.pdf') + preview('1:-a')), 'Cde_96001.pdf', 'the preview shows something else');
     assert.equal(pdfFor(link('1:-a', 'Terms.pdf') + preview('1:-a')), 'Terms.pdf', 'what VDoc previews, no file being named after the PO');
     assert.equal(pdfFor(link('1:-a', 'Terms.pdf') + link('1:-b', 'Cde_96002.pdf')), null, 'no guess');
+    // Never a file named after another PO, previewed or not.
+    assert.equal(pdfFor(link('1:-a', 'Cde_96002.pdf') + preview('1:-a')), null);
+    // A name lacking the number is shown before it opens.
+    assert.equal(parseVdocDocument(page.replace(/<div class="title">Documents Annexes<\/div>[\s\S]*?<div class="attachment">[\s\S]*?<\/div>/,
+      link('1:-a', 'Terms.pdf') + preview('1:-a'))).pdf.unsure, true);
+    assert.equal(parseVdocDocument(page).pdf.unsure, undefined);
+    // The annex list's own tables are all annexes.
+    const nested = `<div class="title">Documents Annexes</div><table><tr><td><table><tr><td>x</td></tr></table></td><td>${link('1:-a', 'Terms.pdf')}</td></tr></table>`;
+    assert.equal(pdfFor(nested + preview('1:-a')), null, 'an annex after a nested table');
+    // Annexes under another title: one of several files is not guessed.
+    const renamed = `<div class="title">Other files</div><table><tr><td>${link('1:-a', 'Terms.pdf')}${link('1:-b', 'Quote.pdf')}</td></tr></table>`;
+    assert.equal(pdfFor(renamed + preview('1:-a')), null);
   });
 
   it('an order page is not an order list, and a list is not an order page', () => {

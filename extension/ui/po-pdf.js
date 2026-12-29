@@ -1,7 +1,7 @@
 // A PO's own PDF in VDoc (1.95), opened in a new tab: found on click (lib/vdoc/service.js poPdf), connecting first when
 // VDoc asks for a sign-in, and saying why when there is none to open.
 import { t, errorText } from '../lib/i18n.js';
-import { toast } from './components.js';
+import { toast, confirmDialog } from './components.js';
 import { openExternal } from './open.js';
 
 export const canOpenPoPdf = (ctx, number) => !!ctx.vdoc?.canRead && /^\d+$/.test(String(number ?? ''));
@@ -40,8 +40,13 @@ export async function openPoPdf(ctx, { number, company = '' }, { announce = fals
       }
       if (connected) res = await ctx.vdoc.poPdf(po, { company });
     }
-    if (res.status === 'ok') openExternal(res.url);
-    else toast(reason(res, po), res.status === 'not_found' || res.status === 'no_pdf' ? 'info' : 'bad', 10000);
+    if (res.status === 'ok') {
+      if (!res.unsure || await confirmDialog({
+        title: t('vd.pdfCheckTitle'),
+        text: res.name ? t('vd.pdfCheck', { po, name: res.name }) : t('vd.pdfCheckNoName', { po }),
+        confirmLabel: t('vd.pdfOpen'),
+      })) openExternal(res.url);
+    } else toast(reason(res, po), res.status === 'not_found' || res.status === 'no_pdf' ? 'info' : 'bad', 10000);
   } finally {
     looking.delete(po);
   }
