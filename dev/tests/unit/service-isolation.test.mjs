@@ -22,11 +22,11 @@ async function pageScript(origin, answers = () => ({ status: 200, body: '{}' }))
   const listeners = [];
   const fetched = [];
   const response = ({ status, body = '', url, headers = {} }) => ({
-    status, ok: status >= 200 && status < 300, type: 'basic', redirected: false, url,
-    headers: { get: (k) => ({ 'content-type': 'application/json', ...headers })[k.toLowerCase()] ?? null }, text: async () => body,
+    status, ok: status >= 200 && status < 300, type: 'basic', redirected: false, url, body: typeof body === 'string' ? undefined : body,
+    headers: { get: (k) => ({ 'content-type': 'application/json', ...headers })[k.toLowerCase()] ?? null }, text: async () => (typeof body === 'string' ? body : ''),
   });
   const sandbox = {
-    URL, URLSearchParams, TextEncoder, Blob, FormData, crypto: globalThis.crypto, Error, JSON, Number, String, Object, Array, Promise, Infinity,
+    URL, URLSearchParams, TextEncoder, TextDecoder, Blob, FormData, crypto: globalThis.crypto, Error, JSON, Number, String, Object, Array, Promise, Infinity,
     location: { origin },
     fetch: async (url, init) => {
       assert.equal(typeof url, 'string', 'an absolute address, never a relative one');
@@ -87,6 +87,30 @@ describe('the page script\'s requests stay on its origin', () => {
     assert.deepEqual([answer.status, answer.redirected, answer.text, answer.origin], [0, true, undefined, A]);
     const post = await page.send({ kind: 'svc-fetch', origin: A, req: { method: 'POST', path: '/api/po-boost/receipts', body: { json: {} }, post: { antiforgery: { path: '/api/antiforgery', header: 'X-XSRF-TOKEN', field: 'token' }, headers: {} } } });
     assert.deepEqual([post.redirected, page.fetched.map((f) => f.method)], [true, ['GET', 'GET']], 'nothing posted after a token from elsewhere');
+  });
+
+  it('reads an answer no further than its limit, counted in bytes', async () => {
+    const read = { bytes: 0, canceled: 0 };
+    // A streamed body of `count` chunks of 400 'é' (800 bytes), its reading and canceling counted.
+    const streamed = (count, headers = {}) => {
+      let sent = 0;
+      const chunk = new TextEncoder().encode('é'.repeat(400));
+      const cancel = async () => { read.canceled += 1; };
+      return {
+        status: 200, headers,
+        body: { cancel, getReader: () => ({ cancel, read: async () => (sent++ < count ? (read.bytes += chunk.length, { done: false, value: chunk }) : { done: true }) }) },
+      };
+    };
+    const get = async (answer) => {
+      Object.assign(read, { bytes: 0, canceled: 0 });
+      const page = await pageScript(A, () => answer);
+      return page.send({ kind: 'svc-fetch', origin: A, req: { method: 'GET', path: '/api/po-boost/manifest', max: 2000 } });
+    };
+    assert.equal((await get(streamed(2))).text, 'é'.repeat(800));
+    const over = await get(streamed(50));
+    assert.deepEqual([over.network, over.large, over.text, read.bytes, read.canceled], [true, true, undefined, 2400, 1], 'stopped at the chunk past the limit');
+    const declared = await get(streamed(50, { 'content-length': '40000' }));
+    assert.deepEqual([declared.large, read.bytes, read.canceled], [true, 0, 1]);
   });
 });
 

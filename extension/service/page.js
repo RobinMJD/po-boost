@@ -122,10 +122,30 @@
   };
   async function readText(res, max) {
     const declared = Number(res.headers.get('content-length'));
-    if (Number.isFinite(declared) && declared > max) throw new Error('large');
-    const text = await res.text();
-    if (text.length > max) throw new Error('large');
-    return text;
+    if (Number.isFinite(declared) && declared > max) {
+      await res.body?.cancel?.().catch(() => {});
+      throw new Error('large');
+    }
+    // Counted in bytes as it arrives, and read no further than the limit (as lib/talentia/http.js cappedText).
+    const reader = res.body?.getReader?.();
+    if (!reader) {
+      const text = await res.text();
+      if (new TextEncoder().encode(text).length > max) throw new Error('large');
+      return text;
+    }
+    const decoder = new TextDecoder();
+    let text = '';
+    let size = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) return text + decoder.decode();
+      size += value.byteLength;
+      if (size > max) {
+        await reader.cancel().catch(() => {});
+        throw new Error('large');
+      }
+      text += decoder.decode(value, { stream: true });
+    }
   }
   async function request(req) {
     if (!req || !['GET', 'POST'].includes(req.method) || !pathOk(req.path)) return { refused: true };
