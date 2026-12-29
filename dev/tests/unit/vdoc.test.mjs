@@ -1,6 +1,7 @@
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseVdocOrderList, parseVdocDocument, parseVdocTasks, parseVdocInvoices, vdocPoOfInvoice, isVdocSignInPage, vdocNumber } from '../../../extension/lib/vdoc/parse.js';
+import { parseVdocOrderList, parseVdocDocument, parseVdocTasks, parseVdocInvoices, vdocPoOfInvoice, isVdocSignInPage, vdocNumber, vdocUser } from '../../../extension/lib/vdoc/parse.js';
+import { inTurn } from '../../../extension/lib/vdoc/queue.js';
 import { overBudget } from '../../../extension/ui/approval.js';
 import { samePerson, waitingFromDocument, isFinalVdocState, pruneKnown } from '../../../extension/lib/vdoc/service.js';
 import { createVdocConnect } from '../../../extension/lib/vdoc/connect.js';
@@ -294,6 +295,47 @@ describe('VDoc labels from the organization settings (1.81)', () => {
   });
 });
 
+describe('VDoc pages holding several lists, and pages read one at a time (1.99)', () => {
+  const content = (page) => page.slice(page.indexOf('<h1', page.indexOf('class="panel-content"')), page.indexOf('</body>'));
+  // A tasks list, the order list and the canceled orders one after the other, as VDoc can answer.
+  const mixed = (list) => {
+    const tasks = renderVdocTasks({ origin: ORIGIN, orders: [order('96009', '8', { waitingFor: [VDOC_USER] })] });
+    const canceled = renderVdocList({ origin: ORIGIN, orders: [order('96008', '8'), order('96007', '8')], category: 'Tous' })
+      .replace('<h1>Liste des Commandes où je suis intervenu</h1>', '<h1>Liste des Commandes annulées</h1>');
+    return tasks.replace('</body>', `${content(list)}${content(canceled)}</body>`);
+  };
+
+  it('reads each list only from its own part of the page', () => {
+    const page = mixed(renderVdocList({ origin: ORIGIN, orders: [order('96001', '8'), order('96002', '2')], category: 'Tous' }));
+    const list = parseVdocOrderList(page);
+    assert.deepEqual([list.ok, list.rows.map((r) => r.poNumber), list.range], [true, ['96001', '96002'], { from: 1, to: 2, total: 2 }]);
+    assert.equal(list.categories.find((c) => c.selected).count, 2);
+    const tasks = parseVdocTasks(page);
+    assert.deepEqual([tasks.ok, tasks.tasks.map((x) => x.poNumber)], [true, ['96009']]);
+    const empty = parseVdocOrderList(mixed(renderVdocList({ origin: ORIGIN, orders: [] })));
+    assert.deepEqual([empty.ok, empty.rows, empty.categories, empty.range], [true, [], [], null], 'an empty list stays empty');
+  });
+
+  it('knows a signed-in page without any list from a signed-out one', () => {
+    const page = renderVdocList({ origin: ORIGIN, orders: [] });
+    const bare = `${page.slice(0, page.indexOf('<div class="panel-content">'))}</body></html>`;
+    assert.deepEqual([parseVdocOrderList(bare).ok, parseVdocTasks(bare).ok, vdocUser(bare)], [false, false, VDOC_USER]);
+    assert.equal(vdocUser(renderVdocSignedOut()), '');
+  });
+
+  it('lets the next page go after one that failed, and serves first the one the user waits for', async () => {
+    const order_ = [];
+    let release;
+    const running = inTurn(() => new Promise((resolve) => { release = resolve; }));
+    const failed = assert.rejects(inTurn(async () => { order_.push('failed'); throw new Error('signed out'); }));
+    const background = inTurn(async () => order_.push('background'));
+    const user = inTurn(async () => order_.push('user'), { first: true });
+    setTimeout(() => release(), 0);
+    await Promise.all([running, failed, background, user]);
+    assert.deepEqual(order_, ['user', 'failed', 'background']);
+  });
+});
+
 describe('a VDoc page made to be slow to read (1.64.4)', () => {
   // Each took seconds (a page of unclosed tags read again from each one, a comment's level from the page's start).
   const quick = (what, read) => {
@@ -302,14 +344,18 @@ describe('a VDoc page made to be slow to read (1.64.4)', () => {
     assert.ok(performance.now() - started < 250, `${what}: ${Math.round(performance.now() - started)} ms`);
     return out;
   };
+  // Under the list's own title: its rows are read only from there.
+  const under = (title, rows) => `<div class="panel-content">\n<h1>${title}</h1>${rows}`;
+  const inList = (rows) => under('Liste des Commandes où je suis intervenu', rows);
 
   it('reads unclosed tags once', () => {
     assert.equal(quick('document', () => parseVdocDocument('<h2 '.repeat(51200))).ok, false);
     assert.equal(quick('document title', () => parseVdocDocument(`${'<title>'.repeat(40000)}`)).poNumber, '');
-    assert.deepEqual(quick('list', () => parseVdocOrderList('<tr '.repeat(51200))).rows, []);
-    assert.deepEqual(quick('list cells', () => parseVdocOrderList(`<tr>${'<td data-vdp-th="Etat">'.repeat(20000)}</tr>`)).rows, []);
+    assert.equal(quick('list titles', () => parseVdocOrderList(inList('<h1>'.repeat(40000)))).rows.length, 0);
+    assert.deepEqual(quick('list', () => parseVdocOrderList(inList('<tr '.repeat(51200)))).rows, []);
+    assert.deepEqual(quick('list cells', () => parseVdocOrderList(inList(`<tr>${'<td data-vdp-th="Etat">'.repeat(20000)}</tr>`))).rows, []);
     const link = '<a href="/vdoc/easysite/workplace/plugin:sys.process/edit-document/93001?activity=700001">';
-    assert.equal(quick('tasks', () => parseVdocTasks(`<tr><td>${link}${'<a>'.repeat(20000)}</td></tr>`)).tasks.length, 1);
+    assert.equal(quick('tasks', () => parseVdocTasks(under('Mes tâches à traiter', `<tr><td>${link}${'<a>'.repeat(20000)}</td></tr>`))).tasks.length, 1);
   });
 
   it('reads each comment\'s level in one pass over the page', () => {

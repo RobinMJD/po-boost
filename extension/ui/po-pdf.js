@@ -18,7 +18,7 @@ export async function connectVdoc(ctx) {
   return end;
 }
 
-const reason = (res, po) => (res.status === 'not_found' ? t(res.invoices ? 'vd.pdfNotInvoiced' : 'vd.pdfNotFound', { po })
+const reason = (res, po) => (res.status === 'not_found' ? t(res.filtered ? 'vd.pdfFiltered' : res.invoices ? 'vd.pdfNotInvoiced' : 'vd.pdfNotFound', { po })
   : res.status === 'no_pdf' ? t('vd.pdfNone', { po })
     : res.status === 'signed_out' ? t('vd.pdfSignedOut')
       : t('vd.pdfFailed', { why: errorText(res) }));

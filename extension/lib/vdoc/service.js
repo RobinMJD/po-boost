@@ -4,8 +4,9 @@
 // who it waits for, its approvers and the user's own task on it.
 //   state.status: idle | loading | ok | signed_out | unavailable (VDoc answered, but not the expected page) | error
 import { createTransport, ErrorKind, TalentiaError } from '../talentia/http.js';
-import { parseVdocOrderList, parseVdocDocument, parseVdocTasks, parseVdocInvoices, vdocPoOfInvoice, isVdocSignInPage } from './parse.js';
+import { parseVdocOrderList, parseVdocDocument, parseVdocTasks, parseVdocInvoices, vdocPoOfInvoice, vdocUser, isVdocSignInPage } from './parse.js';
 import { parsePaymentRows, mergePayments, savedRows } from './payments.js';
+import { inTurn } from './queue.js';
 import { vdocSettings, vdocAppPath, vdocListPath, vdocListBlock, vdocTasksBlock, vdocDocumentPath, vdocInvoices, isFinalVdocState, isMailVdocStage } from './settings.js';
 
 // The application, its lists, its process and the states its workflow ends on come from the organization settings
@@ -23,8 +24,8 @@ const MAX_KNOWN = 5000;
 // The invoices table (1.95) is one read for every PO in it: kept this long. The invoice pages tried for one PO.
 const INVOICES_MS = 30 * 60 * 1000;
 const MAX_INVOICE_PAGES = 3;
-// Document pages read at the same time (1.95): VDoc answers them as fast as one.
-const DOCUMENT_READS = 3;
+// The pause before a page VDoc showed without its content is read once more (see page()).
+const RETRY_MS = 1000;
 
 // Two spellings of one person ("DOE John" in Talentia, "John DOE" in VDoc).
 export function samePerson(a, b) {
@@ -124,7 +125,7 @@ export class VdocService extends EventTarget {
     this.known = known || { get: async () => ({}), merge: async () => {} };
     this.kept = kept;
     this.ledger = ledger;
-    this.state = { status: 'idle', at: 0, message: '', user: '', categories: [], partial: false };
+    this.state = { status: 'idle', at: 0, message: '', user: '', categories: [], partial: false, filtered: false };
     this.approvals = new Map();
     // The same PO number in another company, as VDoc's list shows it (1.98): number → entries.
     this.twins = new Map();
@@ -141,6 +142,10 @@ export class VdocService extends EventTarget {
     // Document pages being read (shared by the callers), and the last read of each.
     this.docReads = new Map();
     this.lastDocs = new Map();
+    this.retryMs = RETRY_MS;
+    // The rows of the list the read in progress got, and the last tasks read, by document.
+    this.listRows = null;
+    this.lastTasks = new Map();
   }
 
   // The approval of PO `poNumber` of `company`: never another company's PO of the same number (1.98), null when it cannot
@@ -226,21 +231,20 @@ export class VdocService extends EventTarget {
     const startedAt = Date.now();
     this.changed({ status: 'loading' });
     try {
-      // The user's open tasks: an extra fact, never required (the list and the documents say where each PO is). Read at
-      // the same time as the list (1.95).
-      const [listHtml, tasks] = await Promise.all([
-        this.page(vdocListPath(), { block: vdocListBlock() }, 'VDoc orders'),
-        this.readTasks().catch((err) => {
-          if (err?.kind === ErrorKind.SIGNED_OUT) throw err;
-          return null;
-        }),
-      ]);
+      const listHtml = await this.page(vdocListPath(), { block: vdocListBlock() }, 'VDoc orders', { has: (html) => parseVdocOrderList(html).ok });
       const list = parseVdocOrderList(listHtml);
       if (!list.ok) {
         throw new TalentiaError(ErrorKind.PROTOCOL, `VDoc did not show "${list.title || 'its order list'}" as expected.`, {
           i18n: list.title ? { key: 'err.vdocPage', params: { title: list.title } } : { key: 'err.vdocList' },
         });
       }
+      this.listRows = list.rows;
+      this.dispatchEvent(new CustomEvent('listed'));
+      // The user's open tasks: an extra fact, never required (the list and the documents say where each PO is).
+      const tasks = await this.readTasks().catch((err) => {
+        if (err?.kind === ErrorKind.SIGNED_OUT) throw err;
+        return null;
+      });
       const user = list.user || this.state.user;
       const known = await this.known.get().catch(() => ({}));
       const updates = {};
@@ -278,39 +282,53 @@ export class VdocService extends EventTarget {
         if (!/^\d+$/.test(String(k?.docId ?? '')) || isFinalVdocState(rows.get(po)?.state ?? k.state)) return false;
         return !rows.has(po) || k.rowKey !== rowKey(rows.get(po)) || !Array.isArray(k.approvers);
       }).sort((a, b) => (Number(known[a].docAt) || 0) - (Number(known[b].docAt) || 0));
-      const queue = docs.slice(0, MAX_DOCUMENTS);
-      let signedOut = null;
-      const readNext = async () => {
-        while (queue.length && !signedOut) {
-          const po = queue.shift();
-          remember(po, { ...known[po], docAt: Date.now() });
-          const doc = await this.readDocument(known[po].docId).catch((err) => {
-            if (err?.kind === ErrorKind.SIGNED_OUT) signedOut = err;
-            return null;
-          });
-          if (!doc?.ok || doc.poNumber !== po) continue;
-          const row = rows.get(po);
-          if (row) {
-            next.set(po, { ...next.get(po), step: doc.step, approvers: doc.approvers });
-            remember(po, { ...known[po], step: doc.step, approvers: doc.approvers, rowKey: rowKey(row), at: Date.now() });
-          } else {
-            next.set(po, fromDocument(doc, known[po].docId, this.approvals.get(po)?.directReport));
-            remember(po, { ...known[po], state: doc.state, step: doc.step, approvers: doc.approvers, at: Date.now() });
-          }
+      for (const po of docs.slice(0, MAX_DOCUMENTS)) {
+        remember(po, { ...known[po], docAt: Date.now() });
+        // One the user opened since this read began is not read again.
+        const recent = this.lastDocs.get(String(known[po].docId));
+        const doc = recent?.at > startedAt ? recent.doc : await this.readDocument(known[po].docId).catch((err) => {
+          if (err?.kind === ErrorKind.SIGNED_OUT) throw err;
+          return null;
+        });
+        if (!doc?.ok || doc.poNumber !== po) continue;
+        const row = rows.get(po);
+        if (row) {
+          next.set(po, { ...next.get(po), step: doc.step, approvers: doc.approvers });
+          remember(po, { ...known[po], step: doc.step, approvers: doc.approvers, rowKey: rowKey(row), at: Date.now() });
+        } else {
+          next.set(po, fromDocument(doc, known[po].docId, this.approvals.get(po)?.directReport));
+          remember(po, { ...known[po], state: doc.state, step: doc.step, approvers: doc.approvers, at: Date.now() });
         }
-      };
-      await Promise.all(Array.from({ length: DOCUMENT_READS }, readNext));
-      if (signedOut) throw signedOut;
+      }
       if (Object.keys(updates).length) await this.known.merge(updates).catch(() => {});
+      // A filter set in VDoc's own list, which VDoc keeps for the session, shows fewer rows than the selected group counts.
+      const selected = list.categories.find((c) => c.selected);
+      const filtered = !!selected && selected.count > (list.range ? list.range.total : list.shown);
+      const all = !!selected && /^tous$/i.test(selected.label);
+      const hidden = !all && list.categories.some((c) => !c.selected && !/^tous$/i.test(c.label) && c.count > 0);
+      const partial = filtered || hidden || (!!list.range && list.range.to < list.range.total);
       // From here to the new approvals without waiting: a PO page read meanwhile (details) is not dropped.
       const taskOf = new Map((tasks || []).map((t) => [t.docId, t]));
-      // A page read before stays while it is not read again, unless the task it was read with is done.
+      // A page read before stays while it is not read again, and so does what a list said of a PO that a partial one no
+      // longer shows, unless the task it was read with is done.
       for (const [po, prev] of this.approvals) {
-        if (!next.has(po) && prev.source === 'document' && this.asked.has(po) && !isFinalVdocState(known[po]?.state)
-          && (!prev.task || !tasks || taskOf.has(String(prev.docId)))) next.set(po, prev);
+        if (!next.has(po) && (prev.source === 'document' || (partial && prev.source === 'list')) && this.asked.has(po) && !isFinalVdocState(known[po]?.state)
+          && (!prev.task || !tasks || taskOf.has(String(prev.docId)))) next.set(po, { ...prev, source: 'document' });
       }
-      for (const [po, entry] of next) next.set(po, withTask(entry, taskOf.get(String(entry.docId)), user));
-      for (const [po, others] of twins) twins.set(po, others.map((entry) => withTask(entry, taskOf.get(String(entry.docId)), user)));
+      // A tasks list VDoc did not show keeps the tasks last read, on the POs that have not moved since.
+      const taskFor = (entry) => {
+        const id = String(entry.docId);
+        if (!tasks) {
+          const last = this.lastTasks.get(id);
+          return last?.key === rowKey(entry) ? last.task : undefined;
+        }
+        const task = taskOf.get(id);
+        if (task) this.lastTasks.set(id, { task, key: rowKey(entry) });
+        else this.lastTasks.delete(id);
+        return task;
+      };
+      for (const [po, entry] of next) next.set(po, withTask(entry, taskFor(entry), user));
+      for (const [po, others] of twins) twins.set(po, others.map((entry) => withTask(entry, taskFor(entry), user)));
       // A final PO that is not listed shows its last known state.
       for (const po of this.asked) {
         if (!next.has(po) && isFinalVdocState(known[po]?.state)) {
@@ -323,43 +341,52 @@ export class VdocService extends EventTarget {
       this.approvals = next;
       this.twins = twins;
       this.readAt = Date.now();
-      const all = list.categories.some((c) => c.selected && /^tous$/i.test(c.label));
-      const hidden = !all && list.categories.some((c) => !c.selected && !/^tous$/i.test(c.label) && c.count > 0);
-      this.changed({
-        status: 'ok', at: Date.now(), message: '', user, categories: list.categories,
-        partial: hidden || (list.range ? list.range.to < list.range.total : false),
-      });
+      this.changed({ status: 'ok', at: Date.now(), message: '', user, categories: list.categories, partial, filtered });
     } catch (err) {
       this.readAt = startedAt;
       this.changed({ status: statusOf(err), message: err?.message || String(err), i18n: err?.i18n || null, at: Date.now() });
+    } finally {
+      this.listRows = null;
     }
   }
 
-  // GET a VDoc page; VDoc's sign-in page, a redirect or a sign-in form means signed out.
-  async page(path, query, label, options = {}) {
-    const res = await this.http.request(path, { query, label, timeoutMs: 20000, redirect: 'manual', ...options });
-    if (res.redirect || isVdocSignInPage(res.text) || /<input\b[^<>]*type="password"/i.test(res.text)) {
-      this.signOuts++;
-      throw signedOutError(label);
-    }
-    if (!res.ok) throw new TalentiaError(ErrorKind.SERVER, `VDoc answered HTTP ${res.status} (${label}).`, { status: res.status, i18n: { key: 'err.vdocHttp', params: { code: res.status, label } } });
-    return res.text;
+  // GET a VDoc page; VDoc's sign-in page, a redirect or a sign-in form means signed out. HTML pages are read one at a
+  // time (queue.js; `first`: the user waits for this one). `has`: whether the page holds what was asked; one that does
+  // not, though the user is signed in, is read once more (VDoc mixes up pages read while its own tab is used).
+  async page(path, query, label, { first = false, has = null, ...options } = {}) {
+    const get = async () => {
+      const res = await this.http.request(path, { query, label, timeoutMs: 20000, redirect: 'manual', ...options });
+      if (res.redirect || isVdocSignInPage(res.text) || /<input\b[^<>]*type="password"/i.test(res.text)) {
+        this.signOuts++;
+        throw signedOutError(label);
+      }
+      if (!res.ok) throw new TalentiaError(ErrorKind.SERVER, `VDoc answered HTTP ${res.status} (${label}).`, { status: res.status, i18n: { key: 'err.vdocHttp', params: { code: res.status, label } } });
+      return res.text;
+    };
+    // The invoices table is not a page: it can be read along one.
+    if (options.accept === 'json') return get();
+    return inTurn(async () => {
+      const text = await get();
+      if (!has || has(text) || !vdocUser(text)) return text;
+      await new Promise((resolve) => { setTimeout(resolve, this.retryMs); });
+      return get();
+    }, { first });
   }
 
   // The user's open tasks on orders, or null when VDoc did not show that list as expected (or the organization names none).
   async readTasks() {
     if (!vdocTasksBlock()) return null;
-    const page = parseVdocTasks(await this.page(vdocListPath(), { block: vdocTasksBlock() }, 'VDoc tasks'));
+    const page = parseVdocTasks(await this.page(vdocListPath(), { block: vdocTasksBlock() }, 'VDoc tasks', { has: (html) => parseVdocTasks(html).ok }));
     return page.ok ? page.tasks : null;
   }
 
   // Callers asking for one page at the same moment share its read.
-  readDocument(docId) {
+  readDocument(docId, { first = false } = {}) {
     const id = String(docId ?? '');
     if (!/^\d+$/.test(id)) return Promise.resolve(null);
     let reading = this.docReads.get(id);
     if (!reading) {
-      reading = this.page(vdocDocumentPath(id), null, 'VDoc order page').then((html) => {
+      reading = this.page(vdocDocumentPath(id), null, 'VDoc order page', { first, has: (html) => parseVdocDocument(html).ok }).then((html) => {
         const doc = parseVdocDocument(html);
         this.lastDocs.set(id, { doc, at: Date.now() });
         return doc;
@@ -414,7 +441,7 @@ export class VdocService extends EventTarget {
     } catch (err) {
       return this.failure(err);
     }
-    if (!page.found) return page.status === 'ok' ? { status: 'not_found', partial: !!page.partial, invoices: !!page.invoices } : page;
+    if (!page.found) return page.status === 'ok' ? { status: 'not_found', partial: !!page.partial, filtered: !!page.filtered, invoices: !!page.invoices } : page;
     const { doc, docId } = page;
     const prev = (await this.known.get().catch(() => ({})))[po];
     await this.known.merge({ [po]: { ...(prev?.docId === docId ? prev : null), docId, company: companyCode(doc.details?.company), state: doc.state, at: Date.now() } }).catch(() => {});
@@ -434,8 +461,8 @@ export class VdocService extends EventTarget {
   }
 
   // The PO's page in VDoc, checked to be this PO's: the document remembered for it, else found by a read of the lists
-  // or, at the same time when the organization names the invoices table (1.95), through one of its invoices. A
-  // remembered one that turns out to be another's is forgotten and looked for again.
+  // or, when the organization names the invoices table (1.95), through one of its invoices (the table read meanwhile,
+  // the pages in turn). A remembered one that turns out to be another's is forgotten and looked for again.
   //   { status: 'ok', found: true, docId, doc } | { status, found: false, partial?, invoices?, message? }
   async findPage(po, company, { always = false } = {}) {
     const remembered = await this.docIdOf(po, company);
@@ -443,7 +470,7 @@ export class VdocService extends EventTarget {
       // Asked from here on; a PO never asked is looked for by a read of its own (1.64.1: asked first, the read would have
       // found nothing new to read).
       this.asked.add(po);
-      const doc = await this.readDocument(remembered);
+      const doc = await this.readDocument(remembered, { first: true });
       if (isPageOf(doc, po, company)) return { status: 'ok', found: true, docId: remembered, doc };
       if (!doc?.ok) return unexpectedPage();
       this.approvals.delete(po);
@@ -455,17 +482,44 @@ export class VdocService extends EventTarget {
 
   async findInList(po, company, { always, remembered }) {
     const since = Date.now();
-    await this.refresh({ poNumbers: [po], force: !!remembered, always });
+    // A list a VDoc filter cut is read again: the user may have just removed it.
+    const reading = this.refresh({ poNumbers: [po], force: !!remembered || this.state.filtered, always });
+    // The list names the page before the read's other pages: the user does not wait for those.
+    const named = await this.listedDocument(po, company, reading);
+    if (named && named !== remembered) {
+      const doc = await this.readDocument(named, { first: true });
+      if (isPageOf(doc, po, company)) return { status: 'ok', found: true, docId: named, doc };
+    }
+    await reading;
     if (this.state.status !== 'ok') return { status: this.state.status, found: false, message: this.state.message, i18n: this.state.i18n || null };
     const docId = await this.docIdOf(po, company);
     // VDoc's list may still name the page that was not this PO's.
     if (docId && docId !== remembered) {
       const read = this.lastDocs.get(String(docId));
-      const doc = read?.at >= since ? read.doc : await this.readDocument(docId);
+      const doc = read?.at >= since ? read.doc : await this.readDocument(docId, { first: true });
       if (isPageOf(doc, po, company)) return { status: 'ok', found: true, docId, doc };
     }
     if (docId) return unexpectedPage();
-    return { status: 'ok', found: false, partial: this.state.partial };
+    return { status: 'ok', found: false, partial: this.state.partial, filtered: this.state.filtered };
+  }
+
+  // The PO's document as the list of the read in progress names it, as soon as that list is read; else null.
+  listedDocument(po, company, reading) {
+    const mine = companyCode(company);
+    const named = () => {
+      const rows = (this.listRows || []).filter((r) => r.poNumber === po && (!mine || !companyCode(r.company) || companyCode(r.company) === mine));
+      return rows.length === 1 ? rows[0].docId : null;
+    };
+    return new Promise((resolve) => {
+      const done = (docId) => {
+        this.removeEventListener('listed', check);
+        resolve(docId);
+      };
+      const check = () => { if (named()) done(named()); };
+      this.addEventListener('listed', check);
+      reading.then(() => done(null), () => done(null));
+      check();
+    });
   }
 
   // The invoices table (null without it in the organization settings): invoice page paths by PO number (`pages`) and,
@@ -573,11 +627,11 @@ export class VdocService extends EventTarget {
     const tried = new Set();
     for (const path of paths.slice(0, MAX_INVOICE_PAGES)) {
       goOn();
-      const docId = vdocPoOfInvoice(await this.page(path, null, 'VDoc invoice page'), vdocAppPath());
+      const docId = vdocPoOfInvoice(await this.page(path, null, 'VDoc invoice page', { first: true, has: (html) => !!vdocPoOfInvoice(html, vdocAppPath()) }), vdocAppPath());
       if (!docId || tried.has(docId)) continue;
       tried.add(docId);
       goOn();
-      const doc = await this.readDocument(docId);
+      const doc = await this.readDocument(docId, { first: true });
       if (isPageOf(doc, po, company)) return { status: 'ok', found: true, docId, doc };
     }
     return paths.length ? unexpectedPage() : null;

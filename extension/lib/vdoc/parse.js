@@ -27,6 +27,24 @@ const userOf = (page) => text(firstInner(page, /<strong\s+class="username"[^<>]*
 // The page's own title (content area), not the menu's links: <div class="panel-content"> <h1>…</h1>.
 const titleOf = (page) => text(firstInner(page, /class="panel-content"[^<>]*>\s*<h1[^<>]*>/, '</h1>'));
 
+// The list titled `wanted` on a page: from its title to the next one. A page can hold several lists, one after the other
+// (observed when pages are read at the same moment). Without it: `found` false, and the page's own title.
+function sectionOf(page, wanted) {
+  const from = page.search(/class="panel-content"/);
+  const content = from < 0 ? '' : page.slice(from);
+  const starts = [...content.matchAll(/<h1\b[^<>]*>/g)];
+  for (const [i, m] of starts.entries()) {
+    const html = content.slice(m.index + m[0].length, starts[i + 1]?.index);
+    const end = html.indexOf('</h1>');
+    const title = end < 0 ? '' : text(html.slice(0, end));
+    if (wanted && fold(title) === fold(wanted)) return { found: true, title, html };
+  }
+  return { found: false, title: titleOf(page), html: '' };
+}
+
+// Who is signed in, '' when the page does not say.
+export const vdocUser = (html) => userOf(String(html || ''));
+
 // What VDoc answers a signed-out browser (observed 2026-11-27): HTTP 200, a page without the user's header whose only
 // script sends the browser to VDoc's sign-in, /vdoc/navigation/openid-connect-auth?url=<this page>. Pages of a signed-in
 // user never mention it.
@@ -158,14 +176,16 @@ export function vdocPoOfInvoice(html, appPath) {
 // `ok` only for that list (its title), never for another VDoc page: an empty list must not be read from a wrong page.
 export function parseVdocOrderList(html) {
   const page = String(html || '');
-  const title = titleOf(page);
-  const ok = !!vdocListTitle() && fold(title) === fold(vdocListTitle());
-  const listView = firstInner(page, /<div\s+class="list-view"[^<>]*>/, /<div\s+class="view-area"/) || '';
+  const { found: ok, title, html: list } = sectionOf(page, vdocListTitle());
+  const listView = firstInner(list, /<div\s+class="list-view"[^<>]*>/, /<div\s+class="view-area"/) || '';
   const categories = [...listView.matchAll(/<(strong|a)\b[^<>]*>([^<]*?)\((\d+)\)\s*<\/\1>/g)]
     .map((m) => ({ label: decodeEntities(m[2]).trim(), count: Number(m[3]), selected: m[1] === 'strong' }));
   const rows = [];
-  for (const { inner: tr } of blocks(page, /<tr\b[^<>]*>/, '</tr>')) {
+  // Every row the list shows, with or without a PO number (see the service: a filter set in VDoc shows fewer).
+  let shown = 0;
+  for (const { inner: tr } of blocks(list, /<tr\b[^<>]*>/, '</tr>')) {
     if (!tr.includes('data-vdp-th=')) continue;
+    shown += 1;
     const cells = Object.create(null); // named by the page: no prototype to reach
     for (const td of blocks(tr, /<td\b[^<>]*\bdata-vdp-th="([^"]*)"[^<>]*>/, '</td>')) cells[decodeEntities(td.open[1])] = td.inner;
     const poNumber = text(cells[L('list.poNumber')]);
@@ -183,8 +203,8 @@ export function parseVdocOrderList(html) {
       pdf: pdfOf(cells[L('list.pdf')] || '', poNumber),
     });
   }
-  const range = /éléments\s+(\d+)\s*-\s*(\d+)\s*\/\s*(\d+)/.exec(decodeEntities(page));
-  return { ok, title, user: userOf(page), categories, rows, range: range ? { from: Number(range[1]), to: Number(range[2]), total: Number(range[3]) } : null };
+  const range = /éléments\s+(\d+)\s*-\s*(\d+)\s*\/\s*(\d+)/.exec(decodeEntities(list));
+  return { ok, title, user: userOf(page), categories, rows, shown, range: range ? { from: Number(range[1]), to: Number(range[2]), total: Number(range[3]) } : null };
 }
 
 // The tasks list of the organization's VDoc application (its tasks block and title): the user's open tasks on orders.
@@ -195,13 +215,12 @@ export function parseVdocOrderList(html) {
 // cells are read by their column names (data-vdp-th, else the header row), whatever they are. `ok` only for this list.
 export function parseVdocTasks(html) {
   const page = String(html || '');
-  const title = titleOf(page);
-  const ok = !!vdocTasksTitle() && fold(title) === fold(vdocTasksTitle());
+  const { found: ok, title, html: list } = sectionOf(page, vdocTasksTitle());
   const tasks = [];
   const seen = new Set();
   const orderRe = orderNumberRe();
   let headers = [];
-  for (const { inner: tr } of blocks(page, /<tr\b[^<>]*>/, '</tr>')) {
+  for (const { inner: tr } of blocks(list, /<tr\b[^<>]*>/, '</tr>')) {
     const heads = [...blocks(tr, /<th\b[^<>]*>/, '</th>')].map((th) => text(th.inner));
     if (heads.length) {
       headers = heads;

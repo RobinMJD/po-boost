@@ -772,8 +772,10 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
     } else if (vdoc?.status === 'ok') {
       status = 'not_found';
       // A colleague's PO: VDoc's list holds the orders the user took part in, so looking again will not find it (1.49).
-      const theirs = order?.mine === false;
-      node = notice('info', 'info', t(theirs ? 'vd.notFoundTheirs' : 'vd.notFound'), t(theirs ? (vdoc.invoices ? 'vd.notFoundTheirsInvoicesHint' : 'vd.notFoundTheirsHint') : 'vd.notFoundHint'),
+      // Unless a filter set in VDoc's own list hides some: then it may, once removed (1.99).
+      const theirs = order?.mine === false && !vdoc.filtered;
+      const hint = vdoc.filtered ? 'vd.notFoundFilteredHint' : theirs ? (vdoc.invoices ? 'vd.notFoundTheirsInvoicesHint' : 'vd.notFoundTheirsHint') : 'vd.notFoundHint';
+      node = notice('info', 'info', t(vdoc.filtered ? 'vd.notFoundFiltered' : theirs ? 'vd.notFoundTheirs' : 'vd.notFound'), t(hint),
         ctx.config.vdocOrdersUrl ? linkButton({ href: ctx.config.vdocOrdersUrl, label: t('res.openVdoc') }) : null, theirs ? null : retryBtn);
     } else if (vdoc) {
       status = vdoc.status === 'error' ? 'error' : 'unavailable';

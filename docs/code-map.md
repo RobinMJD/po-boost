@@ -157,6 +157,7 @@ Where each part of PO Boost lives, for contributors. Paths are from the reposito
 | `extension/lib/talentia/portal.js` | Talentia portal: finds the Finance tile (read-only) |
 | `extension/lib/vdoc/parse.js` | Parsers for VDoc's order list, task list, order pages and sign-in page |
 | `extension/lib/vdoc/service.js` | VDoc approvals: GET only, redirects not followed, PO → document memory, the user's tasks, one read at a time |
+| `extension/lib/vdoc/queue.js` | VDoc's pages one at a time, across PO Boost's tabs (a Web Lock), a page the user waits for first (1.99) |
 | `extension/lib/vdoc/connect.js` | Connecting to VDoc: its own sign-in (Microsoft) in a tab of the "PO Boost" group, closed once VDoc answers; brought forward when Microsoft asks something, said first otherwise |
 | `extension/lib/talentia/session-mark.js` | Which Finance session this is: a digest of the session cookies the browser sends to Finance, never the cookies |
 | `extension/lib/receipt-ledger.js` | Receipt pages open in Talentia, recorded until left (extension localStorage, written at once even as the page closes): each page's own, and those a dead tab left behind |

@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { startMockTalentia } from '../../mock-talentia/server.mjs';
 import { createCookieFetch } from '../helpers/cookie-fetch.mjs';
 import { VdocService, pruneKnown, sharedNumbers } from '../../../extension/lib/vdoc/service.js';
-import { VDOC_STATES, MAIL_STEP } from '../../mock-talentia/vdoc.mjs';
+import { VDOC_STATES, MAIL_STEP, VDOC_USER, renderVdocList } from '../../mock-talentia/vdoc.mjs';
 import { setVdocSettings } from '../../../extension/lib/vdoc/settings.js';
 import { mockOrganization } from '../../mock-talentia/organization.mjs';
 
@@ -190,9 +190,9 @@ describe('VdocService', () => {
     const from = mock.state.requests.length;
     const st = await vdoc.refresh({ poNumbers: ['96001'], force: true });
     assert.equal(st.status, 'signed_out');
-    // The list and the tasks, asked together (1.95): nothing after their answers.
-    assert.deepEqual(vdocRequests(from).map((r) => [r.status, r.path.split('?')[0]]), Array(2).fill([200, '/vdoc/easysite/workplace/applications/purchase-orders-1/index']));
-    assert.deepEqual([listReads(from), taskReads(from), docReads(from)], [1, 1, 0]);
+    // The list alone: nothing after its answer (the tasks are asked after it, 1.99).
+    assert.deepEqual(vdocRequests(from).map((r) => [r.status, r.path.split('?')[0]]), [[200, '/vdoc/easysite/workplace/applications/purchase-orders-1/index']]);
+    assert.deepEqual([listReads(from), taskReads(from), docReads(from)], [1, 0, 0]);
     assert.deepEqual(vdoc.approval('96001').waitingFor, ['Jane ROE'], 'the last read stays until VDoc answers again');
     const details = await vdoc.details('96001');
     assert.deepEqual([details.status, details.found], ['signed_out', false]);
@@ -464,14 +464,12 @@ describe('VdocService', () => {
   function slowFetch(answer = async () => null) {
     const inner = createCookieFetch().fetch;
     const active = new Set();
-    const seen = { documents: 0, listWithTasks: false, asked: [] };
+    const seen = { pages: 0, asked: [] };
     const fetchImpl = async (url, init) => {
       const request = { url: String(url) };
       active.add(request);
       seen.asked.push(request.url);
-      const now = [...active].map((r) => r.url);
-      seen.documents = Math.max(seen.documents, now.filter((u) => u.includes('/edit-document/')).length);
-      seen.listWithTasks ||= now.some((u) => u.includes('block=OrdersList')) && now.some((u) => u.includes('block=MyTasks'));
+      seen.pages = Math.max(seen.pages, [...active].filter((r) => !r.url.includes('/navigation/sql')).length);
       try {
         await new Promise((resolve) => setTimeout(resolve, 20));
         return await answer(request.url) || await inner(url, init);
@@ -484,22 +482,117 @@ describe('VdocService', () => {
 
   const followed = () => Object.fromEntries(Array.from({ length: 8 }, (_, i) => [`9700${i}`, { docId: String(7000 + i), state: '' }]));
   const signInPage = () => new Response('<input type="password">', { status: 200, headers: { 'content-type': 'text/html' } });
+  const html = (body) => new Response(body, { status: 200, headers: { 'content-type': 'text/html' } });
+  // A signed-in page with nothing on it, and a page holding three lists one after the other: what VDoc answered to
+  // pages read at the same moment in one session.
+  const emptyPage = (page) => `${page.slice(0, page.indexOf('<div class="panel-content">'))}</body></html>`;
+  const threeLists = (page) => page
+    .replace('<div class="panel-content">\n', '<div class="panel-content">\n<h1>Mes tâches à traiter</h1><div class="view-area"></div>\n')
+    .replace('</body>', '<h1>Liste des Commandes annulées</h1><div class="view-area"></div></body>');
 
-  it('reads the list with the tasks, and PO pages three at a time, none after a sign-in answer (1.95)', async () => {
+  it('reads VDoc\'s pages one at a time: two read together would come back mixed up (1.99)', async () => {
+    const inner = createCookieFetch().fetch;
+    const active = new Set();
+    let mixed = 0;
+    const fetchImpl = async (url, init) => {
+      const request = { shared: active.size > 0, first: !active.size };
+      for (const other of active) other.shared = true;
+      active.add(request);
+      try {
+        const res = await inner(url, init);
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        if (!request.shared) return res;
+        mixed++;
+        const page = await res.text();
+        return html(request.first ? threeLists(page) : emptyPage(page));
+      } finally {
+        active.delete(request);
+      }
+    };
+    find('96004').vdoc = { state: 'Validation Niveau 2 en attente', step: 'Validation Niveau 2', circuit: ['Jane ROE', 'Max POE'], waitingFor: ['Max POE'] };
+    const known = memoryKnown({ 96004: { docId: find('96004').docId, state: '', at: Date.now() } });
+    const vdoc = new VdocService({ baseUrl: mock.url, fetchImpl, known });
+    await vdoc.refresh({ poNumbers: ['96001', '96004'] });
+    assert.deepEqual([vdoc.state.status, mixed], ['ok', 0]);
+    assert.deepEqual(vdoc.approval('96001').waitingFor, ['Jane ROE']);
+    assert.deepEqual(vdoc.approval('96004').waitingFor, ['Max POE']);
+  });
+
+  it('reads once more a signed-in page that shows nothing, and only once (1.99)', async () => {
+    let empty = 1;
+    const list = slowFetch(async (url) => {
+      if (!url.includes('block=OrdersList') || !empty) return null;
+      empty--;
+      return html(emptyPage(await (await createCookieFetch().fetch(url)).text()));
+    });
+    const vdoc = new VdocService({ baseUrl: mock.url, fetchImpl: list.fetchImpl, known: memoryKnown() });
+    vdoc.retryMs = 0;
+    const lists = () => list.seen.asked.filter((u) => u.includes('block=OrdersList')).length;
+    await vdoc.refresh({ poNumbers: ['96001'] });
+    assert.deepEqual([vdoc.state.status, lists()], ['ok', 2]);
+    empty = Infinity;
+    await vdoc.refresh({ poNumbers: ['96001'], force: true });
+    assert.deepEqual([vdoc.state.status, vdoc.state.i18n?.key, lists()], ['unavailable', 'err.vdocList', 4]);
+    assert.ok(vdoc.approval('96001'), 'what the last good read said stays');
+  });
+
+  it('keeps the tasks last read while VDoc does not show the tasks list (1.99)', async () => {
+    find('96001').vdoc = { waitingFor: [VDOC_USER] };
+    let broken = false;
+    const tasks = slowFetch(async (url) => (broken && url.includes('block=MyTasks') ? new Response('', { status: 500 }) : null));
+    const vdoc = new VdocService({ baseUrl: mock.url, fetchImpl: tasks.fetchImpl, known: memoryKnown() });
+    await vdoc.refresh({ poNumbers: ['96001'] });
+    const task = vdoc.approval('96001').task;
+    assert.ok(task?.activityId);
+    broken = true;
+    await vdoc.refresh({ poNumbers: ['96001'], force: true });
+    assert.deepEqual([vdoc.state.status, vdoc.approval('96001').task], ['ok', task]);
+  });
+
+  it('a filter set in VDoc\'s own list makes it partial, says so, and loses nothing known (1.99)', async () => {
+    // "Tous (7)" selected, its counts unfiltered, with `shown` of its rows.
+    let filter = null;
+    const filtered = slowFetch(async (url) => {
+      if (url.includes('/edit-document/') && filter != null) return new Response('', { status: 500 });
+      if (!url.includes('block=OrdersList') || filter == null) return null;
+      const listed = mock.state.orders.filter((o) => ['96001', '96004'].includes(o.raw.numeroEngagement));
+      const page = renderVdocList({ origin: mock.url, orders: listed.slice(0, filter.shown || 1), category: 'Tous' })
+        .replace(/Tous \(\d+\)/, `Tous (${filter.count})`);
+      return html(filter.shown ? page : page.replace(/<tr[^<>]*>(?:(?!<\/tr>)[\s\S])*?data-vdp-th[\s\S]*?<\/tr>/g, '').replace(/éléments[^<]*/, ''));
+    });
+    find('96004').vdoc = { waitingFor: ['Max POE'] };
+    const vdoc = new VdocService({ baseUrl: mock.url, fetchImpl: filtered.fetchImpl, known: memoryKnown() });
+    filter = { shown: 1, count: 1 };
+    await vdoc.refresh({ poNumbers: ['96001', '96004'] });
+    assert.deepEqual([vdoc.state.status, vdoc.state.partial, vdoc.state.filtered], ['ok', false, false], '"Tous" with every row');
+    filter = null;
+    await vdoc.refresh({ poNumbers: ['96001', '96004'], force: true });
+    const before = vdoc.approval('96004');
+    assert.equal(before.source, 'list');
+    for (const [shown, count] of [[1, 7], [0, 7]]) {
+      filter = { shown, count };
+      await vdoc.refresh({ poNumbers: ['96001', '96004'], force: true });
+      assert.deepEqual([vdoc.state.partial, vdoc.state.filtered], [true, true], `${shown} of ${count} rows`);
+      assert.deepEqual(vdoc.approval('96004')?.waitingFor, before.waitingFor, 'the approval read before stays');
+    }
+    assert.deepEqual(await vdoc.poPdf('96009'), { status: 'not_found', partial: true, filtered: true, invoices: false });
+    assert.equal((await vdoc.details('96009')).filtered, true);
+  });
+
+  it('reads the list, the tasks and the PO pages one at a time, none after a sign-in answer (1.99)', async () => {
     const known = memoryKnown(followed());
     const open = slowFetch();
     await new VdocService({ baseUrl: mock.url, fetchImpl: open.fetchImpl, known }).refresh({ poNumbers: Object.keys(followed()) });
-    assert.equal(open.seen.listWithTasks, true);
-    assert.equal(open.seen.documents, 3);
+    assert.equal(open.seen.pages, 1);
     assert.equal(open.seen.asked.filter((u) => u.includes('/edit-document/')).length, 8);
     const out = slowFetch(async (url) => (url.includes('/edit-document/') ? signInPage() : null));
     const vdoc = new VdocService({ baseUrl: mock.url, fetchImpl: out.fetchImpl, known: memoryKnown(followed()) });
     await vdoc.refresh({ poNumbers: Object.keys(followed()) });
     assert.equal(vdoc.state.status, 'signed_out');
-    assert.equal(out.seen.asked.filter((u) => u.includes('/edit-document/')).length, 3, 'those already asked, no more');
+    assert.equal(out.seen.asked.filter((u) => u.includes('/edit-document/')).length, 1, 'no more after it');
   });
 
-  it('opening a PO reads its page once, and does not wait for the order list when its invoice leads there (1.95)', async () => {
+  it('opening a PO reads its page once, and its invoice\'s pages go before the background ones (1.95, 1.99)', async () => {
     const { vdoc } = makeService();
     let from = mock.state.requests.length;
     assert.equal((await vdoc.details('96001')).found, true);
@@ -507,15 +600,20 @@ describe('VdocService', () => {
     find('96002').invoices = [{ number: 'INV-TEST-1', piece: '600001' }];
     let release;
     const held = new Promise((resolve) => { release = resolve; });
-    const slow = slowFetch(async (url) => { if (url.includes('block=OrdersList')) await held; return null; });
+    const slow = slowFetch(async (url) => {
+      if (url.includes('block=OrdersList')) await held;
+      // The invoices table answered: its invoice page now waits behind the list.
+      if (url.includes('/navigation/sql')) setTimeout(release, 100);
+      return null;
+    });
     try {
       setVdocSettings(mockOrganization(mock.url, { invoices: true }).vdoc);
-      const other = new VdocService({ baseUrl: mock.url, fetchImpl: slow.fetchImpl, known: memoryKnown() });
+      const other = new VdocService({ baseUrl: mock.url, fetchImpl: slow.fetchImpl, known: memoryKnown(followed()) });
       const details = await other.details('96002');
-      assert.deepEqual([details.found, other.state.status], [true, 'loading']);
-      release();
+      assert.deepEqual([details.found, slow.seen.asked.filter((u) => /edit-document\/700\d/.test(u)).length], [true, 0]);
       await other.refresh({ poNumbers: ['96002'] });
       assert.equal(other.approval('96002').docId, find('96002').docId, 'kept by the list read that ends after');
+      assert.equal(slow.seen.pages, 1);
     } finally {
       release();
       setVdocSettings(mockOrganization(mock.url).vdoc);
