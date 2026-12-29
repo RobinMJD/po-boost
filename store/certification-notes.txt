@@ -14,10 +14,10 @@ TEST:
 9. Team > "Ask to receive".
 10. Pages & features > "Invoices to check" on; Purchase orders > "Invoices".
 
-SINCE 1.94.1: PO attributes; filters by type; encrypted backups; VDoc invoice payments (off) and PO PDF; settings from a link. 1.99: sync of that link and key between the user's computers, on approved work accounts (not in demo); optional "identity"/"identity.email", asked at a click: only the account's domain goes to login.microsoftonline.com.
+SINCE 1.94.1: PO attributes; filters by type; encrypted backups; VDoc invoice payments (off) and PO PDF; settings from a link. 1.99: sync of that link and key (not in demo).
 
 DATA: No password stored; "cookies": only a SHA-256 digest of Talentia's session cookies. No server of ours: data goes only to addresses the organization sets (and that lookup). chrome.storage.sync: only if the user or organization settings turn sync on.
 
-PERMISSIONS: Host access (https://*/*): optional, only for the organization's Talentia/VDoc, settings link and services. "unlimitedStorage": data over 10 MB. "alarms": counts, refresh, sync, reminder ("notifications", optional). "scripting": own script, only on a named service site, if allowed. "tabGroups": sign-in tabs.
+PERMISSIONS: Host access (https://*/*): optional, only for the organization's Talentia/VDoc, settings link and services. "unlimitedStorage": data over 10 MB. "alarms": counts, refresh, sync, reminder ("notifications", optional). "scripting": own script, only on a named service site, if allowed. "tabGroups": sign-in tabs. "identity", "identity.email" (optional, asked at a click): to sync only on the organization's work accounts; only the address's domain goes to login.microsoftonline.com.
 
 NO REMOTE CODE: all code is in the package. NO TRACKING, analytics, ads.
