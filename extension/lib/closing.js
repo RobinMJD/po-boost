@@ -90,24 +90,34 @@ export function missingIn(facts, rm, ym, periods = {}) {
 // The accrual estimate of month `ym`: each approved PO still to receive at its end and approved by then, what its period
 // and pace expect received by the month's last day and what it had received then (`known`: false when receipts after the
 // month could not be told apart: counted, the estimate is then low); by cost centre (`centres`), the largest first.
+// `unknown`: the POs received in full since, whose received amount at the month's end is not known (1.98): they may have
+// been an accrual then, so they are listed and counted apart (`unknown` of their centre), in no sum.
 export function accrualsIn(facts, rm, ym, periods = {}) {
   const end = monthEnd(ym);
   const pos = [];
+  const unknown = [];
   for (const f of facts) {
     // Closed after the month's end: still open at its end, so still accrued.
     if (!approved(f) || (f.closed && (!f.closedOn || f.closedOn <= end))) continue;
     if (!(f.approvedOn || f.date) || (f.approvedOn || f.date) > end) continue;
     const at = receivedAt(f, rm?.pos?.[f.key], ym);
     const received = at ?? f.received;
-    if (received >= f.amount - 0.005) continue;
+    if (received >= f.amount - 0.005) {
+      if (at == null && f.amount > 0) unknown.push({ fact: f, period: periodOfFact(f, periods), received: null, known: false, expected: null, accrual: null, timeShare: null });
+      continue;
+    }
     const period = periodOfFact(f, periods);
     pos.push({ fact: f, period, received, known: at != null, ...accrualOf(f, period, end, received) });
   }
   const centres = new Map();
+  const centreOf = (f) => {
+    const key = f.costCenter || '';
+    if (!centres.has(key)) centres.set(key, { key, count: 0, ordered: 0, expected: 0, received: 0, accrual: 0, noPeriod: 0, noPeriodLeft: 0, unknown: 0, facts: [] });
+    return centres.get(key);
+  };
+  for (const p of unknown) centreOf(p.fact).unknown += 1;
   for (const p of pos) {
-    const key = p.fact.costCenter || '';
-    let c = centres.get(key);
-    if (!c) centres.set(key, (c = { key, count: 0, ordered: 0, expected: 0, received: 0, accrual: 0, noPeriod: 0, noPeriodLeft: 0, facts: [] }));
+    const c = centreOf(p.fact);
     c.count += 1;
     c.facts.push(p.fact);
     c.ordered += p.fact.amount;
@@ -122,7 +132,8 @@ export function accrualsIn(facts, rm, ym, periods = {}) {
   }
   const list = [...centres.values()].map((c) => ({ ...c, ordered: round(c.ordered), expected: round(c.expected), received: round(c.received), accrual: round(c.accrual),
     noPeriodLeft: round(c.noPeriodLeft) })).sort((a, b) => b.accrual - a.accrual || a.key.localeCompare(b.key));
-  return { pos: pos.sort((a, b) => (b.accrual ?? -1) - (a.accrual ?? -1) || a.fact.number.localeCompare(b.fact.number)), centres: list, total: round(list.reduce((n, c) => n + c.accrual, 0)) };
+  unknown.sort((a, b) => a.fact.number.localeCompare(b.fact.number));
+  return { unknown, pos: pos.sort((a, b) => (b.accrual ?? -1) - (a.accrual ?? -1) || a.fact.number.localeCompare(b.fact.number)), centres: list, total: round(list.reduce((n, c) => n + c.accrual, 0)) };
 }
 
 const inMonth = (iso, ym) => ymOf(iso) === ym;
@@ -177,18 +188,22 @@ export function closingPack({ ym, facts, rm = null, periods = {}, today, dormant
   lines.at(-1).amount = dormant.amount;
   const acc = accrualsIn(facts, rm, ym, periods);
   const centres = sheet('accruals', [col('costCenter'), col('pos', 'int'), col('amount', 'money'), col('expected', 'money'), col('receivedThen', 'money'),
-    col('accrual', 'money'), col('noPeriod', 'int'), col('noPeriodLeft', 'money')],
-  acc.centres.map((c) => [c.key || t('ov.unknown'), c.count, c.ordered, c.expected, c.received, c.accrual, c.noPeriod, c.noPeriodLeft]),
-  { amount: acc.total, pos: acc.pos.map((p) => p.fact) });
+    col('accrual', 'money'), col('noPeriod', 'int'), col('noPeriodLeft', 'money'), col('notKnown', 'int')],
+  acc.centres.map((c) => [c.key || t('ov.unknown'), c.count, c.ordered, c.expected, c.received, c.accrual, c.noPeriod, c.noPeriodLeft, c.unknown]),
+  { amount: acc.total, pos: [...acc.pos, ...acc.unknown].map((p) => p.fact) });
   centres.total[1] = acc.pos.length;
   centres.total[6] = acc.centres.reduce((n, c) => n + c.noPeriod, 0);
+  centres.total[8] = acc.unknown.length;
   lines.at(-1).count = acc.pos.length;
+  if (acc.unknown.length) lines.push({ id: 'notKnown', count: acc.unknown.length, amount: null });
+  const accrued = [...acc.pos, ...acc.unknown];
   const accrualPos = {
-    id: 'accrualPos', name: t('rp.cl.accrualPos.sheet'), facts: acc.pos.map((p) => p.fact),
+    id: 'accrualPos', name: t('rp.cl.accrualPos.sheet'), facts: accrued.map((p) => p.fact),
     columns: [col('po'), col('description'), col('supplier'), col('costCenter'), col('periodStart', 'date'), col('periodEnd', 'date'), col('timeGone', 'percent'),
       col('amount', 'money'), col('expected', 'money'), col('receivedThen', 'money'), col('accrual', 'money'), col('note')],
-    rows: acc.pos.map((p) => [p.fact.number, p.fact.description, p.fact.supplier, p.fact.costCenter, p.period?.start || '', p.period?.end || '', p.timeShare ?? '', p.fact.amount,
-      p.expected ?? '', p.received, p.accrual ?? '', [p.expected == null ? t('rp.cl.noPeriodNote') : '', p.known ? '' : t('rp.cl.laterNote')].filter(Boolean).join(' ')]),
+    rows: accrued.map((p) => [p.fact.number, p.fact.description, p.fact.supplier, p.fact.costCenter, p.period?.start || '', p.period?.end || '', p.timeShare ?? '', p.fact.amount,
+      p.expected ?? '', p.received ?? '', p.accrual ?? '', p.received == null ? t('rp.cl.notKnownNote')
+        : [p.expected == null ? t('rp.cl.noPeriodNote') : '', p.known ? '' : t('rp.cl.laterNote')].filter(Boolean).join(' ')]),
   };
   accrualPos.total = totalRow(accrualPos.columns, accrualPos.rows);
   const parts = [receipts, missing, approvedSheet, closedSheet, owedSheet, dormantSheet, centres, accrualPos];

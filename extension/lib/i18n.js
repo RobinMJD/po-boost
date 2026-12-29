@@ -1864,6 +1864,8 @@ const en = {
   'rp.cl.note.accrual': 'Accrual estimate: what each PO\'s period expects received by the month\'s last day at an even pace, less what was received then; never below 0. A PO without a period has no estimate.',
   'rp.cl.noPeriodNote': 'No period: no estimate.',
   'rp.cl.laterNote': 'Received after the month too: estimate low.',
+  'rp.cl.notKnown.line': 'Accruals to check: what was received at the month\'s end is not known',
+  'rp.cl.notKnownNote': 'Received in full since: what it had received at the month\'s end is not known. Check in Talentia.',
   'rp.col.po': 'PO',
   'rp.col.description': 'Description',
   'rp.col.supplierCode': 'Supplier code',
@@ -1962,6 +1964,7 @@ const en = {
   'rp.col.accrual': 'Accrual estimate',
   'rp.col.noPeriod': 'POs without period',
   'rp.col.noPeriodLeft': 'Left on them',
+  'rp.col.notKnown': 'Received not known',
   'rp.col.timeGone': 'Period gone',
   'rp.col.note': 'Note',
 
@@ -6622,6 +6625,8 @@ const fr = {
   'rp.cl.note.accrual': 'Estimation des provisions : ce que la période de chaque commande prévoit de recevoir au dernier jour du mois à rythme régulier, moins ce qui était reçu alors ; jamais en dessous de 0. Une commande sans période n’a pas d’estimation.',
   'rp.cl.noPeriodNote': 'Sans période : pas d’estimation.',
   'rp.cl.laterNote': 'Reçue aussi après le mois : estimation basse.',
+  'rp.cl.notKnown.line': 'Provisions à vérifier\u00a0: montant reçu à la fin du mois inconnu',
+  'rp.cl.notKnownNote': 'Reçue en totalité depuis\u00a0: le montant reçu à la fin du mois est inconnu. À vérifier dans Talentia.',
   'rp.col.po': 'Commande',
   'rp.col.description': 'Description',
   'rp.col.supplierCode': 'Code fournisseur',
@@ -6720,6 +6725,7 @@ const fr = {
   'rp.col.accrual': 'Provision estimée',
   'rp.col.noPeriod': 'Commandes sans période',
   'rp.col.noPeriodLeft': 'Reste sur elles',
+  'rp.col.notKnown': 'Reçu inconnu',
   'rp.col.timeGone': 'Période écoulée',
   'rp.col.note': 'Remarque',
 
