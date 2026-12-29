@@ -773,6 +773,7 @@ ctx.vdoc = new VdocService({
     get: () => store.get(store.KEYS.vdocInvoiceRows),
     update: (change) => store.update(store.KEYS.vdocInvoiceRows, change),
   },
+  owner: () => ({ key: accountKey(ctx.service.baseUrl, ctx.service.state.requester), name: ctx.service.state.requesterLabel || '' }),
 });
 // The PO numbers of several companies in Talentia's lists, worked out once per read of them.
 {

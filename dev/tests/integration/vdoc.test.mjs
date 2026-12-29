@@ -6,6 +6,7 @@ import { startMockTalentia } from '../../mock-talentia/server.mjs';
 import { createCookieFetch } from '../helpers/cookie-fetch.mjs';
 import { VdocService, pruneKnown, sharedNumbers } from '../../../extension/lib/vdoc/service.js';
 import { VDOC_STATES, MAIL_STEP, VDOC_USER, renderVdocList, renderVdocAnswer } from '../../mock-talentia/vdoc.mjs';
+import { VDOC_INVOICES } from '../../../extension/lib/demo/vdoc.js';
 import { setVdocSettings, vdocListPath, vdocListBlock, vdocTasksBlock } from '../../../extension/lib/vdoc/settings.js';
 import { parseVdocOrderList } from '../../../extension/lib/vdoc/parse.js';
 import { mockOrganization } from '../../mock-talentia/organization.mjs';
@@ -442,6 +443,7 @@ describe('VdocService', () => {
       assert.equal(vdoc.invoiceUrl(mine.path), `${mock.url}${mine.path}`);
       assert.equal(vdoc.invoiceUrl('//evil.example.test/x'), null);
       const offline = service();
+      offline.owner = () => ({ key: '', name: 'Ada Example' });
       const before = mock.state.requests.length;
       assert.equal((await offline.savedPayments()).rows.length, read.rows.length);
       assert.equal(mock.state.requests.length, before, 'kept rows: no request');
@@ -518,12 +520,14 @@ describe('VdocService', () => {
     }
   });
 
+  const ADA = { key: 'https://finance.example.test|ada', name: 'EXAMPLE Ada' };
+
   it('drops the invoices kept for the browser session when another VDoc user is known (1.100)', async () => {
     find('96002').invoices = [{ number: 'INV-TEST-1', piece: '600001', amount: 100 }];
     let stored;
     const kept = { get: async () => structuredClone(stored), set: async (value) => { stored = structuredClone(value); } };
-    const service = (user) => {
-      const vdoc = new VdocService({ baseUrl: mock.url, fetchImpl: createCookieFetch().fetch, known: memoryKnown(), kept });
+    const service = (user, owner = ADA) => {
+      const vdoc = new VdocService({ baseUrl: mock.url, fetchImpl: createCookieFetch().fetch, known: memoryKnown(), kept, owner: () => owner });
       vdoc.state.user = user;
       return vdoc;
     };
@@ -534,7 +538,10 @@ describe('VdocService', () => {
       await vdoc.readPayments();
       await service('').readPayments();
       await service('Ada Example').readPayments();
-      assert.equal(sqlReads(from), 1, 'the same user, or one not known yet: the kept copy');
+      assert.equal(sqlReads(from), 1, 'the same user, or VDoc’s not known yet in Talentia’s same account: the kept copy');
+      from = mock.state.requests.length;
+      await service('', { key: 'https://finance.example.test|cyd', name: 'Cyd Example' }).readPayments();
+      assert.equal(sqlReads(from), 1, 'another Talentia account: read again');
       from = mock.state.requests.length;
       await service('Bob Example').readPayments();
       assert.equal(sqlReads(from), 1, 'another account: read again');
@@ -545,6 +552,86 @@ describe('VdocService', () => {
       vdoc.state.user = 'Cyd Example';
       await vdoc.readPayments();
       assert.equal(sqlReads(from), 1);
+    } finally {
+      setVdocSettings(mockOrganization(mock.url).vdoc);
+    }
+  });
+
+  // A kept-rows store, as chrome.storage.local.
+  function memoryLedger(start) {
+    const kept = { saved: start };
+    return { kept, get: async () => structuredClone(kept.saved), update: async (change) => { kept.saved = structuredClone(change(structuredClone(kept.saved))); } };
+  }
+
+  it('never gives or saves to another account the invoices read while it changed (1.100)', async () => {
+    find('96002').invoices = [{ number: 'INV-TEST-1', piece: '600001', amount: 100 }];
+    const inner = createCookieFetch().fetch;
+    let release;
+    const gate = new Promise((resolve) => { release = resolve; });
+    let sql = 0;
+    const fetchImpl = async (url, init) => {
+      const res = await inner(url, init);
+      if (!String(url).includes('/vdoc/navigation/sql')) return res;
+      sql += 1;
+      // Ada's answer, held back until Bob is known; Bob's table is another.
+      if (sql > 1) return res;
+      const body = await res.json();
+      await gate;
+      return new Response(JSON.stringify({ ...body, rows: body.rows.map((r) => ({ ...r, [VDOC_INVOICES.payments.amountColumn]: '999' })) }),
+        { status: 200, headers: { 'content-type': 'application/json' } });
+    };
+    const ledger = memoryLedger();
+    try {
+      setVdocSettings(mockOrganization(mock.url, { invoices: true }).vdoc);
+      const vdoc = new VdocService({ baseUrl: mock.url, fetchImpl, known: memoryKnown(), ledger });
+      vdoc.state.user = 'Ada Example';
+      const first = vdoc.readPayments();
+      while (!sql) await new Promise((resolve) => setTimeout(resolve, 5));
+      vdoc.state.user = 'Bob Example';
+      const second = vdoc.readPayments();
+      release();
+      for (const read of await Promise.all([first, second])) assert.equal(read.rows.find((r) => r.po === '96002').amount, 100);
+      assert.equal(ledger.kept.saved.user, 'Bob Example');
+      assert.equal(JSON.stringify(ledger.kept.saved).includes('999'), false);
+    } finally {
+      setVdocSettings(mockOrganization(mock.url).vdoc);
+    }
+  });
+
+  it('shows the invoices saved on this device only to the person they were read for (1.100)', async () => {
+    find('96002').invoices = [{ number: 'INV-TEST-1', piece: '600001', amount: 100 }];
+    try {
+      const org = mockOrganization(mock.url, { invoices: true }).vdoc;
+      setVdocSettings(org);
+      const ledger = memoryLedger();
+      const service = (owner = ADA, user = '') => {
+        const vdoc = new VdocService({ baseUrl: mock.url, fetchImpl: createCookieFetch().fetch, known: memoryKnown(), ledger, owner: () => owner });
+        vdoc.state.user = user;
+        return vdoc;
+      };
+      const bob = { key: 'https://finance.example.test|bob', name: 'EXAMPLE Bob' };
+      const nobody = { key: '', name: '' };
+      await service().readPayments();
+      assert.equal(ledger.kept.saved.owner, ADA.key);
+      assert.ok(await service().savedPayments());
+      assert.equal(await service(bob).savedPayments(), null, 'another Talentia account, VDoc’s not known yet');
+      assert.equal(await service(nobody).savedPayments(), null, 'nobody known yet');
+      await service(ADA, 'Ada Example').readPayments();
+      assert.ok(await service(nobody, 'Ada Example').savedPayments(), 'VDoc’s own name');
+      // Saved by 1.98: VDoc's name only, or none. An older year, which VDoc's table no longer gives.
+      const years = { 2001: { at: 1, rows: [{ po: '96001', number: 'OLD-TEST-1', amount: 5, currency: 'EUR', fy: '2001' }] } };
+      const older = (user) => ({ table: ledger.kept.saved.table, readAt: 1, years, ...(user ? { user } : {}) });
+      ledger.kept.saved = older('Ada Example');
+      assert.ok(await service().savedPayments(), 'the name Talentia knows them by');
+      assert.equal(await service(bob).savedPayments(), null);
+      const mixed = await service(bob).readPayments();
+      assert.equal(mixed.rows.some((r) => r.number === 'OLD-TEST-1'), false);
+      assert.deepEqual(ledger.kept.saved, older('Ada Example'), 'not told apart yet: left as it was');
+      assert.ok((await service(ADA).readPayments()).rows.some((r) => r.number === 'OLD-TEST-1'), 'kept after the upgrade');
+      ledger.kept.saved = older('');
+      assert.equal(await service().savedPayments(), null);
+      assert.ok((await service().readPayments()).rows.some((r) => r.number === 'OLD-TEST-1'), 'kept after the upgrade');
+      assert.equal(ledger.kept.saved.owner, ADA.key);
     } finally {
       setVdocSettings(mockOrganization(mock.url).vdoc);
     }

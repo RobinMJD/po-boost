@@ -126,7 +126,8 @@ export class VdocService extends EventTarget {
   // known: { get(): Promise<{ [poNumber]: { docId, state, at } }>, merge(updates) } remembers each PO's VDoc document
   // (merge only writes the given POs, see pruneKnown). kept: { get(), set(value) } keeps the invoice table for the
   // browser session (1.95). ledger: { get(), update(change) } keeps the invoices read for their payment (1.98).
-  constructor({ baseUrl, fetchImpl, log, known, kept = null, ledger = null } = {}) {
+  // owner(): { key, name } of the person using PO Boost, as Talentia knows them ('' while unknown).
+  constructor({ baseUrl, fetchImpl, log, known, kept = null, ledger = null, owner = () => ({ key: '', name: '' }) } = {}) {
     super();
     this.enabled = !!baseUrl && !!vdocSettings();
     this.http = this.enabled ? createTransport({ baseUrl, fetchImpl, log, name: 'VDoc' }) : null;
@@ -134,6 +135,7 @@ export class VdocService extends EventTarget {
     this.known = known || { get: async () => ({}), merge: async () => {} };
     this.kept = kept;
     this.ledger = ledger;
+    this.owner = owner;
     this.state = { status: 'idle', at: 0, okAt: 0, message: '', user: '', categories: [], partial: false, filtered: false };
     this.approvals = new Map();
     // The same PO number in another company, as VDoc's list shows it (1.98): number → entries.
@@ -605,8 +607,9 @@ export class VdocService extends EventTarget {
     if (!source) return Promise.resolve(null);
     const key = JSON.stringify([this.origin, source]);
     const last = this.invoiceRead;
-    if (last?.key === key && (!last.done || (!force && Date.now() - last.at < invoicesKeptMs(last.partial) && !this.otherUser(last.user)))) return last.data;
-    const entry = { key, at: Date.now(), data: null, done: false, partial: null, user: '' };
+    if (last?.key === key && !this.changedSince(last.account)
+      && (!last.done || (!force && Date.now() - last.at < invoicesKeptMs(last.partial) && !this.otherUser(last.user)))) return last.data;
+    const entry = { key, at: Date.now(), account: this.accountNow(), data: null, done: false, partial: null, user: '' };
     entry.data = this.loadInvoices(source, entry, force).then((data) => {
       Object.assign(entry, { done: true, partial: data.partial, user: data.user });
       return data;
@@ -622,22 +625,48 @@ export class VdocService extends EventTarget {
     return this.invoiceData().then((data) => data?.pages ?? null);
   }
 
+  // Who a read is made for: VDoc's account and sign-in, and the person in Talentia.
+  accountNow() {
+    return { user: this.state.user, signOuts: this.signOuts, owner: this.owner().key };
+  }
+
+  changedSince({ user, signOuts, owner }) {
+    const now = this.accountNow();
+    return now.signOuts !== signOuts || (!!user && !!now.user && !samePerson(user, now.user)) || (!!owner && !!now.owner && owner !== now.owner);
+  }
+
   async loadInvoices(source, entry, force) {
     const kept = !force && this.kept ? await this.kept.get().catch(() => null) : null;
-    if (kept?.key === entry.key && Date.now() - kept.at < invoicesKeptMs(kept.partial) && !this.otherUser(kept.user) && Array.isArray(kept.pages)) {
+    const tied = kept && this.tie(kept);
+    if (kept?.key === entry.key && Date.now() - kept.at < invoicesKeptMs(kept.partial) && Array.isArray(kept.pages)
+      && (tied === 'mine' || (tied === 'unknown' && !this.state.user && !this.owner().key))) {
       entry.at = kept.at;
       return { pages: new Map(kept.pages), rows: kept.rows || null, partial: kept.partial || null, at: kept.at, user: kept.user || '' };
     }
-    const { pages, rows, partial } = await this.readInvoices(source);
-    const at = entry.at;
+    // Read again, once, when the account changes while it is read: what came is not the new one's.
+    for (let tries = 0; ; tries++) {
+      entry.account = this.accountNow();
+      entry.at = Date.now();
+      const read = await this.readInvoices(source);
+      if (!this.changedSince(entry.account)) return this.keepInvoices(source, entry, read);
+      if (tries) throw new TalentiaError(ErrorKind.PROTOCOL, 'The VDoc account changed while its invoice list was read.', { i18n: { key: 'err.vdocInvoices' } });
+    }
+  }
+
+  async keepInvoices(source, { key, at, account }, { pages, rows, partial }) {
     const user = this.state.user;
-    if (this.kept) await this.kept.set({ key: entry.key, at, user, pages: [...pages], rows, partial }).catch(() => {});
+    const owner = account.owner || this.owner().key;
+    if (this.kept) await this.kept.set({ key, at, user, owner, pages: [...pages], rows, partial }).catch(() => {});
     // A list that did not give all its rows never replaces what was read before.
     if (rows && this.ledger && !partial) {
       await this.ledger.update((saved) => {
-        const mine = this.ownPayments(saved);
-        const known = user || mine?.user;
-        return { ...mergePayments(mine, rows, at, this.paymentsTable(source)), ...(known ? { user: known } : {}) };
+        const tied = saved ? this.tie(saved) : 'unknown';
+        // Never mixed with another's, and nothing written over what can't be told apart yet.
+        if (tied === 'unsure') return saved;
+        const base = tied === 'other' ? null : saved;
+        const by = owner || base?.owner;
+        const name = user || base?.user;
+        return { ...mergePayments(base, rows, at, this.paymentsTable(source)), ...(name ? { user: name } : {}), ...(by ? { owner: by } : {}) };
       }).catch(() => {});
     }
     return { pages, rows, partial, at, user };
@@ -675,17 +704,30 @@ export class VdocService extends EventTarget {
     return !!user && !!this.state.user && !samePerson(user, this.state.user);
   }
 
-  // Saved invoices read by another VDoc account are not this one's.
-  ownPayments(saved) {
-    return this.otherUser(saved?.user) ? null : saved;
+  // How invoices saved with VDoc's `user` and Talentia's `owner` relate to the person using PO Boost now: 'mine',
+  // 'other', 'unsure' (can't be told yet) or 'unknown' (saved with neither, by 1.98 or 1.99). A browser profile can be
+  // shared.
+  tie(saved) {
+    const { key, name } = this.owner();
+    if (this.state.user && saved?.user) return samePerson(saved.user, this.state.user) ? 'mine' : 'other';
+    if (saved?.owner && key) return saved.owner === key ? 'mine' : 'other';
+    if (saved?.user) return samePerson(saved.user, name) ? 'mine' : 'unsure';
+    return saved?.owner ? 'unsure' : 'unknown';
   }
 
-  // The invoices read before, kept on this device: { readAt, rows } (see savedRows), or null. No request to VDoc.
-  async savedPayments() {
+  // The invoices kept on this device for the settings' table, whoever read them.
+  async savedTable() {
     const source = vdocInvoices();
     if (!source?.payments || !this.ledger) return null;
-    const saved = this.ownPayments(await this.ledger.get().catch(() => null));
-    return saved?.table === this.paymentsTable(source) ? { readAt: saved.readAt, rows: savedRows(saved) } : null;
+    const saved = await this.ledger.get().catch(() => null);
+    return saved?.table === this.paymentsTable(source) ? saved : null;
+  }
+
+  // The invoices read before, kept on this device: { readAt, rows } (see savedRows), or null. Only the person's own.
+  // No request to VDoc.
+  async savedPayments() {
+    const saved = await this.savedTable();
+    return saved && this.tie(saved) === 'mine' ? { readAt: saved.readAt, rows: savedRows(saved) } : null;
   }
 
   // The invoices with their payment (1.98), read now unless read in the last INVOICES_MS (`force`: read now):
@@ -701,8 +743,9 @@ export class VdocService extends EventTarget {
     } catch (err) {
       return this.failure(err);
     }
-    const saved = this.ownPayments(await this.ledger?.get().catch(() => null));
-    const merged = mergePayments(saved, data.rows, data.at, this.paymentsTable(source), { partial: !!data.partial });
+    const saved = await this.savedTable();
+    const tied = saved && this.tie(saved);
+    const merged = mergePayments(tied === 'mine' || tied === 'unknown' ? saved : null, data.rows, data.at, this.paymentsTable(source), { partial: !!data.partial });
     return { status: 'ok', readAt: merged.readAt, rows: savedRows(merged), ...(data.partial ? { partial: data.partial } : {}) };
   }
 
@@ -717,7 +760,9 @@ export class VdocService extends EventTarget {
     const signOuts = this.signOuts;
     const goOn = () => { if (this.signOuts !== signOuts) throw signedOutError('VDoc invoice page'); };
     const listed = (await this.invoiceTable())?.get(po) || [];
-    const before = ((await this.savedPayments())?.rows || []).filter((r) => r.po === po && r.path).map((r) => r.path);
+    // Only the way to a page, read and checked in this session: another's saved rows are left out.
+    const saved = await this.savedTable();
+    const before = (saved && this.tie(saved) !== 'other' ? savedRows(saved) : []).filter((r) => r.po === po && r.path).map((r) => r.path);
     const paths = [...new Set([...listed, ...before])];
     const tried = new Set();
     for (const path of paths.slice(0, MAX_INVOICE_PAGES)) {

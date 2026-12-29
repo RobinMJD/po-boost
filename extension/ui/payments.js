@@ -64,6 +64,20 @@ export function coverageText({ rows, readAt }) {
   return t('pay.coverage.each', { list: years.map((year, i) => t('pay.coverage.year', { year, at: each[i] })).join('; ') });
 }
 
+// Resolves once Talentia says who the user is, or that it won't.
+function talentiaKnown(service) {
+  return new Promise((resolve) => {
+    const settled = () => !!service?.state?.requester || !['idle', 'connecting'].includes(service?.state?.status);
+    if (!service?.addEventListener || settled()) return resolve();
+    const onState = () => {
+      if (!settled()) return;
+      service.removeEventListener('state', onState);
+      resolve();
+    };
+    service.addEventListener('state', onState);
+  });
+}
+
 // The invoices for one page: what was read before at once, then VDoc's table (its kept copy when recent; `force` reads
 // it again). `onChange(state)`: { status: 'reading' | 'ok' | 'signed_out' | …, rows, readAt }.
 export function createPayments(ctx, onChange) {
@@ -73,15 +87,27 @@ export function createPayments(ctx, onChange) {
     state = next;
     onChange(state);
   };
+  const rowsOf = (saved) => ({ rows: saved?.rows ?? null, readAt: saved?.readAt ?? null });
   async function load({ force = false } = {}) {
     const mine = ++run;
     const saved = await ctx.vdoc.savedPayments();
     if (mine !== run) return;
-    const kept = { rows: saved?.rows ?? null, readAt: saved?.readAt ?? null };
-    set({ status: 'reading', ...kept });
+    set({ status: 'reading', ...rowsOf(saved) });
     const res = await ctx.vdoc.readPayments({ force });
     if (mine !== run) return;
-    set(res.status === 'ok' ? res : { status: res.status, message: res.message, i18n: res.i18n, ...kept });
+    if (res.status === 'ok') {
+      set(res);
+      return;
+    }
+    // Looked up again: the saved ones are shown only when they are known to be this user's, which may be told since.
+    const failed = { status: res.status, message: res.message, i18n: res.i18n };
+    const now = await ctx.vdoc.savedPayments();
+    if (mine !== run) return;
+    set({ ...failed, ...rowsOf(now) });
+    if (now) return;
+    await talentiaKnown(ctx.service);
+    const later = await ctx.vdoc.savedPayments();
+    if (mine === run && later) set({ ...failed, ...rowsOf(later) });
   }
   async function connect() {
     if (await connectVdoc(ctx)) await load({ force: true });
