@@ -361,6 +361,9 @@ export function openReview(ctx, draft, { onFinished, onUseAgain }) {
     state.codes = codes.status === 'fulfilled' ? codes.value : { live: false, problems: [], labels: [] };
     state.facts = { supplier: supplier.status === 'fulfilled' ? supplier.value : null, department: department.status === 'fulfilled' ? department.value : null };
     if (state.view === 'review') renderReview();
+    // The budget lines again, on Talentia's analytics when they differ from the draft's.
+    const centres = (axes) => JSON.stringify((axes || []).map((a) => [a.axis, a.code]));
+    if (state.facts.department?.axes && centres(state.facts.department.axes) !== centres(draft.department?.axes)) checkBudgets().catch(() => {});
   }
 
   async function runDuplicateCheck() {
@@ -762,11 +765,14 @@ export function openReview(ctx, draft, { onFinished, onUseAgain }) {
   }
 
   // The budget lines this PO goes on (Budgets, an optional feature), and what is ordered on each with it: said when it comes
-  // near what the line has, or over it, never blocking.
+  // near what the line has, or over it, never blocking. Only the latest check is shown.
+  let budgetCheck = 0;
   async function checkBudgets() {
+    const check = ++budgetCheck;
     await ctx.budgets.ready;
     if (!ctx.budgets.active) return;
     const ledger = await store.get(store.KEYS.ledger, null);
+    if (check !== budgetCheck) return;
     // Cost center and project: Talentia's axes 0 and 1 (a draft saved before 1.22 has them in that order, without `axis`).
     const axes = state.facts.department?.axes || draft.department?.axes || [];
     const axis = (n) => (axes.some((a) => a.axis != null) ? axes.find((a) => a.axis === n) : axes[n])?.code;

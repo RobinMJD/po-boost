@@ -5108,6 +5108,19 @@ test('budgets: an earlier version\'s own line converted on start, measured on wh
   await banner.click();
   await row.waitFor();
 
+  // As a draft copied from a send with an older cost center: what Talentia says of the department at review wins.
+  await app.evaluate(async () => {
+    const all = await chrome.storage.local.get(null);
+    const stale = (v) => {
+      if (Array.isArray(v)) v.forEach(stale);
+      else if (v && typeof v === 'object') {
+        if (v.department?.axes) v.department.axes = [{ axis: 0, code: 'CC-TEST-OLD', label: '' }];
+        Object.values(v).forEach(stale);
+      }
+    };
+    stale(all);
+    await chrome.storage.local.set(all);
+  });
   const readsUntil = mock.state.requests.length;
   // Reviewing a PO on that cost center: what would then be ordered on the line, without stopping the send.
   const review = await draftFromSentPo();
