@@ -1,7 +1,7 @@
 import { h, icon, clear } from '../ui/dom.js';
 import { toast } from '../ui/components.js';
 import { t, tn, getLanguage, errorText, relativeTime } from '../lib/i18n.js';
-import { draftTotal, cloneAsNewDraft, copiedFromOrder, isEmptyDraft, openDrafts } from '../lib/model.js';
+import { draftTotal, cloneAsNewDraft, copiedFromOrder, isEmptyDraft, openDrafts, readSource, unlistedOrder, keptEnough } from '../lib/model.js';
 import { displayMoney, todayIso } from '../lib/format.js';
 import * as store from '../lib/store.js';
 import { UNSAFE_TO_RESEND } from '../lib/talentia/service.js';
@@ -9,38 +9,74 @@ import { matchSentRecords } from '../lib/lifecycle.js';
 import { poBoostTag } from '../ui/lifecycle.js';
 import { isOn, hrefOf } from '../lib/features.js';
 import { STEPS, matchesQuery } from '../lib/wizard.js';
+import { closedEntries, closedKey, orderFromLedger, closedEntryOf, closedStateOf, closedParams } from '../lib/stages.js';
+import { orderKey, poKey } from '../lib/po-key.js';
+import { shownLists } from '../ui/last-lists.js';
 
-const fromSent = (hi, po) => async () => ({
-  draft: cloneAsNewDraft(hi.draft, { copiedFrom: { kind: 'history', label: po ? `PO ${po}` : hi.draft.description, ...(po ? { from: { company: String(hi.draft.company || ''), number: String(po) } } : {}) } }),
+const fromSent = (hi, po, linked = true) => async () => ({
+  draft: cloneAsNewDraft(hi.draft, { copiedFrom: { kind: 'history', label: po ? `PO ${po}` : hi.draft.description, ...(po && linked ? { from: { company: String(hi.draft.company || ''), number: String(po) } } : {}) } }),
 });
 const talentiaLoad = (service, o) => async () => {
-  toast(t('sf.loadingPo', { po: o.number }), 'info');
-  const details = await service.orderDetails(o);
+  if (!unlistedOrder(o)) toast(t('sf.loadingPo', { po: o.number }), 'info');
+  const details = await readSource(service, o);
   return {
     draft: cloneAsNewDraft(details, { copiedFrom: copiedFromOrder(o, details) }),
     after: () => {
-      if (details.headerOnly) toast(t('sf.headerOnly', { po: o.number }), 'info', 7000);
+      if (details.headerOnly && !details.asRead) toast(t('sf.headerOnly', { po: o.number }), 'info', 7000);
       if (details.truncated) toast(t('np.copiedTruncated', { total: details.lineCount, kept: details.lines.length }), 'bad', 9000);
     },
   };
 };
 const dayOf = (ts) => (ts ? todayIso(new Date(ts)) : '');
 
+// The closed POs (received in full, closed, locked): Talentia's full list (live, else as last read), then those Talentia
+// lists no longer show, as PO Boost kept them. `keys`: the POs already offered.
+function closedOrders(ctx, ledger, keys) {
+  const shown = shownLists(ctx);
+  const out = [];
+  for (const c of shown.closed?.orders || []) {
+    const key = orderKey(c);
+    if (keys.has(key)) continue;
+    keys.add(key);
+    out.push({ ...c, ledger: closedEntryOf(c) });
+  }
+  for (const e of closedEntries(ledger, { company: shown.company })) {
+    if (keys.has(closedKey(e))) continue;
+    keys.add(closedKey(e));
+    out.push(orderFromLedger(e));
+  }
+  return out;
+}
+const closedStatus = (o, lang) => (unlistedOrder(o) ? t('or.stage.closed') : t(`lc.closed.${closedStateOf(o.ledger)}`, closedParams(o.ledger, (n) => displayMoney(n, lang))));
+
 // What a new PO can start from, as { templatesOn, connected, templates, orders, sent, showSent }: the user's templates
-// (when shown), then each PO once, as in Purchase orders: Talentia's (one sent with PO Boost from this computer has the
-// PO Boost tag and starts from exactly what was sent, every line), then the sends Talentia does not list (all of them
-// while Talentia cannot be read). Each source: { kind, key, iconName, title, subtitle, tag, tip, text, load }, `load`
-// resolving to { draft, after } (`after`: what to say once the draft is shown).
+// (when shown), then each PO once, as in Purchase orders: Talentia's, open then closed (one sent with PO Boost from this
+// computer has the PO Boost tag and starts from exactly what was sent, every line), then the sends Talentia does not list
+// (all of them while Talentia cannot be read). Each source: { kind, key, iconName, title, subtitle, tag, tip, text, load },
+// `load` resolving to { draft, after } (`after`: what to say once the draft is shown).
 export async function reuseSources(ctx) {
   const service = ctx.service;
   const lang = getLanguage();
   const templatesOn = isOn(ctx.settings, 'templates');
-  const [templates, saved] = await Promise.all([templatesOn ? store.get(store.KEYS.templates, []) : [], store.get(store.KEYS.history, [])]);
+  const [templates, saved, ledger] = await Promise.all([templatesOn ? store.get(store.KEYS.templates, []) : [], store.get(store.KEYS.history, []), store.get(store.KEYS.ledger, null)]);
   const history = (Array.isArray(saved) ? saved : []).filter((hi) => hi?.draft);
   const connected = service.state.status === 'connected';
-  const { byOrder, unmatched } = matchSentRecords(history, connected ? service.orders || [] : []);
-  const fromTalentia = (o) => talentiaLoad(service, o);
-  const orders = connected ? (service.orders || []).filter((o) => o.mine || byOrder.has(o)).sort((a, b) => Number(b.id) - Number(a.id)) : [];
+  const listedOrders = connected ? service.orders || [] : [];
+  const { byOrder, unmatched } = matchSentRecords(history, listedOrders);
+  const orders = listedOrders.filter((o) => o.mine || byOrder.has(o)).sort((a, b) => Number(b.id) - Number(a.id))
+    .map((o) => ({ o, sent: byOrder.get(o) || null, closed: false }));
+  // A send whose PO is closed now is offered with it, not twice.
+  const byKey = new Map(unmatched.filter((e) => e.poNumber).map((e) => [poKey(e.draft?.company || e.company || service.company, e.poNumber), e]));
+  const used = new Set();
+  if (connected) {
+    for (const o of closedOrders(ctx, ledger, new Set(listedOrders.map(orderKey)))) {
+      const sent = byKey.get(orderKey(o)) || null;
+      if (sent) used.add(sent);
+      // Without a send from this computer, a PO Talentia no longer lists needs its header kept to start from.
+      if ((!o.mine && !sent) || (unlistedOrder(o) && !sent && !keptEnough(o))) continue;
+      orders.push({ o, sent, closed: true });
+    }
+  }
   return {
     templatesOn,
     connected,
@@ -51,21 +87,20 @@ export async function reuseSources(ctx) {
       text: [tp.name, tp.draft.supplier?.label, tp.draft.supplier?.code, tp.draft.description, tp.draft.department?.label].join(' '),
       load: async () => ({ draft: cloneAsNewDraft(tp.draft, { copiedFrom: { kind: 'template', label: tp.name } }) }),
     })),
-    orders: orders.map((o) => {
-      const sent = byOrder.get(o) || null;
-      // From what was sent from this computer; a record that came from a file is not proof: from Talentia.
-      const fromRecord = !!sent && !sent.importedAt;
+    orders: orders.map(({ o, sent, closed }) => {
+      // From what was sent from this computer; a record that came from a file is not proof: from Talentia, while it lists it.
+      const fromRecord = !!sent?.draft && (!sent.importedAt || unlistedOrder(o));
       return {
         kind: 'talentia', key: `o:${o.number}`, iconName: 'file', title: `${t('tl.poNumber', { po: o.number })} · ${o.description}`, tag: sent,
         supplierCode: o.supplierCode || '', company: o.company || '', day: String(o.date || '').slice(0, 10), order: o,
-        subtitle: [o.supplierName || o.supplierCode, displayMoney(o.amount, lang), o.statusLabel].filter(Boolean).join(' · '),
-        tip: t(fromRecord ? 'or.useAgainSentTip' : 'or.useAgainTalentiaTip'),
+        subtitle: [o.supplierName || o.supplierCode, displayMoney(o.amount, lang), closed ? closedStatus(o, lang) : o.statusLabel].filter(Boolean).join(' · '),
+        tip: t(fromRecord ? 'or.useAgainSentTip' : unlistedOrder(o) ? 'or.useAgainKeptTip' : 'or.useAgainTalentiaTip'),
         text: [o.number, o.description, o.supplierName, o.supplierCode].join(' '),
-        load: fromRecord ? fromSent(sent, o.number) : fromTalentia(o),
+        load: fromRecord ? fromSent(sent, o.number, !unlistedOrder(o)) : talentiaLoad(service, o),
       };
     }),
-    showSent: !connected || unmatched.length > 0,
-    sent: unmatched.map((hi) => ({
+    showSent: !connected || unmatched.some((e) => !used.has(e)),
+    sent: unmatched.filter((e) => !used.has(e)).map((hi) => ({
       kind: 'sent', key: `s:${hi.id || hi.draft.id}`, iconName: 'send', tag: null,
       supplierCode: hi.draft.supplier?.code || '', company: hi.draft.company || '', day: dayOf(hi.sentAt),
       title: hi.poNumber ? `${t('tl.poNumber', { po: hi.poNumber })} · ${hi.draft.description}` : hi.draft.description,
@@ -76,23 +111,27 @@ export async function reuseSources(ctx) {
   };
 }
 
-// The latest purchase from a supplier, to fill a new PO in like it (1.31): the user's own first (Talentia's POs, sends
-// from this computer), else the latest of a colleague's in Talentia's lists. A source as reuseSources() gives (with
-// `by`, the colleague), or null.
+// The latest purchase from a supplier, to fill a new PO in like it (1.31): the user's own first (Talentia's POs, open or
+// closed, sends from this computer), else the latest of a colleague's in Talentia's lists. A PO only its header was kept
+// of comes last: it has no lines. A source as reuseSources() gives (with `by`, the colleague), or null.
 export async function lastPurchaseFrom(ctx, { supplierCode, company = '' }) {
   if (!supplierCode) return null;
   const found = await reuseSources(ctx);
   const same = (s) => s.supplierCode === supplierCode && (!company || !s.company || s.company === company);
-  const own = [...found.orders, ...found.sent].filter(same).sort((a, b) => (b.day || '').localeCompare(a.day || '') || Number(b.order?.id || 0) - Number(a.order?.id || 0));
+  const readable = (s) => (unlistedOrder(s.order) && !s.tag ? 0 : 1);
+  const own = [...found.orders, ...found.sent].filter(same)
+    .sort((a, b) => readable(b) - readable(a) || (b.day || '').localeCompare(a.day || '') || Number(b.order?.id || 0) - Number(a.order?.id || 0));
   if (own.length) return own[0];
   if (!found.connected) return null;
   const lang = getLanguage();
-  const theirs = (ctx.service.orders || []).filter((o) => o.supplierCode === supplierCode && (!company || o.company === company) && !o.mine)
+  const open = ctx.service.orders || [];
+  const theirs = [...open, ...closedOrders(ctx, null, new Set(open.map(orderKey)))]
+    .filter((o) => o.supplierCode === supplierCode && (!company || o.company === company) && !o.mine)
     .sort((a, b) => Number(b.id) - Number(a.id))[0];
   if (!theirs) return null;
   return {
     kind: 'talentia', key: `o:${theirs.number}`, iconName: 'file', title: `${t('tl.poNumber', { po: theirs.number })} · ${theirs.description}`, tag: null,
-    subtitle: [theirs.supplierName || theirs.supplierCode, displayMoney(theirs.amount, lang), theirs.statusLabel].filter(Boolean).join(' · '),
+    subtitle: [theirs.supplierName || theirs.supplierCode, displayMoney(theirs.amount, lang), theirs.ledger ? closedStatus(theirs, lang) : theirs.statusLabel].filter(Boolean).join(' · '),
     supplierCode, company: theirs.company || '', day: String(theirs.date || '').slice(0, 10), order: theirs, by: theirs.createdBy || theirs.requester || '',
     load: talentiaLoad(ctx.service, theirs),
   };

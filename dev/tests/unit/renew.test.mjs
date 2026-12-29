@@ -2,6 +2,7 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { nextPeriod, renewText, renewDraft, renewalOf, renewedBy, purchaseStem, samePurchase, renewHiddenOf, withRenewHidden, renewHiddenMapOf, remindOn } from '../../../extension/lib/renew.js';
+import { copiedFromOrder, keptHeader, keptEnough } from '../../../extension/lib/model.js';
 
 const Q4 = { start: '2026-10-01', end: '2026-12-31', source: 'description' };
 const again = (text, p, opts = {}) => renewText(text, nextPeriod(p).shift, { year: 2026, within: p, ...opts }).text;
@@ -75,6 +76,20 @@ describe('a renewal draft', () => {
     assert.deepEqual(draft.lines.map((l) => [l.budgetYear, l.reference, l.quantity, l.unitPrice]), [['2027', 'Q1 2027 seats', 10, 300], ['2028', null, 2, 300]]);
     assert.equal(draft.realizationDate, '');
     assert.equal(draft.supplier.code, 'F1');
+  });
+
+  test('a PO Talentia no longer lists is renewed from its header, never linked', () => {
+    const listed = { number: '96305', company: '999001', supplierCode: 'F1', supplierName: 'FABRIKAM CLOUD', description: 'Run Q4 2026 - Cloud licences', department: 'D1', nature: 'N1', date: '2026-09-20', id: '', ledger: {} };
+    assert.equal(keptEnough(listed), true);
+    assert.equal(keptEnough({ ...listed, supplierCode: '' }), false);
+    const { draft } = renewDraft(keptHeader(listed), { order: listed, period: Q4, copiedFrom: { headerOnly: true, asRead: true } });
+    assert.equal(draft.description, 'Run Q1 2027 - Cloud licences');
+    assert.deepEqual([draft.supplier, draft.department, draft.lines.length], [{ code: 'F1', label: 'FABRIKAM CLOUD' }, { code: 'D1', label: 'D1' }, 1]);
+    assert.equal(draft.copiedFrom.from, undefined, 'Talentia could not link to it');
+    assert.equal(draft.copiedFrom.asRead, true);
+    const from = copiedFromOrder(listed, keptHeader(listed));
+    assert.deepEqual(from, { kind: 'talentia', label: 'PO 96305', headerOnly: true, asRead: true });
+    assert.equal(copiedFromOrder({ ...listed, id: '42' }, { headerOnly: true }).from.number, '96305', 'still listed among the closed POs: linked');
   });
 
   test('says when its description still needs the new period', () => {

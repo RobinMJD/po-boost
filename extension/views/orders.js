@@ -9,7 +9,7 @@ import { poMenu, managedItem } from '../ui/po-actions.js';
 import { poPdfItem } from '../ui/po-pdf.js';
 import { t, tn, getLanguage, relativeTime, errorText } from '../lib/i18n.js';
 import { ageOf } from '../lib/freshness.js';
-import { draftTotal, cloneAsNewDraft, copiedFromOrder, openDrafts } from '../lib/model.js';
+import { draftTotal, cloneAsNewDraft, copiedFromOrder, openDrafts, readSource, unlistedOrder, keptEnough } from '../lib/model.js';
 import { displayMoney, displayDate, todayIso } from '../lib/format.js';
 import * as store from '../lib/store.js';
 import { Phase, UNSAFE_TO_RESEND } from '../lib/talentia/service.js';
@@ -822,11 +822,11 @@ export function renderOrders(ctx, root) {
     // One PO at a time (also from the details dialog): a second one would race the first.
     if (usingOrder) return;
     usingOrder = true;
-    toast(t('sf.loadingPo', { po: o.number }), 'info');
+    if (!unlistedOrder(o)) toast(t('sf.loadingPo', { po: o.number }), 'info');
     try {
-      const details = await service.orderDetails(o);
+      const details = await readSource(service, o);
       await ctx.startNewDraft(cloneAsNewDraft(details, { copiedFrom: copiedFromOrder(o, details) }));
-      if (details.headerOnly) toast(t('sf.headerOnly', { po: o.number }), 'info', 7000);
+      if (details.headerOnly && !details.asRead) toast(t('sf.headerOnly', { po: o.number }), 'info', 7000);
       if (details.truncated) toast(t('np.copiedTruncated', { total: details.lineCount, kept: details.lines.length }), 'bad', 9000);
       ctx.navigate('new');
     } catch (err) {
@@ -862,25 +862,29 @@ export function renderOrders(ctx, root) {
   }
 
   // A PO sent from this computer starts again from exactly what was sent (every line); another one, or one whose record
-  // came from a file (what a file says is not proof), from Talentia while it lists it.
+  // came from a file (what a file says is not proof), from Talentia while it lists it; one it no longer lists, from what
+  // was sent, else its header as last read.
   function useAgainOf(r) {
     const fromRecord = !!r.sent?.draft && !r.sent.importedAt;
-    if (r.kind === 'order') return { run: fromRecord ? () => useAsStart(r.sent.draft, `PO ${r.o.number}`, r.o) : () => useOrderAsStart(r.o), tip: fromRecord ? t('or.useAgainSentTip') : t('or.useAgainTalentiaTip') };
-    if (r.sent?.draft) return { run: () => useAsStart(r.sent.draft, r.o.number ? `PO ${r.o.number}` : r.o.description, r.o.number ? r.o : null), tip: t('or.useAgainSentTip') };
+    if (r.kind === 'order' || r.listed) return { run: fromRecord ? () => useAsStart(r.sent.draft, `PO ${r.o.number}`, r.o) : () => useOrderAsStart(r.o), tip: fromRecord ? t('or.useAgainSentTip') : t('or.useAgainTalentiaTip') };
+    if (r.sent?.draft) return { run: () => useAsStart(r.sent.draft, r.o.number ? `PO ${r.o.number}` : r.o.description, r.o.number && !unlistedOrder(r.o) ? r.o : null), tip: t('or.useAgainSentTip') };
+    if (r.kind === 'ledger' && keptEnough(r.o)) return { run: () => useOrderAsStart(r.o), tip: t('or.useAgainKeptTip') };
     return null;
   }
   const onCheckOf = (r) => (r.sent ? () => checkSent(r.sent) : null);
+  // Renewed from what can be copied, over its period (approval pending: nothing to renew yet).
+  const renewableOf = (r) => !!useAgainOf(r) && !!periodOfOrder(r.o, local?.periods);
 
   function openRow(r, focus = null, { receive = false } = {}) {
     const again = useAgainOf(r);
+    // Offered once the PO's page shows it approved (a PO approved while open, 1.93.1).
+    const onRenew = r.kind !== 'record' && renewableOf(r) ? () => renewOrder(ctx, r.o, { sent: r.sent, periods: local?.periods }) : null;
     if (r.kind === 'order') {
       return openPoDetails(ctx, r.o, {
-        sent: r.sent, onUseAgain: again?.run || null, onCheck: onCheckOf(r), focus, renewal: r.renew || null, receive,
-        // Offered once the PO's page shows it active (a PO approved while open, 1.93.1).
-        onRenew: periodOfOrder(r.o, local?.periods) ? () => renewOrder(ctx, r.o, { sent: r.sent, periods: local?.periods }) : null,
+        sent: r.sent, onUseAgain: again?.run || null, onCheck: onCheckOf(r), focus, renewal: r.renew || null, receive, onRenew,
       });
     }
-    if (r.kind === 'ledger') return openPoDetails(ctx, r.o, { sent: r.sent, archived: !r.listed, onUseAgain: again?.run || null });
+    if (r.kind === 'ledger') return openPoDetails(ctx, r.o, { sent: r.sent, archived: !r.listed, onUseAgain: again?.run || null, onRenew });
     return openPoDetails(ctx, null, { sent: r.sent, compared: compared(), onUseAgain: again?.run || null, onCheck: onCheckOf(r) });
   }
 
@@ -904,6 +908,7 @@ export function renderOrders(ctx, root) {
         return [
           { id: 'details', iconName: 'file', label: t('ra.details'), onSelect: () => openRow(r) },
           again ? { id: 'use', iconName: 'copy', label: t('or.useAgain'), title: again.tip, onSelect: again.run } : null,
+          renewableOf(r) ? renewItem(ctx, o, { sent: r.sent, periods: local?.periods }) : null,
           poPdfItem(ctx, o),
           'sep',
           { id: 'copy-number', iconName: 'hash', label: t('ra.copyNumber'), onSelect: () => copyText(o.number, t('ra.copiedNumber', { po: o.number })) },
@@ -955,7 +960,7 @@ export function renderOrders(ctx, root) {
       }, icon('truck', { size: 15 })) : null,
       poMenu(ctx, r.o, {
         sent: r.sent, open: (focus) => openRow(r, focus), useAgain: again?.run, useTip: again?.tip, marks: on('marks') ? marks() : null, managedMarks: allMarks, onSupplier: showSupplier, receive,
-        renew: r.stage === 'active' ? () => renewItem(ctx, r.o, { sent: r.sent, periods: local?.periods }) : null,
+        renew: r.stage !== 'approval' ? () => renewItem(ctx, r.o, { sent: r.sent, periods: local?.periods }) : null,
       }),
     ].filter(Boolean);
   }

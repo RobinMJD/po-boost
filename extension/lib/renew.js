@@ -2,7 +2,7 @@
 // period as the old one was written ("Run Q4 2026 - Cloud" → "Run Q1 2027 - Cloud"). When a PO is worth renewing (its
 // period ends soon, or it is almost all received), and whether it was renewed already. Pure functions (unit-tested).
 import { periodParts, checkPeriod, isoDay } from './pace.js';
-import { cloneAsNewDraft } from './model.js';
+import { cloneAsNewDraft, unlistedOrder } from './model.js';
 import { todayIso } from './format.js';
 import { orderKey, isPoKey } from './po-key.js';
 
@@ -181,7 +181,7 @@ export function renewDraft(source, { order, period, lang = 'en', copiedFrom = {}
     copiedFrom: {
       ...copiedFrom, kind: 'renewal', label: `PO ${order.number}`, next: { start: next.start, end: next.end }, text,
       // The PO renewed (1.70): the new one is linked to it as its next once sent, unless the user unticks it.
-      from: { company: String(order.company || source.company || ''), number: String(order.number) },
+      ...(unlistedOrder(order) ? {} : { from: { company: String(order.company || source.company || ''), number: String(order.number) } }),
     },
   });
   draft.description = desc.text;

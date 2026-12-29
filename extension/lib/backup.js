@@ -175,6 +175,7 @@ function copiedFromOut(c) {
     kind: c.kind, label: strOf(c.label),
     ...renewalOut(c),
     ...(c.headerOnly === true ? { headerOnly: true } : {}),
+    ...(c.asRead === true ? { asRead: true } : {}),
     ...(isObj(c.truncated) ? { truncated: { total: numOf(c.truncated.total), kept: numOf(c.truncated.kept) } } : {}),
   };
 }
@@ -482,7 +483,7 @@ function readCopiedFrom(v) {
   const tr = v.truncated;
   const truncated = isObj(tr) && Number.isInteger(tr.total) && Number.isInteger(tr.kept) && tr.total > 0 && tr.total <= 10000
     && tr.kept >= 0 && tr.kept <= LIMITS.maxLines ? { total: tr.total, kept: tr.kept } : null;
-  return { kind: v.kind, label, ...renewalOut(v), ...(v.headerOnly === true ? { headerOnly: true } : {}), ...(truncated ? { truncated } : {}) };
+  return { kind: v.kind, label, ...renewalOut(v), ...(v.headerOnly === true ? { headerOnly: true } : {}), ...(v.asRead === true ? { asRead: true } : {}), ...(truncated ? { truncated } : {}) };
 }
 
 function readTemplate(x, where, now, { company }) {

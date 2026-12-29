@@ -240,7 +240,7 @@ export function renderNewPo(ctx, root) {
       ...structuredClone(draft), department: from.department, nature: from.nature, linesSplit: from.linesSplit,
       lines: from.lines.map((l) => ({ ...l, quantity: null })), updatedAt: Date.now(),
       copiedFrom: {
-        kind: 'like', label: kept.label || s.title, ...(kept.headerOnly ? { headerOnly: true } : {}), ...(kept.truncated ? { truncated: kept.truncated } : {}),
+        kind: 'like', label: kept.label || s.title, ...(kept.headerOnly ? { headerOnly: true } : {}), ...(kept.asRead ? { asRead: true } : {}), ...(kept.truncated ? { truncated: kept.truncated } : {}),
         // The PO it is like, and what it was (1.70): its review asks whether the new PO continues it.
         ...(kept.from ? { from: kept.from, basis: kept.basis } : {}),
       },
@@ -1006,7 +1006,7 @@ export function renderNewPo(ctx, root) {
     } else if (draft.copiedFrom) {
       // What could not be copied stays visible until the draft is sent or reset.
       const from = draft.copiedFrom;
-      const missing = from.truncated ? t('np.copiedTruncated', from.truncated) : from.headerOnly ? t('np.copiedHeaderOnly') : '';
+      const missing = from.truncated ? t('np.copiedTruncated', from.truncated) : from.asRead ? t('np.copiedAsRead') : from.headerOnly ? t('np.copiedHeaderOnly') : '';
       // A renewal says the period it is for, and what to check: the description when PO Boost could not rewrite it.
       const po = /^PO (\S+)$/.exec(from.label || '')?.[1] || from.label || '—';
       const text = from.kind === 'renewal'

@@ -3,6 +3,7 @@
 import { t, getLanguage, errorText } from '../lib/i18n.js';
 import { poPeriod } from '../lib/pace.js';
 import { renewalOf, renewedBy, renewDraft, nextPeriod, renewHiddenOf, remindOn } from '../lib/renew.js';
+import { readSource, unlistedOrder } from '../lib/model.js';
 import { todayIso, displayDate, numberFormat, localeOf } from '../lib/format.js';
 import { savedPeriodOf } from './pace.js';
 import { toast, openModal, busyClick } from './components.js';
@@ -58,10 +59,11 @@ export async function renewOrder(ctx, order, { sent = null, periods = null } = {
     if (sent?.draft && !sent.importedAt) {
       source = sent.draft;
     } else {
-      toast(t('sf.loadingPo', { po: order.number }), 'info');
-      source = await ctx.service.orderDetails(order);
+      if (!unlistedOrder(order)) toast(t('sf.loadingPo', { po: order.number }), 'info');
+      source = await readSource(ctx.service, order);
       flags = {
         ...(source.headerOnly ? { headerOnly: true } : {}),
+        ...(source.asRead ? { asRead: true } : {}),
         ...(source.truncated ? { truncated: { total: source.lineCount, kept: source.lines.length } } : {}),
       };
     }

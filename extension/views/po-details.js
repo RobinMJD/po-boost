@@ -1041,7 +1041,7 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
   modal.setContent(h('div', { class: 'pd', 'data-stage': stage }, updatingLine, doneLine, refreshLine, saved?.el || null, head, autoNote, lockBox, missingBox, planSlot, svcPoBox?.el || null, facts, renewNote, ownerBox?.el || null, main));
   footer = [
     onUseAgain ? h('button', { type: 'button', class: 'btn', 'data-testid': 'po-details-use', onclick: () => { modal.close(); onUseAgain(); } }, icon('copy', { size: 16 }), t('or.useAgain')) : null,
-    onRenew && stage === 'active' ? h('button', { type: 'button', class: 'btn', 'data-testid': 'po-details-renew', title: t('rn.renewTipShort'), onclick: () => { modal.close(); onRenew(); } }, icon('calendar', { size: 16 }), t('rn.renew')) : null,
+    onRenew && stage !== 'approval' && stage !== 'record' ? h('button', { type: 'button', class: 'btn', 'data-testid': 'po-details-renew', title: t('rn.renewTipShort'), onclick: () => { modal.close(); onRenew(); } }, icon('calendar', { size: 16 }), t('rn.renew')) : null,
     // Close it in Talentia ("Solder", 1.72): irreversible; read and confirmed first (ui/close-po.js).
     !archived && closeOffered(order) ? h('button', {
       type: 'button', class: 'btn ghost danger', 'data-testid': 'po-solder', title: t('cl.buttonTip'),

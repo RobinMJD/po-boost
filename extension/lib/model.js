@@ -165,11 +165,27 @@ function copiedLines(source) {
   }));
 }
 
+// A PO Talentia no longer lists, as PO Boost last read it (lib/stages.js orderFromLedger): without its Talentia id its
+// lines can't be read, and nothing can be linked to it.
+export const unlistedOrder = (order) => !!order?.ledger && !order.id;
+export const keptEnough = (order) => !!(order?.company && order.supplierCode && order.description);
+export function keptHeader(order) {
+  const code = (v, label) => (v ? { code: v, label: label || v } : null);
+  return {
+    company: order.company || '', supplier: code(order.supplierCode, order.supplierName), description: order.description || '',
+    department: code(order.department), nature: code(order.nature), headerNote: '', lines: [], lineCount: null, headerOnly: true, asRead: true,
+  };
+}
+// What to copy a PO from: Talentia's page of it, or what PO Boost kept of one Talentia no longer lists.
+export const readSource = async (service, order) => (unlistedOrder(order) ? keptHeader(order) : service.orderDetails(order));
+
 // Where a draft copied from a Talentia PO came from, and what could not be copied (shown on the draft).
 export function copiedFromOrder(order, details) {
   return {
-    kind: 'talentia', label: `PO ${order.number}`, from: { company: String(order.company || details.company || ''), number: String(order.number) },
+    kind: 'talentia', label: `PO ${order.number}`,
+    ...(unlistedOrder(order) ? {} : { from: { company: String(order.company || details.company || ''), number: String(order.number) } }),
     ...(details.headerOnly ? { headerOnly: true } : {}),
+    ...(details.asRead ? { asRead: true } : {}),
     ...(details.truncated ? { truncated: { total: details.lineCount, kept: details.lines.length } } : {}),
   };
 }

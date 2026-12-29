@@ -66,7 +66,7 @@ describe('export', () => {
       settings: { lang: 'fr' },
       activeDraftId: 'd_empty',
       drafts: {
-        d_work: po({ id: 'd_work', description: 'Work in progress', copiedFrom: { kind: 'talentia', label: 'PO 90100', headerOnly: true } }),
+        d_work: po({ id: 'd_work', description: 'Work in progress', copiedFrom: { kind: 'talentia', label: 'PO 90100', headerOnly: true, asRead: true } }),
         d_empty: { ...newDraft({ company: '999001' }), id: 'd_empty' },
         d_sent: po({ id: 'd_sent' }),
         d_locked: po({ id: 'd_locked', description: 'Locked' }),
@@ -97,7 +97,7 @@ describe('export', () => {
       assert.ok(!text.includes(leak), leak);
     }
     assert.deepEqual(file.drafts.map((d) => d.id), ['d_work'], 'no empty draft, no sent or locked one');
-    assert.deepEqual(file.drafts[0].copiedFrom, { kind: 'talentia', label: 'PO 90100', headerOnly: true });
+    assert.deepEqual(file.drafts[0].copiedFrom, { kind: 'talentia', label: 'PO 90100', headerOnly: true, asRead: true });
     assert.deepEqual(file.drafts[0].purchaseOrder.supplier, { code: 'SUP-TEST-1', label: 'NORTHWIND IT' });
     assert.deepEqual([file.drafts[0].purchaseOrder.company, file.drafts[0].purchaseOrder.expectedDeliveryDate], ['999001', '2026-12-01']);
     assert.deepEqual(file.sentPurchaseOrders.map((e) => [e.id, e.poNumber, e.phase, e.reason]),
