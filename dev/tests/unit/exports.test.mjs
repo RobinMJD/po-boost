@@ -323,6 +323,10 @@ describe('month-end closing pack (1.66)', () => {
     // A month's end counts its last day: a December PO of 3,100 expects all of it on the 31st.
     const lastDay = accrualsIn([fact('14', { amount: 3100, approvedOn: '2026-12-01' })], null, '2026-12', { '999001|14': { start: '2026-12-01', end: '2026-12-31' } });
     assert.equal(lastDay.total, 3100);
+    // Locked by its last receipt: nothing left to accrue from that month on; before it, or still open, accrued.
+    const locked = (extra, ym = '2026-10') => accrualsIn([fact('15', { amount: 10000, received: 3000, approvedOn: '2026-06-01', lastReceipt: '2026-10-05', blocked: true, ...extra })],
+      null, ym, { '999001|15': { start: '2026-06-01', end: '2026-12-31' } }).pos.length;
+    assert.deepEqual([locked({ status: '3' }), locked({ status: '3' }, '2026-09'), locked({ status: '2' })], [0, 1, 1]);
     const ahead = accrualsIn([fact('10', { amount: 1000, received: 900, approvedOn: '2026-06-01', lastReceipt: '2026-10-01' })], null, '2026-10', { '999001|10': { start: '2026-06-01', end: '2026-12-31' } });
     assert.equal(ahead.pos[0].accrual, 0, 'received ahead of time: nothing to accrue');
     const closing = (closedOn) => accrualsIn([fact('12', { amount: 1200, received: 0, approvedOn: '2026-01-01', closed: true, closedOn })], null, '2026-10', {}).pos.length;

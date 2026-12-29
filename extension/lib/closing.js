@@ -100,6 +100,8 @@ export function accrualsIn(facts, rm, ym, periods = {}) {
   for (const f of facts) {
     // Closed after the month's end: still open at its end, so still accrued.
     if (!approved(f) || (f.closed && (!f.closedOn || f.closedOn <= end))) continue;
+    // Locked by its last receipt by the month's end: nothing more can be received on it.
+    if (f.state === 'completed' && f.blocked && !f.closed && f.released > 0 && f.lastReceipt && f.lastReceipt <= end) continue;
     if (!(f.approvedOn || f.date) || (f.approvedOn || f.date) > end) continue;
     const at = receivedAt(f, rm?.pos?.[f.key], ym);
     const received = at ?? f.received;
