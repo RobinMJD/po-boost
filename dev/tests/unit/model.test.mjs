@@ -2,7 +2,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  validateDraft, blockingIssues, fingerprint, findPossibleDuplicates, draftTotal, draftSignature, isEmptyDraft, cloneAsNewDraft, newDraft, settleDraftDate, settleDraftDates, newLine, LIMITS,
+  validateDraft, blockingIssues, fingerprint, findPossibleDuplicates, draftTotal, draftSignature, isEmptyDraft, cloneAsNewDraft, newDraft, settleDraftDate, newLine, LIMITS,
   lineReference, referenceToSend, withBudgetYears, currentYear,
 } from '../../../extension/lib/model.js';
 import { formatTalentiaNumber, fmtMoney, fmtQty, parseUserNumber, isoToFr, frToIso, isoToDash, isValidIso, lineTotal } from '../../../extension/lib/format.js';
@@ -258,10 +258,6 @@ describe('validateDraft', () => {
     assert.equal(settleDraftDate(chosen), chosen, 'that day then picked by the user stays');
     assert.equal(settleDraftDate({ ...old, realizationDate: '2026-11-21' }).realizationDate, '2026-11-21', 'any other date is the user\'s');
     assert.equal(settleDraftDate(old, { sent: true }).realizationDate, '2026-11-20', 'as sent');
-
-    const all = settleDraftDates({ a: old, b: old, c: chosen }, new Set(['b']));
-    assert.deepEqual(['a', 'b', 'c'].map((id) => all[id].realizationDate), ['', '2026-11-20', '2026-11-20']);
-    assert.equal(settleDraftDates(all), all, 'nothing left to do: nothing written');
   });
 
   it('requires a company and at least one line', () => {

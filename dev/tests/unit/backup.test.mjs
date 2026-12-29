@@ -149,14 +149,15 @@ describe('export', () => {
 describe('import', () => {
   it('brings a draft back with the date its user chose, and no other (1.97)', () => {
     const createdAt = new Date(2026, 10, 20, 12).getTime();
-    const dateFrom = (appVersion, realizationDate) => {
-      const { file } = buildBackup({ drafts: { d_1: po({ id: 'd_1', createdAt, realizationDate }) } }, { appVersion, now: NOW });
+    const dateFrom = (appVersion, realizationDate, dateOwn) => {
+      const { file } = buildBackup({ drafts: { d_1: po({ id: 'd_1', createdAt, realizationDate, dateOwn }) } }, { appVersion, now: NOW });
       return planImport(roundTrip(file), {}, { now: NOW, unlocked: true }).drafts.add[0].realizationDate;
     };
     assert.equal(dateFrom('1.97.0', ''), '', 'none chosen: none made up');
     assert.equal(dateFrom('1.96.0', '2026-11-20'), '', 'its creation day was the default before 1.97');
     assert.equal(dateFrom('1.96.0', '2026-12-01'), '2026-12-01');
-    assert.equal(dateFrom('1.97.0', '2026-11-20'), '2026-11-20', 'chosen since');
+    assert.equal(dateFrom('1.97.0', '2026-11-20', true), '2026-11-20', 'chosen since');
+    assert.equal(dateFrom('1.98.0', '2026-11-20'), '', 'kept as it was begun, not opened since');
   });
 
   it('brings a backup back as it was, with codes only', () => {

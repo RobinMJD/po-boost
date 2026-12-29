@@ -283,8 +283,9 @@ export function buildBackup(stored, { appVersion = '', language = 'en', now = Da
   if (access && accessProblem(access)) throw new Error('buildBackup: the access to the settings is not encrypted');
   const history = arr(stored[KEYS.history]).filter((e) => isObj(e));
   const sent = sentDraftIds(stored);
+  // As opened: a draft begun before 1.97 and not changed since keeps no date nobody chose.
   const drafts = Object.values(mapOf(stored[KEYS.drafts]))
-    .filter((d) => isObj(d) && !sent.has(d.id) && !isEmptyDraft(d))
+    .filter((d) => isObj(d) && !sent.has(d.id) && !isEmptyDraft(d)).map((d) => settleDraftDate(d))
     .sort((a, b) => (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0))
     .map((d) => {
       const copiedFrom = copiedFromOut(d.copiedFrom);

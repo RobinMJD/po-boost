@@ -1361,41 +1361,93 @@ test('a page left never writes its draft back: a PO used as a starting point sta
   }
 });
 
-test('drafts begun before 1.97 lose the date they started with, once; any other date stays', async () => {
+test('drafts begun before 1.97 open without the date they started with, any other date stays; opening writes none of them', async () => {
   const today = localDay();
-  const kept = await app.evaluate(async (day) => {
-    const { drafts = {} } = await chrome.storage.local.get('drafts');
+  const before = await app.evaluate(async (day) => {
+    const { drafts = {}, activeDraftId } = await chrome.storage.local.get(['drafts', 'activeDraftId']);
     const { dateOwn, ...draft } = { ...window.__poBoost.draft, description: 'E2E old draft', createdAt: Date.now(), realizationDate: day };
-    await chrome.storage.local.set({ drafts: { ...drafts, d_old: { ...draft, id: 'd_old' }, d_dated: { ...draft, id: 'd_dated', realizationDate: '2027-03-31' } } });
-    return dateOwn;
+    const added = { d_old: { ...draft, id: 'd_old' }, d_dated: { ...draft, id: 'd_dated', realizationDate: '2027-03-31' } };
+    await chrome.storage.local.set({ drafts: { ...drafts, ...added } });
+    return { added, dateOwn, activeDraftId };
   }, today);
-  assert.equal(kept, true, 'a draft of this version is marked');
-  const dates = () => app.evaluate(async () => {
-    const { drafts } = await chrome.storage.local.get('drafts');
-    return ['d_old', 'd_dated'].map((id) => drafts[id].realizationDate);
-  });
-  const start = async () => {
+  assert.equal(before.dateOwn, true, 'a draft of this version is marked');
+  // As the draft being edited, at start: its date in the page, and what is stored then.
+  const start = async (id) => {
+    await app.evaluate((activeDraftId) => chrome.storage.local.set({ activeDraftId }), id);
     const page = await context.newPage();
     await page.goto(`chrome-extension://${extId}/app.html#home`);
     await page.waitForSelector('[data-testid="session-pill"]');
+    const date = await page.evaluate(() => window.__poBoost.draft.realizationDate);
     await page.close();
+    return date;
   };
-  await start();
-  assert.deepEqual(await dates(), ['', '2027-03-31']);
+  assert.deepEqual([await start('d_old'), await start('d_dated')], ['', '2027-03-31']);
+  // Written by nobody: the sync would take it for a change newer than another computer's.
+  const { d_old, d_dated } = await app.evaluate(async () => (await chrome.storage.local.get('drafts')).drafts);
+  assert.deepEqual({ d_old, d_dated }, before.added);
   // That very day, picked by the user since: theirs, at the next start too.
-  await app.evaluate(async (day) => {
-    const { drafts } = await chrome.storage.local.get('drafts');
-    drafts.d_old.realizationDate = day;
-    await chrome.storage.local.set({ drafts });
-  }, today);
-  await start();
-  assert.deepEqual(await dates(), [today, '2027-03-31']);
   await app.evaluate(async () => {
+    const { drafts } = await chrome.storage.local.get('drafts');
+    drafts.d_old.dateOwn = true;
+    await chrome.storage.local.set({ drafts });
+  });
+  assert.equal(await start('d_old'), today);
+  await app.evaluate(async (activeDraftId) => {
     const { drafts } = await chrome.storage.local.get('drafts');
     delete drafts.d_old;
     delete drafts.d_dated;
-    await chrome.storage.local.set({ drafts });
+    await chrome.storage.local.set({ drafts, activeDraftId });
+  }, before.activeDraftId);
+  await app.bringToFront();
+});
+
+test('the same draft in two tabs: changed or deleted in one, closing the other never brings the old one back', async () => {
+  await closeDialogs(app);
+  const id = await app.evaluate(async () => (await window.__poBoost.startNewDraft(null, { notifyKept: false })).id);
+  const stored = () => app.evaluate(async (d) => (await chrome.storage.local.get('drafts')).drafts[d]?.description ?? null, id);
+  await app.evaluate(() => { location.hash = '#home'; });
+  const open = async () => {
+    const page = await context.newPage();
+    await page.goto(`chrome-extension://${extId}/app.html#new?step=order`);
+    await page.getByTestId('description').waitFor();
+    return page;
+  };
+  const [one, two] = [await open(), await open()];
+  await one.getByTestId('description').fill('TEST-TABS - first');
+  await waitUntil(two, () => window.__poBoost.draft.description === 'TEST-TABS - first' && document.querySelector('[data-testid="description"]').value === 'TEST-TABS - first');
+  // Closed right after typing: what was typed is saved on the way out.
+  await one.getByTestId('description').fill('TEST-TABS - second');
+  await one.close({ runBeforeUnload: true });
+  await waitUntil(app, async (d) => (await chrome.storage.local.get('drafts')).drafts[d]?.description === 'TEST-TABS - second', id);
+  await two.close({ runBeforeUnload: true });
+  await app.waitForTimeout(500);
+  assert.equal(await stored(), 'TEST-TABS - second');
+
+  const three = await open();
+  await app.evaluate((d) => window.__poBoost.deleteDraft(d), id);
+  await three.close({ runBeforeUnload: true });
+  await app.waitForTimeout(500);
+  assert.equal(await stored(), null, 'deleted, then back');
+
+  // Typed in after that: kept as another draft, and said.
+  const id2 = await app.evaluate(async () => {
+    const { id } = await window.__poBoost.startNewDraft(null, { notifyKept: false });
+    await window.__poBoost.setActiveDraft({ ...window.__poBoost.draft, description: 'TEST-TABS - third' });
+    return id;
   });
+  const four = await open();
+  await app.evaluate((d) => window.__poBoost.deleteDraft(d), id2);
+  await four.getByTestId('description').fill('TEST-TABS - fourth');
+  await four.getByText('kept as a new draft').waitFor();
+  assert.equal(await four.getByTestId('description').inputValue(), 'TEST-TABS - fourth');
+  const other = await four.evaluate(() => window.__poBoost.draft.id);
+  assert.equal(await app.evaluate(async (d) => (await chrome.storage.local.get('drafts')).drafts[d] === undefined, id2), true, 'the one deleted stays so');
+  assert.equal(await app.evaluate(async (d) => (await chrome.storage.local.get('drafts')).drafts[d]?.description, other), 'TEST-TABS - fourth');
+  await four.close();
+  await app.evaluate(async (d) => {
+    await window.__poBoost.startNewDraft(null, { notifyKept: false });
+    await window.__poBoost.deleteDraft(d);
+  }, other);
   await app.bringToFront();
 });
 

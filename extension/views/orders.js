@@ -1404,6 +1404,7 @@ export function renderOrders(ctx, root) {
       const text = !sent ? t('or.deleteConfirm') : sent.poNumber ? t('or.deleteSentConfirm', { po: sent.poNumber }) : t('or.deleteSentUnknownConfirm');
       if (!(await confirmDialog({ title: t('or.delete'), text, confirmLabel: t('or.delete'), danger: true }))) return;
       await ctx.deleteDraft(d.id);
+      if (ctx.draft?.id === d.id) await ctx.startNewDraft(null, { notifyKept: false });
       if (!sent) await store.forgetJournal(d.id, UNSAFE_TO_RESEND);
       await renderAll();
     };
