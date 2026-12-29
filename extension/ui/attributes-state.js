@@ -3,7 +3,7 @@
 // here for what draws a row without its page's context (columns, filters), as ui/budgets-state.js does.
 import { t, getLanguage } from '../lib/i18n.js';
 import { valueNode } from './period.js';
-import { nameIn, shownValue, sortValue, splitValues, personIn } from '../lib/attribute-defs.js';
+import { nameIn, shownValue, sortValue, splitValues, joinValues, personIn } from '../lib/attribute-defs.js';
 import { showAttributeColumns } from '../lib/stages.js';
 import { isOn } from '../lib/features.js';
 
@@ -74,7 +74,10 @@ export function attributeExport(order, key) {
   if (unknownAttribute(x)) return unknownText(x);
   const kind = attributeDef(key)?.kind;
   if (!x.value) return '';
-  return kind === 'number' ? Number(x.value) : kind === 'date' || kind === 'period' ? x.value : attributeText(key, x.value);
+  if (kind === 'number') return Number(x.value);
+  if (kind === 'date' || kind === 'period' || kind === 'person') return x.value;
+  // Several values as the import reads them: apart with ';'.
+  return kind === 'list' ? joinValues(splitValues(x.value).map((v) => attributeText(key, v))) : attributeText(key, x.value);
 }
 
 // Among `orders`: those whose attributes Talentia can be asked for and are not known, and those it cannot be asked for (it

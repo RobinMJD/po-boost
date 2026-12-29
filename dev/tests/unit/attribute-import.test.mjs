@@ -8,6 +8,7 @@ import { buildCsv } from '../../../extension/lib/csv.js';
 import { buildXlsx } from '../../../extension/lib/xlsx.js';
 import { readXlsxRows } from '../../../extension/lib/xlsx-read.js';
 import { t, setLanguage } from '../../../extension/lib/i18n.js';
+import { syncAttributes, attributeExport } from '../../../extension/ui/attributes-state.js';
 
 globalThis.document ??= { documentElement: {} };
 const translate = (lang, key) => { setLanguage(lang); return t(key); };
@@ -63,6 +64,28 @@ describe('importing attributes', () => {
     // A month typed in Excel in a cell of its own: that month's first day, as a number.
     const typed = back(table(['PO', 'Period'], ['90001', '46327'], ['90002', '46328']));
     assert.deepEqual([typed.rows.map((r) => r.value), typed.skipped.map((s) => s.reason)], [['2026 Nov'], ['value']]);
+  });
+
+  it('takes back its own export of each kind with nothing changed', async () => {
+    const defs = attributesOf({ list: [
+      { key: 'team', name: { en: 'Team', fr: 'Équipe' }, kind: 'list', values: ['Team Alpha', { value: 'Support', fr: 'Assistance' }], multiple: true },
+      { key: 'owner', name: { en: 'Owner', fr: 'Responsable' }, kind: 'person' },
+      { key: 'seats', name: { en: 'Seats', fr: 'Places' }, kind: 'number' },
+      { key: 'signed', name: { en: 'Signed', fr: 'Signé' }, kind: 'yesno' },
+      { key: 'renewal', name: { en: 'Renewal', fr: 'Renouvellement' }, kind: 'period' },
+      { key: 'due', name: { en: 'Due', fr: 'Échéance' }, kind: 'date' },
+    ] }, []).list;
+    const values = { team: 'Team Alpha; Support', owner: 'Jane EXAMPLE (jexample)', seats: '1234.5', signed: 'yes', renewal: '2026 Q4', due: '2027-01-31' };
+    syncAttributes({ settings: {}, attributes: { defs, of: () => ({ state: 'ok', entries: Object.entries(values).map(([key, value]) => ({ key, value })) }) } });
+    for (const lang of ['en', 'fr']) {
+      setLanguage(lang);
+      const cells = ['90001', ...defs.map((d) => String(attributeExport(ORDERS[0], d.key)))];
+      const tbl = table(['PO', ...defs.map((d) => d.name[lang])], cells);
+      const out = planAttributes(tbl, guessAttributeMapping(tbl, defs), defs, { find });
+      assert.deepEqual(out.skipped, [], lang);
+      assert.deepEqual(Object.fromEntries(out.rows.map((r) => [r.key, r.value])), values, lang);
+    }
+    setLanguage('en');
   });
 
   it('never takes "not read yet" or "not verified" of its own export for a value', () => {
