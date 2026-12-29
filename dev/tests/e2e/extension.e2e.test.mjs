@@ -1689,7 +1689,7 @@ test('templates: a shared file adds each template once, numbered when its name i
   await input.setInputFiles(jsonFile('E2E share - Licenses 2026-2027_2026-11-27.json', theirs));
   await dialog.waitFor();
   assert.deepEqual(await dialog.getByTestId('import-template').evaluateAll((els) => els.map((e) => e.dataset.status)), ['new', 'new', 'repeat']);
-  assert.match(await dialog.getByTestId('import-renamed').innerText(), /E2E share: Licences 2026\/2027 \(2\)/);
+  assert.match(await dialog.getByTestId('import-renamed').innerText(), /E2E share: Licenses 2026\/2027 \(2\)/);
   assert.match(await dialog.getByTestId('import-source').innerText(), /Shared templates|Modèles partagés/);
   assert.deepEqual(await auditUi(app), [], 'import dialog');
   await shot(app, '28-import-templates');
@@ -3343,7 +3343,7 @@ test('a PO\'s receipts on its page: the latest one canceled (Talentia takes back
   await receipts.getByTestId('rh-cancelled').waitFor({ timeout: 20000 });
   assert.match(await app.locator('.toasts .toast', { hasText: 'Receipt canceled' }).innerText(), /Receipt canceled: €1,440\.00 taken back from PO 97301\. Received in all: €1,440\.00; its latest receipt is now the one of .*, by adam\./);
   // Talentia's history is read again after the cancellation; until it comes, the one shown before stays (by design).
-  const afterCancel = [`${today}:canceled`, `${oldDay}:booked`];
+  const afterCancel = [`${today}:cancelled`, `${oldDay}:booked`];
   await app.waitForFunction((want) => JSON.stringify([...document.querySelectorAll('[data-testid="po-receipts"] [data-testid="rh-row"]')]
     .map((e) => `${e.dataset.day}:${e.dataset.state}`)) === want, JSON.stringify(afterCancel), { timeout: 10000 }).catch(() => {});
   assert.deepEqual(await rows(), afterCancel);
