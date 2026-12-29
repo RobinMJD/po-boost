@@ -145,14 +145,17 @@ export function poPaymentsBlock(ctx, order, { onChange = () => {} } = {}) {
   return {
     el,
     chipOf(invoiceNumber) {
-      const { rows } = payments.state;
+      const { rows, status } = payments.state;
       if (!rows || !companies) return null;
       const key = String(invoiceNumber || '').trim().toLocaleLowerCase();
       const found = mine().filter((r) => r.number.trim().toLocaleLowerCase() === key);
       if (!key || !found.length) return h('div', { class: 'sub', 'data-testid': 'pay-not-listed' }, t('pay.notListed'));
       const today = todayIso();
       const states = new Map(found.map((r) => [stateText(invoiceState(r, today)), invoiceState(r, today)]));
+      // Not read now: each chip says when it was.
+      const readAt = status === 'ok' ? null : Math.min(...found.map((r) => r.readAt || 0));
       return h('div', { class: 'pay-chips' }, ...[...states.values()].map(stateChip),
+        readAt ? h('span', { class: 'sub', 'data-testid': 'pay-as-of' }, t('pay.asOf', { date: todayIso(new Date(readAt)) })) : null,
         found.some((r) => match(r) === 'unsure') ? h('span', { class: 'sub', 'data-testid': 'pay-uncertain-chip' }, t('pay.uncertain.short')) : null);
     },
     dispose() {

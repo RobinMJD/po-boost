@@ -130,6 +130,18 @@ test('invoice payments: off until turned on, then on the PO, the invoices page a
     await block.scrollIntoViewIfNeeded();
     await shot(app, 'pay-po-fr');
     await app.keyboard.press('Escape');
+    // Signed out of VDoc: the chips by the receipts' invoices come from the saved copy, and say its date.
+    mock.expire('vdoc');
+    await app.evaluate(() => chrome.storage.session.remove('vdocInvoices'));
+    await app.reload();
+    await connected(app);
+    await id('nav-orders').click();
+    await row.getByTestId('po-open').click();
+    await id('po-payments').getByTestId('pay-signed-out').waitFor({ timeout: 20000 });
+    await id('pd-tab-receipts').click();
+    await id('pay-as-of').first().waitFor({ timeout: 20000 });
+    assert.match(await id('pay-as-of').first().innerText(), /\d{4}-\d{2}-\d{2}$/);
+    await app.keyboard.press('Escape');
     await app.goto(app.url().replace(/#.*$/, '#settings?tab=features'));
     await options.waitFor();
     await options.scrollIntoViewIfNeeded();
