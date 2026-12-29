@@ -1362,24 +1362,29 @@ answerUpdateAsks({
 (async function boot() {
   // The data this tab reads from now on: a reset elsewhere is then seen (showDataReset), and stale writes refused.
   await store.adoptGeneration();
-  store.compact().catch(() => {});
-  ctx.settings = await store.get(store.KEYS.settings, { lang: navigator.language?.startsWith('fr') ? 'fr' : 'en' });
-  ctx.receiptMonths = receiptMonthsOf(await store.get(store.KEYS.receiptMonths, null));
-  ctx.periods = await store.get(store.KEYS.periods, {});
-  ctx.receiptLocks = locksOf(await store.get(store.KEYS.receiptLocks, {}));
-  ctx.poUnits = unitsMapOf(await store.get(store.KEYS.poUnits, {}));
-  ctx.poRates = ratesMapOf(await store.get(store.KEYS.poRates, {}));
-  ctx.poNotes = notesMapOf(await store.get(store.KEYS.poNotes, {}));
-  ctx.people = peopleOf(await store.get(store.KEYS.people, {}));
-  setPeople(ctx.people);
-  ctx.peopleReads = directoryReadsOf(await store.get(store.KEYS.peopleRead, null));
-  ctx.renewHidden = renewHiddenMapOf(await store.get(store.KEYS.renewHidden, {}));
   // The demo's sample receipt plan (1.69), for its companion: once per demo, for this month's POs.
   if (DEMO?.plan && (await store.get(store.KEYS.companionPlan, undefined)) === undefined) await store.set(store.KEYS.companionPlan, DEMO.plan).catch(() => {});
-  ctx.companionPlan = await store.get(store.KEYS.companionPlan, null);
+  const { KEYS } = store;
+  const kept = await store.getMany({
+    [KEYS.settings]: { lang: navigator.language?.startsWith('fr') ? 'fr' : 'en' }, [KEYS.receiptMonths]: null, [KEYS.periods]: {}, [KEYS.receiptLocks]: {},
+    [KEYS.poUnits]: {}, [KEYS.poRates]: {}, [KEYS.poNotes]: {}, [KEYS.people]: {}, [KEYS.peopleRead]: null, [KEYS.renewHidden]: {},
+    [KEYS.companionPlan]: null, [KEYS.companyChoices]: null,
+  });
+  ctx.settings = kept[KEYS.settings];
+  ctx.receiptMonths = receiptMonthsOf(kept[KEYS.receiptMonths]);
+  ctx.periods = kept[KEYS.periods];
+  ctx.receiptLocks = locksOf(kept[KEYS.receiptLocks]);
+  ctx.poUnits = unitsMapOf(kept[KEYS.poUnits]);
+  ctx.poRates = ratesMapOf(kept[KEYS.poRates]);
+  ctx.poNotes = notesMapOf(kept[KEYS.poNotes]);
+  ctx.people = peopleOf(kept[KEYS.people]);
+  setPeople(ctx.people);
+  ctx.peopleReads = directoryReadsOf(kept[KEYS.peopleRead]);
+  ctx.renewHidden = renewHiddenMapOf(kept[KEYS.renewHidden]);
+  ctx.companionPlan = kept[KEYS.companionPlan];
   // A closed month received anyway (1.90) is for its own review only, never a later load's.
   if (ctx.companionPlan?.override) ctx.companionPlan = null;
-  const keptChoices = await store.get(store.KEYS.companyChoices, null);
+  const keptChoices = kept[KEYS.companyChoices];
   ctx.keptCompanyChoices = keptChoices?.origin === CONFIG.baseUrl && Array.isArray(keptChoices.list) ? keptChoices.list : [];
   await ctx.ownership.load().catch(() => {});
   // What earlier versions left waiting without saying for which Talentia (1.98, lib/waiting.js).
@@ -1402,6 +1407,12 @@ answerUpdateAsks({
   ctx.route = routeFromHash();
   renderChrome();
   renderRoute();
+  // Old data cleaned up once the first screen is up: it reads everything kept, which delayed it (1.100).
+  setTimeout(() => {
+    const cleanUp = () => { if (!ctx.stale) store.compact().catch(() => {}); };
+    if (globalThis.requestIdleCallback) requestIdleCallback(cleanUp, { timeout: 10000 });
+    else cleanUp();
+  }, 3000);
   window.addEventListener('hashchange', renderRoute);
   // The first start (also the first after the update that brought views): Simplified or Advanced, asked once.
   if (!hasChosenView(ctx.settings)) welcome = openWelcome(ctx);

@@ -193,6 +193,15 @@ export async function get(key, fallback) {
   return res[key] === undefined ? fallback : res[key];
 }
 
+// Several keys in one read ({ key: its default }), each as get() gives it.
+export async function getMany(defaults) {
+  const keys = Object.keys(defaults).filter((key) => key !== KEYS.ledger);
+  const res = await area().get(keys);
+  const out = Object.fromEntries(keys.map((key) => [key, res[key] === undefined ? defaults[key] : res[key]]));
+  if (Object.prototype.hasOwnProperty.call(defaults, KEYS.ledger)) out[KEYS.ledger] = await get(KEYS.ledger, defaults[KEYS.ledger]);
+  return out;
+}
+
 // Cross-tab mutual exclusion (Web Locks); runs `fn` directly where the API does not exist (Node tests).
 function withLock(name, fn, options) {
   const locks = globalThis.navigator?.locks;

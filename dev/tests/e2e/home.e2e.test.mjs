@@ -414,3 +414,34 @@ test('drafts: the one being filled in is counted and listed everywhere, opens as
   await app.getByTestId('start-blank').waitFor();
   assert.equal(await app.getByTestId('start-continue').count(), 0);
 });
+
+test('a start (1.100): the old data is cleaned up once, after the first screen; what is saved meanwhile is kept', async () => {
+  // When the clean-up reads everything it looks after, against when the menu was drawn.
+  await app.addInitScript(() => {
+    const local = globalThis.chrome?.storage?.local;
+    if (!local) return;
+    const get = local.get.bind(local);
+    window.__cleanUps = [];
+    window.__drawn = 0;
+    local.get = (keys, ...rest) => {
+      if (Array.isArray(keys) && keys.includes('companionExportCache') && keys.includes('listSnapshotFull')) window.__cleanUps.push(performance.now());
+      return get(keys, ...rest);
+    };
+    new MutationObserver((_, observer) => {
+      if (!document.querySelector('[data-testid="nav-orders"]')) return;
+      window.__drawn = performance.now();
+      observer.disconnect();
+    }).observe(document, { childList: true, subtree: true });
+  });
+  await app.reload();
+  await app.getByTestId('nav-orders').waitFor();
+  await app.evaluate(() => chrome.storage.local.set({ poNotes: { '999001|999001': { text: 'Made-up note kept', at: Date.now() } } }));
+  await until(async () => (await app.evaluate(() => window.__cleanUps.length)) > 0, { what: 'the clean-up', timeout: 30000 });
+  await app.waitForTimeout(1000);
+  const { cleanUps, drawn } = await app.evaluate(() => ({ cleanUps: window.__cleanUps, drawn: window.__drawn }));
+  assert.equal(cleanUps.length, 1, 'cleaned up once');
+  assert.ok(drawn > 0 && cleanUps[0] - drawn > 2000, `after the first screen (drawn ${Math.round(drawn)} ms, cleaned ${Math.round(cleanUps[0])} ms)`);
+  const notes = await app.evaluate(async () => (await chrome.storage.local.get('poNotes')).poNotes);
+  assert.equal(notes['999001|999001']?.text, 'Made-up note kept');
+  assert.deepEqual(scriptErrors, []);
+});
