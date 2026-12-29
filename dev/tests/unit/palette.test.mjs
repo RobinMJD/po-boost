@@ -42,6 +42,12 @@ describe('quick search', () => {
     assert.deepEqual(keys(searchPalette(items, 'purchase')), [['page', ['s:closed']], ['action', ['new']]]);
   });
 
+  test('finds “œ” and “ß” typed “oe” and “ss”, as every list does; a number still first', () => {
+    const more = [{ kind: 'po', key: 'o:97001', number: '97001', label: 'PO 97001 · Œuvres d’art', text: 'ACME Straße' }, ...items];
+    for (const q of ['oeuvre', 'strasse', "d'art"]) assert.deepEqual(keys(searchPalette(more, q)), [['po', ['o:97001']]], q);
+    assert.equal(paletteScore(more[0], '97001'), 100);
+  });
+
   test('keeps to each group\'s limit', () => {
     const many = Array.from({ length: 20 }, (_, i) => ({ kind: 'po', key: `o:${i}`, number: String(97000 + i), label: `PO ${97000 + i} · Item` }));
     assert.equal(searchPalette(many, 'item')[0].items.length, 8);

@@ -1,6 +1,7 @@
 // What PO Boost's popup on a service's tab says (1.76, popup.js), without UI: whom it greets, and its one main action from
 // the page's context and the scoped plan PO Boost read: a person's validated days, a PO's, the whole list's, or a calm
 // note when there is nothing to receive (none at all for a page whose context is `none`).
+import { foldText as fold } from './list-search.js';
 
 // The name to greet with: the manifest's first name, else its name (the tracker's own words, plain text).
 export const firstNameOf = (user) => user?.firstName || user?.name || '';
@@ -85,7 +86,6 @@ export const posOfParam = (text) => String(text || '').split(',').map((x) => x.s
 // Whether a PO's words (lowercased) name a person (`name`: the service's, "Alex DURAND"): every family name (a word in
 // capitals), else every word; accents and case aside. Null for a name without words.
 export function personMatch(name) {
-  const fold = (s) => String(s || '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
   const words = plainName(name).split(' ').filter((w) => /\p{L}{2,}/u.test(w));
   if (!words.length) return null;
   const family = words.filter((w) => w === w.toUpperCase() && /\p{Lu}/u.test(w));

@@ -17,6 +17,7 @@ import { collectAccess } from '../lib/backup-access.js';
 import { CSV_SEPARATORS } from '../lib/backup-settings.js';
 import { pageNow } from '../ui/page-choices.js';
 import { linkPolicy, letGoUnused } from '../ui/org-links.js';
+import { foldText } from '../lib/list-search.js';
 import { INSECURE } from '../org.js';
 import { GROUPS, FEATURES, ESSENTIALS, OPT_INS, viewOf, featuresOff, featuresOn, withFeature, isOn, pageOn, pageOf, hrefOf } from '../lib/features.js';
 import { paymentsReady } from '../ui/payments.js';
@@ -740,7 +741,8 @@ export function renderSettings(ctx, root) {
     h('div', { class: 'page-head' }, h('div', null, h('h1', null, t('st.title')), h('p', null, t('st.subtitle'))), searchBox), tabsEl, ...Object.values(panels));
   root.append(page);
 
-  const foldText = (x) => String(x).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ');
+  // As every list matches (œ as oe, ß as ss), spaces as one.
+  const folded = (x) => foldText(x).replace(/\s+/g, ' ');
   // An element's words as read (a list's options and hidden parts aside, a tip's text included).
   const wordsOf = (el) => {
     let out = '';
@@ -748,7 +750,7 @@ export function renderSettings(ctx, root) {
       acceptNode: (n) => (n.parentElement?.closest('.lf, script, style, .search-skip') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
     });
     while (walker.nextNode()) out += ` ${walker.currentNode.nodeValue}`;
-    return foldText(out);
+    return folded(out);
   };
   const ROWS = '.st-row, .pref-check, .feature-opt, .view-opt, .kv > .k, .svc, .alert-row, .rn-hidden-row, .shortcuts dd, .bk-list li';
   function clearSearch() {
@@ -757,7 +759,7 @@ export function renderSettings(ctx, root) {
     searchInput.focus();
   }
   function applySearch() {
-    const q = foldText(searchInput.value.trim());
+    const q = folded(searchInput.value.trim());
     for (const el of page.querySelectorAll('.search-hit, .search-out, .search-show')) el.classList.remove('search-hit', 'search-out', 'search-show');
     page.classList.toggle('searching', !!q);
     const counts = {};

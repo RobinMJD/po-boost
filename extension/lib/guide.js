@@ -5,6 +5,7 @@ import * as EN from './guide-en.js';
 import * as FR from './guide-fr.js';
 import { effectiveOf } from './org-defaults.js';
 import { fyLastMonth } from './receipt-months.js';
+import { foldText as fold } from './list-search.js';
 
 const BY_LANG = { en: EN, fr: FR };
 export const contentOf = (lang) => BY_LANG[lang] || EN;
@@ -86,7 +87,6 @@ export function blockTexts(block) {
 
 // The sections whose words hold every word of `query` (accents and case aside): [{ chapter, section }].
 export function searchGuide(content, query, facts = {}) {
-  const fold = (s) => String(s).normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
   const words = fold(query).split(/\s+/).filter((w) => w.length >= 2);
   if (!words.length) return null;
   const out = [];

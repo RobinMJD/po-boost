@@ -3,11 +3,11 @@
 // first, in groups. An item: { kind, key, label, text?, number?, idle? }: `text` more words it is found by; `number` a
 // PO's (a number typed finds it first); `idle` offered before anything is typed.
 
+import { foldText as fold } from './list-search.js';
+
 // 'entity' (1.66): suppliers and departments, each opening its page.
 export const PALETTE_GROUPS = Object.freeze(['action', 'po', 'entity', 'draft', 'page']);
 export const PALETTE_LIMITS = Object.freeze({ action: 5, po: 8, entity: 6, draft: 4, page: 8 });
-
-const fold = (s) => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 
 // How well `item` matches `query`: 0 not at all; a PO by its number first (exact, then the start of it), then a name
 // starting with what is typed, a word of it starting so, then anything holding every word typed.
