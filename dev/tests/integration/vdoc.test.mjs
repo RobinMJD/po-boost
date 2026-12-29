@@ -396,6 +396,7 @@ describe('VdocService', () => {
       const org = mockOrganization(mock.url, { invoices: true }).vdoc;
       setVdocSettings(org);
       const vdoc = service();
+      vdoc.state.user = 'Ada Example';
       const from = mock.state.requests.length;
       const [read, window] = await Promise.all([vdoc.readPayments(), vdoc.details('96002')]);
       assert.equal(window.found, true);
@@ -416,6 +417,10 @@ describe('VdocService', () => {
         return new Response(JSON.stringify({ ...await res.json(), rows: [] }), { status: 200, headers: { 'content-type': 'application/json' } });
       } });
       assert.equal((await emptied.details('96002')).found, true);
+      // A shared browser profile: another account does not get these.
+      const other = service();
+      other.state.user = 'Bob Example';
+      assert.equal(await other.savedPayments(), null);
       setVdocSettings({ ...org, invoices: { ...org.invoices, table: 'Unknown' } });
       assert.equal((await service().readPayments()).status, 'unavailable');
       assert.equal(await service().savedPayments(), null, 'another table: its rows are not these');

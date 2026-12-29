@@ -458,7 +458,11 @@ export class VdocService extends EventTarget {
     if (this.kept) await this.kept.set({ key: entry.key, at, pages: [...pages], rows, partial }).catch(() => {});
     // A list that did not give all its rows never replaces what was read before.
     if (rows && this.ledger && !partial) {
-      await this.ledger.update((saved) => mergePayments(saved, rows, at, this.paymentsTable(source))).catch(() => {});
+      await this.ledger.update((saved) => {
+        const mine = this.ownPayments(saved);
+        const user = this.state.user || mine?.user;
+        return { ...mergePayments(mine, rows, at, this.paymentsTable(source)), ...(user ? { user } : {}) };
+      }).catch(() => {});
     }
     return { pages, rows, partial, at };
   }
@@ -476,11 +480,16 @@ export class VdocService extends EventTarget {
     return JSON.stringify([this.origin, scope, table]);
   }
 
+  // Saved invoices read by another VDoc account (a browser profile can be shared) are not this one's.
+  ownPayments(saved) {
+    return saved?.user && this.state.user && !samePerson(saved.user, this.state.user) ? null : saved;
+  }
+
   // The invoices read before, kept on this device: { readAt, rows } (see savedRows), or null. No request to VDoc.
   async savedPayments() {
     const source = vdocInvoices();
     if (!source?.payments || !this.ledger) return null;
-    const saved = await this.ledger.get().catch(() => null);
+    const saved = this.ownPayments(await this.ledger.get().catch(() => null));
     return saved?.table === this.paymentsTable(source) ? { readAt: saved.readAt, rows: savedRows(saved) } : null;
   }
 
@@ -497,7 +506,7 @@ export class VdocService extends EventTarget {
     } catch (err) {
       return this.failure(err);
     }
-    const saved = await this.ledger?.get().catch(() => null);
+    const saved = this.ownPayments(await this.ledger?.get().catch(() => null));
     const merged = mergePayments(saved, data.rows, data.at, this.paymentsTable(source), { partial: !!data.partial });
     return { status: 'ok', readAt: merged.readAt, rows: savedRows(merged), ...(data.partial ? { partial: data.partial } : {}) };
   }
