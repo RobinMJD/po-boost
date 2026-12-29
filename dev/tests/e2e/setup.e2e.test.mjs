@@ -65,6 +65,30 @@ test('a link and key synced from the user\'s other computer are shown, never app
   await card.waitFor({ state: 'detached' });
 });
 
+test('a synced link that served signed files gives nothing unsigned on a new computer (1.99)', async () => {
+  const setup = app.getByTestId('setup');
+  await setup.waitFor();
+  // The account, its permission and the two answers, which a test browser cannot give.
+  await app.evaluate(() => {
+    Object.defineProperty(navigator, 'userAgent', { configurable: true, get: () => 'Chrome/139 Edg/139' });
+    chrome.permissions.request = async () => true;
+    chrome.permissions.contains = async () => true;
+    chrome.identity = { getProfileUserInfo: async () => ({ email: 'someone@acme.example', id: '22222222-2222-4222-8222-222222222222' }) };
+    const file = { format: 'po-boost-organization', version: 2, revision: 1, name: 'ACME', talentia: { url: 'https://acme.finance.talentiacloud.com', signInName: 'acme' } };
+    const real = window.fetch.bind(window);
+    window.fetch = async (url, init) => {
+      if (String(url).startsWith('https://login.microsoftonline.com/')) return Response.json({ issuer: 'https://login.microsoftonline.com/11111111-1111-4111-8111-111111111111/v2.0' });
+      return String(url).startsWith('https://settings.example.test/') ? Response.json(file) : real(url, init);
+    };
+  });
+  const item = { v: 1, url: 'https://settings.example.test/po-boost.json', keys: [], signed: true, tenants: ['11111111-1111-4111-8111-111111111111'], talentia: 'https://acme.finance.talentiacloud.com', name: 'ACME', from: 'Edge · Windows', at: Date.UTC(2026, 11, 1, 9) };
+  await app.evaluate((v) => chrome.storage.sync.set({ 'pbSync.link': v }), item);
+  await setup.getByTestId('setup-synced-use').click();
+  await setup.getByText('no longer encrypted and signed').waitFor();
+  await app.evaluate(() => chrome.storage.sync.remove('pbSync.link'));
+  await app.reload();
+});
+
 test('first start without organization settings: the link first, other ways below it, says what is wrong, shows them, then PO Boost starts with them', async () => {
   const setup = app.getByTestId('setup');
   await setup.waitFor();

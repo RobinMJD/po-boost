@@ -847,6 +847,30 @@ describe('sync: the link and key, on approved work accounts (1.99)', () => {
     assert.ok(linkOf(sync));
     await a.ps.removeCopy();
     assert.deepEqual(sync.data, {});
+    await a.ps.turnOn();
+    assert.ok(linkOf(sync));
+    await a.ps.turnOff();
+    assert.equal(linkOf(sync), undefined, 'sync off here: the link and key go');
+    assert.ok(sync.data[META_KEY], 'the rest of the copy stays');
+  });
+
+  it('a link known to serve signed files stays marked so, whichever computer writes', async () => {
+    const sync = fakeSync();
+    const clock = clockOf();
+    const user = who();
+    const signedHere = settings();
+    signedHere[LINKS_KEY].links[URL1].signed = true;
+    const a = computer(sync, signedHere, clock, 'A', null, { account: user.account });
+    const b = computer(sync, settings({ tenants: [MINE] }, ['key-2']), clock, 'B', null, { account: user.account });
+    await on(a);
+    assert.equal(linkOf(sync).signed, true);
+    clock.t += H;
+    await on(b);
+    assert.equal(linkOf(sync).signed, true);
+    assert.deepEqual(linkOf(sync).keys, ['key-1'], 'B takes A\'s key first');
+    clock.t += H;
+    await b.ps.run('now');
+    assert.equal(linkOf(sync).signed, true);
   });
 
   it('enforced on approved accounts: off elsewhere, the copy kept; a lifted enforcement gives the choice back', async () => {

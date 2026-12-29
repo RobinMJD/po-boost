@@ -459,8 +459,14 @@ export function openSetup({
     if (!(await asked)) return refuse('psync.refused');
     const { state } = await createAccountCheck()(item.tenants);
     if (state !== 'approved') return refuse(`psync.why.${state}`);
+    const read = await readSettingsLink(item.url, { keys: item.keys, asked: Promise.resolve(true) });
+    // As on the other computer: a link that served signed files gives nothing else here.
+    if (item.signed && read.raw && !read.signed) {
+      letGoUnused();
+      return refuse('org.err.unsigned');
+    }
     fromSync = item.url;
-    await linkRead(await readSettingsLink(item.url, { keys: item.keys, asked: Promise.resolve(true) }));
+    await linkRead(read);
   }
 
   // Settings read (a file's or pasted text): their key asked for, else reviewed.

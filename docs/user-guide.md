@@ -595,7 +595,7 @@ When your organization's settings allow it, **Also sync my configuration link an
 
 * The first time, PO Boost asks your browser to let it read your account: your address stays on this computer, only its domain is sent, to Microsoft, to check it belongs to your organization. A personal account, or one of another organization, never syncs the link and key.
 * On a new computer, sign in to Edge with your work account, turn Edge's sync on and open PO Boost: **Settings from your other computer** shows the settings' site and Talentia's address. Nothing is applied until you click **Use them**; your browser then asks you as usual.
-* Turning the option off, or **Delete the synced copy**, removes them. When you sign the profile in to a personal account or another organization, PO Boost removes them from that account's sync.
+* Turning the option off, turning sync off, or **Delete the synced copy**, removes them; a computer where the option is still on sends them again, so turn it off on each. When you sign the profile in to a personal account or another organization, PO Boost removes them from that account's sync at its next check of the account.
 
 Your organization can turn sync and this option on by itself, or lock them: the switch then says **Set by your organization** ([details](organization-settings.md#sync-between-computers-199)).
 

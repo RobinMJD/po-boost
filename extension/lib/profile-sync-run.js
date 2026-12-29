@@ -412,10 +412,12 @@ export function createProfileSync({
     await saveState((s) => ({ on: true, deviceId: s.deviceId || newDeviceId() }));
     await schedule(await readState());
   }
-  // Off here: no more syncs, this computer's ledger forgotten (turned on again, its data counts as it is then).
+  // Off here: no more syncs, this computer's ledger forgotten (turned on again, its data counts as it is then). The link
+  // and key go only with sync on, so they are taken out (a computer still syncing them writes them again).
   async function stopHere(more = {}) {
     await local.updateMany([SYNC_KEYS.state, SYNC_KEYS.ledger], (cur) => ({ [SYNC_KEYS.state]: { ...stateOf(cur[SYNC_KEYS.state]), v: 2, on: false, ...more }, [SYNC_KEYS.ledger]: null }));
     await schedule({ on: false });
+    await removeLink().catch(() => {});
   }
 
   // Turned on: this computer gets its id, its data is stamped as it is now (not as changes), and it syncs at once. What the

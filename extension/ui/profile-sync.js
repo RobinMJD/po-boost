@@ -106,6 +106,7 @@ export function profileSyncCard(ctx, { card, checkRow }) {
       const s = r.status;
       if (on && s.account && s.account !== 'approved') toast(accountWhy(s.account), 'info', 6000);
       else if (el === box) toast(t(on ? 'psync.turnedOn' : 'psync.turnedOff'));
+      else if (!on) toast(t('psync.linkOffDone'), 'info', 6000);
     }, { quiet: true });
     el.addEventListener('change', async (e) => {
       await run(e);
