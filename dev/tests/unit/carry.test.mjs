@@ -24,7 +24,8 @@ const all = (d) => ({ fields: new Set(carriedFields(d)), lines: new Set(carriedL
 describe('what a copy carries over', () => {
   test('only fields, lines and details with a value are offered', () => {
     const d = draft();
-    assert.deepEqual(carriedFields(d), ['company', 'supplier', 'description', 'department', 'nature']);
+    assert.deepEqual(carriedFields(d), ['company', 'supplier', 'description', 'department', 'nature', 'linesSplit']);
+    assert.ok(!carriedFields({ ...d, lines: d.lines.slice(0, 1) }).includes('linesSplit'), 'one line has no reason');
     assert.deepEqual(carriedLines({ ...d, lines: [...d.lines, newLine()] }), [0, 1]);
     assert.deepEqual(carriedDetails(d), ['item', 'reference', 'description', 'quantity', 'unit', 'unitPrice']);
   });
@@ -57,6 +58,21 @@ describe('what a copy carries over', () => {
     assert.deepEqual([out.description, out.department, out.nature, out.supplier.code], ['', null, null, 'SUP-TEST-1']);
     assert.deepEqual([out.lines[0].category, out.lines[0].unit, out.lines[0].quantity, out.lines[0].unitPrice], [null, null, 3, 10]);
     assert.equal(d.department.code, 'TEST-ENTITY', 'the source draft untouched');
+  });
+
+  test('why several lines is chosen like a field, and "one per budget year" goes only with the years', () => {
+    const d = { ...draft(), linesSplit: 'year' };
+    d.lines = d.lines.map((l, i) => ({ ...l, budgetYear: String(2030 + i) }));
+    assert.equal(applyCarry(d, all(d)).linesSplit, 'year');
+    const unticked = all(d);
+    unticked.fields.delete('linesSplit');
+    assert.equal(applyCarry(d, unticked).linesSplit, null);
+    const noYears = all(d);
+    noYears.details.delete('budgetYear');
+    const out = applyCarry(d, noYears);
+    assert.deepEqual([out.linesSplit, out.lines.map((l) => l.budgetYear)], [null, [null, null]]);
+    const resource = { ...d, linesSplit: 'resource' };
+    assert.equal(applyCarry(resource, noYears).linesSplit, 'resource');
   });
 
   test('lines and line details left out', () => {

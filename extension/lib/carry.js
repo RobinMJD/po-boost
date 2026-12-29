@@ -3,7 +3,7 @@
 
 import { newLine } from './model.js';
 
-export const CARRY_FIELDS = ['company', 'supplier', 'description', 'department', 'nature', 'headerNote'];
+export const CARRY_FIELDS = ['company', 'supplier', 'description', 'department', 'nature', 'headerNote', 'linesSplit'];
 export const CARRY_DETAILS = ['item', 'reference', 'description', 'quantity', 'unit', 'unitPrice', 'budgetYear'];
 
 // Talentia's item codes and units come from the nature, natures from the department, and all of them from the company.
@@ -20,7 +20,8 @@ const detailHas = {
   budgetYear: (l) => has(l.budgetYear),
 };
 
-export const carriedFields = (draft) => CARRY_FIELDS.filter((f) => has(draft[f]));
+// Why the PO has several lines is only asked of one with several.
+export const carriedFields = (draft) => CARRY_FIELDS.filter((f) => has(draft[f]) && (f !== 'linesSplit' || (draft.lines?.length || 0) > 1));
 export const carriedLines = (draft) => (draft.lines || []).map((l, i) => i).filter((i) => CARRY_DETAILS.some((d) => detailHas[d](draft.lines[i])));
 export const carriedDetails = (draft) => CARRY_DETAILS.filter((d) => (draft.lines || []).some(detailHas[d]));
 
@@ -32,6 +33,9 @@ export const tickedDetails = (draft) => carriedDetails(draft).filter((d) => d !=
 export function leftOutNeed(draft, id, fields) {
   return (NEEDS[id] || []).find((f) => has(draft[f]) && !fields.has(f)) || '';
 }
+
+// "One line per budget year" goes only with the years: New PO would fill in new ones.
+export const yearsLeftOut = (draft, details) => draft.linesSplit === 'year' && !details.has('budgetYear') && (draft.lines || []).some(detailHas.budgetYear);
 
 // `draft` with only what was chosen: `fields` (a Set of CARRY_FIELDS), `lines` (a Set of line indexes), `details` (a Set of
 // CARRY_DETAILS). Nothing left out keeps its old value. Marked `chosen`: what is left to fill in shows at once.
@@ -45,6 +49,7 @@ export function applyCarry(draft, { fields, lines, details }) {
   if (!kept('department')) out.department = null;
   if (!kept('nature')) out.nature = null;
   if (!kept('headerNote')) out.headerNote = '';
+  if (!kept('linesSplit') || yearsLeftOut(draft, details)) out.linesSplit = null;
   const listed = new Set(carriedLines(draft));
   out.lines = (draft.lines || []).filter((l, i) => !listed.has(i) || lines.has(i)).map((l) => {
     const line = { ...l };

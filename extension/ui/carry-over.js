@@ -3,11 +3,11 @@
 import { h, icon } from './dom.js';
 import { openModal } from './components.js';
 import { companyText } from './companies.js';
-import { applyCarry, carriedDetails, carriedFields, carriedLines, leftOutNeed, tickedDetails } from '../lib/carry.js';
+import { applyCarry, carriedDetails, carriedFields, carriedLines, leftOutNeed, tickedDetails, yearsLeftOut } from '../lib/carry.js';
 import { t, tn, getLanguage } from '../lib/i18n.js';
 import { displayMoney, displayNumber, lineTotal } from '../lib/format.js';
 
-const FIELD_LABELS = { company: 'f.company', supplier: 'f.supplier', description: 'f.description', department: 'f.department', nature: 'f.nature', headerNote: 'f.headerNote' };
+const FIELD_LABELS = { company: 'f.company', supplier: 'f.supplier', description: 'f.description', department: 'f.department', nature: 'f.nature', headerNote: 'f.headerNote', linesSplit: 'np.split.check' };
 const DETAIL_LABELS = { item: 'cy.item', reference: 'f.reference', description: 'f.lineDescription', quantity: 'f.quantity', unit: 'f.unit', unitPrice: 'f.unitPrice', budgetYear: 'f.budgetYear' };
 
 // The company a new PO would get (app.js startNewDraft).
@@ -27,7 +27,12 @@ export function chooseCarry(ctx, draft, { before = null } = {}) {
   const changed = (was, now) => (before && was != null && was !== '' && String(was) !== String(now ?? '')
     ? h('span', { class: 'cy-change' }, h('s', null, String(was)), ' → ', String(now ?? '—'))
     : now);
-  const textOf = (id) => (id === 'company' ? companyText(ctx, draft.company) : ['supplier', 'department', 'nature'].includes(id) ? draft[id].label || draft[id].code : changed(before?.[id], draft[id]));
+  const textOf = (id) => {
+    if (id === 'company') return companyText(ctx, draft.company);
+    if (id === 'linesSplit') return t(`np.split.${draft.linesSplit}`);
+    return ['supplier', 'department', 'nature'].includes(id) ? draft[id].label || draft[id].code : changed(before?.[id], draft[id]);
+  };
+  const needOf = (id) => (id === 'linesSplit' && yearsLeftOut(draft, chosen.details) ? 'budgetYear' : leftOutNeed(draft, id, chosen.fields));
 
   // A box for `set`/`id`; `need()`: the field left out that takes this one with it, or ''.
   function box(set, id, content, { need = () => '', testId } = {}) {
@@ -57,7 +62,7 @@ export function chooseCarry(ctx, draft, { before = null } = {}) {
   }
 
   const fieldRows = fields.map((id) => box(chosen.fields, id, [h('span', { class: 'cy-label' }, t(FIELD_LABELS[id])), h('span', { class: `cy-value${id === 'headerNote' ? ' cy-note' : ''}` }, textOf(id))],
-    { need: () => leftOutNeed(draft, id, chosen.fields), testId: `carry-field-${id}` }));
+    { need: () => needOf(id), testId: `carry-field-${id}` }));
 
   const details = carriedDetails(draft);
   const detailRows = details.map((d) => box(chosen.details, d, h('span', { class: 'cy-label' }, t(DETAIL_LABELS[d])),

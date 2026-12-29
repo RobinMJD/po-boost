@@ -286,3 +286,31 @@ test('a closed PO is copied and renewed like an active one: row menu, its page a
   await shot('cy-form-highlighted');
   assert.deepEqual(scriptErrors, []);
 });
+
+test('why several lines is offered by the copy dialog; without the budget years, "one line per year" is left out and missing', async () => {
+  await app.evaluate(async () => {
+    const company = window.__poBoost.service.state.user.company;
+    const line = (year) => ({ quantity: 1, unitPrice: 100, description: `Year ${year}`, budgetYear: String(year) });
+    await chrome.storage.local.set({ history: [{ id: 'h_split', draftId: 'd_split', poNumber: null, sentAt: Date.now(), phase: 'done', amount: 200,
+      draft: { id: 'd_split', company, supplier: { code: 'SUP-TEST-1', label: 'NORTHWIND IT' }, description: 'Two-year support', linesSplit: 'year', lines: [line(2030), line(2031)] } }] });
+  });
+  await app.getByTestId('nav-new').click();
+  await app.getByTestId('wizard-step-start').click();
+  await app.getByTestId('start-search').fill('Two-year support');
+  await app.getByTestId('start-lists').locator('button', { hasText: 'Two-year support' }).first().click();
+  const dialog = app.getByTestId('carry-dialog');
+  const why = dialog.getByTestId('carry-field-linesSplit');
+  assert.equal(await why.isChecked(), true);
+  assert.match(await dialog.innerText(), /Why several lines\s*One line per budget year/);
+  await shot('cy-dialog-why-several-lines');
+  await dialog.getByTestId('carry-detail-budgetYear').uncheck();
+  assert.equal(await why.isDisabled(), true);
+  assert.match(await dialog.innerText(), /Not copied without the budget years/);
+  await dialog.getByTestId('carry-create').click();
+  await until(async () => (await app.evaluate(() => window.__poBoost.draft?.description)) === 'Two-year support', { what: 'the copy' });
+  const draft = await app.evaluate(() => window.__poBoost.draft);
+  assert.deepEqual([draft.linesSplit, draft.lines.map((l) => l.budgetYear)], [null, [null, null]]);
+  await app.getByTestId('wizard-step-lines').click();
+  await app.locator('.split-choice.todo').waitFor();
+  assert.deepEqual(scriptErrors, []);
+});
