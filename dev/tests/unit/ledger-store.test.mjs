@@ -164,6 +164,22 @@ describe('the ledger in buckets', () => {
     assert.equal((await stored())[ledgerBucketKey(unused)], undefined, 'a stray bucket removed');
   });
 
+  it('keeps the attributes read at start: only old ones forgotten, nothing written when nothing changes', async () => {
+    const read = (state, days, entries = []) => ({ state, entries, by: null, on: '', set: '', missing: [], readAt: NOW - days * DAY });
+    const value = [{ key: 'team', kind: 'text', name: { en: 'Team' }, value: 'Blue' }];
+    await store.set(KEYS.attributeCache, { '999001|1': read('ok', 1, value), '999001|2': read('none', 1), '999001|3': read('none', 3 * 365 + 10) });
+    await store.compact(NOW);
+    const kept = (await stored())[KEYS.attributeCache];
+    assert.deepEqual(Object.keys(kept).sort(), ['999001|1', '999001|2']);
+    writes.length = 0;
+    await store.compact(NOW);
+    assert.ok(writes.every((w) => !w.keys.includes(KEYS.attributeCache)), 'unchanged: not written');
+    assert.deepEqual((await stored())[KEYS.attributeCache], kept);
+    await area.remove(KEYS.attributeCache);
+    await store.compact(NOW);
+    assert.equal(KEYS.attributeCache in (await stored()), false, 'absent stays absent');
+  });
+
   it('never goes into a backup; "Delete all data" and forgetLedger() remove every key', async () => {
     await store.set(KEYS.ledger, ledgerOfSize(30));
     await store.set(KEYS.settings, { lang: 'en' });

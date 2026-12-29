@@ -256,10 +256,12 @@ export function withCachedAttributes(stored, order, found, { partial = false, no
   };
   return all;
 }
+// The stored map itself when nothing is to be removed, so that nothing is written; an absent key stays absent.
 export function compactAttributeCache(stored, now = Date.now()) {
+  if (!isMap(stored)) return stored;
   const all = Object.entries(attributeCacheOf(stored));
   const kept = all.filter(([, v]) => now - v.readAt < ATTRIBUTE_CACHE.days * DAY).sort((a, b) => b[1].readAt - a[1].readAt).slice(0, ATTRIBUTE_CACHE.max);
-  return kept.length === Object.keys(isMap(stored) ? stored : {}).length ? null : Object.fromEntries(kept);
+  return kept.length === Object.keys(stored).length ? stored : Object.fromEntries(kept);
 }
 
 // The attributes PO texts name ({ key: { kind, name } }), for those no settings here define: the newest text's word.

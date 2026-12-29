@@ -466,7 +466,7 @@ function compactAll(now) {
     [KEYS.linkCache]: compactLinkCache(current[KEYS.linkCache], now),
     [KEYS.serviceOutbox]: compactOutbox(current[KEYS.serviceOutbox], now),
     [KEYS.exportCache]: compactExportCache(current[KEYS.exportCache], now),
-    [KEYS.attributeCache]: compactAttributeCache(current[KEYS.attributeCache]),
+    [KEYS.attributeCache]: compactAttributeCache(current[KEYS.attributeCache], now),
   }));
 }
 
