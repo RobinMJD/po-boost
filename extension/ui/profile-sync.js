@@ -46,6 +46,13 @@ export function profileSyncCard(ctx, { card, checkRow }) {
   const removeBtn = h('button', { type: 'button', class: 'btn ghost danger', 'data-testid': 'profile-sync-remove', hidden: true }, icon('trash', { size: 16 }), t('psync.remove'));
   let current = null;
 
+  // Where it syncs, and what there is to do: nothing to turn on when the organization or the account decides (1.99).
+  const onHelp = h('span', { class: 'help', id: 'profile-sync-help' });
+  const sayHelp = (approved, canChoose) => {
+    onHelp.textContent = [approved ? t('psync.onHelp.work') : t('psync.onHelp.any'), canChoose && t('psync.onHelp.each'), t('psync.onHelp.merge')].filter(Boolean).join(' ');
+  };
+  sayHelp(false, true);
+
   const say = (el, ...texts) => {
     el.textContent = texts.filter(Boolean).join(' ');
     el.hidden = !el.textContent;
@@ -61,6 +68,7 @@ export function profileSyncCard(ctx, { card, checkRow }) {
     box.checked = !!s.on;
     box.disabled = !!ctx.demo || !!s.locked || !!s.noList || (approved && blocked);
     say(why, s.noList && t('psync.why.noList'), s.locked && t('psync.locked'), approved && reason);
+    sayHelp(approved, !s.locked && !s.noList && !(approved && blocked));
     linkRow.hidden = !link.offered;
     linkBox.checked = !!link.on;
     linkBox.disabled = !!ctx.demo || !!link.locked || blocked || !s.on;
@@ -143,7 +151,7 @@ export function profileSyncCard(ctx, { card, checkRow }) {
   const el = card('profile-sync-card', 'cloud', t('psync.title'), t('psync.text'),
     ctx.demo ? h('div', { class: 'banner info', 'data-testid': 'profile-sync-demo' }, icon('info'), h('div', { class: 'grow' }, t('psync.demo'))) : null,
     checkRow(h('label', { class: 'pref-check' }, box,
-      h('span', null, h('b', null, t('psync.on')), h('span', { class: 'help', id: 'profile-sync-help' }, t('psync.onHelp')), why))),
+      h('span', null, h('b', null, t('psync.on')), onHelp, why))),
     linkRow,
     allowRow,
     status,

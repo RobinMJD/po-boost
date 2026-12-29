@@ -38,6 +38,8 @@ test('off by default; turned on, synced; another computer\'s change brought by S
   const box = card.getByTestId('profile-sync-on');
   await until(async () => !(await box.isDisabled()), { what: 'the switch ready' });
   assert.equal(await box.isChecked(), false);
+  const help = card.locator('#profile-sync-help');
+  assert.match(await help.innerText(), /\(Edge or Chrome\)\. Turn it on on each computer\. Changes made/);
   assert.match(await card.getByTestId('profile-sync-status').innerText(), /stays on this computer/);
   assert.equal(await card.getByTestId('profile-sync-now').isVisible(), false);
   assert.deepEqual(await syncArea(), {});
@@ -93,6 +95,8 @@ test('settings that keep sync to work accounts (1.99): in a browser whose accoun
     const why = card.getByTestId('profile-sync-why');
     await why.waitFor();
     assert.match(await why.innerText(), /Set by your organization.*work account/s);
+    const help = await card.locator('#profile-sync-help').innerText();
+    assert.match(help, /^Uses the sync of the Microsoft Edge profile signed in with your work account\. Changes made/, 'nothing to turn on');
     assert.equal(await card.getByTestId('profile-sync-on').isDisabled(), true);
     assert.equal(await card.getByTestId('profile-sync-on').isChecked(), false);
     assert.equal(await card.getByTestId('profile-sync-link').isDisabled(), true);
