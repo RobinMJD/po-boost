@@ -373,10 +373,27 @@ test('a companion block and a service for the same tracker (1.74.1): one service
 });
 
 test('another Talentia, the demo in between: what PO Boost kept of the first one (owners read, names, what waits to be written) is cleared', async () => {
-  const POS = ['poLinkCache', 'poLinkPending', 'poAttributeCache', 'poAttributeWaiting'];
+  const POS = ['poLinkCache', 'poLinkPending', 'poAttributeCache', 'poAttributeWaiting', 'vdocDocs', 'receiptLocks', 'poUnits'];
   const kept = () => app.evaluate((POS) => chrome.storage.local.get(['poOwnerCache', 'peopleRead', 'orgDataOrigin', ...POS]), POS);
   await app.evaluate(() => chrome.storage.local.set({ poOwnerCache: { '999001|1': { record: null, readAt: 1 } }, peopleRead: { x: { tried: 1 } } }));
-  await app.evaluate((POS) => chrome.storage.local.set(Object.fromEntries(POS.map((k) => [k, { '999001|1': { at: 1, readAt: 1 } }]))), POS);
+  await app.evaluate((POS) => chrome.storage.local.set(Object.fromEntries(POS.map((k) => [k, { '999001|1': { at: Date.now(), readAt: Date.now() } }]))), POS);
+  // "Delete all data", the browser's site permissions stood in for: the sites PO Boost gives back.
+  const resetGivesBack = async () => {
+    await app.goto(`chrome-extension://${extId}/app.html#settings?tab=data`);
+    await app.getByTestId('data-reset').waitFor();
+    if (await app.getByTestId('welcome').waitFor({ timeout: 1500 }).then(() => true, () => false)) await app.getByTestId('welcome-advanced').click();
+    await app.evaluate(async () => {
+      await chrome.storage.session.remove('givenBack');
+      const manifest = chrome.runtime.getManifest();
+      chrome.runtime.getManifest = () => ({ ...manifest, host_permissions: [] });
+      const given = [];
+      chrome.permissions.getAll = async () => ({ origins: ['https://kept.example.test/*', 'https://left.example.test/*'] });
+      chrome.permissions.remove = async ({ origins }) => { given.push(...origins); await chrome.storage.session.set({ givenBack: given }); return true; };
+    });
+    await app.getByTestId('data-reset').click();
+    await Promise.all([app.waitForEvent('load'), app.getByTestId('confirm-ok').click()]);
+    return ((await app.evaluate(() => chrome.storage.session.get('givenBack'))).givenBack || []).sort();
+  };
   const change = async () => {
     await app.goto(`chrome-extension://${extId}/app.html#settings?tab=org`);
     await app.getByTestId('org-card').waitFor();
@@ -413,7 +430,17 @@ test('another Talentia, the demo in between: what PO Boost kept of the first one
   await applyAndLoad(setup.getByTestId('setup-use'));
   let now = await kept();
   assert.deepEqual([!!now.poOwnerCache, !!now.peopleRead, now.orgDataOrigin], [true, true, mock.url]);
-  assert.deepEqual(POS.map((k) => k in now), [true, true, true, true]);
+  assert.deepEqual(POS.map((k) => k in now), POS.map(() => true));
+  // Delete all data in the demo: the sites of the settings kept for after it stay allowed, any other is given back.
+  const held = await app.evaluate(async () => {
+    const { orgBeforeDemo } = await chrome.storage.local.get('orgBeforeDemo');
+    const https = structuredClone(orgBeforeDemo);
+    https.orgSettings.talentia.url = 'https://kept.example.test';
+    await chrome.storage.local.set({ orgBeforeDemo: https });
+    return orgBeforeDemo;
+  });
+  assert.deepEqual(await resetGivesBack(), ['https://left.example.test/*']);
+  await app.evaluate((orgBeforeDemo) => chrome.storage.local.set({ orgBeforeDemo }), held);
   // Left: the settings, the additions, the link and its key are as they were.
   setup = await change();
   assert.equal(await setup.getByTestId('setup-other').evaluate((e) => e.open), false);
@@ -436,5 +463,7 @@ test('another Talentia, the demo in between: what PO Boost kept of the first one
   now = await kept();
   assert.deepEqual([!!now.poOwnerCache, !!now.peopleRead, now.orgDataOrigin], [false, false, other]);
   assert.deepEqual(await app.evaluate(() => chrome.storage.local.get('orgBeforeDemo')), {});
-  assert.deepEqual(POS.map((k) => '999001|1' in (now[k] || {})), [false, false, false, false]);
+  assert.deepEqual(POS.map((k) => '999001|1' in (now[k] || {})), POS.map(() => false));
+  // Delete all data: every site is given back.
+  assert.deepEqual(await resetGivesBack(), ['https://kept.example.test/*', 'https://left.example.test/*']);
 });

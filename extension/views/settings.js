@@ -16,7 +16,7 @@ import { exportMarks } from '../lib/marks.js';
 import { collectAccess } from '../lib/backup-access.js';
 import { CSV_SEPARATORS } from '../lib/backup-settings.js';
 import { pageNow } from '../ui/page-choices.js';
-import { linkPolicy } from '../ui/org-links.js';
+import { linkPolicy, letGoUnused } from '../ui/org-links.js';
 import { INSECURE } from '../org.js';
 import { GROUPS, FEATURES, ESSENTIALS, OPT_INS, viewOf, featuresOff, featuresOn, withFeature, isOn, pageOn, pageOf, hrefOf } from '../lib/features.js';
 import { paymentsReady } from '../ui/payments.js';
@@ -37,7 +37,6 @@ import { openSetup, orgRows, companionRows } from './setup.js';
 import { linksBlock } from '../ui/org-updates.js';
 import { orgStatusCard } from '../ui/org-notice.js';
 import { downloadBlob } from '../ui/exports.js';
-import { reconcileOrigins } from '../lib/host-access.js';
 import { MARKS_KEY } from '../lib/talentia/session-mark.js';
 import { iconCountsOn, reminderOf, reminderShown, validTime, REMINDER_DAYS, REMINDER_DEFAULTS, NOTIFY_PERMISSION } from '../lib/badge.js';
 import { ROLES, DEFAULT_ROLE, roleOf } from '../lib/roles.js';
@@ -1061,8 +1060,8 @@ export function renderSettings(ctx, root) {
       toast(errorText(err), 'bad', 7000);
       return;
     }
-    // No site stays reachable: the organization settings that needed them are gone (1.64.1).
-    await reconcileOrigins([]);
+    // Every site not needed is given back: after a reset, all of them; after the demo's, the user's own stay (1.64.1).
+    await letGoUnused();
     // Nor the reminder's permission to notify (1.66): its setting is gone (the demo's: the user's own stays).
     await letNotifyGo();
     // The menu's state too (this browser's page storage for PO Boost): nothing is left. Not in the demo, whose data lives

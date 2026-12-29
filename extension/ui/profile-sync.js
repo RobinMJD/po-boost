@@ -83,6 +83,7 @@ export function profileSyncCard(ctx, { card, checkRow }) {
     status.className = `help${last.level === 'warn' ? ' bad' : ''}`;
     const items = [];
     if (s.on && s.available === false) items.push(['alert', t('psync.unavailable')]);
+    if (s.on && s.link?.on && s.lastSync?.linkError) items.push(['alert', t('psync.linkFailed')]);
     if (s.on && s.lastSync?.ok && s.lastSync.leftOut?.length) {
       items.push(['alert', t('psync.leftOut', { list: s.lastSync.leftOut.map((c) => t(`psync.col.${c}`)).join(', ') })]);
     }

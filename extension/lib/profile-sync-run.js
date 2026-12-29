@@ -237,8 +237,9 @@ export function createProfileSync({
     if (linkWanted && got.state === 'approved') {
       const here = linkHere(org, await local.get([LAYERS_KEY, LINKS_KEY]).then((s) => ({ layers: s[LAYERS_KEY], links: s[LINKS_KEY] })), rules.tenants);
       state = await readState();
-      // A full or unreachable sync is said by the data's sync below.
-      await syncLink(here, remote.link, state, t).catch(() => {});
+      // Said apart from the data's sync, which goes on; the next sync tries again.
+      const linkError = await syncLink(here, remote.link, state, t).then(() => '', () => 'failed');
+      await saveState((s) => ({ lastSync: { ...(s.lastSync || {}), linkError } }));
     }
     let doc = null;
     let meta = null;
@@ -382,7 +383,8 @@ export function createProfileSync({
     return finish({ at: t, ok: false, error: 'busy' });
   }
 
-  const run = (reason = 'now') => withLock(() => runOnce(reason), { wait: reason === 'now' });
+  // Only the browser's start gives way: an alarm that wakes this worker comes with that start, and fires once.
+  const run = (reason = 'now') => withLock(() => runOnce(reason), { wait: reason !== 'start' });
 
   // Whether the account must be read for what is wanted here: sync at all (when the settings say so), or the link and key.
   const needsAccount = (rules, wanted) => rules.tenants.length > 0 && ((rules.accounts === 'approved' && wanted.data.on) || wanted.link.on);
@@ -503,7 +505,9 @@ export function createProfileSync({
       } else if (!wanted.data.on && state.on) await stopHere();
       const item = await linkFrom().catch(() => null);
       const lockedOff = (p) => !p.userCanChange && p.default === 'off';
-      if (item && (lockedOff(rules.linkAndKey) || lockedOff(rules.data))) await removeLink();
+      // Put there by this computer and no longer wanted: taken out, again if it failed before. Another computer's stays.
+      const unwanted = async () => !wanted.link.on && !item.newer && !!(await readState()).link;
+      if (item && (lockedOff(rules.linkAndKey) || lockedOff(rules.data) || await unwanted())) await removeLink().catch(() => {});
       else if (item && !wanted.data.on) {
         const at = state.account?.at || 0;
         if (now() - at > ACCOUNT_AGAIN_MS || now() < at) await dropIfOther(item, await seen(rules.tenants.length ? rules.tenants : item.tenants), rules.tenants);
@@ -538,11 +542,20 @@ export function createProfileSync({
   }
 
   // Local storage changed: this computer's changes stamped a moment later, and sync brought to what the organization's
-  // settings now say. Reset (all data deleted): off, alarms gone.
+  // settings now say. Reset (all data deleted): off, alarms gone, and the link and key taken out of the browser's sync.
   let stampTimer = null;
   let settingsTimer = null;
+  async function afterReset(before) {
+    await schedule({ on: false });
+    if (!before.on) return;
+    // Not removeLink(): nothing is written in a browser just emptied. Turned on again meanwhile: left as it is.
+    await withLock(async () => {
+      if (!(await readState()).on) await sync.remove(LINK_KEY);
+    }, { wait: true });
+  }
   function onLocalChanged(changes) {
-    if (changes[SYNC_KEYS.state] && !changes[SYNC_KEYS.state].newValue) { schedule({ on: false }).catch(() => {}); return; }
+    const was = changes[SYNC_KEYS.state];
+    if (was && !was.newValue) return afterReset(stateOf(was.oldValue)).catch(() => {});
     if (changes[ORG_KEY] || changes[LINKS_KEY]) onSettingsChanged();
     if (!DATA_KEYS.some((k) => changes[k])) return;
     clearTimeout(stampTimer);

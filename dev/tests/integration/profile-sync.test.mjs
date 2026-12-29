@@ -2,7 +2,7 @@
 // (a fake chrome.storage.sync with its limits). Made-up data.
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { createProfileSync } from '../../../extension/lib/profile-sync-run.js';
+import { createProfileSync, SOON_ALARM } from '../../../extension/lib/profile-sync-run.js';
 import { SYNC_KEYS, LAYERS_KEY, ORG_ANEW_KEY } from '../../../extension/lib/profile-sync-data.js';
 import { META_KEY, isSyncKey, itemBytes, encodeDoc, decodeDoc } from '../../../extension/lib/profile-sync.js';
 import { KEYS } from '../../../extension/lib/store.js';
@@ -834,6 +834,115 @@ describe('sync: the link and key, on approved work accounts (1.99)', () => {
       assert.deepEqual(linkOf(sync)?.keys, kept ? ['key-1'] : undefined, state);
       assert.ok(sync.data[META_KEY], 'the rest keeps syncing');
     }
+  });
+
+  // Web Locks as the browser has them: one holder per name, the others in turn, or none when only a free one is wanted.
+  function fakeLocks() {
+    const tails = new Map();
+    return {
+      request(name, a, b) {
+        const [options, fn] = typeof a === 'function' ? [{}, a] : [a, b];
+        const held = tails.get(name);
+        if (options.ifAvailable && held) return Promise.resolve().then(() => fn(null));
+        const turn = (held || Promise.resolve()).then(() => fn({ name }));
+        const tail = turn.catch(() => {}).then(() => { if (tails.get(name) === tail) tails.delete(name); });
+        tails.set(name, tail);
+        return turn;
+      },
+    };
+  }
+
+  it('an alarm that wakes this worker is not lost to its start (1.100)', async () => {
+    const sync = fakeSync();
+    const clock = clockOf();
+    const a = computer(sync, settings(), clock, 'A', null, { locks: fakeLocks() });
+    await a.ps.turnOn();
+    clock.t += H;
+    const [, alarm] = await Promise.all([a.ps.onStart(), a.ps.onAlarm(SOON_ALARM)]);
+    assert.equal(alarm.ok, true);
+  });
+
+  it('"Delete all data" takes the link and key out; with sync already off, nothing is touched (1.100)', async () => {
+    const sync = fakeSync();
+    const user = who();
+    const a = computer(sync, settings(), clockOf(), 'A', null, { account: user.account, locks: fakeLocks() });
+    const reset = async () => {
+      const state = a.local.data[SYNC_KEYS.state];
+      for (const key of Object.keys(a.local.data)) delete a.local.data[key];
+      await a.ps.onLocalChanged({ [SYNC_KEYS.state]: { oldValue: state } });
+    };
+    await on(a);
+    await reset();
+    assert.equal(linkOf(sync), undefined);
+    assert.deepEqual(a.local.data, {}, 'nothing written back');
+    assert.ok(sync.data[META_KEY], 'the copy of the data stays');
+
+    Object.assign(a.local.data, settings());
+    await on(a);
+    await a.ps.turnOff();
+    await sync.set({ [LINK_KEY]: { v: 1, url: URL1 } });
+    await reset();
+    assert.ok(linkOf(sync), 'another computer\'s');
+
+    Object.assign(a.local.data, settings());
+    await on(a);
+    const state = a.local.data[SYNC_KEYS.state];
+    await a.ps.onLocalChanged({ [SYNC_KEYS.state]: { oldValue: state } });
+    assert.ok(linkOf(sync), 'on again by then: kept');
+  });
+
+  it('a link the settings no longer turn on is taken out by the computer that put it there (1.100)', async () => {
+    const soft = { tenants: [MINE], data: { default: 'on' }, linkAndKey: { default: 'on' } };
+    for (const [label, later] of [['default off', { ...soft, linkAndKey: { default: 'off' } }], ['no tenants', null]]) {
+      const sync = fakeSync();
+      const user = who();
+      const a = computer(sync, settings(soft), clockOf(), 'A', null, { account: user.account });
+      await a.ps.reconcile();
+      assert.ok(linkOf(sync), label);
+      const b = computer(sync, settings(later), clockOf(), 'B', null, { account: user.account });
+      await b.ps.reconcile();
+      assert.ok(linkOf(sync), `${label}: a computer that never synced it leaves it`);
+      Object.assign(a.local.data, settings(later));
+      const remove = sync.remove.bind(sync);
+      sync.remove = async () => { throw new Error('offline'); };
+      await a.ps.reconcile();
+      assert.ok(linkOf(sync), label);
+      sync.remove = remove;
+      await a.ps.reconcile();
+      assert.equal(linkOf(sync), undefined, `${label}: tried again`);
+    }
+  });
+
+  it('a link and key that cannot be synced is said apart, the data still synced, and tried again (1.100)', async () => {
+    const sync = fakeSync();
+    const clock = clockOf();
+    const user = who();
+    const a = computer(sync, settings(), clock, 'A', null, { account: user.account });
+    const b = computer(sync, settings(), clock, 'B', null, { account: user.account });
+    const set = sync.set.bind(sync);
+    sync.set = async (items) => { if (LINK_KEY in items) throw new Error('QUOTA_BYTES_PER_ITEM'); return set(items); };
+    const failed = await on(a);
+    assert.deepEqual([failed.lastSync.ok, failed.lastSync.linkError, linkOf(sync)], [true, 'failed', undefined]);
+    sync.set = set;
+    clock.t += H;
+    await a.ps.run('now');
+    assert.equal((await a.ps.status()).lastSync.linkError, '');
+    assert.deepEqual(linkOf(sync).keys, ['key-1']);
+
+    await on(b);
+    clock.t += H;
+    a.local.data[LINKS_KEY] = { links: { [URL1]: { keys: ['key-2'] } } };
+    await a.ps.run('now');
+    const update = b.local.updateMany.bind(b.local);
+    b.local.updateMany = async (keys, fn) => { if (keys.includes(LINKS_KEY)) throw new Error('disk'); return update(keys, fn); };
+    clock.t += H;
+    await b.ps.run('now');
+    assert.equal((await b.ps.status()).lastSync.linkError, 'failed', 'the key not taken here');
+    b.local.updateMany = update;
+    clock.t += H;
+    await b.ps.run('now');
+    assert.equal((await b.ps.status()).lastSync.linkError, '');
+    assert.deepEqual(keysOf(b), ['key-2', 'key-1']);
   });
 
   it('turned off, or the copy deleted: the link and key go too', async () => {
