@@ -82,15 +82,19 @@ describe('while PO Boost\'s tab is hidden', () => {
   it('skips a timer\'s turns while hidden, and runs it once as the tab shows', async () => {
     let runs = 0;
     const stop = everyWhileShown(() => { runs += 1; }, 5);
-    await new Promise((resolve) => setTimeout(resolve, 30));
-    const shownRuns = runs;
-    assert.ok(shownRuns >= 2, `${shownRuns} turns`);
-    show('hidden');
-    await new Promise((resolve) => setTimeout(resolve, 30));
-    assert.equal(runs, shownRuns, 'none while hidden');
-    show('visible');
-    assert.equal(runs, shownRuns + 1, 'once as it shows');
-    stop();
+    try {
+      // A busy machine runs timers late: two turns are waited for, not timed.
+      for (let i = 0; i < 400 && runs < 2; i += 1) await new Promise((resolve) => setTimeout(resolve, 5));
+      const shownRuns = runs;
+      assert.ok(shownRuns >= 2, `${shownRuns} turns`);
+      show('hidden');
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      assert.equal(runs, shownRuns, 'none while hidden');
+      show('visible');
+      assert.equal(runs, shownRuns + 1, 'once as it shows');
+    } finally {
+      stop();
+    }
   });
 });
 
