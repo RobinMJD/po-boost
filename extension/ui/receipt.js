@@ -6,7 +6,7 @@ import { t, getLanguage, errorText } from '../lib/i18n.js';
 import { displayMoney, displayDate, todayIso, roundMoney } from '../lib/format.js';
 import { receiptJournal, unconfirmedReceipt } from '../lib/receipts.js';
 import { receiptPlan, unitsOfLines } from '../lib/receipt-plan.js';
-import { rateOf, unitsOfPo, unitsText, ownUnitsText, workedOutNumber } from '../lib/po-rates.js';
+import { rateOf, unitsOfPo, unitsText, ownUnitsText, workedOutNumber, unitName } from '../lib/po-rates.js';
 import { receiptLines, receiptDateField, openLastMonth } from './receipt-lines.js';
 import { TalentiaError, ErrorKind } from '../lib/talentia/http.js';
 import { lockBanner } from './receipt-lock.js';
@@ -181,7 +181,7 @@ export function openReceiptDialog(ctx, order, { onDone = null, onClose = null } 
   // What a lock after this receipt releases: over every line of the PO, what is not received after it.
   const releasedOf = (res) => {
     const never = neverReceived({ order, plan, taken: res?.lines || [], units: unitsOfLines(readLines) });
-    const text = never.qty != null ? `${workedOutNumber(never.qty, lang)} ${never.unit} / ${money(never.amount)}` : money(never.amount);
+    const text = never.qty != null ? `${workedOutNumber(never.qty, lang)} ${unitName(never.unit, never.qty, lang)} / ${money(never.amount)}` : money(never.amount);
     return { text, pct: never.pct, amount: never.amount };
   };
   function paintLock(res) {

@@ -14,6 +14,12 @@ export function companyText(ctx, code) {
   return c ? companyLabel(c) : String(code ?? '');
 }
 
+// The companies of a scope in a page's subtitle: "company 999001", "companies 999001, 999002" (`key`: another text).
+export function scopeText(scope, key = 'hm.company') {
+  const codes = scopeCompanies(scope);
+  return tn(key, codes.length || 1, { company: codes.join(', ') || '—' });
+}
+
 // Whether the lists hold several companies (their column and filter then show).
 export const manyCompanies = (ctx) => scopeCompanies(ctx.scope?.() || '').length > 1;
 

@@ -94,7 +94,7 @@ test('Lock after receipt per PO, only when Talentia offers it, unticked; ticked,
   await group('97901').getByTestId('rv-block').check();
   assert.equal(await group('97901').getAttribute('data-locked'), 'true');
   const note = (po) => group(po).getByTestId('rv-block-note');
-  assert.equal(await note('97901').innerText(), '22.5 J / €19,125.00 (24%) will be released and can\'t be received on this PO any more.');
+  assert.equal(await note('97901').innerText(), '22.5 days / €19,125.00 (24%) will be released and can\'t be received on this PO any more.');
   assert.match(await note('97901').getAttribute('class'), /\bwarn\b/);
   assert.equal(await group('97901').getByTestId('rv-left-released').innerText(), 'released');
   // Two lines, one in the plan: the other's rest counts too.
@@ -102,7 +102,7 @@ test('Lock after receipt per PO, only when Talentia offers it, unticked; ticked,
   assert.match(await note('97903').innerText(), /^€25,200\.00 \(74%\) will be released/);
   // Lowered: more released.
   await group('97901').getByTestId('rv-qty').fill('10');
-  assert.match(await note('97901').innerText(), /^28\.5 J \/ €24,225\.00 \(30%\)/);
+  assert.match(await note('97901').innerText(), /^28\.5 days \/ €24,225\.00 \(30%\)/);
   await group('97901').getByTestId('rv-qty').fill('16');
   assert.equal(await group('97902').getAttribute('data-locked'), 'false');
   assert.equal(await note('97902').isHidden(), true);
@@ -121,7 +121,7 @@ test('the confirmation: a red section and a box per locked PO, entered only once
   await confirm.waitFor();
   assert.deepEqual(await confirm.getByTestId('lock-section').evaluateAll((els) => els.map((e) => e.dataset.po)), ['97901', '97903']);
   assert.match(await confirm.getByTestId('lock-section').first().innerText(),
-    /^PO 97901 will be locked after this receipt: 22\.5 J \/ €19,125\.00 not received is released from its budget, nothing more can be received on it, and this receipt can't be cancelled\.\s+Lock only if nothing more will come on this PO, e\.g\. a new PO replaces it\.\s+Lock PO 97901: nothing more will be received on it$/);
+    /^PO 97901 will be locked after this receipt: 22\.5 days \/ €19,125\.00 not received is released from its budget, nothing more can be received on it, and this receipt can't be cancelled\.\s+Lock only if nothing more will come on this PO, e\.g\. a new PO replaces it\.\s+Lock PO 97901: nothing more will be received on it$/);
   assert.match(await confirm.getByTestId('lock-section').nth(1).innerText(), /^PO 97903 will be locked after this receipt: €25,200\.00 not received is released/);
   assert.match(await confirm.innerText(), /97902/, 'the receipts listed, locked or not');
   await until(async () => (await app.evaluate(() => document.activeElement?.dataset.testid)) === 'lock-cancel', { what: 'Cancel has the focus' });
@@ -168,7 +168,7 @@ test('locked after their receipt: said with what was released, the POs out of th
   await review().getByTestId('rv-done').waitFor({ timeout: 60000 });
   const row = (ref) => review().locator(`[data-testid="rv-result"][data-ref="${ref}"]`);
   for (const ref of ['rp_1', 'rp_3']) assert.equal(await row(ref).getAttribute('data-outcome'), 'received');
-  assert.match(await row('rp_1').innerText(), /Received · PO locked, 22\.5 J \/ €19,125\.00 released/);
+  assert.match(await row('rp_1').innerText(), /Received · PO locked, 22\.5 days \/ €19,125\.00 released/);
   assert.match(await row('rp_3').innerText(), /Received · PO locked, €25,200\.00 released/);
   assert.deepEqual([opened('FROM_MENU_RECEPTION_BLOCAGE'), opened('FROM_MENU_RECEPTION_PARTIELLE')], [2, 1]);
   assert.deepEqual([orderOf('97901').raw.montantReception, orderOf('97901').raw.statusEngagement, String(orderOf('97901').raw.isBloque), orderOf('97903').raw.montantReception, orderOf('97903').raw.statusEngagement],

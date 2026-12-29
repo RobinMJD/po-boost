@@ -10,6 +10,7 @@ import { h, icon } from './dom.js';
 import { busyClick, toast } from './components.js';
 import { t, tn, getLanguage } from '../lib/i18n.js';
 import { displayMoney, displayDate, displayNumber, todayIso, isValidIso, numberFormat, localeOf } from '../lib/format.js';
+import { unitName } from '../lib/po-rates.js';
 import * as store from '../lib/store.js';
 import { poPeriod, periodKey, receivedPace, checkPeriod, isoDay, pctText } from '../lib/pace.js';
 
@@ -66,7 +67,7 @@ export function lineMeter(line, pace) {
   const lp = receivedPace({ amount: line.amount, received: line.receivedAmount, closed: pace?.status === 'closed', approved: pace?.status !== 'pending', auto: pace?.status === 'auto' },
     pace?.period || null, pace?.today || todayIso());
   const note = Number(line.quantity) > 0
-    ? t('pace.tip.quantity', { received: displayNumber(Number(line.receivedQuantity) || 0, lang), quantity: displayNumber(line.quantity, lang), unit: line.unit || '' }).replace(/\s+/g, ' ').trim()
+    ? t('pace.tip.quantity', { received: displayNumber(Number(line.receivedQuantity) || 0, lang), quantity: displayNumber(line.quantity, lang), unit: unitName(line.unit, line.quantity, lang) }).replace(/\s+/g, ' ').trim()
     : '';
   return paceMeter(lp, { testId: 'line-meter', note });
 }

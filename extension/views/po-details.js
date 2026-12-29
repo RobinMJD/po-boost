@@ -35,7 +35,7 @@ import { attributesPanel } from '../ui/attributes.js';
 import { attributesOn } from '../ui/attributes-state.js';
 import { unitsOfLines } from '../lib/receipt-plan.js';
 import { linesOfUnits, unitsKey, draftUnitsLines } from '../lib/po-units.js';
-import { rateOf, estimatedUnits, unitsText, ownUnitsText } from '../lib/po-rates.js';
+import { rateOf, estimatedUnits, unitsText, ownUnitsText, unitName } from '../lib/po-rates.js';
 import { dayRateDialog } from '../ui/day-rate.js';
 import { notesPanel } from '../ui/po-notes.js';
 import { followupBlock } from '../ui/followups.js';
@@ -621,9 +621,9 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
       sub ? h('div', { class: 's' }, sub) : null);
   }
 
-  // The PO in units (lib/receipt-plan.js unitsOfLines), with `text(n)`, units worked out from an amount ("12.5 J", Talentia's
+  // The PO in units (lib/receipt-plan.js unitsOfLines), with `text(n)`, units worked out from an amount ("12.5 days", Talentia's
   // unit code, as the lines show it), and `own(n)`, quantities Talentia or the user gave (every decimal). Without units in
-  // its lines, in estimated days at the day rate the user entered (1.50, lib/po-rates.js): "≈ 57.89 J". Null otherwise,
+  // its lines, in estimated days at the day rate the user entered (1.50, lib/po-rates.js): "≈ 57.89 days". Null otherwise,
   // and only percentages show.
   function unitsOf(rows) {
     const u = unitsOfLines(rows) || (order ? estimatedUnits(order.amount, rateOf(ctx.poRates, order)) : null);
@@ -657,7 +657,7 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
       },
     }, icon(rateShown ? 'eyeOff' : 'eye', { size: 12 }), t('pd.rate.button'));
     const line = rateShown ? h('div', { class: 's pd-rate-line', 'data-testid': 'po-rate-value' },
-      h('b', null, t('pd.rate.value', { rate: displayMoney(units.price, lang), unit: units.unit })),
+      h('b', null, t('pd.rate.value', { rate: displayMoney(units.price, lang), unit: unitName(units.unit, 1, lang) })),
       h('span', { class: 'pd-rate-src' }, t(units.estimated ? 'pd.rate.mine' : 'pd.rate.lines'),
         units.estimated && rateable ? h('button', { type: 'button', class: 'pd-rate', 'data-testid': 'po-rate-change', onclick: editRate }, icon('edit', { size: 12 }), t('pd.rate.change')) : null))
       : null;
@@ -852,7 +852,7 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
       linesSort.th('quantity', t('f.quantity'), { class: 'num pd-col-qty' }), linesSort.th('price', t('pd.col.unitPrice'), { class: 'num pd-col-qty' }),
       linesSort.th('amount', t('or.col.amount'), { class: 'num' }), listed ? linesSort.th('received', t('rc.received'), { class: 'num' }) : null)),
     h('tbody', null, ...linesSort.apply(lines.map((l, i) => ({ l, n: i + 1 }))).map(({ l, n }) => {
-      const quantity = `${displayNumber(l.quantity, lang)} ${l.unit || ''}`.trim();
+      const quantity = `${displayNumber(l.quantity, lang)} ${unitName(l.unit, l.quantity, lang)}`.trim();
       return h('tr', null,
         h('td', null, String(n)),
         h('td', { class: 'pd-line' },

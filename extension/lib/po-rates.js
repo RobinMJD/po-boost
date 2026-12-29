@@ -77,10 +77,13 @@ export function estimatedUnits(ordered, rate) {
 // the rate the user entered (`rate`: rateOf); null otherwise.
 export const unitsOfPo = (lines, order, rate) => unitsOfLines(lines) || (order ? estimatedUnits(order.amount, rate) : null);
 
+// Talentia's unit code as read in a sentence: J (jours) is days in English, the other codes as they are.
+export const unitName = (code, n, lang) => (lang !== 'fr' && code === DAY_UNIT ? (workedOutNumber(n, lang) === '1' ? 'day' : 'days') : code || '');
+
 // A number of units worked out from an amount (÷ the day rate, or the lines' unit price): two decimals at most, no
 // padding (days are often counted in quarters).
 export const workedOutNumber = (n, lang) => displayNumber(n, lang, 2);
-// Such units as said next to an amount: "12 J", or "≈ 57.89 J" for an estimate.
-export const unitsText = (u, n, lang) => `${u.estimated ? '≈ ' : ''}${workedOutNumber(n, lang)} ${u.unit}`;
+// Such units as said next to an amount: "12 days", or "≈ 57.89 days" for an estimate.
+export const unitsText = (u, n, lang) => `${u.estimated ? '≈ ' : ''}${workedOutNumber(n, lang)} ${unitName(u.unit, n, lang)}`;
 // Units Talentia or the user gave as a quantity: every decimal (three). An estimate is always worked out.
-export const ownUnitsText = (u, n, lang) => (u.estimated ? unitsText(u, n, lang) : `${displayNumber(n, lang)} ${u.unit}`);
+export const ownUnitsText = (u, n, lang) => (u.estimated ? unitsText(u, n, lang) : `${displayNumber(n, lang)} ${unitName(u.unit, n, lang)}`);

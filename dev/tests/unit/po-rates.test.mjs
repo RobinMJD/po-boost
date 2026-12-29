@@ -1,7 +1,7 @@
 // lib/po-rates.js: a day rate the user enters for a PO whose lines have no number of days, to count it in estimated days.
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { withPoRate, rateOf, ratesMapOf, prunePoRates, compactPoRates, estimatedUnits, validRate, unitsOfPo, unitsText, ownUnitsText, MAX_RATES, MAX_RATE } from '../../../extension/lib/po-rates.js';
+import { withPoRate, rateOf, ratesMapOf, prunePoRates, compactPoRates, estimatedUnits, validRate, unitsOfPo, unitsText, ownUnitsText, unitName, MAX_RATES, MAX_RATE } from '../../../extension/lib/po-rates.js';
 
 const po = (number, company = '999001') => ({ number, company });
 
@@ -25,26 +25,31 @@ describe('day rates', () => {
     const e = estimatedUnits(55000, 950);
     assert.equal(e.unit, 'J');
     assert.equal(e.estimated, true);
-    assert.equal(unitsText(e, e.ordered, 'en'), '≈ 57.89 J');
-    assert.equal(unitsText(e, e.of(19000), 'en'), '≈ 20 J', 'no padding');
-    assert.equal(unitsText(e, e.of(36000), 'en'), '≈ 37.89 J');
+    assert.equal(unitsText(e, e.ordered, 'en'), '≈ 57.89 days');
+    assert.equal(unitsText(e, e.of(19000), 'en'), '≈ 20 days', 'no padding');
+    assert.equal(unitsText(e, e.of(36000), 'en'), '≈ 37.89 days');
     // Days counted in quarters, at 1,000 a day.
     const q = estimatedUnits(55000, 1000);
     const days = (amounts, lang) => amounts.map((a) => unitsText(q, q.of(a), lang));
-    assert.deepEqual(days([15750, 53250, 1750, 250, 18500], 'en'), ['≈ 15.75 J', '≈ 53.25 J', '≈ 1.75 J', '≈ 0.25 J', '≈ 18.5 J']);
+    assert.deepEqual(days([15750, 53250, 1750, 250, 18500], 'en'), ['≈ 15.75 days', '≈ 53.25 days', '≈ 1.75 days', '≈ 0.25 days', '≈ 18.5 days']);
     assert.deepEqual(days([15750, 53250, 1750], 'fr'), ['≈ 15,75 J', '≈ 53,25 J', '≈ 1,75 J']);
     // Half a hundredth, up: rounding the number first (1.005 × 100 = 100.4999…) would lose it.
-    assert.deepEqual(days([1005, 1015], 'en'), ['≈ 1.01 J', '≈ 1.02 J']);
+    assert.deepEqual(days([1005, 1015], 'en'), ['≈ 1.01 days', '≈ 1.02 days']);
     assert.equal(estimatedUnits(55000, null), null);
     assert.equal(estimatedUnits(55000, 0), null);
   });
 
   it('keeps every decimal of a quantity of the lines\' units, two at most for one worked out from an amount', () => {
     const own = unitsOfPo([{ quantity: 10, unit: 'J', unitPrice: 720, amount: 7200 }], { amount: 7200 }, null);
-    assert.equal(ownUnitsText(own, 0.125, 'en'), '0.125 J');
-    assert.equal(unitsText(own, own.of(90), 'en'), '0.13 J');
+    assert.equal(ownUnitsText(own, 0.125, 'en'), '0.125 days');
+    assert.equal(unitsText(own, own.of(90), 'en'), '0.13 days');
     const est = estimatedUnits(7200, 1000);
     assert.equal(ownUnitsText(est, est.of(125), 'fr'), '≈ 0,13 J', 'an estimate is always worked out');
+  });
+
+  it('says Talentia\'s J as days in English, one or several as shown; as it is in French, and any other unit', () => {
+    assert.deepEqual([1, 1.004, 0.5, 2, 0].map((n) => unitName('J', n, 'en')), ['day', 'day', 'days', 'days', 'days']);
+    assert.deepEqual([unitName('J', 2, 'fr'), unitName('U', 2, 'en'), unitName(null, 1, 'en')], ['J', 'U', '']);
   });
 
   it('forgets POs Talentia\'s lists no longer show, keeps the latest set, and reads strictly', () => {
@@ -66,9 +71,9 @@ describe('day rates', () => {
 
   it('counts a PO in its lines\' units first, else in days at the rate entered, and says it', () => {
     const own = unitsOfPo([{ quantity: 10, unit: 'J', unitPrice: 720, amount: 7200 }], { amount: 7200 }, 950);
-    assert.deepEqual([own.estimated, own.price, unitsText(own, own.of(1440), 'en')], [undefined, 720, '2 J'], 'its own days win over a rate');
+    assert.deepEqual([own.estimated, own.price, unitsText(own, own.of(1440), 'en')], [undefined, 720, '2 days'], 'its own days win over a rate');
     const est = unitsOfPo([{ quantity: 0, amount: 55000 }], { amount: 55000 }, 950);
-    assert.deepEqual([est.estimated, unitsText(est, est.of(2470), 'en'), unitsText(est, est.of(2470), 'fr')], [true, '≈ 2.6 J', '≈ 2,6 J']);
+    assert.deepEqual([est.estimated, unitsText(est, est.of(2470), 'en'), unitsText(est, est.of(2470), 'fr')], [true, '≈ 2.6 days', '≈ 2,6 J']);
     assert.equal(unitsOfPo([{ quantity: 0, amount: 55000 }], { amount: 55000 }, null), null, 'no rate: no units');
   });
 });

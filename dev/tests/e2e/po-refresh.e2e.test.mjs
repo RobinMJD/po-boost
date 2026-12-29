@@ -109,7 +109,7 @@ test('received from its page: "Updating from Talentia…" with the old figures g
   // The same page, drawn again in place: what was done at its top, its new figures.
   const done = page.getByTestId('po-write-done');
   await done.waitFor({ timeout: 20000 });
-  assert.match(await done.innerText(), /^Received 2 J on .+ · 13 J left$/);
+  assert.match(await done.innerText(), /^Received 2 days on .+ · 13 days left$/);
   await updating.waitFor({ state: 'hidden' });
   assert.equal(await page.locator('.pd').getAttribute('aria-busy'), null);
   assert.doesNotMatch(await page.locator('.pd').getAttribute('class'), /pd-stale/);
@@ -137,7 +137,7 @@ test('not read again: the page closes once the dialog over it is, and the user i
   await dialog.getByTestId('rd-close').click();
   await page.waitFor({ state: 'detached', timeout: 20000 });
   await app.locator('.toast').filter({ hasText: 'Open the PO again to see its new figures.' }).waitFor();
-  assert.match(await app.locator('.toast').filter({ hasText: 'Open the PO again' }).innerText(), /Received 1 J on .+\. Open the PO again to see its new figures\./);
+  assert.match(await app.locator('.toast').filter({ hasText: 'Open the PO again' }).innerText(), /Received 1 day on .+\. Open the PO again to see its new figures\./);
   assert.deepEqual(scriptErrors, []);
 });
 
