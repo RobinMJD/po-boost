@@ -103,6 +103,7 @@ export function openPlanReview(ctx, { orders, onDone = null, onWithout = null, l
   });
   let closed = false;
   let entering = false;
+  let run = 0;
   let sendOpts = () => ({ send: false, blocked: false });
   // The plan's service when it takes results (sendReceipts) through its site (lib/service-state.js): not in the demo, nor a
   // 1.69 companion's (files only).
@@ -134,6 +135,9 @@ export function openPlanReview(ctx, { orders, onDone = null, onWithout = null, l
   m.setContent(h('div', { class: 'rv' }, head, closedWarning(), reading));
   m.setFooter([h('button', { type: 'button', class: 'btn', 'data-testid': 'rv-cancel', onclick: () => m.close() }, t('g.cancel'))]);
   async function readAll() {
+    // A plan applied while this one reads starts another run: this one stops.
+    const mine = (run += 1);
+    const stale = () => closed || mine !== run;
     if (ctx.service.state.status !== 'connected') {
       reading.replaceChildren(icon('info', { size: 14 }), h('span', null, t('rpr.signedOut')));
       return;
@@ -149,7 +153,7 @@ export function openPlanReview(ctx, { orders, onDone = null, onWithout = null, l
     }
     let n = 0;
     for (const [key, order] of keys) {
-      if (closed) return;
+      if (stale()) return;
       n += 1;
       reading.lastChild.textContent = t('rpr.reading', { n, total: keys.size, po: order.number });
       // Its service's page told PO Boost still works on its offer (1.82).
@@ -167,10 +171,11 @@ export function openPlanReview(ctx, { orders, onDone = null, onWithout = null, l
       } catch (err) {
         Object.assign(read, { error: true, errorText: errorText(err) });
       }
+      if (stale()) return;
       reads.set(key, read);
     }
     if (sendsTo()) autoTaken = takesAutoReceipt((await confirmedManifest(sendsTo()).catch(() => null))?.manifest);
-    if (!closed) {
+    if (!stale()) {
       step('review');
       review();
     }
@@ -182,8 +187,27 @@ export function openPlanReview(ctx, { orders, onDone = null, onWithout = null, l
   const planLive = () => { const s = planService; return s && !s.files && plan.service === s.id && allows(s, 'receivePlan') && serviceById(ctx.config?.org, s.id) ? s : null; };
   const reachSlot = h('div', { class: 'rv-refresh-reach', 'data-testid': 'rv-refresh-reach' });
   let reachNow = null;
+  // While receipts are confirmed or entered (or a report sent), a plan read late waits: it never replaces the results.
+  let locked = false;
+  let held = null;
+  function lock() {
+    locked = true;
+    reachNow?.dispose();
+    reachNow = null;
+    reachSlot.replaceChildren();
+  }
+  function unlock() {
+    locked = false;
+    const next = held;
+    held = null;
+    applyPlan(next);
+  }
   function applyPlan(next) {
     if (!next || closed) return;
+    if (locked) {
+      held = next;
+      return;
+    }
     reachNow?.dispose();
     reachNow = null;
     if (next.service !== plan.service || next.month !== plan.month) {
@@ -561,10 +585,15 @@ export function openPlanReview(ctx, { orders, onDone = null, onWithout = null, l
         x.released = never.text;
         return { po: String(x.order.number), never: never.text };
       });
+      lock();
       const ok = lockedOnes.length
         ? await lockConfirm({ title: tn('rpr.confirmTitle', sel.length), text: list, locks: lockedOnes, confirmLabel: tn('rpr.enter', sel.length), demo: ctx.demo })
         : await confirmDialog({ title: tn('rpr.confirmTitle', sel.length), text: list, confirmLabel: tn('rpr.enter', sel.length), cancelLabel: t('rpr.back') });
-      if (!ok || closed) return;
+      if (closed) return;
+      if (!ok) {
+        unlock();
+        return;
+      }
       await enter(r, receipts, sel, date);
     }
   }
@@ -668,6 +697,7 @@ export function openPlanReview(ctx, { orders, onDone = null, onWithout = null, l
     const svc = sendsTo();
     if (!svc || entering || closed) return;
     entering = true;
+    lock();
     m.setDismissible(false);
     m.el.querySelectorAll('.modal-foot button').forEach((b) => { b.disabled = true; });
     const results = r.groups.flatMap((g) => g.rows.filter((row) => row.state === 'blocked').map((row) => ({ row, group: g, outcome: 'blocked' })));
@@ -688,6 +718,7 @@ export function openPlanReview(ctx, { orders, onDone = null, onWithout = null, l
     const svc = sendsTo();
     if (!svc || entering || closed) return;
     entering = true;
+    lock();
     step('sending');
     m.setDismissible(false);
     m.el.querySelectorAll('.modal-foot button').forEach((b) => { b.disabled = true; });

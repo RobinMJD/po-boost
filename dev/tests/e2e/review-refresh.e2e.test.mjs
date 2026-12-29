@@ -179,3 +179,26 @@ test('nothing to receive nor report: the main button is Close, never a disabled 
   assert.equal(talentiaWrites(), writes);
   assert.deepEqual(scriptErrors, []);
 });
+
+test('a plan read late never replaces the receipts being entered (1.100)', async () => {
+  tracker.setPlan(plan([item('rf_1', '97721', 1, 5, 5), item('rf_2', '97722', 2, 0, 2)], 30));
+  const review = await openReview();
+  assert.deepEqual(await linesOf(review), [['rf_1', 'ready'], ['rf_2', 'blocked']]);
+  let release;
+  tracker.setScenario({ holdPlan: new Promise((r) => { release = r; }) });
+  const reads = planReads();
+  await review.getByTestId('rv-refresh-line').click();
+  await app.getByTestId('rv-receive').click();
+  await app.getByTestId('confirm-ok').click();
+  await review.getByTestId('rv-progress').waitFor({ timeout: 20000 });
+  release();
+  await until(() => planReads() === reads + 1, { what: 'the plan answered' });
+  await app.getByTestId('rv-done-close').waitFor({ timeout: 60000 });
+  await app.waitForTimeout(1000);
+  assert.equal(await review.getByTestId('rv-review').count(), 0, 'the results stay');
+  assert.equal(await app.getByTestId('rv-done-close').count(), 1);
+  tracker.setScenario({ holdPlan: null });
+  await app.getByTestId('rv-done-close').click();
+  await review.waitFor({ state: 'detached' });
+  assert.deepEqual(scriptErrors, []);
+});

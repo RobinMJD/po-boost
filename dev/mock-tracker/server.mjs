@@ -300,6 +300,7 @@ button.ghost{background:#fff;color:#2456d8}#setup{display:none}#log{font-size:13
         return body ? json(res, 200, body) : problem(res, 404, 'not-found');
       }
       if (p === '/api/po-boost/receipt-plan' && req.method === 'GET') {
+        await state.scenario.holdPlan;
         if (state.scenario.failPlanWindow) return problem(res, 400, state.scenario.failPlanWindow);
         // `notModified`: a service answering 304 whatever was asked (with or without If-None-Match).
         if (state.scenario.notModified) { res.writeHead(304, { ETag: state.planEtag || '"x"' }); return res.end(); }
