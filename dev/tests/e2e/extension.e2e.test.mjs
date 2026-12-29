@@ -2427,8 +2427,8 @@ test('favorites and tags: a colleague\'s PO followed, tagged and filtered; in ba
   await app.getByTestId('scope-all').click();
   const star = await row('95890').getByTestId('po-favorite').elementHandle();
   await row('95890').getByTestId('po-favorite').click();
-  await app.waitForFunction((el) => !el.isConnected, star, { timeout: 5000 });
-  assert.equal(await row('95890').getByTestId('po-favorite').getAttribute('aria-pressed'), 'true');
+  // Something else read or saved meanwhile draws it again too, its star still being saved: the saved one is waited for.
+  await app.waitForFunction((el) => !el.isConnected && !!document.querySelector('tr[data-po="95890"] [data-testid="po-favorite"][aria-pressed="true"]:not([aria-busy])'), star, { timeout: 5000 });
   assert.equal(await app.evaluate(() => `${document.activeElement?.closest('tr')?.dataset.po}:${document.activeElement?.dataset.testid}`), '95890:po-favorite');
   // The second click of a double click does not undo the first.
   await row('90100').getByTestId('po-favorite').click();
@@ -2609,6 +2609,8 @@ test('views: the simplified view keeps what creating and receiving POs needs; th
     // The lists: no star, tag or VDoc; a colleague's PO followed only by its star leaves the list; bars without a period.
     await app.getByTestId('nav-orders').click();
     await app.getByTestId('stage-all').click();
+    // Its own scope, whatever an earlier test left chosen.
+    await app.getByTestId('scope-mine').click();
     const table = app.getByTestId('talentia-table');
     const row = (po) => table.locator(`tr[data-po="${po}"]`);
     await app.getByTestId('orders-refresh').click();
@@ -2741,6 +2743,8 @@ test('settings: lists can open with colleagues\' POs and compact rows, kept in b
   await app.getByTestId('nav-orders').click();
   await app.getByTestId('stage-all').click();
   await app.getByTestId('talentia-table').waitFor({ timeout: 20000 });
+  // Its own scope, whatever an earlier test left chosen (this tab's memory keeps a choice, lib/prefs-memory.js).
+  await app.getByTestId('scope-mine').click();
   assert.equal(await app.getByTestId('scope-mine').getAttribute('aria-pressed'), 'true');
   const comfortable = await rowHeight();
   try {
