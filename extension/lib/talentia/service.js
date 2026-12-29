@@ -309,6 +309,13 @@ export class TalentiaService extends EventTarget {
     this.dispatchEvent(new CustomEvent('state', { detail: this.state }));
   }
 
+  // The date a PO sent now gets (Talentia's own): as its form said today, else, read on an earlier day (still connected
+  // since), today.
+  get poDate() {
+    const { poDate, poDateAt } = this.state;
+    return poDate && todayIso(new Date(poDateAt || 0)) === todayIso() ? poDate : todayIso();
+  }
+
   get company() {
     return this.state.company || this.state.user?.company || '';
   }
@@ -412,7 +419,7 @@ export class TalentiaService extends EventTarget {
       this.setState({
         status: 'connected', user, company: chosen, companies, companyChoices: choices || [], companiesRefused: entry.refused || [], message: '', receptions,
         requester, requesterLabel: header.defaults?.fkDemandeurLibelle || user.userName,
-        poDate: frToIso(header.defaults?.dateEngagement) || todayIso(), connectedAt: Date.now(),
+        poDate: frToIso(header.defaults?.dateEngagement) || todayIso(), poDateAt: Date.now(), connectedAt: Date.now(),
       });
       this.noteListRead('entry', entry);
       this.setOrders(mergeOrderLists(entryOrders, [], requester), entry.complete !== false);
@@ -2643,9 +2650,10 @@ async function enterLine({ session, draft, line, index, rowIndex, row, uid, poDa
 // throw to stop (duplicate protection). `lineCodesAcknowledged`: the user accepted that line codes could not be checked
 // in advance; without it, a send whose line codes cannot be checked live stops before the header.
 // `reviewed`: what the review showed and the user confirmed ({ references: [one per line], supplier: { name, address },
-// axes: [codes], requester: the requester it showed }). What is sent is exactly that: the external references as shown,
-// and nothing is written when Talentia now has another supplier, other supplier details, other analytics or another
-// requester than the review showed (`reviewed.requester`, 1.64.4: not the one connected now, which a sign-in in another
+// axes: [codes], requester: the requester it showed, poDate: the PO's date }). What is sent is exactly that: the external
+// references as shown, and nothing is written when Talentia now has another supplier, other supplier details, other
+// analytics, another date (1.98: reviewed one day, sent the next, maybe in another year) or another requester than the
+// review showed (`reviewed.requester`, 1.64.4: not the one connected now, which a sign-in in another
 // tab may have changed since; without it, the one connected).
 export async function submitPurchaseOrder({ service, draft, journal, onStep = () => {}, guard = null, lineCodesAcknowledged = false, reviewed = null }) {
   try {
@@ -2659,6 +2667,9 @@ export async function submitPurchaseOrder({ service, draft, journal, onStep = ()
 async function sendPurchaseOrder({ service, draft, journal, onStep, guard, lineCodesAcknowledged, reviewed }) {
   if (!service.client) throw new TalentiaError(ErrorKind.SIGNED_OUT, 'Not connected', { i18n: { key: 'err.notConnected' } });
   const step = (id, status, detail) => onStep({ id, status, detail });
+  // Said once Talentia answered (1.98): this browser failing to keep it changes nothing to what Talentia did. The phase kept
+  // before the write stays, never one that allows sending again.
+  const keep = (patch) => journal.update(patch).catch(() => {});
   let session;
   let poNumber = null;
   let lineCents = draft.lines.reduce((c, l) => c + lineTotalCents(l.quantity, l.unitPrice), 0);
@@ -2692,6 +2703,12 @@ async function sendPurchaseOrder({ service, draft, journal, onStep, guard, lineC
   if (reviewedRequester && String(requester).trim().toLowerCase() !== reviewedRequester.toLowerCase()) {
     throw new TalentiaError(ErrorKind.VALIDATION, `Talentia now opens the form for requester ${requester}, not ${reviewedRequester}.`, {
       field: 'requester', outcome: 'rejected', i18n: { key: 'err.requesterChanged', params: { got: requester, expected: reviewedRequester } },
+    });
+  }
+  if (service.poDate !== poDateIso) service.setState({ poDate: poDateIso, poDateAt: Date.now() }); // What the next review shows.
+  if (reviewed?.poDate && reviewed.poDate !== poDateIso) {
+    throw new TalentiaError(ErrorKind.VALIDATION, `Talentia would date the PO ${poDateIso}, not ${reviewed.poDate}.`, {
+      field: 'poDate', outcome: 'rejected', i18n: { key: 'err.poDateChanged', params: { got: poDateIso, expected: reviewed.poDate } },
     });
   }
   step('prepare', 'done');
@@ -2750,16 +2767,16 @@ async function sendPurchaseOrder({ service, draft, journal, onStep, guard, lineC
     ({ poNumber } = await session.createHeader(entries));
   } catch (err) {
     const rejected = err instanceof TalentiaError && err.outcome === 'rejected';
-    await journal.update({
+    await keep({
       phase: rejected ? Phase.REJECTED : Phase.NEEDS_ATTENTION, error: err.message, poNumber: err.poNumber || null,
       reason: rejected ? 'header_rejected' : err.poNumber ? 'header_incomplete' : 'header_unknown',
     });
     throw err;
   }
-  await journal.update({ phase: Phase.HEADER_CREATED, poNumber });
   step('header', 'done', { poNumber });
 
   try {
+    await journal.update({ phase: Phase.HEADER_CREATED, poNumber });
     // 4. Lines on the working copy (no business write until validation). Line 1 is the empty row Talentia opened;
     //    each further line is added with the grid action "create_with_default" and found by its new idTemp.
     const count = draft.lines.length;
@@ -2825,13 +2842,13 @@ async function sendPurchaseOrder({ service, draft, journal, onStep, guard, lineC
     const request = session.validationRequest(redirect.redirect, redirect.redirectParam);
     await journal.update({ phase: Phase.VALIDATION_SENDING, validationSentAt: Date.now() });
     const outcome = await session.submitValidation(request);
-    await journal.update({
+    await keep({
       phase: Phase.VALIDATION_RETURNED, validationHttp: outcome.status,
       validationError: outcome.redirected ? 'redirect' : outcome.error?.message || outcome.alerts.join(' • ') || '',
     });
     step('validate', 'done', { http: outcome.status });
   } catch (err) {
-    await journal.update({ phase: Phase.NEEDS_ATTENTION, error: err.message, reason: 'after_header' });
+    await keep({ phase: Phase.NEEDS_ATTENTION, error: err.message, reason: 'after_header' });
     throw Object.assign(err, { poNumber });
   }
 
@@ -2841,13 +2858,13 @@ async function sendPurchaseOrder({ service, draft, journal, onStep, guard, lineC
   try {
     ({ order } = await service.verify(poNumber, draft.company));
   } catch (err) {
-    await journal.update({ phase: Phase.NEEDS_ATTENTION, reason: 'verify_failed', error: err.message });
+    await keep({ phase: Phase.NEEDS_ATTENTION, reason: 'verify_failed', error: err.message });
     throw Object.assign(err, { poNumber });
   }
   // Talentia lists a PO of this nature now: line lookups found without one are looked for again.
   if (order) service.lineSampleSent(draft.nature.code, draft.company);
   const verdict = assessOrder(order, lineCents, { company: draft.company, requester });
-  await journal.update({
+  await keep({
     phase: verdict.phase, poNumber, reason: verdict.reason, status: order?.status ?? null, statusLabel: order?.statusLabel || '',
     amount: order?.amount ?? null, verifiedAt: Date.now(),
   });

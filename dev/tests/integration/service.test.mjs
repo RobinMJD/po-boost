@@ -351,6 +351,31 @@ describe('submitPurchaseOrder: failures', () => {
   });
 });
 
+describe('submitPurchaseOrder: this browser failing to keep its record (1.98)', () => {
+  const failing = (...failed) => {
+    const journal = testJournal();
+    return { ...journal, update: async (p) => { if (failed.includes(p.phase)) throw new Error('QUOTA_BYTES'); journal.entries.push(p); } };
+  };
+
+  it('says the PO done as Talentia confirmed it, what follows a write not kept', async (t) => {
+    const { mock, service } = await connectedService(t);
+    const journal = failing(Phase.VALIDATION_RETURNED, Phase.DONE);
+    const result = await submitPurchaseOrder({ service, draft: testDraft(), journal });
+    assert.deepEqual([result.poNumber, result.reason], ['95962', undefined]);
+    assert.equal(orderNumbered(mock, '95962').raw.statusEngagement, '8');
+    assert.equal(phases(journal).at(-1), Phase.VALIDATION_SENDING, 'never one that allows sending again');
+  });
+
+  it('writes nothing when the header cannot be recorded first; stops with the PO number when what follows cannot', async (t) => {
+    const { mock, service } = await connectedService(t);
+    await rejection(submitPurchaseOrder({ service, draft: testDraft(), journal: failing(Phase.HEADER_SENDING) }));
+    assert.equal(requestsTo(mock, 'createEntete').length, 0);
+    const err = await rejection(submitPurchaseOrder({ service, draft: testDraft(), journal: failing(Phase.HEADER_CREATED, Phase.NEEDS_ATTENTION) }));
+    assert.deepEqual([err.message, err.poNumber], ['QUOTA_BYTES', '95962']);
+    assert.equal(requestsTo(mock, 'createEntete').length, 1);
+  });
+});
+
 describe('sends exactly what the review showed', () => {
   // What the review shows: Talentia's supplier and department as read then, and each line's external reference.
   async function reviewedOf(service, draft) {
@@ -365,7 +390,7 @@ describe('sends exactly what the review showed', () => {
   it('sends the external reference the review showed, whatever Talentia puts in from the item', async (t) => {
     const { mock, service } = await connectedService(t);
     const draft = testDraft();
-    const reviewed = { ...(await reviewedOf(service, draft)), references: ['Revue - Prestations IT'] };
+    const reviewed = { ...(await reviewedOf(service, draft)), references: ['Revue - Prestations IT'], poDate: service.poDate };
     const result = await submitPurchaseOrder({ service, draft, journal: testJournal(), reviewed });
     assert.equal(orderNumbered(mock, result.poNumber).lines[0].referenceExterne, 'Revue - Prestations IT');
   });
@@ -390,6 +415,15 @@ describe('sends exactly what the review showed', () => {
     // The requester the review showed, not the one connected now (1.64.4: a sign-in elsewhere may have changed it).
     const shownOther = await rejection(submitPurchaseOrder({ service, draft, journal: testJournal(), reviewed: { ...reviewed, requester: 'asmith' } }));
     assert.deepEqual([shownOther.i18n?.key, shownOther.i18n?.params?.expected], ['err.requesterChanged', 'asmith']);
+    // Reviewed on 31 December, sent on 1 January (1.98): what the next review shows is Talentia's date.
+    Object.assign(service.state, { poDate: '2020-12-31', poDateAt: Date.now() });
+    assert.equal(service.poDate, '2020-12-31');
+    const date = await rejection(submitPurchaseOrder({ service, draft, journal: testJournal(), reviewed: { ...reviewed, poDate: service.poDate } }));
+    assert.deepEqual([date.i18n?.key, date.i18n?.params], ['err.poDateChanged', { got: todayIso(), expected: '2020-12-31' }]);
+    assert.equal(service.poDate, todayIso());
+    // Still connected since an earlier day: today, never that day.
+    Object.assign(service.state, { poDate: '2020-12-31', poDateAt: Date.now() - 48 * 3600 * 1000 });
+    assert.equal(service.poDate, todayIso());
     service.state.requester = 'asmith';
     const requester = await rejection(submitPurchaseOrder({ service, draft, journal: testJournal(), reviewed }));
     assert.equal(requester.i18n?.key, 'err.requesterChanged');
