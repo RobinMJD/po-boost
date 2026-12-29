@@ -9,11 +9,12 @@
 //   budgets      the budget lines naming it or holding its POs, this fiscal year (Budgets).
 // Each figure opens its POs (ui/entity-drill.js). A department's page adds its top suppliers, its people (each PO's
 // owner, lib/owner.js) and its POs. It only reads, and works signed out from the ledger (this month's receipts apart).
-import { financeCompanyFilter } from '../ui/companies.js';
+import { financeCompanyFilter, scopeText } from '../ui/companies.js';
 import { pickList } from '../ui/list-field.js';
 import { h, icon, keepFocus } from '../ui/dom.js';
 import { busyClick, toast } from '../ui/components.js';
-import { t, tn, errorText } from '../lib/i18n.js';
+import { connectEmpty, connectText, refreshTip, readErrorText } from '../ui/connect-note.js';
+import { t, tn } from '../lib/i18n.js';
 import * as store from '../lib/store.js';
 import { financeOf, periodRange, PERIODS } from '../lib/insights.js';
 import { fullListAt } from '../lib/ledger.js';
@@ -84,13 +85,13 @@ function pageTools(ctx, data, { prefix, render, fullList }) {
   const refresh = () => {
     const on = data.connected();
     return h('button', {
-      type: 'button', class: 'btn', 'data-testid': `${prefix}-refresh`, disabled: !on, title: on ? t('ov.refreshTip') : t('ov.refreshSignedOut'),
+      type: 'button', class: 'btn', 'data-testid': `${prefix}-refresh`, disabled: !on, title: refreshTip(ctx),
       onclick: busyClick(async () => {
         try {
           await Promise.all([service.refreshOrders(), fullList({ force: true })]);
           toast(t('ov.refreshed'));
         } catch (err) {
-          toast(errorText(err), 'bad', 6000);
+          toast(readErrorText(err), 'bad', 6000);
         }
       }),
     }, icon('refresh', { size: 16 }), t('or.refresh'));
@@ -208,15 +209,13 @@ export function renderDepartments(ctx, root) {
 
   function body({ rows }) {
     if (!data.state.stored || !Object.keys(data.state.stored.pos || {}).length) {
-      return [h('div', { class: 'card empty', 'data-testid': 'dep-empty' }, icon('grid', { size: 36 }),
-        h('div', null, t(data.connected() ? 'ov.emptyConnected' : 'ent.dep.empty')), fullListStatus(ctx),
-        h('div', { class: 'empty-actions' }, h('a', { class: 'btn sm', href: hrefOf('orders') }, icon('list', { size: 14 }), t('nav.orders'))))];
+      return [connectEmpty(ctx, { prefix: 'dep', iconName: 'grid', signIn: 'ent.dep.empty', extra: fullListStatus(ctx) })];
     }
     if (!rows.length) return [h('div', { class: 'card empty', 'data-testid': 'dep-none' }, icon('search', { size: 32 }), h('div', null, t(`ov.none.${data.state.scope}`)))];
     return [h('section', { class: 'card ana-card' }, h('p', { class: 'help', 'data-testid': 'dep-summary' }, tn('ent.dep.count', rows.length)),
       rows.some((r) => r.budgets.length) ? everyCompanyNote(ctx) : null, table(rows)),
       h('p', { class: 'rp-note muted', 'data-testid': 'dep-notes' }, icon('info', { size: 14 }),
-        h('span', null, data.connected() ? t('ent.dep.monthNote') : t('ent.dep.monthSignedOut')), ' ', fullListNote(ctx, fullListAt(data.state.stored, data.company())))];
+        h('span', null, data.connected() ? t('ent.dep.monthNote') : connectText(ctx, 'ent.dep.monthSignedOut')), ' ', fullListNote(ctx, fullListAt(data.state.stored, data.company())))];
   }
 
   const sorterOf = (redraw) => createSorter('departments', {
@@ -243,7 +242,7 @@ export function renderDepartments(ctx, root) {
       h('td', { class: 'ent-pace', 'data-testid': 'dep-pace' }, r.pace.status === 'none' ? h('span', { class: 'muted', title: t('ent.pace.noneSub') }, t('ent.pace.none'))
         : btn('dep-open-pace', t('ent.openOf', { what: t('ent.col.pace'), name: fig.name(r) }), fig.pace(r),
           [h('span', { class: `ent-pace-label ${PACE_TONES[r.pace.status]}` }, fig.paceText(r)), paceMeter(r, a), h('span', { class: 'sub' }, fig.paceSub(r))])),
-      h('td', { class: 'ent-receipts', 'data-testid': 'dep-receipts' }, !r.receipts.known ? h('span', { class: 'muted', title: t('ent.dep.monthSignedOut') }, '—')
+      h('td', { class: 'ent-receipts', 'data-testid': 'dep-receipts' }, !r.receipts.known ? h('span', { class: 'muted', title: connectText(ctx, 'ent.dep.monthSignedOut') }, '—')
         : RECEIPT_STATES.some((s) => r.receipts[s]) ? h('span', { class: 'ent-chips' }, ...RECEIPT_STATES.filter((s) => r.receipts[s]).map((s) => btn(`dep-open-${s}`,
           t('ent.openOf', { what: t(`ent.rc.${s}Title`), name: fig.name(r) }), fig.receipts(r, s), tn(`ent.rc.${s}`, r.receipts[s]), `chip ${RECEIPT_TONES[s]}`))) : none()),
       h('td', { class: 'num', 'data-testid': 'dep-approvals', 'data-count': String(r.approvals.count) }, r.approvals.count
@@ -313,7 +312,7 @@ export function renderDepartment(ctx, root) {
     return h('div', { class: 'page-head' },
       h('div', null, h('p', { class: 'ent-kind' }, h('a', { href: hrefOf('departments'), 'data-testid': 'dpt-back', class: 'no-print' }, icon('arrowLeft', { size: 14 }), t('ent.dep.all')),
         h('span', { class: 'ent-print-only' }, t('ent.department'))),
-      h('h1', { 'data-testid': 'dpt-name' }, code || t('ov.unknown')), h('p', null, t('ent.dep.detailSub', { company: data.company() || '—' }))),
+      h('h1', { 'data-testid': 'dpt-name' }, code || t('ov.unknown')), h('p', null, scopeText(data.company(), 'ent.dep.detailSub'))),
       h('div', { class: 'head-actions no-print' }, tools.refresh(),
         isOn(ctx.settings, 'reports') && d ? exportButton(ctx, { testId: 'dpt-export', csv: false, build: exportTables, companies: ctx.financePicks }) : null, tools.print()));
   }
@@ -338,13 +337,13 @@ export function renderDepartment(ctx, root) {
         poTable(ctx, { facts: pos, ledger: data.state.stored, listId: 'department.pos', testId: 'dpt-pos-table', redraw: render, caption: tn('ent.dpt.pos', pos.length),
           columns: ['number', 'description', 'supplier', 'date', 'state', 'amount', 'received', 'toReceive'] })),
       h('p', { class: 'rp-note muted', 'data-testid': 'dpt-notes' }, icon('info', { size: 14 }),
-        h('span', null, data.connected() ? t('ent.dep.monthNote') : t('ent.dep.monthSignedOut')), ' ', fullListNote(ctx, fullListAt(data.state.stored, data.company())))];
+        h('span', null, data.connected() ? t('ent.dep.monthNote') : connectText(ctx, 'ent.dep.monthSignedOut')), ' ', fullListNote(ctx, fullListAt(data.state.stored, data.company())))];
   }
 
   function kpis(d) {
     const open = t('ent.openPos');
     const rc = d.receipts;
-    const rcSub = !rc.known ? t('ent.dep.monthSignedOut') : RECEIPT_STATES.filter((s) => s !== 'due').map((s) => tn(`ent.rc.${s}`, rc[s])).join(' · ');
+    const rcSub = !rc.known ? connectText(ctx, 'ent.dep.monthSignedOut') : RECEIPT_STATES.filter((s) => s !== 'due').map((s) => tn(`ent.rc.${s}`, rc[s])).join(' · ');
     return h('div', { class: 'tiles kpis ent-kpis', 'data-testid': 'dpt-kpis' },
       figure({ id: 'ordered', iconName: 'wallet', value: a.big(d.totals.ordered), label: t('ov.k.ordered'), tone: 'info', testId: 'dpt-kpi-ordered', openLabel: open,
         sub: t('ent.dpt.orderedSub', { received: a.big(d.totals.received), toReceive: a.big(d.totals.toReceive) }), data: { value: String(d.totals.ordered) },
@@ -369,6 +368,7 @@ export function renderDepartment(ctx, root) {
     const max = Math.max(0, ...rows.map((g) => g.total));
     return h('section', { class: 'card ov-card', 'data-testid': testId },
       h('div', { class: 'ov-card-head' }, h('h3', null, icon(iconName), title)),
+      rows.length ? h('p', { class: 'help', 'data-testid': `${testId}-note` }, t('ent.dpt.ranked')) : null,
       rows.length ? h('ul', { class: 'hbars', 'aria-label': title }, ...rows.slice(0, 8).map((g) => {
         const track = h('span', { class: 'hb-track', 'aria-hidden': 'true' });
         if (max > 0 && g.total > 0) {

@@ -221,7 +221,7 @@ test('a receipt plan imported: its review opens (ready, blocked, waiting, not fo
   assert.deepEqual(scriptErrors, []);
 });
 
-test('Reports → Export for companion: every PO of its scope (a colleague\'s too, the view on Mine), counted first, their lines and receipts in days, without amounts or names (export 1.3, 1.79)', async () => {
+test('Reports → File for the companion: every PO of its scope (a colleague\'s too, the view on Mine), counted first, their lines and receipts in days, without amounts or names (export 1.3, 1.79)', async () => {
   // The user's view on Mine (1.76.2): it changes nothing to what is exported, and stays so.
   await app.getByTestId('nav-orders').click();
   await app.getByTestId('scope-mine').click();
@@ -270,7 +270,7 @@ test('Reports → Export for companion: every PO of its scope (a colleague\'s to
   assert.deepEqual(scriptErrors, []);
 });
 
-test('Export for companion in the background (1.82): the window closed, the top bar says how far it is, the user keeps working; the next export takes again what has not changed', async () => {
+test('The companion\'s file, exported in the background (1.82): the window closed, the top bar says how far it is, the user keeps working; the next export takes again what has not changed', async () => {
   // Nothing kept from the export above: every PO is read again in Talentia, slowly.
   await app.evaluate(async () => chrome.storage.local.remove('companionExportCache'));
   await app.reload();

@@ -95,7 +95,7 @@ test('Settings & help → Services: each value and where it comes from; its site
   assert.equal(await svc.getByTestId('svc-allow').innerText(), 'Allow PO Boost on tracker.example.com');
   const value = (field) => svc.getByTestId(`svc-example-tracker-${field}`);
   assert.equal(await value('origin').getAttribute('data-source'), 'org');
-  assert.match(await value('features.receivePlan').innerText(), /^Allowed Organization settings \(rev 4\)$/);
+  assert.match(await value('features.receivePlan').innerText(), /^Allowed Organization settings \(version 4\)$/);
   assert.equal(await value('features.settingsRefresh').getAttribute('data-source'), 'builtin');
   assert.match(await value('features.settingsRefresh').innerText(), /^Not allowed Built-in$/);
   assert.match(await value('scope').innerText(), /1 company · 1 supplier/);

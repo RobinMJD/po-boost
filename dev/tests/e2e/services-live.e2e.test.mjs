@@ -338,7 +338,7 @@ test('a new revision of the options: a label shown before and after (Keep curren
   await review.getByTestId('svc-m-keep').click();
   await review.waitFor({ state: 'detached' });
   svc = await servicesCard();
-  assert.match(await svc.getByTestId('svc-conn-options').innerText(), /Options from Example tracker \(rev 28000000\)/);
+  assert.match(await svc.getByTestId('svc-conn-options').innerText(), /Options from Example tracker \(version 28000000\)/);
   // Moved: in red, then applied.
   tracker.setScenario({ moveReceipts: true });
   tracker.bump();
@@ -352,7 +352,7 @@ test('a new revision of the options: a label shown before and after (Keep curren
   await review.getByTestId('svc-m-apply').click();
   await review.waitFor({ state: 'detached' });
   svc = await servicesCard();
-  assert.match(await svc.getByTestId('svc-conn-options').innerText(), /Options from Example tracker \(rev 28000002\)/);
+  assert.match(await svc.getByTestId('svc-conn-options').innerText(), /Options from Example tracker \(version 28000002\)/);
   await svc.evaluate((el) => el.scrollIntoView({ block: 'center' }));
   await shot('v175-services-connected');
   assert.deepEqual(scriptErrors, []);

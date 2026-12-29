@@ -272,7 +272,7 @@ export function companionExportCard(ctx, { service = null } = {}) {
   // No supplier listed: nothing shared (no company listed: all of the user's, 1.74).
   const empty = !c.scope.suppliers.length;
   const btn = h('button', {
-    type: 'button', class: 'btn sm primary', 'data-testid': 'rp-companion-export', disabled: !connected || empty,
+    type: 'button', class: 'btn sm', 'data-testid': 'rp-companion-export', disabled: !connected || empty,
     title: !connected ? t('cx.signedOut') : empty ? t('cx.emptyScope') : null,
     onclick: () => exportDialog(ctx, { service: chosen }),
   }, icon('download', { size: 14 }), t('cx.export'));
