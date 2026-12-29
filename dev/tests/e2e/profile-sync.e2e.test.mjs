@@ -102,3 +102,32 @@ test('settings that keep sync to work accounts (1.99): in a browser whose accoun
     await second.close();
   }
 });
+
+test('the click sync may need (1.99): a banner above the page, never over it, and not beside the same button in Settings', async () => {
+  const org = { ...mockOrganization(mock.url), version: 2, sync: { tenants: ['11111111-1111-4111-8111-111111111111'], accounts: 'approved', data: { default: 'on', userCanChange: false } } };
+  const third = await openPoBoost({ name: 'profile-sync-ask', build: { base: mock.url, org }, errors: scriptErrors });
+  try {
+    const page = third.app;
+    // Edge without the permission yet: what a test browser cannot be in, set in the service worker.
+    await third.context.serviceWorkers()[0].evaluate(() => {
+      Object.defineProperty(navigator, 'userAgent', { configurable: true, get: () => 'Mozilla/5.0 Chrome/139.0.0.0 Safari/537.36 Edg/139.0.0.0' });
+      chrome.permissions.contains = async (q) => !q?.permissions?.includes('identity.email');
+      chrome.identity = { getProfileUserInfo: async () => ({ email: '', id: '' }) };
+    });
+    await page.getByTestId('welcome').waitFor({ timeout: 20000 });
+    await page.getByTestId('welcome-advanced').click();
+    await page.evaluate(() => chrome.runtime.sendMessage({ kind: 'profile-sync', op: 'check' }));
+    await page.goto(`chrome-extension://${third.extId}/app.html#home`);
+    const step = page.getByTestId('sync-step');
+    await step.waitFor({ timeout: 20000 });
+    const [banner, content] = [await step.boundingBox(), await page.locator('#content').boundingBox()];
+    assert.ok(banner.y + banner.height <= content.y, 'the page starts below the banner');
+
+    await page.goto(`chrome-extension://${third.extId}/app.html#settings?tab=data`);
+    await page.getByTestId('settings-data').getByTestId('profile-sync-allow').waitFor();
+    await step.waitFor({ state: 'hidden' });
+    assert.deepEqual(scriptErrors, []);
+  } finally {
+    await third.close();
+  }
+});

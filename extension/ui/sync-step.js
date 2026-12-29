@@ -1,5 +1,5 @@
 // The one click sync between computers may need (1.99): the browser's permission to read the profile's account
-// (lib/sync-account.js). Asked at the end of the setup or, for who is set up, by a small card; refused, sync stays off,
+// (lib/sync-account.js). Asked at the end of the setup or, for who is set up, by a banner; refused, sync stays off,
 // nothing else changes, and Settings keeps the button.
 import { h, icon } from './dom.js';
 import { t } from '../lib/i18n.js';
@@ -72,11 +72,11 @@ export function watchSyncStep() {
     if (document.querySelector('[data-testid="setup"]')) return hide();
     if (!(await stepNeeded())) return hide();
     if (box) return undefined;
-    box = h('aside', { class: 'sync-step', 'data-testid': 'sync-step', 'aria-label': t('psync.title') },
-      h('b', null, icon('cloud', { size: 16 }), h('span', null, t('psync.title'))),
-      h('p', { class: 'help' }, t('psync.allowText')),
+    box = h('aside', { class: 'banner info sync-step', 'data-testid': 'sync-step', 'aria-label': t('psync.title') },
+      icon('cloud', { size: 16 }),
+      h('div', { class: 'grow' }, h('b', null, t('psync.title')), h('span', { class: 'help' }, t('psync.allowText'))),
       h('div', { class: 'head-actions' }, ...stepButtons(hide)));
-    document.body.append(box);
+    document.getElementById('sync-help').append(box);
     return undefined;
   }
   store.onChange((changes) => {

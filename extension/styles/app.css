@@ -1145,11 +1145,10 @@ label.im-head:hover { background: var(--surface-2); }
 
 /* Toasts */
 .toasts { position: fixed; bottom: 24px; right: 24px; z-index: 200; display: flex; flex-direction: column; gap: 10px; }
-/* The one click sync may need (ui/sync-step.js): under dialogs, over the page. */
-.sync-step { position: fixed; bottom: 24px; right: 24px; z-index: 90; width: min(360px, calc(100vw - 48px)); padding: 14px 16px; background: var(--surface); border: 1px solid var(--border); border-radius: 14px; box-shadow: var(--shadow-lg); animation: rise .18s ease-out; }
-.sync-step > b { display: flex; gap: 8px; align-items: center; }
-.sync-step > p { margin: 6px 0 10px; }
-.sync-step .head-actions { justify-content: flex-end; }
+/* The one click sync may need (ui/sync-step.js): a banner above the page, not next to the same button in Settings. */
+.sync-step .help { display: block; margin-top: 2px; }
+body:has(.settings-panel:not([hidden]) .psync-allow:not([hidden])) #sync-help { display: none; }
+.psync-allow { margin-bottom: 14px; }
 
 /* Explanations (ui/tooltip.js): a dotted name says there is one; the tooltip sits above it (or below), one line per part. */
 .tip-target { cursor: help; text-decoration: underline dotted; text-decoration-color: color-mix(in srgb, currentColor 45%, transparent);

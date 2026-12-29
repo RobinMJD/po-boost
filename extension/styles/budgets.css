@@ -87,6 +87,7 @@
 /* A line's editor: its amounts by year, then the POs it takes by itself. */
 .bb-years th, .bb-years td { padding: 6px 8px; }
 .bb-years td:first-child { width: 1%; white-space: nowrap; font-weight: 600; }
+.bb-years tbody tr:last-child th { border-bottom: 0; }
 .bb-years .input { width: 100%; text-align: right; font-variant-numeric: tabular-nums; }
 .bb-year-more { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 6px; }
 .bb-rule { border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 10px 12px; }

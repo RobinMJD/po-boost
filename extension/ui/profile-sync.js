@@ -38,7 +38,7 @@ export function profileSyncCard(ctx, { card, checkRow }) {
     h('span', null, h('b', null, t('psync.linkOn')), h('span', { class: 'help', id: 'profile-sync-link-help' }, t('psync.linkHelp')), linkWhy)));
   linkRow.hidden = true;
   const allowBtn = h('button', { type: 'button', class: 'btn primary', 'data-testid': 'profile-sync-allow' }, icon('check', { size: 16 }), t('psync.allow'));
-  const allowRow = h('div', { hidden: true }, h('p', { class: 'help st-note' }, icon('info', { size: 14 }), h('span', null, t('psync.allowText'))), h('div', { class: 'bk-actions' }, allowBtn));
+  const allowRow = h('div', { class: 'psync-allow', hidden: true }, h('p', { class: 'help st-note' }, icon('info', { size: 14 }), h('span', null, t('psync.allowText'))), h('div', { class: 'bk-actions' }, allowBtn));
   const status = h('p', { class: 'help', 'data-testid': 'profile-sync-status', 'aria-live': 'polite' }, '…');
   const linkHas = h('li', { hidden: true }, icon('check', { size: 14, cls: 'ok' }), h('span', null, t('psync.hasLink')));
   const notes = h('div', { 'data-testid': 'profile-sync-notes' });

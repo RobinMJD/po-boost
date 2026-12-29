@@ -841,6 +841,7 @@ export function openSetup({
   function syncStep(next) {
     busy = false;
     m.setDismissible(false);
+    m.setTitle(t('setup.title'));
     m.setContent(h('div', { class: 'setup-connect', 'data-testid': 'setup-sync' },
       h('div', { class: 'banner ok' }, icon('checkCircle'), h('span', { class: 'grow' }, t('setup.saved'))),
       h('h3', null, t('psync.title')),
@@ -863,6 +864,7 @@ export function openSetup({
     m.setDismissible(false);
     const names = list.map((x) => serviceName(x, getLanguage())).join(', ');
     const hosts = list.map((x) => serviceHost(x)).join(', ');
+    m.setTitle(t('setup.title'));
     m.setContent(h('div', { class: 'setup-connect', 'data-testid': 'setup-connect' },
       h('div', { class: 'banner ok' }, icon('checkCircle'), h('span', { class: 'grow' }, t('setup.saved'))),
       h('h3', null, t('svc.c.title', { service: names })),
