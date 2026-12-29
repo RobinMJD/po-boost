@@ -3904,7 +3904,6 @@ const en = {
   'st.csvHelp': 'The separator Export uses in CSV files. A spreadsheet in French expects a semicolon, in English a comma.',
   'st.language': 'Language',
   'mm.hide': 'Hide amounts',
-  'mm.show': 'Show amounts',
   'mm.hideTip': 'Hide amounts for a demo: every sum of money is blurred, percentages, quantities and names stay. Copies and exported files keep the amounts.',
   'mm.showTip': 'Amounts are hidden for a demo: show them again',
   'st.connection': 'Talentia connection',
@@ -4177,6 +4176,8 @@ const en = {
   // Favorites and tags (ui/marks.js)
   'mk.favorite': 'Add to favorites',
   'mk.unfavorite': 'Remove from favorites',
+  'mk.favoriteOf': 'Add PO {po} to favorites',
+  'mk.unfavoriteOf': 'Remove PO {po} from favorites',
   'mk.favorited': 'PO {po} added to favorites',
   'mk.unfavorited': 'PO {po} removed from favorites',
   'mk.favorite.label': 'Favorite',
@@ -8637,7 +8638,6 @@ const fr = {
   'st.csvHelp': 'Le séparateur qu’utilise Exporter dans les fichiers CSV. Un tableur en français attend un point-virgule, en anglais une virgule.',
   'st.language': 'Langue',
   'mm.hide': 'Masquer les montants',
-  'mm.show': 'Afficher les montants',
   'mm.hideTip': 'Masquer les montants pour une démo : chaque somme d’argent est floutée, les pourcentages, quantités et noms restent lisibles. Les copies et fichiers exportés gardent les montants.',
   'mm.showTip': 'Les montants sont masqués pour une démo : les afficher à nouveau',
   'st.connection': 'Connexion Talentia',
@@ -8910,6 +8910,8 @@ const fr = {
   // Favoris et étiquettes (ui/marks.js)
   'mk.favorite': 'Ajouter aux favoris',
   'mk.unfavorite': 'Retirer des favoris',
+  'mk.favoriteOf': 'Ajouter la commande {po} aux favoris',
+  'mk.unfavoriteOf': 'Retirer la commande {po} des favoris',
   'mk.favorited': 'Commande {po} ajoutée aux favoris',
   'mk.unfavorited': 'Commande {po} retirée des favoris',
   'mk.favorite.label': 'Favori',

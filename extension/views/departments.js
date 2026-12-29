@@ -11,7 +11,7 @@
 // owner, lib/owner.js) and its POs. It only reads, and works signed out from the ledger (this month's receipts apart).
 import { financeCompanyFilter } from '../ui/companies.js';
 import { pickList } from '../ui/list-field.js';
-import { h, icon, keepFocus } from '../ui/dom.js';
+import { h, icon, keepFocus, saidWith } from '../ui/dom.js';
 import { busyClick, toast } from '../ui/components.js';
 import { t, tn, errorText } from '../lib/i18n.js';
 import * as store from '../lib/store.js';
@@ -232,7 +232,7 @@ export function renderDepartments(ctx, root) {
 
   function table(rows) {
     const sorter = sorterOf(render);
-    const btn = (testId, label, onclick, content, tone = '') => h('button', { type: 'button', class: `ent-fig ${tone}`.trim(), 'data-testid': testId, 'aria-label': label, title: label, onclick }, content);
+    const btn = (testId, label, onclick, content, tone = '') => h('button', { type: 'button', class: `ent-fig ${tone}`.trim(), 'data-testid': testId, 'aria-label': saidWith(content, label), title: label, onclick }, content);
     const none = () => h('span', { class: 'muted' }, '—');
     const tr = (r) => h('tr', { 'data-testid': 'dep-row', 'data-key': r.key, 'data-pace': r.pace.status },
       h('th', { scope: 'row', class: 'ent-name' }, r.key ? entityLink(ctx, { kind: 'department', code: r.key, label: r.key, company: data.company() }) : t('ov.unknown')),

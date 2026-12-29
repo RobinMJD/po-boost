@@ -190,7 +190,7 @@ Where each part of PO Boost lives, for contributors. Paths are from the reposito
 | `extension/lib/pace.js` | Received against time, without UI: the period a PO covers (yours, its description's, its dates), the share received against the share of time gone, what it means |
 | `extension/ui/attachments.js` | A PO's attachments in PO details: Talentia's list, adding files one batch at a time after a confirmation, names shown and saved without control or direction characters, each file's verdict from Talentia's list (added, not kept and why, already there, not checked); files not confirmed yet kept in this browser until checked |
 | `extension/lib/money-mask.js` | Hide amounts, without UI: where a text holds a sum of money (English and French formats, compact ones, negatives, EUR), and the same text with ••• in its place |
-| `extension/ui/money-mask.js` | Hide amounts on screen: the page watched while on, each amount given a blurred mark of its own (a chart's text whole), native tooltips' amounts read •••, kept in this browser |
+| `extension/ui/money-mask.js` | Hide amounts on screen: the page watched while on, each amount given a blurred mark of its own (a chart's text whole), amounts in native tooltips and in the names said to screen readers (`aria-label`) read •••, kept in this browser |
 | `extension/ui/tooltip.js` | The explanation shown when the pointer rests on a field's name (or Tab reaches the field) or on a PO's progress in a list |
 | `extension/ui/pace.js` | PO details card (figures, bar with today's mark, amounts, meaning, period editor) and the small bars of lists and lines |
 | `extension/lib/protect.js` | Backups protected by a password: encryption (AES-256-GCM, PBKDF2-SHA-256), strict reading of a protected file, decryption |

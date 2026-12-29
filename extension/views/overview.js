@@ -8,7 +8,7 @@
 import { guideLink } from '../ui/guide-link.js';
 import { pickList } from '../ui/list-field.js';
 import { financeCompanyFilter } from '../ui/companies.js';
-import { h, icon, keepFocus } from '../ui/dom.js';
+import { h, icon, keepFocus, saidWith } from '../ui/dom.js';
 import { busyClick, toast } from '../ui/components.js';
 import { t, tn, getLanguage, errorText } from '../lib/i18n.js';
 import * as store from '../lib/store.js';
@@ -338,7 +338,7 @@ export function renderOverview(ctx, root) {
       h('div', { class: 'ov-split' },
         ring({ parts, center: compact.format(all), sub: tn('ov.inPos', T.count.all), label: t('ov.split'), valueLabel: t('ov.amount'), full }),
         h('ul', { class: 'ov-split-list' }, ...parts.filter((p) => p.value > 0).map((p) => h('li', { class: `part-${p.id}`, 'data-testid': `ov-split-${p.id}` },
-          h('button', { type: 'button', class: 'ov-split-open', 'data-testid': 'ov-split-open', 'aria-label': t('drill.open', { what: p.label }), onclick: () => open(p) },
+          h('button', { type: 'button', class: 'ov-split-open', 'data-testid': 'ov-split-open', 'aria-label': saidWith([big(p.value), pct(all > 0 ? p.value / all : 0)], t('drill.open', { what: p.label })), onclick: () => open(p) },
             h('span', { class: 'sw', 'aria-hidden': 'true' }), h('span', { class: 'grow' }, p.label),
             h('b', null, big(p.value)), h('span', { class: 'share' }, pct(all > 0 ? p.value / all : 0))))))));
   }
@@ -365,7 +365,8 @@ export function renderOverview(ctx, root) {
         h('div', { class: 'ov-watch-head', 'data-tip': t(`ov.w.${w.kind}Tip`, { days: WATCH[`${w.kind}Days`] ?? '' }) },
           h('span', { class: 'dot', 'aria-hidden': 'true' }), h('b', { class: 'grow' }, t(`ov.w.${w.kind}`, { days: WATCH[`${w.kind}Days`] ?? '' })),
           h('button', {
-            type: 'button', class: 'ov-watch-open', 'data-testid': 'ov-watch-open', 'aria-label': t('drill.open', { what: t(`ov.w.${w.kind}`, { days: WATCH[`${w.kind}Days`] ?? '' }) }),
+            type: 'button', class: 'ov-watch-open', 'data-testid': 'ov-watch-open',
+            'aria-label': saidWith([tn('ov.k.pos', w.count), big(w.amount)], t('drill.open', { what: t(`ov.w.${w.kind}`, { days: WATCH[`${w.kind}Days`] ?? '' }) })),
             onclick: () => {
               const amounts = new Map(w.items.map((i) => [i.fact, i.amount]));
               drill(t(`ov.w.${w.kind}`, { days: WATCH[`${w.kind}Days`] ?? '' }), w.items.map((i) => i.fact), { measure: { label: t('ov.amount'), value: (f) => amounts.get(f) } });
@@ -424,7 +425,7 @@ export function renderOverview(ctx, root) {
           h('th', { scope: 'row', title: name(g) }, lt.by === 'requester' || !g.key ? name(g)
             : entityLink(ctx, { kind: lt.by, code: g.key, label: name(g) })),
           h('td', { class: 'num' }, h('button', {
-            type: 'button', class: 'link-btn ov-lead-open', 'data-testid': 'ov-lead-open', 'aria-label': t('drill.open', { what: name(g) }),
+            type: 'button', class: 'link-btn ov-lead-open', 'data-testid': 'ov-lead-open', 'aria-label': saidWith(tn('ov.k.pos', g.count), t('drill.open', { what: name(g) })),
             onclick: () => open(`${t(`ana.g.${lt.by}`)}: ${name(g)}`, g.facts),
           }, String(g.count))), ...LEAD_KINDS.map((k) => cell(g[k]))))))
         : h('p', { class: 'help', 'data-testid': 'ov-lead-none' }, t('ov.lt.none')),
@@ -452,7 +453,7 @@ export function renderOverview(ctx, root) {
       h('div', { class: 'ov-card-head' }, h('h3', null, icon('alert'), t('ov.dm.title')), report),
       h('p', { class: 'help' }, t('ov.dm.help', { n: d.months })),
       d.count ? h('p', { class: 'ov-dm-sum' }, h('button', {
-        type: 'button', class: 'link-btn', 'data-testid': 'ov-dormant-sum', 'aria-label': t('drill.open', { what: t('ov.dm.title') }),
+        type: 'button', class: 'link-btn', 'data-testid': 'ov-dormant-sum', 'aria-label': saidWith(tn('ov.dm.sum', d.count, { amount: big(d.amount) }), t('drill.open', { what: t('ov.dm.title') })),
         onclick: () => {
           const idle = new Map(d.items.map((i) => [i.fact, i.months]));
           drill(t('ov.dm.title'), [...idle.keys()], { measure: 'toReceive', columns: [{ id: 'idle', label: t('rp.col.monthsIdle'), value: (f) => idle.get(f), type: 'int' }] });
@@ -489,7 +490,7 @@ export function renderOverview(ctx, root) {
         h('tbody', null, ...rows.map((d) => h('tr', { 'data-testid': 'ov-forecast-row', 'data-key': d.key, 'data-risk': d.risk || '', 'data-projection': String(d.projection) },
           h('th', { scope: 'row', title: name(d) }, departmentLink(d.key)),
           h('td', { class: 'num' }, h('button', {
-            type: 'button', class: 'link-btn', 'data-testid': 'ov-forecast-open', 'aria-label': t('drill.open', { what: name(d) }),
+            type: 'button', class: 'link-btn', 'data-testid': 'ov-forecast-open', 'aria-label': saidWith(big(d.committed), t('drill.open', { what: name(d) })),
             onclick: () => drill(`${t('ov.fc.drill')}: ${name(d)}`, d.facts, { measure: 'committed', note: t('ov.fc.title', { name: fyLabel(year) }) }),
           }, big(d.committed))), h('td', { class: 'num' }, big(d.received)),
           h('td', { class: 'num', 'data-tip': method(d) }, big(d.projection), h('span', { class: 'sr-only' }, ` (${method(d)})`),

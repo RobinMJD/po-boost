@@ -5,6 +5,7 @@
 export const LISTS_EN = Object.freeze({
   'lf.find': 'Type to filter…',
   'lf.findIn': '{name}: type to filter',
+  'lf.clearOf': 'Clear {name}',
   'lf.clear': 'Clear',
   'lf.empty': 'Nothing to choose here yet.',
   'lf.noResult': 'Nothing found for “{text}”.',
@@ -181,6 +182,7 @@ export const LISTS_EN = Object.freeze({
 export const LISTS_FR = Object.freeze({
   'lf.find': 'Tapez pour filtrer…',
   'lf.findIn': '{name}\u00a0: tapez pour filtrer',
+  'lf.clearOf': 'Effacer {name}',
   'lf.clear': 'Effacer',
   'lf.empty': 'Rien à choisir ici pour l’instant.',
   'lf.noResult': 'Aucun résultat pour «\u00a0{text}\u00a0».',

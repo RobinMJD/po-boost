@@ -66,9 +66,10 @@ export function favoriteButton(order, marks, { labelled = false, testId = 'po-fa
   };
   function paint() {
     const name = t(on ? 'mk.unfavorite' : 'mk.favorite');
+    const po = order.number;
     btn.classList.toggle('on', on);
     btn.setAttribute('aria-pressed', String(on));
-    btn.setAttribute('aria-label', name);
+    btn.setAttribute('aria-label', po ? t(on ? 'mk.unfavoriteOf' : 'mk.favoriteOf', { po }) : name);
     btn.title = name;
     btn.replaceChildren(...[icon(on ? 'starFilled' : 'star', { size: labelled ? 15 : 16 }), labelled ? h('span', null, t('mk.favorite.label')) : null].filter(Boolean));
   }
