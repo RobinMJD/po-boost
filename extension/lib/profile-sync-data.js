@@ -23,6 +23,7 @@ import { ORG_KEY, ORG_FORMAT, storedOrgSettings } from './org-config.js';
 import { layersOf, composeOrg, sensitiveOrgChanges, listKey, newSource, MAX_SOURCES } from './org-merge.js';
 import { compareVersions } from './profile-sync.js';
 import { USER_SET } from './org-defaults.js';
+import { withFiltersKept } from './saved-views.js';
 
 // This computer's sync state, its ledger, and what the page's own storage holds (the page bridge,
 // lib/profile-sync-page.js): kept in this browser only, never in backups, never synced themselves.
@@ -111,6 +112,8 @@ const prefs = {
   keys: [KEYS.settings],
   // The list of the settings the user chose, changed on both computers: both lists. A name without a value has no effect.
   combine: (l, r, env, key) => (key === USER_SET && Array.isArray(l.x) && Array.isArray(r.x) ? [...new Set([...l.x, ...r.x])].sort() : undefined),
+  // Saved views: the filters a PO Boost before 1.97 took away stay.
+  taken: (ours, theirs, key) => (key === 'savedViews' ? withFiltersKept(theirs, ours) : undefined),
   read(stored) {
     const s = mapOf(stored[KEYS.settings]);
     const items = {};

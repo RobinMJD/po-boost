@@ -7,6 +7,7 @@ import { SYNC_KEYS, LAYERS_KEY, ORG_ANEW_KEY } from '../../../extension/lib/prof
 import { META_KEY, isSyncKey, itemBytes } from '../../../extension/lib/profile-sync.js';
 import { KEYS } from '../../../extension/lib/store.js';
 import { ORG_KEY, demoOrgSettings } from '../../../extension/lib/org-config.js';
+import { withView, renamedView, savedViewsOf } from '../../../extension/lib/saved-views.js';
 import { composeOrg, newSource, parseOrgAddition } from '../../../extension/lib/org-merge.js';
 
 const PO = '999001|90001';
@@ -487,6 +488,48 @@ describe('sync between two computers (1.85)', () => {
     assert.equal(keys(b).length, 30);
     assert.ok(many(100, 20).every((d) => keys(a).includes(d.key)));
     assert.ok(many(200, 20).every((d) => keys(b).includes(d.key)));
+  });
+
+  it('saved views written again by a PO Boost before 1.97 keep the filters it dropped; one removed since stays removed (1.98)', async () => {
+    const sync = fakeSync();
+    const clock = { t: Date.UTC(2026, 11, 28, 9) };
+    const newer = [{ field: 'supplier', op: 're', text: '^AC' }, { field: 'amount', op: 'ne', value: 5 }, { field: 'date', op: 'rel', when: 'month' }, { field: 'attr:x-site', kind: 'text', op: 'has', text: 'north' }];
+    const advanced = [{ field: 'company', op: 'in', values: ['999001'] }, ...newer];
+    let [list] = withView([], { name: 'Mine', state: { stage: 'active', filter: 'due', advanced }, id: 'v_aaaa' });
+    [list] = withView(list, { name: 'Other', state: { stage: 'closed', advanced: [{ field: 'owner', op: 'in', values: ['jdoe'] }] }, id: 'v_bbbb' });
+    const a = computer(sync, { [KEYS.settings]: { savedViews: list } }, clock, 'New');
+    const b = computer(sync, {}, clock, 'Old');
+    const before = list[0].state.advanced;
+    const views = (c) => c.local.data[KEYS.settings].savedViews;
+    const fields = (c, id = 'v_aaaa') => (views(c).find((v) => v.id === id).state.advanced || []).map((f) => f.field);
+    const turn = async (c) => { clock.t += H; await c.ps.run('now'); };
+    await a.ps.turnOn();
+    clock.t += H;
+    await b.ps.turnOn();
+    // As 1.94.1 saves the list after any change of a view: what it does not know dropped from each of them.
+    const known = { company: ['in'], owner: ['in'] };
+    b.local.data[KEYS.settings].savedViews = renamedView(views(b), 'v_aaaa', 'Renamed').map(({ id, name, pinned, state: { advanced: kept, ...state } }) => {
+      const left = kept.filter((f) => known[f.field]?.includes(f.op));
+      return { id, name, pinned, state: { ...state, ...(left.length ? { advanced: left } : {}) } };
+    });
+    assert.deepEqual(fields(b), ['company']);
+    await turn(b);
+    await turn(a);
+    assert.equal(views(a)[0].name, 'Renamed', 'what was changed there is taken');
+    assert.deepEqual(savedViewsOf(views(a))[0].state.advanced, before, 'every filter as it was');
+    assert.deepEqual(fields(a, 'v_bbbb'), ['owner']);
+    await turn(b);
+    assert.deepEqual(views(b), views(a), 'and goes back whole to the other');
+    const { writes } = sync;
+    for (const c of [a, b, a]) await turn(c);
+    assert.equal(sync.writes, writes, 'nothing more to write');
+
+    // Removed by a version that knows them: removed everywhere.
+    b.local.data[KEYS.settings].savedViews = withView(views(b), { name: 'Renamed', state: { stage: 'active', filter: 'due', advanced: advanced.slice(0, 2) } })[0];
+    await turn(b);
+    await turn(a);
+    assert.deepEqual(fields(a), ['supplier', 'company']);
+    assert.deepEqual(views(a), views(b));
   });
 
   it('a copy too big for both: written in turn at most once a day, not each time the other syncs', async () => {

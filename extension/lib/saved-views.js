@@ -3,10 +3,11 @@
 // in the settings (`savedViews`), carried by backups with the interface (lib/features.js interfaceOf). Pinned ones show in
 // the menu under Purchase orders and on Home (ui/saved-views.js). Pure functions.
 //   { id, name, pinned, state: { stage, filter, period, scope, marks: { favorites, managed, tags, covered }, search,
-//     columns (null: the stage's as set), sort: { by, dir } | null, advanced (1.92, only when set: lib/po-filters.js) } }
+//     columns (null: the stage's as set), sort: { by, dir } | null, advanced (1.92, only when set: lib/po-filters.js) },
+//     filters: 2 (1.98: saved by a version that keeps every filter; one before 1.97 takes it away, see withFiltersKept) }
 import { STAGES, STAGE_FILTERS } from './stages.js';
 import { PERIODS } from './insights.js';
-import { cleanFilters } from './po-filters.js';
+import { cleanFilters, keptBefore197, tooLong } from './po-filters.js';
 
 export const VIEW_LIMITS = Object.freeze({ views: 20, name: 40, search: 80, tags: 20, covered: 10, columns: 60 });
 
@@ -14,6 +15,7 @@ const isMap = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
 const text = (v, max) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
 const strings = (v, max) => (Array.isArray(v) ? [...new Set(v.filter((x) => typeof x === 'string' && x && x.length <= 40))].slice(0, max) : []);
 const ID = /^v_[a-z0-9]{4,24}$/;
+const ALL_FILTERS = 2;
 
 // A view's state as kept: each part checked, what PO Boost does not know left out.
 export function viewState(v) {
@@ -46,7 +48,7 @@ export function savedViewsOf(value) {
     const name = text(v.name, VIEW_LIMITS.name);
     if (!name) continue;
     seen.add(v.id);
-    out.push({ id: v.id, name, pinned: v.pinned === true, state: viewState(v.state) });
+    out.push({ id: v.id, name, pinned: v.pinned === true, state: viewState(v.state), ...(v.filters === ALL_FILTERS ? { filters: ALL_FILTERS } : {}) });
     if (out.length >= VIEW_LIMITS.views) break;
   }
   return out;
@@ -60,7 +62,7 @@ export const newViewId = (random = Math.random) => `v_${Date.now().toString(36)}
 // `list` with a new view (`name`, `state`), pinned when asked: [list, view]. A name already used is replaced by this view.
 export function withView(list, { name, state, pinned = false, id = newViewId() }) {
   const views = savedViewsOf(list);
-  const view = savedViewsOf([{ id, name, pinned, state }])[0];
+  const view = savedViewsOf([{ id, name, pinned, state, filters: ALL_FILTERS }])[0];
   if (!view) return [views, null];
   const same = views.find((v) => v.name.toLowerCase() === view.name.toLowerCase());
   if (same) return [views.map((v) => (v === same ? { ...view, id: same.id, pinned: pinned || same.pinned } : v)), { ...view, id: same.id, pinned: pinned || same.pinned }];
@@ -82,6 +84,24 @@ export function movedView(list, id, by) {
   const [view] = next.splice(i, 1);
   next.splice(j, 0, view);
   return next;
+}
+
+// The views another computer has now (`theirs`), with the filters of this one's (`ours`) that a PO Boost before 1.97 took
+// away when it saved the list; the rest is as changed there. A view saved by a later version is taken as it is: a filter
+// missing there was removed. `theirs` itself when nothing is missing.
+export function withFiltersKept(theirs, ours) {
+  if (!Array.isArray(theirs) || !Array.isArray(ours)) return theirs;
+  let changed = false;
+  const list = theirs.map((v) => {
+    if (!isMap(v) || !isMap(v.state) || v.filters === ALL_FILTERS) return v;
+    const own = ours.find((o) => isMap(o) && o.id === v.id);
+    const filters = cleanFilters(v.state.advanced);
+    const missing = cleanFilters(own?.state?.advanced).filter((f) => !keptBefore197(f) && !filters.some((x) => x.field === f.field));
+    if (!missing.length || tooLong([...filters, ...missing])) return v;
+    changed = true;
+    return { ...v, state: { ...v.state, advanced: cleanFilters([...filters, ...missing]) }, ...(own.filters === ALL_FILTERS ? { filters: ALL_FILTERS } : {}) };
+  });
+  return changed ? list : theirs;
 }
 
 export const findView = (list, id) => savedViewsOf(list).find((v) => v.id === id) || null;

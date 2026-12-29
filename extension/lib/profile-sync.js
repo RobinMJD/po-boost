@@ -136,6 +136,8 @@ export function stamp(ledger, local, { now = Date.now(), device }) {
 
 // One collection: this computer's ledger and values with the synced copy's items. `rule.combine(local, remote, env)`
 // (optional): when both sides changed since the last sync, the value to keep (or undefined: the newest wins).
+// `rule.taken(local, remote, key)` (optional): the remote value about to replace this computer's, with what an earlier
+// version took away from it put back (or undefined: as it is).
 // `rule.removalWins`: an item both sides knew, deleted on one and changed on the other since, is deleted, whichever is newer.
 // `rule.settle(items)` (optional): the items as agreed, tidied before they are kept.
 // `written`: when this computer's last write found in the copy was made; a later one never got there.
@@ -176,8 +178,10 @@ export function mergeCollection({ ledger = {}, values = {}, remote = {}, rule = 
       } else if (again && !l.z) out = { t: Math.max(l.t, Number(r.t) || 0) + 1, d: device, x: l.x };
       else if (compareVersions(l, r) >= 0) out = l;
       else {
-        out = { ...versionOf(r), ...(r.z ? {} : { x: r.x }) };
-        apply[key] = r.z ? undefined : r.x;
+        const x = !r.z && !l.z && typeof rule.taken === 'function' ? rule.taken(l.x, r.x, key) : undefined;
+        if (x !== undefined && hashOf(x) !== itemHash(r)) out = { t: Math.max(l.t, Number(r.t) || 0) + 1, d: [l.d, String(r.d || '')].sort()[0], x };
+        else out = { ...versionOf(r), ...(r.z ? {} : { x: r.x }) };
+        if (itemHash(out) !== itemHash(l)) apply[key] = out.x;
       }
     }
     // Sent elsewhere but still here (kept while it was open): removed again at each sync until it is gone.
