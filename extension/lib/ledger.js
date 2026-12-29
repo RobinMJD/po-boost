@@ -88,7 +88,7 @@ const firstReceiptOf = (old, values) => {
 //             `complete`: read in full, so a PO they showed and no longer show has left them; and when they were last
 //             read in full is kept (`full`, by company: what the Finance pages count is all Talentia shows since).
 // Returns null when nothing changes (nothing to write).
-export function recordOrders(kept, orders, { company = '', complete = false, now = Date.now(), lists = 'open' } = {}) {
+export function recordOrders(kept, orders, { company = '', complete = false, now = Date.now(), lists = 'open', at = now } = {}) {
   const stored = upgraded(kept);
   const prev = ledgerOf(stored);
   const pos = { ...prev };
@@ -110,15 +110,16 @@ export function recordOrders(kept, orders, { company = '', complete = false, now
   }
   if (complete && company) {
     for (const [key, e] of Object.entries(prev)) {
-      if (!isMap(e) || !inScope(company, e.company) || e.goneAt || listed.has(key) || !!e.listedAs !== closedLists) continue;
+      // A PO seen after this list was read cannot be told gone by it.
+      if (!isMap(e) || !inScope(company, e.company) || e.goneAt || listed.has(key) || !!e.listedAs !== closedLists || Number(e.lastSeen) > at) continue;
       pos[key] = { ...e, goneAt: now };
       changed = true;
     }
     // Read again at each Refresh, and as PO Boost connects or a page opens once 6 hours old (1.66): written again at most
     // every REFRESH_MS, not each time.
     const each = scopeCompanies(company);
-    if (closedLists && each.some((c) => !(now - (Number(full[c]) || 0) < REFRESH_MS))) {
-      full = { ...full, ...Object.fromEntries(each.map((c) => [c, now])) };
+    if (closedLists && each.some((c) => !(at - (Number(full[c]) || 0) < REFRESH_MS))) {
+      full = { ...full, ...Object.fromEntries(each.map((c) => [c, at])) };
       cut = cut.filter((c) => !each.includes(c));
       changed = true;
     }

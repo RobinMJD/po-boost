@@ -160,14 +160,58 @@ function shaped(snap, company, entry) {
 
 // The usual lists of `company` read live (both read: `complete` in full, `receptionOk` the receipts list's), kept; `diag`
 // (1.79): how they were read (lib/list-reads.js parts, counts only).
-export function withLists(stored, { origin = '', company, orders, complete = false, receptionOk = null, diag = [], now = Date.now() }) {
+export function withLists(stored, { origin = '', company, orders, complete = false, receptionOk = null, diag = [], now = Date.now(), at = now }) {
   if (!company) return stored;
   const snap = snapshotOf(stored, { origin, now });
   const prev = snap.companies[company];
   return shaped(snap, company, keep({
-    at: now, orders: listOf(orders), complete: complete === true, receptionOk: typeof receptionOk === 'boolean' ? receptionOk : null, closed: prev?.closed || null,
+    at, orders: listOf(orders), complete: complete === true, receptionOk: typeof receptionOk === 'boolean' ? receptionOk : null, closed: prev?.closed || null,
     diag: partsOf(diag),
   }));
+}
+
+// What a tab read since it last kept its lists (`mine`, its snapshot in memory), put in the stored keys without undoing
+// another tab's: only the companies it read (`usual`, `full`: their lists changed), and never a read older than the one
+// stored. `lists`, `stored`: the two keys as stored (`full: undefined` left out: the full lists not read, not written).
+// Returns { lists, full } to write (`full` undefined: unchanged).
+export function mergeKept(lists, stored, mine, { usual = new Set(), full = new Set(), now = Date.now() } = {}) {
+  const origin = mine?.origin || '';
+  const ours = (v) => (isMap(v) && v.v === 1 && v.origin === origin && isMap(v.companies) ? { ...v.companies } : {});
+  const usuals = ours(lists);
+  const fulls = stored === undefined ? undefined : ours(stored);
+  const packed = (closed) => ({ ...closed, orders: (closed.orders || []).map(packOrder) });
+  let fullChanged = false;
+  // An earlier version's full lists, kept inside the usual key: moved apart when the full key is at hand.
+  if (fulls) {
+    for (const [c, e] of Object.entries(usuals)) {
+      if (!e?.closed) continue;
+      const { closed, ...rest } = e;
+      usuals[c] = rest;
+      if (!fulls[c]) { fulls[c] = packed(closed); fullChanged = true; }
+    }
+  }
+  const newer = (a, b) => (Number(a) || 0) > (Number(b) || 0);
+  for (const c of usual) {
+    const e = mine.companies[c];
+    if (!e || newer(usuals[c]?.at, e.at)) continue;
+    const { closed, ...rest } = e;
+    usuals[c] = usuals[c]?.closed ? { ...rest, closed: usuals[c].closed } : rest;
+  }
+  for (const c of full) {
+    const e = mine.companies[c];
+    if (!fulls || !e?.closed) continue;
+    if (!usuals[c]) { const { closed, ...rest } = e; usuals[c] = rest; }
+    if (newer(fulls[c]?.at, e.closed.at)) continue;
+    fulls[c] = packed(e.closed);
+    fullChanged = true;
+  }
+  // The retention of the lists kept: SNAPSHOT_DAYS old at most, the newest SNAPSHOT_COMPANIES companies.
+  const at = (c) => Math.max(Number(usuals[c]?.at) || 0, Number((fulls?.[c] || usuals[c]?.closed || mine.companies[c]?.closed)?.at) || 0);
+  const names = Object.keys(usuals).filter((c) => fresh(at(c), now)).sort((a, b) => at(b) - at(a)).slice(0, SNAPSHOT_COMPANIES);
+  const only = (map) => Object.fromEntries(names.filter((c) => map[c]).map((c) => [c, map[c]]));
+  const out = (map) => (Object.keys(map).length ? { v: 1, origin, companies: map } : null);
+  if (fulls && Object.keys(fulls).some((c) => !names.includes(c))) fullChanged = true;
+  return { lists: out(only(usuals)), full: fullChanged ? out(only(fulls)) : undefined };
 }
 
 // Talentia's full list of `company` read live (TalentiaService.closedOrders: its POs received in full and closed ones), kept.

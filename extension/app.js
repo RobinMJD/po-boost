@@ -939,9 +939,10 @@ store.onChange((changes) => {
 // lists say, for the Finance pages (1.65): they follow its change.
 ctx.service.addEventListener('closed', (e) => {
   ctx.onOrdersChange?.();
-  const { company, orders, complete, ok } = e.detail || {};
+  // `at`: when the list was read (a row updated in it does not read it again).
+  const { company, orders, complete, ok, at } = e.detail || {};
   if (!ok || !company) return;
-  store.update(store.KEYS.ledger, (stored) => recordOrders(stored, orders, { company, complete, lists: 'closed' }) || stored, null).catch(() => {});
+  store.update(store.KEYS.ledger, (stored) => recordOrders(stored, orders, { company, complete, lists: 'closed', at }) || stored, null).catch(() => {});
 });
 // One PO received in full or closed, read while the full list was not (1.95, TalentiaService.applyRow).
 ctx.service.addEventListener('closed-row', (e) => {
@@ -969,8 +970,9 @@ ctx.service.addEventListener('orders', () => {
   // Follow-ups (1.66): a PO no longer listed is forgotten 90 days later (lib/followups.js).
   if (complete) store.update(store.KEYS.followups, (v) => withGone(v, orders, company, todayIso()), {}).catch(() => {});
   if (orders.length || complete) {
+    const at = ctx.service.ordersAt || undefined;
     // A PO gone from the lists makes the full list due again (ui/last-lists.js leftSince).
-    ctx.ledgerWrite = store.update(store.KEYS.ledger, (stored) => recordOrders(stored, orders, { company, complete }) || stored, null)
+    ctx.ledgerWrite = store.update(store.KEYS.ledger, (stored) => recordOrders(stored, orders, { company, complete, at }) || stored, null)
       .then((ledger) => noteLeft(ctx, company, ledger)).catch(() => {});
   }
 });

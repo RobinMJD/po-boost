@@ -6,7 +6,7 @@
 // What is kept is never what a write starts from: pages offer no receipt on a row shown from it, and every write reads
 // Talentia first, as always.
 import * as store from '../lib/store.js';
-import { snapshotOf, withLists, withClosed, fullListDue, lastLeftAt, splitSnapshot, joinSnapshot, FULL_LIST_MAX_AGE } from '../lib/list-snapshot.js';
+import { snapshotOf, withLists, withClosed, mergeKept, fullListDue, lastLeftAt, joinSnapshot, FULL_LIST_MAX_AGE } from '../lib/list-snapshot.js';
 import { fullListAt, fullListCut } from '../lib/ledger.js';
 import { onShown } from '../lib/visibility.js';
 import { dateFormat, localeOf } from '../lib/format.js';
@@ -25,10 +25,8 @@ export async function installLastLists(ctx, { origin = '' } = {}) {
   const service = ctx.service;
   const [lists, full] = await Promise.all([store.KEYS.listSnapshot, store.KEYS.listSnapshotFull].map((k) => store.get(k, null).catch(() => null)));
   ctx.keptLists = snapshotOf(joinSnapshot(lists, full), { origin });
-  // The full lists as stored (1.81): written again only when one of them changed (a full list read, or one gone).
-  // A snapshot of an earlier version (its full lists in the one key) has none stored apart yet.
-  const moving = Object.values(lists?.companies || {}).some((e) => e?.closed);
-  let fullWritten = moving ? new Map() : fullsOf(ctx.keptLists);
+  // A snapshot of an earlier version (its full lists in the one key): moved to their own key at the first save.
+  let moving = Object.values(lists?.companies || {}).some((e) => e?.closed);
   // The companies whose lists were kept last (1.71: one key for those listed together), until connected.
   ctx.keptScope = newestScope(ctx.keptLists);
   // What the lists were as this connection began: what "a PO left them" is told against.
@@ -53,6 +51,12 @@ export async function installLastLists(ctx, { origin = '' } = {}) {
     return fullListDue({ company, ledger, kept, live: service.orders, complete }) != null;
   };
 
+  // What was last kept of each company: an event with nothing new (an owner's name, nothing read) writes nothing.
+  const usualSaved = new Map();
+  const fullSaved = new Map();
+  // The companies whose lists changed and are not written yet.
+  let usualDue = new Set();
+  let fullDue = new Set();
   const save = (fn) => {
     // In memory at once (a later sign-out shows the latest), in the browser a moment later, once for several reads.
     ctx.keptLists = fn(ctx.keptLists);
@@ -60,16 +64,26 @@ export async function installLastLists(ctx, { origin = '' } = {}) {
   };
   const persist = debounce(() => {
     if (ctx.stale) return;
-    const value = ctx.keptLists;
-    // Written packed (1.79): a full list's older POs compact (lib/list-snapshot.js packSnapshot); in two keys (1.81).
-    const fulls = fullsOf(value);
-    const writeFull = !sameFulls(fulls, fullWritten);
-    const { lists: listsOut, full: fullOut } = splitSnapshot(value, { full: writeFull });
-    if (writeFull) {
-      fullWritten = fulls;
-      store.set(store.KEYS.listSnapshotFull, fullOut).catch(() => { fullWritten = new Map(); });
+    const mine = ctx.keptLists;
+    const due = { usual: usualDue, full: fullDue };
+    usualDue = new Set();
+    fullDue = new Set();
+    // Merged with what other tabs kept (lib/list-snapshot.js mergeKept); written in two keys (1.81), the full lists
+    // read and written only when this tab has one to keep.
+    let written;
+    if (due.full.size || moving) {
+      written = store.updateMany([store.KEYS.listSnapshot, store.KEYS.listSnapshotFull], (current) => {
+        const next = mergeKept(current[store.KEYS.listSnapshot], current[store.KEYS.listSnapshotFull] ?? null, mine, due);
+        return { [store.KEYS.listSnapshot]: next.lists, ...(next.full === undefined ? {} : { [store.KEYS.listSnapshotFull]: next.full }) };
+      }).then(() => { moving = false; });
+    } else {
+      written = store.update(store.KEYS.listSnapshot, (current) => mergeKept(current, undefined, mine, due).lists, null);
     }
-    store.set(store.KEYS.listSnapshot, listsOut).catch(() => {});
+    written.catch(() => {
+      // Tried again at the next event.
+      for (const c of due.usual) { usualSaved.delete(c); usualDue.add(c); }
+      for (const c of due.full) { fullSaved.delete(c); fullDue.add(c); }
+    });
   }, 1000);
   service.addEventListener('orders', () => {
     if (service.state.status !== 'connected' || service.receptionLoading) return;
@@ -77,13 +91,21 @@ export async function installLastLists(ctx, { origin = '' } = {}) {
     const company = service.scope;
     const orders = service.orders || [];
     const complete = service.ordersComplete === true && (service.receptionListOk === true || service.state.receptions === false);
+    // Kept with the time Talentia's lists were read (service.ordersAt), not the time of this event.
+    const at = service.ordersAt || Date.now();
+    const now = [orders, at, complete, service.receptionListOk];
+    if (usualSaved.get(company)?.every((v, i) => v === now[i])) return;
+    usualSaved.set(company, now);
+    usualDue.add(company);
     const reads = service.listReads || {};
     const diag = [...(reads.entry?.parts || []), ...(reads.reception?.parts || [])];
-    save((kept) => withLists(kept, { origin, company, orders, complete, receptionOk: service.receptionListOk, diag }));
+    save((kept) => withLists(kept, { origin, company, orders, complete, receptionOk: service.receptionListOk, diag, at }));
   });
   service.addEventListener('closed', (e) => {
     const closed = e.detail;
-    if (!isMap(closed) || !closed.ok || closed.company !== service.scope) return;
+    if (!isMap(closed) || !closed.ok || closed.company !== service.scope || fullSaved.get(closed.company) === closed) return;
+    fullSaved.set(closed.company, closed);
+    fullDue.add(closed.company);
     save((kept) => withClosed(kept, { origin, company: closed.company, closed }));
   });
 
@@ -95,10 +117,6 @@ export async function installLastLists(ctx, { origin = '' } = {}) {
     ctx.onOrdersChange?.();
   });
 }
-
-// Each company's full list as kept (the same object while unchanged: lib/list-snapshot.js), to tell whether to write it.
-const fullsOf = (kept) => new Map(Object.entries(kept?.companies || {}).filter(([, e]) => e?.closed).map(([c, e]) => [c, e.closed]));
-const sameFulls = (a, b) => a.size === b.size && [...a].every(([c, x]) => b.get(c) === x);
 
 const newestScope = (kept) => Object.entries(kept?.companies || {}).sort((a, b) => (Number(b[1].at) || 0) - (Number(a[1].at) || 0))[0]?.[0] || '';
 

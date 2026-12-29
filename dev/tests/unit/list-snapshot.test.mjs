@@ -4,8 +4,11 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { snapshotOf, listsOf, withLists, withClosed, compactSnapshot, compactSnapshots, splitSnapshot, joinSnapshot, packSnapshot, fullListDue, SNAPSHOT_COMPANIES, FULL_LIST_MAX_AGE } from '../../../extension/lib/list-snapshot.js';
 import { recordOrders } from '../../../extension/lib/ledger.js';
-import { shownLists, fullListReadAt, fullListRecent, noteLeft } from '../../../extension/ui/last-lists.js';
+import { shownLists, fullListReadAt, fullListRecent, noteLeft, installLastLists } from '../../../extension/ui/last-lists.js';
 import { readFullList } from '../../../extension/ui/full-list.js';
+import { unpackOrder } from '../../../extension/lib/list-snapshot.js';
+
+const snapshotOrder = (o) => unpackOrder(o).number;
 
 const NOW = Date.parse('2026-12-08T09:12:00Z');
 const HOUR = 3600e3;
@@ -178,5 +181,101 @@ describe('the lists as last read, written in two keys (1.81)', () => {
     assert.deepEqual(Object.keys(moved.full.companies), ['999001']);
     assert.deepEqual(compactSnapshots(null, full, NOW), { lists: null, full: null }, 'a full list without its usual lists: dropped');
     assert.deepEqual(compactSnapshots(lists, full, NOW + 8 * DAY), { lists: null, full: null }, 'all too old: none left');
+  });
+});
+
+describe('keeping the lists as they are read', () => {
+  const START = Date.now();
+  // A storage area that records what is written, and the service a page reads Talentia with.
+  const area = () => {
+    const data = {};
+    const writes = [];
+    return {
+      data,
+      writes,
+      async get(keys) { return Object.fromEntries([keys].flat().filter((k) => k in data).map((k) => [k, structuredClone(data[k])])); },
+      async set(values) { for (const [k, v] of Object.entries(structuredClone(values))) { data[k] = v; writes.push(k); } },
+      async remove(keys) { for (const k of [keys].flat()) delete data[k]; },
+    };
+  };
+  const page = (company = '999001') => {
+    const service = Object.assign(new EventTarget(), {
+      state: { status: 'connected' }, scope: company, orders: [], ordersAt: 0, ordersComplete: true, receptionListOk: true, closedOrders: null,
+    });
+    return { service, ctx: { service } };
+  };
+  const tell = (service, type, detail) => service.dispatchEvent(new CustomEvent(type, { detail }));
+  const settle = async (t) => {
+    t.mock.timers.tick(1000);
+    for (let i = 0; i < 50; i++) await new Promise((r) => setImmediate(r));
+  };
+
+  it('writes a list once, with the time it was read, and nothing for an event that read nothing', async (t) => {
+    const local = area();
+    globalThis.chrome = { storage: { local } };
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const { service, ctx } = page();
+    await installLastLists(ctx, { origin: ORIGIN });
+    Object.assign(service, { orders: [po('90100')], ordersAt: START - 5000 });
+    tell(service, 'orders', service.orders);
+    service.closedOrders = { ok: true, company: '999001', at: START - 13 * HOUR, orders: [po('95521', { source: 'received' })], complete: true };
+    tell(service, 'closed', service.closedOrders);
+    await settle(t);
+    assert.equal(local.data.listSnapshot.companies['999001'].at, START - 5000, 'as read, not as written');
+    assert.equal(local.data.listSnapshotFull.companies['999001'].at, START - 13 * HOUR);
+    local.writes.length = 0;
+    tell(service, 'orders', service.orders);
+    tell(service, 'closed', service.closedOrders);
+    await settle(t);
+    assert.deepEqual(local.writes, [], 'an owner change: nothing written');
+    // A row read alone (a receipt): written at once, the list still as old as when read.
+    service.orders = [po('90100', { received: 5 })];
+    tell(service, 'orders', service.orders);
+    await settle(t);
+    assert.deepEqual(local.writes, ['listSnapshot'], 'the full list not rewritten');
+    assert.deepEqual([local.data.listSnapshot.companies['999001'].at, local.data.listSnapshot.companies['999001'].orders[0].received], [START - 5000, 5]);
+    Object.assign(service, { orders: [po('90101')], ordersAt: START });
+    tell(service, 'orders', service.orders);
+    await settle(t);
+    assert.equal(local.data.listSnapshot.companies['999001'].at, START, 'a real read renews the time');
+    delete globalThis.chrome;
+  });
+
+  it('keeps another tab\'s company, and never puts an older read over a newer one', async (t) => {
+    const local = area();
+    globalThis.chrome = { storage: { local } };
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const [a, b, c] = [page('999001'), page('999002'), page('999001')];
+    for (const { ctx } of [a, b, c]) await installLastLists(ctx, { origin: ORIGIN });
+    const read = ({ service }, number, at, closedNumber) => {
+      Object.assign(service, { orders: [po(number)], ordersAt: at });
+      tell(service, 'orders', service.orders);
+      if (!closedNumber) return;
+      service.closedOrders = { ok: true, company: service.scope, at, orders: [po(closedNumber, { source: 'closed' })], complete: true };
+      tell(service, 'closed', service.closedOrders);
+    };
+    read(a, '90100', START - 1000, '95521');
+    await settle(t);
+    read(b, '90200', START - 2000, '95600');
+    await settle(t);
+    // A tab whose read of the same company is older: its lists are not written over the newer ones.
+    read(c, '90001', START - HOUR, '95001');
+    await settle(t);
+    const { listSnapshot: lists, listSnapshotFull: full } = local.data;
+    assert.deepEqual(Object.keys(lists.companies).sort(), ['999001', '999002'], 'the other company kept');
+    assert.deepEqual([lists.companies['999001'].orders[0].number, lists.companies['999002'].orders[0].number], ['90100', '90200']);
+    assert.deepEqual(Object.values(full.companies).map((e) => snapshotOrder(e.orders[0])).sort(), ['95521', '95600']);
+    delete globalThis.chrome;
+  });
+
+  it('records the time of a full list once, when it was read', () => {
+    const list = [po('95521', { source: 'received' })];
+    const ledger = recordOrders(null, list, { company: '999001', complete: true, lists: 'closed', now: NOW - 13 * HOUR, at: NOW - 13 * HOUR });
+    const again = recordOrders(ledger, list, { company: '999001', complete: true, lists: 'closed', now: NOW - HOUR, at: NOW - 13 * HOUR }) || ledger;
+    assert.equal(fullListDue({ company: '999001', ledger: again, now: NOW }), 'old', 'a row updated in it does not make it read again');
+    // A PO seen by a later read is not gone for an older one.
+    const newer = recordOrders(ledger, [...list, po('95522', { source: 'received' })], { company: '999001', complete: true, lists: 'closed', now: NOW });
+    const older = recordOrders(newer, list, { company: '999001', complete: true, lists: 'closed', now: NOW + 1000, at: NOW - 13 * HOUR }) || newer;
+    assert.equal(older.pos['999001|95522'].goneAt, null);
   });
 });

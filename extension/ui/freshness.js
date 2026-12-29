@@ -166,7 +166,7 @@ export function createFreshness(ctx) {
   el.addEventListener('focusout', (e) => { if (!el.contains(e.relatedTarget)) focused = false; });
 
   service.addEventListener('orders', () => {
-    if (!service.receptionLoading) listsAt = Date.now();
+    if (!service.receptionLoading) listsAt = service.ordersAt || 0;
     draw();
   });
   service.addEventListener('progress', (e) => {
