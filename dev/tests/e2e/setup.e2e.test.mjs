@@ -339,12 +339,23 @@ test('another Talentia, the demo in between: what PO Boost kept of the first one
     return app.getByTestId('setup');
   };
   // To the demo: nothing of the organization's is cleared, its address remembered.
-  // It would replace the organization's settings: asked first, and nothing changes until then.
+  // It takes the place of the organization's settings: asked first, and nothing changes until then.
   const inUse = () => app.evaluate(() => chrome.storage.local.get(['orgSettings', 'orgLayers', 'orgLinks']));
+  // Read from a link, with its key, and with an addition of the user's.
+  await app.evaluate(async (url) => {
+    const { orgSettings, orgLayers, orgLinks } = await chrome.storage.local.get(['orgSettings', 'orgLayers', 'orgLinks']);
+    const source = { ...orgLayers[0].source, kind: 'link', url, label: '' };
+    await chrome.storage.local.set({
+      orgSettings: { ...orgSettings, source: { ...orgSettings.source, kind: 'url', url }, sources: orgSettings.sources.map((s) => (s.role === 'base' ? source : s)) },
+      orgLayers: [{ ...orgLayers[0], source }, ...orgLayers.slice(1)],
+      orgLinks: { ...orgLinks, links: { [url]: { keys: ['made-up-key'], loadedAt: Date.now(), checkedAt: Date.now() } }, nextAt: Date.now() + 86400000 },
+    });
+  }, `${mock.url}/settings/org.json`);
   const before = await inUse();
+  assert.equal(before.orgLayers.length, 2);
   let setup = await change();
   await setup.getByTestId('setup-choice-demo').click();
-  await setup.getByTestId('setup-demo-replaces').filter({ hasText: /replaces your organization’s settings[\s\S]*link and its key/ }).waitFor();
+  await setup.getByTestId('setup-demo-replaces').filter({ hasText: /until you leave it[\s\S]*link and its key[\s\S]*are kept/ }).waitFor();
   assert.deepEqual(await inUse(), before);
   await setup.getByTestId('setup-keep').click();
   await setup.waitFor({ state: 'detached' });
@@ -355,6 +366,16 @@ test('another Talentia, the demo in between: what PO Boost kept of the first one
   await applyAndLoad(setup.getByTestId('setup-use'));
   let now = await kept();
   assert.deepEqual([!!now.poOwnerCache, !!now.peopleRead, now.orgDataOrigin], [true, true, mock.url]);
+  // Left: the settings, the additions, the link and its key are as they were.
+  setup = await change();
+  assert.equal(await setup.getByTestId('setup-other').evaluate((e) => e.open), false);
+  await applyAndLoad(setup.getByTestId('setup-return'));
+  assert.deepEqual(await inUse(), before);
+  assert.deepEqual(await app.evaluate(() => chrome.storage.local.get('orgBeforeDemo')), {});
+  await app.getByTestId('org-change').click();
+  await setup.getByTestId('setup-choice-demo').click();
+  await setup.getByTestId('setup-review').waitFor();
+  await applyAndLoad(setup.getByTestId('setup-use'));
   // From the demo to another Talentia: cleared.
   setup = await change();
   assert.equal(await setup.getByTestId('setup-choice-demo').count(), 0, 'in the demo already');
@@ -366,4 +387,5 @@ test('another Talentia, the demo in between: what PO Boost kept of the first one
   await applyAndLoad(setup.getByTestId('setup-use'));
   now = await kept();
   assert.deepEqual([!!now.poOwnerCache, !!now.peopleRead, now.orgDataOrigin], [false, false, other]);
+  assert.deepEqual(await app.evaluate(() => chrome.storage.local.get('orgBeforeDemo')), {});
 });

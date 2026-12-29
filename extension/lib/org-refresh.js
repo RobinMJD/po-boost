@@ -22,6 +22,8 @@ import { readPolicy, adoptedLink } from './org-policy.js';
 // The layers the settings in use are made of (1.74): each source's settings.
 export const LAYERS_KEY = 'orgLayers';
 export const LINKS_KEY = 'orgLinks';
+// The organization's settings while the demo takes their place (1.98): { [ORG_KEY], [LAYERS_KEY], [LINKS_KEY] } as they were.
+export const BEFORE_DEMO_KEY = 'orgBeforeDemo';
 export const REFRESH_ALARM = 'org-refresh';
 export const REFRESH_MS = 6 * 3600e3;
 // The network was not there: tried again sooner.

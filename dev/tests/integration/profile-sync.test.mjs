@@ -3,10 +3,10 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { createProfileSync } from '../../../extension/lib/profile-sync-run.js';
-import { SYNC_KEYS, LAYERS_KEY } from '../../../extension/lib/profile-sync-data.js';
+import { SYNC_KEYS, LAYERS_KEY, ORG_ANEW_KEY } from '../../../extension/lib/profile-sync-data.js';
 import { META_KEY, isSyncKey, itemBytes } from '../../../extension/lib/profile-sync.js';
 import { KEYS } from '../../../extension/lib/store.js';
-import { ORG_KEY } from '../../../extension/lib/org-config.js';
+import { ORG_KEY, demoOrgSettings } from '../../../extension/lib/org-config.js';
 import { composeOrg, newSource, parseOrgAddition } from '../../../extension/lib/org-merge.js';
 
 const PO = '999001|90001';
@@ -190,6 +190,49 @@ describe('sync between two computers (1.85)', () => {
     clock.t += H;
     await d.ps.turnOn();
     assert.equal(d.local.data[ORG_KEY].receipts?.validationDay, 5);
+  });
+
+  it('the demo, then back to the organization or set up again: what the user had added is deleted nowhere', async () => {
+    const sync = fakeSync();
+    const clock = { t: Date.UTC(2026, 10, 2, 9) };
+    const raw = { format: 'po-boost-organization', version: 2, name: 'Example org', talentia: { url: 'https://acme.finance.talentiacloud.com', signInName: 'acme' }, receipts: { fiscalYearStart: 1, validationDay: 2 } };
+    const base = { source: newSource('file', { label: 'org.json' }), raw };
+    const mine = { source: newSource('manual', { role: 'added', id: 'add-1' }), raw: parseOrgAddition({ version: 2, receipts: { validationDay: 5 } }).raw };
+    const kept = { [ORG_KEY]: composeOrg([base, mine]).settings, [LAYERS_KEY]: [base, mine] };
+    const a = computer(sync, kept, clock, 'A');
+    const b = computer(sync, kept, clock, 'B');
+    await a.ps.turnOn();
+    clock.t += H;
+    await b.ps.turnOn();
+    const day = (c) => c.local.data[ORG_KEY].receipts.validationDay;
+    const settle = async () => { for (const c of [b, a, b]) { clock.t += H; await c.ps.run('soon'); } };
+    await settle();
+
+    // Views/setup.js: the demo's settings instead, no layers; then the organization's as they were.
+    const writes = sync.writes;
+    Object.assign(b.local.data, { [ORG_KEY]: demoOrgSettings(), [LAYERS_KEY]: undefined });
+    delete b.local.data[LAYERS_KEY];
+    await b.ps.stampLocal();
+    await settle();
+    Object.assign(b.local.data, structuredClone(kept));
+    await b.ps.stampLocal();
+    await settle();
+    assert.equal(sync.writes, writes, 'nothing to tell the other computers');
+    assert.deepEqual([day(a), day(b)], [5, 5]);
+
+    // The organization's file given again after the demo, without the addition: it comes back.
+    for (const stampFirst of [true, false]) {
+      Object.assign(b.local.data, { [ORG_KEY]: composeOrg([base]).settings, [LAYERS_KEY]: [base], [ORG_ANEW_KEY]: true });
+      if (stampFirst) await b.ps.stampLocal();
+      await settle();
+      assert.deepEqual([day(a), day(b), !!b.local.data[ORG_ANEW_KEY]], [5, 5, false]);
+    }
+    // Removed by the user afterwards: from both.
+    clock.t += H;
+    Object.assign(b.local.data, { [ORG_KEY]: composeOrg([base]).settings, [LAYERS_KEY]: [base] });
+    await b.ps.stampLocal();
+    await settle();
+    assert.deepEqual([day(a), day(b)], [2, 2]);
   });
 
   it('tags of the same name on two computers: one keeps it, the other is renamed once, the same on both', async () => {

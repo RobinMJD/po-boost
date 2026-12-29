@@ -29,6 +29,9 @@ import { USER_SET } from './org-defaults.js';
 export const SYNC_KEYS = Object.freeze({ state: 'profileSync', ledger: 'profileSyncLedger', page: 'profileSyncPage' });
 // views/setup.js LAYERS_KEY (not imported: the setup view is a page's).
 export const LAYERS_KEY = 'orgLayers';
+// Set with the settings of an organization set up from the demo or from nothing (views/setup.js), until the next stamp: what
+// the user had added before is not among them, but was not deleted by them either (1.98).
+export const ORG_ANEW_KEY = 'orgSetUpAnew';
 
 const isMap = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
 const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
@@ -563,7 +566,8 @@ function orgNow(stored, env) {
 
 const org = {
   name: 'org',
-  keys: [ORG_KEY, LAYERS_KEY],
+  keys: [ORG_KEY, LAYERS_KEY, ORG_ANEW_KEY],
+  anewKey: ORG_ANEW_KEY,
   read(stored, env) {
     const now = orgNow(stored, env);
     if (!now) return null;
@@ -572,7 +576,7 @@ const org = {
       for (const section of ORG_FIELD_SECTIONS) for (const [f, v] of Object.entries(mapOf(l.raw[section]))) if (v != null) items[`${now.origin}|${section}.${f}`] = v;
       for (const list of Array.isArray(l.raw.lineLists) ? l.raw.lineLists : []) items[`${now.origin}|lineLists.${listKey(list)}`] = list;
     }
-    return { items, owns: (key) => key.startsWith(`${now.origin}|`) };
+    return { items, owns: (key) => key.startsWith(`${now.origin}|`), anew: stored[ORG_ANEW_KEY] === true };
   },
   write(next, { apply, env }) {
     const now = orgNow(next, env);

@@ -88,6 +88,8 @@ export function createProfileSync({
     lang: isMap(stored[store.KEYS.settings]) && stored[store.KEYS.settings].lang === 'fr' ? 'fr' : 'en',
     deviceName: (id) => (id === state.deviceId ? deviceName() : doc?.devices?.[id]?.name || ''),
   });
+  // The marks of values started again (stamp()'s `anew`), taken away with the ledger that counts them.
+  const anewDone = (reads, stored) => Object.fromEntries(COLLECTIONS.filter((c) => reads[c.name]?.anew && stored[c.anewKey]).map((c) => [c.anewKey, null]));
   const readKeys = () => [...DATA_KEYS, SYNC_KEYS.ledger, SYNC_KEYS.state];
 
   // This computer's changes dated now (no sync).
@@ -100,11 +102,12 @@ export function createProfileSync({
         if (!state.on || !state.deviceId) return { off: true };
         const reads = readLocal(stored, envOf(stored, state, null, t));
         const { ledger, stamped } = stamp(stored[SYNC_KEYS.ledger], reads, { now: t, device: state.deviceId });
-        if (!stamped) return { stamped: 0 };
+        const done = anewDone(reads, stored);
+        if (!stamped && !Object.keys(done).length) return { stamped: 0 };
         let moved = false;
         await local.updateMany(readKeys(), (cur) => {
           if (DATA_KEYS.some((k) => stable(cur[k]) !== stable(stored[k])) || stable(cur[SYNC_KEYS.ledger]) !== stable(stored[SYNC_KEYS.ledger])) { moved = true; return {}; }
-          return { [SYNC_KEYS.ledger]: ledger };
+          return { [SYNC_KEYS.ledger]: ledger, ...done };
         });
         if (!moved) return { stamped };
       }
@@ -219,7 +222,7 @@ export function createProfileSync({
             }
           } catch { reports.push({ col: c.name, why: 'write' }); }
         }
-        const changes = { [SYNC_KEYS.ledger]: ledger };
+        const changes = { [SYNC_KEYS.ledger]: ledger, ...anewDone(reads, stored) };
         // What was written read back: an item the sync kept but this computer's limits left out (its most recent kept,
         // say) is no longer in its ledger, so it is not dated as deleted here; the copy keeps it for the others.
         const quiet = { ...env, report: () => {} };

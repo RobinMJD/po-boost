@@ -84,7 +84,8 @@ const LEFT_OUT = {
   budgetPoLines: 'taken into budgetLinks, which is in the backup',
   profileSync: COPY, profileSyncLedger: COPY, profileSyncPage: COPY, 'poBoost.profileSyncSeen': COPY,
   orgNoticeSeen: ONCE, orgPrompts: ONCE, poBoostOrgSaid: ONCE, badgeReminded: ONCE,
-  orgDataOrigin: TECHNICAL, dataGeneration: TECHNICAL, badgeState: TECHNICAL, 'cx.pace2': TECHNICAL, updateWaiting: TECHNICAL, updateSnoozeUntil: TECHNICAL,
+  orgBeforeDemo: 'orgSettings, orgLayers and orgLinks aside while the demo runs, whose own data a backup then holds',
+  orgDataOrigin: TECHNICAL, orgSetUpAnew: TECHNICAL, dataGeneration: TECHNICAL, badgeState: TECHNICAL, 'cx.pace2': TECHNICAL, updateWaiting: TECHNICAL, updateSnoozeUntil: TECHNICAL,
   'poBoost.restore': 'the page starting again without the demo', updateCheckedAt: TECHNICAL, updateApplying: TECHNICAL, updateFailed: TECHNICAL, reloadReopen: TECHNICAL, 'po-boost.sessionMarks': 'the sign-in, in the diagnostics',
 };
 

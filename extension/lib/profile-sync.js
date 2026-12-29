@@ -91,6 +91,8 @@ const agreedOf = (e) => ({
 // `local`: { collection: { items: { key: value }, owns?: (key) => bool, sent?: Set } }; a collection missing there (or
 // null) could not be read and is left as it is. `owns`: the keys this computer's values speak for (an organization's
 // settings: only those of the Talentia in use). `sent`: drafts sent since; their item becomes a lasting tombstone.
+// `anew`: those values start again (an organization set up again): what is missing was not deleted, only forgotten
+// here, and comes back from the copy.
 // Returns { ledger, stamped } (stamped: how many items changed).
 export function stamp(ledger, local, { now = Date.now(), device }) {
   const out = isMap(ledger) ? { ...ledger } : {};
@@ -114,7 +116,10 @@ export function stamp(ledger, local, { now = Date.now(), device }) {
     for (const [key, e] of Object.entries(before)) {
       if (own(read.items, key) && read.items[key] !== undefined) continue;
       if (!owns(key)) continue;
-      if (read.sent?.has(key) && !e.s) {
+      if (read.anew && !e.z) {
+        delete next[key];
+        stamped += 1;
+      } else if (read.sent?.has(key) && !e.s) {
         next[key] = { t: after(e), d: device, z: 1, s: 1, h: TOMB, ...agreedOf(e) };
         stamped += 1;
       } else if (!e.z) {
