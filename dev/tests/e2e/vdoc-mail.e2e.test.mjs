@@ -228,6 +228,21 @@ test('by keyboard the focus stays in the window; a number used by two companies 
   await until(async () => app.evaluate(() => document.activeElement?.dataset.testid === 'lc-next'), 'the focus is back on the row');
 });
 
+// VDoc may answer before the window takes the focus: its form's main button is then disabled.
+test('a window whose main button is not ready still takes the focus', async () => {
+  const inside = await app.evaluate(async () => {
+    const { openModal } = await import(chrome.runtime.getURL('ui/components.js'));
+    document.querySelector('[data-testid="nav-orders"]').focus();
+    const later = Object.assign(document.createElement('button'), { className: 'btn primary', disabled: true, textContent: 'Later' });
+    const modal = openModal({ title: 'Made up', footer: [later] });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    const held = modal.el.contains(document.activeElement);
+    modal.close();
+    return held;
+  });
+  assert.equal(inside, true);
+});
+
 test('no script error', () => {
   assert.deepEqual(scriptErrors, []);
 });

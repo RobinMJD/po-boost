@@ -176,9 +176,10 @@ export function openModal({ title, content, footer = [], size = '', dismissible 
   document.addEventListener('keydown', onKey, true);
   document.body.append(backdrop);
   // The dialog's first focus, once drawn, unless the user is already in it (a quick click or Tab must keep its place).
+  // A disabled button takes no focus: it would stay on the page behind.
   setTimeout(() => {
     if (closed || dialog.contains(document.activeElement)) return;
-    (dialog.querySelector('[autofocus]') || dialog.querySelector('.modal-foot .btn.primary') || closeBtn).focus();
+    (dialog.querySelector('[autofocus]:not(:disabled)') || dialog.querySelector('.modal-foot .btn.primary:not(:disabled)') || closeBtn).focus();
   }, 30);
   return api;
 }
