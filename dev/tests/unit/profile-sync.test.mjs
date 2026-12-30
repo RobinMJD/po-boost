@@ -193,6 +193,11 @@ describe('profile sync: company choices (one code, or a list from 1.84)', () => 
       assert.deepEqual(kept['orders.company'], ['999001', '999002']);
       assert.deepEqual(kept['finance.company'], ['999003']);
       assert.equal(await exchangePage({ get, update, storage }), '');
+      // The data another person's once read (1.100): nothing put in the page's storage.
+      data[SYNC_KEYS.page] = { hideMoney: true, prefs: { 'orders.company': ['999009'] } };
+      const before = [...mem];
+      await assert.rejects(exchangePage({ get, update, whileOurs: async () => { throw new Error('stale'); }, storage }), /stale/);
+      assert.deepEqual([...mem], before);
     } finally {
       usePrefsStorage(null);
     }

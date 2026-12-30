@@ -26,7 +26,7 @@ const CACHE_KEY = 'svcPopupPlans';
 const lang = () => getLanguage();
 const qty = (n) => displayNumber(n, lang());
 const monthOnly = (ym) => new Intl.DateTimeFormat(lang() === 'fr' ? 'fr-FR' : 'en-GB', { month: 'long' }).format(new Date(`${ym}-01T00:00:00`));
-const send = (msg) => globalThis.chrome.runtime.sendMessage(msg).catch(() => null);
+const send = (msg) => globalThis.chrome.runtime.sendMessage({ ...msg, mark: store.askerMark() }).catch(() => null);
 // What a button asks of PO Boost for the owner: not once another person is signed in (1.100).
 const ask = (msg) => async () => {
   try {

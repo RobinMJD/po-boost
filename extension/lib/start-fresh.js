@@ -38,14 +38,15 @@ export class UnknownSendsError extends Error {
   }
 }
 
-// Throws what it refuses for (store.BusyError, UnknownSendsError). Resolves to 'done', or 'gone' when the data was no longer locked.
-export async function startFresh() {
+// `generation`: that of the lock the page showed as the person agreed. Throws what it refuses for (store.BusyError,
+// UnknownSendsError). Resolves to 'done', or 'gone' when the data was no longer locked, or locked anew since.
+export async function startFresh(generation) {
   let gone = false;
   await store.emptyFor({
     check: (stored) => {
-      if (!isLocked(stored[KEYS.dataLock])) {
+      if (!isLocked(stored[KEYS.dataLock]) || stored[KEYS.dataLock].generation !== generation) {
         gone = true;
-        throw new Error('The saved data is no longer locked.');
+        throw new Error('The saved data is no longer locked as shown.');
       }
       const count = unknownSends(stored);
       if (count) throw new UnknownSendsError(count);

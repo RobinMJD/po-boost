@@ -7,10 +7,10 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
 import { sameOriginUrl, answerFrom } from '../../../extension/lib/service-protocol.js';
-import { viaTab } from '../../../extension/lib/service-client.js';
+import { viaTab, confirmManifest, forgetManifest, disconnectSite } from '../../../extension/lib/service-client.js';
 import { parseOrgSettings } from '../../../extension/lib/org-config.js';
 import { companionOf, planServiceOf, servicesWith, planNames, planNeedsService } from '../../../extension/ui/companion.js';
-import { planKey, planEtagOf, sendEntries } from '../../../extension/ui/service-actions.js';
+import { planKey, planEtagOf, sendEntries, watchServiceRequests } from '../../../extension/ui/service-actions.js';
 import * as store from '../../../extension/lib/store.js';
 import { scopedOrders } from '../../../extension/lib/companion-snapshot.js';
 
@@ -440,5 +440,42 @@ describe('another person signed in while something is on its way to a service (1
     assert.deepEqual(await asked(async () => ({ dataLock: { generation: 'g2', locked: false } }), 'g2'), [false, 1]);
     assert.deepEqual(await asked(async () => ({ dataLock: { generation: 'g2', locked: false } }), null), [true, 0]);
     assert.deepEqual(await asked(async () => { throw new Error('Extension context invalidated.'); }, null), [true, 0]);
+  });
+});
+
+describe('a page whose data became another person\'s (1.100)', () => {
+  it('changes nothing of their services, and leaves them the request kept for its tab', async () => {
+    const kept = { dataGeneration: 'ada', serviceManifests: { 'example-b': { raw: 'x' } }, serviceOff: ['example-c'] };
+    const session = {};
+    const asked = { id: 'rq_sample1', action: 'sendResults', service: 'example-a', appTabId: 7, tabId: 3 };
+    const area = (data) => ({
+      get: async (keys) => structuredClone(Object.fromEntries([keys].flat().filter((k) => k in data).map((k) => [k, data[k]]))),
+      set: async (values) => { Object.assign(data, structuredClone(values)); }, remove: async (keys) => { for (const k of [keys].flat()) delete data[k]; },
+    });
+    let changed;
+    globalThis.chrome = {
+      storage: { local: area(kept), session: { ...area(session), onChanged: { addListener: (fn) => { changed = fn; } } } },
+      permissions: { remove: async () => true }, tabs: { getCurrent: async () => ({ id: 7 }) }, runtime: { sendMessage: async () => null },
+    };
+    const service = { id: 'example-a', origin: A };
+    const said = async () => {
+      session.svcRequest = { ...asked, at: Date.now() };
+      changed({ svcRequest: { newValue: session.svcRequest } });
+      await new Promise((resolve) => { setTimeout(resolve, 20); });
+      return 'svcRequest' in session;
+    };
+    await store.adoptGeneration();
+    await watchServiceRequests({ config: { org: { services: [] } } });
+    assert.equal(await said(), false, 'taken while the data is this page\'s');
+    await confirmManifest(service, { raw: 'y' });
+    assert.deepEqual(Object.keys(kept.serviceManifests), ['example-b', 'example-a']);
+    kept.dataGeneration = 'ben';
+    const before = structuredClone(kept);
+    await assert.rejects(confirmManifest(service, { raw: 'z' }), store.StaleDataError);
+    await assert.rejects(forgetManifest(service), store.StaleDataError);
+    await disconnectSite(service);
+    assert.deepEqual(kept, before);
+    assert.equal(await said(), true, 'left for the page that opens on their data');
+    delete globalThis.chrome;
   });
 });

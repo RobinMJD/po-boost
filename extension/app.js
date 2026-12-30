@@ -830,11 +830,11 @@ ctx.service.addEventListener('state', () => {
   if (st === 'connected' && !wasConnected && !DEMO) {
     const kind = connectionKind;
     connectionKind = 'reconnect';
-    ctx.service.sessionMark().then((mark) => {
+    ctx.service.sessionMark().then((mark) => store.whileOurs(() => {
       let kept = null;
       try { kept = JSON.parse(localStorage.getItem(MARKS_KEY) || 'null'); } catch { /* kept again below */ }
       try { localStorage.setItem(MARKS_KEY, JSON.stringify(withSessionMark(kept, mark, kind))); } catch { /* diagnostics only */ }
-    }, () => {});
+    })).catch(() => {});
   }
   wasConnected = st === 'connected';
   if (st === 'connected') recoverReceipts();

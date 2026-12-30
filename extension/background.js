@@ -485,10 +485,11 @@ function confirmedKinds(raw) {
 }
 
 // From PO Boost's own pages (its tab, its popup): a request handed to PO Boost's tab, an offer's result, the services
-// followed again.
+// followed again. For the data of the page that asks (1.100): its mark, else the data's as it asks.
 async function fromExtension(msg) {
-  const from = await store.readMark();
-  if (await lockedNow()) {
+  const now = store.readMark();
+  const from = store.markGiven(msg.mark) || await now;
+  if ((await lockedNow()) || !(await store.stillOurs(from))) {
     if (msg.kind === 'svc-open') await openApp();
     else if (msg.kind === 'svc-result') await endOffer(msg.requestId, {}, from);
     else if (msg.kind === 'svc-follow') await followServices();
@@ -540,7 +541,7 @@ async function profileSyncAsked(msg) {
   const op = PROFILE_SYNC_OPS[msg.op];
   if (!op) return null;
   const now = store.readMark();
-  const from = msg.mark && typeof msg.mark === 'object' ? { data: msg.mark.data ?? null, lock: msg.mark.lock ?? null } : await now;
+  const from = store.markGiven(msg.mark) || await now;
   if ((await lockedNow()) || !(await store.stillOurs(from))) return null;
   const sync = profileSync.at(from);
   const result = await op(sync);

@@ -682,7 +682,7 @@ describe('VdocService', () => {
             await clear();
           };
         }
-        assert.equal(await startFresh(), 'done');
+        assert.equal(await startFresh((await store.readMark()).lock), 'done');
         table.finish();
         await read;
         await new Promise((resolve) => { setTimeout(resolve, 50); });

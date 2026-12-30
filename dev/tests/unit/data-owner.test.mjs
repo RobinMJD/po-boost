@@ -178,7 +178,7 @@ describe('whose data this browser keeps', () => {
       const from = store.adoptedMark();
       const late = (more) => confirmVdocName('Ada VDOC', { origin: ORIGIN, owner: 'ada', from, said, ...more });
       await told('ben', true);
-      await startFresh();
+      await startFresh(data[KEYS.dataLock].generation);
       assert.equal(await toldThere('ben', true), true);
       const ben = structuredClone(data[KEYS.dataOwner]);
       assert.equal(await late(), null);
@@ -224,7 +224,7 @@ describe('starting afresh', () => {
   it('keeps the organization\'s settings and the language, nothing else, with sync paused; a draft left by an older tab goes', async () => {
     data = full();
     sessionData = { vdocInvoicesKept: 1 };
-    assert.equal(await startFresh(), 'done');
+    assert.equal(await startFresh('g1'), 'done');
     const { dataGeneration, dataLock, ...rest } = data;
     assert.deepEqual(rest, { [ORG_KEY]: { talentia: { url: ORIGIN } }, [KEYS.settings]: { lang: 'fr' }, profileSync: { v: 2, on: false, paused: true } });
     assert.deepEqual([dataLock.locked, dataLock.generation, dataLock.name], [false, 'g1', undefined]);
@@ -251,13 +251,17 @@ describe('starting afresh', () => {
     for (const [key, value] of Object.entries(UNKNOWN)) {
       data = { ...full(), [key]: value };
       const before = structuredClone(data);
-      await assert.rejects(startFresh(), UnknownSendsError, key);
+      await assert.rejects(startFresh('g1'), UnknownSendsError, key);
       assert.deepEqual(data, before, key);
     }
     data = { ...full(), [KEYS.dataLock]: locked({ locked: false }) };
     const before = structuredClone(data);
-    assert.equal(await startFresh(), 'gone');
+    assert.equal(await startFresh('g1'), 'gone');
     assert.deepEqual(data, before);
+    // Locked anew since the page asked: another moment, another person maybe.
+    data[KEYS.dataLock] = locked({ generation: 'g2' });
+    assert.equal(await startFresh('g1'), 'gone');
+    assert.ok(data[KEYS.drafts].d_1);
   });
 
   it('what a tab remembers for itself goes with the data, but what it is told to keep', () => {

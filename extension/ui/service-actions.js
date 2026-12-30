@@ -116,7 +116,7 @@ const reachNow = async (service) => (await readManifest(service)).problem || nul
 export function reportResult(req, status, summary = '') {
   if (!req?.offer) return;
   stopBeat(req);
-  globalThis.chrome?.runtime?.sendMessage({ kind: 'svc-result', requestId: req.id, status, summary: String(summary).slice(0, 200) }).catch(() => {});
+  globalThis.chrome?.runtime?.sendMessage({ kind: 'svc-result', mark: store.askerMark(), requestId: req.id, status, summary: String(summary).slice(0, 200) }).catch(() => {});
 }
 
 // An offer PO Boost still works on (1.82): what it does now ('reading', 'review', 'sending'; `done` of `total` POs), said
@@ -129,7 +129,7 @@ export function offerStep(req, step, done = null, total = null) {
   if (!b) {
     const say = () => {
       if (Date.now() - b.since > OFFER_CAP_MS) return stopBeat(req);
-      globalThis.chrome?.runtime?.sendMessage({ kind: 'svc-progress', requestId: req.id, ...b.state })?.catch?.(() => {});
+      globalThis.chrome?.runtime?.sendMessage({ kind: 'svc-progress', mark: store.askerMark(), requestId: req.id, ...b.state })?.catch?.(() => {});
       return undefined;
     };
     b = { since: Date.now(), state: {}, say, timer: setInterval(() => say(), OFFER_BEAT_MS) };
@@ -149,16 +149,20 @@ function stopBeat(req) {
 
 // ---------------------------------------------------------------- requests handed over by the background
 
-// The request kept for this tab (an offer, a popup's action) taken once, then done. Not in the demo.
+// The request kept for this tab (an offer, a popup's action) taken once, then done. Not in the demo. Only while the data
+// is still this page's (1.100): one meant for the next person waits for the page that opens on their data.
 export async function watchServiceRequests(ctx) {
   const session = globalThis.chrome?.storage?.session;
   if (ctx.config?.org?.demo || !session) return;
   const me = (await globalThis.chrome.tabs.getCurrent().catch(() => null))?.id;
   const take = async () => {
-    const raw = (await session.get(REQUEST_KEY).catch(() => ({})))?.[REQUEST_KEY];
-    const req = requestOf(raw);
-    if (!req || req.appTabId !== me || Date.now() - req.at > 120e3) return;
-    await session.remove(REQUEST_KEY).catch(() => {});
+    const req = await store.whileOurs(async () => {
+      const kept = requestOf((await session.get(REQUEST_KEY).catch(() => ({})))?.[REQUEST_KEY]);
+      if (!kept || kept.appTabId !== me || Date.now() - kept.at > 120e3) return null;
+      await session.remove(REQUEST_KEY).catch(() => {});
+      return kept;
+    }).catch(() => null);
+    if (!req) return;
     runRequest(ctx, req).catch(() => reportResult(req, 'failed', ''));
   };
   session.onChanged.addListener((changes) => { if (changes[REQUEST_KEY]?.newValue) take(); });

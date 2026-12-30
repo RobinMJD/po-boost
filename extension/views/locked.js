@@ -89,9 +89,10 @@ export async function renderLocked() {
   chrome.tabs.onRemoved.addListener((id) => signIn.onTabRemoved(id));
 
   async function fresh() {
+    const shown = lock?.generation;
     if (!(await confirmDialog({ title: t('lk.fresh.title'), text: t('lk.fresh.confirm'), confirmLabel: t('lk.fresh.ok'), danger: true }))) return;
     try {
-      await startFresh();
+      await startFresh(shown);
     } catch (err) {
       toast(errorText(err), 'bad', 15000);
       return;

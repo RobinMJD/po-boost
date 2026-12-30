@@ -4,7 +4,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { parseOrgSettings, ORG_KEY } from '../../../extension/lib/org-config.js';
-import { TABS_KEY, READY_KEY, BUSY_KEY } from '../../../extension/lib/service-state.js';
+import { TABS_KEY, READY_KEY, BUSY_KEY, REQUEST_KEY } from '../../../extension/lib/service-state.js';
 import { startFresh } from '../../../extension/lib/start-fresh.js';
 
 const ORIGIN = 'https://tracker.example.com';
@@ -152,7 +152,7 @@ describe('the worker while another person is signed in to Talentia (1.100)', () 
     w.events.onRemoved.fire(2);
     await settle();
     w.local.dataLock = { generation: 'g2', locked: true, name: 'SAMPLE Ben', at: 1 };
-    const fresh = startFresh();
+    const fresh = startFresh('g2');
     await settle();
     go();
     assert.equal(await fresh, 'done');
@@ -167,5 +167,20 @@ describe('the worker while another person is signed in to Talentia (1.100)', () 
     for (const mark of [{ data: 'before', lock: 'g1' }, { data: 'now', lock: null }]) assert.equal(await ask(mark), null);
     assert.deepEqual([w.local.profileSync, w.calls.synced], [paused, 0]);
     assert.equal((await ask({ data: 'now', lock: 'g1' })).status.on, true);
+  });
+
+  it('so is a request handed over, and the page asked for: another person\'s opens PO Boost at most', async () => {
+    const w = await startWorker({ saved: { ...saved(false), dataGeneration: 'now' } });
+    const opened = [];
+    globalThis.chrome.tabs.create = async ({ url }) => { opened.push(url.split('/').pop()); return { id: 500 }; };
+    const request = { service: 'example-tracker', action: 'reviewPlan', month: '2026-12', tabId: 3, label: 'SAMPLE Ada' };
+    const ask = async (mark) => [
+      await w.fromApp({ kind: 'svc-request', request, mark }), await w.fromApp({ kind: 'svc-open', route: { who: 'SAMPLE Ada', pos: [{ company: '999001', po: '90001' }] }, mark }),
+    ];
+    assert.deepEqual(await ask({ data: 'before', lock: 'g1' }), [null, { ok: true }]);
+    assert.deepEqual([opened, w.session[REQUEST_KEY]], [['app.html'], undefined]);
+    assert.deepEqual(await ask({ data: 'now', lock: 'g1' }), [{ ok: true }, { ok: true }]);
+    assert.match(opened.at(-1), /^app\.html#.*90001/);
+    assert.equal(w.session[REQUEST_KEY].label, 'SAMPLE Ada');
   });
 });

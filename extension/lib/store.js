@@ -245,6 +245,10 @@ export const readMark = async () => markOf(await area().get(MARK_KEYS));
 export const settledMark = (get = (keys) => area().get(keys)) => withLock('po-boost-data', async () => markOf(await get(MARK_KEYS)), { mode: 'shared' });
 // What this page adopted, or null (then only a lock counts).
 export const adoptedMark = () => (adopted === undefined ? null : { data: adopted, lock: adoptedLock });
+// Sent with what this page asks of the background, so that it works for the data this page opened with, not for what is
+// kept by the time it is done. Null where the page read none of it (the setup, the demo): then the data's as it is asked.
+export const askerMark = () => (areaName === 'memory' ? null : adoptedMark());
+export const markGiven = (mark) => (mark && typeof mark === 'object' ? { data: mark.data ?? null, lock: mark.lock ?? null } : null);
 const sameMark = (now, from) => !from || (!from.locked && now.data === from.data && now.lock === from.lock);
 export const marksOurs = (now, from = adoptedMark()) => !now.locked && sameMark(now, from);
 

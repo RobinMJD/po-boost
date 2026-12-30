@@ -19,9 +19,12 @@ export async function siteAllowed(service) {
     return false;
   }
 }
+// Read and written together, for the data this page opened with only (1.100): as the confirmed options below.
 async function setOff(service, off) {
-  const now = offOf((await local().get(OFF_KEY).catch(() => ({})))?.[OFF_KEY]).filter((id) => id !== service.id);
-  await local().set({ [OFF_KEY]: off ? [...now, service.id] : now }).catch(() => {});
+  await store.whileOurs(async () => {
+    const now = offOf((await local().get(OFF_KEY).catch(() => ({})))?.[OFF_KEY]).filter((id) => id !== service.id);
+    await local().set({ [OFF_KEY]: off ? [...now, service.id] : now });
+  }).catch(() => {});
 }
 // The browser asked to let PO Boost work on the service's site, as the click that called this allows (no await before).
 // A development build's http address of this computer is already allowed (dev/scripts/build-dev.mjs).
@@ -257,16 +260,13 @@ export async function confirmedManifest(service) {
   const read = manifestOf(kept.raw);
   return read.manifest ? { manifest: read.manifest, raw: kept.raw, at: kept.at || 0, etag: kept.etag || null } : null;
 }
-export async function confirmManifest(service, { raw, etag = null }) {
+const changeManifests = (change) => store.whileOurs(async () => {
   const all = await confirmedManifests();
-  all[service.id] = { raw, etag, at: Date.now() };
+  change(all);
   await local().set({ [MANIFESTS_KEY]: all });
-}
-export async function forgetManifest(service) {
-  const all = await confirmedManifests();
-  delete all[service.id];
-  await local().set({ [MANIFESTS_KEY]: all });
-}
+});
+export const confirmManifest = (service, { raw, etag = null }) => changeManifests((all) => { all[service.id] = { raw, etag, at: Date.now() }; });
+export const forgetManifest = (service) => changeManifests((all) => { delete all[service.id]; });
 
 // The service's manifest read now through its tab: { manifest (the one read), confirmed (the one in use, or null),
 // changes (what a review would show; [] when nothing visible changed), raw, answer } or { problem }. A revision below the

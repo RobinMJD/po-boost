@@ -23,8 +23,9 @@ export function pageSnapshot(storage = globalThis.localStorage) {
 }
 const normal = (p) => ({ hideMoney: p?.hideMoney === true, prefs: Object.fromEntries(PAGE_PREFS.map((k) => [k, choiceOf(isMap(p?.prefs) ? p.prefs[k] : null)])) });
 
-// `get`/`update`: the store's (lib/store.js); `mask`: ctx.moneyMask. Resolves to 'sent', 'applied' or ''.
-export async function exchangePage({ get, update, mask, storage = globalThis.localStorage }) {
+// `get`/`update`/`whileOurs`: the store's (lib/store.js); `mask`: ctx.moneyMask. The page's storage is written only while
+// the data read is still this page's (1.100): what start fresh cleared never comes back. Resolves to 'sent', 'applied' or ''.
+export async function exchangePage({ get, update, whileOurs = (fn) => fn(), mask, storage = globalThis.localStorage }) {
   const state = await get(SYNC_KEYS.state, null);
   if (!isMap(state) || state.on !== true) return '';
   const here = pageSnapshot(storage);
@@ -36,19 +37,21 @@ export async function exchangePage({ get, update, mask, storage = globalThis.loc
   if (stable(here) !== seen || !there) {
     // Changed here since (or never copied): copied to the browser's data.
     if (!there || stable(there) !== stable(here)) await update(SYNC_KEYS.page, (cur) => ({ ...(isMap(cur) ? cur : {}), ...here }), null);
-    mark(here);
+    await whileOurs(() => mark(here));
     return 'sent';
   }
   if (stable(there) === seen) return '';
   // A sync brought other values: put back in this page's storage.
-  for (const k of PAGE_PREFS) remember(k, there.prefs[k]);
-  reloadPrefs();
-  mask?.set(there.hideMoney);
-  try {
-    if (there.hideMoney) storage?.setItem(MASK_KEY, '1'); else storage?.removeItem(MASK_KEY);
-  } catch { /* this page only */ }
-  mark(there);
-  return 'applied';
+  return whileOurs(() => {
+    for (const k of PAGE_PREFS) remember(k, there.prefs[k]);
+    reloadPrefs();
+    mask?.set(there.hideMoney);
+    try {
+      if (there.hideMoney) storage?.setItem(MASK_KEY, '1'); else storage?.removeItem(MASK_KEY);
+    } catch { /* this page only */ }
+    mark(there);
+    return 'applied';
+  });
 }
 
 // Followed while the page is open: at start, every 15 s, as it shows again, as the browser's data changes. Another tab
@@ -56,7 +59,7 @@ export async function exchangePage({ get, update, mask, storage = globalThis.loc
 export function followPage({ store, mask, onApplied = () => {}, storage = globalThis.localStorage }) {
   let busy = null;
   const run = () => {
-    busy ||= exchangePage({ get: store.get, update: store.update, mask, storage })
+    busy ||= exchangePage({ get: store.get, update: store.update, whileOurs: store.whileOurs, mask, storage })
       .then((r) => { if (r === 'applied') onApplied(); return r; })
       .catch(() => '')
       .finally(() => { busy = null; });
