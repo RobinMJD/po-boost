@@ -143,6 +143,9 @@ export async function viaTab(service, req, options = {}) {
 // there once (1.77.1): `unreachable` (reloading the tab helps). A POST is sent again only when it never left; when it may
 // have, `unknown`: whether the service did it is not known. `locked`: PO Boost's data was locked first, nothing was sent.
 async function requestViaTab(service, req, { tabId = null, restartMs = 3000 } = {}) {
+  // Whose data the request holds (1.100, lib/store.js), checked right before each time it leaves, and by the page script
+  // before each of its own requests: locked, deleted or another person's since, nothing more is sent.
+  const from = store.adoptedMark() || await store.readMark().catch(() => store.markOf(null));
   const checked = requestOf(req);
   if (!checked) return { status: 0, refused: true, problem: { key: 'svc.err.refusedLocal' } };
   // A tab given (an offer's, the popup's) is used only when it shows the service's own site (1.75.1): never a request of
@@ -157,13 +160,10 @@ async function requestViaTab(service, req, { tabId = null, restartMs = 3000 } = 
   // document known there when the browser said it (gone if the tab navigated: then the origin check alone).
   const post = checked.method === 'POST';
   const failed = (err) => (post && !neverSent(err) ? { lost: true } : null);
-  // Whose data the request holds (1.100, lib/store.js), checked right before each time it leaves, and by the page script
-  // before each of its own requests: locked, or another person's since, nothing more is sent.
-  const { lock } = store.adoptedMark() || await store.readMark().catch(() => ({ lock: null }));
   const dispatch = async (tab, options) => {
     let sent;
     try {
-      sent = await store.whileOurs(() => ({ answer: globalThis.chrome.tabs.sendMessage(tab.id, { kind: 'svc-fetch', origin: service.origin, req: checked, lock }, options) }));
+      sent = await store.whileOurs(() => ({ answer: globalThis.chrome.tabs.sendMessage(tab.id, { kind: 'svc-fetch', origin: service.origin, req: checked, lock: from.lock, data: from.data }, options) }), from);
     } catch (err) {
       if (err instanceof store.StaleDataError) return { locked: true };
       throw err;

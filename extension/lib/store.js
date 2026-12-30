@@ -222,6 +222,8 @@ let adopted;
 // data before a lock never writes it back, even once the lock is lifted. Only the outcome of what it had already sent to
 // Talentia, and the draft being typed, are still written (FINISHING), for its owner.
 let adoptedLock;
+// This page's own reset: it keeps the mark of what it had read, so nothing it began before writes or leaves; it reloads.
+let ownReset;
 const FINISHING = new Set([KEYS.journals, KEYS.history, KEYS.receipts, KEYS.closeJournal, KEYS.attachmentChecks, KEYS.linkPending, KEYS.attributeWaiting,
   KEYS.serviceOutbox, KEYS.drafts, KEYS.activeDraft]);
 export class StaleDataError extends Error {
@@ -279,7 +281,7 @@ export const isLock = (changes) => {
 export const alone = (fn) => withLock('po-boost-data', () => fn(area()), { mode: 'exclusive' });
 
 // Whether `changes` (onChange()) are a reset made elsewhere: this tab's data is then no longer what is stored.
-export const isReset = (changes) => !!changes?.[GENERATION] && (changes[GENERATION].newValue ?? null) !== adopted;
+export const isReset = (changes) => !!changes?.[GENERATION] && ![adopted, ownReset].includes(changes[GENERATION].newValue ?? null);
 
 function guarded(fn, keys = []) {
   return withLock('po-boost-data', async () => {
@@ -403,9 +405,11 @@ const withoutSends = (fn, busy = isUploading) => withLock('po-boost-send', async
 }, { ifAvailable: true });
 const writesElsewhere = heldAmong(TALENTIA_LOCKS.slice(1));
 
+// Only the data this page shows (1.100): never what another person began with since, while the question was open.
 export function resetAll() {
   const generation = globalThis.crypto.randomUUID();
   return withoutSends(() => withLock('po-boost-data', async () => {
+    if (!(await stillOurs())) throw new StaleDataError();
     await area().clear();
     // The demo's receipt pages are in its own page storage (lib/demo/engine.js): this browser's are the user's (1.64.1).
     if (areaName !== 'memory') {
@@ -419,8 +423,8 @@ export function resetAll() {
     // What a demo kept for the browser session goes too, in the demo or after it (1.64.4).
     await forgetDemoSession();
     await globalThis.chrome?.storage?.session?.remove(VDOC_INVOICES_KEPT).catch(() => {});
+    ownReset = generation;
     await area().set({ [GENERATION]: generation });
-    adopted = generation;
   }, { mode: 'exclusive' }));
 }
 

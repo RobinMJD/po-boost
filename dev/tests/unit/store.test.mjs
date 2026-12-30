@@ -23,7 +23,7 @@ const DAY = 24 * 3600 * 1000;
 const NOW = Date.parse('2026-11-27T12:00:00Z');
 
 describe('store', () => {
-  it('refuses every write from a tab whose data was reset in another one, and writes again after its own reset', async () => {
+  it('refuses every write from a tab whose data was reset, in another tab or its own, until it reads the data again', async () => {
     await store.adoptGeneration();
     await store.set(store.KEYS.settings, { lang: 'fr' });
     await area.set({ dataGeneration: 'another-tab' });
@@ -36,11 +36,17 @@ describe('store', () => {
     ]) await assert.rejects(write(), (err) => err instanceof store.StaleDataError && err.i18n.key === 'err.staleData');
     assert.deepEqual(await area.get(null), { settings: { lang: 'fr' }, dataGeneration: 'another-tab' }, 'nothing written');
 
+    await assert.rejects(store.resetAll(), store.StaleDataError, 'not what this tab shows');
+    assert.deepEqual(await area.get(null), { settings: { lang: 'fr' }, dataGeneration: 'another-tab' }, 'nothing deleted');
+
+    await store.adoptGeneration();
     await store.resetAll();
     const { dataGeneration } = await area.get('dataGeneration');
     assert.deepEqual(Object.keys(await area.get(null)), ['dataGeneration']);
     assert.notEqual(dataGeneration, 'another-tab');
     assert.equal(store.isReset({ dataGeneration: { newValue: dataGeneration } }), false, 'its own reset');
+    await assert.rejects(store.set(store.KEYS.settings, { lang: 'en' }), store.StaleDataError, 'what it had begun before');
+    await store.adoptGeneration();
     await store.set(store.KEYS.settings, { lang: 'en' });
     assert.deepEqual((await area.get('settings')).settings, { lang: 'en' });
   });
@@ -59,6 +65,7 @@ describe('store', () => {
   });
 
   it('never resets while a purchase order or files are being sent, in any tab', async () => {
+    await store.adoptGeneration();
     for (const name of ['po-boost-send', 'po-boost-attachments:999001:90000134']) {
       await navigator.locks.request(name, async () => {
         await assert.rejects(store.resetAll(), (err) => err.busy === true && err.i18n.key === 'err.resetBusy', name);
@@ -121,6 +128,7 @@ describe('store: the demo', () => {
     const session = memoryArea();
     globalThis.chrome.storage.session = session;
     try {
+      await store.adoptGeneration();
       await store.resetAll();
       assert.deepEqual(removed, [LEDGER_KEY, MARKS_KEY, PREFS_KEY], 'the user\'s own reset, the choices remembered too (1.66)');
       removed.length = 0;

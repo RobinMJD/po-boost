@@ -373,6 +373,7 @@ describe('another person signed in while something is on its way to a service (1
     const local = {
       get: async (keys) => structuredClone(keys == null ? kept : Object.fromEntries([keys].flat().filter((k) => kept[k] !== undefined).map((k) => [k, kept[k]]))),
       set: async (items) => { Object.assign(kept, structuredClone(items)); },
+      clear: async () => { for (const key of Object.keys(kept)) delete kept[key]; },
     };
     const page = await pageScript(A, (url, init) => {
       if (url.endsWith('/manifest')) return { status: 200, body: JSON.stringify(MANIFEST) };
@@ -380,12 +381,12 @@ describe('another person signed in while something is on its way to a service (1
     }, { local });
     globalThis.chrome = {
       tabs: { get: async () => null, query: async () => [{ id: 8, url: `${A}/po-boost` }], sendMessage: async (id, msg) => page.send(msg) },
-      storage: { local, session: { get: async () => ({}) } },
+      storage: { local, session: { get: async () => ({}), remove: async () => {} } },
     };
     await store.adoptGeneration();
     const posts = () => page.fetched.filter((f) => f.method === 'POST');
     const statuses = () => kept.serviceOutbox.map((e) => [e.key, e.status, e.problem ?? null]);
-    return { page, kept, posts, statuses, done: async () => { delete kept.dataLock; await store.adoptGeneration(); delete globalThis.chrome; } };
+    return { page, kept, posts, statuses, done: async () => { delete kept.dataLock; delete kept.dataGeneration; await store.adoptGeneration(); delete globalThis.chrome; } };
   }
 
   it('locked between two results: the one already sent is recorded, the next one never leaves and keeps waiting', async () => {
@@ -409,6 +410,24 @@ describe('another person signed in while something is on its way to a service (1
     assert.equal(b.page.fetched.at(-1).url, `${A}/api/antiforgery`, 'the token was being read');
     assert.deepEqual(b.statuses(), [['k1', 'waiting', null], ['k2', 'waiting', null]]);
     await b.done();
+  });
+
+  it('"Delete all data" while the page script reads the token, from this tab or another: no POST (1.100)', async () => {
+    for (const own of [true, false]) {
+      let deleted;
+      const b = await browser(async (url, init, kept) => {
+        if (url.endsWith('/api/antiforgery')) {
+          deleted ||= own ? store.resetAll() : Object.assign(kept, { dataGeneration: 'another-tab' });
+          await deleted;
+        }
+        return { status: 200, body: '{"token":"t0k"}' };
+      });
+      const out = await sendEntries({}, service, ['k1', 'k2']);
+      assert.deepEqual([out.sent, out.stop?.key, out.answer.unknown, b.posts().length], [0, 'err.staleData', undefined, 0]);
+      assert.equal(b.page.fetched.at(-1).url, `${A}/api/antiforgery`, 'the token was being read');
+      if (own) assert.deepEqual(Object.keys(b.kept), ['dataGeneration'], 'nothing written back');
+      await b.done();
+    }
   });
 
   it('the page script sends nothing once the lock changed, even lifted, or when it cannot be read', async () => {

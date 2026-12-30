@@ -10,8 +10,9 @@
 //      token (read just before, never kept) and the manifest's fixed headers. Paths are relative to this site only;
 //      answers are size-limited and say this origin.
 // It never reads the page's content, its forms or what the site keeps in the browser, and never calls another origin.
-// Of what PO Boost keeps, it reads one thing (1.100): whether its data was locked because another person signed in
-// (`dataLock`, lib/data-owner.js), right before each request; locked, or not known, nothing is sent.
+// Of what PO Boost keeps, it reads two things (1.100), right before each request: whether its data was locked because
+// another person signed in (`dataLock`, lib/data-owner.js), and which data it is (`dataGeneration`, new once all of it was
+// deleted). Locked, no longer the data of the page that asked, or not known: nothing is sent.
 // It says it is ready as it starts (1.77.1, `svc-ready`): PO Boost's own requests go to the service's tabs where it is,
 // whatever the page said. Started again in a page where it already runs (PO Boost reloaded or updated meanwhile, its
 // earlier copy cut off from it), the copy still connected only says ready again.
@@ -149,16 +150,16 @@
       text += decoder.decode(value, { stream: true });
     }
   }
-  // Whether PO Boost's data is still that of the page that asked (`lock`: the lock's generation it knows).
-  async function stillOurs(lock) {
+  // Whether PO Boost's data is still that of the page that asked (`from`: the generations it knows, `lock` and `data`).
+  async function stillOurs(from) {
     try {
-      const { dataLock } = await chrome.storage.local.get('dataLock');
-      return dataLock?.locked !== true && (dataLock?.generation ?? null) === (lock ?? null);
+      const { dataLock, dataGeneration } = await chrome.storage.local.get(['dataLock', 'dataGeneration']);
+      return dataLock?.locked !== true && (dataLock?.generation ?? null) === (from.lock ?? null) && (dataGeneration ?? null) === (from.data ?? null);
     } catch {
       return false;
     }
   }
-  async function request(req, lock) {
+  async function request(req, from) {
     if (!req || !['GET', 'POST'].includes(req.method) || !pathOk(req.path)) return { refused: true };
     const max = Number.isInteger(req.max) && req.max > 0 && req.max <= MAX_BODY ? req.max : 64 * 1024;
     const headers = baseHeaders();
@@ -169,7 +170,7 @@
       for (const [k, v] of Object.entries(fixed).slice(0, 10)) if (HEADER_RE.test(k) && !/^x-companion(-version)?$/i.test(k) && typeof v === 'string' && v.length <= 100 && !/[^\x20-\x7e]/.test(v)) headers[k] = v;
       const anti = req.post?.antiforgery;
       if (anti && pathOk(anti.path) && !anti.path.includes('?') && HEADER_RE.test(String(anti.header)) && /^[A-Za-z0-9_]{1,40}$/.test(String(anti.field))) {
-        if (!(await stillOurs(lock))) return { status: 0, locked: true };
+        if (!(await stillOurs(from))) return { status: 0, locked: true };
         // Read the moment it is needed, never kept.
         const res = await fetch(sameOriginUrl(anti.path), { credentials: 'same-origin', redirect: 'manual', cache: 'no-store', headers: baseHeaders() });
         if (res.type === 'opaqueredirect' || res.redirected || !fromOrigin(res)) return { status: 0, redirected: true };
@@ -191,7 +192,7 @@
         body.append('files', new Blob([req.body.file.text], { type: 'application/json' }), req.body.file.name);
       }
     }
-    if (!(await stillOurs(lock))) return { status: 0, locked: true };
+    if (!(await stillOurs(from))) return { status: 0, locked: true };
     try {
       const res = await fetch(sameOriginUrl(req.path), { method: req.method, credentials: 'same-origin', redirect: 'manual', cache: 'no-store', headers, body });
       if (res.type === 'opaqueredirect' || res.redirected || !fromOrigin(res)) return { status: 0, redirected: true };
@@ -215,7 +216,7 @@
     }
     if (msg.kind === 'svc-fetch') {
       // Every answer says which origin it comes from (PO Boost checks it is the service's).
-      request(msg.req, msg.lock).then((answer) => respond({ ...answer, origin: ORIGIN }), (err) => respond({
+      request(msg.req, { lock: msg.lock, data: msg.data }).then((answer) => respond({ ...answer, origin: ORIGIN }), (err) => respond({
         status: 0, origin: ORIGIN, ...(err?.message === 'refused' ? { refused: true } : { network: true, large: err?.message === 'large' }),
       }));
       return true;

@@ -429,7 +429,7 @@ export async function checkRelease(dir = EXTENSION, { changelog = null } = {}) {
   // of request, and every message it takes checked against PO Boost's own id.
   const page = text('service/page.js');
   if (/\bdocument\b|cookie|localStorage|sessionStorage|indexedDB|innerHTML|XMLHttpRequest|WebSocket|EventSource|sendBeacon|\beval\b|Function\(/.test(page)) say('service/page.js: reads the page or makes another kind of request');
-  if (/\bstorage\b/.test(page.replace(/^\s*\/\/.*$/gm, '').replace("chrome.storage.local.get('dataLock')", ''))) say('service/page.js: reads more of what PO Boost keeps than its lock');
+  if (/\bstorage\b/.test(page.replace(/^\s*\/\/.*$/gm, '').replace("chrome.storage.local.get(['dataLock', 'dataGeneration'])", ''))) say('service/page.js: reads more of what PO Boost keeps than its lock and generation');
   if (!/sender\.id !== chrome\.runtime\.id/.test(page) || !/event\.source !== window \|\| event\.origin !== ORIGIN/.test(page)) say('service/page.js: a message is not checked');
   // 1.75.1: every request to an absolute address on the origin taken at document_start, never a path the page's <base>
   // could send elsewhere: `fetch(` only ever called on sameOriginUrl(...), itself resolving against ORIGIN and checking it.
