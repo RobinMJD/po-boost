@@ -136,6 +136,7 @@ export function openMailDialog(ctx, order, { view = false } = {}) {
     waiting('loading', t('ms.reading'), t('ms.openNote'));
     const prefer = (await store.get(store.KEYS.vdocContacts, {}).catch(() => ({})))?.[supplierKey(ctx, order)] || '';
     const res = await ctx.vdocMail.load(po, { company, prefer, onCheck: checking('loading') }).catch((err) => ({ status: 'error', message: errorText(err) }));
+    if (res.settled && ctx.vdocMail.isOwn(res.who)) return afterSent(res, null, res.who);
     if (!modal.open) return;
     if (res.status === 'ready') await showForm(res);
     else showOther(res);
@@ -144,6 +145,8 @@ export function openMailDialog(ctx, order, { view = false } = {}) {
   async function viewSent() {
     waiting('loading', t('ms.readingSent'));
     const res = await ctx.vdocMail.viewSent(po, { company }).catch((err) => ({ status: 'error', message: errorText(err) }));
+    // Read for the first time since a send that could not be told; any other e-mail viewed leaves the draft as it is.
+    if (res.settled && ctx.vdocMail.isOwn(res.who)) return afterSent(res, null, res.who);
     if (!modal.open) return;
     if (res.status === 'sent') showSent(res);
     else if (res.status === 'not_sent_yet') show('not-sent-yet', [banner('info', t('ms.notSentYet'))], [openLink(res.url), closeBtn()]);
@@ -193,7 +196,7 @@ export function openMailDialog(ctx, order, { view = false } = {}) {
   async function checkState(res) {
     checking('checking')();
     const got = await ctx.vdocMail.check(po, { company, docId: res.docId || ready?.docId }).catch((err) => ({ status: 'error', message: errorText(err) }));
-    if (!modal.open) return;
+    if (!modal.open && !got.settled) return;
     if (got.status !== 'sent') showOther(got);
     // Read for somebody who is no longer there: nothing of it is shown or kept, and it stays to be checked.
     else if (!ctx.vdocMail.isOwn(got.who)) showUncertain({ ...res, changed: true });

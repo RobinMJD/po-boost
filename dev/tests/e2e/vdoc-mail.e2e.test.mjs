@@ -322,10 +322,50 @@ const kept = (text) => app.evaluate(async (said) => {
   return [drafts.length, Object.keys((await chrome.storage.local.get('vdocMailSends')).vdocMailSends || {}).length];
 }, text);
 
+// VDoc shows the e-mail of PO `n` as sent.
+const sentInVdoc = (n) => {
+  const order = mock.state.orders.find((o) => o.raw.numeroEngagement === n);
+  order.vdoc = { ...order.vdoc, state: VDOC_STATES.sent, step: 'Terminé', waitingFor: [] };
+  order.vdocMail = { sent: { contact: 'Sales team / sales@supplier.example.com', subject: `Order ${n}`, message: 'The text VDoc sent' } };
+};
 const closeMail = async () => {
   await app.getByTestId('mail-close').click();
   await dialog().waitFor({ state: 'detached' });
 };
+
+test('a send that could not be told, then seen as sent as its e-mail is viewed or opened again: its draft goes with it', async () => {
+  for (const [n, view] of [['96006', true], ['96007', false]]) {
+    const text = `My words for ${n}.`;
+    await mock.setScenario({ vdocMail: 'dropped', orders: [po(n, 'Made-up lamps')] });
+    await toConfirm(n, text);
+    const [, before] = await kept(text);
+    await app.getByTestId('mail-send').click();
+    await stateIs('uncertain');
+    assert.deepEqual(await kept(text), [1, before + 1], n);
+    await closeMail();
+
+    sentInVdoc(n);
+    await mock.setScenario({ vdocMail: null });
+    await app.evaluate(([number, only]) => window.__poBoost.openMail(window.__poBoost.service.orders.find((o) => o.number === number), { view: only }), [n, view]);
+    await stateIs('sent');
+    assert.equal(await app.getByTestId('mail-sum-message').innerText(), 'The text VDoc sent');
+    assert.deepEqual(await kept(text), [0, before], n);
+    await closeMail();
+  }
+});
+
+test('the e-mail of a PO sent in VDoc, only viewed: a draft typed for it stays', async () => {
+  const text = 'My words for 96008.';
+  await mock.setScenario({ orders: [po('96008', 'Made-up rugs')] });
+  await toConfirm('96008', text);
+  await app.keyboard.press('Escape');
+  await dialog().waitFor({ state: 'detached' });
+  sentInVdoc('96008');
+  await app.evaluate(() => window.__poBoost.openMail(window.__poBoost.service.orders.find((o) => o.number === '96008'), { view: true }));
+  await stateIs('sent');
+  assert.equal((await kept(text))[0], 1);
+  await closeMail();
+});
 
 // Another tab's "This is me" gives the owner another name in VDoc while a send is being marked in this one: this tab's
 // VDoc session is then somebody else's.
@@ -382,27 +422,30 @@ test('"This is me" pressed in another tab as a send is marked: nothing is sent, 
 });
 
 // What is read may reach the window when VDoc's session is already another one: checked again as it arrives.
-test('an e-mail read for somebody who is no longer there is not shown, nor taken as settled', async () => {
+test('an e-mail read for somebody who is no longer there is not shown, nor taken as settled; for its sender it is, the window closed meanwhile or not', async () => {
   const seen = await app.evaluate(async () => {
     const { openMailDialog } = await import(chrome.runtime.getURL('ui/vdoc-mail.js'));
     const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-    const got = { status: 'sent', docId: '1', url: '', who: {}, sent: { contact: 'Desk', subject: 'Private', message: 'Private', files: [] } };
-    const open = async (load, view, own) => {
+    const got = { status: 'sent', settled: true, docId: '1', url: '', who: {}, sent: { contact: 'Desk', subject: 'Private', message: 'Private', files: [] } };
+    const open = async (load, view, own, closed = '') => {
       let settled = 0;
       const vdoc = Object.assign(new EventTarget(), { state: {}, stand: () => 'other', documentUrl: () => null, taskUrl: () => null, details: async () => { settled += 1; } });
-      const ctx = { vdoc, settings: {}, service: { orders: [] }, vdocMail: { load: async () => load, viewSent: async () => load, check: async () => got, same: () => true, isOwn: () => own } };
+      const ctx = { vdoc, settings: {}, service: { orders: [] }, vdocMail: { load: async () => (await wait(20), load), viewSent: async () => (await wait(20), load), check: async () => (await wait(20), got), same: () => true, isOwn: () => own } };
       const modal = openMailDialog(ctx, { number: '1' }, { view });
-      await wait(50);
+      if (closed === 'reading') modal.close();
+      await wait(80);
       modal.el.querySelector('[data-testid="mail-check"]')?.click();
+      if (closed === 'checking') modal.close();
       await wait(100);
       const said = [modal.el.dataset.state, modal.el.textContent.includes('Private'), settled];
       modal.close();
       return said;
     };
     const unknown = { status: 'unknown', docId: '1' };
-    return [await open(unknown, false, false), await open(got, false, false), await open(got, true, false), await open(unknown, false, true)];
+    return [await open(unknown, false, false), await open(got, false, false), await open(got, true, false), await open(unknown, false, true),
+      ...(await Promise.all([open(got, true, true, 'reading'), open(got, false, true, 'reading'), open(unknown, false, true, 'checking')])).map((said) => said[2])];
   });
-  assert.deepEqual(seen, [['uncertain', false, 0], ['who-changed', false, 0], ['who-changed', false, 0], ['sent', true, 1]]);
+  assert.deepEqual(seen, [['uncertain', false, 0], ['who-changed', false, 0], ['who-changed', false, 0], ['sent', true, 1], 1, 1, 1]);
 });
 
 // "Nothing was sent" is never put before an answer that says a send is there or under way; and a longer number is not the PO's.

@@ -297,7 +297,7 @@ export class VdocMail {
 
   // What VDoc's order page shows of a send: the only proof, as VDoc answers the same when it did not send. Shown, it is
   // sent and the marker goes; anything else can't be told, and the marker stays, as it does when the page is not read by
-  // the person who sent it. Each read takes its own turn in VDoc: the waits don't hold it.
+  // the person who sent it. Each read takes its own turn in VDoc: the waits don't hold it. `settled`: there was a marker.
   async settle(po, company, docId, marker, who, waits, onCheck) {
     try {
       for (let read = 0; ; read += 1) {
@@ -311,7 +311,7 @@ export class VdocMail {
           const reader = this.identity();
           // Kept when it cannot be removed: the order page is read again next time.
           if (marker) await this.marks.set(docId, null).catch(() => {});
-          return { status: 'sent', sent: parseVdocMailSent(html), state: doc.state, who: reader };
+          return { status: 'sent', settled: !!marker, sent: parseVdocMailSent(html), state: doc.state, who: reader };
         }
         if (read >= waits.length) break;
         onCheck?.();
