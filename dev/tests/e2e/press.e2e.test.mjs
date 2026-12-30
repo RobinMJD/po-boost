@@ -42,6 +42,13 @@ before(async () => {
   await app.evaluate(() => { location.hash = '#orders?stage=all'; });
   await row('97610').waitFor({ timeout: 20000 });
   await until(async () => (await app.getByTestId('orders-refresh').getAttribute('aria-busy')) === 'false', 'the lists read');
+  // No read of the mock VDoc from here on, once the one in progress ends: it knows none of these POs, so its answer would
+  // take away what vdocSays sets. The list asks for one by itself when the last is over a minute old.
+  await app.evaluate(async () => {
+    const v = window.__poBoost.vdoc;
+    Object.assign(v, { refresh: async () => v.state, details: async () => ({ status: 'ok', found: false }) });
+    await v.loading;
+  });
   // What is clicked. The links and buttons that would leave the page or read again stop here.
   await app.evaluate(() => {
     window.clicks = [];
@@ -246,17 +253,19 @@ test('long lists: a press holds them once per table, and the focus stays in its 
   await app.evaluate(() => { document.getElementById('long-lists').remove(); });
 });
 
-// Last: VDoc is stubbed from here on. Signed in as somebody else, as the page is told: the owner is Ada. What "This is
-// me" keeps is noted.
-const someoneElse = () => app.evaluate(() => {
-  const v = window.__poBoost.vdoc;
-  window.kept = [];
-  v.owner = () => ({ known: true, names: [], vdocName: 'Ada EXAMPLE' });
-  v.confirm = async (name) => { window.kept.push(name); };
-  const answer = async () => ({ status: 'other_user', found: false, i18n: { key: 'vd.otherUser', params: { user: v.state.user } }, otherUser: { user: v.state.user, session: v.session } });
-  // No read of the mock VDoc, whose pages name its own user.
-  Object.assign(v, { details: answer, readPayments: answer, savedPayments: async () => null, refresh: async () => {} });
-});
+// VDoc signed in as somebody else, as the page is told: the owner is Ada. What "This is me" keeps is noted. For the last
+// tests: it stays so.
+const someoneElse = async () => {
+  await vdocSays('Aaron EXAMPLE', { tell: false });
+  await app.evaluate(() => {
+    const v = window.__poBoost.vdoc;
+    window.kept = [];
+    v.owner = () => ({ known: true, names: [], vdocName: 'Ada EXAMPLE' });
+    v.confirm = async (name) => { window.kept.push(name); };
+    const answer = async () => ({ status: 'other_user', found: false, i18n: { key: 'vd.otherUser', params: { user: v.state.user } }, otherUser: { user: v.state.user, session: v.session } });
+    Object.assign(v, { details: answer, readPayments: answer, savedPayments: async () => null });
+  });
+};
 const vdocNames = (name) => app.evaluate((who) => window.__poBoost.vdoc.named(who, window.__poBoost.vdoc.asks), name);
 const kept = () => app.evaluate(() => window.kept.slice());
 
@@ -324,6 +333,7 @@ const sameNameAgain = async (name) => {
 };
 
 test('an answer drawn again in a newer VDoc session of the same name is still the older one\'s (1.100.2)', async () => {
+  await someoneElse();
   await app.evaluate(async () => {
     const { settings } = await chrome.storage.local.get('settings');
     window.__poBoost.settings.features = { ...settings?.features, payStatus: true, payToCheck: true, payDelays: true };
@@ -365,6 +375,7 @@ test('an answer drawn again in a newer VDoc session of the same name is still th
 });
 
 test('a VDoc notice that goes with the focused button leaves the focus on the tab shown (1.100.2)', async () => {
+  await someoneElse();
   const focused = () => app.evaluate(() => document.activeElement.dataset.testid || document.activeElement.tagName);
   const say = (state) => app.evaluate((next) => window.__poBoost.vdoc.changed(next), state);
   await app.evaluate(() => { location.hash = '#orders?stage=all'; });
