@@ -782,6 +782,7 @@ ctx.vdoc = new VdocService({
 // PO e-mails to suppliers (1.101): VDoc writes and sends them; a send not yet settled is marked per VDoc document.
 ctx.vdocMail = new VdocMail({
   vdoc: ctx.vdoc,
+  data: () => (ctx.stale ? 'stale' : String(store.adoptedGeneration() ?? '')),
   marks: {
     get: async (docId) => (await store.get(store.KEYS.vdocMail, {}))?.[docId] || null,
     set: (docId, mark) => store.update(store.KEYS.vdocMail, (all) => {

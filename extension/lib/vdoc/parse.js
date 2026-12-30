@@ -381,6 +381,8 @@ export function parseVdocDocument(html) {
   const poNumber = details[L('doc.poNumber')] || (orderNumberRe().exec(title) || [])[1] || '';
   return {
     ok,
+    // How many "Détail de la commande" the page holds: one order.
+    summaries: (page.match(new RegExp(`<h2[^<>]*>\\s*<span[^<>]*>\\s*${detailsTitle}\\s*</span>`, 'g')) || []).length,
     user: userOf(page),
     poNumber,
     reference: span('document-label-reference'), step: span('document-label-task'), process: span('document-label-process-name'),

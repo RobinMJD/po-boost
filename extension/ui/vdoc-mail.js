@@ -5,7 +5,7 @@ import { h, icon, debounce } from './dom.js';
 import { openModal, busyClick, copyText, linkButton, toast } from './components.js';
 import { otherUserButtons } from './approval.js';
 import { connectVdoc, openPoPdf } from './po-pdf.js';
-import { lifeOf, mailOffered, timeOf, vdocActionUrl } from './lifecycle.js';
+import { lifeOf, mailOffered, vdocActionUrl } from './lifecycle.js';
 import { t, tn, errorText, getLanguage } from '../lib/i18n.js';
 import { vdocMailSettings } from '../lib/vdoc/settings.js';
 import { contactId, textOf } from '../lib/vdoc/mail.js';
@@ -20,14 +20,17 @@ const inDemo = () => store.areaInUse() === 'memory';
 const keepDraft = async (docId, value, who) => (inDemo() ? demoDrafts.set(docId, value) : keepCopy(draftKey(docId), value, who));
 const keptDraft = async (docId, who) => (inDemo() ? demoDrafts.get(docId) || null : keptCopy(draftKey(docId), who));
 const dropDraft = async (docId) => (inDemo() ? demoDrafts.delete(docId) : dropCopy(draftKey(docId)));
-const owner = (ctx) => ctx.vdoc.owner?.()?.id || '';
+// The demo has no real person: its drafts and last contacts get a name of their own.
+const owner = (ctx) => ctx.vdoc.owner?.()?.id || (inDemo() ? 'demo' : '');
 const supplierKey = (ctx, order) => `${owner(ctx)}|${order.company || ''}|${order.supplierCode || order.supplierName || ''}`;
 
+// A number may be used by several companies.
+const queueKey = (order) => `${order.company || ''}|${order.number}`;
 // Sent here since the page opened: not offered as the next one, whatever VDoc's list still says.
 const sentNow = new Set();
 
 // The other POs waiting for this user's e-mail.
-export const mailQueue = (ctx, except) => (ctx.service.orders || []).filter((o) => String(o.number) !== String(except) && !sentNow.has(String(o.number))
+export const mailQueue = (ctx, except) => (ctx.service.orders || []).filter((o) => queueKey(o) !== queueKey(except) && !sentNow.has(queueKey(o))
   && mailOffered(ctx, lifeOf(ctx, { order: o }), o));
 
 const languageName = (code) => {
@@ -47,11 +50,12 @@ export function fillTemplate(template, { po, company, message }) {
 export const mailtoCopy = (subject, message) => `mailto:?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(textOf(message).replace(/\n/g, '\r\n'))}`;
 
 const fileLabel = (label) => (/devis/i.test(label) ? t('ms.files.quotes') : /commande/i.test(label) ? t('ms.files.order') : label);
+const shortName = (name) => (name.length > 250 ? `${name.slice(0, 249)}…` : name);
 
 function filesList(files) {
   const rows = (files || []).filter((f) => f.names.length);
   if (!rows.length) return h('p', { class: 'muted', 'data-testid': 'mail-nofiles' }, t('ms.files.none'));
-  return h('ul', { class: 'mail-files', 'data-testid': 'mail-files' }, ...rows.map((f) => h('li', null, h('b', null, fileLabel(f.label)), `: ${f.names.join(', ')}`)));
+  return h('ul', { class: 'mail-files', 'data-testid': 'mail-files' }, ...rows.map((f) => h('li', null, h('b', null, fileLabel(f.label)), `: ${f.names.map(shortName).join(', ')}`)));
 }
 
 const banner = (kind, content, testId) => h('div', { class: `banner ${kind}`, 'data-testid': testId || null },
@@ -75,11 +79,17 @@ export function openMailDialog(ctx, order, { view = false } = {}) {
   const company = order.company || '';
   let sending = false;
   let saveDraft = null;
+  // Whose VDoc session and data read what is shown; null while nothing of them is.
+  let who = null;
+  const follow = () => {
+    if (who && !sending && modal.open && (!ctx.vdocMail.same(who) || ctx.vdoc.stand() === 'other')) changedHands();
+  };
   const modal = openModal({
     title: t(view ? 'ms.viewTitle' : 'ms.title', { po }), testId: 'mail-dialog',
-    onClose: () => saveDraft?.flush?.(),
+    onClose: () => { saveDraft?.flush?.(); ctx.vdoc.removeEventListener?.('change', follow); },
   });
   modal.el.classList.add('mail-modal');
+  ctx.vdoc.addEventListener?.('change', follow);
 
   const url = () => vdocActionUrl(ctx, lifeOf(ctx, { order }));
   const openLink = (href) => {
@@ -92,18 +102,35 @@ export function openMailDialog(ctx, order, { view = false } = {}) {
   function show(state, content, footer) {
     if (!modal.open) return;
     saveDraft = null;
+    const held = document.activeElement === document.body || modal.el.contains(document.activeElement);
     modal.el.dataset.state = state;
     modal.setContent(h('div', { class: 'mail-body', 'aria-live': 'polite' }, ...content));
     modal.setFooter(footer);
+    // The control that had the focus is gone: it stays in the dialog, on its status, never on a button.
+    if (held && !modal.el.contains(document.activeElement)) {
+      const to = modal.el.querySelector('.mail-body > .mail-wait, .mail-body > .banner') || modal.el;
+      to.tabIndex = -1;
+      to.focus({ preventScroll: true });
+    }
   }
 
-  const waiting = (state, text, note) => show(state, [
-    h('div', { class: 'mail-wait', 'data-testid': 'mail-wait' }, h('span', { class: 'spinner' }), h('span', null, text)),
-    note ? h('p', { class: 'muted' }, note) : null,
-  ], [openLink(), state === 'sending' ? null : closeBtn(t('g.cancel'))]);
+  const waiting = (state, text, note) => {
+    who = null;
+    show(state, [
+      h('div', { class: 'mail-wait', 'data-testid': 'mail-wait' }, h('span', { class: 'spinner' }), h('span', null, text)),
+      note ? h('p', { class: 'muted' }, note) : null,
+    ], [openLink(), state === 'sending' ? null : closeBtn(t('g.cancel'))]);
+  };
 
   // VDoc's page not yet showing it: read again after a moment (lib/vdoc/mail.js).
   const checking = (state, note) => () => waiting(state, t('ms.checking'), note);
+
+  // What was shown belongs to another VDoc session or other data now: none of it is kept on screen.
+  function changedHands() {
+    who = null;
+    saveDraft?.cancel?.();
+    show('who-changed', [banner('warn', t('ms.whoChanged'), 'mail-problem')], [openLink(), againBtn(t('ms.tryAgain'), view ? viewSent : load), closeBtn()]);
+  }
 
   async function load() {
     waiting('loading', t('ms.reading'), t('ms.openNote'));
@@ -134,6 +161,7 @@ export function openMailDialog(ctx, order, { view = false } = {}) {
   }, icon('login', { size: 14 }), t('vd.connect'));
 
   function showOther(res, { afterSend = false, viewing = false } = {}) {
+    who = null;
     const again = viewing ? viewSent : load;
     const nothing = afterSend ? `${t('ms.nothingSent')} ` : '';
     const link = openLink(res.url);
@@ -141,9 +169,12 @@ export function openMailDialog(ctx, order, { view = false } = {}) {
     switch (res.status) {
       case 'sent': return showSent(res);
       case 'unknown': case 'uncertain': return showUncertain(res);
-      case 'not_sent': return show('not-sent', [banner('warn', t('ms.notSent'), 'mail-problem')], [link, againBtn(t('ms.backToMail'), load, 'mail-back'), closeBtn()]);
       case 'busy': return problem(t('ms.busy'), [againBtn(t('or.check'), () => checkState(res))]);
       case 'sent_elsewhere': return show('sent-elsewhere', [banner('info', t('ms.sentElsewhere'), 'mail-problem')], [link, againBtn(t('ms.view'), viewSent, 'mail-view'), closeBtn()]);
+      // VDoc's history shows a send while it still waits for the e-mail: never offered again from here.
+      case 'already_sent': return problem(t('ms.alreadySent'));
+      case 'files_unreadable': return problem(t('ms.filesUnreadable'));
+      case 'who_changed': return problem(t('ms.whoChanged'), [againBtn(t('ms.tryAgain'), again)]);
       case 'changed': return problem(t(`ms.changed.${res.what}`), [againBtn(t('ms.showAgain'), load)]);
       case 'signed_out': return problem(t('ms.signedOut'), [ctx.vdocConnect ? connectBtn(again) : againBtn(t('ms.tryAgain'), again)]);
       // "This is me" confirms the name this answer gave, then the same step again (never a send).
@@ -162,27 +193,31 @@ export function openMailDialog(ctx, order, { view = false } = {}) {
     checking('checking')();
     const got = await ctx.vdocMail.check(po, { company, docId: res.docId || ready?.docId }).catch((err) => ({ status: 'error', message: errorText(err) }));
     if (!modal.open) return;
-    if (got.status === 'sent') await afterSent(got, null);
+    if (got.status === 'sent') await afterSent(got, null, got.who);
     else showOther(got);
   }
 
   function showUncertain(res) {
-    const time = res.until ? timeOf(res.until) : '';
     show('uncertain', [
       banner('warn', t('ms.uncertain'), 'mail-problem'),
+      res.changed ? h('p', { 'data-testid': 'mail-changed-hands' }, t('ms.uncertainChanged')) : null,
       h('p', null, t('ms.uncertainHow')),
-      time ? h('p', { class: 'muted', 'data-testid': 'mail-until' }, t('ms.uncertainUntil', { time })) : null,
     ], [openLink(res.url), againBtn(t('or.check'), () => checkState(res), 'mail-check'), closeBtn()]);
   }
 
-  function showSent(res, posted = null) {
-    const sent = res.sent || posted;
-    const queue = view ? [] : mailQueue(ctx, po);
+  // `res.sent`: what VDoc's page shows. Without it, `posted` is shown, said to be what the user submitted.
+  function showSent(res, posted = null, by = res.who) {
+    const { sent } = res;
+    const shown = sent || posted;
+    const queue = view ? [] : mailQueue(ctx, order);
     const next = queue[0];
+    who = shown ? by || null : null;
     show('sent', [
       banner('ok', t(posted ? 'ms.sentNow' : 'ms.sentShown'), 'mail-ok'),
-      posted && res.sent?.subject && res.sent.subject !== posted.subject ? banner('warn', t('ms.otherSubject', { subject: res.sent.subject }), 'mail-other-subject') : null,
-      sent ? mailSummary(sent) : h('p', { class: 'muted' }, t('ms.sentNoDetails')),
+      posted && sent?.subject && sent.subject !== posted.subject ? banner('warn', t('ms.otherSubject', { subject: sent.subject }), 'mail-other-subject') : null,
+      !sent && posted ? h('p', { 'data-testid': 'mail-submitted' }, t('ms.submitted')) : null,
+      !shown ? h('p', { class: 'muted' }, t('ms.sentNoDetails')) : null,
+      shown ? mailSummary(shown) : null,
     ], [
       openLink(res.url),
       sent ? h('button', { type: 'button', class: 'btn sm', 'data-testid': 'mail-copy-sent', onclick: () => copyText(textOf(sent.message), t('ms.copied')) }, icon('copy', { size: 14 }), t('ms.copy')) : null,
@@ -196,22 +231,32 @@ export function openMailDialog(ctx, order, { view = false } = {}) {
   }
 
   let ready = null;
-  // `edits`: what was typed, when coming back from the confirmation.
+  // `edits`: what was typed, when coming back from the confirmation. `res` keeps VDoc's own text of the contact chosen
+  // last (`textFor`), and those of the others read (`texts`).
   async function showForm(res, edits = null) {
     ready = res;
-    const base = { subject: res.subject, message: res.message };
+    res.texts ||= new Map([[res.textFor, { subject: res.subject, message: res.message, files: res.files }]]);
     const kept = edits || (owner(ctx) ? await keptDraft(res.docId, owner(ctx)).catch(() => null) : null);
     if (!modal.open) return;
+    if (!ctx.vdocMail.same(res.who)) return changedHands();
+    who = res.who;
     const listed = (raw) => res.contacts.find((c) => contactId(c.raw) === contactId(raw));
     let contact = (kept?.contact && listed(kept.contact)) || res.contacts.find((c) => c.key === res.chosen) || null;
+    // VDoc's text the fields are compared with: a draft for another contact keeps the one it was written over.
+    let base = !edits && kept?.baseMessage !== undefined && contact && contact.key !== res.textFor
+      ? { subject: kept.baseSubject, message: kept.baseMessage } : { subject: res.subject, message: res.message };
+    const differs = (a, b) => a.subject !== b.subject || textOf(a.message) !== textOf(b.message);
 
     const subject = h('input', { type: 'text', class: 'input', id: 'mail-subject', 'data-testid': 'mail-subject', maxlength: '250', autocomplete: 'off' });
     const message = h('textarea', { class: 'textarea', id: 'mail-message', 'data-testid': 'mail-message', rows: '12' });
     subject.value = kept?.subject ?? res.subject;
     message.value = kept?.message ?? res.message;
-    const hasDraft = !edits && !!kept && (subject.value !== base.subject || textOf(message.value) !== textOf(base.message) || (!!kept.contact && kept.contact !== res.contacts.find((c) => c.key === res.chosen)?.raw));
+    const fields = () => ({ subject: subject.value, message: message.value });
+    const hasDraft = !edits && !!kept && (differs(fields(), base) || (!!kept.contact && kept.contact !== res.contacts.find((c) => c.key === res.chosen)?.raw));
 
     const subjectNote = h('span', { class: 'help', 'data-testid': 'mail-subject-note', hidden: true }, t('ms.subjectChanged'));
+    const textNote = h('span', { class: 'help', 'data-testid': 'mail-text-note', role: 'status', hidden: true });
+    const filesBox = h('div', null, filesList(res.files));
     const warnings = h('div', { class: 'mail-warnings', 'data-testid': 'mail-warnings' });
     const review = h('button', { type: 'button', class: 'btn sm primary', 'data-testid': 'mail-review', onclick: () => confirm() }, t('ms.review'));
 
@@ -219,10 +264,10 @@ export function openMailDialog(ctx, order, { view = false } = {}) {
       contact: contact?.raw || '', subject: subject.value, message: textOf(message.value), baseSubject: base.subject, baseMessage: base.message,
     });
     const store_ = () => {
-      if (!owner(ctx)) return;
+      if (!owner(ctx) || !ctx.vdocMail.same(res.who)) return;
       const value = snapshot();
       const chosen = res.contacts.find((c) => c.key === res.chosen)?.raw || '';
-      if (value.subject === base.subject && value.message === textOf(base.message) && (!value.contact || value.contact === chosen)) dropDraft(res.docId).catch(() => {});
+      if (!differs(value, base) && (!value.contact || value.contact === chosen)) dropDraft(res.docId).catch(() => {});
       else keepDraft(res.docId, value, owner(ctx)).catch(() => {});
     };
     const later = debounce(store_, 300);
@@ -236,19 +281,49 @@ export function openMailDialog(ctx, order, { view = false } = {}) {
       if (contact && contact.people > 1) list.push(t('ms.warn.people', { n: contact.people }));
       return list;
     };
+    // The chosen contact's text is read before the e-mail can be reviewed.
+    const read = () => !!contact && contact.key === res.textFor;
     function update() {
       subjectNote.hidden = subject.value === base.subject;
       warnings.replaceChildren(...warned().map((text) => banner('warn', text)));
-      review.disabled = !contact || !subject.value.trim() || !message.value.trim();
+      review.disabled = !read() || !subject.value.trim() || !message.value.trim();
       review.title = contact ? '' : t('ms.pickFirst');
     }
     const edited = () => { update(); later(); };
     subject.addEventListener('input', edited);
     message.addEventListener('input', edited);
 
+    // VDoc's text for `c`: it replaces an unchanged one; a changed one stays, and the difference is said.
+    async function take(c) {
+      contact = c;
+      textNote.hidden = read();
+      if (read()) return edited();
+      textNote.textContent = t('ms.textReading');
+      edited();
+      let got = res.texts.get(c.key);
+      if (!got) {
+        got = await ctx.vdocMail.contactText(res, c).catch((err) => ({ status: 'error', message: errorText(err), url: res.url }));
+        if (got.status === 'ready') res.texts.set(c.key, got);
+      }
+      if (contact !== c || !modal.open || !message.isConnected) return undefined;
+      if (got.status !== 'ready') { later.flush(); return showOther(got); }
+      const own = differs(fields(), base);
+      const other = differs(got, base);
+      if (!own) {
+        subject.value = got.subject;
+        message.value = got.message;
+      }
+      base = { subject: got.subject, message: got.message };
+      Object.assign(res, base, { files: got.files, textFor: c.key });
+      filesBox.replaceChildren(filesList(res.files));
+      textNote.textContent = t('ms.textDiffers');
+      textNote.hidden = !(own && other);
+      return edited();
+    }
+
     const restore = h('button', {
       type: 'button', class: 'btn sm', 'data-testid': 'mail-restore',
-      onclick: () => { subject.value = base.subject; message.value = base.message; draftNote?.remove(); edited(); message.focus(); },
+      onclick: () => { subject.value = base.subject; message.value = base.message; draftNote?.remove(); textNote.hidden = read(); edited(); message.focus(); },
     }, icon('refresh', { size: 14 }), t('ms.restore'));
     const draftNote = hasDraft ? banner('info', kept.baseMessage !== textOf(base.message) && kept.baseMessage !== base.message ? t('ms.draftBackChanged') : t('ms.draftBack'), 'mail-draft') : null;
 
@@ -261,17 +336,17 @@ export function openMailDialog(ctx, order, { view = false } = {}) {
 
     show('form', [
       banner('info', t('ms.direct'), 'mail-direct'),
-      res.lastNotSent ? banner('warn', t('ms.lastNotSent'), 'mail-last') : null,
       draftNote,
-      contactPicker(res.contacts, contact, res.preferred && contact ? contact.raw : '', (c) => { contact = c; edited(); }),
+      contactPicker(res.contacts, contact, res.preferred ? res.contacts.find((c) => c.key === res.chosen)?.raw || '' : '', take),
       field('mail-subject', t('ms.subject'), subject, subjectNote),
       field('mail-message', t('ms.message'), message,
+        textNote,
         h('div', { class: 'mail-tools' }, restore,
           h('button', { type: 'button', class: 'btn sm', 'data-testid': 'mail-copy', onclick: () => copyText(textOf(message.value), t('ms.copied')) }, icon('copy', { size: 14 }), t('ms.copy')),
           ...templateButtons),
         h('span', { class: 'help', 'data-testid': 'mail-translate' }, t('ms.translate'), ' ',
           translation ? linkButton({ href: translation.url, label: translation.name, cls: 'link-btn', testId: 'mail-translate-link' }) : null)),
-      h('div', { class: 'field' }, h('span', { class: 'label' }, t('ms.attachments')), filesList(res.files),
+      h('div', { class: 'field' }, h('span', { class: 'label' }, t('ms.attachments')), filesBox,
         h('div', { class: 'mail-tools' },
           res.pdfUrl ? linkButton({ href: res.pdfUrl, label: t('ms.viewPdf'), iconName: 'file', testId: 'mail-pdf' })
             : h('button', { type: 'button', class: 'btn sm', 'data-testid': 'mail-pdf', onclick: busyClick(() => openPoPdf(ctx, order)) }, icon('file', { size: 14 }), t('ms.viewPdf'))),
@@ -280,7 +355,10 @@ export function openMailDialog(ctx, order, { view = false } = {}) {
     ], [openLink(res.url), closeBtn(t('g.cancel')), review]);
     saveDraft = later;
     update();
-    if (contact) message.focus();
+    if (contact) {
+      message.focus();
+      if (!read()) take(contact);
+    }
 
     function confirm() {
       if (review.disabled) return;
@@ -332,19 +410,28 @@ export function openMailDialog(ctx, order, { view = false } = {}) {
       modal.setDismissible(true);
     }
     result = { docId: res.docId, ...result };
-    if (result.status === 'sent') return afterSent(result, { contact: mail.contact.raw, subject: mail.subject, message: mail.message, files: res.files }, mail.contact.raw);
-    if (!modal.open) return toast(t(result.status === 'unknown' ? 'ms.uncertain' : 'ms.notSent'), 'bad', 12000);
+    if (result.status === 'sent') return afterSent(result, { contact: mail.contact.raw, subject: mail.subject, message: mail.message, files: res.files }, res.who, mail.contact.raw);
+    if (!modal.open) {
+      const said = { unknown: 'ms.uncertain', busy: 'ms.busy', sent_elsewhere: 'ms.sentElsewhere', already_sent: 'ms.alreadySent' }[result.status];
+      return toast(t(said || 'ms.nothingSent'), 'bad', 12000);
+    }
     return showOther(result, { afterSend: true });
   }
 
   // VDoc's page shows it sent: the draft goes, the contact is remembered for the supplier and the lists read it again.
-  async function afterSent(result, posted, raw = '') {
-    sentNow.add(po);
-    if (result.docId) await dropDraft(result.docId).catch(() => {});
-    if (raw) await store.update(store.KEYS.vdocContacts, (all) => ({ ...all, [supplierKey(ctx, order)]: raw }), {}).catch(() => {});
+  // `by`: who read it; nothing of it is shown or remembered for anyone else.
+  async function afterSent(result, posted, by, raw = '') {
+    sentNow.add(queueKey(order));
+    const same = !by || ctx.vdocMail.same(by);
+    if (same && result.docId) await dropDraft(result.docId).catch(() => {});
+    if (same && raw) await store.update(store.KEYS.vdocContacts, (all) => ({ ...all, [supplierKey(ctx, order)]: raw }), {}).catch(() => {});
     ctx.vdoc.details(po, { company }).catch(() => {});
     if (!modal.open) return toast(t('ms.sentNow'));
-    return showSent(result, posted);
+    if (by && !ctx.vdocMail.same(by)) {
+      toast(t('ms.sentNow'));
+      return changedHands();
+    }
+    return showSent(result, posted, by);
   }
 
   if (view) viewSent();

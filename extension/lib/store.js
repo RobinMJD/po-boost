@@ -99,8 +99,8 @@ export const KEYS = Object.freeze({
   vdocDocs: 'vdocDocs',
   // The invoices read from VDoc's table, with their payment, by fiscal year (1.98, lib/vdoc/payments.js).
   vdocInvoiceRows: 'vdocInvoiceRows',
-  // VDoc document → a send of its e-mail not known to have gone ({ at, answered, before }, lib/vdoc/mail.js): no message,
-  // no recipient.
+  // VDoc document → a send of its e-mail not known to have gone ({ at, owner, user }: when, and whose, lib/vdoc/mail.js):
+  // no message, no recipient.
   vdocMail: 'vdocMailSends',
   // "person|supplier" → the contact entry last used to e-mail that supplier, on this device only.
   vdocContacts: 'vdocMailContacts',

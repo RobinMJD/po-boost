@@ -21,9 +21,12 @@ const WIDGETS = { text: 'VDP10_text', key: 'VDP10_key', subject: 'VDP11', messag
 
 const contactsOf = (order) => order.vdocMail?.contacts || MOCK_CONTACTS;
 export const mailSubject = (order) => order.vdocMail?.subject || `Commande N° ${order.raw.numeroEngagement}`;
-export const mailMessage = (order, user) => order.vdocMail?.message
+export const mailMessage = (order, user, key = '') => order.vdocMail?.messages?.[key] || order.vdocMail?.message
   || `Bonjour,\n\nVeuillez trouver ci-joint notre commande N° ${order.raw.numeroEngagement}.\nMerci d'en accuser réception.\n\nCordialement,\n${user}`;
 const orderFile = (order) => `CDE_${order.raw.numeroEngagement}.pdf`;
+const FILE_SIZE = 8192;
+// The quotes widget's files: `vdocMail.quotes`, null for a widget VDoc's page sets up in no readable way.
+const quoteFiles = (order) => (order.vdocMail?.quotes === undefined ? [{ fileName: 'Quote.pdf', size: FILE_SIZE }] : order.vdocMail.quotes);
 
 const fire = (nid, tid, wid, label) => `<a href='javascript:vdpFireMessage("FRM_${nid}_${tid}","${wid}","1")' class="postaction">${label}</a>`;
 const script = (code) => `<script type="text/javascript">${code}</script>`;
@@ -47,11 +50,11 @@ export function renderMailForm({ order, step, tid, contact = '', user }) {
 ${script(`vdpSimpleSelect('${WIDGETS.text}','${WIDGETS.key}',0,0,{${entries}},false);`)}
 <input type="text" name="${WIDGETS.subject}" data-vdp-sysname="Objet_email" value="${e(mailSubject(order))}">
 <textarea name="${WIDGETS.message}" data-vdp-sysname="Message_email">
-${e(chosen ? mailMessage(order, user) : '')}</textarea>
+${e(chosen ? mailMessage(order, user, chosen) : '')}</textarea>
 <label for="${WIDGETS.order}">Commande</label><div class="widget vui-file-upload" id="${WIDGETS.order}"></div>
 <label for="${WIDGETS.quotes}">Devis retenus</label><div class="widget vui-file-upload" id="${WIDGETS.quotes}"></div>
-${script(`new FileInputComponent(${JSON.stringify({ widgetId: WIDGETS.order, files: [{ fileName: orderFile(order) }] })});`
-    + `new FileInputComponent(${JSON.stringify({ widgetId: WIDGETS.quotes, files: [{ fileName: 'Quote.pdf' }] })});`)}
+${script(`new FileInputComponent(${JSON.stringify({ widgetId: WIDGETS.order, files: [{ fileName: orderFile(order), size: FILE_SIZE }] })});`
+    + (quoteFiles(order) ? `new FileInputComponent(${JSON.stringify({ widgetId: WIDGETS.quotes, files: quoteFiles(order) })});` : ''))}
 ${fire(nid, tid, `WID_S_${tid}`, 'Envoyer le mail')}</form>`;
 }
 

@@ -18,11 +18,23 @@ const scriptErrors = [];
 const shots = process.env.E2E_SHOTS || '';
 const po = (n, libelle) => ({
   numeroEngagement: n, libelle, statusEngagement: '2', fkFournisseur: 'SUP-TEST-1', raisonSocialeTiers: 'ACME',
-  vdoc: { state: VDOC_STATES.mail, step: MAIL_STEP, waitingFor: ['John DOE'] },
+  // Not sent yet: the history holds no send (the mock's default one for an approved PO does).
+  vdoc: {
+    state: VDOC_STATES.mail, step: MAIL_STEP, waitingFor: ['John DOE'],
+    history: [{ decision: 'Demande de validation', by: 'System Administrator', at: '01/12/2026 09:00', as: 'Utilisateur' }],
+  },
 });
 const row = (n) => app.getByTestId('talentia-table').locator(`tr[data-po="${n}"]`);
 const dialog = () => app.getByTestId('mail-dialog');
-const stateIs = (state) => app.waitForFunction((s) => document.querySelector('[data-testid="mail-dialog"]')?.dataset.state === s, state, { timeout: 30000 });
+// When the window does not get there, what it says instead.
+const stateIs = (state) => app.waitForFunction((s) => document.querySelector('[data-testid="mail-dialog"]')?.dataset.state === s, state, { timeout: 30000 })
+  .catch(async (cause) => {
+    const said = await app.evaluate(() => {
+      const modal = document.querySelector('[data-testid="mail-dialog"]');
+      return modal ? `${modal.dataset.state}: ${modal.innerText.slice(0, 400)}` : 'no window';
+    });
+    throw new Error(`the window is not "${state}" but ${said}`, { cause });
+  });
 const sends = () => mock.state.requests.filter((r) => r.method === 'POST' && r.path === '/vdoc/navigation' && r.body.includes('WID=WID_S_')).length;
 
 // The window in both themes.
@@ -38,7 +50,7 @@ async function shot(name) {
 
 before(async () => {
   mock = await startMockTalentia({ port: 0, autoSignedIn: true });
-  await mock.setScenario({ orders: [po('96001', 'Made-up chairs'), po('96002', 'Made-up desks')] });
+  await mock.setScenario({ orders: [po('96001', 'Made-up chairs'), po('96002', 'Made-up desks')], companyChoices: ['999001', '999002'] });
   const org = mockOrganization(mock.url);
   org.vdoc = {
     ...org.vdoc,
@@ -129,6 +141,91 @@ test('a draft is kept while the window is closed; a send without an answer block
   await stateIs('uncertain');
   assert.equal(sends(), posted, 'never posted again');
   await app.getByTestId('mail-close').click();
+});
+
+// Which element of the window has the focus: '' when it is outside it.
+const focused = () => app.evaluate(() => {
+  const at = document.activeElement;
+  const modal = document.querySelector('[data-testid="mail-dialog"]');
+  return modal && modal.contains(at) ? at.dataset.testid || at.className || at.nodeName : '';
+});
+// The dialog ignores a key's activation just after it opened.
+const keysTaken = () => app.waitForFunction(() => Date.now() >= Number(document.querySelector('[data-testid="mail-dialog"]')?.dataset.keysFrom));
+const press = async (locator, key = 'Enter') => {
+  await locator.focus();
+  await app.keyboard.press(key);
+};
+
+test('by keyboard the focus stays in the window; a number used by two companies has both sent, one after the other', async () => {
+  const lamps = { ...po('96003', 'Made-up lamps'), fkSociete: '999001', vdocMail: { messages: { 5: 'Made-up text for the orders desk. 96003' } } };
+  await mock.setScenario({ vdocMail: null, orders: [lamps, { ...po('96003', 'Made-up shelves'), fkSociete: '999002' }] });
+  await app.getByTestId('orders-refresh').click();
+  const rows = row('96003').getByTestId('lc-next').filter({ hasText: 'Send to supplier' });
+  await until(async () => (await rows.count()) === 2, 'both POs listed');
+  // Every state the window goes through, and whether the focus was in it.
+  await app.evaluate(() => {
+    window.__focus = [];
+    new MutationObserver(() => {
+      const modal = document.querySelector('[data-testid="mail-dialog"]');
+      const state = modal?.dataset.state;
+      // A moment later (a window just opened takes the focus after 30 ms), and while it is still there.
+      if (state && window.__focus.at(-1)?.[0] !== state) setTimeout(() => { if (modal.isConnected) window.__focus.push([state, modal.contains(document.activeElement)]); }, 60);
+    }).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-state'] });
+  });
+
+  await press(rows.first());
+  await stateIs('form');
+  await keysTaken();
+  assert.ok(await focused(), 'the focus is in the window once the text is read');
+  // The text of the contact picked replaces an unchanged one only; a changed one stays, and the difference is said.
+  const pick = async (name) => press(app.getByTestId('mail-contact').filter({ hasText: name }).locator('input'), 'Space');
+  await pick('Sales team');
+  await app.getByTestId('mail-message').fill('My own words for 96003.');
+  await pick('Orders desk');
+  await app.getByTestId('mail-text-note').filter({ hasText: 'differs' }).waitFor();
+  assert.equal(await app.getByTestId('mail-message').inputValue(), 'My own words for 96003.');
+  await press(app.getByTestId('mail-restore'));
+  assert.equal(await app.getByTestId('mail-message').inputValue(), 'Made-up text for the orders desk. 96003');
+
+  await until(async () => !(await app.getByTestId('mail-review').isDisabled()), 'the e-mail can be reviewed');
+  await press(app.getByTestId('mail-review'));
+  await stateIs('confirm');
+  assert.equal(await focused(), 'mail-back');
+  await until(async () => !(await app.getByTestId('mail-send').isDisabled()), 'Send is ready');
+  const before = sends();
+  await press(app.getByTestId('mail-send'));
+  await stateIs('sent');
+  assert.equal(sends(), before + 1);
+  assert.ok(await focused(), 'the focus is in the window once sent');
+
+  // The other company's PO of the same number is offered next.
+  await press(app.getByTestId('mail-next'));
+  await stateIs('form');
+  assert.match(await app.getByTestId('mail-message').inputValue(), /96003/);
+  await app.getByTestId('mail-close').click();
+  await dialog().waitFor({ state: 'detached' });
+
+  await mock.setScenario({ vdocMail: 'dropped' });
+  const left = row('96003').getByTestId('lc-next').filter({ hasText: 'Send to supplier' });
+  await until(async () => (await left.count()) === 1, 'the sent one is read again');
+  await press(left);
+  await stateIs('form');
+  await keysTaken();
+  await pick('Sales team');
+  await until(async () => !(await app.getByTestId('mail-review').isDisabled()), 'the e-mail can be reviewed');
+  await press(app.getByTestId('mail-review'));
+  await stateIs('confirm');
+  await until(async () => !(await app.getByTestId('mail-send').isDisabled()), 'Send is ready');
+  await press(app.getByTestId('mail-send'));
+  await stateIs('uncertain');
+  assert.ok(await focused(), 'the focus is in the window when it cannot tell');
+  const states = await app.evaluate(() => window.__focus);
+  assert.ok(states.some(([s]) => s === 'sending'), JSON.stringify(states));
+  assert.deepEqual(states.filter(([, held]) => !held), [], JSON.stringify(states));
+  // Escape closes it and the focus goes back to what opened it.
+  await app.keyboard.press('Escape');
+  await dialog().waitFor({ state: 'detached' });
+  await until(async () => app.evaluate(() => document.activeElement?.dataset.testid === 'lc-next'), 'the focus is back on the row');
 });
 
 test('no script error', () => {

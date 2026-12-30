@@ -232,7 +232,8 @@ function jsonAt(s, from) {
   return '';
 }
 
-// The file lists set up on the screen, of the widgets in `ids`, in their order: [{ label, names }].
+// The file lists set up on the screen, of the widgets in `ids`, in their order: [{ label, names, sizes }]; null when
+// one of them can't be read, as what goes with the e-mail is then not known.
 function fileLists(html, inner, ids) {
   const labels = new Map([...blocks(inner, /<label\b[^<>]*>/, '</label>')].map((b) => [attrsOf(b.open[0]).get('for'), textOf(b.inner)]));
   const byId = new Map();
@@ -240,9 +241,11 @@ function fileLists(html, inner, ids) {
   for (let at = html.indexOf(call); at >= 0; at = html.indexOf(call, at + call.length)) {
     let conf = null;
     try { conf = JSON.parse(jsonAt(html, at + call.length)); } catch { continue; }
-    if (ids.includes(conf?.widgetId) && Array.isArray(conf.files)) byId.set(conf.widgetId, conf.files.map((f) => String(f?.fileName || '').slice(0, 250)).filter(Boolean));
+    if (ids.includes(conf?.widgetId)) byId.set(conf.widgetId, byId.has(conf.widgetId) ? null : conf.files);
   }
-  return ids.map((id) => (byId.has(id) ? { label: labels.get(id) || '', names: byId.get(id) } : null)).filter(Boolean);
+  const readable = (files) => Array.isArray(files) && files.every((f) => typeof f?.fileName === 'string' && f.fileName && Number.isFinite(f.size));
+  if (new Set(ids).size !== ids.length || !ids.every((id) => readable(byId.get(id)))) return null;
+  return ids.map((id) => ({ label: labels.get(id) || '', names: byId.get(id).map((f) => f.fileName), sizes: byId.get(id).map((f) => f.size) }));
 }
 
 // The e-mail fields of the step's form, or null when one is missing.
@@ -256,8 +259,9 @@ function mailFields(html, inner, fields) {
   const list = contactList(html, text.name);
   const key = list && fields.find((f) => f.name === list.keyName);
   if (!key) return null;
-  const widgets = [...inner.slice(wrapper.index).matchAll(/<div\b[^<>]*\bclass\s*=\s*["'][^"'<>]*\bvui-file-upload\b[^<>]*>/gi)]
-    .map((m) => attrsOf(m[0]).get('id')).filter(Boolean);
+  // A widget without an id stays in the list: it can't be read either.
+  const widgets = [...inner.slice(wrapper.index).matchAll(/<div\b[^<>]*\bclass\s*=\s*["'](?:[^"'<>]*\s)?vui-file-upload(?:\s[^"'<>]*)?["'][^<>]*>/gi)]
+    .map((m) => attrsOf(m[0]).get('id') || '');
   return {
     contact: { textName: text.name, keyName: key.name, key: key.value, options: list.options },
     subject: { name: subject.name, value: subject.value },
@@ -274,6 +278,8 @@ export function parseVdocMailForm(answer) {
   const prepare = actionOf(visible, L('mail.prepare'));
   const send = actionOf(visible, L('mail.send'));
   const action = send || prepare;
+  // With a second screen on the page, which one would be posted can't be told.
+  if ((visible.match(/<form\b[^<>]*\bname\s*=\s*["']FRM_/gi) || []).length !== 1) return null;
   const inner = action && formOf(visible, action.form);
   if (inner == null) return null;
   const { fields, system } = fieldsOf(inner);

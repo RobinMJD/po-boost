@@ -308,3 +308,25 @@ test('the demo: made-up purchase orders from the built-in copy of Talentia and V
   assert.equal(await app.evaluate(() => document.documentElement.lang), 'fr');
   assert.deepEqual(scriptErrors, []);
 });
+
+test('the demo: an e-mail not sent yet is kept while its window is closed, in this page only', async () => {
+  // Reloaded above: its welcome again.
+  await app.getByTestId('welcome-advanced').click();
+  await app.getByTestId('nav-orders').click();
+  await app.getByTestId('stage-all').click();
+  const action = app.getByTestId('talentia-table').locator('tr[data-po="95986"]').getByTestId('lc-next');
+  await action.click({ timeout: 30000 });
+  await app.getByTestId('mail-message').waitFor({ timeout: 30000 });
+  await app.getByTestId('mail-message').fill('Made-up words kept for later. 95986');
+  await app.waitForTimeout(500);
+  await app.getByTestId('mail-close').click();
+  await app.getByTestId('mail-dialog').waitFor({ state: 'detached' });
+  await action.click();
+  await app.getByTestId('mail-draft').waitFor({ timeout: 30000 });
+  assert.equal(await app.getByTestId('mail-message').inputValue(), 'Made-up words kept for later. 95986');
+  const session = await app.evaluate(() => chrome.storage.session.get(null));
+  assert.deepEqual(Object.keys(session).filter((k) => k.startsWith('vdocMailDraft')), []);
+  await app.getByTestId('mail-close').click();
+  assert.deepEqual(outside, []);
+  assert.deepEqual(scriptErrors, []);
+});
