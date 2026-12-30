@@ -10,11 +10,13 @@ import { ORG_ITEMS } from '../../../extension/lib/org-status.js';
 
 // A dialog left open blocks the next click: named on its backdrop, so Playwright's log says which one.
 function nameDialogs() {
-  const watch = () => new MutationObserver((list) => {
-    for (const node of list.flatMap((m) => [...m.addedNodes])) {
-      if (node.classList?.contains('modal-backdrop')) node.dataset.dialog = node.firstElementChild?.dataset.testid || '';
-    }
-  }).observe(document.body, { childList: true });
+  const label = (node) => {
+    if (node.classList?.contains('modal-backdrop')) node.dataset.dialog = node.firstElementChild?.dataset.testid || '';
+  };
+  const watch = () => {
+    new MutationObserver((list) => list.forEach((m) => m.addedNodes.forEach(label))).observe(document.body, { childList: true });
+    document.body.childNodes.forEach(label);
+  };
   if (document.body) watch();
   else addEventListener('DOMContentLoaded', watch, { once: true });
 }
