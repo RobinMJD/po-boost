@@ -442,7 +442,7 @@ export class VdocService extends EventTarget {
       }
       const switched = parseVdocOrderList(answer, { fragment: true });
       const complete = isAllGroup(shownGroup(switched));
-      await this.restoreGroup(selected.label, complete ? answer : '', link.fields);
+      await this.restoreGroup(selected.label, complete ? answer : '', link);
       return complete ? { ...switched, user: list.user } : list;
     });
   }
@@ -450,19 +450,20 @@ export class VdocService extends EventTarget {
   // Puts VDoc's group back to `label`: at once from the switched answer's own link, else (once) from a fresh page. Only
   // that second way can see another group picked there meanwhile, and leaves it. It only changes what VDoc shows: given up
   // quietly.
-  async restoreGroup(label, answer, fields) {
+  async restoreGroup(label, answer, first) {
     const back = async (page, options, previous) => {
       const link = vdocGroupSwitch(page, label, options);
-      // The switched answer holds no form: the one of the page it came from, which VDoc's page keeps too.
-      if (!link || !(link.fields || previous)) return false;
+      // The switched answer holds no form: the one of the page it came from, which VDoc's page keeps too. The NID says
+      // which form it is; the TID is only a counter that goes up at each post.
+      if (!link || !(link.fields || link.nid === previous?.nid)) return false;
       try {
-        return shownGroup(parseVdocOrderList(await this.showGroup(link, previous), { fragment: true })) === label;
+        return shownGroup(parseVdocOrderList(await this.showGroup(link, previous?.fields), { fragment: true })) === label;
       } catch (err) {
         if (err?.kind === ErrorKind.SIGNED_OUT) throw err;
         return false;
       }
     };
-    if (answer && await back(answer, { fragment: true }, fields)) return;
+    if (answer && await back(answer, { fragment: true }, first)) return;
     try {
       const fresh = await this.listPage();
       if (isAllGroup(shownGroup(parseVdocOrderList(fresh)))) await back(fresh, {}, null);

@@ -1041,6 +1041,42 @@ describe('VdocService', () => {
       assert.equal(lists, 2);
     });
 
+    it('puts the group back with the first page\'s form only when the link names it, else from a fresh page', async () => {
+      // The switched answer changed by `change`; what was posted, and how many times the list was read.
+      const back = async (change) => {
+        const watch = watched(async (r, n) => {
+          if (r.method !== 'POST' || n !== 1) return null;
+          const res = await watch.inner(`${mock.url}${r.path}`, { method: 'POST', body: r.form });
+          return new Response(change(await res.text()), { status: 200 });
+        });
+        const vdoc = await read(watch);
+        assert.deepEqual([vdoc.state.status, vdoc.state.partial], ['ok', false]);
+        assert.equal(await shownInVdoc(watch.inner), first);
+        return { forms: watch.posts().map((r) => r.form), lists: watch.sent.filter((r) => r.block === vdocListBlock()).length };
+      };
+      const sameForm = await back((answer) => answer);
+      assert.equal(sameForm.forms.length, 2);
+      assert.equal(sameForm.forms[0].get('NID'), sameForm.forms[1].get('NID'));
+      assert.notEqual(sameForm.forms[0].get('TID'), sameForm.forms[1].get('TID'), 'a new TID is the same form');
+      assert.equal(sameForm.lists, 1, 'no page read again');
+
+      const otherForm = await back((answer) => answer.replace(/FRM_[^"'_&]+_/g, 'FRM_OTHER_'));
+      assert.deepEqual([otherForm.forms.length, otherForm.lists], [2, 2]);
+      assert.ok(otherForm.forms.every((f) => f.get('NID') !== 'OTHER'), 'nothing posted for it');
+
+      const nid = sameForm.forms[0].get('NID');
+      const form = (tid) => renderVdocAnswer(`<div class="panel-content"><h1><form name="FRM_${nid}_${tid}">${Object.entries({ NID: nid, TID: tid, SID: 'its-own' })
+        .map(([name, value]) => `<input type="hidden" name="${name}" value="${value}">`).join('')}</form></body>`).replace(/^[^]*?<content>&lt;h1&gt;|<\/content>[^]*$/g, '');
+      const withForms = (count) => (answer) => {
+        const tid = /FRM_[^"'_&]+_([^"'&]+)/.exec(answer)[1];
+        return answer.replace(/&lt;h1/, `${form(tid).repeat(count)}&lt;h1`);
+      };
+      const own = await back(withForms(1));
+      assert.deepEqual([own.forms.length, own.forms[1].get('SID'), own.forms[1].has('DEFAULTWID')], [2, 'its-own', false], 'the answer\'s own form');
+      const twice = await back(withForms(2));
+      assert.deepEqual([twice.forms.length, twice.lists, twice.forms[1].get('SID')], [2, 2, 'mock-sid'], 'two forms of that name: the fresh page');
+    });
+
     it('leaves alone a group the user picked in VDoc meanwhile', async () => {
       const groups = () => parseVdocOrderList(renderVdocList({ origin: mock.url, orders: mock.state.orders })).categories.map((c) => c.label);
       let picked;
