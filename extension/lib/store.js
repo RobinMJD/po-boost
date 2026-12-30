@@ -266,6 +266,9 @@ export const whileOurs = (fn, from = adoptedMark(), get = undefined) => withLock
   if (!(await stillOurs(from, get))) throw new StaleDataError();
   return fn();
 }, { mode: 'shared' });
+// The request kept for PO Boost's tab (lib/service-state.js REQUEST_KEY) is written, or read and removed, by one at a
+// time: taken once, and never a newer one with it. This lock first, the data's (whileOurs()) in it.
+export const requestTurn = (fn) => withLock('po-boost-svc-request', fn);
 
 // The data this page works for from now on: read already (boot.js), or now.
 export function adoptMark(mark) {

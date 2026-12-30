@@ -482,6 +482,46 @@ describe('another person signed in while something is on its way to a service (1
 });
 
 describe('a page whose data became another person\'s (1.100)', () => {
+  it('takes a request once, though it starts as the request comes; one written meanwhile is not lost', async () => {
+    const session = {};
+    const ran = [];
+    let changed = () => {};
+    let reads = 0;
+    let goOn;
+    const held = new Promise((resolve) => { goOn = resolve; });
+    const settle = () => new Promise((resolve) => { setTimeout(resolve, 20); });
+    const local = { get: async () => ({}), set: async () => {} };
+    globalThis.chrome = {
+      storage: {
+        local,
+        session: {
+          // What is read is what was there as it was asked; the first two reads end together, later.
+          get: async () => { const got = structuredClone(session); reads += 1; if (reads <= 2) await held; return got; },
+          set: async (values) => { Object.assign(session, structuredClone(values)); changed({ svcRequest: { newValue: values.svcRequest } }); },
+          remove: async () => { delete session.svcRequest; },
+          onChanged: { addListener: (fn) => { changed = fn; } },
+        },
+      },
+      tabs: { getCurrent: async () => ({ id: 7 }) }, runtime: { sendMessage: async (msg) => { ran.push(msg.requestId); } },
+    };
+    await store.adoptGeneration();
+    const asked = (id) => ({ svcRequest: { id, action: 'sendResults', service: 'example-a', appTabId: 7, tabId: 3, offer: true, at: Date.now(), mark: { data: null, lock: null } } });
+    // As the background hands one over (background.js handOver).
+    const handOver = (id) => store.requestTurn(() => store.whileOurs(() => globalThis.chrome.storage.session.set(asked(id))));
+    Object.assign(session, asked('rq_sample1'));
+    await watchServiceRequests({ config: { org: { services: [] } } });
+    changed({ svcRequest: { newValue: session.svcRequest } });
+    await settle();
+    const newer = handOver('rq_sample2');
+    await settle();
+    goOn();
+    await newer;
+    await settle();
+    assert.deepEqual(ran, ['rq_sample1', 'rq_sample2'], 'each run once');
+    assert.deepEqual(session, {});
+    delete globalThis.chrome;
+  });
+
   it('changes nothing of their services, and leaves them the request kept for its tab', async () => {
     const kept = { dataGeneration: 'ada', serviceManifests: { 'example-b': { raw: 'x' } }, serviceOff: ['example-c'] };
     const session = {};

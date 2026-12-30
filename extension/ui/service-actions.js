@@ -157,12 +157,12 @@ export async function watchServiceRequests(ctx) {
   if (ctx.config?.org?.demo || !session) return;
   const me = (await globalThis.chrome.tabs.getCurrent().catch(() => null))?.id;
   const take = async () => {
-    const req = await store.whileOurs(async () => {
+    const req = await store.requestTurn(() => store.whileOurs(async () => {
       const kept = requestOf((await session.get(REQUEST_KEY).catch(() => ({})))?.[REQUEST_KEY]);
       if (!kept || kept.appTabId !== me || Date.now() - kept.at > 120e3) return null;
-      await session.remove(REQUEST_KEY).catch(() => {});
+      await session.remove(REQUEST_KEY);
       return kept.mark && store.marksOurs(kept.mark) ? kept : null;
-    }).catch(() => null);
+    })).catch(() => null);
     if (!req) return;
     runRequest(ctx, req).catch(() => reportResult(req, 'failed', ''));
   };

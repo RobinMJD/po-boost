@@ -383,7 +383,7 @@ const changeOffer = (id, change, from) => inTurn(async () => {
 // its data is still the one of `mark`.
 async function handOver(request, from) {
   const appTabId = await openApp();
-  await remember({ [REQUEST_KEY]: { ...request, appTabId, at: Date.now(), mark: { data: from.data, lock: from.lock } } }, from);
+  await store.requestTurn(() => remember({ [REQUEST_KEY]: { ...request, appTabId, at: Date.now(), mark: { data: from.data, lock: from.lock } } }, from));
   return appTabId;
 }
 

@@ -185,6 +185,20 @@ describe('the worker while another person is signed in to Talentia (1.100)', () 
     assert.deepEqual(w.session[REQUEST_KEY].mark, { data: 'now', lock: 'g1' });
   });
 
+  it('hands a request over once a page taking one is done with it', async () => {
+    const w = await startWorker({ saved: { ...saved(false), dataGeneration: 'now' } });
+    globalThis.chrome.tabs.create = async () => ({ id: 500 });
+    let taken;
+    const taking = navigator.locks.request('po-boost-svc-request', () => new Promise((resolve) => { taken = resolve; }));
+    const over = w.fromApp({ kind: 'svc-request', request: { service: 'example-tracker', action: 'reviewPlan', month: '2026-12', tabId: 3 }, mark: { data: 'now', lock: 'g1' } });
+    await settle();
+    assert.equal(w.session[REQUEST_KEY], undefined);
+    taken();
+    await taking;
+    assert.deepEqual(await over, { ok: true });
+    assert.equal(w.session[REQUEST_KEY].action, 'reviewPlan');
+  });
+
   it('a page asked for while its tab is looked up, and the next person starts with theirs meanwhile: PO Boost alone opens', async () => {
     const route = { who: 'SAMPLE Ada', pos: [{ company: '999001', po: '90001' }] };
     for (const open of [true, false]) {
