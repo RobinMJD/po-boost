@@ -26,7 +26,7 @@ const { downloadBlob } = await import('../../../extension/ui/exports.js');
 const { showInTab } = await import('../../../extension/ui/attachments.js');
 const { openExternal } = await import('../../../extension/ui/open.js');
 const { toClipboard } = await import('../../../extension/ui/components.js');
-const { notifyAway, letNotifyGo } = await import('../../../extension/ui/notify.js');
+const { notifyAway, letNotifyGo, turnNotifyOn } = await import('../../../extension/ui/notify.js');
 const { keepPage, keepPace } = await import('../../../extension/ui/page-choices.js');
 
 beforeEach(async () => {
@@ -84,4 +84,38 @@ it('the permission to notify is let go with the reminder off, never once another
   });
   assert.equal(await going, false);
   assert.deepEqual(out, []);
+});
+
+it('a reminder turned on while another tab lets the permission go keeps it (R32)', async () => {
+  let granted = true;
+  const { contains, request, remove } = chrome.permissions;
+  Object.assign(chrome.permissions, {
+    contains: async () => granted,
+    request: async () => { granted = true; return true; },
+    remove: async () => { granted = false; return true; },
+  });
+  const get = chrome.storage.local.get;
+  let read;
+  const reading = new Promise((resolve) => { read = resolve; });
+  let finish;
+  const held = new Promise((resolve) => { finish = resolve; });
+  chrome.storage.local.get = async (keys) => {
+    const copy = await get(keys);
+    if (keys === 'settings') { read(); await held; }
+    return copy;
+  };
+  try {
+    data.settings = { receiptReminder: { on: false } };
+    const going = letNotifyGo();
+    await reading;
+    const on = turnNotifyOn(async () => { data.settings = { receiptReminder: { on: true } }; });
+    await new Promise((resolve) => { setTimeout(resolve, 20); });
+    finish();
+    await going;
+    assert.equal(await on, true);
+    assert.deepEqual({ on: data.settings.receiptReminder.on, granted }, { on: true, granted: true });
+  } finally {
+    chrome.storage.local.get = get;
+    Object.assign(chrome.permissions, { contains, request, remove });
+  }
 });
