@@ -87,6 +87,8 @@ export function requestOf(v) {
     id: v.id, action: v.action, service: v.service, month: typeof v.month === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(v.month) ? v.month : null,
     scope, label, ...(posListOf(v.pos) ? { pos: posListOf(v.pos) } : {}),
     tabId: Number.isInteger(v.tabId) ? v.tabId : null, appTabId: Number.isInteger(v.appTabId) ? v.appTabId : null, offer: v.offer === true, at: Number(v.at) || 0,
+    // Whose data it was asked for (1.100, lib/store.js), as the background kept it.
+    ...(v.mark && typeof v.mark === 'object' ? { mark: { data: v.mark.data ?? null, lock: v.mark.lock ?? null } } : {}),
   };
 }
 

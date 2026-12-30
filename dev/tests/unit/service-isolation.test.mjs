@@ -485,7 +485,8 @@ describe('a page whose data became another person\'s (1.100)', () => {
   it('changes nothing of their services, and leaves them the request kept for its tab', async () => {
     const kept = { dataGeneration: 'ada', serviceManifests: { 'example-b': { raw: 'x' } }, serviceOff: ['example-c'] };
     const session = {};
-    const asked = { id: 'rq_sample1', action: 'sendResults', service: 'example-a', appTabId: 7, tabId: 3 };
+    const asked = { id: 'rq_sample1', action: 'sendResults', service: 'example-a', appTabId: 7, tabId: 3, offer: true };
+    const ran = [];
     const area = (data) => ({
       get: async (keys) => structuredClone(Object.fromEntries([keys].flat().filter((k) => k in data).map((k) => [k, data[k]]))),
       set: async (values) => { Object.assign(data, structuredClone(values)); }, remove: async (keys) => { for (const k of [keys].flat()) delete data[k]; },
@@ -493,11 +494,11 @@ describe('a page whose data became another person\'s (1.100)', () => {
     let changed;
     globalThis.chrome = {
       storage: { local: area(kept), session: { ...area(session), onChanged: { addListener: (fn) => { changed = fn; } } } },
-      permissions: { remove: async () => true }, tabs: { getCurrent: async () => ({ id: 7 }) }, runtime: { sendMessage: async () => null },
+      permissions: { remove: async () => true }, tabs: { getCurrent: async () => ({ id: 7 }) }, runtime: { sendMessage: async (msg) => { ran.push(msg.requestId); } },
     };
     const service = { id: 'example-a', origin: A };
-    const said = async () => {
-      session.svcRequest = { ...asked, at: Date.now() };
+    const said = async (data = 'ada') => {
+      session.svcRequest = { ...asked, at: Date.now(), mark: { data, lock: null } };
       changed({ svcRequest: { newValue: session.svcRequest } });
       await new Promise((resolve) => { setTimeout(resolve, 20); });
       return 'svcRequest' in session;
@@ -505,6 +506,9 @@ describe('a page whose data became another person\'s (1.100)', () => {
     await store.adoptGeneration();
     await watchServiceRequests({ config: { org: { services: [] } } });
     assert.equal(await said(), false, 'taken while the data is this page\'s');
+    assert.deepEqual([...new Set(ran.splice(0))], ['rq_sample1'], 'and done');
+    assert.equal(await said('before'), false, 'one asked on data deleted since: taken');
+    assert.deepEqual(ran, [], 'and dropped');
     await confirmManifest(service, { raw: 'y' });
     assert.deepEqual(Object.keys(kept.serviceManifests), ['example-b', 'example-a']);
     kept.dataGeneration = 'ben';

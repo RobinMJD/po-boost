@@ -48,15 +48,19 @@ async function installHeaderRules() {
 // PO Boost's tab brought forward, else opened (on `hash`, a page of it: the reminder opens the receipts due, 1.66). Its
 // tab's id (1.75: a service's request is for that tab).
 // `go` (1.77): an open PO Boost page is taken to `hash` too (its page shown, as the address asks).
-async function openApp(hash = '', { go = false } = {}) {
+// `from` (1.100): whose data `hash` is about (a page may name people): checked as it is opened, else PO Boost alone opens.
+async function openApp(hash = '', { go = false, from } = {}) {
   const contexts = await chrome.runtime.getContexts({ contextTypes: ['TAB'] });
   const existing = contexts.find((c) => c.documentUrl && c.documentUrl.startsWith(APP_URL));
+  const open = existing && existing.tabId > 0
+    ? (page) => chrome.tabs.update(existing.tabId, { active: true, ...(go && page ? { url: `${APP_URL}${page}` } : {}) })
+    : (page) => chrome.tabs.create({ url: `${APP_URL}${page}` });
+  const there = hash ? await store.whileOurs(() => ({ tab: open(hash) }), from).catch((err) => { if (err instanceof store.StaleDataError) return null; throw err; }) : null;
+  const tab = await (there ? there.tab : open(''));
   if (existing && existing.tabId > 0) {
-    await chrome.tabs.update(existing.tabId, { active: true, ...(go && hash ? { url: `${APP_URL}${hash}` } : {}) });
     if (existing.windowId > 0) await chrome.windows.update(existing.windowId, { focused: true });
     return existing.tabId;
   }
-  const tab = await chrome.tabs.create({ url: `${APP_URL}${hash}` });
   return tab.id;
 }
 
@@ -85,12 +89,12 @@ async function dropStaleUpdate() {
 // page opened again, once, if asked just before.
 // chrome.runtime.reload() fires no onInstalled: checked each time this worker starts (the ask is kept a minute at most).
 async function reopenAfterReload() {
-  const { [RELOAD_REOPEN]: asked } = await chrome.storage.local.get(RELOAD_REOPEN).catch(() => ({}));
+  const { [RELOAD_REOPEN]: asked, ...marks } = await chrome.storage.local.get([RELOAD_REOPEN, ...store.MARK_KEYS]).catch(() => ({}));
   if (!asked) return;
   await chrome.storage.local.remove(RELOAD_REOPEN).catch(() => {});
   // A page's own address, its filters included.
   const hash = typeof asked.hash === 'string' && /^#[\w\-/?=&.%:+*~]{0,4000}$/.test(asked.hash) ? asked.hash : '';
-  if (Number.isFinite(asked.at) && Date.now() - asked.at >= 0 && Date.now() - asked.at < RELOAD_REOPEN_MS) await openApp(hash);
+  if (Number.isFinite(asked.at) && Date.now() - asked.at >= 0 && Date.now() - asked.at < RELOAD_REOPEN_MS) await openApp(hash, { from: store.markOf(marks) });
 }
 
 chrome.runtime.onStartup.addListener(() => {
@@ -375,10 +379,11 @@ const changeOffer = (id, change, from) => inTurn(async () => {
   else await session.remove(BUSY_KEY);
 });
 
-// A request for PO Boost's page (an offer, a popup's action): kept for its tab, which takes it (ui/service-actions.js).
+// A request for PO Boost's page (an offer, a popup's action): kept for its tab, which takes it (ui/service-actions.js) while
+// its data is still the one of `mark`.
 async function handOver(request, from) {
   const appTabId = await openApp();
-  await remember({ [REQUEST_KEY]: { ...request, appTabId, at: Date.now() } }, from);
+  await remember({ [REQUEST_KEY]: { ...request, appTabId, at: Date.now(), mark: { data: from.data, lock: from.lock } } }, from);
   return appTabId;
 }
 
@@ -516,7 +521,7 @@ async function fromExtension(msg) {
   if (msg.kind === 'svc-open') {
     // A route (1.77, the popup's "Receive in Talentia anyway…"): its address built here from its checked parts only.
     const hash = msg.route ? anywayHash(msg.route) : '';
-    await openApp(hash, { go: !!hash });
+    await openApp(hash, { go: !!hash, from });
     return { ok: true };
   }
   if (msg.kind === 'svc-follow') {

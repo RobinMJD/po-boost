@@ -6,7 +6,7 @@ import { h } from './dom.js';
 import { openModal } from './components.js';
 import { t } from '../lib/i18n.js';
 import { isLocal } from './install-mark.js';
-import { isWriting } from '../lib/store.js';
+import { isWriting, whileOurs } from '../lib/store.js';
 import { SYNC_LOCK } from '../lib/profile-sync-run.js';
 import { RELOAD_REOPEN } from '../lib/install.js';
 import { postsInFlight } from '../lib/service-client.js';
@@ -167,11 +167,12 @@ async function offer(version) {
         await new Promise((r) => setTimeout(r, 100));
       }
       if (busy()) return refuse('upd.busy');
-      // The background opens this page again once PO Boost is back (as for a local copy reloaded, app.js).
-      await globalThis.chrome.storage.local.set({
+      // The background opens this page again once PO Boost is back (as for a local copy reloaded, app.js). Its address may
+      // name people: written only while the data is this page's (1.100).
+      await whileOurs(() => globalThis.chrome.storage.local.set({
         [RELOAD_REOPEN]: { hash: location.hash || '', at: Date.now() },
         [UPDATE_KEYS.applying]: { to: version, at: Date.now() },
-      });
+      }));
       setAside(true);
       globalThis.chrome.runtime.reload();
     } catch {

@@ -455,7 +455,14 @@ async function reloadFromFiles() {
     return;
   }
   reloading = true;
-  await chrome.storage.local.set({ [RELOAD_REOPEN]: { hash: location.hash || '', at: Date.now() } });
+  // Its address may name people: written only while the data is this page's (1.100), which otherwise leaves by itself.
+  try {
+    await store.whileOurs(() => chrome.storage.local.set({ [RELOAD_REOPEN]: { hash: location.hash || '', at: Date.now() } }));
+  } catch (err) {
+    reloading = false;
+    if (err instanceof store.StaleDataError) return;
+    throw err;
+  }
   chrome.runtime.reload();
 }
 

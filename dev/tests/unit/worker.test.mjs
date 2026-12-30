@@ -182,5 +182,42 @@ describe('the worker while another person is signed in to Talentia (1.100)', () 
     assert.deepEqual(await ask({ data: 'now', lock: 'g1' }), [{ ok: true }, { ok: true }]);
     assert.match(opened.at(-1), /^app\.html#.*90001/);
     assert.equal(w.session[REQUEST_KEY].label, 'SAMPLE Ada');
+    assert.deepEqual(w.session[REQUEST_KEY].mark, { data: 'now', lock: 'g1' });
+  });
+
+  it('a page asked for while its tab is looked up, and the next person starts with theirs meanwhile: PO Boost alone opens', async () => {
+    const route = { who: 'SAMPLE Ada', pos: [{ company: '999001', po: '90001' }] };
+    for (const open of [true, false]) {
+      for (const fresh of [true, false]) {
+        const w = await startWorker({ saved: { ...saved(false), dataGeneration: 'now' } });
+        const pages = [];
+        let looked;
+        let go;
+        const looking = new Promise((resolve) => { looked = resolve; });
+        const held = new Promise((resolve) => { go = resolve; });
+        Object.assign(globalThis.chrome.tabs, { create: async ({ url }) => { pages.push(url); return { id: 500 }; }, update: async (id, { url = '' }) => { pages.push(url); } });
+        globalThis.chrome.runtime.getContexts = async () => { looked(); await held; return open ? [{ documentUrl: `chrome-extension://${ID}/app.html`, tabId: 8 }] : []; };
+        const asked = w.fromApp({ kind: 'svc-open', route, mark: { data: 'now', lock: 'g1' } });
+        await looking;
+        if (fresh) {
+          w.local.dataLock = { generation: 'g2', locked: true, name: 'SAMPLE Ben', at: 1 };
+          assert.equal(await startFresh('g2'), 'done');
+        }
+        go();
+        assert.deepEqual(await asked, { ok: true });
+        assert.deepEqual([pages.length, /SAMPLE|90001/.test(pages[0])], [1, !fresh], `${open ? 'open' : 'closed'}, ${fresh ? 'fresh' : 'same person'}`);
+      }
+    }
+  });
+
+  it('PO Boost reloaded on a page: opened there again for the same person only', async () => {
+    const reloadReopen = () => ({ hash: '#orders?who=SAMPLE%20Ada', at: Date.now() });
+    for (const [locked, page] of [[false, 'app.html#orders?who=SAMPLE%20Ada'], [true, 'app.html']]) {
+      const pages = [];
+      const began = startWorker({ saved: { ...saved(locked), reloadReopen: reloadReopen() } });
+      globalThis.chrome.tabs.create = async ({ url }) => { pages.push(url.split('/').pop()); return { id: 500 }; };
+      const w = await began;
+      assert.deepEqual([pages, w.local.reloadReopen], [[page], undefined]);
+    }
   });
 });

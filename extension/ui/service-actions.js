@@ -150,7 +150,8 @@ function stopBeat(req) {
 // ---------------------------------------------------------------- requests handed over by the background
 
 // The request kept for this tab (an offer, a popup's action) taken once, then done. Not in the demo. Only while the data
-// is still this page's (1.100): one meant for the next person waits for the page that opens on their data.
+// is still this page's (1.100): one meant for the next person waits for the page that opens on their data. One asked on
+// other data than this page's (this tab reloaded after a deletion) is dropped, as its asker's work.
 export async function watchServiceRequests(ctx) {
   const session = globalThis.chrome?.storage?.session;
   if (ctx.config?.org?.demo || !session) return;
@@ -160,7 +161,7 @@ export async function watchServiceRequests(ctx) {
       const kept = requestOf((await session.get(REQUEST_KEY).catch(() => ({})))?.[REQUEST_KEY]);
       if (!kept || kept.appTabId !== me || Date.now() - kept.at > 120e3) return null;
       await session.remove(REQUEST_KEY).catch(() => {});
-      return kept;
+      return kept.mark && store.marksOurs(kept.mark) ? kept : null;
     }).catch(() => null);
     if (!req) return;
     runRequest(ctx, req).catch(() => reportResult(req, 'failed', ''));
