@@ -52,6 +52,17 @@ export function isEmptyDraft(d) {
     && (d.lines || []).every(emptyLine);
 }
 
+// Whether nobody set anything in a draft (1.100): only what PO Boost gives a new one. Stricter than an empty draft, which
+// may hold a date the user chose. Its company tells nothing: PO Boost fills it in, and the draft does not say who did.
+const GIVEN = ['id', 'createdAt', 'updatedAt', 'company', 'dateOwn'];
+const isSet = (v) => v != null && v !== false && String(v).trim() !== '';
+export function isUntouchedDraft(d) {
+  if (!d) return true;
+  const { lines = [], ...head } = settleDraftDate(d);
+  return !Object.entries(head).some(([k, v]) => !GIVEN.includes(k) && isSet(v))
+    && lines.length < 2 && !lines.some((l) => Object.values(l || {}).some(isSet));
+}
+
 // The drafts listed and counted (1.99), the same on Home, in Purchase orders > Drafts and in the search box: the one
 // being filled in included, latest first. Sent ones are left out: those in the history (an unknown result is to check
 // there) or whose send finished. One whose send was cut short, with no record in the history, stays.

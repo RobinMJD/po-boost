@@ -22,7 +22,6 @@ export const isLocked = (lock) => isMap(lock) && lock.locked === true;
 // `unlocks`: asked by the locked page, the only one that lifts a lock or names an owner under it.
 //   'none'    nothing known, nothing changed      'same'    the owner            'locked'  locked already, and stays so
 //   'set'     becomes the owner (and unlocks)     'unlock'  the owner is back    'lock'    another person: locks
-//   'replace' the owner kept nothing: this person becomes the owner, and every tab starts again
 export function decideOwner({ id, origin, allowed = null, owner, lock, saved = false, unlocks = false }) {
   const who = personId(id);
   const locked = isLocked(lock);
@@ -31,8 +30,8 @@ export function decideOwner({ id, origin, allowed = null, owner, lock, saved = f
   const known = personId(owner?.userId);
   if (known && owner.origin === origin) {
     if (known === who) return locked ? 'unlock' : 'same';
-    if (locked) return 'locked';
-    return saved ? 'lock' : 'replace';
+    // Even with nothing saved: what was typed a moment ago in one of their tabs may not be yet.
+    return locked ? 'locked' : 'lock';
   }
   if (allowed === true) return 'set';
   if (locked) return 'locked';
@@ -74,13 +73,11 @@ export async function checkOwner({ userId, name = '', allowed = null }, { origin
       return false;
     }
     const next = {};
-    if (todo === 'set' || todo === 'replace') next[dataOwner] = { origin, userId: personId(userId), name: said, at };
+    if (todo === 'set') next[dataOwner] = { origin, userId: personId(userId), name: said, at };
     else if (said && said !== owner.name) next[dataOwner] = { ...owner, name: said };
-    // Nothing of the last person's is kept; what a tab still shows of them, or still waits for, is not the new owner's.
-    if (todo === 'replace') Object.assign(next, { [dataLock]: { generation: globalThis.crypto.randomUUID(), locked: false, at }, [store.GENERATION]: globalThis.crypto.randomUUID() });
     if (isLocked(lock)) next[dataLock] = { generation: lock.generation, locked: false, at };
     if (Object.keys(next).length) await area.set(next);
-    return todo !== 'replace';
+    return true;
   });
 }
 

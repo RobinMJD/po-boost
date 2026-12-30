@@ -7,7 +7,7 @@ import { PROMPTS_KEY } from './org-prompts.js';
 import { UPDATE_KEYS } from './update.js';
 import { SYNC_KEYS, ORG_ANEW_KEY } from './profile-sync-data.js';
 import { DEFAULT_CREATE_MODE } from './wizard.js';
-import { isEmptyDraft } from './model.js';
+import { isUntouchedDraft } from './model.js';
 
 const { KEYS } = store;
 // The computer's: the organization's settings with their link and key, and the browser's updates. Starting afresh leaves them.
@@ -28,8 +28,8 @@ const ownSettings = (settings) => isMap(settings) && Object.entries(settings).so
 const isPersonal = (key, value) => {
   if (KEPT.includes(key) || ABOUT_NOBODY.includes(key)) return false;
   if (key === KEYS.settings) return ownSettings(value);
-  // PO Boost opens one by itself, nothing typed in it yet.
-  if (key === KEYS.drafts) return isMap(value) && !Object.values(value).every(isEmptyDraft);
+  // PO Boost opens one by itself.
+  if (key === KEYS.drafts) return isMap(value) && !Object.values(value).every(isUntouchedDraft);
   // Sync as the organization's settings turn it on is nobody's; turned on by the user, it is.
   if (key === SYNC_KEYS.state) return value?.choice === true || value?.linkChoice === true;
   return filled(value);

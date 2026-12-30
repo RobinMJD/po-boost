@@ -15,8 +15,9 @@ const store = await import('../../../extension/lib/store.js');
 const { checkOwner, askOwner, readDecision, confirmVdocName, isLocked, followGeneration } = await import('../../../extension/lib/data-owner.js');
 const { hasSavedData } = await import('../../../extension/lib/personal-data.js');
 const { newDraft } = await import('../../../extension/lib/model.js');
+const { todayIso } = await import('../../../extension/lib/format.js');
 const { startFresh, UnknownSendsError } = await import('../../../extension/lib/start-fresh.js');
-const { saveLeft } = await import('../../../extension/lib/draft-keeper.js');
+const { saveLeft, createDraftKeeper } = await import('../../../extension/lib/draft-keeper.js');
 const { ORG_KEY } = await import('../../../extension/lib/org-config.js');
 
 const { KEYS } = store;
@@ -94,15 +95,37 @@ describe('whose data this browser keeps', () => {
     assert.ok(data[KEYS.drafts].d_1);
   });
 
-  it('an owner with nothing saved: the next person takes over, no lock, and every tab starts again', async () => {
-    data = { ...BY_ITSELF(), [KEYS.dataOwner]: ADA };
-    await store.adoptGeneration();
-    assert.equal(await told('ben', false), false, 'the page starts again');
-    assert.deepEqual([data[KEYS.dataOwner].userId, data[KEYS.dataLock].locked], ['ben', false]);
-    assert.equal(store.isLock({ [KEYS.dataLock]: { newValue: data[KEYS.dataLock] } }), true);
-    await assert.rejects(store.set(KEYS.drafts, typed('d_1')), store.StaleDataError);
-    await store.adoptGeneration();
-    assert.equal(await told('ben', false), true);
+  it('a draft with anything the user set is somebody\'s, a date alone included; one PO Boost opened is not', async () => {
+    const draft = newDraft({ company: '61' });
+    const { dateOwn, ...old } = draft;
+    const line = draft.lines[0];
+    for (const untouched of [draft, { ...draft, updatedAt: draft.createdAt + 5 }, { ...old, realizationDate: todayIso(new Date(old.createdAt)) }, { ...draft, lines: [] }]) {
+      assert.equal(hasSavedData({ [KEYS.drafts]: { [draft.id]: untouched } }), false, JSON.stringify(untouched));
+    }
+    for (const set of [{ realizationDate: '2027-01-15' }, { headerNote: 'x' }, { linesSplit: 'year' }, { copiedFrom: { po: '1' } }, { lines: [line, line] }, { lines: [{ ...line, budgetYear: '2027' }] }, { lines: [{ ...line, quantity: 0 }] }]) {
+      data = { [KEYS.drafts]: { [draft.id]: { ...draft, ...set } } };
+      assert.equal(hasSavedData(data), true, JSON.stringify(set));
+      assert.equal(await told('ben', false), false, 'nobody known to own it');
+      assert.equal(data[KEYS.dataLock].ownerless, true);
+    }
+  });
+
+  it('an owner with nothing saved keeps their place: another person is locked out, and what was just typed is still saved', async () => {
+    for (const savedFirst of [true, false]) {
+      data = { ...BY_ITSELF(), [KEYS.dataOwner]: ADA };
+      await store.adoptGeneration();
+      let draft = data[KEYS.drafts].d_0;
+      const keeper = createDraftKeeper({ store, current: () => draft, replace: (d) => { draft = d; } });
+      keeper.opened(draft);
+      draft = { ...draft, realizationDate: '2027-01-15', updatedAt: draft.updatedAt + 1 };
+      keeper.changed();
+      if (savedFirst) await keeper.write();
+      assert.equal(await told('ben', true), false);
+      assert.deepEqual([data[KEYS.dataOwner].userId, data[KEYS.dataLock].locked], ['ada', true]);
+      if (!savedFirst) await keeper.write();
+      assert.equal(data[KEYS.drafts][draft.id].realizationDate, '2027-01-15');
+      assert.equal(await toldThere('ada', true), true);
+    }
   });
 
   it('an answer that comes after another decision changes nothing: Talentia is asked again', async () => {
