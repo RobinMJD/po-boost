@@ -239,9 +239,11 @@ export const markOf = (kept) => ({
   data: kept?.[GENERATION] ?? null, lock: kept?.[KEYS.dataLock]?.generation ?? null, locked: kept?.[KEYS.dataLock]?.locked === true,
 });
 export const readMark = async () => markOf(await area().get(MARK_KEYS));
+// Read once no reset is under way: a reset tells of what it removes before the data has its new generation.
+export const settledMark = (get = (keys) => area().get(keys)) => withLock('po-boost-data', async () => markOf(await get(MARK_KEYS)), { mode: 'shared' });
 // What this page adopted, or null (then only a lock counts).
 export const adoptedMark = () => (adopted === undefined ? null : { data: adopted, lock: adoptedLock });
-const sameMark = (now, from) => !from || (now.data === from.data && now.lock === from.lock);
+const sameMark = (now, from) => !from || (!from.locked && now.data === from.data && now.lock === from.lock);
 export const marksOurs = (now, from = adoptedMark()) => !now.locked && sameMark(now, from);
 
 // The one check made right before anything leaves this browser or is shown, whatever was waited for since the work

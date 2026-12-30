@@ -2,10 +2,10 @@
 // (a fake chrome.storage.sync with its limits). Made-up data.
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { createProfileSync, SOON_ALARM } from '../../../extension/lib/profile-sync-run.js';
+import { createProfileSync, SOON_ALARM, SYNC_LOCK } from '../../../extension/lib/profile-sync-run.js';
 import { SYNC_KEYS, LAYERS_KEY, ORG_ANEW_KEY } from '../../../extension/lib/profile-sync-data.js';
 import { META_KEY, isSyncKey, itemBytes, encodeDoc, decodeDoc } from '../../../extension/lib/profile-sync.js';
-import { KEYS } from '../../../extension/lib/store.js';
+import { KEYS, GENERATION } from '../../../extension/lib/store.js';
 import { ORG_KEY, demoOrgSettings } from '../../../extension/lib/org-config.js';
 import { withView, renamedView, savedViewsOf } from '../../../extension/lib/saved-views.js';
 import { composeOrg, newSource, parseOrgAddition } from '../../../extension/lib/org-merge.js';
@@ -889,6 +889,51 @@ describe('sync: the link and key, on approved work accounts (1.99)', () => {
       delete a.local.data[KEYS.dataLock];
       assert.equal((await a.ps.run('now')).ok, true);
       assert.notDeepEqual(sync.data, were, `${before}: written once it is the owner's again`);
+    }
+  });
+
+  it('a command delayed past "start with mine" changes nothing for the next person (1.100)', async () => {
+    for (const op of ['resume', 'remove']) {
+      const sync = fakeSync();
+      const clock = { t: Date.UTC(2026, 10, 2, 9) };
+      const other = computer(sync, { [KEYS.poNotes]: { [PO]: { text: 'Ada\'s note', at: 1 } } }, clock, 'B');
+      await other.ps.turnOn();
+      const paused = { v: 2, on: false, paused: true };
+      const locks = fakeLocks();
+      const a = computer(sync, { [SYNC_KEYS.state]: paused }, clock, 'A', null, { locks });
+      const { get } = a.local;
+      const were = structuredClone(sync.data);
+      let go;
+      const waiting = new Promise((resolve) => { go = resolve; });
+      let reached;
+      const there = new Promise((resolve) => { reached = resolve; });
+      let running;
+      if (op === 'resume') {
+        // Its first read of the state answered late.
+        let first = true;
+        a.local.get = async (keys) => {
+          const got = await get(keys);
+          if (first && String(keys) === SYNC_KEYS.state) { first = false; reached(); await waiting; }
+          return got;
+        };
+        running = a.ps.turnOn({ resume: true });
+      } else {
+        locks.request(SYNC_LOCK, async () => { reached(); await waiting; });
+        running = a.ps.removeCopy();
+      }
+      await there;
+      await new Promise((tick) => { setImmediate(tick); });
+      Object.assign(a.local.data, { [KEYS.dataLock]: { generation: 'g2', locked: false }, [GENERATION]: 'after', [SYNC_KEYS.state]: paused });
+      go();
+      await running.catch((err) => assert.equal(err.code, 'stale'));
+      assert.deepEqual([a.local.data[SYNC_KEYS.state], a.local.data[KEYS.poNotes]], [paused, undefined], `${op}: still paused, nothing brought`);
+      assert.deepEqual(sync.data, were, `${op}: the copy as it was`);
+      a.local.get = get;
+      if (op === 'resume') assert.equal((await a.ps.turnOn({ resume: true })).on, true, 'the next person\'s own Resume');
+      else {
+        await a.ps.removeCopy();
+        assert.deepEqual(sync.data, {}, 'the next person\'s own removal');
+      }
     }
   });
 

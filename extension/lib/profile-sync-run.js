@@ -80,32 +80,38 @@ const storeLocal = {
 
 // `sync`: chrome.storage.sync (or a test's); `local`: as storeLocal; `alarms`: chrome.alarms (or none); `locks`: Web Locks;
 // `managed`: chrome.storage.managed; `account`: the account check (lib/sync-account.js).
-export function createProfileSync({
+// Each command, alarm or event is for whoever's data it was as it started (1.100): `at(mark)` gives what follows for that
+// mark (lib/store.js markOf, or its promise), such as the one of the page that asked; without it, it is read as it is called.
+export function createProfileSync(options = {}) {
+  const shared = { account: createAccountCheck(), ...options };
+  const timers = { stamp: null, settings: null };
+  const { get } = shared.local || storeLocal;
+  const at = (mark) => syncFor(shared, timers, Promise.resolve(mark).catch(() => ({ locked: true })));
+  const readNow = async () => store.markOf(await get(store.MARK_KEYS));
+  return { at, ...Object.fromEntries(Object.keys(syncFor(shared, timers, null)).map((op) => [op, (...args) => at(readNow())[op](...args)])) };
+}
+
+// `timers`: those of all marks; `from`: a promise of the mark, the only one used here, however long the work waits.
+function syncFor({
   sync = globalThis.chrome?.storage?.sync, local = storeLocal, alarms = globalThis.chrome?.alarms, locks = globalThis.navigator?.locks,
   managed = globalThis.chrome?.storage?.managed, account = createAccountCheck(), now = () => Date.now(), deviceName = deviceNameOf,
   insecure = false, limits = SYNC_LIMITS, builtIn = null,
-} = {}) {
-  // One sync, or one change of it, at a time. Whose data it is (1.100) is read as it starts, and checked again right before
+}, timers, from) {
+  // One sync, or one change of it, at a time. Whose data it is (1.100) is checked as its turn comes, and again right before
   // each write, here or in the browser's sync: locked or another person's meanwhile, it stops there, nothing written.
-  let from = null;
-  const markNow = async () => store.markOf(await local.get(store.MARK_KEYS));
   async function turn(fn) {
-    const mark = await markNow();
-    if (mark.locked) return { off: true };
-    from = mark;
+    if (!(await store.stillOurs(await from, local.get))) return { off: true };
     try {
       return await fn();
     } catch (e) {
       if (e instanceof store.StaleDataError) return { off: true };
       throw e;
-    } finally {
-      from = null;
     }
   }
   const withLock = (fn, { wait = false } = {}) => (locks ? locks.request(SYNC_LOCK, wait ? {} : { ifAvailable: true }, (lock) => (lock ? turn(fn) : { busy: true })) : turn(fn));
-  const toSync = (fn) => store.whileOurs(fn, from, local.get);
-  const updateMany = (keys, fn) => {
-    const mark = from;
+  const toSync = async (fn) => store.whileOurs(fn, await from, local.get);
+  const updateMany = async (keys, fn) => {
+    const mark = await from;
     return local.updateMany([...keys, ...store.MARK_KEYS], (cur) => {
       if (!store.marksOurs(store.markOf(cur), mark)) throw new store.StaleDataError();
       return fn(cur);
@@ -166,7 +172,7 @@ export function createProfileSync({
     if (r.memory) await saveState(() => ({ link: r.memory }));
   }
 
-  async function schedule(state) {
+  const schedule = (state) => toSync(async () => {
     if (!alarms) return;
     if (!state.on) {
       await alarms.clear(SYNC_ALARM);
@@ -175,8 +181,8 @@ export function createProfileSync({
     }
     const daily = await alarms.get(SYNC_ALARM);
     if (!daily) await alarms.create(SYNC_ALARM, { delayInMinutes: 1440, periodInMinutes: 1440 });
-  }
-  const soon = (minutes) => alarms?.create(SOON_ALARM, { delayInMinutes: minutes });
+  });
+  const soon = (minutes) => toSync(() => alarms?.create(SOON_ALARM, { delayInMinutes: minutes }));
 
   // This computer's values read, each collection the env it needs.
   function readLocal(stored, env) {
@@ -589,13 +595,8 @@ export function createProfileSync({
 
   // Local storage changed: this computer's changes stamped a moment later, and sync brought to what the organization's
   // settings now say. Reset (all data deleted): off, alarms gone, and the link and key taken out of the browser's sync.
-  let stampTimer = null;
-  let settingsTimer = null;
   // Work done a moment later, for whose data it was then only.
-  const later = (fn) => {
-    const mark = markNow().catch(() => ({ locked: true }));
-    return setTimeout(async () => { if (await store.stillOurs(await mark, local.get)) await Promise.resolve(fn()).catch(() => {}); }, STAMP_DELAY_MS);
-  };
+  const later = (fn) => setTimeout(async () => { if (await store.stillOurs(await from, local.get)) await Promise.resolve(fn()).catch(() => {}); }, STAMP_DELAY_MS);
   async function afterReset(before) {
     await schedule({ on: false });
     if (!before.on) return;
@@ -626,15 +627,16 @@ export function createProfileSync({
   }
   function onLocalChanged(changes) {
     const was = changes[SYNC_KEYS.state];
-    if (was && !was.newValue) return afterReset(stateOf(was.oldValue)).catch(() => {});
+    // Its mark once the reset is over: the event comes while it still empties the browser.
+    if (was && !was.newValue) return syncFor({ sync, local, alarms, locks }, timers, store.settledMark(local.get)).afterReset(stateOf(was.oldValue)).catch(() => {});
     if (changes[ORG_KEY] || changes[LINKS_KEY]) onSettingsChanged();
     if (!DATA_KEYS.some((k) => changes[k])) return;
-    clearTimeout(stampTimer);
-    stampTimer = later(stampLocal);
+    clearTimeout(timers.stamp);
+    timers.stamp = later(stampLocal);
   }
   function onSettingsChanged() {
-    clearTimeout(settingsTimer);
-    settingsTimer = later(() => reconcile({ follow: true }));
+    clearTimeout(timers.settings);
+    timers.settings = later(() => reconcile({ follow: true }));
   }
 
   // The browser's sync changed: another computer synced (this one's own writes say its id).
@@ -647,7 +649,7 @@ export function createProfileSync({
   }
 
   return {
-    run, stampLocal, status, turnOn, turnOff, linkOn, linkOff, check, putAway, removeCopy, removeForReset, reconcile,
+    run, stampLocal, status, turnOn, turnOff, linkOn, linkOff, check, putAway, removeCopy, removeForReset, afterReset, reconcile,
     onStart, onAlarm, onLocalChanged, onSettingsChanged, onSyncChanged, readState,
   };
 }

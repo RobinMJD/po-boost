@@ -9,9 +9,10 @@ import { SYNC_KEYS } from '../lib/profile-sync-data.js';
 import { ORG_KEY } from '../lib/org-config.js';
 import { ACCOUNT_PERMISSIONS } from '../lib/sync-account.js';
 
-export const syncAsk = (op) => Promise.resolve()
-  .then(() => globalThis.chrome.runtime.sendMessage({ kind: 'profile-sync', op }))
-  .catch(() => null);
+// Asked for the data this page opened with, not for what this browser keeps by the time it is done (1.100). `mark`: null
+// where the page read none of it (the setup, the demo).
+export const sendSync = (op) => globalThis.chrome.runtime.sendMessage({ kind: 'profile-sync', op, mark: store.areaInUse() === 'memory' ? null : store.adoptedMark() });
+export const syncAsk = (op) => Promise.resolve().then(() => sendSync(op)).catch(() => null);
 
 // Accounts that can't be used: no click helps.
 export const BLOCKING = new Set(['other', 'personal', 'none', 'noAccount', 'browser']);

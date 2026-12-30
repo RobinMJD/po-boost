@@ -7,7 +7,7 @@ import { toast, busyClick, confirmDialog } from './components.js';
 import * as store from '../lib/store.js';
 import { SYNC_KEYS } from '../lib/profile-sync-data.js';
 import { ATTRIBUTE_LIMITS } from '../lib/attribute-defs.js';
-import { BLOCKING, accountWhy, askForAccount, afterAsked } from './sync-step.js';
+import { BLOCKING, accountWhy, askForAccount, afterAsked, sendSync as ask } from './sync-step.js';
 
 // "2026-11-27 14:05", in this computer's time.
 export function syncTimeText(ts) {
@@ -29,7 +29,6 @@ export function lastSyncText(last) {
 
 // `helpers`: the Settings view's card() and checkRow() (views/settings.js).
 export function profileSyncCard(ctx, { card, checkRow }) {
-  const ask = (op) => globalThis.chrome.runtime.sendMessage({ kind: 'profile-sync', op });
   const box = h('input', { type: 'checkbox', 'data-testid': 'profile-sync-on', 'aria-describedby': 'profile-sync-help profile-sync-why', disabled: true });
   const why = h('span', { class: 'help', id: 'profile-sync-why', 'data-testid': 'profile-sync-why', hidden: true });
   const linkBox = h('input', { type: 'checkbox', 'data-testid': 'profile-sync-link', 'aria-describedby': 'profile-sync-link-help profile-sync-link-why', disabled: true });

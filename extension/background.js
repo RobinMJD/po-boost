@@ -534,30 +534,39 @@ async function fromExtension(msg) {
 // browser's own sync (chrome.storage.sync); the account it may require is read with the optional `identity` permission.
 const profileSync = createProfileSync({ insecure: INSECURE, builtIn: CONFIG.org });
 const PROFILE_SYNC_OPS = {
-  on: () => profileSync.turnOn(), resume: () => profileSync.turnOn({ resume: true }), off: () => profileSync.turnOff(), now: () => profileSync.run('now'), status: () => profileSync.status(), remove: () => profileSync.removeCopy(),
-  'link-on': () => profileSync.linkOn(), 'link-off': () => profileSync.linkOff(), check: () => profileSync.check(), dismiss: () => profileSync.putAway(),
-  reset: () => profileSync.removeForReset(),
+  on: (sync) => sync.turnOn(), resume: (sync) => sync.turnOn({ resume: true }), off: (sync) => sync.turnOff(), now: (sync) => sync.run('now'), status: (sync) => sync.status(), remove: (sync) => sync.removeCopy(),
+  'link-on': (sync) => sync.linkOn(), 'link-off': (sync) => sync.linkOff(), check: (sync) => sync.check(), dismiss: (sync) => sync.putAway(),
+  reset: (sync) => sync.removeForReset(),
 };
+// For the person whose page asked (1.100): its mark, else the data's as it asks, to the last thing done and the answer.
 async function profileSyncAsked(msg) {
   const op = PROFILE_SYNC_OPS[msg.op];
   if (!op) return null;
-  const result = await op();
-  if (msg.op === 'reset') return { result };
-  return { result, status: msg.op === 'now' ? await profileSync.status() : result };
+  const now = store.readMark();
+  const from = msg.mark && typeof msg.mark === 'object' ? { data: msg.mark.data ?? null, lock: msg.mark.lock ?? null } : await now;
+  if ((await lockedNow()) || !(await store.stillOurs(from))) return null;
+  const sync = profileSync.at(from);
+  const result = await op(sync);
+  const answer = msg.op === 'reset' ? { result } : { result, status: msg.op === 'now' ? await sync.status() : result };
+  return (await store.stillOurs(from)) ? answer : null;
 }
-const forSync = (work) => unlessLocked(work).catch(() => {});
-chrome.runtime.onStartup.addListener(() => { forSync(() => profileSync.onStart()); });
-chrome.alarms.onAlarm.addListener((alarm) => { forSync(() => profileSync.onAlarm(alarm.name)); });
+// Its mark read as the event comes, before anything else.
+const forSync = (work) => {
+  const sync = profileSync.at(store.readMark());
+  return unlessLocked(() => work(sync)).catch(() => {});
+};
+chrome.runtime.onStartup.addListener(() => { forSync((sync) => sync.onStart()); });
+chrome.alarms.onAlarm.addListener((alarm) => { forSync((sync) => sync.onAlarm(alarm.name)); });
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area === 'local') {
-    forSync(() => profileSync.onLocalChanged(changes));
+    forSync((sync) => sync.onLocalChanged(changes));
     // The owner is back: what other computers synced meanwhile.
-    if (changes[store.KEYS.dataLock]?.oldValue?.locked === true) forSync(() => profileSync.run('soon'));
-  } else if (area === 'sync') forSync(() => profileSync.onSyncChanged(changes));
-  else if (area === 'managed' && changes.sync) forSync(() => profileSync.onSettingsChanged());
+    if (changes[store.KEYS.dataLock]?.oldValue?.locked === true) forSync((sync) => sync.run('soon'));
+  } else if (area === 'sync') forSync((sync) => sync.onSyncChanged(changes));
+  else if (area === 'managed' && changes.sync) forSync((sync) => sync.onSettingsChanged());
 });
-chrome.permissions.onAdded.addListener((added) => { if (added?.permissions?.includes('identity.email')) forSync(() => profileSync.check()); });
-forSync(() => profileSync.onStart());
+chrome.permissions.onAdded.addListener((added) => { if (added?.permissions?.includes('identity.email')) forSync((sync) => sync.check()); });
+forSync((sync) => sync.onStart());
 
 // Every message checked: PO Boost's own id, then either a page script on an allowed service's tab (top frame) or one of
 // PO Boost's own pages; anything else is ignored. No other extension or site can send (externally_connectable: none).
@@ -566,7 +575,7 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
   const fromOwnPage = typeof sender.url === 'string' && sender.url.startsWith(EXT_URL);
   let work = null;
   if (fromOwnPage && ['svc-request', 'svc-result', 'svc-progress', 'svc-open', 'svc-follow'].includes(msg.kind)) work = fromExtension(msg);
-  else if (fromOwnPage && msg.kind === 'profile-sync') work = unlessLocked(() => profileSyncAsked(msg));
+  else if (fromOwnPage && msg.kind === 'profile-sync') work = profileSyncAsked(msg);
   else if (fromOwnPage && msg.kind === 'draft-left') work = saveLeft(store, msg.left, msg.generation);
   else if (!fromOwnPage && ['svc-ready', 'svc-hello', 'svc-offer'].includes(msg.kind) && sender.tab?.id > 0 && sender.frameId === 0 && typeof sender.url === 'string') work = fromPage(msg, sender);
   if (!work) return false;

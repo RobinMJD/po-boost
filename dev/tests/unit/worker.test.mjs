@@ -131,4 +131,13 @@ describe('the worker while another person is signed in to Talentia (1.100)', () 
     await w.fromApp({ kind: 'draft-left', left: { draft: { id: 'd_1', updatedAt: 2 }, seen: null, typed: true, spare: 'd_2' }, generation: null });
     assert.ok(w.local.drafts.d_1);
   });
+
+  it('a sync command is for the person whose page asked, whatever it waited for before it came', async () => {
+    const paused = { v: 2, on: false, paused: true };
+    const w = await startWorker({ saved: { ...saved(false), dataGeneration: 'now', profileSync: paused } });
+    const ask = (mark) => w.fromApp({ kind: 'profile-sync', op: 'resume', mark });
+    for (const mark of [{ data: 'before', lock: 'g1' }, { data: 'now', lock: null }]) assert.equal(await ask(mark), null);
+    assert.deepEqual([w.local.profileSync, w.calls.synced], [paused, 0]);
+    assert.equal((await ask({ data: 'now', lock: 'g1' })).status.on, true);
+  });
 });

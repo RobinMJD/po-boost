@@ -2,6 +2,7 @@ import { h, icon, clear, keepFocus } from '../ui/dom.js';
 import { pickList } from '../ui/list-field.js';
 import { listReadsCard } from '../ui/list-reads.js';
 import { profileSyncCard } from '../ui/profile-sync.js';
+import { syncAsk } from '../ui/sync-step.js';
 import { contentOf } from '../lib/guide.js';
 import { toast, confirmDialog, busyClick, toClipboard } from '../ui/components.js';
 import { exportBackupDialog, fileChooser, importFromFile } from '../ui/transfer.js';
@@ -1086,7 +1087,7 @@ export function renderSettings(ctx, root) {
     if (!globalThis.chrome?.runtime?.sendMessage) return false;
     // Read first: the background turns sync off before anything else, and may then not answer.
     const before = (await globalThis.chrome.storage.local.get(SYNC_KEYS.state).catch(() => ({})))[SYNC_KEYS.state];
-    const r = await globalThis.chrome.runtime.sendMessage({ kind: 'profile-sync', op: 'reset' }).catch(() => null);
+    const r = await syncAsk('reset');
     return r?.result ? !!r.result.left : before?.on === true || !!before?.link;
   }
 
