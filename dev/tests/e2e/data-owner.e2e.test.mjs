@@ -176,3 +176,84 @@ test('data of an earlier version: its user\'s, without a word; the same person e
     await w.close();
   }
 });
+
+test('VDoc signed in as somebody else: their invoices neither shown nor saved, the owner\'s with their date; "This is me"', { timeout: 180000 }, async () => {
+  const w = await opened();
+  try {
+    const { app, mock } = w;
+    const OF_BEN = /INV-BEN-1|SUP-BEN-1/;
+    const vdocAs = async (vdocUser, theirs) => {
+      mock.expire('vdoc');
+      mock.setScenario({ vdocUser });
+      mock.state.looseInvoices = theirs ? [{ number: 'INV-BEN-1', piece: '690001', date: localDay(), amount: 500, supplier: 'SUP-BEN-1', due: localDay() }] : [];
+      for (const s of mock.state.sessions.values()) s.vdoc = true;
+    };
+    const all = () => app.evaluate(async () => JSON.stringify([await chrome.storage.local.get(null), await chrome.storage.session.get(null)]));
+    const clean = async (what) => {
+      assert.doesNotMatch(await app.evaluate(() => document.body.innerText), OF_BEN, `${what}: shown`);
+      assert.doesNotMatch(await all(), OF_BEN, `${what}: saved`);
+    };
+    const page = `${app.url().split('#')[0]}#`;
+    await firstUse(app);
+    await app.evaluate(async () => {
+      const { settings } = await chrome.storage.local.get('settings');
+      await chrome.storage.local.set({ settings: { ...settings, features: { ...settings?.features, payStatus: true, payToCheck: true } } });
+    });
+    await app.reload();
+    await connected(app);
+    await id(app, 'nav-orders').click();
+    await id(app, 'orders-invoices').click();
+    await app.getByText('INV-TEST-1').first().waitFor({ timeout: 20000 });
+    await until(async () => (await stored(app, 'dataOwner')).vdocName === 'John DOE', { what: 'the name in VDoc kept' });
+
+    // Named: the notice, and the owner's saved invoices.
+    await vdocAs('Ben SAMPLE', true);
+    await id(app, 'pay-refresh').click();
+    const notice = id(app, 'pay-other-user');
+    await notice.waitFor({ timeout: 20000 });
+    assert.match(await notice.innerText(), /VDoc is signed in as Ben SAMPLE[\s\S]*\d{4}-\d{2}-\d{2}/);
+    assert.equal(await app.getByText('INV-TEST-1').count() > 0, true);
+    await shot(app, 'vdoc-other-invoices-en');
+    await clean('named');
+    await app.goto(`${page}orders?stage=all`);
+    await app.reload();
+    await connected(app);
+    const banner = id(app, 'vdoc-banner');
+    await banner.getByTestId('vdoc-this-is-me').waitFor({ timeout: 20000 });
+    await shot(app, 'vdoc-other-orders-en');
+    await clean('named, on the orders');
+
+    // Nobody named: their invoices alone while the page shows them, never kept.
+    await vdocAs('', true);
+    await app.evaluate(() => chrome.storage.session.remove('vdocInvoices'));
+    await app.goto(`${page}invoices`);
+    await app.reload();
+    await connected(app);
+    await id(app, 'pay-unnamed').waitFor({ timeout: 30000 });
+    await shot(app, 'vdoc-unnamed-en');
+    assert.doesNotMatch(await all(), OF_BEN, 'nobody named: saved');
+    assert.equal(await app.getByText('INV-TEST-1').count() > 0, true);
+
+    // Signed out: the owner's saved ones only.
+    mock.expire('vdoc');
+    await id(app, 'pay-refresh').click();
+    await id(app, 'pay-signed-out').waitFor({ timeout: 20000 });
+    assert.equal(await app.getByText('INV-TEST-1').count() > 0, true);
+    await clean('signed out');
+
+    // The same person, whose name changed in VDoc.
+    await vdocAs('John OTHERNAME', false);
+    await app.reload();
+    await connected(app);
+    await id(app, 'pay-other-user').getByTestId('vdoc-this-is-me').click({ timeout: 30000 });
+    await id(app, 'pay-coverage').waitFor({ timeout: 20000 });
+    await id(app, 'pay-other-user').waitFor({ state: 'detached' });
+    assert.equal(await id(app, 'pay-unnamed').count(), 0);
+    assert.equal((await stored(app, 'dataOwner')).vdocName, 'John OTHERNAME');
+    await app.goto(`${page}orders?stage=all`);
+    await app.locator('[data-testid="vdoc-banner"]').waitFor({ state: 'hidden' });
+    assert.deepEqual(w.errors, []);
+  } finally {
+    await w.close();
+  }
+});

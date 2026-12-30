@@ -11,7 +11,7 @@ import { withLastSeen } from './lib/lifecycle.js';
 import { marksOf, matchFingerprints, resolvePending, withDescriptions } from './lib/marks.js';
 import { createVdocConnect } from './lib/vdoc/connect.js';
 import * as store from './lib/store.js';
-import { checkOwner, readLock, requestGate } from './lib/data-owner.js';
+import { checkOwner, confirmVdocName, personId, readLock, requestGate } from './lib/data-owner.js';
 import { setLanguage, getLanguage, setDemoTexts, t, tn, errorText } from './lib/i18n.js';
 import { newDraft, isEmptyDraft, settleDraftDate } from './lib/model.js';
 import { createDraftKeeper } from './lib/draft-keeper.js';
@@ -727,13 +727,27 @@ chrome.tabs.onUpdated.addListener((tabId, info, tab) => ctx.signInFlow.onTabUpda
 chrome.tabs.onRemoved.addListener((tabId) => ctx.signInFlow.onTabRemoved(tabId));
 
 // ---------- VDoc (approvals) ----------
+// The person whose data this browser keeps (lib/data-owner.js), as VDoc's own sign-in is compared to: Talentia's names
+// for them, and theirs in VDoc once confirmed. Told from Talentia only once it answered: its name may say VDoc's is theirs.
+let dataOwner = null;
+const ownerChanged = (value) => { dataOwner = personId(value?.userId) && value.origin === CONFIG.baseUrl ? value : null; };
+const ownerRead = DEMO ? null : store.get(store.KEYS.dataOwner, null).then(ownerChanged);
+const vdocOwner = () => {
+  const { status, requesterLabel } = ctx.service.state;
+  if (DEMO) return { known: false, names: [requesterLabel], vdocName: '' };
+  if (!dataOwner) return { known: false, names: [], vdocName: '' };
+  return {
+    known: !!dataOwner.vdocName || !['idle', 'connecting'].includes(status),
+    names: [dataOwner.name], vdocName: dataOwner.vdocName || '',
+  };
+};
 ctx.vdoc = new VdocService({
   baseUrl: CONFIG.vdocBaseUrl,
   fetchImpl,
   log: (entry) => ctx.service.logFn(entry),
   known: {
     get: () => store.get(store.KEYS.vdocDocs, {}),
-    merge: (updates) => store.update(store.KEYS.vdocDocs, (all) => pruneKnown({ ...all, ...updates }), {}),
+    merge: (updates, still) => store.update(store.KEYS.vdocDocs, (all) => (still() ? pruneKnown({ ...all, ...updates }) : all), {}),
   },
   kept: DEMO ? null : {
     get: async () => (await chrome.storage.session.get(store.VDOC_INVOICES_KEPT))[store.VDOC_INVOICES_KEPT],
@@ -743,8 +757,22 @@ ctx.vdoc = new VdocService({
     get: () => store.get(store.KEYS.vdocInvoiceRows),
     update: (change) => store.update(store.KEYS.vdocInvoiceRows, change),
   },
-  owner: () => ({ key: accountKey(ctx.service.baseUrl, ctx.service.state.requester), name: ctx.service.state.requesterLabel || '', person: ctx.service.persons }),
+  owner: vdocOwner,
+  ownerRead,
+  confirm: async (name, { said = false } = {}) => {
+    if (!dataOwner) return;
+    ownerChanged(await confirmVdocName(name, { origin: CONFIG.baseUrl, said }));
+  },
 });
+if (!DEMO) {
+  store.onChange((changes) => {
+    const change = changes[store.KEYS.dataOwner];
+    if (!change || store.isReset(changes)) return;
+    ownerChanged(change.newValue);
+    ctx.vdoc.look();
+  });
+}
+ctx.service.addEventListener('state', () => ctx.vdoc.look());
 // The PO numbers of several companies in Talentia's lists, worked out once per read of them.
 {
   let read = null;
@@ -1081,7 +1109,8 @@ const learnPeople = (list) => {
 };
 ctx.service.onRequester = (found) => learnPeople([{ ...found, source: 'talentia', order: 'lastFirst' }]);
 const learnVdocPeople = debounce(() => {
-  if (ctx.vdoc?.enabled) learnPeople(vdocCreatorNames(ctx.service.orders || [], (po, company) => ctx.vdoc.approval(po, company)));
+  // Names somebody else's list gives are not kept with the owner's.
+  if (ctx.vdoc?.enabled && ctx.vdoc.confirmed) learnPeople(vdocCreatorNames(ctx.service.orders || [], (po, company) => ctx.vdoc.approval(po, company)));
 }, 1000);
 ctx.vdoc.addEventListener('change', learnVdocPeople);
 ctx.service.addEventListener('orders', learnVdocPeople);

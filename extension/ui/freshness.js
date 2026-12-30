@@ -15,10 +15,9 @@ import * as store from '../lib/store.js';
 import { fullListAt } from '../lib/ledger.js';
 import { readFullList } from './full-list.js';
 import { ageOf, freshnessOf } from '../lib/freshness.js';
+import { VDOC_FAILED } from '../lib/vdoc/settings.js';
 import { currentReads, partialText } from './list-reads.js';
 import { partialOf } from '../lib/list-reads.js';
-
-const VDOC_FAILED = new Set(['signed_out', 'error', 'unavailable']);
 
 export function createFreshness(ctx) {
   const service = ctx.service;
@@ -50,7 +49,7 @@ export function createFreshness(ctx) {
         id: 'full', on: typeof service.loadClosedOrders === 'function' && service.state.receptions !== false, at: known?.at || null, can: connected(),
         kept: !known && kept?.company === service.scope ? kept.at : null, reading: !!service.closedLoading || (connected() && !!service.closedPending), failed: known?.ok === false,
       },
-      { id: 'vdoc', on: !!ctx.vdoc?.enabled, at: vdocAt || null, can: true, reading: status === 'loading', failed: VDOC_FAILED.has(status) },
+      { id: 'vdoc', on: !!ctx.vdoc?.enabled, at: vdocAt || null, can: true, reading: status === 'loading', failed: VDOC_FAILED.includes(status) },
     ];
   }
 

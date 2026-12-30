@@ -4,6 +4,7 @@
 import { h, icon } from './dom.js';
 import { busyClick, linkButton, dataWait } from './components.js';
 import { t, tn, getLanguage } from '../lib/i18n.js';
+import { VDOC_FAILED } from '../lib/vdoc/settings.js';
 import { displayMoney, displayDate, todayIso, dateFormat, localeOf } from '../lib/format.js';
 import { poLifecycle } from '../lib/lifecycle.js';
 import { isOn } from '../lib/features.js';
@@ -276,7 +277,7 @@ function fillApproval(ctx, el) {
   const step = life.phase === 'approval' ? life.byId.approval : null;
   if (life.who.length) {
     const approval = src.order && ctx.vdoc?.enabled ? ctx.vdoc.approval(src.order.number, src.order.company) : null;
-    const stale = approval && ['signed_out', 'unavailable', 'error'].includes(ctx.vdoc.state.status);
+    const stale = approval && VDOC_FAILED.includes(ctx.vdoc.state.status);
     const days = daysSince(step?.since);
     parts.push(h('div', { class: `lc-who${life.me ? ' me' : ''}${stale ? ' stale' : ''}`, 'data-testid': 'lc-who', title: stale ? t('lc.asOf', { time: timeOf(approval.at) }) : null },
       icon('clock', { size: 12 }), h('span', null, whoText(ctx, life.who), days ? h('span', { class: 'lc-days' }, ` · ${tn('lc.forDays', days)}`) : null)));
@@ -372,7 +373,7 @@ function fillCell(ctx, el) {
   if (locked) parts.push(locked);
   if (life.who.length) {
     // VDoc cannot be read now: what it said last stays, dimmed and dated.
-    const stale = approval && ['signed_out', 'unavailable', 'error'].includes(ctx.vdoc.state.status);
+    const stale = approval && VDOC_FAILED.includes(ctx.vdoc.state.status);
     parts.push(h('div', { class: `lc-who${life.me ? ' me' : ''}${stale ? ' stale' : ''}`, 'data-testid': 'lc-who', title: stale ? t('lc.asOf', { time: timeOf(approval.at) }) : null },
       icon('clock', { size: 12 }), h('span', null, whoText(ctx, life.who))));
   } else if (life.note) {

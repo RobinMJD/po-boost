@@ -5,6 +5,9 @@ import { setVdocLabels } from './labels.js';
 
 let current = null;
 
+// VDoc could not be read: signed out, signed in as somebody else, unreachable, or showing something else.
+export const VDOC_FAILED = Object.freeze(['signed_out', 'other_user', 'unavailable', 'error']);
+
 export function setVdocSettings(vdoc) {
   current = vdoc ? Object.freeze({ ...vdoc }) : null;
   // The labels its pages are read by (1.81): the organization's, else the defaults.

@@ -12,7 +12,7 @@ const area = {
 let sessionData = {};
 globalThis.chrome = { storage: { local: area, session: { clear: async () => { sessionData = {}; }, remove: async () => {} } } };
 const store = await import('../../../extension/lib/store.js');
-const { checkOwner, isLocked, followGeneration } = await import('../../../extension/lib/data-owner.js');
+const { checkOwner, confirmVdocName, isLocked, followGeneration } = await import('../../../extension/lib/data-owner.js');
 const { startFresh, UnknownSendsError } = await import('../../../extension/lib/start-fresh.js');
 const { saveLeft } = await import('../../../extension/lib/draft-keeper.js');
 const { ORG_KEY } = await import('../../../extension/lib/org-config.js');
@@ -76,6 +76,23 @@ describe('whose data this browser keeps', () => {
   it('a draft typed, or VDoc read, before the access was given locks nobody out', async () => {
     data = { [KEYS.drafts]: { d_1: { id: 'd_1' } }, [KEYS.vdocInvoiceRows]: { v: 1, rows: [1] }, [KEYS.vdocDocs]: { 90001: {} } };
     assert.equal(await told('ada', false), true);
+  });
+
+  it('the name VDoc gives is kept once, replaced only when the user says so, and never without its owner', async () => {
+    const said = (name, more) => confirmVdocName(name, { origin: ORIGIN, ...more });
+    data = { [KEYS.dataOwner]: ADA };
+    assert.equal((await said('Ada SAMPLE')).vdocName, 'Ada SAMPLE');
+    assert.equal((await said('Ada OTHER')).vdocName, 'Ada SAMPLE');
+    assert.equal((await said('')).vdocName, 'Ada SAMPLE');
+    assert.equal((await said('Ada OTHER', { said: true })).vdocName, 'Ada OTHER');
+    assert.deepEqual(data[KEYS.dataOwner], { ...ADA, vdocName: 'Ada OTHER' });
+    await told('ada', true, 'SAMPLE Ada');
+    assert.equal(data[KEYS.dataOwner].vdocName, 'Ada OTHER', 'kept as Talentia names them again');
+    for (const without of [{}, { [KEYS.dataOwner]: { ...ADA, origin: 'https://other.example.com' } }, { [KEYS.dataOwner]: ADA, [KEYS.dataLock]: locked() }]) {
+      data = structuredClone(without);
+      await said('Ben SAMPLE', { said: true });
+      assert.deepEqual(data, without);
+    }
   });
 });
 

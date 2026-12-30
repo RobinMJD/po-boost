@@ -5,6 +5,7 @@ import { busyClick } from './components.js';
 import { t, getLanguage, errorText } from '../lib/i18n.js';
 import { displayMoney } from '../lib/format.js';
 import { timeOf } from './lifecycle.js';
+import { VDOC_FAILED } from '../lib/vdoc/settings.js';
 
 // Small VDoc state next to the page's tools. `calm`: another part of the page shows the wait, so no spinner here.
 export function renderVdocChip(ctx, el, { calm = false } = {}) {
@@ -17,8 +18,14 @@ export function renderVdocChip(ctx, el, { calm = false } = {}) {
   if (st.status === 'loading') el.append(calm ? icon('clock', { size: 12 }) : h('span', { class: 'spinner' }), t('vd.chipLoading'));
   else if (st.status === 'ok') el.append(icon('check', { size: 12 }), t('vd.chipOk', { time: timeOf(st.at) }));
   else if (st.status === 'signed_out') el.append(icon('lock', { size: 12 }), t('vd.chipSignedOut'));
-  else el.append(icon('alert', { size: 12 }), t('vd.chipError'));
+  else el.append(icon('alert', { size: 12 }), t(st.status === 'other_user' ? 'vd.chipOtherUser' : 'vd.chipError'));
 }
+
+// VDoc signed in as somebody else (1.100): sign in as oneself, or say that the name is one's own.
+export const otherUserButtons = (ctx, { connect = () => ctx.connectVdoc() } = {}) => [
+  h('button', { type: 'button', class: 'btn sm primary', 'data-testid': 'vdoc-connect', onclick: busyClick(connect) }, icon('login', { size: 14 }), t('vd.signIn')),
+  h('button', { type: 'button', class: 'btn sm', 'data-testid': 'vdoc-this-is-me', onclick: busyClick(() => ctx.vdoc.thatIsMe()) }, icon('check', { size: 14 }), t('vd.thisIsMe')),
+];
 
 // What the user can do when VDoc cannot be read: connect, or try again. Hidden otherwise.
 export function renderVdocBanner(ctx, el, { poNumbers }) {
@@ -27,17 +34,19 @@ export function renderVdocBanner(ctx, el, { poNumbers }) {
   // While VDoc is read again, the banner stays as it is (the clicked button shows its progress); the answer updates it.
   if (status === 'loading' && !el.hidden) return;
   clear(el);
-  el.hidden = !['signed_out', 'unavailable', 'error'].includes(status);
+  el.hidden = !VDOC_FAILED.includes(status);
   if (el.hidden) return;
   el.dataset.status = status;
+  const own = ['signed_out', 'other_user'].includes(status);
   const again = h('button', {
     type: 'button', class: 'btn sm', 'data-testid': 'vdoc-check',
     onclick: busyClick(() => ctx.vdoc.refresh({ poNumbers: poNumbers(), force: true })),
-  }, icon('refresh', { size: 14 }), t(status === 'signed_out' ? 'vd.checkAgain' : 'vd.retry'));
-  const text = status === 'signed_out' ? t('vd.signedOut') : status === 'error' ? t('vd.error') : t('vd.unavailable');
+  }, icon('refresh', { size: 14 }), t(own ? 'vd.checkAgain' : 'vd.retry'));
+  const text = status === 'signed_out' ? t('vd.signedOut') : status === 'other_user' ? errorText(st) : status === 'error' ? t('vd.error') : t('vd.unavailable');
   el.append(h('div', { class: 'banner warn', style: { marginBottom: '14px' } }, icon(status === 'signed_out' ? 'lock' : 'alert'),
-    h('div', { class: 'grow' }, h('div', null, text), status !== 'signed_out' && st.message ? h('div', { class: 'muted', style: { fontSize: '12px' } }, errorText(st)) : null),
+    h('div', { class: 'grow' }, h('div', null, text), !own && st.message ? h('div', { class: 'muted', style: { fontSize: '12px' } }, errorText(st)) : null),
     h('div', { class: 'head-actions' },
+      ...(status === 'other_user' ? otherUserButtons(ctx) : []),
       status === 'signed_out' ? h('button', { type: 'button', class: 'btn sm primary', 'data-testid': 'vdoc-connect', onclick: busyClick(() => ctx.connectVdoc()) },
         icon('login', { size: 14 }), t('vd.connect')) : null,
       again)));

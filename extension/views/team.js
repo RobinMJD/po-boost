@@ -14,6 +14,7 @@ import { h, icon, keepFocus, tabFor } from '../ui/dom.js';
 import { busyClick, toast, dataWait } from '../ui/components.js';
 import { connectBanner, readErrorText } from '../ui/connect-note.js';
 import { t, tn, getLanguage } from '../lib/i18n.js';
+import { VDOC_FAILED } from '../lib/vdoc/settings.js';
 import * as store from '../lib/store.js';
 import { hrefOf, isOn } from '../lib/features.js';
 import { matchSentRecords } from '../lib/lifecycle.js';
@@ -395,7 +396,7 @@ export function renderTeam(ctx, root) {
     const groups = approvalsOf(entries);
     const vdoc = ctx.vdoc;
     const note = !isOn(ctx.settings, 'approvals') || !vdoc?.enabled ? t(ctx.config.org && !ctx.config.org.vdoc ? 'tm.vdocNone' : 'tm.vdocOff')
-      : ['signed_out', 'unavailable', 'error'].includes(vdoc.state.status) ? t('tm.vdocOut') : null;
+      : VDOC_FAILED.includes(vdoc.state.status) ? t('tm.vdocOut') : null;
     const parts = [];
     if (note) parts.push(h('div', { class: 'banner info', 'data-testid': 'team-vdoc-note' }, icon('info'), h('div', { class: 'grow' }, note)));
     if (vdoc?.enabled && vdoc.state.status === 'loading') parts.push(h('div', { class: 'team-wait muted' }, dataWait(t('tm.vdocLoading'), { testId: 'team-vdoc-wait' }), h('span', null, t('tm.vdocLoading'))));

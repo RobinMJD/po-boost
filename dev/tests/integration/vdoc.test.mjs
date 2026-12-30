@@ -5,8 +5,6 @@ import assert from 'node:assert/strict';
 import { startMockTalentia } from '../../mock-talentia/server.mjs';
 import { createCookieFetch } from '../helpers/cookie-fetch.mjs';
 import { VdocService, pruneKnown, sharedNumbers } from '../../../extension/lib/vdoc/service.js';
-import { TalentiaService } from '../../../extension/lib/talentia/service.js';
-import { accountKey } from '../../../extension/lib/people.js';
 import { VDOC_STATES, MAIL_STEP, VDOC_USER, renderVdocList, renderVdocAnswer } from '../../mock-talentia/vdoc.mjs';
 import { VDOC_INVOICES } from '../../../extension/lib/demo/vdoc.js';
 import { createPayments } from '../../../extension/ui/payments.js';
@@ -18,11 +16,15 @@ let mock;
 
 function memoryKnown(initial = {}) {
   let data = { ...initial };
-  return { get: async () => ({ ...data }), merge: async (updates) => { data = pruneKnown({ ...data, ...updates }); }, peek: () => data };
+  return { get: async () => ({ ...data }), merge: async (updates, still = () => true) => { if (still()) data = pruneKnown({ ...data, ...updates }); }, peek: () => data };
 }
 
+// Whose data this PO Boost keeps: the mock's own user, in VDoc too.
+const ME = { known: true, names: ['DOE John'], vdocName: '' };
+const owner = () => ME;
+
 function makeService(known = memoryKnown()) {
-  return { known, vdoc: new VdocService({ baseUrl: mock.url, fetchImpl: createCookieFetch().fetch, known }) };
+  return { known, vdoc: new VdocService({ baseUrl: mock.url, owner, fetchImpl: createCookieFetch().fetch, known }) };
 }
 
 const vdocRequests = (from = 0) => mock.state.requests.slice(from).filter((r) => r.path.startsWith('/vdoc/'));
@@ -182,7 +184,7 @@ describe('VdocService', () => {
     assert.equal(docReads(from), 1, 'only the PO whose row changed');
     assert.deepEqual([vdoc.approval('96001').step, vdoc.approval('96001').waitingFor], ['Validation Niveau 2', ['Max POE']]);
     // A fresh PO Boost (another tab) starts from what was remembered.
-    const other = new VdocService({ baseUrl: mock.url, fetchImpl: createCookieFetch().fetch, known });
+    const other = new VdocService({ baseUrl: mock.url, owner, fetchImpl: createCookieFetch().fetch, known });
     from = mock.state.requests.length;
     await other.refresh({ poNumbers: ['96001', '96004'] });
     assert.equal(docReads(from), 0);
@@ -378,7 +380,6 @@ describe('VdocService', () => {
     try {
       setVdocSettings(org);
       const { vdoc, known } = makeService();
-      vdoc.state.user = VDOC_USER;
       let from = mock.state.requests.length;
       const details = await vdoc.details('96002');
       assert.deepEqual([details.found, details.docId], [true, find('96002').docId]);
@@ -406,7 +407,7 @@ describe('VdocService', () => {
     find('96002').invoices = [{ number: 'INV-TEST-1', piece: '600001' }];
     let stored;
     const kept = { get: async () => structuredClone(stored), set: async (value) => { stored = structuredClone(value); } };
-    const service = () => new VdocService({ baseUrl: mock.url, fetchImpl: createCookieFetch().fetch, known: memoryKnown(), kept });
+    const service = () => new VdocService({ baseUrl: mock.url, owner, fetchImpl: createCookieFetch().fetch, known: memoryKnown(), kept });
     try {
       setVdocSettings(mockOrganization(mock.url, { invoices: true }).vdoc);
       let from = mock.state.requests.length;
@@ -414,6 +415,7 @@ describe('VdocService', () => {
       const both = await Promise.all([first.poPdf('96002'), first.poPdf('96003')]);
       assert.deepEqual(both.map((r) => r.status), ['ok', 'not_found']);
       assert.equal(sqlReads(from), 1);
+      await until(() => stored); // once a page read after it named the owner
       // Another page of PO Boost, the same browser session.
       from = mock.state.requests.length;
       assert.equal((await service().poPdf('96002')).status, 'ok');
@@ -430,14 +432,13 @@ describe('VdocService', () => {
     find('96002').invoices = [{ number: 'INV-TEST-1', piece: '600001', amount: 100 }];
     let saved;
     const ledger = { get: async () => structuredClone(saved), update: async (change) => { saved = structuredClone(change(structuredClone(saved))); } };
-    const service = () => new VdocService({ baseUrl: mock.url, fetchImpl: createCookieFetch().fetch, known: memoryKnown(), ledger });
+    const service = () => new VdocService({ baseUrl: mock.url, owner, fetchImpl: createCookieFetch().fetch, known: memoryKnown(), ledger });
     try {
       assert.equal((await service().readPayments()).status, 'disabled', 'without the settings');
       assert.equal(await service().savedPayments(), null);
       const org = mockOrganization(mock.url, { invoices: true }).vdoc;
       setVdocSettings(org);
       const vdoc = service();
-      vdoc.state.user = 'Ada Example';
       const from = mock.state.requests.length;
       const [read, window] = await Promise.all([vdoc.readPayments(), vdoc.details('96002')]);
       assert.equal(window.found, true);
@@ -447,22 +448,17 @@ describe('VdocService', () => {
       assert.equal(vdoc.invoiceUrl(mine.path), `${mock.url}${mine.path}`);
       assert.equal(vdoc.invoiceUrl('//evil.example.test/x'), null);
       const offline = service();
-      offline.owner = () => ({ key: '', name: 'Ada Example' });
       const before = mock.state.requests.length;
       assert.equal((await offline.savedPayments()).rows.length, read.rows.length);
       assert.equal(mock.state.requests.length, before, 'kept rows: no request');
       // A new fiscal year: the table no longer lists this PO's invoices, but those read before still lead to its page.
       const inner = createCookieFetch().fetch;
-      const emptied = new VdocService({ baseUrl: mock.url, known: memoryKnown(), ledger, fetchImpl: async (url, init) => {
+      const emptied = new VdocService({ baseUrl: mock.url, owner, known: memoryKnown(), ledger, fetchImpl: async (url, init) => {
         const res = await inner(url, init);
         if (!String(url).includes('/vdoc/navigation/sql')) return res;
         return new Response(JSON.stringify({ ...await res.json(), rows: [] }), { status: 200, headers: { 'content-type': 'application/json' } });
       } });
       assert.equal((await emptied.details('96002')).found, true);
-      // A shared browser profile: another account does not get these.
-      const other = service();
-      other.state.user = 'Bob Example';
-      assert.equal(await other.savedPayments(), null);
       setVdocSettings({ ...org, invoices: { ...org.invoices, table: 'Unknown' } });
       assert.equal((await service().readPayments()).status, 'unavailable');
       assert.equal(await service().savedPayments(), null, 'another table: its rows are not these');
@@ -493,7 +489,7 @@ describe('VdocService', () => {
     let stored;
     const kept = { get: async () => structuredClone(stored), set: async (value) => { stored = structuredClone(value); } };
     const service = (fetchImpl) => {
-      const vdoc = new VdocService({ baseUrl: mock.url, fetchImpl, known: memoryKnown(), kept });
+      const vdoc = new VdocService({ baseUrl: mock.url, owner, fetchImpl, known: memoryKnown(), kept });
       vdoc.retryMs = 1;
       return vdoc;
     };
@@ -517,45 +513,8 @@ describe('VdocService', () => {
       setVdocSettings({ ...org, invoices: { ...org.invoices, payments: undefined } });
       stored = undefined;
       const links = shortTable(1);
-      assert.equal((await service(links.fetchImpl).invoiceTable()).get('96002').length, 2);
+      assert.equal((await service(links.fetchImpl).invoiceData()).pages.get('96002').length, 2);
       assert.equal(links.seen.sql, 2);
-    } finally {
-      setVdocSettings(mockOrganization(mock.url).vdoc);
-    }
-  });
-
-  const ADA = { key: 'https://finance.example.test|ada', name: 'EXAMPLE Ada' };
-
-  it('drops the invoices kept for the browser session when another VDoc user is known (1.100)', async () => {
-    find('96002').invoices = [{ number: 'INV-TEST-1', piece: '600001', amount: 100 }];
-    let stored;
-    const kept = { get: async () => structuredClone(stored), set: async (value) => { stored = structuredClone(value); } };
-    const service = (user, owner = ADA) => {
-      const vdoc = new VdocService({ baseUrl: mock.url, fetchImpl: createCookieFetch().fetch, known: memoryKnown(), kept, owner: () => owner });
-      vdoc.state.user = user;
-      return vdoc;
-    };
-    try {
-      setVdocSettings(mockOrganization(mock.url, { invoices: true }).vdoc);
-      const vdoc = service('Ada Example');
-      let from = mock.state.requests.length;
-      await vdoc.readPayments();
-      await service('').readPayments();
-      await service('Ada Example').readPayments();
-      assert.equal(sqlReads(from), 1, 'the same user, or VDoc’s not known yet in Talentia’s same account: the kept copy');
-      from = mock.state.requests.length;
-      await service('', { key: 'https://finance.example.test|cyd', name: 'Cyd Example' }).readPayments();
-      assert.equal(sqlReads(from), 1, 'another Talentia account: read again');
-      from = mock.state.requests.length;
-      await service('Bob Example').readPayments();
-      assert.equal(sqlReads(from), 1, 'another account: read again');
-      from = mock.state.requests.length;
-      vdoc.state.user = 'Bob Example';
-      await vdoc.readPayments();
-      assert.equal(sqlReads(from), 0, 'the copy read for Bob');
-      vdoc.state.user = 'Cyd Example';
-      await vdoc.readPayments();
-      assert.equal(sqlReads(from), 1);
     } finally {
       setVdocSettings(mockOrganization(mock.url).vdoc);
     }
@@ -566,468 +525,302 @@ describe('VdocService', () => {
     const kept = { saved: start };
     return { kept, get: async () => structuredClone(kept.saved), update: async (change) => { kept.saved = structuredClone(change(structuredClone(kept.saved))); } };
   }
-
-  it('never gives or saves to another account the invoices read while it changed (1.100)', async () => {
-    find('96002').invoices = [{ number: 'INV-TEST-1', piece: '600001', amount: 100 }];
-    const inner = createCookieFetch().fetch;
-    let release;
-    const gate = new Promise((resolve) => { release = resolve; });
-    let sql = 0;
-    const fetchImpl = async (url, init) => {
-      const res = await inner(url, init);
-      if (!String(url).includes('/vdoc/navigation/sql')) return res;
-      sql += 1;
-      // Ada's answer, held back until Bob is known; Bob's table is another.
-      if (sql > 1) return res;
-      const body = await res.json();
-      await gate;
-      return new Response(JSON.stringify({ ...body, rows: body.rows.map((r) => ({ ...r, [VDOC_INVOICES.payments.amountColumn]: '999' })) }),
-        { status: 200, headers: { 'content-type': 'application/json' } });
-    };
-    const ledger = memoryLedger();
-    try {
-      setVdocSettings(mockOrganization(mock.url, { invoices: true }).vdoc);
-      const vdoc = new VdocService({ baseUrl: mock.url, fetchImpl, known: memoryKnown(), ledger });
-      vdoc.state.user = 'Ada Example';
-      const first = vdoc.readPayments();
-      while (!sql) await new Promise((resolve) => setTimeout(resolve, 5));
-      vdoc.state.user = 'Bob Example';
-      const second = vdoc.readPayments();
-      release();
-      for (const read of await Promise.all([first, second])) assert.equal(read.rows.find((r) => r.po === '96002').amount, 100);
-      assert.equal(ledger.kept.saved.user, 'Bob Example');
-      assert.ok(Object.values(ledger.kept.saved.years).flatMap((y) => y.rows).every((r) => r.amount !== 999));
-    } finally {
-      setVdocSettings(mockOrganization(mock.url).vdoc);
-    }
-  });
-
-  it('shows the invoices saved on this device only to the person they were read for (1.100)', async () => {
-    find('96002').invoices = [{ number: 'INV-TEST-1', piece: '600001', amount: 100 }];
-    try {
-      const org = mockOrganization(mock.url, { invoices: true }).vdoc;
-      setVdocSettings(org);
-      const ledger = memoryLedger();
-      const service = (owner = ADA, user = '') => {
-        const vdoc = new VdocService({ baseUrl: mock.url, fetchImpl: createCookieFetch().fetch, known: memoryKnown(), ledger, owner: () => owner });
-        vdoc.state.user = user;
-        return vdoc;
-      };
-      const bob = { key: 'https://finance.example.test|bob', name: 'EXAMPLE Bob' };
-      const nobody = { key: '', name: '' };
-      await service().readPayments();
-      assert.equal(ledger.kept.saved.owner, ADA.key);
-      assert.ok(await service().savedPayments());
-      assert.equal(await service(bob).savedPayments(), null, 'another Talentia account, VDoc’s not known yet');
-      assert.equal(await service(nobody).savedPayments(), null, 'nobody known yet');
-      await service(ADA, 'Ada Example').readPayments();
-      assert.ok(await service(nobody, 'Ada Example').savedPayments(), 'VDoc’s own name');
-      // Saved by 1.98: VDoc's name only, or none. An older year, which VDoc's table no longer gives.
-      const years = { 2001: { at: 1, rows: [{ po: '96001', number: 'OLD-TEST-1', amount: 5, currency: 'EUR', fy: '2001' }] } };
-      const older = (user) => ({ table: ledger.kept.saved.table, readAt: 1, years, ...(user ? { user } : {}) });
-      ledger.kept.saved = older('Ada Example');
-      assert.ok(await service().savedPayments(), 'the name Talentia knows them by');
-      assert.equal(await service(bob).savedPayments(), null);
-      const mixed = await service(bob).readPayments();
-      assert.equal(mixed.rows.some((r) => r.number === 'OLD-TEST-1'), false);
-      assert.deepEqual(ledger.kept.saved, older('Ada Example'), 'not told apart yet: left as it was');
-      assert.ok((await service(ADA).readPayments()).rows.some((r) => r.number === 'OLD-TEST-1'), 'kept after the upgrade');
-      ledger.kept.saved = older('');
-      assert.equal(await service().savedPayments(), null);
-      assert.ok((await service().readPayments()).rows.some((r) => r.number === 'OLD-TEST-1'), 'kept after the upgrade');
-      assert.equal(ledger.kept.saved.owner, ADA.key);
-    } finally {
-      setVdocSettings(mockOrganization(mock.url).vdoc);
-    }
-  });
-
-  // Ada's invoices, then Bob's, of one table: what the read number `n` gives, a different amount each.
-  const invoiceOf = (amount) => ({ po: '96002', number: 'INV-TEST-1', amount, currency: 'EUR', fy: '2026', due: '2026-12-31', path: '' });
-  const readOf = (amount) => ({ pages: new Map(), rows: [invoiceOf(amount)], partial: null });
-  const amounts = (rows) => rows.map((r) => r.amount);
-  const BOB = { key: 'https://finance.example.test|bob', name: 'EXAMPLE Bob' };
+  const amounts = (rows) => rows?.filter((r) => ['96002', '96001'].includes(r.po)).map((r) => r.amount).sort((a, b) => a - b) ?? null;
+  const savedAmounts = (ledger) => amounts(Object.values(ledger.kept.saved?.years ?? {}).flatMap((y) => y.rows));
   const deferred = () => {
     let finish;
     const wait = new Promise((resolve) => { finish = resolve; });
     return { wait, finish };
   };
-
-  it('checks who is there again when the invoices read are saved, and when they are given (1.100)', async () => {
-    setVdocSettings(mockOrganization(mock.url, { invoices: true }).vdoc);
+  const until = async (test) => {
+    for (let i = 0; !test() && i < 500; i++) await new Promise((resolve) => { setTimeout(resolve, 2); });
+    assert.ok(test(), String(test));
+    // And whatever was still to come.
+    await new Promise((resolve) => { setTimeout(resolve, 30); });
+  };
+  // Who VDoc is signed in as ('': its pages name nobody), with one invoice of `amount`.
+  function vdocIs(vdocUser, amount) {
+    find('96002').invoices = [{ number: 'INV-TEST-1', piece: '600001', amount }];
+    mock.setScenario({ vdocUser });
+    for (const session of mock.state.sessions.values()) session.vdoc = true;
+  }
+  const withInvoices = async (run) => {
     try {
-      const changes = {
-        'another VDoc user': (vdoc) => { vdoc.state.user = 'Bob Example'; },
-        'another Talentia account': (vdoc) => { vdoc.owner = () => BOB; },
-        'signed out': (vdoc) => assert.rejects(vdoc.answer('/vdoc/navigation', {}, 'Mock VDoc page')),
-      };
-      for (const at of ['kept.set', 'ledger.update', 'ledger.get']) {
-        for (const [name, change] of Object.entries(changes)) {
-          const ledger = memoryLedger();
-          const [reached, gate] = [deferred(), deferred()];
-          let held = false;
-          // The first time only: the read after it is not held back.
-          const hold = async (where) => {
-            if (where !== at || held) return;
-            held = true;
-            reached.finish();
-            await gate.wait;
-          };
-          const vdoc = new VdocService({
-            baseUrl: mock.url, known: memoryKnown(), owner: () => ADA, fetchImpl: async () => signInPage(),
-            kept: { get: async () => null, set: () => hold('kept.set') },
-            ledger: { get: async () => { await hold('ledger.get'); return ledger.get(); }, update: async (fn) => { await hold('ledger.update'); return ledger.update(fn); } },
-          });
-          vdoc.state.user = 'Ada Example';
-          let reads = 0;
-          vdoc.readInvoices = async () => {
-            reads += 1;
-            if (reads > 1 && name === 'signed out') return vdoc.answer('/vdoc/navigation/sql', {}, 'VDoc invoices');
-            return readOf(reads * 100);
-          };
-          const pending = vdoc.readPayments();
-          await reached.wait;
-          await change(vdoc);
-          gate.finish();
-          const read = await pending;
-          const saved = ledger.kept.saved ? amounts(ledger.kept.saved.years['2026'].rows) : null;
-          const adas = at === 'ledger.get' ? [100] : null;
-          if (name === 'signed out') assert.deepEqual([read.status, read.rows, saved], ['signed_out', undefined, adas], `${name}, ${at}`);
-          else assert.deepEqual([read.status, amounts(read.rows), saved], ['ok', [200], [200]], `${name}, ${at}`);
-        }
-      }
+      setVdocSettings(mockOrganization(mock.url, { invoices: true }).vdoc);
+      await run();
     } finally {
       setVdocSettings(mockOrganization(mock.url).vdoc);
+      mock.setScenario({ vdocUser: VDOC_USER });
     }
-  });
-
-  it('gives the invoices read before anyone was known to the page that asked only, and keeps them for nobody (1.100)', async () => {
-    setVdocSettings(mockOrganization(mock.url, { invoices: true }).vdoc);
-    try {
-      for (const known of [(vdoc) => { vdoc.owner = () => BOB; }, (vdoc) => { vdoc.state.user = 'Bob Example'; }]) {
-        const ledger = memoryLedger();
-        let stored;
-        const kept = { get: async () => structuredClone(stored), set: async (value) => { stored = structuredClone(value); } };
-        const vdoc = new VdocService({ baseUrl: mock.url, known: memoryKnown(), kept, ledger });
-        const network = [];
-        vdoc.readInvoices = () => {
-          network.push(deferred());
-          return network.at(-1).wait;
-        };
-        const first = vdoc.readPayments();
-        await new Promise((resolve) => { setTimeout(resolve, 5); });
-        known(vdoc);
-        network[0].finish(readOf(100));
-        const read = await first;
-        assert.deepEqual([read.status, read.known, amounts(read.rows)], ['ok', false, [100]]);
-        assert.deepEqual([stored.user, stored.owner, ledger.kept.saved], ['', '', undefined]);
-        const second = vdoc.readPayments();
-        await new Promise((resolve) => { setTimeout(resolve, 5); });
-        assert.equal(network.length, 2, 'read again for the person now known');
-        network[1].finish(readOf(200));
-        assert.deepEqual([amounts((await second).rows), amounts(ledger.kept.saved.years['2026'].rows)], [[200], [200]]);
-      }
-    } finally {
-      setVdocSettings(mockOrganization(mock.url).vdoc);
-    }
-  });
-
-  it('Talentia\'s account says whose the saved invoices are, whatever VDoc\'s name; that name is forgotten with its session (1.100)', async () => {
-    setVdocSettings(mockOrganization(mock.url, { invoices: true }).vdoc);
-    try {
-      const ledger = memoryLedger();
-      let owner = ADA;
-      const vdoc = new VdocService({ baseUrl: mock.url, known: memoryKnown(), ledger, owner: () => owner, fetchImpl: async () => signInPage() });
-      vdoc.readInvoices = async () => readOf(100);
-      vdoc.state.user = 'Ada Example';
-      await vdoc.readPayments();
-      owner = BOB;
-      vdoc.changed({ user: 'Ada Example' });
-      assert.equal(await vdoc.savedPayments(), null, 'VDoc still names Ada, Talentia Bob');
-      assert.equal(vdoc.isMe('Ada Example'), false, 'the name known under the other account');
-      owner = ADA;
-      vdoc.state.user = 'Ada Example';
-      assert.ok(await vdoc.savedPayments());
-      // Her session ended: her name goes, and what was saved for her account stays shown with the sign-in.
-      vdoc.readInvoices = () => vdoc.answer('/vdoc/navigation/sql', {}, 'VDoc invoices');
-      assert.equal((await vdoc.readPayments({ force: true })).status, 'signed_out');
-      assert.deepEqual([vdoc.state.user, amounts((await vdoc.savedPayments()).rows)], ['', [100]]);
-    } finally {
-      setVdocSettings(mockOrganization(mock.url).vdoc);
-    }
-  });
-
-  it('two tabs reading the invoices, the first to begin ending last: the later read stays (1.100)', async () => {
-    setVdocSettings(mockOrganization(mock.url, { invoices: true }).vdoc);
-    try {
-      const ledger = memoryLedger();
-      const tab = () => new VdocService({ baseUrl: mock.url, known: memoryKnown(), ledger, owner: () => ADA });
-      const [one, two] = [tab(), tab()];
-      const gate = deferred();
-      one.readInvoices = () => gate.wait;
-      two.readInvoices = async () => readOf(200);
-      const slow = one.readPayments();
-      await new Promise((resolve) => { setTimeout(resolve, 5); });
-      await two.readPayments();
-      gate.finish(readOf(100));
-      assert.deepEqual([amounts((await slow).rows), amounts(ledger.kept.saved.years['2026'].rows)], [[200], [200]]);
-    } finally {
-      setVdocSettings(mockOrganization(mock.url).vdoc);
-    }
-  });
-
-  it('a page shown before Talentia names the person reads the invoices again for them (1.100)', async () => {
-    setVdocSettings(mockOrganization(mock.url, { invoices: true }).vdoc);
-    try {
-      const ledger = memoryLedger();
-      const talentia = Object.assign(new EventTarget(), { state: { status: 'connecting' } });
-      const vdoc = new VdocService({ baseUrl: mock.url, known: memoryKnown(), ledger, owner: () => (talentia.state.requester ? ADA : { key: '', name: '' }) });
-      let reads = 0;
-      vdoc.readInvoices = async () => readOf(++reads * 100);
-      const shown = [];
-      const page = createPayments({ vdoc, service: talentia }, (state) => shown.push([state.status, state.rows && amounts(state.rows)]));
-      const loaded = page.load();
-      while (shown.length < 2) await new Promise((resolve) => { setTimeout(resolve, 1); });
-      talentia.state = { status: 'connected', requester: 'ADA' };
-      talentia.dispatchEvent(new Event('state'));
-      await loaded;
-      assert.deepEqual(shown, [['reading', null], ['ok', [100]], ['ok', [200]]]);
-      assert.deepEqual([ledger.kept.saved.owner, amounts(ledger.kept.saved.years['2026'].rows)], [ADA.key, [200]]);
-    } finally {
-      setVdocSettings(mockOrganization(mock.url).vdoc);
-    }
-  });
-
-  // Talentia, VDoc and one invoices page, together as the app has them: Ada connected, her invoices of 2025 and of this
-  // year saved. `signIn(login, { access })`: who Talentia then names; `at`: what it waits for once it has named them.
-  async function sharedProfile({ vdocSignedIn = true } = {}) {
-    const ledger = memoryLedger();
+  };
+  // VdocService as the app has it, over what this browser keeps: `person`, its owner as owner() gives it. `hold(url)`:
+  // what an answer of VDoc waits for once it is read.
+  function profile({ person = { known: true, names: ['EXAMPLE Ada'], vdocName: '' }, ledger = memoryLedger(), known = memoryKnown(), hold = async () => {}, ...more } = {}) {
     const inner = createCookieFetch().fetch;
-    let session;
-    const talentia = new TalentiaService({
-      baseUrl: mock.url,
-      // The new-PO form names whoever is signed in.
+    const live = { person: { ...person }, confirms: [] };
+    const vdoc = new VdocService({
+      baseUrl: mock.url, known, ledger, owner: () => live.person, ...more,
+      confirm: async (name, { said = false } = {}) => {
+        live.confirms.push(name);
+        if (live.person.names.length && (said || !live.person.vdocName)) live.person = { ...live.person, vdocName: name };
+      },
       fetchImpl: async (url, init) => {
         const res = await inner(url, init);
-        const text = await res.clone().text();
-        if (!/fkDemandeur/.test(text)) return res;
-        return Object.defineProperty(new Response(text.replaceAll('jdoe', session.login), { status: res.status, headers: res.headers }), 'url', { value: res.url });
+        const copy = new Response(await res.text(), { status: res.status, headers: res.headers });
+        await hold(String(url));
+        return copy;
       },
     });
-    const newClient = talentia.newClient.bind(talentia);
-    talentia.newClient = () => {
-      const client = newClient();
-      const opened = client.checkAccess.bind(client);
-      return Object.assign(client, {
-        context: async () => ({ userId: session.id, userName: session.login, company: '999001' }),
-        checkAccess: async (fn) => {
-          if (fn === 'ENRDE') await session.at;
-          return session.access ? opened(fn) : { allowed: false };
-        },
-      });
+    vdoc.retryMs = 1;
+    return { vdoc, live, ledger, known };
+  }
+  // An older year's invoice of `user`, saved on this device; VDoc's table no longer gives it.
+  const older = (user) => {
+    const { scope, table } = mockOrganization(mock.url, { invoices: true }).vdoc.invoices;
+    return {
+      table: JSON.stringify([new URL(mock.url).origin, scope, table]), readAt: 1, ...(user ? { user } : {}),
+      years: { 2001: { at: 1, rows: [{ po: '96001', number: 'OLD-TEST-1', amount: 5, currency: 'EUR', fy: '2001' }] } },
     };
-    const signIn = (login, { access = true, id = login, at } = {}) => {
-      session = { login, access, id, at };
-      return talentia.connect();
-    };
-    const vdoc = new VdocService({
-      baseUrl: mock.url, known: memoryKnown(), ledger, fetchImpl: async () => signInPage(),
-      owner: () => ({ key: accountKey(mock.url, talentia.state.requester), name: talentia.state.requesterLabel || '', person: talentia.persons }),
-    });
-    const live = { signedIn: true, amount: 100, reads: 0 };
-    vdoc.readInvoices = async () => {
-      live.reads += 1;
-      if (!live.signedIn) return vdoc.answer('/vdoc/navigation/sql', {}, 'VDoc invoices');
-      return { ...readOf(live.amount), rows: [invoiceOf(live.amount)] };
-    };
-    assert.deepEqual([(await signIn('ada')).status, talentia.state.requester, talentia.state.message], ['connected', 'ada', '']);
-    vdoc.changed({ user: 'Ada Example' });
-    vdoc.readInvoices = ((read) => async () => {
-      vdoc.readInvoices = read;
-      return { pages: new Map(), rows: [{ ...invoiceOf(25), fy: '2025' }], partial: null };
-    })(vdoc.readInvoices);
-    await vdoc.readPayments({ force: true });
-    await vdoc.readPayments({ force: true });
+  };
+
+  it('gives and saves VDoc\'s invoices only as the owner\'s: who VDoc names, whose data is kept, what is saved (1.100)', () => withInvoices(async () => {
+    const ada = { known: true, names: ['EXAMPLE Ada'], vdocName: '' };
+    // VDoc's name, the owner, whom the saved invoices are of (undefined: none) → what is given, what is saved, the name confirmed.
+    const mine = (saved, all) => ({ given: ['ok', undefined, all], saved: all, name: saved });
+    const alone = (saved) => ({ given: ['ok', true, [100]], saved, name: '' });
+    const theirs = (saved) => ({ given: ['other_user', undefined, null], saved, name: '' });
+    for (const [user, person, saved, expected] of [
+      ['Ada EXAMPLE', ada, undefined, mine('Ada EXAMPLE', [100])],
+      ['Ada EXAMPLE', ada, 'Ada EXAMPLE', mine('Ada EXAMPLE', [5, 100])],
+      ['Ada EXAMPLE', ada, '', mine('Ada EXAMPLE', [5, 100])],
+      // Not as Talentia writes it: the invoices already saved carry it.
+      ['Ada Maria SAMPLE', ada, 'Ada Maria SAMPLE', mine('Ada Maria SAMPLE', [5, 100])],
+      ['Ada Maria SAMPLE', ada, undefined, theirs(null)],
+      ['Bob SAMPLE', ada, 'Ada EXAMPLE', theirs([5])],
+      ['Bob SAMPLE', ada, '', theirs([5])],
+      ['Bob SAMPLE', { ...ada, vdocName: 'Ada EXAMPLE' }, undefined, { ...theirs(null), name: 'Ada EXAMPLE' }],
+      ['', ada, 'Ada EXAMPLE', alone([5])],
+      ['', ada, undefined, alone(null)],
+      // Talentia has not answered yet, or the person has no access to POs: nobody to save them for.
+      ['Bob SAMPLE', { ...ada, known: false }, 'Ada EXAMPLE', alone([5])],
+      ['Bob SAMPLE', { known: false, names: [], vdocName: '' }, undefined, alone(null)],
+      ['Bob SAMPLE', { known: false, names: [], vdocName: '' }, '', alone([5])],
+    ]) {
+      const why = JSON.stringify([user, person, saved]);
+      vdocIs(user, 100);
+      const { vdoc, live, ledger } = profile({ person, ledger: memoryLedger(saved === undefined ? undefined : older(saved)) });
+      const read = await vdoc.readPayments();
+      assert.deepEqual({ given: [read.status, read.unnamed, amounts(read.rows)], saved: ledger.kept.saved ? savedAmounts(ledger) : null, name: live.person.vdocName }, expected, why);
+      if (expected.given[0] === 'other_user') assert.deepEqual(read.i18n, { key: 'vd.otherUser', params: { user } });
+      assert.deepEqual(amounts((await vdoc.savedPayments())?.rows), expected.saved, `${why}: the owner's stay`);
+      if (expected.given[1] || expected.given[0] === 'other_user') assert.equal(ledger.kept.saved?.user ?? null, saved === undefined ? null : saved || null, why);
+    }
+  }));
+
+  it('asks VDoc for a name once per table when its last page did not give it, after the table (1.100)', () => withInvoices(async () => {
+    vdocIs('', 100);
+    const { vdoc } = profile();
+    const from = mock.state.requests.length;
+    await Promise.all([vdoc.readPayments(), vdoc.readPayments()]);
+    await vdoc.readPayments();
+    assert.deepEqual([sqlReads(from), listReads(from)], [1, 1]);
+    assert.ok(vdocRequests(from)[0].path.startsWith('/vdoc/navigation/sql'), 'the table first');
+  }));
+
+  it('somebody else signing in to VDoc\'s own tab: their invoices are nobody\'s, the owner\'s come back with them (1.100)', () => withInvoices(async () => {
+    vdocIs('Ada EXAMPLE', 100);
+    const { vdoc, ledger, known } = profile({ kept: null });
+    await vdoc.refresh({ poNumbers: ['96001'] });
+    assert.deepEqual(amounts((await vdoc.readPayments()).rows), [100]);
+    const before = structuredClone([ledger.kept.saved, known.peek()]);
+    // No page said so before the table came.
+    vdocIs('Bob SAMPLE', 999);
+    find('96001').vdoc = { waitingFor: ['Max POE'] };
+    const read = await vdoc.readPayments({ force: true });
+    assert.deepEqual([read.status, read.rows], ['other_user', undefined]);
+    assert.deepEqual([vdoc.state.status, vdoc.state.okAt], ['other_user', 0]);
+    await vdoc.refresh({ poNumbers: ['96001'], force: true });
+    assert.deepEqual([vdoc.state.status, vdoc.approval('96001').waitingFor], ['other_user', ['Jane ROE']]);
+    for (const read of [await vdoc.details('96001'), await vdoc.poPdf('96001')]) assert.deepEqual([read.status, read.found], ['other_user', false]);
+    assert.deepEqual([ledger.kept.saved, known.peek()], before);
+    // Signed out: his name goes, and nothing of his came.
+    mock.expire('vdoc');
+    assert.equal((await vdoc.readPayments({ force: true })).status, 'signed_out');
+    assert.deepEqual([vdoc.state.user, amounts((await vdoc.savedPayments()).rows), ledger.kept.saved], ['', [100], before[0]]);
+    vdocIs('Ada EXAMPLE', 120);
+    assert.deepEqual(amounts((await vdoc.readPayments({ force: true })).rows), [120]);
+  }));
+
+  it('"This is me" keeps the name VDoc gives, and reads VDoc again (1.100)', () => withInvoices(async () => {
+    vdocIs('Ada Maria SAMPLE', 100);
+    const { vdoc, live, ledger } = profile({ person: { known: true, names: ['EXAMPLE Ada'], vdocName: 'Ada EXAMPLE' } });
+    await vdoc.refresh({ poNumbers: ['96001'] });
+    assert.deepEqual([vdoc.state.status, vdoc.approval('96001')], ['other_user', null]);
+    await vdoc.thatIsMe();
+    assert.equal(live.person.vdocName, 'Ada Maria SAMPLE');
+    await until(() => vdoc.state.status === 'ok');
+    assert.ok(vdoc.approval('96001'));
+    assert.deepEqual([(await vdoc.readPayments()).status, savedAmounts(ledger)], ['ok', [100]]);
+  }));
+
+  it('invoices whose VDoc session ended before they were saved are saved for nobody (1.100)', () => withInvoices(async () => {
+    for (const [name, change, status] of [
+      ['another VDoc user', async (vdoc) => { vdocIs('Bob SAMPLE', 999); await vdoc.answer(vdocListPath(), {}, 'VDoc user'); }, 'other_user'],
+      ['signed out', async (vdoc) => { mock.expire('vdoc'); await assert.rejects(vdoc.answer(vdocListPath(), {}, 'VDoc user')); }, 'signed_out'],
+    ]) {
+      vdocIs('Ada EXAMPLE', 100);
+      const [reached, gate] = [deferred(), deferred()];
+      const ledger = memoryLedger(older('Ada EXAMPLE'));
+      const { vdoc } = profile({ ledger: { ...ledger, update: async (fn) => { reached.finish(); await gate.wait; return ledger.update(fn); } } });
+      const reading = vdoc.readPayments();
+      await reached.wait;
+      await change(vdoc);
+      gate.finish();
+      assert.deepEqual([(await reading).status, savedAmounts(ledger)], [status, [5]], name);
+    }
+  }));
+
+  it('a PO page read as VDoc\'s user changes is neither shown nor remembered (1.100)', async () => {
+    try {
+      vdocIs('Ada EXAMPLE', 100);
+      const [reached, gate] = [deferred(), deferred()];
+      let held = false;
+      const known = memoryKnown({ 96004: { docId: find('96004').docId, state: 'Known', at: Date.now() } });
+      const { vdoc } = profile({ known, hold: async (url) => {
+        if (held || !url.includes('/edit-document/')) return;
+        held = true;
+        reached.finish();
+        await gate.wait;
+      } });
+      await vdoc.answer(vdocListPath(), {}, 'VDoc user');
+      const reading = vdoc.details('96004');
+      await reached.wait;
+      vdocIs('Bob SAMPLE', 999);
+      await vdoc.answer(vdocListPath(), {}, 'VDoc user');
+      gate.finish();
+      const read = await reading;
+      assert.deepEqual([read.status, read.doc, vdoc.approval('96004'), known.peek()['96004'].state], ['other_user', undefined, null, 'Known']);
+    } finally {
+      mock.setScenario({ vdocUser: VDOC_USER });
+    }
+  });
+
+  it('approvals read before VDoc\'s name is known to be the owner\'s last as long as its session, and are not remembered (1.100)', async () => {
+    try {
+      vdocIs('Bob SAMPLE', 100);
+      const { vdoc, live, known } = profile({ person: { known: false, names: ['EXAMPLE Ada'], vdocName: '' } });
+      await vdoc.refresh({ poNumbers: ['96001'] });
+      assert.ok(vdoc.approval('96001'));
+      assert.deepEqual(known.peek(), {});
+      // Talentia answers: it is not him.
+      live.person.known = true;
+      vdoc.look();
+      assert.deepEqual([vdoc.approval('96001'), vdoc.state.status], [null, 'other_user']);
+    } finally {
+      mock.setScenario({ vdocUser: VDOC_USER });
+    }
+  });
+
+  it('two tabs reading the invoices, the first to begin ending last: the later read stays (1.100)', () => withInvoices(async () => {
+    vdocIs('Ada EXAMPLE', 100);
+    const [reached, gate, ledger] = [deferred(), deferred(), memoryLedger()];
+    const one = profile({ ledger, hold: async (url) => { if (url.includes('/navigation/sql')) { reached.finish(); await gate.wait; } } });
+    const slow = one.vdoc.readPayments();
+    await reached.wait;
+    vdocIs('Ada EXAMPLE', 200);
+    await new Promise((resolve) => { setTimeout(resolve, 5); });
+    await profile({ ledger }).vdoc.readPayments();
+    gate.finish();
+    assert.deepEqual([amounts((await slow).rows), savedAmounts(ledger)], [[200], [200]]);
+  }));
+
+  // An invoices page over `vdoc`, with what it showed.
+  function invoicesPage(vdoc, options) {
     const shown = [];
-    const page = createPayments({ vdoc, service: talentia }, ({ status, rows }) => shown.push([status, rows && amounts(rows).sort((a, b) => a - b)]));
-    live.signedIn = vdocSignedIn;
-    await page.load({ force: true });
-    assert.deepEqual(shown.at(-1), [vdocSignedIn ? 'ok' : 'signed_out', [25, 100]], 'Ada\'s');
-    shown.length = 0;
-    live.reads = 0;
-    const until = async (test) => {
-      for (let i = 0; !test() && i < 500; i++) await new Promise((resolve) => { setTimeout(resolve, 2); });
-      // And whatever was still to come.
-      await new Promise((resolve) => { setTimeout(resolve, 20); });
-    };
-    return { ledger, saved: () => ledger.kept.saved, talentia, vdoc, live, page, shown, signIn, until };
+    const page = createPayments({ vdoc }, ({ status, rows }) => shown.push([status, amounts(rows)]), options);
+    return { page, shown };
   }
 
-  it('another person without access to POs: the invoices of the one before are no longer shown nor completed (1.100)', async () => {
-    setVdocSettings(mockOrganization(mock.url, { invoices: true }).vdoc);
-    try {
-      // VDoc signed out: nothing of Ada's, and the page she left open asks to sign in.
-      const out = await sharedProfile({ vdocSignedIn: false });
-      const adas = structuredClone(out.saved());
-      assert.equal((await out.signIn('bob', { access: false })).status, 'no_access');
-      assert.equal(await out.vdoc.savedPayments(), null);
-      await out.until(() => out.shown.at(-1)?.[0] === 'signed_out');
-      assert.deepEqual([out.shown, out.live.reads], [[['reading', null], ['reading', null], ['signed_out', null]], 1]);
-      // What Talentia and VDoc go on telling reads nothing again.
-      out.talentia.setState({ message: '' });
-      out.vdoc.changed();
-      await out.until(() => true);
-      assert.deepEqual([out.shown.length, out.live.reads], [3, 1]);
-      // VDoc's session is still Ada's: Talentia said it is not her.
-      out.vdoc.changed({ user: 'Ada Example' });
-      assert.equal(await out.vdoc.savedPayments(), null);
-      assert.deepEqual(out.saved(), adas);
+  it('invoices VDoc names nobody for: on the page that asks for them only, until its session ends (1.100)', () => withInvoices(async () => {
+    vdocIs('', 100);
+    const { vdoc, ledger } = profile({ ledger: memoryLedger(older('Ada EXAMPLE')) });
+    const [open, budget] = [invoicesPage(vdoc, { unnamed: true }), invoicesPage(vdoc)];
+    await Promise.all([open.page.load(), budget.page.load()]);
+    assert.deepEqual([open.shown, budget.shown], [[['reading', [5]], ['ok', [100]]], [['reading', [5]], ['unnamed', [5]]]]);
+    // Signed out, and somebody else there now: gone at once.
+    open.shown.length = 0;
+    mock.expire('vdoc');
+    await vdoc.refresh({ force: true });
+    await until(() => open.shown.at(-1)?.[0] === 'signed_out');
+    assert.deepEqual(open.shown, [['reading', null], ['reading', [5]], ['signed_out', [5]]]);
+    // Named at last, and the owner: both pages follow by themselves.
+    vdocIs('Ada EXAMPLE', 100);
+    await vdoc.refresh({ force: true });
+    await until(() => [open, budget].every(({ shown }) => shown.at(-1)[0] === 'ok'));
+    assert.deepEqual([open.shown.at(-1), budget.shown.at(-1), savedAmounts(ledger)], [['ok', [5, 100]], ['ok', [5, 100]], [5, 100]]);
+    // Each page read once for it, and reads no more.
+    const count = [open.shown.length, budget.shown.length];
+    vdoc.changed();
+    vdoc.look();
+    await until(() => true);
+    assert.deepEqual([open.shown.length, budget.shown.length], count);
+  }));
 
-      // VDoc answering: this person's own only, kept under their name once VDoc gives it, never under Ada's.
-      const live = await sharedProfile();
-      const before = structuredClone(live.saved());
-      live.live.amount = 200;
-      await live.signIn('bob', { access: false });
-      await live.until(() => live.shown.at(-1)?.[0] === 'ok');
-      assert.deepEqual(live.shown, [['reading', null], ['reading', null], ['ok', [200]]]);
-      assert.deepEqual(live.saved(), before);
-      live.shown.length = 0;
-      live.vdoc.changed({ user: 'Bob Example' });
-      await live.until(() => live.shown.at(-1)?.[0] === 'ok');
-      assert.deepEqual(live.shown.at(-1), ['ok', [200]]);
-      assert.ok(live.shown.every(([, rows]) => !rows || rows.join() === '200'), JSON.stringify(live.shown));
-      assert.deepEqual([live.saved().user, live.saved().owner, Object.keys(live.saved().years)], ['Bob Example', undefined, ['2026']]);
-      // Closed: it follows nobody any more.
-      live.page.stop();
-      live.shown.length = 0;
-      await live.signIn('ada');
-      await live.until(() => true);
-      assert.deepEqual(live.shown, []);
-    } finally {
-      setVdocSettings(mockOrganization(mock.url).vdoc);
-    }
-  });
+  it('an invoices page left open as Talentia says VDoc is somebody else\'s: only the owner\'s saved ones (1.100)', () => withInvoices(async () => {
+    vdocIs('Bob SAMPLE', 999);
+    const { vdoc, live, ledger } = profile({ person: { known: false, names: ['EXAMPLE Ada'], vdocName: '' }, ledger: memoryLedger(older('Ada EXAMPLE')) });
+    const { page, shown } = invoicesPage(vdoc, { unnamed: true });
+    await page.load();
+    assert.deepEqual(shown.at(-1), ['ok', [999]]);
+    live.person.known = true;
+    vdoc.look();
+    await until(() => shown.at(-1)[0] === 'other_user');
+    assert.deepEqual([shown.at(-1), savedAmounts(ledger)], [['other_user', [5]], [5]]);
+    page.stop();
+    shown.length = 0;
+    await vdoc.thatIsMe();
+    await until(() => true);
+    assert.deepEqual(shown, [], 'closed');
+  }));
 
-  it('another person connecting: nothing of the one before from the moment Talentia names them (1.100)', async () => {
-    setVdocSettings(mockOrganization(mock.url, { invoices: true }).vdoc);
-    try {
-      const { talentia, vdoc, live, shown, signIn, saved, until } = await sharedProfile({ vdocSignedIn: false });
-      const form = deferred();
-      // A read of VDoc's list begun for Ada, ending once Bob is named: it does not bring her name back.
-      const list = deferred();
-      vdoc.readList = () => list.wait;
-      vdoc.readTasks = async () => [];
-      const reading = vdoc.read();
-      const connecting = signIn('bob', { at: form.wait });
-      await until(() => talentia.persons === 1);
-      assert.deepEqual([talentia.state.status, talentia.state.requester], ['connecting', '']);
-      assert.equal(await vdoc.savedPayments(), null);
-      list.finish({ ok: true, rows: [], categories: [], user: 'Ada Example' });
-      await reading;
-      assert.equal(vdoc.state.user, '');
-      form.finish();
-      const state = await connecting;
-      assert.deepEqual([state.status, state.requester, state.message], ['connected', 'bob', '']);
-      await until(() => shown.at(-1)?.[0] === 'signed_out');
-      assert.ok(shown.length && shown.every(([, rows]) => rows === null), JSON.stringify(shown));
-      Object.assign(live, { signedIn: true, amount: 200 });
-      assert.deepEqual(amounts((await vdoc.readPayments({ force: true })).rows), [200]);
-      assert.deepEqual([saved().owner, Object.keys(saved().years)], [accountKey(mock.url, 'bob'), ['2026']]);
-    } finally {
-      setVdocSettings(mockOrganization(mock.url).vdoc);
-    }
-  });
-
-  it('the same person signing in again, or losing access, keeps their saved invoices shown, VDoc signed out too (1.100)', async () => {
-    setVdocSettings(mockOrganization(mock.url, { invoices: true }).vdoc);
-    try {
-      const { talentia, vdoc, live, shown, signIn } = await sharedProfile({ vdocSignedIn: false });
-      const still = async (why) => assert.deepEqual(amounts((await vdoc.savedPayments())?.rows ?? []).sort((a, b) => a - b), [25, 100], why);
-      talentia.setState({ status: 'expired' });
-      await still('expired');
-      await signIn('ada', { access: false });
-      await still('no access');
-      // An ID Talentia does not give says nothing.
-      await signIn('ada', { access: false, id: '' });
-      await still('no ID');
-      await signIn('ada', { id: 'ADA' });
-      await still('connected again');
-      assert.deepEqual([talentia.persons, shown, live.reads], [0, [], 0]);
-      // Named again after a read without an ID: another one is still told apart.
-      await signIn('ada', { access: false, id: '' });
-      await signIn('bob', { access: false });
-      assert.equal(await vdoc.savedPayments(), null);
-    } finally {
-      setVdocSettings(mockOrganization(mock.url).vdoc);
-    }
-  });
-
-  it('a page shown before the person is known says so when the read made for them fails, with only their saved invoices (1.100)', async () => {
-    setVdocSettings(mockOrganization(mock.url, { invoices: true }).vdoc);
-    try {
-      const signedInElsewhere = memoryLedger();
-      await Object.assign(new VdocService({ baseUrl: mock.url, known: memoryKnown(), ledger: signedInElsewhere, owner: () => ADA }), { readInvoices: async () => readOf(70) }).readPayments();
-      for (const [ledger, left] of [[memoryLedger(), null], [signedInElsewhere, [70]]]) {
-        const talentia = Object.assign(new EventTarget(), { state: { status: 'connecting' } });
-        const vdoc = new VdocService({
-          baseUrl: mock.url, known: memoryKnown(), ledger, fetchImpl: async () => signInPage(), owner: () => (talentia.state.requester ? ADA : { key: '', name: '' }),
-        });
-        let reads = 0;
-        vdoc.readInvoices = async () => (++reads === 1 ? readOf(100) : vdoc.answer('/vdoc/navigation/sql', {}, 'VDoc invoices'));
-        const shown = [];
-        const page = createPayments({ vdoc, service: talentia }, (state) => shown.push([state.status, state.rows && amounts(state.rows)]));
-        const loaded = page.load();
-        while (shown.length < 2) await new Promise((resolve) => { setTimeout(resolve, 1); });
-        talentia.state = { status: 'connected', requester: 'ADA' };
-        talentia.dispatchEvent(new Event('state'));
-        await loaded;
-        assert.deepEqual(shown, [['reading', null], ['ok', [100]], ['signed_out', left]]);
-      }
-    } finally {
-      setVdocSettings(mockOrganization(mock.url).vdoc);
-    }
-  });
-
-  // One invoices page over a VDoc that answers `res`, waiting for a Talentia that has not said who is there.
-  function waitingPage(res, more = {}) {
-    const talentia = Object.assign(new EventTarget(), { state: { status: 'connecting' } });
+  // One invoices page over a VDoc that answers `res`, once `wait` is over.
+  function waitingPage(res, { wait = null, ...more } = {}) {
     const live = { listeners: 0, reads: 0 };
+    const vdoc = Object.assign(new EventTarget(), {
+      standKey: '', session: 0, savedPayments: async () => null,
+      readPayments: async () => {
+        live.reads += 1;
+        await wait;
+        return res;
+      },
+    });
     for (const [method, n] of [['addEventListener', 1], ['removeEventListener', -1]]) {
-      const own = talentia[method].bind(talentia);
-      talentia[method] = (...args) => {
+      const own = vdoc[method].bind(vdoc);
+      vdoc[method] = (...args) => {
         live.listeners += n;
         own(...args);
       };
     }
-    const vdoc = Object.assign(new EventTarget(), {
-      personChanges: 0, someoneKnown: false, savedPayments: async () => null,
-      readPayments: async () => {
-        live.reads += 1;
-        return res;
-      },
-    });
     const shown = [];
-    const page = createPayments({ vdoc, service: talentia, ...more }, ({ status }) => shown.push(status));
+    const page = createPayments({ vdoc, ...more }, ({ status }) => shown.push(status));
     const settle = () => new Promise((resolve) => { setTimeout(resolve, 5); });
-    return { talentia, vdoc, live, page, shown, settle };
+    return { vdoc, live, page, shown, settle };
   }
 
-  it('closing an invoices page, or reading it again, ends the wait for Talentia of the load before (1.100)', async () => {
-    for (const res of [{ status: 'ok', rows: [], known: false }, { status: 'signed_out' }]) {
-      const { talentia, vdoc, live, page, shown, settle } = waitingPage(res);
-      const usual = live.listeners;
-      const first = page.load();
+  it('closing an invoices page, or reading it again, ends the load before (1.100)', async () => {
+    for (const res of [{ status: 'ok', rows: [] }, { status: 'signed_out' }]) {
+      const gate = deferred();
+      const { vdoc, live, page, shown, settle } = waitingPage(res, { wait: gate.wait });
+      const loads = [page.load(), page.load()];
       await settle();
-      assert.equal(live.listeners, usual + 1);
-      const second = page.load();
-      await settle();
-      assert.equal(live.listeners, usual + 1, 'only the newer load waits');
       page.stop();
       assert.equal(live.listeners, 0);
-      await Promise.all([first, second]);
       const before = [shown.length, live.reads];
-      vdoc.someoneKnown = true;
-      talentia.state = { status: 'connected', requester: 'ADA' };
-      talentia.dispatchEvent(new Event('state'));
+      gate.finish();
+      await Promise.all(loads);
+      vdoc.standKey = 'mine';
+      vdoc.dispatchEvent(new Event('change'));
+      await page.load();
       await settle();
       assert.deepEqual([shown.length, live.reads], before);
     }
@@ -1094,7 +887,7 @@ describe('VdocService', () => {
     };
     find('96004').vdoc = { state: 'Validation Niveau 2 en attente', step: 'Validation Niveau 2', circuit: ['Jane ROE', 'Max POE'], waitingFor: ['Max POE'] };
     const known = memoryKnown({ 96004: { docId: find('96004').docId, state: '', at: Date.now() } });
-    const vdoc = new VdocService({ baseUrl: mock.url, fetchImpl, known });
+    const vdoc = new VdocService({ baseUrl: mock.url, owner, fetchImpl, known });
     await vdoc.refresh({ poNumbers: ['96001', '96004'] });
     assert.deepEqual([vdoc.state.status, mixed], ['ok', 0]);
     assert.deepEqual(vdoc.approval('96001').waitingFor, ['Jane ROE']);
@@ -1108,7 +901,7 @@ describe('VdocService', () => {
       empty--;
       return html(emptyPage(await (await createCookieFetch().fetch(url)).text()));
     });
-    const vdoc = new VdocService({ baseUrl: mock.url, fetchImpl: list.fetchImpl, known: memoryKnown() });
+    const vdoc = new VdocService({ baseUrl: mock.url, owner, fetchImpl: list.fetchImpl, known: memoryKnown() });
     vdoc.retryMs = 0;
     const lists = () => list.seen.asked.filter((u) => u.includes('block=OrdersList')).length;
     await vdoc.refresh({ poNumbers: ['96001'] });
@@ -1123,7 +916,7 @@ describe('VdocService', () => {
     find('96001').vdoc = { waitingFor: [VDOC_USER] };
     let broken = false;
     const tasks = slowFetch(async (url) => (broken && url.includes('block=MyTasks') ? new Response('', { status: 500 }) : null));
-    const vdoc = new VdocService({ baseUrl: mock.url, fetchImpl: tasks.fetchImpl, known: memoryKnown() });
+    const vdoc = new VdocService({ baseUrl: mock.url, owner, fetchImpl: tasks.fetchImpl, known: memoryKnown() });
     await vdoc.refresh({ poNumbers: ['96001'] });
     const task = vdoc.approval('96001').task;
     assert.ok(task?.activityId);
@@ -1144,7 +937,7 @@ describe('VdocService', () => {
       return html(filter.shown ? page : page.replace(/<tr[^<>]*>(?:(?!<\/tr>)[\s\S])*?data-vdp-th[\s\S]*?<\/tr>/g, '').replace(/éléments[^<]*/, ''));
     });
     find('96004').vdoc = { waitingFor: ['Max POE'] };
-    const vdoc = new VdocService({ baseUrl: mock.url, fetchImpl: filtered.fetchImpl, known: memoryKnown() });
+    const vdoc = new VdocService({ baseUrl: mock.url, owner, fetchImpl: filtered.fetchImpl, known: memoryKnown() });
     filter = { shown: 1, count: 1 };
     await vdoc.refresh({ poNumbers: ['96001', '96004'] });
     assert.deepEqual([vdoc.state.status, vdoc.state.partial, vdoc.state.filtered], ['ok', false, false], '"Tous" with every row');
@@ -1165,11 +958,11 @@ describe('VdocService', () => {
   it('reads the list, the tasks and the PO pages one at a time, none after a sign-in answer (1.99)', async () => {
     const known = memoryKnown(followed());
     const open = slowFetch();
-    await new VdocService({ baseUrl: mock.url, fetchImpl: open.fetchImpl, known }).refresh({ poNumbers: Object.keys(followed()) });
+    await new VdocService({ baseUrl: mock.url, owner, fetchImpl: open.fetchImpl, known }).refresh({ poNumbers: Object.keys(followed()) });
     assert.equal(open.seen.pages, 1);
     assert.equal(open.seen.asked.filter((u) => u.includes('/edit-document/')).length, 8);
     const out = slowFetch(async (url) => (url.includes('/edit-document/') ? signInPage() : null));
-    const vdoc = new VdocService({ baseUrl: mock.url, fetchImpl: out.fetchImpl, known: memoryKnown(followed()) });
+    const vdoc = new VdocService({ baseUrl: mock.url, owner, fetchImpl: out.fetchImpl, known: memoryKnown(followed()) });
     await vdoc.refresh({ poNumbers: Object.keys(followed()) });
     assert.equal(vdoc.state.status, 'signed_out');
     assert.equal(out.seen.asked.filter((u) => u.includes('/edit-document/')).length, 1, 'no more after it');
@@ -1191,7 +984,7 @@ describe('VdocService', () => {
     });
     try {
       setVdocSettings(mockOrganization(mock.url, { invoices: true }).vdoc);
-      const other = new VdocService({ baseUrl: mock.url, fetchImpl: slow.fetchImpl, known: memoryKnown(followed()) });
+      const other = new VdocService({ baseUrl: mock.url, owner, fetchImpl: slow.fetchImpl, known: memoryKnown(followed()) });
       const details = await other.details('96002');
       assert.deepEqual([details.found, slow.seen.asked.filter((u) => /edit-document\/700\d/.test(u)).length], [true, 0]);
       await other.refresh({ poNumbers: ['96002'] });
@@ -1223,7 +1016,7 @@ describe('VdocService', () => {
       const page = await (await fetch(`${mock.url}${vdocListPath()}?block=${vdocListBlock()}`)).text();
       return parseVdocOrderList(page).categories.find((c) => c.selected).label;
     };
-    const serviceWith = (watch) => new VdocService({ baseUrl: mock.url, fetchImpl: watch.fetchImpl, known: memoryKnown() });
+    const serviceWith = (watch) => new VdocService({ baseUrl: mock.url, owner, fetchImpl: watch.fetchImpl, known: memoryKnown() });
     const read = async (watch, options = {}) => {
       const vdoc = serviceWith(watch);
       await vdoc.refresh({ poNumbers: PO, ...options });
@@ -1374,7 +1167,7 @@ describe('VdocService', () => {
           if (new URL(url).searchParams.get('block') !== vdocListBlock()) return res;
           return new Response(change(await res.text()), { status: 200 });
         };
-        const vdoc = new VdocService({ baseUrl: mock.url, fetchImpl, known: memoryKnown() });
+        const vdoc = new VdocService({ baseUrl: mock.url, owner, fetchImpl, known: memoryKnown() });
         await vdoc.refresh({ poNumbers: PO });
         assert.deepEqual([vdoc.state.status, vdoc.state.partial, vdoc.approval('96002')], ['ok', true, null]);
         assert.equal(methods.includes('POST'), false);

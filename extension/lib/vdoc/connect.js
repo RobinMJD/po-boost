@@ -6,7 +6,7 @@
 //   - Microsoft waits for the user (one of its pages finished loading and nothing follows): the tab is brought forward
 //     (`shown`), as only the user can answer; every VDoc page then loaded in it is checked again.
 //   - VDoc loads but still refuses, or nothing happens within timeoutMs: more than signing in is needed (`need`:
-//     'refused', 'slow'). The tab stays where it is and PO Boost says so first, with a way to go there (`visit`).
+//     'refused', 'slow', or 'other': signed in there as somebody else). The tab stays where it is and PO Boost says so first, with a way to go there (`visit`).
 // A VDoc page loaded in any other tab while VDoc is not readable also triggers a check.
 // `start()` resolves with true once VDoc answers, false once the user is needed or the tab closed; with `{ wait: true }`
 // it waits for the end: true once VDoc answers, false once the tab is closed.
@@ -86,7 +86,7 @@ export function createVdocConnect({
       const st = await vdoc.refresh({ force: true, always: true });
       if (flow !== f) return;
       if (st.status === 'ok') await end(f, true);
-      else await need(f, 'refused');
+      else await need(f, st.status === 'other_user' ? 'other' : 'refused');
     }).catch((err) => log({ level: 'warn', label: 'vdoc connect', error: String(err?.message || err) }));
     return f.queue;
   }

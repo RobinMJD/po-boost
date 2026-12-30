@@ -3,7 +3,13 @@
 // the orders list's own group link, to show every status for a moment before the user's group is put back (1.100,
 // showGroup). Signed out, VDoc answers its sign-in page (HTTP 200, observed); a redirect or a password field is taken as
 // signed out too. Per PO: its VDoc state, who it waits for, its approvers and the user's own task on it.
-//   state.status: idle | loading | ok | signed_out | unavailable (VDoc answered, but not the expected page) | error
+//   state.status: idle | loading | ok | signed_out | other_user (VDoc is signed in as somebody else) | unavailable (VDoc
+//   answered, but not the expected page) | error
+//
+// Whose what VDoc says is (1.100): PO Boost keeps one person's data (lib/data-owner.js), and VDoc has a sign-in of its
+// own. `session` goes up each time VDoc signs out or its pages name somebody else, and an answer asked for in an earlier
+// one is never used (answer). In a session, VDoc's name is the owner's, somebody else's, or not known yet (stand). Only
+// what was read in a session of the owner's is kept, or joined to what was; somebody else's is never shown.
 import { createTransport, ErrorKind, TalentiaError } from '../talentia/http.js';
 import { parseVdocOrderList, parseVdocDocument, parseVdocTasks, parseVdocInvoices, vdocPoOfInvoice, vdocUser, isVdocSignInPage, vdocGroupSwitch, vdocAnswerHtml } from './parse.js';
 import { parsePaymentRows, mergePayments, savedRows } from './payments.js';
@@ -88,7 +94,7 @@ function withTask(entry, task, user) {
   return { ...entry, task: { activityId: task.activityId, step: task.step, since: task.since }, waitingFor: listed ? entry.waitingFor : [...entry.waitingFor, user] };
 }
 
-const statusOf = (err) => (err?.kind === ErrorKind.SIGNED_OUT ? 'signed_out'
+const statusOf = (err) => (err?.kind === ErrorKind.SIGNED_OUT ? 'signed_out' : err?.otherUser ? 'other_user'
   : [ErrorKind.NETWORK, ErrorKind.TIMEOUT].includes(err?.kind) ? 'error' : 'unavailable');
 
 // Whether a page VDoc showed is this PO's: its number, and its company when both sides give a numeric code
@@ -104,9 +110,8 @@ const isAllGroup = (label) => fold(label) === fold(vdocLabel('list.all'));
 const shownGroup = (list) => (list.ok && list.categories.find((c) => c.selected)?.label) || '';
 
 const unexpectedPage = () => ({ status: 'unavailable', found: false, message: 'VDoc did not show this PO as expected.', i18n: { key: 'err.vdocPo' } });
-// Whether anything tells who an invoice read was made for (accountNow).
-const isKnown = ({ user, owner }) => !!(user || owner);
-const accountChanged = () => new TalentiaError(ErrorKind.PROTOCOL, 'The VDoc account changed while its invoice list was read.', { i18n: { key: 'err.vdocInvoices' } });
+const accountChanged = () => new TalentiaError(ErrorKind.PROTOCOL, 'The VDoc account changed while VDoc was read.', { i18n: { key: 'err.vdocChanged' } });
+const otherUserError = (user) => Object.assign(new TalentiaError(ErrorKind.PROTOCOL, `VDoc is signed in as ${user}.`, { i18n: { key: 'vd.otherUser', params: { user } } }), { otherUser: user });
 const signedOutError = (label) => new TalentiaError(ErrorKind.SIGNED_OUT, 'VDoc signed you out.', { label, i18n: { key: 'err.vdocSignedOut' } });
 
 // The first of the two ways to find a PO that finds it. Neither: the list's own trouble, else the invoice way's (its
@@ -126,12 +131,14 @@ function findEither(listed, invoiced) {
 }
 
 export class VdocService extends EventTarget {
-  // known: { get(): Promise<{ [poNumber]: { docId, state, at } }>, merge(updates) } remembers each PO's VDoc document
-  // (merge only writes the given POs, see pruneKnown). kept: { get(), set(value) } keeps the invoice table for the
-  // browser session (1.95). ledger: { get(), update(change) } keeps the invoices read for their payment (1.98).
-  // owner(): { key, name, person } of the person using PO Boost, as Talentia knows them ('' while unknown); `person` changes
-  // when Talentia names another one, whose account may not be known yet (TalentiaService.persons).
-  constructor({ baseUrl, fetchImpl, log, known, kept = null, ledger = null, owner = () => ({ key: '', name: '' }) } = {}) {
+  // known: { get(): Promise<{ [poNumber]: { docId, state, at } }>, merge(updates, still) } remembers each PO's VDoc document
+  // (merge only writes the given POs, see pruneKnown, and only if `still()` says so as it writes). kept: { get(), set(value) }
+  // keeps the invoice table for the browser session (1.95). ledger: { get(), update(change) } keeps the invoices read for
+  // their payment (1.98).
+  // owner(): { known, names, vdocName } of the person whose data PO Boost keeps: `known`, whether it can be told who that is;
+  // `names`, theirs in Talentia; `vdocName`, theirs in VDoc once confirmed (confirm(name, { said })). `ownerRead`: resolves
+  // once owner() can answer. Told of a change by look().
+  constructor({ baseUrl, fetchImpl, log, known, kept = null, ledger = null, owner = () => ({ known: false, names: [] }), confirm = async () => {}, ownerRead = null } = {}) {
     super();
     this.enabled = !!baseUrl && !!vdocSettings();
     this.http = this.enabled ? createTransport({ baseUrl, fetchImpl, log, name: 'VDoc' }) : null;
@@ -140,6 +147,8 @@ export class VdocService extends EventTarget {
     this.kept = kept;
     this.ledger = ledger;
     this.owner = owner;
+    this.confirm = confirm;
+    this.ownerRead = ownerRead;
     this.state = { status: 'idle', at: 0, okAt: 0, message: '', user: '', categories: [], partial: false, filtered: false, paged: false };
     this.approvals = new Map();
     // The same PO number in another company, as VDoc's list shows it (1.98): number → entries.
@@ -153,14 +162,17 @@ export class VdocService extends EventTarget {
     this.loading = null;
     this.readAt = 0;
     this.invoiceRead = null;
-    this.signOuts = 0;
-    // Changes of person seen, and the last ones known (see who).
-    this.changes = 0;
-    this.lastUser = '';
-    this.lastOwner = '';
-    this.lastPerson = undefined;
-    // The account of the person before, until the one of the person now is known.
-    this.leftOwner = '';
+    this.session = 0;
+    this.signedOut = false;
+    // The requests sent, and the last one whose page named somebody.
+    this.asks = 0;
+    this.namedAsk = 0;
+    // The name the invoices kept on this device were read under, and what stand() last said (look).
+    this.savedName = '';
+    this.lastStand = '';
+    this.starting = null;
+    // The approvals read while VDoc's name was not known to be the owner's, with their session: shown in it only.
+    this.unsure = new WeakMap();
     // Document pages being read (shared by the callers), and the last read of each.
     this.docReads = new Map();
     this.lastDocs = new Map();
@@ -183,28 +195,126 @@ export class VdocService extends EventTarget {
   }
 
   isMe(name) {
-    return samePerson(name, this.who().user);
+    return this.stand() !== 'other' && samePerson(name, this.state.user);
   }
 
-  // The person using PO Boost now, as far as known: VDoc's name for them, and Talentia's account and name. A change of
-  // either to another one is counted, even while that one's account is not known (`person`; without it, an account no longer
-  // given). VDoc's name is forgotten when its session ends (answer), and here when it was the name known before.
-  who() {
-    const { key: owner, name, person } = this.owner();
-    const left = !!this.lastOwner && owner !== this.lastOwner && (!!owner || person === undefined);
-    if (left || (this.lastPerson !== undefined && person !== this.lastPerson)) {
-      this.changes++;
-      this.leftOwner = this.lastOwner || this.leftOwner;
-      this.lastOwner = '';
-      if (!this.lastUser || samePerson(this.lastUser, this.state.user)) this.state = { ...this.state, user: '' };
-    }
-    if (owner) this.leftOwner = '';
-    this.lastPerson = person;
+  // Who VDoc's session is of: 'mine', the owner; 'other', somebody else; 'unknown', no page named anyone yet, or whose
+  // data this browser keeps is not known.
+  stand() {
     const { user } = this.state;
-    if (user && this.lastUser && !samePerson(user, this.lastUser)) this.changes++;
-    this.lastOwner = owner || this.lastOwner;
-    this.lastUser = user || this.lastUser;
-    return { user, owner, name };
+    if (!user) return 'unknown';
+    const { known, names = [], vdocName = '' } = this.owner();
+    if ([vdocName, ...names, this.savedName].some((name) => samePerson(name, user))) return 'mine';
+    return known ? 'other' : 'unknown';
+  }
+
+  get confirmed() {
+    return this.stand() === 'mine';
+  }
+
+  // Changes when what a page shows is to be read again: '' while not known.
+  get standKey() {
+    const stand = this.stand();
+    return stand === 'unknown' ? '' : stand === 'other' ? `other ${this.state.user}` : stand;
+  }
+
+  // Whose the data kept here is, looked up before anything is asked.
+  ready() {
+    this.starting ||= (async () => {
+      await this.ownerRead;
+      if (!this.owner().vdocName) this.savedName = String((await this.savedTable())?.user || '');
+    })().catch(() => {});
+    return this.starting;
+  }
+
+  // Another session of VDoc: signed out, or somebody else.
+  newSession(user) {
+    this.session++;
+    this.state = { ...this.state, user };
+    this.docReads.clear();
+    this.lastDocs.clear();
+    this.lastTasks.clear();
+  }
+
+  // A page answered to request `ask` names `user`.
+  named(user, ask) {
+    const before = this.state.user;
+    this.namedAsk = Math.max(this.namedAsk, ask);
+    if (before && !samePerson(before, user)) this.newSession(user);
+    else this.state = { ...this.state, user };
+    if (user !== before) this.look();
+    // The invoices read before this page are known to be the owner's from here on.
+    const data = this.invoiceRead;
+    const source = vdocInvoices();
+    if (data?.done && !data.own && data.key === this.invoicesKey(source) && this.isOwners(data.session, ask > data.ask)) this.keepInvoices(source, data);
+  }
+
+  // VDoc's name, its session or whose data this browser keeps may have changed: what is shown follows.
+  look() {
+    const stand = this.stand();
+    for (const [po, entry] of this.approvals) if (this.isDropped(entry, stand)) this.approvals.delete(po);
+    for (const [po, twins] of this.twins) this.twins.set(po, twins.filter((entry) => !this.isDropped(entry, stand)));
+    const { user } = this.state;
+    if (stand === 'mine' && !this.owner().vdocName) Promise.resolve(this.confirm(user)).catch(() => {});
+    const [key, before] = [this.standKey, this.lastStand];
+    if (key === before) return;
+    this.lastStand = key;
+    const { status } = this.state;
+    if (stand === 'other' && status !== 'loading') {
+      const err = otherUserError(user);
+      this.changed({ status: 'other_user', okAt: 0, at: Date.now(), message: err.message, i18n: err.i18n });
+      return;
+    }
+    const again = (status === 'other_user' && stand !== 'other') || (status === 'ok' && stand === 'mine' && !before);
+    this.changed(status === 'other_user' && again ? { status: 'idle', message: '', i18n: null } : null);
+    if (again) this.refresh({ force: true }).catch(() => {});
+  }
+
+  isDropped(entry, stand) {
+    const session = this.unsure.get(entry);
+    return session !== undefined && (session !== this.session || stand === 'other');
+  }
+
+  // The user says the name VDoc gives is theirs: a name spelled another way, or changed.
+  async thatIsMe() {
+    if (this.stand() !== 'other') return;
+    await this.confirm(this.state.user, { said: true });
+    this.look();
+  }
+
+  // Runs `read` for whom VDoc's session is of: never answers with what was read in a session that ended meanwhile (read
+  // once more then), nor with somebody else's.
+  async inSession(read) {
+    await this.ready();
+    for (let tries = 0; ; tries++) {
+      const { session } = this;
+      let result = null;
+      let failed = null;
+      try {
+        result = await read(session);
+      } catch (err) {
+        failed = err;
+      }
+      if (this.session !== session && this.signedOut) throw failed?.kind === ErrorKind.SIGNED_OUT ? failed : signedOutError('VDoc');
+      if (this.stand() === 'other') throw otherUserError(this.state.user);
+      if (this.session === session) { if (failed) throw failed; return result; }
+      if (tries) throw accountChanged();
+    }
+  }
+
+  // Whether `session` still is VDoc's, and not somebody else's: checked before anything is shown.
+  isStill(session) {
+    return session === this.session && this.stand() !== 'other';
+  }
+
+  // Whether what was read in `session` is the owner's to keep: `named`, whether VDoc named somebody with it.
+  isOwners(session, named) {
+    return !!named && session === this.session && this.stand() === 'mine';
+  }
+
+  async remember(updates, session, named) {
+    const still = () => this.isOwners(session, named);
+    if (still() && Object.keys(updates).length) await this.known.merge(updates, still).catch(() => {});
   }
 
   documentUrl(docId) {
@@ -272,140 +382,166 @@ export class VdocService extends EventTarget {
 
   async read() {
     const startedAt = Date.now();
-    const began = this.accountNow();
     this.changed({ status: 'loading' });
     try {
-      const list = await this.readList();
-      if (!list.ok) {
-        throw new TalentiaError(ErrorKind.PROTOCOL, `VDoc did not show "${list.title || 'its order list'}" as expected.`, {
-          i18n: list.title ? { key: 'err.vdocPage', params: { title: list.title } } : { key: 'err.vdocList' },
-        });
-      }
-      this.listRows = list.rows;
-      this.dispatchEvent(new CustomEvent('listed'));
-      // The user's open tasks: an extra fact, never required (the list and the documents say where each PO is).
-      const tasks = await this.readTasks().catch((err) => {
-        if (err?.kind === ErrorKind.SIGNED_OUT) throw err;
-        return null;
-      });
-      const user = list.user || this.who().user;
-      const known = await this.known.get().catch(() => ({}));
-      const updates = {};
-      const remember = (po, entry) => { known[po] = entry; updates[po] = entry; };
-      const next = new Map();
-      // The same number in several companies: the row of the document remembered for it, else the last; the others apart.
-      const rows = new Map();
-      for (const row of list.rows) {
-        const now = rows.get(row.poNumber);
-        if (!now || !now.docId || now.docId !== known[row.poNumber]?.docId || now.company === row.company) rows.set(row.poNumber, row);
-      }
-      const twins = new Map();
-      for (const row of list.rows) {
-        if (rows.get(row.poNumber).company !== row.company) twins.set(row.poNumber, [...(twins.get(row.poNumber) || []), fromRow(row, null)]);
-      }
-      for (const row of rows.values()) {
-        let k = known[row.poNumber];
-        // Remembered for another company's PO of the same number: its step and circuit are not this one's.
-        if (k?.company && companyCode(row.company) && k.company !== companyCode(row.company)) k = null;
-        next.set(row.poNumber, fromRow(row, k));
-        if (row.docId && (k?.docId !== row.docId || k.state !== row.state || !(Date.now() - (Number(k.at) || 0) < RECALL_MS))) {
-          remember(row.poNumber, { ...k, docId: row.docId, state: row.state, company: companyCode(row.company), at: Date.now() });
-        }
-      }
-      // A task names its PO's document: an asked PO the list does not show can be followed through it.
-      for (const task of tasks || []) {
-        const po = task.poNumber;
-        if (po && this.asked.has(po) && !rows.has(po) && known[po]?.docId !== task.docId) remember(po, { ...known[po], docId: task.docId, state: '', at: Date.now() });
-      }
-      // Pages to read, in the order last asked: listed POs whose row changed (their step and approval circuit), and
-      // POs VDoc does not list now (when it shows one group only). Never a PO already sent to its supplier. The least
-      // recently read first (1.93.1): beyond MAX_DOCUMENTS, the others have their turn at the next read.
-      const docs = [...new Set([...this.lastAsked, ...this.asked])].filter((po) => {
-        const k = known[po];
-        if (!/^\d+$/.test(String(k?.docId ?? '')) || isFinalVdocState(rows.get(po)?.state ?? k.state)) return false;
-        return !rows.has(po) || k.rowKey !== rowKey(rows.get(po)) || !Array.isArray(k.approvers);
-      }).sort((a, b) => (Number(known[a].docAt) || 0) - (Number(known[b].docAt) || 0));
-      for (const po of docs.slice(0, MAX_DOCUMENTS)) {
-        remember(po, { ...known[po], docAt: Date.now() });
-        // One the user opened since this read began is not read again.
-        const recent = this.lastDocs.get(String(known[po].docId));
-        const doc = recent?.at > startedAt ? recent.doc : await this.readDocument(known[po].docId).catch((err) => {
-          if (err?.kind === ErrorKind.SIGNED_OUT) throw err;
-          return null;
-        });
-        if (!doc?.ok || doc.poNumber !== po) continue;
-        const row = rows.get(po);
-        if (row) {
-          next.set(po, { ...next.get(po), step: doc.step, approvers: doc.approvers });
-          remember(po, { ...known[po], step: doc.step, approvers: doc.approvers, rowKey: rowKey(row), at: Date.now() });
-        } else {
-          next.set(po, fromDocument(doc, known[po].docId, this.approvals.get(po)?.directReport));
-          remember(po, { ...known[po], state: doc.state, step: doc.step, approvers: doc.approvers, at: Date.now() });
-        }
-      }
-      if (Object.keys(updates).length) await this.known.merge(updates).catch(() => {});
-      // A filter set in VDoc's own list, which VDoc keeps for the session, shows fewer rows than the selected group counts.
-      const selected = list.categories.find((c) => c.selected);
-      const filtered = !!selected && selected.count > (list.range ? list.range.total : list.shown);
-      const all = !!selected && isAllGroup(selected.label);
-      const hidden = !all && list.categories.some((c) => !c.selected && !isAllGroup(c.label) && c.count > 0);
-      // VDoc shows as many rows as the user set it to: the next ones are not read.
-      const paged = !!list.range && (list.range.from > 1 || list.range.to < list.range.total);
-      const partial = filtered || hidden || paged;
-      // From here to the new approvals without waiting: a PO page read meanwhile (details) is not dropped.
-      const taskOf = new Map((tasks || []).map((t) => [t.docId, t]));
-      // A page read before stays while it is not read again, and so does what a list said of a PO that a partial one no
-      // longer shows, unless the task it was read with is done.
-      for (const [po, prev] of this.approvals) {
-        if (!next.has(po) && (prev.source === 'document' || (partial && prev.source === 'list')) && this.asked.has(po) && !isFinalVdocState(known[po]?.state)
-          && (!prev.task || !tasks || taskOf.has(String(prev.docId)))) next.set(po, { ...prev, source: 'document' });
-      }
-      // A tasks list VDoc did not show keeps the tasks last read, on the POs that have not moved since.
-      const taskFor = (entry) => {
-        const id = String(entry.docId);
-        if (!tasks) {
-          const last = this.lastTasks.get(id);
-          return last?.key === rowKey(entry) ? last.task : undefined;
-        }
-        const task = taskOf.get(id);
-        if (task) this.lastTasks.set(id, { task, key: rowKey(entry) });
-        else this.lastTasks.delete(id);
-        return task;
-      };
-      for (const [po, entry] of next) next.set(po, withTask(entry, taskFor(entry), user));
-      for (const [po, others] of twins) twins.set(po, others.map((entry) => withTask(entry, taskFor(entry), user)));
-      // A final PO that is not listed shows its last known state.
-      for (const po of this.asked) {
-        if (!next.has(po) && isFinalVdocState(known[po]?.state)) {
-          next.set(po, {
-            poNumber: po, docId: known[po].docId, company: known[po].company || '', state: known[po].state, step: '', waitingFor: [], directReport: '',
-            approvers: known[po].approvers || [], source: 'known', at: known[po].at,
-          });
-        }
-      }
-      this.approvals = next;
-      this.twins = twins;
-      this.readAt = Date.now();
-      this.changed({ status: 'ok', at: Date.now(), okAt: Date.now(), message: '', ...(this.changedSince(began) ? {} : { user }), categories: list.categories, partial, filtered, paged });
+      await this.inSession((session) => this.readApprovals(session, startedAt));
     } catch (err) {
       this.readAt = startedAt;
       const status = statusOf(err);
-      // Signed out: what was read before is not shown as the current user's counts.
-      this.changed({ status, message: err?.message || String(err), i18n: err?.i18n || null, at: Date.now(), ...(status === 'signed_out' ? { okAt: 0 } : {}) });
+      // Signed out, or as somebody else: what was read before is not shown as the current user's counts.
+      this.changed({ status, message: err?.message || String(err), i18n: err?.i18n || null, at: Date.now(), ...(['signed_out', 'other_user'].includes(status) ? { okAt: 0 } : {}) });
     } finally {
       this.listRows = null;
     }
   }
 
-  // One request to VDoc; its sign-in page, a redirect or a sign-in form means signed out.
+  async readApprovals(session, startedAt) {
+    const list = await this.readList();
+    if (!list.ok) {
+      throw new TalentiaError(ErrorKind.PROTOCOL, `VDoc did not show "${list.title || 'its order list'}" as expected.`, {
+        i18n: list.title ? { key: 'err.vdocPage', params: { title: list.title } } : { key: 'err.vdocList' },
+      });
+    }
+    this.listRows = list.rows;
+    this.dispatchEvent(new CustomEvent('listed'));
+    // The user's open tasks: an extra fact, never required (the list and the documents say where each PO is).
+    const tasks = await this.readTasks().catch((err) => {
+      if (err?.kind === ErrorKind.SIGNED_OUT) throw err;
+      return null;
+    });
+    if (!this.isStill(session)) return;
+    const { user } = this.state;
+    // What is remembered of each PO is the owner's: joined to their own reads only.
+    const own = this.isOwners(session, list.user);
+    const known = own ? await this.known.get().catch(() => ({})) : {};
+    const updates = {};
+    const remember = (po, entry) => { known[po] = entry; updates[po] = entry; };
+    const next = new Map();
+    // The same number in several companies: the row of the document remembered for it, else the last; the others apart.
+    const rows = new Map();
+    for (const row of list.rows) {
+      const now = rows.get(row.poNumber);
+      if (!now || !now.docId || now.docId !== known[row.poNumber]?.docId || now.company === row.company) rows.set(row.poNumber, row);
+    }
+    const twins = new Map();
+    for (const row of list.rows) {
+      if (rows.get(row.poNumber).company !== row.company) twins.set(row.poNumber, [...(twins.get(row.poNumber) || []), fromRow(row, null)]);
+    }
+    for (const row of rows.values()) {
+      let k = known[row.poNumber];
+      // Remembered for another company's PO of the same number: its step and circuit are not this one's.
+      if (k?.company && companyCode(row.company) && k.company !== companyCode(row.company)) k = null;
+      next.set(row.poNumber, fromRow(row, k));
+      if (row.docId && (k?.docId !== row.docId || k.state !== row.state || !(Date.now() - (Number(k.at) || 0) < RECALL_MS))) {
+        remember(row.poNumber, { ...k, docId: row.docId, state: row.state, company: companyCode(row.company), at: Date.now() });
+      }
+    }
+    // A task names its PO's document: an asked PO the list does not show can be followed through it.
+    for (const task of tasks || []) {
+      const po = task.poNumber;
+      if (po && this.asked.has(po) && !rows.has(po) && known[po]?.docId !== task.docId) remember(po, { ...known[po], docId: task.docId, state: '', at: Date.now() });
+    }
+    // Pages to read, in the order last asked: listed POs whose row changed (their step and approval circuit), and
+    // POs VDoc does not list now (when it shows one group only). Never a PO already sent to its supplier. The least
+    // recently read first (1.93.1): beyond MAX_DOCUMENTS, the others have their turn at the next read.
+    const docs = [...new Set([...this.lastAsked, ...this.asked])].filter((po) => {
+      const k = known[po];
+      if (!/^\d+$/.test(String(k?.docId ?? '')) || isFinalVdocState(rows.get(po)?.state ?? k.state)) return false;
+      return !rows.has(po) || k.rowKey !== rowKey(rows.get(po)) || !Array.isArray(k.approvers);
+    }).sort((a, b) => (Number(known[a].docAt) || 0) - (Number(known[b].docAt) || 0));
+    for (const po of docs.slice(0, MAX_DOCUMENTS)) {
+      remember(po, { ...known[po], docAt: Date.now() });
+      // One the user opened since this read began is not read again.
+      const recent = this.lastDocs.get(String(known[po].docId));
+      const doc = recent?.at > startedAt ? recent.doc : await this.readDocument(known[po].docId).catch((err) => {
+        if (err?.kind === ErrorKind.SIGNED_OUT) throw err;
+        return null;
+      });
+      if (!doc?.ok || doc.poNumber !== po) continue;
+      const row = rows.get(po);
+      if (row) {
+        next.set(po, { ...next.get(po), step: doc.step, approvers: doc.approvers });
+        remember(po, { ...known[po], step: doc.step, approvers: doc.approvers, rowKey: rowKey(row), at: Date.now() });
+      } else {
+        next.set(po, fromDocument(doc, known[po].docId, this.approvals.get(po)?.directReport));
+        remember(po, { ...known[po], state: doc.state, step: doc.step, approvers: doc.approvers, at: Date.now() });
+      }
+    }
+    await this.remember(updates, session, list.user);
+    if (!this.isStill(session)) return;
+    // A filter set in VDoc's own list, which VDoc keeps for the session, shows fewer rows than the selected group counts.
+    const selected = list.categories.find((c) => c.selected);
+    const filtered = !!selected && selected.count > (list.range ? list.range.total : list.shown);
+    const all = !!selected && isAllGroup(selected.label);
+    const hidden = !all && list.categories.some((c) => !c.selected && !isAllGroup(c.label) && c.count > 0);
+    // VDoc shows as many rows as the user set it to: the next ones are not read.
+    const paged = !!list.range && (list.range.from > 1 || list.range.to < list.range.total);
+    const partial = filtered || hidden || paged;
+    // From here to the new approvals without waiting: a PO page read meanwhile (details) is not dropped.
+    const taskOf = new Map((tasks || []).map((t) => [t.docId, t]));
+    // A page read before stays while it is not read again, and so does what a list said of a PO that a partial one no
+    // longer shows, unless the task it was read with is done.
+    const sure = new Set();
+    for (const [po, prev] of this.approvals) {
+      const unsure = this.unsure.has(prev);
+      if (unsure && own) continue;
+      if (!next.has(po) && (prev.source === 'document' || (partial && prev.source === 'list')) && this.asked.has(po) && !isFinalVdocState(known[po]?.state)
+        && (!prev.task || !tasks || taskOf.has(String(prev.docId)))) {
+        next.set(po, { ...prev, source: 'document' });
+        if (!unsure) sure.add(po);
+      }
+    }
+    // A tasks list VDoc did not show keeps the tasks last read, on the POs that have not moved since.
+    const taskFor = (entry) => {
+      const id = String(entry.docId);
+      if (!tasks) {
+        const last = this.lastTasks.get(id);
+        return last?.key === rowKey(entry) ? last.task : undefined;
+      }
+      const task = taskOf.get(id);
+      if (task) this.lastTasks.set(id, { task, key: rowKey(entry) });
+      else this.lastTasks.delete(id);
+      return task;
+    };
+    for (const [po, entry] of next) next.set(po, withTask(entry, taskFor(entry), user));
+    for (const [po, others] of twins) twins.set(po, others.map((entry) => withTask(entry, taskFor(entry), user)));
+    // A final PO that is not listed shows its last known state.
+    for (const po of this.asked) {
+      if (!next.has(po) && isFinalVdocState(known[po]?.state)) {
+        next.set(po, {
+          poNumber: po, docId: known[po].docId, company: known[po].company || '', state: known[po].state, step: '', waitingFor: [], directReport: '',
+          approvers: known[po].approvers || [], source: 'known', at: known[po].at,
+        });
+      }
+    }
+    if (!this.isOwners(session, list.user)) {
+      for (const [po, entry] of next) if (!sure.has(po)) this.unsure.set(entry, session);
+      for (const entry of [...twins.values()].flat()) this.unsure.set(entry, session);
+    }
+    this.approvals = next;
+    this.twins = twins;
+    this.readAt = Date.now();
+    this.changed({ status: 'ok', at: Date.now(), okAt: Date.now(), message: '', categories: list.categories, partial, filtered, paged });
+  }
+
+  // One request to VDoc; its sign-in page, a redirect or a sign-in form means signed out. The one place that learns who
+  // VDoc is signed in as. An answer that comes once VDoc's session is another one is not used.
   async answer(path, options, label) {
+    await this.ready();
+    const { session } = this;
+    const ask = ++this.asks;
     const res = await this.http.request(path, { label, timeoutMs: 20000, redirect: 'manual', ...options });
-    if (res.redirect || isVdocSignInPage(res.text) || /<input\b[^<>]*type="password"/i.test(res.text)) {
-      this.signOuts++;
-      this.state = { ...this.state, user: '' };
+    const signedOut = res.redirect || isVdocSignInPage(res.text) || /<input\b[^<>]*type="password"/i.test(res.text);
+    if (session !== this.session) throw signedOut || this.signedOut ? signedOutError(label) : accountChanged();
+    this.signedOut = !!signedOut;
+    if (signedOut) {
+      this.newSession('');
+      this.look();
       throw signedOutError(label);
     }
     if (!res.ok) throw new TalentiaError(ErrorKind.SERVER, `VDoc answered HTTP ${res.status} (${label}).`, { status: res.status, i18n: { key: 'err.vdocHttp', params: { code: res.status, label } } });
+    const user = options?.accept === 'json' ? '' : vdocUser(res.text);
+    if (user) this.named(user, ask);
     return res.text;
   }
 
@@ -508,7 +644,7 @@ export class VdocService extends EventTarget {
         const doc = parseVdocDocument(html);
         this.lastDocs.set(id, { doc, at: Date.now() });
         return doc;
-      }).finally(() => this.docReads.delete(id));
+      }).finally(() => { if (this.docReads.get(id) === reading) this.docReads.delete(id); });
       this.docReads.set(id, reading);
     }
     return reading;
@@ -519,29 +655,27 @@ export class VdocService extends EventTarget {
   // `taskUrl`: the user's own task on it, as the last read found it (null without one).
   async details(poNumber, { company = '' } = {}) {
     if (!this.enabled) return { status: 'disabled', found: false };
-    const po = String(poNumber);
-    let page;
-    try {
-      page = await this.findPage(po, company);
-    } catch (err) {
-      return this.failure(err);
-    }
-    if (!page.found) return page;
+    return this.inSession((session) => this.readDetails(String(poNumber), company, session)).catch((err) => this.failure(err));
+  }
+
+  async readDetails(po, company, session) {
+    const page = await this.findPage(po, company, session);
+    if (!page.found || !this.isStill(session)) return page;
     const { doc, docId } = page;
-    const began = this.accountNow();
     // Who it waits for: VDoc's own list column when it describes this same state, else the approver of the step.
     const listed = this.approval(po, company);
     const fromList = listed?.source === 'list' && listed.state === doc.state && listed.waitingFor.length > 0;
     // The user's task as the last read found it, while the PO is still in the state it was found in.
     const task = listed?.docId === docId && listed.state === doc.state ? listed.task : null;
     const entry = withTask({ ...fromDocument(doc, docId, listed?.directReport), waitingFor: fromList ? listed.waitingFor : waitingFromDocument(doc), source: fromList ? 'list' : 'document' },
-      task, this.who().user || doc.user);
+      task, this.state.user);
+    if (!this.isOwners(session, doc.user)) this.unsure.set(entry, session);
     const other = this.approvals.get(po);
     this.approvals.set(po, entry);
     this.twins.set(po, [...(this.twins.get(po) || []), ...(other?.company && entry.company && other.company !== entry.company ? [other] : [])].filter((a) => a.docId !== docId));
     const prev = (await this.known.get().catch(() => ({})))[po];
-    await this.known.merge({ [po]: { ...prev, docId, company: entry.company, state: doc.state, step: doc.step, approvers: doc.approvers, at: Date.now() } }).catch(() => {});
-    this.changed(doc.user && !this.who().user && !this.changedSince(began) ? { user: doc.user } : null);
+    await this.remember({ [po]: { ...prev, docId, company: entry.company, state: doc.state, step: doc.step, approvers: doc.approvers, at: Date.now() } }, session, doc.user);
+    this.changed();
     return {
       status: 'ok', found: true, docId, doc, url: this.documentUrl(docId), taskUrl: this.taskUrl(entry.task, docId),
       pdfUrl: doc.pdf ? this.fileUrl(doc.pdf.key) : null, waitingFor: entry.waitingFor,
@@ -554,23 +688,22 @@ export class VdocService extends EventTarget {
     if (!this.canRead) return { status: 'disabled' };
     const po = String(poNumber);
     if (!/^\d+$/.test(po)) return { status: 'not_found' };
-    let page;
-    try {
-      page = await this.findPage(po, company, { always: true });
-    } catch (err) {
-      return this.failure(err);
-    }
+    return this.inSession((session) => this.readPoPdf(po, company, session)).catch((err) => this.failure(err));
+  }
+
+  async readPoPdf(po, company, session) {
+    const page = await this.findPage(po, company, session, { always: true });
     if (!page.found) return page.status === 'ok' ? { status: 'not_found', partial: !!page.partial, filtered: !!page.filtered, paged: !!page.paged, invoices: !!page.invoices } : page;
     const { doc, docId } = page;
     const prev = (await this.known.get().catch(() => ({})))[po];
-    await this.known.merge({ [po]: { ...(prev?.docId === docId ? prev : null), docId, company: companyCode(doc.details?.company), state: doc.state, at: Date.now() } }).catch(() => {});
+    await this.remember({ [po]: { ...(prev?.docId === docId ? prev : null), docId, company: companyCode(doc.details?.company), state: doc.state, at: Date.now() } }, session, doc.user);
     const url = doc.pdf ? this.fileUrl(doc.pdf.key) : null;
     return url ? { status: 'ok', url, name: doc.pdf.name, unsure: !!doc.pdf.unsure } : { status: 'no_pdf' };
   }
 
   failure(err) {
     const status = statusOf(err);
-    if (status === 'signed_out') this.changed({ status, okAt: 0, message: err.message, i18n: err.i18n || null, at: Date.now() });
+    if (['signed_out', 'other_user'].includes(status)) this.changed({ status, okAt: 0, message: err.message, i18n: err.i18n || null, at: Date.now() });
     return { status, found: false, message: err?.message || String(err), i18n: err?.i18n || null };
   }
 
@@ -583,7 +716,7 @@ export class VdocService extends EventTarget {
   // or, when the organization names the invoices table (1.95), through one of its invoices (the table read meanwhile,
   // the pages in turn). A remembered one that turns out to be another's is forgotten and looked for again.
   //   { status: 'ok', found: true, docId, doc } | { status, found: false, partial?, invoices?, message? }
-  async findPage(po, company, { always = false } = {}) {
+  async findPage(po, company, session, { always = false } = {}) {
     const remembered = await this.docIdOf(po, company);
     if (remembered) {
       // Asked from here on; a PO never asked is looked for by a read of its own (1.64.1: asked first, the read would have
@@ -592,8 +725,8 @@ export class VdocService extends EventTarget {
       const doc = await this.readDocument(remembered, { first: true });
       if (isPageOf(doc, po, company)) return { status: 'ok', found: true, docId: remembered, doc };
       if (!doc?.ok) return unexpectedPage();
-      this.approvals.delete(po);
-      await this.known.merge({ [po]: null }).catch(() => {});
+      if (this.isStill(session)) this.approvals.delete(po);
+      await this.remember({ [po]: null }, session, doc.user);
     }
     const listed = this.findInList(po, company, { always, remembered });
     return vdocInvoices() ? findEither(listed, this.findByInvoice(po, company)) : listed;
@@ -641,97 +774,75 @@ export class VdocService extends EventTarget {
     });
   }
 
-  // The invoices table (null without it in the organization settings): invoice page paths by PO number (`pages`) and,
-  // with the payment columns, its invoices (`rows`, 1.98). One read shared by the callers, kept INVOICES_MS for the
-  // browser session (a short one a minute), never for another person; one begun with nobody known is shared only while
-  // nobody is; a failed one is not kept. `force`: read it now. `account`: who it was read for (accountNow).
+  invoicesKey(source) {
+    return JSON.stringify([this.origin, source]);
+  }
+
+  // The invoices table (null without it in the organization settings): { pages, rows, partial, at, own }, the invoice page
+  // paths by PO number and, with the payment columns, its invoices (1.98). One read shared by the callers, kept INVOICES_MS
+  // for the browser session (a short one a minute) and never into another session of VDoc; a failed one is not kept.
+  // `force`: read it now. `own`: known to be the owner's.
   invoiceData({ force = false } = {}) {
     const source = vdocInvoices();
     if (!source) return Promise.resolve(null);
-    const key = JSON.stringify([this.origin, source]);
+    const key = this.invoicesKey(source);
     const last = this.invoiceRead;
-    const account = this.accountNow();
-    if (last?.key === key && !this.changedSince(last.account) && isKnown(last.account) === isKnown(account)
-      && (!last.done || (!force && Date.now() - last.at < invoicesKeptMs(last.partial)))) return last.data;
-    const entry = { key, at: Date.now(), account, data: null, done: false, partial: null };
-    entry.data = this.loadInvoices(source, entry, force).then((data) => {
-      Object.assign(entry, { done: true, partial: data.partial });
-      return data;
-    }, (err) => {
+    if (last?.key === key && last.session === this.session
+      && (!last.done || (!force && Date.now() - last.at < invoicesKeptMs(last.partial)))) return last.read;
+    const entry = { key, session: this.session, at: Date.now(), ask: 0, pages: null, rows: null, partial: null, own: false, done: false, naming: null, keeping: null };
+    entry.read = this.loadInvoices(source, entry, force).then(() => Object.assign(entry, { done: true }), (err) => {
       if (this.invoiceRead === entry) this.invoiceRead = null;
       throw err;
     });
     this.invoiceRead = entry;
-    return entry.data;
-  }
-
-  invoiceTable() {
-    return this.invoiceData().then((data) => data?.pages ?? null);
-  }
-
-  get someoneKnown() {
-    return isKnown(this.accountNow());
-  }
-
-  // Who a read is made for: VDoc's name and Talentia's account, '' when not known, and what tells since whether that
-  // changed.
-  accountNow() {
-    const { user, owner } = this.who();
-    return { user, owner, changes: this.changes, signOuts: this.signOuts };
-  }
-
-  // Goes up when somebody else is seen: a page that shows invoices drops them then.
-  get personChanges() {
-    return this.accountNow().changes;
-  }
-
-  // Whether VDoc signed out, or somebody else was seen, since. A name or an account only known since is no change.
-  changedSince(account) {
-    const now = this.accountNow();
-    return now.signOuts !== account.signOuts || now.changes !== account.changes;
+    return entry.read;
   }
 
   async loadInvoices(source, entry, force) {
+    // Only the owner's are kept (keepInvoices).
     const kept = !force && this.kept ? await this.kept.get().catch(() => null) : null;
-    const now = this.accountNow();
-    const tied = kept && this.tie(kept);
-    if (kept?.key === entry.key && Date.now() - kept.at < invoicesKeptMs(kept.partial) && Array.isArray(kept.pages)
-      && (tied === 'mine' || (tied === 'unknown' && !isKnown(now)))) {
-      Object.assign(entry, { at: kept.at, account: now });
-      return { pages: new Map(kept.pages), rows: kept.rows || null, partial: kept.partial || null, at: kept.at, account: now };
+    if (kept?.key === entry.key && Date.now() - kept.at < invoicesKeptMs(kept.partial) && Array.isArray(kept.pages)) {
+      Object.assign(entry, { at: kept.at, pages: new Map(kept.pages), rows: kept.rows || null, partial: kept.partial || null, own: true });
+      return;
     }
-    // Read again, once, when the account changes while it is read: what came is not the new one's.
-    for (let tries = 0; ; tries++) {
-      entry.account = this.accountNow();
-      entry.at = Date.now();
-      const read = await this.readInvoices(source);
-      if (!this.changedSince(entry.account)) return this.keepInvoices(source, entry, read);
-      if (tries) throw accountChanged();
-    }
+    entry.at = Date.now();
+    Object.assign(entry, await this.readInvoices(source));
+    entry.ask = this.asks;
   }
 
-  // Kept as the invoices of the person known when their read began. With nobody known then, whoever is known since may
-  // not be the one they were read for: kept as nobody's for the browser session only.
-  async keepInvoices(source, { key, at, account }, { pages, rows, partial }) {
-    const now = this.accountNow();
-    const [user, owner] = isKnown(account) ? [account.user || now.user, account.owner || now.owner] : ['', ''];
-    if (this.kept) await this.kept.set({ key, at, user, owner, pages: [...pages], rows, partial }).catch(() => {});
-    // A list that did not give all its rows never replaces what was read before.
-    if (rows && this.ledger && !partial && isKnown(account)) {
+  // Has VDoc say who is signed in, unless a page asked for after request `since` did.
+  askName(since) {
+    return inTurn(() => (this.namedAsk > since ? null : this.readPage(vdocListPath(), { block: vdocListBlock() }, 'VDoc user')), { first: true });
+  }
+
+  // The invoices are JSON and name nobody, and VDoc's own tab may have changed person since its last page: a table is the
+  // owner's once a page asked for after it came names them. Asked for once per table; without a name, it stays nobody's.
+  async nameInvoices(data) {
+    const isNamed = () => this.isOwners(data.session, this.namedAsk > data.ask);
+    if (data.own || isNamed()) return;
+    data.naming ||= this.askName(data.ask).catch((err) => {
+      if (err?.kind === ErrorKind.SIGNED_OUT) throw err;
+    });
+    await data.naming;
+  }
+
+  // Kept as the owner's, once: for the browser session and, with their payment, on this device.
+  keepInvoices(source, data) {
+    const still = () => this.isOwners(data.session, this.namedAsk > data.ask);
+    data.keeping ||= (async () => {
+      const { key, at, rows, partial } = data;
+      const { user } = this.state;
+      if (this.kept) await this.kept.set({ key, at, user, pages: [...data.pages], rows, partial }).catch(() => {});
+      // A list that did not give all its rows never replaces what was read before.
+      if (!rows || !this.ledger || partial) return;
+      const table = this.paymentsTable(source);
       await this.ledger.update((saved) => {
-        // Checked again here: the account may have changed while this waited its turn.
-        if (this.changedSince(account)) return saved;
-        const table = this.paymentsTable(source);
-        const tied = saved ? this.tie(saved) : 'unknown';
-        // Never mixed with another's, and nothing written over what can't be told apart yet, nor over a later read.
-        if (tied === 'unsure' || (tied === 'mine' && saved.table === table && saved.readAt > at)) return saved;
-        const base = tied === 'other' ? null : saved;
-        const by = owner || base?.owner;
-        const name = user || base?.user;
-        return { ...mergePayments(base, rows, at, table), ...(name ? { user: name } : {}), ...(by ? { owner: by } : {}) };
+        // Checked again here: the session may have ended while this waited its turn. Nothing over a later read.
+        if (!still() || (saved?.table === table && saved.readAt > at)) return saved;
+        return { ...mergePayments(saved, rows, at, table), user };
       }).catch(() => {});
-    }
-    return { pages, rows, partial, at, account };
+    })();
+    return data.keeping;
   }
 
   // A table that gives fewer rows than it has is read once more, after a moment and in its turn; the fuller answer is
@@ -761,23 +872,7 @@ export class VdocService extends EventTarget {
     return JSON.stringify([this.origin, scope, table]);
   }
 
-  // How invoices saved with VDoc's `user` and Talentia's `owner` relate to the person using PO Boost now: 'mine',
-  // 'other' (one of the two is another's, whatever the other says), 'unsure' (can't be told yet) or 'unknown' (saved
-  // with neither, by 1.98 or 1.99). A browser profile can be shared. Those saved with neither are not shown by
-  // themselves, only with a read that works; they are then assumed to be of the person who reads, and kept as theirs:
-  // nothing can prove it, and VDoc no longer gives their older years.
-  tie(saved) {
-    const { user, owner, name } = this.who();
-    if (saved?.owner && owner && saved.owner !== owner) return 'other';
-    // Of the person before, the account now not known yet: never shown, even when VDoc's session is still theirs.
-    if (saved?.owner && saved.owner === this.leftOwner && !(saved.user && user && !samePerson(saved.user, user))) return 'unsure';
-    if (saved?.user && user) return samePerson(saved.user, user) ? 'mine' : 'other';
-    if (saved?.owner && owner) return 'mine';
-    if (saved?.user) return samePerson(saved.user, name) ? 'mine' : 'unsure';
-    return saved?.owner ? 'unsure' : 'unknown';
-  }
-
-  // The invoices kept on this device for the settings' table, whoever read them.
+  // The invoices kept on this device for the settings' table.
   async savedTable() {
     const source = vdocInvoices();
     if (!source?.payments || !this.ledger) return null;
@@ -785,39 +880,40 @@ export class VdocService extends EventTarget {
     return saved?.table === this.paymentsTable(source) ? saved : null;
   }
 
-  // The invoices read before, kept on this device: { readAt, rows } (see savedRows), or null. Only the person's own.
-  // No request to VDoc.
+  // The owner's invoices read before, kept on this device: { readAt, rows } (see savedRows), or null. No request to VDoc.
+  // Those saved without a name by 1.98 or 1.99 are the owner's too (lib/data-owner.js).
   async savedPayments() {
     const saved = await this.savedTable();
-    return saved && this.tie(saved) === 'mine' ? { readAt: saved.readAt, rows: savedRows(saved) } : null;
+    return saved ? { readAt: saved.readAt, rows: savedRows(saved) } : null;
   }
 
   // The invoices with their payment (1.98), read now unless read in the last INVOICES_MS (`force`: read now):
-  //   { status: 'ok', readAt, rows, partial? } | { status: 'signed_out' | 'unavailable' | 'error' | 'disabled', message?, i18n? }
-  // `partial` ({ got, total }): the table did not give all its rows. `known`: read for a person known when it began.
+  //   { status: 'ok', readAt, rows, partial?, unnamed? } | { status: 'signed_out' | 'other_user' | 'unavailable' | 'error' | 'disabled', message?, i18n? }
+  // `partial` ({ got, total }): the table did not give all its rows. `unnamed`: VDoc did not say they are the owner's: the
+  // rows of the table alone, never kept, and only for as long as `session` is VDoc's.
   async readPayments({ force = false } = {}) {
     const source = vdocInvoices();
     if (!source?.payments || !this.canRead) return { status: 'disabled' };
-    let data;
-    let saved;
-    try {
-      // Checked last, once everything was waited for: read again, once, when the account changed since the read began.
-      for (let tries = 0; ; tries++) {
-        data = await this.invoiceData({ force: force || tries > 0 });
-        if (!data?.rows) throw new TalentiaError(ErrorKind.PROTOCOL, 'VDoc’s invoice list lacks the payment columns.', { i18n: { key: 'err.vdocPayments' } });
-        saved = await this.savedTable();
-        if (!this.changedSince(data.account)) break;
-        if (tries) throw accountChanged();
-      }
-    } catch (err) {
-      return this.failure(err);
+    return this.inSession((session) => this.readTable(source, session, force)).catch((err) => this.failure(err));
+  }
+
+  async readTable(source, session, force) {
+    // Somebody else at VDoc's last page: asked again first, as the owner may have signed in since.
+    if (this.stand() === 'other') {
+      await this.askName(this.asks);
+      if (!this.isStill(session)) return null;
     }
-    const known = isKnown(data.account);
-    const tied = saved && this.tie(saved);
+    const data = await this.invoiceData({ force });
+    if (!data?.rows) throw new TalentiaError(ErrorKind.PROTOCOL, 'VDoc’s invoice list lacks the payment columns.', { i18n: { key: 'err.vdocPayments' } });
+    await this.nameInvoices(data);
+    if (!this.isStill(session)) return null;
+    const own = data.own || this.isOwners(data.session, this.namedAsk > data.ask);
+    if (own && !data.own) await this.keepInvoices(source, data);
+    const saved = own ? await this.savedTable() : null;
     // Read later by another tab.
-    if (tied === 'mine' && saved.readAt > data.at) return { status: 'ok', known, readAt: saved.readAt, rows: savedRows(saved) };
-    const merged = mergePayments(tied === 'mine' || tied === 'unknown' ? saved : null, data.rows, data.at, this.paymentsTable(source), { partial: !!data.partial });
-    return { status: 'ok', known, readAt: merged.readAt, rows: savedRows(merged), ...(data.partial ? { partial: data.partial } : {}) };
+    if (saved?.readAt > data.at) return { status: 'ok', readAt: saved.readAt, rows: savedRows(saved) };
+    const merged = mergePayments(saved, data.rows, data.at, this.paymentsTable(source), { partial: !!data.partial });
+    return { status: 'ok', readAt: merged.readAt, rows: savedRows(merged), ...(data.partial ? { partial: data.partial } : {}), ...(own ? {} : { unnamed: true, session }) };
   }
 
   invoiceUrl(path) {
@@ -828,12 +924,14 @@ export class VdocService extends EventTarget {
   // to none; null when no invoice of it is known. The table's first, then those read before (with the payment columns):
   // a new fiscal year's table no longer has last year's. Stops once VDoc answered anyone with its sign-in page.
   async findByInvoice(po, company) {
-    const signOuts = this.signOuts;
-    const goOn = () => { if (this.signOuts !== signOuts) throw signedOutError('VDoc invoice page'); };
-    const listed = (await this.invoiceTable())?.get(po) || [];
-    // Only the way to a page, read and checked in this session: another's saved rows are left out.
-    const saved = await this.savedTable();
-    const before = (saved && this.tie(saved) !== 'other' ? savedRows(saved) : []).filter((r) => r.po === po && r.path).map((r) => r.path);
+    const { session } = this;
+    const goOn = () => {
+      if (this.session !== session) throw this.signedOut ? signedOutError('VDoc invoice page') : accountChanged();
+    };
+    const data = await this.invoiceData();
+    const listed = data?.pages.get(po) || [];
+    // Only the way to a page, read and checked in this session.
+    const before = ((await this.savedPayments())?.rows || []).filter((r) => r.po === po && r.path).map((r) => r.path);
     const paths = [...new Set([...listed, ...before])];
     const tried = new Set();
     for (const path of paths.slice(0, MAX_INVOICE_PAGES)) {

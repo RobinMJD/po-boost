@@ -62,13 +62,26 @@ export async function checkOwner({ userId, name = '', allowed = null }, { origin
     }
     const next = {};
     if (todo === 'set') {
-      // VDoc's name confirmed before Talentia gave an ID stays the person's; another Talentia's owner takes theirs away.
-      const vdocName = !personId(owner?.userId) && owner?.vdocName ? { vdocName: owner.vdocName } : {};
-      next[dataOwner] = { origin, userId: personId(userId), name: said, at, ...vdocName };
+      next[dataOwner] = { origin, userId: personId(userId), name: said, at };
     } else if (said && owner && said !== owner.name && todo !== 'none') next[dataOwner] = { ...owner, name: said };
     if (isLocked(lock) && (todo === 'set' || todo === 'unlock')) next[dataLock] = { generation: lock.generation, locked: false, at };
     if (Object.keys(next).length) await area.set(next);
     return true;
+  });
+}
+
+// The owner's name in VDoc, kept once: the first that is known to be theirs, or the one the user says is (`said`).
+// Resolves to the owner as stored then.
+export async function confirmVdocName(name, { origin, said = false }) {
+  const { dataOwner, dataLock } = store.KEYS;
+  return store.alone(async (area) => {
+    const stored = await area.get([dataOwner, dataLock]);
+    const owner = stored[dataOwner];
+    if (!personId(owner?.userId) || owner.origin !== origin || isLocked(stored[dataLock])) return owner ?? null;
+    if (!name || owner.vdocName === name || (owner.vdocName && !said)) return owner;
+    const next = { ...owner, vdocName: name };
+    await area.set({ [dataOwner]: next });
+    return next;
   });
 }
 

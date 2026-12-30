@@ -893,7 +893,7 @@ export function renderSettings(ctx, root) {
     const v = ctx.vdoc;
     if (!v?.enabled) return t('st.vdocOff');
     const st = v.state?.status;
-    return st === 'ok' ? t('vd.connected') : st === 'loading' ? t('vd.chipLoading') : st === 'signed_out' ? t('vd.chipSignedOut') : st === 'idle' ? '—' : t('vd.chipError');
+    return st === 'ok' ? t('vd.connected') : st === 'loading' ? t('vd.chipLoading') : st === 'signed_out' ? t('vd.chipSignedOut') : st === 'other_user' ? t('vd.chipOtherUser') : st === 'idle' ? '—' : t('vd.chipError');
   }
 
   async function runDiagnostics() {

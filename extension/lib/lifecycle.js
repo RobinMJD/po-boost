@@ -103,7 +103,7 @@ export function approvalLevels(approval, { approved = false, history = null } = 
 }
 
 const vdocNote = (vdoc) => ({
-  signed_out: { key: 'lc.note.vdocSignedOut' }, loading: { key: 'lc.note.vdocLoading' }, idle: { key: 'lc.note.vdocLoading' },
+  signed_out: { key: 'lc.note.vdocSignedOut' }, other_user: { key: 'lc.note.vdocOtherUser' }, loading: { key: 'lc.note.vdocLoading' }, idle: { key: 'lc.note.vdocLoading' },
   unavailable: { key: 'lc.note.vdocError' }, error: { key: 'lc.note.vdocError' }, ok: { key: 'lc.note.notInVdoc' },
 }[vdoc] || null);
 

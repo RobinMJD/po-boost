@@ -27,7 +27,7 @@ export function renderInvoices(ctx, root) {
   const asked = ctx.routeParams?.get('tab') || recall('invoices.tab', 'check');
   let tab = tabs.includes(asked) ? asked : tabs[0];
   const ready = paymentsReady(ctx);
-  const payments = ready ? createPayments(ctx, () => render()) : null;
+  const payments = ready ? createPayments(ctx, () => render(), { unnamed: true }) : null;
   const page = h('div', { class: 'invoices', 'data-testid': 'invoices' });
   root.append(page);
   const render = () => keepFocus(page, draw);

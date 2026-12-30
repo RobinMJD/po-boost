@@ -11,7 +11,7 @@ import { draftTotal, cloneAsNewDraft, lineReference } from '../lib/model.js';
 import * as store from '../lib/store.js';
 import { lifeOf, lifecycleTimeline, phaseChip, phaseText, poBoostTag, whenText, vdocActionUrl, noteText } from '../ui/lifecycle.js';
 import { monthBox } from '../ui/receipt-months.js';
-import { budgetView } from '../ui/approval.js';
+import { budgetView, otherUserButtons } from '../ui/approval.js';
 import { budgetLineBlock } from '../ui/budget-link.js';
 import { paceCard, lineMeter } from '../ui/pace.js';
 import { wholePct } from '../lib/pace.js';
@@ -150,7 +150,7 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
   const onVdocChange = () => {
     if (!modal.open) return;
     // Signed in meanwhile (in the tab Connect opened, or in VDoc itself): read again. Otherwise show what VDoc says now.
-    if (vdoc?.status === 'signed_out' && ctx.vdoc.state.status === 'ok') loadVdoc();
+    if (['signed_out', 'other_user'].includes(vdoc?.status) && ctx.vdoc.state.status === 'ok') loadVdoc();
     else renderProgress();
   };
   const onBudgets = () => { if (modal.open) budgetLine?.refresh(); };
@@ -769,6 +769,9 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
     } else if (vdoc?.status === 'signed_out') {
       status = 'signed_out';
       node = notice('warn', 'lock', t('vd.signedOutShort'), '', connectBtn, retryBtn);
+    } else if (vdoc?.status === 'other_user') {
+      status = 'other_user';
+      node = notice('warn', 'alert', errorText(vdoc), '', ...otherUserButtons(ctx));
     } else if (vdoc?.status === 'ok') {
       status = 'not_found';
       // A colleague's PO: VDoc's list holds the orders the user took part in, so looking again will not find it (1.49).

@@ -12,6 +12,7 @@ import { h, icon } from './dom.js';
 import { busyClick } from './components.js';
 import { openExternal } from './open.js';
 import { connectVdoc } from './po-pdf.js';
+import { otherUserButtons } from './approval.js';
 
 // VDoc can be read and the organization settings name the payment columns.
 export const paymentsReady = (ctx) => !!(ctx.vdoc?.canRead && vdocInvoices()?.payments);
@@ -64,88 +65,57 @@ export function coverageText({ rows, readAt }) {
   return t('pay.coverage.each', { list: years.map((year, i) => t('pay.coverage.year', { year, at: each[i] })).join('; ') });
 }
 
-// Resolves once Talentia says who the user is, or that it won't, or `signal` ends the wait.
-function talentiaKnown(service, signal) {
-  return new Promise((resolve) => {
-    const settled = () => signal.aborted || !!service?.state?.requester || !['idle', 'connecting'].includes(service?.state?.status);
-    if (!service?.addEventListener || settled()) return resolve();
-    const check = () => {
-      if (!settled()) return;
-      service.removeEventListener('state', check);
-      signal.removeEventListener('abort', check);
-      resolve();
-    };
-    service.addEventListener('state', check);
-    signal.addEventListener('abort', check);
-  });
-}
-
 // The invoices for one page: what was read before at once, then VDoc's table (its kept copy when recent; `force` reads
-// it again). `onChange(state)`: { status: 'reading' | 'ok' | 'signed_out' | …, rows, readAt }. When Talentia or VDoc names
-// another person, what was shown goes at once and is read again for them (1.100). After `stop()`, nothing is read nor told,
-// even by a sign-in that ends later.
-export function createPayments(ctx, onChange) {
+// it again). `onChange(state)`: { status: 'reading' | 'ok' | 'unnamed' | 'signed_out' | 'other_user' | …, rows, readAt }.
+// What VDoc did not say is the owner's (lib/vdoc/service.js readPayments) is shown on a page that asks for it (`unnamed`),
+// for as long as VDoc's session lasts; elsewhere the ones read before stay ('unnamed'). Read again once VDoc's name is the
+// owner's, or no longer is (1.100). After `stop()`, nothing is read nor told, even by a sign-in that ends later.
+export function createPayments(ctx, onChange, { unnamed = false } = {}) {
   let state = { status: 'reading', rows: null, readAt: null };
   let run = 0;
   let stopped = false;
-  // The load under way: a newer one, or `stop()`, ends its wait.
-  let loading = null;
-  let person = ctx.vdoc.personChanges;
+  let reading = false;
+  // Whom VDoc's session was of at the last read, and the session of the rows shown when they are nobody's.
+  let key = '';
+  let session = null;
   const set = (next) => {
     state = next;
     onChange(state);
   };
-  const rowsOf = (saved) => ({ rows: saved?.rows ?? null, readAt: saved?.readAt ?? null });
-  const failedOf = ({ status, message, i18n }) => ({ status, message, i18n });
-  // A read that failed, with the saved ones: looked up again, as they are shown only when they are known to be this
-  // user's, which may be told since. Resolves to whether nothing more is to come: there are some, or another load began.
-  async function showFailed(mine, res) {
-    const now = await ctx.vdoc.savedPayments();
-    if (mine !== run) return true;
-    set({ ...failedOf(res), ...rowsOf(now) });
-    return !!now;
-  }
   async function load({ force = false } = {}) {
     if (stopped) return;
     const mine = ++run;
-    loading?.abort();
-    loading = new AbortController();
-    const { signal } = loading;
-    person = ctx.vdoc.personChanges;
-    const saved = await ctx.vdoc.savedPayments();
+    reading = true;
+    if (session !== null) {
+      session = null;
+      set({ status: 'reading', rows: null, readAt: null });
+    }
+    const showSaved = async (next) => {
+      const saved = await ctx.vdoc.savedPayments();
+      if (mine === run) set({ ...next, rows: saved?.rows ?? null, readAt: saved?.readAt ?? null });
+    };
+    await showSaved({ status: 'reading' });
     if (mine !== run) return;
-    set({ status: 'reading', ...rowsOf(saved) });
     const res = await ctx.vdoc.readPayments({ force });
     if (mine !== run) return;
-    if (res.status === 'ok') {
+    key = ctx.vdoc.standKey;
+    if (res.status === 'ok' && (unnamed || !res.unnamed)) {
+      if (res.unnamed) session = res.session;
       set(res);
-      if (res.known) return;
-      // Read before anyone was known, so kept for nobody: read again for the person Talentia names, once it does.
-      await talentiaKnown(ctx.service, signal);
-      if (mine !== run || !ctx.vdoc.someoneKnown) return;
-      const again = await ctx.vdoc.readPayments();
-      if (mine !== run) return;
-      if (again.status === 'ok') set(again);
-      else await showFailed(mine, again);
-      return;
-    }
-    if (await showFailed(mine, res)) return;
-    await talentiaKnown(ctx.service, signal);
+    } else await showSaved({ status: res.status === 'ok' ? 'unnamed' : res.status, message: res.message, i18n: res.i18n });
     if (mine !== run) return;
-    const later = await ctx.vdoc.savedPayments();
-    if (mine === run && later) set({ ...failedOf(res), ...rowsOf(later) });
+    reading = false;
+    follow();
+  }
+  function follow() {
+    if (stopped || reading || !run) return;
+    const now = ctx.vdoc.standKey;
+    if ((now && now !== key) || (session !== null && session !== ctx.vdoc.session)) load();
   }
   async function connect() {
     if (await connectVdoc(ctx)) await load({ force: true });
   }
-  const onPerson = () => {
-    if (!run || ctx.vdoc.personChanges === person) return;
-    person = ctx.vdoc.personChanges;
-    set({ status: 'reading', rows: null, readAt: null });
-    load();
-  };
-  const told = [[ctx.service, 'state'], [ctx.vdoc, 'change']];
-  for (const [from, type] of told) from?.addEventListener?.(type, onPerson);
+  ctx.vdoc.addEventListener?.('change', follow);
   return {
     get state() { return state; },
     load,
@@ -153,8 +123,7 @@ export function createPayments(ctx, onChange) {
     stop() {
       stopped = true;
       run += 1;
-      loading?.abort();
-      for (const [from, type] of told) from?.removeEventListener?.(type, onPerson);
+      ctx.vdoc.removeEventListener?.('change', follow);
     },
   };
 }
@@ -242,12 +211,17 @@ export function paymentsStatus(ctx, payments) {
     const covered = h('div', { class: 'pay-status muted', 'data-testid': 'pay-coverage' }, h('span', null, coverageText(state)),
       h('button', { type: 'button', class: 'btn ghost sm no-print', 'data-testid': 'pay-refresh', onclick: busyClick(() => payments.load({ force: true })) },
         icon('refresh', { size: 14 }), t('pay.readAgain')));
-    if (!state.partial) return covered;
-    return h('div', null, h('div', { class: 'banner warn', role: 'status', 'data-testid': 'pay-partial' }, icon('alert'),
-      h('div', { class: 'grow' }, t('pay.partial', state.partial))), covered);
+    if (!state.partial && !state.unnamed) return covered;
+    const note = (testId, text) => h('div', { class: 'banner warn', role: 'status', 'data-testid': testId }, icon('alert'), h('div', { class: 'grow' }, text));
+    return h('div', null, state.unnamed ? note('pay-unnamed', t('pay.unnamed.shown')) : null, state.partial ? note('pay-partial', t('pay.partial', state.partial)) : null, covered);
+  }
+  if (state.status === 'other_user') {
+    return h('div', { class: 'banner warn pay-banner', role: 'status', 'data-testid': 'pay-other-user' }, icon('alert'),
+      h('div', { class: 'grow' }, errorText(state), has ? ` ${t('pay.savedCopy', { coverage: coverageText(state) })}` : ''),
+      h('div', { class: 'head-actions no-print' }, ...otherUserButtons(ctx, { connect: () => payments.connect() })));
   }
   const signedOut = state.status === 'signed_out';
-  const why = signedOut ? t('vd.signedOutShort') : errorText(state);
+  const why = signedOut ? t('vd.signedOutShort') : state.status === 'unnamed' ? t('pay.unnamed') : errorText(state);
   return h('div', { class: `banner ${signedOut ? 'info' : 'warn'} pay-banner`, role: 'status', 'data-testid': signedOut ? 'pay-signed-out' : 'pay-failed' },
     icon(signedOut ? 'lock' : 'alert'),
     h('div', { class: 'grow' }, why, has ? ` ${t('pay.savedCopy', { coverage: coverageText(state) })}` : ''),

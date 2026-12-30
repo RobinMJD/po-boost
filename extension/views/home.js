@@ -4,6 +4,7 @@ import { autoReceived } from '../lib/auto-receipt.js';
 import { busyClick, dataWait } from '../ui/components.js';
 import { connectBanner, connectText } from '../ui/connect-note.js';
 import { t, tn, getLanguage } from '../lib/i18n.js';
+import { VDOC_FAILED } from '../lib/vdoc/settings.js';
 import * as store from '../lib/store.js';
 import { GROUPS, visiblePages, hrefOf, isOn, viewOf, pageOn } from '../lib/features.js';
 import { openDrafts } from '../lib/model.js';
@@ -183,7 +184,7 @@ export function renderHome(ctx, root) {
       : []));
     // Counts Talentia's lists (or VDoc) will give: while connecting or reading them.
     const coming = connected || st === 'connecting';
-    const vdocComing = coming && !!ctx.vdoc?.enabled && !['signed_out', 'unavailable', 'error'].includes(ctx.vdoc.state.status);
+    const vdocComing = coming && !!ctx.vdoc?.enabled && !VDOC_FAILED.includes(ctx.vdoc.state.status);
     tiles.replaceChildren(...[
       tile({ id: 'drafts', iconName: 'edit', count: drafts, label: t('hm.drafts'), sub: t('hm.draftsSub'), href: hrefOf('orders', { stage: 'drafts' }), tone: 'info' }),
       isOn(ctx.settings, 'approvals') ? tile({ id: 'you', iconName: 'zap', count: you, label: t('hm.you'), sub: t('hm.youSub'), href: hrefOf('orders', { stage: 'approval', filter: 'you' }), tone: 'you', coming: vdocComing }) : null,
