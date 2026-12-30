@@ -7,25 +7,30 @@ import { followGeneration } from './lib/data-owner.js';
 import { GENERATION, KEYS, MARK_KEYS, SAID_KEY, adoptMark, markOf } from './lib/store.js';
 
 // The data as this tab opens, read once: what the address may say and which page opens are decided from it, and that page
-// works for this data only, or starts again from here. The demo has its own. Null: the storage does not answer (the
-// application says so).
+// works for this data only, or starts again from here. Null: the demo, which has its own.
 async function openingMark() {
   if (ORG?.demo) return null;
-  try {
-    const kept = await globalThis.chrome.storage.local.get(MARK_KEYS);
-    const other = followGeneration(kept[GENERATION], { keep: [SAID_KEY] });
-    // Another person started with theirs (lib/start-fresh.js leaves the lock there, open): this tab's address may name
-    // someone of the last person's. Home then.
-    if (other && kept[KEYS.dataLock]) globalThis.history.replaceState(null, '', globalThis.location.pathname);
-    return markOf(kept);
-  } catch {
-    return null;
-  }
+  const kept = await globalThis.chrome.storage.local.get(MARK_KEYS);
+  const other = followGeneration(kept[GENERATION], { keep: [SAID_KEY] });
+  // Another person started with theirs (lib/start-fresh.js leaves the lock there, open): this tab's address may name
+  // someone of the last person's. Home then.
+  if (other && kept[KEYS.dataLock]) globalThis.history.replaceState(null, '', globalThis.location.pathname);
+  return markOf(kept);
 }
 
 await markInstall();
-const mark = await openingMark();
-if (ORG && !mark?.locked) {
+let mark = null;
+let unread = null;
+try {
+  mark = await openingMark();
+} catch (err) {
+  unread = err;
+}
+if (ORG && unread) {
+  // Whose data this is, and whether it is locked, is not known: the application must not even load, as it follows and
+  // synchronizes from there.
+  (await import('./views/data-unread.js')).showReadFailure(unread);
+} else if (ORG && !mark?.locked) {
   if (mark) adoptMark(mark);
   await import('./app.js');
 } else {

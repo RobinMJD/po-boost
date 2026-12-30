@@ -16,6 +16,7 @@ import { h, icon, logo, clear } from '../ui/dom.js';
 import { toast, busyClick, confirmDialog } from '../ui/components.js';
 import { contactButton } from '../ui/org-links.js';
 import { drawSignInHelp } from '../ui/signin-help.js';
+import { showReadFailure } from './data-unread.js';
 
 const { KEYS, PAGE_GENERATION_KEY } = store;
 
@@ -42,7 +43,13 @@ export async function renderLocked(mark) {
     if (!isLocked(lock)) leave();
   });
   // Listened to first: what changed since boot.js read it is in this read, or told.
-  const kept = await local.get([...store.MARK_KEYS, KEYS.settings]);
+  let kept;
+  try {
+    kept = await local.get([...store.MARK_KEYS, KEYS.settings]);
+  } catch (err) {
+    showReadFailure(err);
+    return;
+  }
   const now = store.markOf(kept);
   if (leaving || !now.locked || now.data !== mark.data || now.lock !== mark.lock) {
     if (!leaving) leave();

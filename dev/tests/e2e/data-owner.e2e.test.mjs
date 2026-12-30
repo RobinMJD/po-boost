@@ -354,3 +354,66 @@ test('the data deleted for another person while a tab opens, on the application 
     await w.close();
   }
 });
+
+test('the data kept cannot be read as a tab opens, on the application or on the locked page: said, with Reload, the application not even loaded, and nothing deleted elsewhere comes back', { timeout: 180000 }, async () => {
+  const w = await opened();
+  try {
+    const { app, context, extId } = w;
+    await firstUse(app);
+    // window.name: which read of the opening mark fails, once ('boot': the first; 'locked': the locked page's own).
+    await app.addInitScript(() => {
+      const failing = globalThis.name;
+      if (!failing || !globalThis.chrome?.storage?.local) return;
+      globalThis.name = '';
+      const { local } = chrome.storage;
+      const get = local.get.bind(local);
+      const set = local.set.bind(local);
+      let failed = false;
+      globalThis.saved = 0;
+      local.get = (keys, ...rest) => {
+        if (failed || !Array.isArray(keys) || !keys.includes('dataLock') || keys.includes('settings') !== (failing === 'locked')) return get(keys, ...rest);
+        failed = true;
+        return Promise.reject(new Error('made-up read failure'));
+      };
+      local.set = (...args) => { globalThis.saved += 1; return set(...args); };
+    });
+    const other = await context.newPage();
+    await other.goto(`chrome-extension://${extId}/popup.html`);
+    const unread = async (failing) => {
+      await app.evaluate((name) => { globalThis.name = name; }, failing);
+      await app.reload();
+      await id(app, 'data-unread').waitFor({ timeout: 10000 });
+      const loaded = await app.evaluate(() => performance.getEntriesByType('resource').map((r) => new URL(r.name).pathname));
+      assert.equal(loaded.includes('/app.js'), false, 'the application is not loaded');
+      assert.equal(await app.evaluate(() => globalThis.saved), 0);
+      assert.ok(w.errors.some((e) => e.includes('made-up read failure')));
+      w.errors.splice(0);
+    };
+    // This page's choices, synced; then everything deleted elsewhere while the error is shown.
+    await app.evaluate(() => {
+      localStorage.setItem('po-boost.hideMoney', '1');
+      return chrome.storage.local.set({ profileSync: { on: true }, profileSyncPage: { hideMoney: true, prefs: { 'orders.company': ['999001'] } } });
+    });
+    await unread('boot');
+    await other.evaluate(async () => {
+      localStorage.clear();
+      await chrome.storage.local.set({ dataGeneration: 'data-2' });
+      await chrome.storage.local.set({ profileSyncPage: { hideMoney: true, prefs: { 'orders.company': ['999001'] } } });
+    });
+    await app.waitForTimeout(500);
+    assert.deepEqual(await app.evaluate(() => [localStorage.length, globalThis.saved]), [0, 0]);
+    await other.evaluate(() => chrome.storage.local.remove(['profileSync', 'profileSyncPage']));
+    await id(app, 'data-unread-reload').click();
+    await connected(app);
+
+    w.signedInAs(BEN);
+    await app.reload();
+    await isLockedPage(app);
+    await unread('locked');
+    await id(app, 'data-unread-reload').click();
+    await isLockedPage(app);
+    assert.deepEqual(w.errors, []);
+  } finally {
+    await w.close();
+  }
+});

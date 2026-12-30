@@ -61,6 +61,7 @@ import { renderPerson } from './views/person.js';
 import { withGone } from './lib/followups.js';
 import { renderSupplier } from './views/supplier.js';
 import { renderDepartments, renderDepartment } from './views/departments.js';
+import { showReadFailure } from './views/data-unread.js';
 import { openPalette } from './ui/palette.js';
 import { createReceiptLedger, PAGE_LOCK } from './lib/receipt-ledger.js';
 import { sessionMarkOf, withSessionMark, MARKS_KEY } from './lib/talentia/session-mark.js';
@@ -1425,16 +1426,6 @@ answerUpdateAsks({
   ],
   save: async () => { await persistDraft.flush(); },
 });
-
-// What this browser keeps couldn't be read (1.100): said, and nothing started, so nothing is saved over it.
-function showReadFailure(err) {
-  // Left in the browser's error list, for support.
-  reportError(err);
-  setLanguage(navigator.language?.startsWith('fr') ? 'fr' : 'en');
-  clear(document.getElementById('content')).append(h('div', { class: 'banner bad', role: 'alert', 'data-testid': 'data-unread' }, icon('alert'),
-    h('div', { class: 'grow' }, t('err.dataUnread')),
-    h('button', { type: 'button', class: 'btn sm', 'data-testid': 'data-unread-reload', onclick: () => location.reload() }, icon('refresh', { size: 14 }), t('g.reload'))));
-}
 
 (async function boot() {
   const { KEYS } = store;
