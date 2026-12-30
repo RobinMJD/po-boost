@@ -761,8 +761,17 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
     return t(life.hint.key, { ...p, when: day(p.when), received: displayMoney(p.received, lang), amount: displayMoney(p.amount, lang), missing: displayMoney(p.missing ?? 0, lang), last: p.last ? displayDate(p.last, lang) : '—', by: p.by || '—', closedOn: p.closedOn ? displayDate(p.closedOn, lang) : '—' });
   }
 
-  // What VDoc could not say, and what the user can do about it.
+  // What VDoc could not say, and what the user can do about it. Assembled within keepFocus: that moves Connect and Retry,
+  // the same buttons each time, out of the notice shown (1.101).
   function renderVdocBox() {
+    keepFocus(vdocBox, () => {
+      const [status, node] = vdocNotice();
+      progress.dataset.status = status;
+      vdocBox.replaceChildren(...(node ? [node] : []));
+    });
+  }
+
+  function vdocNotice() {
     const notice = (status, iconName, text, message, ...buttons) => h('div', { class: `pd-vdoc ${status}` }, icon(iconName, { size: 16 }),
       h('div', { class: 'grow' }, h('div', null, text), message ? h('div', { class: 'muted', style: { fontSize: '12px' } }, message) : null),
       h('div', { class: 'head-actions' }, ...buttons.filter(Boolean)));
@@ -792,8 +801,7 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
       status = vdoc.status === 'error' ? 'error' : 'unavailable';
       node = notice('warn', 'alert', t(status === 'error' ? 'vd.error' : 'vd.unavailable'), vdoc.message ? errorText(vdoc) : '', retryBtn);
     }
-    progress.dataset.status = status;
-    keepFocus(vdocBox, () => vdocBox.replaceChildren(...(node ? [node] : [])));
+    return [status, node];
   }
 
   async function loadVdoc() {

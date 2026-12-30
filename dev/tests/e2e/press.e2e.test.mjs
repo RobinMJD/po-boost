@@ -55,7 +55,7 @@ before(async () => {
     const note = (e) => {
       const id = e.target.closest('[data-testid]')?.dataset.testid;
       window.clicks.push(id);
-      if (['lc-next', 'vdoc-check', 'orders-refresh'].includes(id)) {
+      if (['lc-next', 'vdoc-check', 'orders-refresh', 'po-approval-connect', 'po-approval-retry'].includes(id)) {
         e.preventDefault();
         e.stopPropagation();
       }
@@ -434,5 +434,31 @@ test('a VDoc notice that goes with the focused button leaves the focus on the ta
   await until(async () => (await invoices.getAttribute('data-tag')) !== before, 'a newer answer');
   await until(async () => (await focused()) !== 'BODY', 'the focus given back');
   assert.equal(await focused(), 'inv-tab-delays');
+  assert.deepEqual(scriptErrors, []);
+});
+
+test('the PO page\'s signed-out notice drawn again keeps its buttons: under a press, and with the focus (1.101)', async () => {
+  await app.evaluate(() => { location.hash = '#orders?stage=all'; });
+  await vdocSays('Aaron EXAMPLE');
+  await app.evaluate(() => { window.__poBoost.vdoc.details = async () => ({ status: 'signed_out', found: false }); });
+  await row('97610').getByTestId('lc-who').click();
+  const dialog = app.getByTestId('po-details');
+  const notice = dialog.locator('.pd-vdoc', { has: app.getByTestId('po-approval-connect') });
+  await notice.waitFor();
+  const again = () => app.evaluate(() => window.__poBoost.vdoc.changed({ status: 'signed_out' }));
+
+  for (const id of ['po-approval-connect', 'po-approval-retry']) {
+    const button = notice.getByTestId(id);
+    assert.deepEqual(await press(button, async () => {
+      await again();
+      assert.equal(await dialog.getByTestId('po-approval-connect').count() + await dialog.getByTestId('po-approval-retry').count(), 2);
+    }), [id]);
+    await button.focus();
+    await again();
+    assert.equal(await app.evaluate(() => document.activeElement.dataset.testid), id);
+  }
+  await app.evaluate(() => { delete window.__poBoost.vdoc.details; });
+  await app.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'detached' });
   assert.deepEqual(scriptErrors, []);
 });
