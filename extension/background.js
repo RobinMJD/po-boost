@@ -1,5 +1,5 @@
 import { CONFIG } from './config.js';
-import { headerRules, HEADER_RULE_ID, VDOC_RULE_ID } from './lib/net-rules.js';
+import { headerRules, HEADER_RULE_ID, VDOC_RULE_ID, VDOC_POST_RULE_ID } from './lib/net-rules.js';
 import { ORG_KEY, storedOrgSettings, vdocOrdersUrl } from './lib/org-config.js';
 import {
   BADGE_KEY, REMINDED_KEY, SETTINGS_KEY, REMINDER_ALARM, BADGE_ALARM, NOTIFICATION_ID, NOTIFY_PERMISSION, DUE_HREF, badgeView, reminderPlan,
@@ -42,7 +42,7 @@ async function installHeaderRules() {
   const addRules = org && !org.demo
     ? headerRules({ baseUrl: org.talentia.url, vdocBaseUrl: org.vdoc?.url || '', vdocOrdersUrl: vdocOrdersUrl(org.vdoc) }, chrome.runtime.id)
     : [];
-  await chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds: [HEADER_RULE_ID, VDOC_RULE_ID], addRules });
+  await chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds: [HEADER_RULE_ID, VDOC_RULE_ID, VDOC_POST_RULE_ID], addRules });
 }
 
 // PO Boost's tab brought forward, else opened (on `hash`, a page of it: the reminder opens the receipts due, 1.66). Its

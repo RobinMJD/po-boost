@@ -82,12 +82,26 @@ describe('release', () => {
     const id = 'abcdefghijklmnopabcdefghijklmnop';
     // A release has no server of its own: the rules it would install are checked for placeholder addresses of an organization.
     assert.deepEqual([EXAMPLE_ORG.baseUrl, EXAMPLE_ORG.vdocBaseUrl], ['https://example.finance.talentiacloud.com', 'https://vdoc-example.fr.saas-talentia.eu']);
-    const [finance, vdoc, ...more] = headerRules(EXAMPLE_ORG, id);
+    const [finance, vdoc, vdocPost, ...more] = headerRules(EXAMPLE_ORG, id);
     assert.deepEqual(more, []);
     assert.deepEqual(finance.condition, { initiatorDomains: [id], resourceTypes: ['xmlhttprequest'], regexFilter: '^https://example\\.finance\\.talentiacloud\\.com/(talentiafinance|talentiaAdmin)/' });
-    assert.deepEqual(vdoc.condition, { initiatorDomains: [id], resourceTypes: ['xmlhttprequest'], urlFilter: '|https://vdoc-example.fr.saas-talentia.eu/vdoc/', requestMethods: ['get', 'post'] });
+    assert.deepEqual(vdoc.condition, { initiatorDomains: [id], resourceTypes: ['xmlhttprequest'], urlFilter: '|https://vdoc-example.fr.saas-talentia.eu/vdoc/', requestMethods: ['get'] });
+    assert.deepEqual(vdocPost.condition, { initiatorDomains: [id], resourceTypes: ['xmlhttprequest'], urlFilter: '|https://vdoc-example.fr.saas-talentia.eu/vdoc/navigation|', requestMethods: ['post'] });
+    // A POST is rewritten at the forms' address alone: urlFilter with `|` at both ends is a whole-address match.
+    const matches = (rule, url, method) => {
+      const { urlFilter, requestMethods } = rule.condition;
+      const anchored = urlFilter.slice(1).replace(/\|$/, '');
+      return requestMethods.includes(method) && (urlFilter.endsWith('|') ? url === anchored : url.startsWith(anchored));
+    };
+    const posted = (url) => [vdoc, vdocPost].some((r) => matches(r, url, 'post'));
+    const base = 'https://vdoc-example.fr.saas-talentia.eu';
+    assert.equal(posted(`${base}/vdoc/navigation`), true);
+    for (const other of [`${base}/vdoc/easysite/`, `${base}/vdoc/navigation/x`, `${base}/vdoc/navigationx`, `${base}/vdocx/navigation`, 'https://evil.example/vdoc/navigation', `${base}.evil.example/vdoc/navigation`]) {
+      assert.equal(posted(other), false, other);
+    }
+    assert.equal(matches(vdoc, `${base}/vdoc/easysite/`, 'get'), true);
     assert.deepEqual(finance.action.requestHeaders.map((x) => [x.header, x.value]), [['Origin', 'https://example.finance.talentiacloud.com'], ['Referer', 'https://example.finance.talentiacloud.com/talentiafinance/']]);
-    assert.deepEqual(vdoc.action.requestHeaders.map((x) => [x.header, x.value]), [['Origin', 'https://vdoc-example.fr.saas-talentia.eu'], ['Referer', EXAMPLE_ORG.vdocOrdersUrl]]);
+    for (const rule of [vdoc, vdocPost]) assert.deepEqual(rule.action.requestHeaders.map((x) => [x.header, x.value]), [['Origin', base], ['Referer', EXAMPLE_ORG.vdocOrdersUrl]]);
     assert.throws(() => headerRules(EXAMPLE_ORG, '*'), /not an extension id/);
     const background = await readFile(path.join(EXTENSION, 'background.js'), 'utf8');
     const source = await readFile(path.join(EXTENSION, 'lib/net-rules.js'), 'utf8');
@@ -113,15 +127,18 @@ describe('release', () => {
     assert.match(problems(widened((r) => header(r, 'Origin', { operation: 'remove', value: undefined })))[0], /rule 1 does not only set Origin and Referer/);
     // VDoc's pages and forms, nothing else.
     const anyMethod = (r) => ({ ...r, condition: Object.fromEntries(Object.entries(r.condition).filter(([key]) => key !== 'requestMethods')) });
-    assert.match(problems(onVdoc(anyMethod))[0], /rule 2 is not limited to VDoc's pages and forms \(GET, POST\)/);
-    assert.match(problems(onVdoc((r) => ({ ...r, condition: { ...r.condition, requestMethods: ['get', 'post', 'put'] } })))[0], /rule 2 is not limited to VDoc's pages and forms/);
+    assert.match(problems(onVdoc(anyMethod))[0], /rule 2 is not limited to VDoc's pages \(GET\)/);
+    assert.match(problems(onVdoc((r) => ({ ...r, condition: { ...r.condition, requestMethods: ['get', 'post'] } })))[0], /rule 2 is not limited to VDoc's pages \(GET\)/);
+    const onPost = (change) => changed((r) => (r.id === 3 ? change(r) : r));
+    assert.match(problems(onPost((r) => ({ ...r, condition: { ...r.condition, requestMethods: ['post', 'put'] } })))[0], /rule 3 is not limited to VDoc's forms \(POST\)/);
+    assert.match(problems(onPost((r) => ({ ...r, condition: { ...r.condition, urlFilter: r.condition.urlFilter.replace('navigation|', '') } })))[0], /rule 3 is not limited to the organization's servers/);
     assert.match(problems(widened((r) => ({ ...r, condition: { ...r.condition, requestMethods: ['post'] } })))[0], /rule 1, requestMethods is not expected/);
     // Exactly the rules expected: their ids and priorities, nothing more in them, no more of them.
     assert.match(problems(widened((r) => ({ ...r, id: 7 })))[0], /rule 1 is not rule 1 of priority 1/);
     assert.match(problems(widened((r) => ({ ...r, priority: 9 })))[0], /rule 1 is not rule 1 of priority 1/);
     assert.match(problems(widened((r) => ({ ...r, action: { ...r.action, requestHeaders: r.action.requestHeaders.map((x) => ({ ...x, excludedValues: ['x'] })) } })))[0], /rule 1 is not the rule expected/);
-    assert.match(problems({ ...netRules, headerRules: (c, x) => [...headerRules(c, x), headerRules(c, x)[0]] })[0], /not one rule for Talentia and one for VDoc/);
-    assert.match(problems({ ...netRules, VDOC_RULE_ID: 3 })[0], /HEADER_RULE_ID and VDOC_RULE_ID are not 1 and 2/);
+    assert.match(problems({ ...netRules, headerRules: (c, x) => [...headerRules(c, x), headerRules(c, x)[0]] })[0], /not one rule for Talentia and two for VDoc/);
+    assert.match(problems({ ...netRules, VDOC_RULE_ID: 3 })[0], /HEADER_RULE_ID, VDOC_RULE_ID and VDOC_POST_RULE_ID are not 1, 2 and 3/);
     // Right for the example alone, or for a test id alone: another organization, one without VDoc, the store's id are checked too.
     const exampleOnly = { ...netRules, headerRules: (c, x) => (c === EXAMPLE_ORG ? headerRules(c, x) : headerRules(c, x).map((r) => ({ ...r, condition: { ...r.condition, regexFilter: undefined, urlFilter: '|https://' } }))) };
     assert.match(problems(exampleOnly)[0], /not limited to the organization's servers, on PO Boost's paths \(other-tenant\.finance\.talentiacloud\.com\)/);
@@ -133,8 +150,8 @@ describe('release', () => {
     assert.deepEqual(netRuleProblems(background, netRules, { source: `${source}\nexport const inBrowser = typeof chrome === 'object';\n` }), ['lib/net-rules.js: not pure (it reads its environment)']);
 
     // background.js: lib/net-rules.js's rules, installed by one call, in any layout.
-    const reformatted = background.replace(/await chrome\.declarativeNetRequest\.updateDynamicRules\(\{ removeRuleIds: \[HEADER_RULE_ID, VDOC_RULE_ID\], addRules \}\);/,
-      'await chrome\n    .declarativeNetRequest\n    .updateDynamicRules({\n      removeRuleIds: [HEADER_RULE_ID, VDOC_RULE_ID],\n      addRules,\n    });')
+    const reformatted = background.replace(/await chrome\.declarativeNetRequest\.updateDynamicRules\(\{ removeRuleIds: \[HEADER_RULE_ID, VDOC_RULE_ID, VDOC_POST_RULE_ID\], addRules \}\);/,
+      'await chrome\n    .declarativeNetRequest\n    .updateDynamicRules({\n      removeRuleIds: [HEADER_RULE_ID, VDOC_RULE_ID, VDOC_POST_RULE_ID],\n      addRules,\n    });')
       .replace("vdocBaseUrl: org.vdoc?.url || ''", 'vdocBaseUrl: org.vdoc?.url || ""');
     assert.notEqual(reformatted, background);
     assert.deepEqual(problems(netRules, reformatted), []);

@@ -162,9 +162,9 @@ function loose(code) {
 // background.js as it installs the network rules: lib/net-rules.js's, for the organization's addresses and PO Boost's own
 // id, never in the demo; installed by one call, which replaces them.
 const BACKGROUND_RULES = [
-  "import { headerRules, HEADER_RULE_ID, VDOC_RULE_ID } from './lib/net-rules.js';",
+  "import { headerRules, HEADER_RULE_ID, VDOC_RULE_ID, VDOC_POST_RULE_ID } from './lib/net-rules.js';",
   "const addRules = org && !org.demo ? headerRules({ baseUrl: org.talentia.url, vdocBaseUrl: org.vdoc?.url || '', vdocOrdersUrl: vdocOrdersUrl(org.vdoc) }, chrome.runtime.id) : [];",
-  'chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds: [HEADER_RULE_ID, VDOC_RULE_ID], addRules });',
+  'chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds: [HEADER_RULE_ID, VDOC_RULE_ID, VDOC_POST_RULE_ID], addRules });',
 ].map(loose);
 // The browser's APIs background.js uses, each by its name (chrome.<namespace>.<name>): none reached by a computed name
 // (chrome[…], chrome.x[…]), through another name for chrome or for the global object, or by escapes in a name. Of
@@ -181,7 +181,8 @@ const IMPURE = /\b(?:chrome|globalThis|self|window|navigator|location|process|Da
 
 // The rules lib/net-rules.js must make for `config` and the extension id `id`, written here on their own (not from its
 // code): Origin and Referer set to the application's own pages, on PO Boost's own XHR to Finance's and its portal's paths on
-// Talentia's server (rule 1), and to VDoc's pages and forms (GET, POST), on VDoc's (rule 2, with VDoc).
+// Talentia's server (rule 1), and on VDoc's (with VDoc) to its pages read (GET, rule 2) and to the one address its forms
+// are posted to (POST /vdoc/navigation, rule 3).
 function expectedRules({ baseUrl, vdocBaseUrl, vdocOrdersUrl }, id) {
   const own = (origin, referer) => ({
     type: 'modifyHeaders', requestHeaders: [{ header: 'Origin', operation: 'set', value: origin }, { header: 'Referer', operation: 'set', value: referer }],
@@ -194,10 +195,10 @@ function expectedRules({ baseUrl, vdocBaseUrl, vdocOrdersUrl }, id) {
   }];
   if (vdocBaseUrl) {
     const vdoc = new URL(vdocBaseUrl).origin;
-    rules.push({
-      id: 2, priority: 2, action: own(vdoc, vdocOrdersUrl || `${vdoc}/vdoc/`),
-      condition: { initiatorDomains: [id], resourceTypes: ['xmlhttprequest'], urlFilter: `|${vdoc}/vdoc/`, requestMethods: ['get', 'post'] },
-    });
+    const action = own(vdoc, vdocOrdersUrl || `${vdoc}/vdoc/`);
+    const condition = (urlFilter, method) => ({ initiatorDomains: [id], resourceTypes: ['xmlhttprequest'], urlFilter, requestMethods: [method] });
+    rules.push({ id: 2, priority: 2, action, condition: condition(`|${vdoc}/vdoc/`, 'get') },
+      { id: 3, priority: 2, action, condition: condition(`|${vdoc}/vdoc/navigation|`, 'post') });
   }
   return rules;
 }
@@ -244,7 +245,7 @@ export function netRuleProblems(background, rulesModule, { source = '', checks =
   }
   if (COMPUTED_ACCESS.some((re) => re.test(background))) out.push('background.js: the browser\'s APIs reached other than by their names');
   if (IMPURE.test(source)) out.push('lib/net-rules.js: not pure (it reads its environment)');
-  if (rulesModule?.HEADER_RULE_ID !== 1 || rulesModule?.VDOC_RULE_ID !== 2) out.push('lib/net-rules.js: HEADER_RULE_ID and VDOC_RULE_ID are not 1 and 2');
+  if (rulesModule?.HEADER_RULE_ID !== 1 || rulesModule?.VDOC_RULE_ID !== 2 || rulesModule?.VDOC_POST_RULE_ID !== 3) out.push('lib/net-rules.js: HEADER_RULE_ID, VDOC_RULE_ID and VDOC_POST_RULE_ID are not 1, 2 and 3');
   for (const [config, id] of checks) {
     const host = new URL(config.baseUrl).host;
     const expected = expectedRules(config, id);
@@ -258,7 +259,7 @@ export function netRuleProblems(background, rulesModule, { source = '', checks =
       out.push(`lib/net-rules.js: no network rules (${host})`);
       continue;
     }
-    if (rules.length !== expected.length) out.push(`lib/net-rules.js: not one rule for Talentia${expected.length > 1 ? ' and one for VDoc' : ''} (${host})`);
+    if (rules.length !== expected.length) out.push(`lib/net-rules.js: not one rule for Talentia${expected.length > 1 ? ' and two for VDoc' : ''} (${host})`);
     rules.slice(0, expected.length).forEach((r, i) => {
       const e = expected[i];
       const said = out.length;
@@ -278,7 +279,7 @@ export function netRuleProblems(background, rulesModule, { source = '', checks =
       if (c.regexFilter !== e.condition.regexFilter || c.urlFilter !== e.condition.urlFilter) {
         out.push(`${rule} is not limited to the organization's servers, on PO Boost's paths (${host})`);
       }
-      if (e.condition.requestMethods && !alike(c.requestMethods, e.condition.requestMethods)) out.push(`${rule} is not limited to VDoc's pages and forms (GET, POST)`);
+      if (e.condition.requestMethods && !alike(c.requestMethods, e.condition.requestMethods)) out.push(`${rule} is not limited to ${e.condition.requestMethods[0] === 'post' ? 'VDoc\'s forms (POST)' : 'VDoc\'s pages (GET)'}`);
       for (const key of Object.keys(c)) if (!(key in e.condition)) out.push(`${rule}, ${key} is not expected`);
       if (out.length === said && !alike(r, e)) out.push(`${rule} is not the rule expected (${host})`);
     });
