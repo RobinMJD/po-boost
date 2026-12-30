@@ -950,7 +950,7 @@ ctx.service.addEventListener('closed', (e) => {
 ctx.service.addEventListener('closed-row', (e) => {
   const row = e.detail;
   const at = ctx.service.rowReadAt(row) || undefined;
-  store.update(store.KEYS.ledger, (stored) => recordOrders(stored, [row], { company: row.company, lists: 'closed', at }) || stored, null).catch(() => {});
+  store.update(store.KEYS.ledger, (stored) => recordOrders(stored, [row], { company: row.company, lists: 'closed', at, listedAt: () => 0 }) || stored, null).catch(() => {});
 });
 // When each row of `orders` was read, as told now (`listed`: their list's time, else their company's).
 function readTimes(orders, listed) {
@@ -982,8 +982,8 @@ ctx.service.addEventListener('orders', () => {
     // A PO gone from the lists makes the full list due again (ui/last-lists.js leftSince).
     // Each row, and each company's absences, as old as their own read: a redraw or one company read changes no other.
     const readAt = readTimes(orders);
-    const listed = new Map(ctx.service.companies.map((c) => [c, ctx.service.listedAtOf(c)]));
-    const listedAt = (c) => listed.get(c) || 0;
+    const listed = new Map(ctx.service.companies.map((c) => [c, { entry: ctx.service.heldAtOf(c, 'entry'), reception: ctx.service.heldAtOf(c, 'reception') }]));
+    const listedAt = (c, kind) => listed.get(c)?.[kind] || 0;
     ctx.ledgerWrite = store.update(store.KEYS.ledger, (stored) => recordOrders(stored, orders, { company, complete, at, readAt, listedAt }) || stored, null)
       .then((ledger) => noteLeft(ctx, company, ledger)).catch(() => {});
   }

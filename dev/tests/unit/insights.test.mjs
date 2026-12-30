@@ -17,6 +17,9 @@ const po = (number, extra = {}, raw = {}) => ({
   raw: { fkAxe0: 'CC-TEST', fkAxe1: 'PRJ-TEST', dateValidation: '', isSolde: 'false', isBloque: 'false', dateReception: '', receptionBy: '', ...raw },
   ...extra,
 });
+// `after` (recordOrders) writes no PO of `before` again: at most when the lists were read (1.100).
+const noneWritten = (before, after) => !after || (Object.keys(after.pos).length === Object.keys(before.pos).length
+  && Object.entries(after.pos).every(([key, e]) => before.pos[key] === e));
 const factsByNumber = (stored) => Object.fromEntries(Object.values(ledgerOf(stored)).map((e) => [e.number, factsOf(e)]));
 
 describe('PO ledger', () => {
@@ -24,7 +27,10 @@ describe('PO ledger', () => {
     const first = recordOrders(null, [po(1, { amount: 1200 }), po(2, { status: '8' })], { company: '999001', now: NOW });
     const e = ledgerOf(first)['999001|1'];
     assert.deepEqual([e.amount, e.costCenter, e.project, e.supplierName, e.mine, e.firstSeen, e.lastSeen, e.goneAt], [1200, 'CC-TEST', 'PRJ-TEST', 'NORTHWIND IT', true, NOW, NOW, null]);
-    assert.equal(recordOrders(first, [po(1, { amount: 1200 }), po(2, { status: '8' })], { company: '999001', now: NOW + 3600e3 }), null, 'unchanged: nothing to write');
+    const same = recordOrders(first, [po(1, { amount: 1200 }), po(2, { status: '8' })], { company: '999001', now: NOW + 3600e3 });
+    assert.ok(noneWritten(first, same), 'unchanged: no PO to write');
+    assert.deepEqual(same.read, { 999001: { entry: NOW + 3600e3, reception: NOW + 3600e3 } }, 'only when the lists were read');
+    assert.equal(recordOrders(same, [po(1, { amount: 1200 }), po(2, { status: '8' })], { company: '999001', now: NOW + 7200e3, at: NOW + 3600e3 }), null, 'drawn again: nothing');
     const later = recordOrders(first, [po(1, { amount: 1200, received: 300 })], { company: '999001', now: NOW + 3600e3 });
     const again = ledgerOf(later)['999001|1'];
     assert.deepEqual([again.received, again.firstSeen, again.lastSeen], [300, NOW, NOW + 3600e3]);
@@ -45,6 +51,52 @@ describe('PO ledger', () => {
     assert.equal(ledgerOf(recordOrders(null, [po(2)], { company: '999001', now: NOW + DAY, readAt: () => NOW }))['999001|2'].lastSeen, NOW);
   });
 
+  it('the same figures seen later protect a PO from a read begun in between, without being written again (1.100)', () => {
+    const at = (stored, n = '1') => ledgerOf(stored)[`999001|${n}`];
+    const first = recordOrders(null, [po(1, { received: 400 }), po(2, { status: '8', amount: 500 })], { company: '999001', now: NOW + 2000 });
+    const again = recordOrders(first, [po(1, { received: 400 }), po(2, { status: '8', amount: 500 })], { company: '999001', now: NOW + 3000 });
+    assert.ok(noneWritten(first, again));
+    const old = { company: '999001', now: NOW + 4000, at: NOW + 2500 };
+    assert.equal(recordOrders(again, [po(1, { received: 100 }), po(2, { status: '8', amount: 50 })], old), null);
+    assert.equal(recordOrders(again, [], { ...old, complete: true }), null, 'nor says it gone');
+    // A real later decrease.
+    assert.equal(at(recordOrders(again, [po(1, { received: 100 })], { company: '999001', now: NOW + 5000 })).received, 100);
+    // Another company's time protects none of these.
+    const other = recordOrders(first, [], { company: '999002', now: NOW + 3000 });
+    assert.equal(at(recordOrders(other, [po(1, { received: 100 })], old)).received, 100);
+    // Each list its own: the approved POs not read, only those in entry or approval are protected.
+    const entry = recordOrders(first, [po(2, { status: '8', amount: 500 })], { company: '999001', now: NOW + 3000, listedAt: (c, kind) => (kind === 'entry' ? NOW + 3000 : 0) });
+    const mixed = recordOrders(entry, [po(1, { received: 100 }), po(2, { status: '8', amount: 50 })], old);
+    assert.deepEqual([at(mixed).received, at(mixed, '2').amount], [100, 500]);
+  });
+
+  it('a read in part protects only the POs it showed (1.100)', () => {
+    const at = (stored) => ledgerOf(stored)['999001|1'];
+    const first = recordOrders(null, [po(1, { received: 100 }), po(2)], { company: '999001', now: NOW });
+    const part = recordOrders(first, [po(2)], { company: '999001', now: NOW + 3000 });
+    // Another tab's read, begun before that one and written after it.
+    const known = recordOrders(part, [po(1, { received: 400 }), po(2)], { company: '999001', now: NOW + 4000, at: NOW + 2000 });
+    assert.deepEqual([at(known).received, at(known).lastSeen], [400, NOW + 2000]);
+    assert.equal(recordOrders(known, [po(1, { received: 100 })], { company: '999001', now: NOW + 5000, at: NOW + 1000 }), null);
+    // Shown again: written once, then protected as the others.
+    const shown = recordOrders(known, [po(1, { received: 400 }), po(2)], { company: '999001', now: NOW + 6000 });
+    assert.deepEqual([at(shown).lastSeen, at(shown).missed], [NOW + 6000, undefined]);
+    assert.ok(noneWritten(shown, recordOrders(shown, [po(1, { received: 400 }), po(2)], { company: '999001', now: NOW + 7000 })));
+    assert.ok(noneWritten(part, recordOrders(part, [po(2)], { company: '999001', now: NOW + 5000 })), 'not shown again: written once');
+    // One PO read alone says nothing of when its list was read.
+    const alone = recordOrders(first, [po(3, { source: 'closed' }, { isSolde: 'true' })], { company: '999001', lists: 'closed', now: NOW + 3000, listedAt: () => 0 });
+    assert.equal(alone.read['999001'].closed, undefined);
+  });
+
+  it('an older full list of several companies leaves what a newer read of one said (1.100)', () => {
+    const closed = (stored, orders, company, at, complete = true) => recordOrders(stored, orders, { company, complete, lists: 'closed', now: NOW + DAY, at }) || stored;
+    const start = { v: 1, rule: 2, pos: {}, cut: ['999001', '999002'] };
+    // 999002 read since, in part: still to read in full.
+    const part = closed(start, [], '999002', NOW + 1000, false);
+    const both = closed(part, [], '999001,999002', NOW);
+    assert.deepEqual([both.full, both.cut], [{ 999001: NOW }, ['999002']]);
+  });
+
   it('the full list\'s time is each company\'s own: one due does not move the others (1.100)', () => {
     const closed = (stored, company, now, at = now) => recordOrders(stored, [], { company, complete: true, lists: 'closed', now, at }) || stored;
     let stored = closed(closed(null, '999002', NOW - 2 * DAY), '999001', NOW);
@@ -57,7 +109,7 @@ describe('PO ledger', () => {
     stored = recordOrders(stored, [], { company: '999001', complete: true, now: NOW + DAY });
     assert.equal(ledgerOf(stored)['999001|1'].goneAt, NOW + DAY);
     assert.equal(ledgerOf(stored)['999002|2'].goneAt, null, 'another company\'s PO stays');
-    assert.equal(recordOrders(stored, [], { company: '999001', complete: true, now: NOW + 2 * DAY }), null, 'it leaves once');
+    assert.ok(noneWritten(stored, recordOrders(stored, [], { company: '999001', complete: true, now: NOW + 2 * DAY })), 'it leaves once');
     stored = recordOrders(stored, [po(1, { received: 500 })], { company: '999001', complete: true, now: NOW + 3 * DAY });
     assert.deepEqual([ledgerOf(stored)['999001|1'].goneAt, ledgerOf(stored)['999001|1'].received], [null, 500]);
   });
@@ -76,7 +128,9 @@ describe('PO ledger', () => {
     assert.deepEqual(['1', '2', '3'].map((n) => ledgerOf(open)[`999001|${n}`].goneAt), [null, null, null]);
     assert.equal(fullListAt(open, '999001'), NOW, 'kept by every write');
     // Read again within 12 hours, unchanged: nothing written; a day later, when they were last read in full too.
-    assert.equal(closed(open, [inFull(1), inFull(2), shut(3)], NOW + 3600e3), null);
+    const soon = closed(open, [inFull(1), inFull(2), shut(3)], NOW + 3600e3);
+    assert.ok(noneWritten(open, soon));
+    assert.equal(fullListAt(soon, '999001'), NOW);
     const later = closed(open, [inFull(1), inFull(2), shut(3)], NOW + DAY);
     assert.equal(fullListAt(later, '999001'), NOW + DAY);
     // No longer in those lists, read in full: it left them; the POs of the usual lists are not theirs to say.
@@ -97,7 +151,7 @@ describe('PO ledger', () => {
     assert.equal(at(stored).firstReceipt, '2026-06-10');
     stored = recordOrders(stored, [po(1, { received: 600 }, { dateReception: '2026-07-15' })], { company: '999001', now: NOW + 1000 });
     assert.deepEqual([at(stored).firstReceipt, at(stored).lastReceipt], ['2026-06-10', '2026-07-15']);
-    assert.equal(recordOrders(stored, [po(1, { received: 600 }, { dateReception: '2026-07-15' })], { company: '999001', now: NOW + 2000 }), null, 'unchanged: nothing written');
+    assert.ok(noneWritten(stored, recordOrders(stored, [po(1, { received: 600 }, { dateReception: '2026-07-15' })], { company: '999001', now: NOW + 2000 })), 'unchanged: no PO written');
     // Kept before 1.66, without it: the last receipt stands for it, written once.
     const older = { v: 1, pos: { '999001|1': { ...at(stored), firstReceipt: undefined, lastSeen: NOW + 2000 } } };
     const filled = recordOrders(older, [po(1, { received: 600 }, { dateReception: '2026-07-15' })], { company: '999001', now: NOW + 3000 });

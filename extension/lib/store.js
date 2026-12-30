@@ -536,7 +536,7 @@ export async function recentValues(kind, context = '') {
 
 // ---------------------------------------------------------------- the ledger, in buckets (1.66, "lighter saves")
 // The ledger (lib/ledger.js: up to 200,000 POs) is kept in LEDGER_BUCKETS keys, each PO in the one a stable hash
-// of its key names (`poLedger:<n>`: { [PO key]: entry }), and `poLedger:meta` (the value's other fields, `v`, `rule`, `full` and `cut`, and
+// of its key names (`poLedger:<n>`: { [PO key]: entry }), and `poLedger:meta` (the value's other fields, `v`, `rule`, `full`, `cut` and `read`, and
 // the buckets in use), so that a change writes only the buckets it touches, with meta when it changed, in one storage call;
 // buckets left empty are then removed. get, set, update and updateMany of KEYS.ledger keep their contract (the whole
 // { v, pos, full } in and out); onChange tells a change of any of these keys as one of KEYS.ledger.
@@ -664,8 +664,14 @@ export function forgetLedger() {
   return withLock(`po-boost-store-${KEYS.ledger}`, () => guarded(() => area().remove([...LEDGER_STORAGE_KEYS])));
 }
 
-// `changes` (onChange) with a change of KEYS.ledger when one of its buckets or meta changed.
+// `changes` (onChange) with a change of KEYS.ledger when one of its buckets or meta changed; not when all that changed is
+// when Talentia's lists were read (`read`, 1.100: at each refresh, no page shows it).
 export function withLedgerChange(changes) {
-  if (!changes || changes[KEYS.ledger] || !Object.keys(changes).some((key) => key.startsWith(LEDGER_PREFIX))) return changes;
+  if (!changes || changes[KEYS.ledger]) return changes;
+  const keys = Object.keys(changes).filter((key) => key.startsWith(LEDGER_PREFIX));
+  if (!keys.length) return changes;
+  const { oldValue: before, newValue: after } = changes[LEDGER_META] || {};
+  const but = ({ read, ...rest }) => JSON.stringify(rest);
+  if (keys.length === 1 && isLedgerMeta(before) && isLedgerMeta(after) && but(before) === but(after)) return changes;
   return { ...changes, [KEYS.ledger]: { chunked: true } };
 }

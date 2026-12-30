@@ -48,6 +48,8 @@ export function assessOrder(order, expectedCents, { company = '', requester = ''
 }
 
 const receptionOk = (reception) => (reception.skipped ? null : reception.ok);
+// The companies of `companies` whose approved POs that read did not give: all when it failed, those Talentia refused.
+const missingOf = (reception, companies) => (reception.ok || reception.skipped ? reception.refused || [] : [].concat(companies));
 
 const newestFirst = (a, b) => Number(b.id) - Number(a.id);
 
@@ -127,6 +129,9 @@ export function listedAsOf(raw) {
   if (raw?.isSolde === true || raw?.isSolde === 'true') return 'closed';
   return String(raw?.statusEngagement ?? '') === '3' ? 'received' : null;
 }
+// Which of the two usual lists a row held came from, and the name of a company's list in `heldAt`.
+const listOf = (order) => (order?.source === 'reception' ? 'reception' : 'entry');
+const listKey = (company, kind) => `${company}|${kind}`;
 // The Talentia function a PO's reads go through: the receipts function for an approved PO, the entry one otherwise.
 export const functionOf = (order) => (order?.source === 'reception' || listModeOf(order) ? 'ENRDE' : 'ENGDE');
 
@@ -251,6 +256,9 @@ export class TalentiaService extends EventTarget {
     // (listedAtOf), each read's start. By company, `listedAt`: { entry, reception } (noteListed).
     this.ordersAt = 0;
     this.listedAt = new Map();
+    // When the read whose rows PO Boost holds began, by company and list (listKey): none once its last read failed or was
+    // refused. A read that began before it is not applied to that company's list (applyLists, 1.100).
+    this.heldAt = new Map();
     // When the last read of them failed (1.98; a sign-out apart), or 0. Told as 'orders-failed'.
     this.ordersFailedAt = 0;
     // When each PO was read alone since (applyRow, 1.83), by detailKey; and the writes to POs running now, by detailKey
@@ -430,8 +438,11 @@ export class TalentiaService extends EventTarget {
         poDate: frToIso(header.defaults?.dateEngagement) || todayIso(), poDateAt: Date.now(), connectedAt: Date.now(),
       });
       this.noteListRead('entry', entry);
-      this.noteListed(companies.length ? companies : [chosen], listSince, 'entry');
-      this.setOrders(mergeOrderLists(entryOrders, [], requester), entry.complete !== false);
+      const read = companies.length ? companies : [chosen];
+      this.noteListed(read, listSince, 'entry');
+      this.heldAt.clear();
+      this.noteHeld(read, 'entry', listSince, entry.refused);
+      this.setOrders(this.newerRows(mergeOrderLists(entryOrders, [], requester), read, listSince, true), entry.complete !== false);
       const scope = scopeKey(companies);
       // Approved POs (receipts list) load in the background so that connecting stays fast.
       this.receptionLoad = receptions === false ? Promise.resolve()
@@ -1531,20 +1542,62 @@ export class TalentiaService extends EventTarget {
   // receptionOk: true/false once the receipts list was (not) read, null when unknown or not available to the user.
   // The usual lists of `companies` read now, applied: those listed, in place of what was; some of them only (1.71, as a PO
   // just sent's company), their POs in place of theirs, the others' kept; other companies': not applied. `refused`: the
-  // companies Talentia refused to list. `at`: when the read began.
-  applyLists(companies, orders, complete, receptionOk, refused = [], at = Date.now()) {
-    const read = [].concat(companies).map(String);
-    this.noteListed(read, at, 'entry', 'reception');
-    if (scopeKey(read) === this.scope) {
-      this.receptionLoading = false;
-      const now = [...new Set(refused)];
-      if (now.join() !== (this.state.companiesRefused || []).join()) this.setState({ companiesRefused: now });
-      this.setOrders(orders, complete, receptionOk);
-    } else if (this.orders && read.every((c) => inScope(this.scope, c))) {
-      const others = this.orders.filter((o) => !read.includes(String(o.company || '')));
-      // Some companies only: the scope's lists are not read as a whole.
-      this.setOrders([...others, ...orders], this.ordersComplete !== false && complete, this.receptionListOk === false ? false : receptionOk, false);
+  // companies Talentia refused to list. `at`: when the read began. `kinds`: the lists read, `missing`: the companies each
+  // could not be read for. Each company's list is replaced only when no read begun later is held of it (1.100): reads may
+  // end in another order than they began.
+  applyLists(companies, orders, complete, receptionOk, refused = [], at = Date.now(), { kinds = ['entry', 'reception'], missing = {} } = {}) {
+    const read = [...new Set([].concat(companies).map(String))];
+    const whole = scopeKey(read) === this.scope;
+    // Connecting sets the lists itself.
+    if (this.state.status === 'connecting') return;
+    if (!whole && !(this.orders && read.every((c) => inScope(this.scope, c)))) return;
+    const taken = new Set(read.flatMap((c) => kinds.map((kind) => listKey(c, kind))).filter((key) => at >= (this.heldAt.get(key) || 0)));
+    if (!taken.size) return;
+    const companyOf = (o) => String(o.company || this.company);
+    const isTaken = (o) => taken.has(listKey(companyOf(o), listOf(o)));
+    // The rows of the lists not replaced, with when each was read: a PO in both is as the later read says.
+    const kept = new Map((this.orders || []).filter((o) => !isTaken(o) && (!whole || read.includes(companyOf(o)))).map((o) => [this.detailKey(o), { row: o, at: this.rowReadAt(o) }]));
+    let rows = orders;
+    if (kept.size) {
+      const came = orders.filter((o) => isTaken(o) && !(kept.get(this.detailKey(o))?.at > this.rowReadAt(o, at)));
+      const now = new Set(came.map((o) => this.detailKey(o)));
+      rows = [...[...kept].filter(([key]) => !now.has(key)).map(([, k]) => k.row), ...came];
+    } else if (taken.size < read.length * kinds.length) {
+      rows = orders.filter(isTaken);
     }
+    for (const kind of kinds) {
+      const those = read.filter((c) => taken.has(listKey(c, kind)));
+      this.noteListed(those, at, kind);
+      this.noteHeld(those, kind, at, missing[kind]);
+    }
+    const all = whole && taken.size === read.length * kinds.length;
+    const receptionOf = read.filter((c) => taken.has(listKey(c, 'reception')));
+    const reception = !receptionOf.length ? this.receptionListOk ?? null
+      : (whole && receptionOf.length === read.length) || this.receptionListOk !== false ? receptionOk : false;
+    if (whole) {
+      this.receptionLoading = false;
+      for (const key of this.heldAt.keys()) if (!read.includes(key.split('|')[0])) this.heldAt.delete(key);
+      if (kinds.length > 1) {
+        const took = (c) => kinds.every((kind) => taken.has(listKey(c, kind)));
+        const now = [...new Set([...(this.state.companiesRefused || []).filter((c) => read.includes(c) && !took(c)), ...refused.filter((c) => took(String(c)))])];
+        if (now.join() !== (this.state.companiesRefused || []).join()) this.setState({ companiesRefused: now });
+      }
+    }
+    // Some companies or lists only: the scope's lists are not read as a whole.
+    this.setOrders(rows, all && kinds.length > 1 ? complete : this.ordersComplete !== false && complete, reception, whole);
+  }
+
+  // The rows of `kind` held for `companies` come from a read that began at `at`; for those in `missing`, none is held.
+  noteHeld(companies, kind, at, missing = []) {
+    for (const c of companies) {
+      if ((missing || []).map(String).includes(c)) this.heldAt.delete(listKey(c, kind));
+      else this.heldAt.set(listKey(c, kind), at);
+    }
+  }
+
+  // When the read whose rows are held of `company`'s list `kind` ('entry' or 'reception') began, 0: none held.
+  heldAtOf(company, kind) {
+    return this.heldAt.get(listKey(company, kind)) || 0;
   }
 
   // How Talentia's usual lists were last read (1.79, counts only: lib/list-reads.js): `list` 'entry' or 'reception', `got`
@@ -1582,7 +1635,7 @@ export class TalentiaService extends EventTarget {
 
   // When `row`, as the lists hold it, was read (ms, 0: not known): read alone since (applyRow), else with its list
   // (`listed`, by default its company's usual list).
-  rowReadAt(row, listed = this.listedAt.get(String(row.company || this.company))?.[row.source === 'reception' ? 'reception' : 'entry']) {
+  rowReadAt(row, listed = this.listedAt.get(String(row.company || this.company))?.[listOf(row)]) {
     return Math.max(this.rowsAt.get(this.detailKey(row))?.at || 0, listed || 0);
   }
 
@@ -1615,13 +1668,21 @@ export class TalentiaService extends EventTarget {
   // `row` (read now) in place of the PO's in the lists PO Boost holds: the POs to receive, or its full list (received in
   // full, marked received, closed), as its status says. Its `source` and whether it is `mine` kept as the lists tag them.
   // Told as the lists' own reads are ('orders', 'closed'). Returns the row as the lists now hold it. `at`: when the read
-  // that gave it began.
+  // that gave it began. What is held of the PO read since stays (1.100), returned; so do lists read in full since that no
+  // longer show it.
   applyRow(row, at = Date.now()) {
     const company = String(row.company || '');
     const same = (o) => sameOrder(o, row) && String(o.company || '') === company;
-    const before = (this.orders || []).find(same) || (this.closedOrders?.orders || []).find(same) || null;
+    const listed = (this.orders || []).find(same);
+    const inFull = (this.closedOrders?.orders || []).find(same);
+    const alone = this.rowsAt.get(this.detailKey(row));
+    const held = [alone, listed && { row: listed, at: this.rowReadAt(listed) }, inFull && { row: inFull, at: this.rowReadAt(inFull, this.closedOrders.at) }]
+      .filter(Boolean).reduce((a, b) => (b.at > (a?.at || 0) ? b : a), null);
+    if (held?.at > at) return held.row;
+    const before = listed || inFull || null;
     const source = listedAsOf(row.raw) || (String(row.status) === '2' ? 'reception' : before?.source || 'entry');
     const now = { ...(before || {}), ...row, source, mine: before?.mine ?? isMine(row, this.state.requester) };
+    if (!before && this.listsLeftSince(now, at)) return now;
     this.forgetDetails(now);
     this.rowsAt.set(this.detailKey(now), { at, row: now });
     // The lists to receive and in entry or approval are held together (`orders`).
@@ -1640,6 +1701,12 @@ export class TalentiaService extends EventTarget {
       this.dispatchEvent(new CustomEvent('closed-row', { detail: now }));
     }
     return now;
+  }
+
+  // Whether the list `row` belongs to, read in full after `at`, does not show it.
+  listsLeftSince(row, at) {
+    if (listModeOf(row)) return !!this.closedOrders?.ok && this.closedOrders.complete === true && this.closedOrders.at > at;
+    return this.ordersComplete === true && this.receptionListOk !== false && this.heldAtOf(String(row.company || this.company), listOf(row)) > at;
   }
 
   // A PO no list PO Boost holds shows (its page opened from what PO Boost kept): looked for as refreshOrder does, then in
@@ -1824,10 +1891,8 @@ export class TalentiaService extends EventTarget {
     this.receptionSession = reception.session;
     if (scopeKey(companies) !== this.scope) return;
     this.noteListRead('reception', reception);
-    const entry = (this.orders || []).filter((o) => o.source !== 'reception');
-    this.receptionLoading = false;
-    this.noteListed(companies, since, 'reception');
-    this.setOrders(this.newerRows(mergeOrderLists(entry, reception.orders, this.state.requester), companies, since, true), this.ordersComplete !== false && reception.complete, receptionOk(reception));
+    this.applyLists(companies, this.newerRows(mergeOrderLists([], reception.orders, this.state.requester), companies, since, true), reception.complete, receptionOk(reception), [], since,
+      { kinds: ['reception'], missing: { reception: missingOf(reception, companies) } });
   }
 
   // Talentia's list of `company`'s POs received in full ('received'), closed ('closed') or all of them ('all', "Tous", 1.65)
@@ -1882,7 +1947,9 @@ export class TalentiaService extends EventTarget {
           seen.add(key);
           return true;
         });
-        if (company === this.scope) {
+        // The same companies' full list read since (1.100): it stays.
+        const held = this.closedOrders;
+        if (company === this.scope && !(held?.ok && held.company === company && held.at > since)) {
           this.closedOrders = {
             company, orders: this.newerRows(orders, list, since, false), complete: lists.every((l) => l.complete), ok: lists.every((l) => l.ok), error: lists.find((l) => l.error)?.error || null,
             at: since, via, generation,
@@ -1965,7 +2032,8 @@ export class TalentiaService extends EventTarget {
           this.noteListRead('entry', entry);
           this.noteListRead('reception', reception);
         }
-        this.applyLists(companies, orders, entry.complete && reception.complete, receptionOk(reception), [...(entry.refused || []), ...(reception.refused || [])], since);
+        this.applyLists(companies, orders, entry.complete && reception.complete, receptionOk(reception), [...(entry.refused || []), ...(reception.refused || [])], since,
+          { missing: { entry: entry.refused, reception: missingOf(reception, companies) } });
       }
       this.progress('orders', 'end', 'done');
       return orders;
@@ -2097,6 +2165,7 @@ export class TalentiaService extends EventTarget {
 
   async readFreshOrders(company) {
     const since = Date.now();
+    const generation = this.generation;
     // One new window, used for the two lists one after the other.
     const client = this.newClient();
     const s = await EngdeSession.open(client);
@@ -2107,7 +2176,11 @@ export class TalentiaService extends EventTarget {
       complete: entry.complete && reception.complete,
       receptionOk: receptionOk(reception),
     };
-    this.applyLists([].concat(company), result.orders, result.complete, result.receptionOk, [...(entry.refused || []), ...(reception.refused || [])], since);
+    // Connected again meanwhile: that connection's lists are its own (as in readOrders).
+    if (generation === this.generation) {
+      this.applyLists([].concat(company), result.orders, result.complete, result.receptionOk, [...(entry.refused || []), ...(reception.refused || [])], since,
+        { missing: { entry: entry.refused, reception: missingOf(reception, [].concat(company)) } });
+    }
     return result;
   }
 

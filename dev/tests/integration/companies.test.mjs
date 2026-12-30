@@ -99,6 +99,89 @@ describe('several companies (1.71)', () => {
     assert.ok(service.ordersAt > before);
   });
 
+  it('a read that began before the one held of a company leaves it, and is applied to the others (1.100)', () => {
+    const service = new TalentiaService({ baseUrl: 'https://talentia.example.test' });
+    const [a, b] = ['999001', '999002'];
+    service.state = { status: 'connected', company: a, companies: [a, b] };
+    const po = (company, received, extra = {}) => ({ id: `${company}1`, company, number: '90001', status: '2', amount: 1000, received, source: 'reception', ...extra });
+    const shown = () => service.orders.map((o) => [o.company, o.received]).sort();
+    service.applyLists([a, b], [po(a, 0), po(b, 0)], true, true, [], 1000);
+    service.applyLists([a], [po(a, 500)], true, true, [], 3000);
+    // Each of them begun before that one, ending after it.
+    service.applyLists([a], [po(a, 100)], true, true, [], 2000);
+    assert.deepEqual([shown(), service.ordersAt], [[[a, 500], [b, 0]], 1000]);
+    service.applyLists([a, b], [po(a, 100), po(b, 200)], true, true, [a], 2000);
+    assert.deepEqual([shown(), service.ordersAt, service.ordersComplete], [[[a, 500], [b, 200]], 2000, true]);
+    assert.deepEqual(service.state.companiesRefused || [], [], 'nor is that company said refused');
+    let told = 0;
+    service.addEventListener('orders', () => { told += 1; });
+    service.applyLists([a, b], [], true, true, [], 1500);
+    assert.deepEqual([shown(), told], [[[a, 500], [b, 200]], 0], 'older for both: nothing changes');
+    // Begun later: a decrease is believed.
+    service.applyLists([a, b], [po(a, 300), po(b, 0)], true, true, [], 4000);
+    assert.deepEqual(shown(), [[a, 300], [b, 0]]);
+    // The approved POs not read for one company: an older read that has them is worth more than nothing.
+    service.applyLists([a, b], [po(b, 50)], false, true, [a], 6000, { missing: { entry: [], reception: [a] } });
+    service.applyLists([a, b], [po(a, 350), po(b, 0)], true, true, [], 5000);
+    assert.deepEqual([shown(), service.ordersComplete], [[[a, 350], [b, 50]], false]);
+    // The approved POs alone (after connecting), older than a read of both: the PO approved since is held once, as read last.
+    service.applyLists([a, b], [po(a, 0, { source: 'entry', status: '8' })], true, true, [], 7000, { kinds: ['entry', 'reception'] });
+    service.applyLists([a, b], [po(b, 10)], true, true, [], 6500, { kinds: ['reception'] });
+    assert.deepEqual(shown(), [[a, 0]]);
+    service.applyLists([a, b], [po(a, 20)], true, true, [], 8000, { kinds: ['reception'] });
+    assert.deepEqual(service.orders.map((o) => [o.source, o.received]), [['reception', 20]]);
+  });
+
+  it('a PO read alone before what is held of it is not applied (1.100)', () => {
+    const service = new TalentiaService({ baseUrl: 'https://talentia.example.test' });
+    const company = '999001';
+    service.state = { status: 'connected', company, companies: [company] };
+    const po = (received, extra = {}) => ({ id: '1', company, number: '90001', status: '2', amount: 1000, received, source: 'reception', ...extra });
+    const shown = () => service.orders.map((o) => o.received);
+    service.applyLists([company], [po(400)], true, true, [], 5000);
+    assert.equal(service.applyRow(po(100), 4000).received, 400, 'the row held, returned');
+    service.applyRow(po(600), 7000);
+    const before = [service.orders, service.listsVersion];
+    assert.equal(service.applyRow(po(400), 6000).received, 600);
+    assert.deepEqual([shown(), service.rowReadAt(service.orders[0])], [[600], 7000]);
+    assert.equal(service.orders, before[0]);
+    // A receipt canceled later: a decrease read after is believed.
+    service.applyRow(po(200), 8000);
+    assert.deepEqual(shown(), [200]);
+    // Received in full meanwhile (the full list not read): an older read does not make it one to receive again.
+    service.applyRow(po(1000, { status: '3', raw: { statusEngagement: '3' } }), 9000);
+    assert.deepEqual([service.applyRow(po(200), 8500).source, shown()], ['received', []]);
+    // Lists read in full since no longer show it.
+    service.rowsAt.clear();
+    service.applyLists([company], [], true, true, [], 10000);
+    service.applyRow(po(200), 9500);
+    assert.deepEqual(shown(), []);
+    service.applyRow(po(200), 11000);
+    assert.deepEqual(shown(), [200]);
+  });
+
+  it('a list asked for before connecting again leaves the lists that connection read (1.100)', async (t) => {
+    const { mock, service } = await connected(t, { companyChoices: ['999001'], orders: [approved({ numeroEngagement: '96102', fkSociete: '999001' })] });
+    let letGo;
+    const gate = new Promise((resolve) => { letGo = resolve; });
+    const read = service.readReceptionList.bind(service);
+    service.readReceptionList = async (...args) => {
+      service.readReceptionList = read;
+      const got = await read(...args);
+      await gate;
+      return got;
+    };
+    const old = service.freshOrders('999001');
+    while (service.readReceptionList !== read) await new Promise((resolve) => { setTimeout(resolve, 5); });
+    await new Promise((resolve) => { setTimeout(resolve, 100); });
+    mock.state.orders.find((o) => o.raw.numeroEngagement === '96102').raw.libelle = 'Changed meanwhile';
+    await service.connect();
+    await service.receptionLoad;
+    letGo();
+    assert.notEqual((await old).orders[0].description, 'Changed meanwhile', 'read before the change');
+    assert.deepEqual(service.orders.map((o) => o.description), ['Changed meanwhile']);
+  });
+
   it('a PO sent in one of the companies listed: that company read again, the others kept', async (t) => {
     const { mock, service } = await connected(t, {
       companyChoices: ['999001', '999002'],

@@ -61,12 +61,12 @@ describe('the ledger in buckets', () => {
     assert.deepEqual(['999001|90000', '999001|90001', '200002|12345'].map(ledgerBucketOf), [42, 61, 2], 'the same in every version');
     const ledger = { ...ledgerOfSize(300), full: { 999001: NOW } };
     const { meta, buckets } = splitLedger(ledger);
-    assert.deepEqual(Object.keys(meta), ['v', 'rule', 'full', 'buckets']);
+    assert.deepEqual(Object.keys(meta), ['v', 'rule', 'read', 'full', 'buckets']);
     assert.ok(meta.buckets.length > LEDGER_BUCKETS / 2 && meta.buckets.length <= LEDGER_BUCKETS);
     assert.equal(Object.values(buckets).reduce((n, b) => n + Object.keys(b).length, 0), 300);
     const joined = joinLedger(meta, Object.fromEntries(Object.entries(buckets).map(([n, b]) => [ledgerBucketKey(n), b])));
     assert.deepEqual(joined, ledger);
-    assert.deepEqual(Object.keys(joined), ['v', 'pos', 'rule', 'full']);
+    assert.deepEqual(Object.keys(joined), ['v', 'pos', 'rule', 'read', 'full']);
   });
 
   it('keeps the contract: the whole value out of get, update and getAll; nothing but buckets and meta stored', async () => {
@@ -79,8 +79,15 @@ describe('the ledger in buckets', () => {
     assert.deepEqual(Object.keys(await store.getAll()), [KEYS.ledger], 'its buckets left out');
     // Returning the value as given writes nothing.
     writes.length = 0;
-    const again = await store.update(KEYS.ledger, (v) => recordOrders(v, [po(1), po(2)], { company: '999001', now: NOW + 1000 }) || v, null);
+    const again = await store.update(KEYS.ledger, (v) => recordOrders(v, [po(1), po(2)], { company: '999001', now: NOW + 1000, at: NOW }) || v, null);
     assert.deepEqual([again, writes.length], [value, 0]);
+    // Read again, unchanged (1.100): only when it was, in meta; not told as a change, so no page draws again.
+    const told = [];
+    const stop = store.onChange((changes) => told.push(changes));
+    await store.update(KEYS.ledger, (v) => recordOrders(v, [po(1), po(2)], { company: '999001', now: NOW + 1000 }) || v, null);
+    stop();
+    assert.deepEqual(writes.map((w) => w.keys), [[LEDGER_META]]);
+    assert.ok(told.length && told.every((c) => !c[KEYS.ledger]));
     // Nothing kept: the fallback.
     await store.forgetLedger();
     assert.deepEqual(Object.keys(await stored()), []);
@@ -92,7 +99,7 @@ describe('the ledger in buckets', () => {
     const total = writes[0].bytes;
     writes.length = 0;
     // One PO received: its bucket only, about 1/64 of the bytes.
-    const update = (v) => recordOrders(v, [po(90123, { received: 400 }, { dateReception: '2026-11-20' })], { company: '999001', now: NOW + 1000 });
+    const update = (v) => recordOrders(v, [po(90123, { received: 400 }, { dateReception: '2026-11-20' })], { company: '999001', now: NOW + 1000, listedAt: () => 0 });
     await store.update(KEYS.ledger, update, null);
     assert.equal(writes.length, 1, 'one storage call');
     assert.deepEqual(writes[0].keys, [ledgerBucketKey(ledgerBucketOf('999001|90123'))]);
