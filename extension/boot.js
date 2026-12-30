@@ -3,29 +3,33 @@
 // Another person signed in to Talentia (1.100, lib/data-owner.js): the locked page alone, before anything personal is read.
 import { ORG } from './org.js';
 import { markInstall } from './ui/install-mark.js';
-import { readLock, followGeneration } from './lib/data-owner.js';
-import { GENERATION, KEYS } from './lib/store.js';
-import { SAID_KEY } from './ui/org-links.js';
+import { followGeneration } from './lib/data-owner.js';
+import { GENERATION, KEYS, MARK_KEYS, SAID_KEY, adoptMark, markOf } from './lib/store.js';
 
-async function isLockedPage() {
-  if (!ORG || ORG.demo) return false;
+// The data as this tab opens, read once: what the address may say and which page opens are decided from it, and that page
+// works for this data only, or starts again from here. The demo has its own. Null: the storage does not answer (the
+// application says so).
+async function openingMark() {
+  if (ORG?.demo) return null;
   try {
-    const local = globalThis.chrome.storage.local;
-    const kept = await local.get([GENERATION, KEYS.dataLock]);
+    const kept = await globalThis.chrome.storage.local.get(MARK_KEYS);
     const other = followGeneration(kept[GENERATION], { keep: [SAID_KEY] });
     // Another person started with theirs (lib/start-fresh.js leaves the lock there, open): this tab's address may name
     // someone of the last person's. Home then.
     if (other && kept[KEYS.dataLock]) globalThis.history.replaceState(null, '', globalThis.location.pathname);
-    return !!(await readLock(local));
+    return markOf(kept);
   } catch {
-    return false; // the storage does not answer: the application says so
+    return null;
   }
 }
 
 await markInstall();
-if (ORG && !(await isLockedPage())) await import('./app.js');
-else {
-  if (ORG) await (await import('./views/locked.js')).renderLocked();
+const mark = await openingMark();
+if (ORG && !mark?.locked) {
+  if (mark) adoptMark(mark);
+  await import('./app.js');
+} else {
+  if (ORG) await (await import('./views/locked.js')).renderLocked(mark);
   else (await import('./views/setup.js')).renderSetup();
   // A PO Boost tab still setting up says it has a dialog open before another one updates (ui/update-prompt.js).
   (await import('./ui/update-prompt.js')).answerUpdateAsks();

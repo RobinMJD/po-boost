@@ -9,6 +9,7 @@ import { createOrgRefresh, linksOf, linksUsed, originsInUse, readUrl, recordFor,
 import { patternOf, reconcileOrigins } from '../lib/host-access.js';
 import { todayIso } from '../lib/format.js';
 import { policyOf, readPolicy, linkWaiting } from '../lib/org-policy.js';
+import { SAID_KEY } from '../lib/store.js';
 
 const permissions = () => globalThis.chrome?.permissions;
 const area = () => globalThis.chrome.storage.local;
@@ -162,7 +163,6 @@ export const notSavedHere = () => { own = false; };
 export const isSavedHere = () => own;
 
 // A message for after PO Boost starts again.
-export const SAID_KEY = 'poBoostOrgSaid';
 export const sayAfterReload = (key) => { try { sessionStorage.setItem(SAID_KEY, key); } catch { /* no page storage */ } };
 export function takeSaid() {
   try {

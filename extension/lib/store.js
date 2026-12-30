@@ -267,11 +267,23 @@ export const whileOurs = (fn, from = adoptedMark(), get = undefined) => withLock
   return fn();
 }, { mode: 'shared' });
 
-export async function adoptGeneration() {
-  const mark = await readMark();
+// The data this page works for from now on: read already (boot.js), or now.
+export function adoptMark(mark) {
   adopted = mark.data;
   adoptedLock = mark.lock;
+}
+export async function adoptGeneration() {
+  adoptMark(await readMark());
   return adopted;
+}
+// What a tab remembers for itself (sessionStorage: its filters, its open sections), and what outlives the data it was
+// about: a message still to be said (ui/org-links.js), and which data that was (lib/data-owner.js followGeneration).
+export const SAID_KEY = 'poBoostOrgSaid';
+export const PAGE_GENERATION_KEY = 'poBoost.dataGeneration';
+export function clearTab(keep = [], page = globalThis.sessionStorage) {
+  const kept = keep.map((key) => [key, page.getItem(key)]).filter(([, v]) => v !== null);
+  page.clear();
+  for (const [key, v] of kept) page.setItem(key, v);
 }
 export const adoptedGeneration = () => adopted ?? null;
 // Whether `changes` (onChange()) lock this tab out: the data was locked since it read it, whatever the lock is now.

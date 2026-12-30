@@ -12,7 +12,7 @@ import { marksOf, matchFingerprints, resolvePending, withDescriptions } from './
 import { createVdocConnect } from './lib/vdoc/connect.js';
 import * as store from './lib/store.js';
 import { keepCopy, keptCopy } from './lib/session-copy.js';
-import { checkOwner, readDecision, confirmVdocName, personId, readLock, requestGate } from './lib/data-owner.js';
+import { checkOwner, readDecision, confirmVdocName, personId, requestGate } from './lib/data-owner.js';
 import { setLanguage, getLanguage, setDemoTexts, t, tn, errorText } from './lib/i18n.js';
 import { newDraft, isEmptyDraft, settleDraftDate } from './lib/model.js';
 import { createDraftKeeper } from './lib/draft-keeper.js';
@@ -1441,14 +1441,15 @@ function showReadFailure(err) {
   let kept;
   try {
     // The data this tab reads from now on: a reset elsewhere is then seen (showDataReset), and stale writes refused.
-    await store.adoptGeneration();
-    // Locked since boot.js looked.
-    if (!DEMO && await readLock()) {
-      ctx.leaving = true;
-      location.reload();
-      return;
-    }
-    if (!DEMO) {
+    // boot.js adopted it as it decided what the address may say: another since (locked, or deleted) starts again there.
+    if (DEMO) await store.adoptGeneration();
+    else {
+      if (!store.adoptedMark()) throw new Error('The data kept could not be read as this page opened.');
+      if (!store.marksOurs(await store.readMark())) {
+        ctx.leaving = true;
+        location.reload();
+        return;
+      }
       ownerFrom = store.adoptedMark();
       ownerChanged(await store.get(KEYS.dataOwner, null));
       ownerKnown();

@@ -123,17 +123,13 @@ export async function readLock(area = globalThis.chrome?.storage?.local) {
 // What a tab remembers for itself (sessionStorage: its filters, its open sections) goes with the data it was about, once
 // deleted elsewhere: `generation`, the data's own (lib/store.js). `keep`: what it is still to say as it starts. Whether
 // it was about other data than now.
-export const PAGE_GENERATION_KEY = 'poBoost.dataGeneration';
+const { PAGE_GENERATION_KEY } = store;
 export function followGeneration(generation, { page = globalThis.sessionStorage, keep = [] } = {}) {
   try {
     const now = String(generation ?? '');
     const before = page.getItem(PAGE_GENERATION_KEY);
     const changed = before !== null && before !== now;
-    if (changed) {
-      const kept = keep.map((key) => [key, page.getItem(key)]).filter(([, v]) => v !== null);
-      page.clear();
-      for (const [key, v] of kept) page.setItem(key, v);
-    }
+    if (changed) store.clearTab(keep, page);
     page.setItem(PAGE_GENERATION_KEY, now);
     return changed;
   } catch {

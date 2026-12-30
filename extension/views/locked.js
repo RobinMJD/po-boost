@@ -4,7 +4,7 @@
 // what is saved and start with theirs (lib/start-fresh.js).
 import { ORG, APP_CONFIG as CONFIG } from '../org.js';
 import * as store from '../lib/store.js';
-import { isLocked, askOwner, hasOwner, PAGE_GENERATION_KEY } from '../lib/data-owner.js';
+import { isLocked, askOwner, hasOwner } from '../lib/data-owner.js';
 import { startFresh } from '../lib/start-fresh.js';
 import { TalentiaClient } from '../lib/talentia/client.js';
 import { ErrorKind } from '../lib/talentia/http.js';
@@ -17,36 +17,46 @@ import { toast, busyClick, confirmDialog } from '../ui/components.js';
 import { contactButton } from '../ui/org-links.js';
 import { drawSignInHelp } from '../ui/signin-help.js';
 
-const { KEYS } = store;
+const { KEYS, PAGE_GENERATION_KEY } = store;
 
-export async function renderLocked() {
+// `mark`: the data boot.js decided from (lib/store.js markOf).
+export async function renderLocked(mark) {
   const { chrome } = globalThis;
   const local = chrome.storage.local;
-  // The data this tab's address was about, as boot.js kept it. Starting afresh clears it here: put back, for boot.js to
-  // see that it changed.
-  let began = null;
-  try { began = sessionStorage.getItem(PAGE_GENERATION_KEY); } catch { /* no page storage */ }
+  // Starting afresh clears what this tab's address was about: put back, for boot.js to see that it changed.
   const reload = () => {
-    try { if (began !== null) sessionStorage.setItem(PAGE_GENERATION_KEY, began); } catch { /* no page storage */ }
+    try { sessionStorage.setItem(PAGE_GENERATION_KEY, String(mark.data ?? '')); } catch { /* no page storage */ }
     location.reload();
   };
-  const kept = await local.get([KEYS.dataLock, KEYS.settings]);
-  let lock = kept[KEYS.dataLock];
+  let lock;
+  // Unlocked, here or in another tab: PO Boost opens, once a sign-in under way has closed its tab.
+  let leaving = false;
+  let signIn = null;
+  const leave = () => {
+    leaving = true;
+    if (!signIn?.state) reload();
+  };
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area !== 'local' || !changes[KEYS.dataLock]) return;
+    lock = changes[KEYS.dataLock].newValue;
+    if (!isLocked(lock)) leave();
+  });
+  // Listened to first: what changed since boot.js read it is in this read, or told.
+  const kept = await local.get([...store.MARK_KEYS, KEYS.settings]);
+  const now = store.markOf(kept);
+  if (leaving || !now.locked || now.data !== mark.data || now.lock !== mark.lock) {
+    if (!leaving) leave();
+    return;
+  }
+  lock = kept[KEYS.dataLock];
   // Who Talentia names: { state: 'checking' | 'out' | 'other' | 'error', name, message }.
   let who = { state: 'checking', name: '', message: '' };
-  let leaving = false;
   const speak = (code) => {
     setLanguage(code);
     document.documentElement.lang = getLanguage();
   };
   speak(lock?.lang || kept[KEYS.settings]?.lang || (navigator.language?.startsWith('fr') ? 'fr' : 'en'));
   document.body.classList.add('locked-mode');
-
-  // Unlocked, here or in another tab: PO Boost opens, once a sign-in under way has closed its tab.
-  const leave = () => {
-    leaving = true;
-    if (!signIn.state) reload();
-  };
 
   // Whose session Talentia's is, told to the lock: 'yes' once it answers, the owner or not (lib/sign-in.js).
   let checking = null;
@@ -80,7 +90,7 @@ export async function renderLocked() {
     return checking;
   };
 
-  const signIn = createSignIn({
+  signIn = createSignIn({
     api: chrome,
     tabs: createAuthTabs({ api: chrome }),
     baseUrl: CONFIG.baseUrl,
@@ -147,11 +157,6 @@ export async function renderLocked() {
           : h('p', { class: 'muted', 'data-testid': 'locked-fresh-signin' }, t('lk.fresh.signInFirst'))));
   }
 
-  chrome.storage.onChanged.addListener((changes, area) => {
-    if (area !== 'local' || !changes[KEYS.dataLock]) return;
-    lock = changes[KEYS.dataLock].newValue;
-    if (!isLocked(lock)) leave();
-  });
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && !signIn.state && !leaving) check(); });
   draw();
   check();

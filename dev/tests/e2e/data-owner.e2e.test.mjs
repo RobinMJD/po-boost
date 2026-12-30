@@ -298,3 +298,59 @@ test('VDoc signed in as somebody else: their invoices neither shown nor saved, t
     await w.close();
   }
 });
+
+test('the data deleted for another person while a tab opens, on the application or on the locked page: started again, on Home; the owner back meanwhile keeps the address', { timeout: 180000 }, async () => {
+  const w = await opened();
+  try {
+    const { app } = w;
+    await firstUse(app);
+    // The data as this tab reads it first, then changed elsewhere before the page it opens has started (once: window.name).
+    await app.addInitScript(() => {
+      const asked = globalThis.name && globalThis.chrome?.storage?.local ? JSON.parse(globalThis.name) : null;
+      if (!asked) return;
+      const { local } = chrome.storage;
+      const get = local.get.bind(local);
+      local.get = async (keys) => {
+        const read = await get(keys);
+        if (!globalThis.name || ![keys].flat().includes('dataLock')) return read;
+        globalThis.name = '';
+        // As it is read, or once the page chosen from it is being imported.
+        if (asked.importing) setTimeout(() => local.set(asked.next));
+        else await local.set(asked.next);
+        return read;
+      };
+    });
+    const lock = { generation: 'lock-1', locked: true, name: 'SAMPLE Ben', at: 1 };
+    const fresh = (n) => ({ dataGeneration: `data-${n}`, dataLock: { ...lock, locked: false } });
+    let loads = 0;
+    app.on('domcontentloaded', () => { loads += 1; });
+    const opens = async (now, next, importing) => {
+      await app.evaluate(async ([values, asked]) => {
+        history.replaceState(null, '', '#orders?who=SAMPLE%20Ada');
+        sessionStorage.setItem('orders.advanced', 'SAMPLE');
+        await chrome.storage.local.set(values);
+        globalThis.name = JSON.stringify(asked);
+      }, [now, { next, importing }]);
+      loads = 0;
+      await app.reload();
+      await connected(app);
+      const seen = await app.evaluate(() => [location.hash, sessionStorage.getItem('orders.advanced'), globalThis.name]);
+      assert.equal(loads, 2, 'started again once');
+      return seen;
+    };
+    let n = 0;
+    for (const importing of [false, true]) {
+      for (const was of [{ ...lock, locked: false }, lock]) {
+        const [hash, filters] = await opens({ dataLock: was }, fresh(n += 1), importing);
+        assert.doesNotMatch(hash, /who|orders/, `Home (${n})`);
+        assert.equal(filters, null);
+      }
+      const [hash, filters] = await opens({ dataLock: lock }, { dataLock: { ...lock, locked: false } }, importing);
+      assert.match(hash, /^#orders/);
+      assert.equal(filters, 'SAMPLE');
+    }
+    assert.deepEqual(w.errors, []);
+  } finally {
+    await w.close();
+  }
+});
