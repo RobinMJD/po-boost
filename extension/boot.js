@@ -4,14 +4,18 @@
 import { ORG } from './org.js';
 import { markInstall } from './ui/install-mark.js';
 import { readLock, followGeneration } from './lib/data-owner.js';
-import { GENERATION } from './lib/store.js';
+import { GENERATION, KEYS } from './lib/store.js';
 import { SAID_KEY } from './ui/org-links.js';
 
 async function isLockedPage() {
   if (!ORG || ORG.demo) return false;
   try {
     const local = globalThis.chrome.storage.local;
-    followGeneration((await local.get(GENERATION))[GENERATION], { keep: [SAID_KEY] });
+    const kept = await local.get([GENERATION, KEYS.dataLock]);
+    const other = followGeneration(kept[GENERATION], { keep: [SAID_KEY] });
+    // Another person started with theirs (lib/start-fresh.js leaves the lock there, open): this tab's address may name
+    // someone of the last person's. Home then.
+    if (other && kept[KEYS.dataLock]) globalThis.history.replaceState(null, '', globalThis.location.pathname);
     return !!(await readLock(local));
   } catch {
     return false; // the storage does not answer: the application says so

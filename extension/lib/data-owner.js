@@ -121,19 +121,24 @@ export async function readLock(area = globalThis.chrome?.storage?.local) {
 }
 
 // What a tab remembers for itself (sessionStorage: its filters, its open sections) goes with the data it was about, once
-// deleted elsewhere: `generation`, the data's own (lib/store.js). `keep`: what it is still to say as it starts.
+// deleted elsewhere: `generation`, the data's own (lib/store.js). `keep`: what it is still to say as it starts. Whether
+// it was about other data than now.
 export const PAGE_GENERATION_KEY = 'poBoost.dataGeneration';
 export function followGeneration(generation, { page = globalThis.sessionStorage, keep = [] } = {}) {
   try {
     const now = String(generation ?? '');
     const before = page.getItem(PAGE_GENERATION_KEY);
-    if (before !== null && before !== now) {
+    const changed = before !== null && before !== now;
+    if (changed) {
       const kept = keep.map((key) => [key, page.getItem(key)]).filter(([, v]) => v !== null);
       page.clear();
       for (const [key, v] of kept) page.setItem(key, v);
     }
     page.setItem(PAGE_GENERATION_KEY, now);
-  } catch { /* no page storage: nothing kept there */ }
+    return changed;
+  } catch {
+    return false; // no page storage: nothing kept there
+  }
 }
 
 // Each request to Talentia and VDoc starts only while the data is still this tab's (store.whileOurs), the lock told to it

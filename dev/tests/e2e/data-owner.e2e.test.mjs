@@ -95,11 +95,15 @@ test('another person signed in: the locked page alone, everywhere; the owner bac
         await shot(app, 'locked-fr');
         await id(app, 'lang-en').click();
       }
-      // Ada again.
+      // Ada again: each tab where it was.
+      await second.goto('about:blank');
+      await second.goto(`${url}#orders?who=SAMPLE%20Ada`);
+      await isLockedPage(second);
       signedInAs(ADA);
       await id(app, 'locked-check').click();
       await connected(app);
       await connected(second);
+      assert.match(await second.evaluate(() => location.hash), /^#orders/);
       assert.equal((await stored(app, 'poNotes'))['999001|95990'].text, 'Ask the supplier');
       await id(app, 'nav-orders').click();
       await app.locator('tr[data-po="95990"]').waitFor({ timeout: 20000 });
@@ -122,10 +126,14 @@ test('another person signed in: the locked page alone, everywhere; the owner bac
     assert.ok(await stored(app, 'poNotes'));
     await app.evaluate(([k, v]) => (v === undefined ? chrome.storage.local.remove(k) : chrome.storage.local.set({ [k]: v })), [key, receipts]);
 
+    // Both tabs on a page that names someone: Home for the next person.
+    for (const page of [app, second]) await page.evaluate(() => { history.replaceState(null, '', '#orders?who=SAMPLE%20Ada'); });
     await id(app, 'locked-fresh').click();
     await shot(app, 'locked-confirm-en');
     await id(app, 'confirm-ok').click();
-    await id(app, 'welcome-advanced').click({ timeout: 30000 });
+    await id(app, 'welcome-advanced').waitFor({ timeout: 30000 });
+    for (const page of [app, second]) await until(async () => !/orders|who/.test(page.url()) && !(await id(page, 'locked-page').count()), { what: 'Home, not the last person\'s page' });
+    await id(app, 'welcome-advanced').click();
     await connected(app);
     await until(async () => /95880/.test(JSON.stringify(await app.evaluate(() => chrome.storage.local.get(null)))), { what: 'the other person\'s list saved' });
     const all = await app.evaluate(async () => JSON.stringify([await chrome.storage.local.get(null), await chrome.storage.session.get(null), { ...localStorage }, { ...sessionStorage }]));

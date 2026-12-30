@@ -4,7 +4,7 @@
 // what is saved and start with theirs (lib/start-fresh.js).
 import { ORG, APP_CONFIG as CONFIG } from '../org.js';
 import * as store from '../lib/store.js';
-import { isLocked, askOwner, hasOwner } from '../lib/data-owner.js';
+import { isLocked, askOwner, hasOwner, PAGE_GENERATION_KEY } from '../lib/data-owner.js';
 import { startFresh } from '../lib/start-fresh.js';
 import { TalentiaClient } from '../lib/talentia/client.js';
 import { ErrorKind } from '../lib/talentia/http.js';
@@ -22,6 +22,14 @@ const { KEYS } = store;
 export async function renderLocked() {
   const { chrome } = globalThis;
   const local = chrome.storage.local;
+  // The data this tab's address was about, as boot.js kept it. Starting afresh clears it here: put back, for boot.js to
+  // see that it changed.
+  let began = null;
+  try { began = sessionStorage.getItem(PAGE_GENERATION_KEY); } catch { /* no page storage */ }
+  const reload = () => {
+    try { if (began !== null) sessionStorage.setItem(PAGE_GENERATION_KEY, began); } catch { /* no page storage */ }
+    location.reload();
+  };
   const kept = await local.get([KEYS.dataLock, KEYS.settings]);
   let lock = kept[KEYS.dataLock];
   // Who Talentia names: { state: 'checking' | 'out' | 'other' | 'error', name, message }.
@@ -37,7 +45,7 @@ export async function renderLocked() {
   // Unlocked, here or in another tab: PO Boost opens, once a sign-in under way has closed its tab.
   const leave = () => {
     leaving = true;
-    if (!signIn.state) location.reload();
+    if (!signIn.state) reload();
   };
 
   // Whose session Talentia's is, told to the lock: 'yes' once it answers, the owner or not (lib/sign-in.js).
@@ -81,7 +89,7 @@ export async function renderLocked() {
     findFinanceEntry: () => findFinanceEntry({ baseUrl: CONFIG.baseUrl }),
     onChange: () => drawSignInHelp(signIn, { problem: () => who.message }),
     onDone: () => {
-      if (leaving) location.reload();
+      if (leaving) reload();
       else if (who.state === 'other') toast(t('lk.still', { name: who.name || t('lk.someone') }), 'info', 8000);
     },
   });
@@ -97,7 +105,7 @@ export async function renderLocked() {
       toast(errorText(err), 'bad', 15000);
       return;
     }
-    location.reload();
+    reload();
   }
 
   const langBtn = (code, label) => h('button', {

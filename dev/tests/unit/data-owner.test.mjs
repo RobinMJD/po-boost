@@ -293,10 +293,9 @@ describe('starting afresh', () => {
   it('what a tab remembers for itself goes with the data, but what it is told to keep', () => {
     const kept = new Map([['orders.filter', 'x'], ['said', 'y']]);
     const page = { getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => kept.set(k, v), clear: () => kept.clear() };
-    followGeneration('g0', { page });
-    followGeneration('g0', { page });
+    assert.deepEqual([followGeneration('g0', { page }), followGeneration('g0', { page })], [false, false]);
     assert.equal(kept.get('orders.filter'), 'x');
-    followGeneration('g1', { page, keep: ['said'] });
+    assert.equal(followGeneration('g1', { page, keep: ['said'] }), true);
     assert.deepEqual([kept.get('orders.filter'), kept.get('said')], [undefined, 'y']);
   });
 });
