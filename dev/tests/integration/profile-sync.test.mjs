@@ -862,6 +862,58 @@ describe('sync: the link and key, on approved work accounts (1.99)', () => {
     assert.equal(alarm.ok, true);
   });
 
+  // Another person signed in while a sync runs (lib/data-owner.js): nothing more goes to the browser's sync.
+  const LOCK = { generation: 'g2', locked: true, name: 'Bea' };
+  it('locked right before the link is written, or the copy: neither is, and nothing is dated here (1.100)', async () => {
+    for (const before of ['link', 'copy']) {
+      const sync = fakeSync();
+      const user = who();
+      const clock = clockOf();
+      const a = computer(sync, { ...settings(), [KEYS.poNotes]: { [PO]: { text: 'Call ACME', at: 1 } } }, clock, 'A', null, { account: user.account });
+      await on(a);
+      assert.ok(linkOf(sync) && sync.data[META_KEY], 'both written before');
+      clock.t += H;
+      a.local.data[KEYS.poNotes] = { [PO]: { text: 'Quote asked', at: clock.t } };
+      if (before === 'link') delete sync.data[LINK_KEY];
+      const were = structuredClone(sync.data);
+      const lock = () => { a.local.data[KEYS.dataLock] = LOCK; };
+      const { get } = a.local;
+      const free = sync.getBytesInUse;
+      if (before === 'link') a.local.get = async (keys) => { const got = await get(keys); if (String(keys) === `${LAYERS_KEY},${LINKS_KEY}`) lock(); return got; };
+      else sync.getBytesInUse = async () => { lock(); return free.call(sync); };
+      assert.deepEqual(await a.ps.run('now'), { off: true }, before);
+      assert.deepEqual(sync.data, were, before);
+      assert.ok(a.local.data[KEYS.dataLock], 'locked during the sync');
+      a.local.get = get;
+      sync.getBytesInUse = free;
+      delete a.local.data[KEYS.dataLock];
+      assert.equal((await a.ps.run('now')).ok, true);
+      assert.notDeepEqual(sync.data, were, `${before}: written once it is the owner's again`);
+    }
+  });
+
+  it('what waits a moment after a change does nothing once locked (1.100)', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const passed = async () => { await flush(); t.mock.timers.tick(5000); await flush(); };
+    const flush = async () => { for (let i = 0; i < 60; i += 1) await new Promise((go) => { setImmediate(go); }); };
+    for (const locked of [false, true]) {
+      const sync = fakeSync();
+      const user = who();
+      const clock = clockOf();
+      const a = computer(sync, settings(), clock, 'A', null, { account: user.account });
+      await on(a);
+      clock.t += H;
+      const ledger = structuredClone(a.local.data[SYNC_KEYS.ledger]);
+      a.local.data[KEYS.poNotes] = { [PO]: { text: 'Call ACME', at: clock.t } };
+      a.local.data[ORG_KEY] = null;
+      await a.ps.onLocalChanged({ [KEYS.poNotes]: {}, [ORG_KEY]: {} });
+      if (locked) { await flush(); a.local.data[KEYS.dataLock] = LOCK; }
+      await passed();
+      assert.equal(!!linkOf(sync), locked, 'the link the settings no longer allow');
+      assert.equal(JSON.stringify(a.local.data[SYNC_KEYS.ledger]) === JSON.stringify(ledger), locked, 'the change dated');
+    }
+  });
+
   it('"Delete all data" takes the link and key out; with sync already off, nothing is touched (1.100)', async () => {
     const sync = fakeSync();
     const user = who();

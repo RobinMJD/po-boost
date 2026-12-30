@@ -246,18 +246,18 @@ export const marksOurs = (now, from = adoptedMark()) => !now.locked && sameMark(
 
 // The one check made right before anything leaves this browser or is shown, whatever was waited for since the work
 // started (1.100): the data is not locked, and still what `from` says (what this page adopted, unless given). What
-// cannot be read counts as not ours.
-export async function stillOurs(from = adoptedMark()) {
+// cannot be read counts as not ours. `get`: another way to read the storage (the sync's, lib/profile-sync-run.js).
+export async function stillOurs(from = adoptedMark(), get = (keys) => area().get(keys)) {
   try {
-    return marksOurs(await readMark(), from);
+    return marksOurs(markOf(await get(MARK_KEYS)), from);
   } catch {
     return false;
   }
 }
 // The same check and `fn` together, with neither a lock nor a reset in between (both are set alone). `fn` starts what
 // leaves; a long answer is not waited for in here: `fn` gives its promise in an object. Not ours: StaleDataError.
-export const whileOurs = (fn, from = adoptedMark()) => withLock('po-boost-data', async () => {
-  if (!(await stillOurs(from))) throw new StaleDataError();
+export const whileOurs = (fn, from = adoptedMark(), get = undefined) => withLock('po-boost-data', async () => {
+  if (!(await stillOurs(from, get))) throw new StaleDataError();
   return fn();
 }, { mode: 'shared' });
 

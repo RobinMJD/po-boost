@@ -85,11 +85,36 @@ export function createProfileSync({
   managed = globalThis.chrome?.storage?.managed, account = createAccountCheck(), now = () => Date.now(), deviceName = deviceNameOf,
   insecure = false, limits = SYNC_LIMITS, builtIn = null,
 } = {}) {
-  const withLock = (fn, { wait = false } = {}) => (locks ? locks.request(SYNC_LOCK, wait ? {} : { ifAvailable: true }, (lock) => (lock ? fn() : { busy: true })) : fn());
+  // One sync, or one change of it, at a time. Whose data it is (1.100) is read as it starts, and checked again right before
+  // each write, here or in the browser's sync: locked or another person's meanwhile, it stops there, nothing written.
+  let from = null;
+  const markNow = async () => store.markOf(await local.get(store.MARK_KEYS));
+  async function turn(fn) {
+    const mark = await markNow();
+    if (mark.locked) return { off: true };
+    from = mark;
+    try {
+      return await fn();
+    } catch (e) {
+      if (e instanceof store.StaleDataError) return { off: true };
+      throw e;
+    } finally {
+      from = null;
+    }
+  }
+  const withLock = (fn, { wait = false } = {}) => (locks ? locks.request(SYNC_LOCK, wait ? {} : { ifAvailable: true }, (lock) => (lock ? turn(fn) : { busy: true })) : turn(fn));
+  const toSync = (fn) => store.whileOurs(fn, from, local.get);
+  const updateMany = (keys, fn) => {
+    const mark = from;
+    return local.updateMany([...keys, ...store.MARK_KEYS], (cur) => {
+      if (!store.marksOurs(store.markOf(cur), mark)) throw new store.StaleDataError();
+      return fn(cur);
+    });
+  };
   const inOrgTurn = (fn) => (locks ? locks.request(ORG_LOCK, fn) : fn());
 
   const readState = async () => stateOf((await local.get(SYNC_KEYS.state))[SYNC_KEYS.state]);
-  const saveState = (fn) => local.updateMany([SYNC_KEYS.state], (cur) => ({ [SYNC_KEYS.state]: { ...stateOf(cur[SYNC_KEYS.state]), v: 2, ...fn(stateOf(cur[SYNC_KEYS.state])) } }));
+  const saveState = (fn) => updateMany([SYNC_KEYS.state], (cur) => ({ [SYNC_KEYS.state]: { ...stateOf(cur[SYNC_KEYS.state]), v: 2, ...fn(stateOf(cur[SYNC_KEYS.state])) } }));
 
   // The organization's settings (those kept while the demo runs) and what they and the browser's policy say of sync.
   async function rulesNow() {
@@ -104,14 +129,14 @@ export function createProfileSync({
 
   const linkFrom = async () => linkItem((await sync.get(LINK_KEY))?.[LINK_KEY]);
   const removeLink = async () => {
-    await sync.remove(LINK_KEY);
+    await toSync(() => sync.remove(LINK_KEY));
     await saveState(() => ({ link: null }));
   };
   // Put there by this computer, and still as it wrote it (a later write by another one says its id).
   const ownLink = (item, state) => !!item && !!state.deviceId && item.by === state.deviceId;
   // Sync or the link turned off here, or a default changed: only this computer's own link and key are taken out.
   async function removeOwnLink() {
-    if (ownLink(await linkFrom(), await readState())) await sync.remove(LINK_KEY);
+    if (ownLink(await linkFrom(), await readState())) await toSync(() => sync.remove(LINK_KEY));
     await saveState(() => ({ link: null }));
   }
   const seen = async (tenants) => {
@@ -129,10 +154,10 @@ export function createProfileSync({
   // The configuration link and key, once the account allows them.
   async function syncLink(here, item, state, t) {
     const r = mergeLink(here, item, state.link);
-    if (r.write) await sync.set({ [LINK_KEY]: { ...r.write, from: deviceName(), by: state.deviceId, at: t } });
+    if (r.write) await toSync(() => sync.set({ [LINK_KEY]: { ...r.write, from: deviceName(), by: state.deviceId, at: t } }));
     if (r.adopt) {
       // Read again by the background at once (nextAt 0).
-      await inOrgTurn(() => local.updateMany([LINKS_KEY], (cur) => {
+      await inOrgTurn(() => updateMany([LINKS_KEY], (cur) => {
         const links = linksOf(cur[LINKS_KEY]);
         links.links[here.url] = recordOf({ ...links.links[here.url], keys: r.adopt });
         return { [LINKS_KEY]: { ...links, nextAt: 0 } };
@@ -186,7 +211,7 @@ export function createProfileSync({
         const done = anewDone(reads, stored);
         if (!stamped && !Object.keys(done).length) return { stamped: 0 };
         let moved = false;
-        await local.updateMany(readKeys(), (cur) => {
+        await updateMany(readKeys(), (cur) => {
           if (DATA_KEYS.some((k) => stable(cur[k]) !== stable(stored[k])) || stable(cur[SYNC_KEYS.ledger]) !== stable(stored[SYNC_KEYS.ledger])) { moved = true; return {}; }
           return { [SYNC_KEYS.ledger]: ledger, ...done };
         });
@@ -310,7 +335,7 @@ export function createProfileSync({
       let moved = false;
       let off = false;
       const got = {};
-      await local.updateMany(readKeys(), (cur) => {
+      await updateMany(readKeys(), (cur) => {
         if (!stateOf(cur[SYNC_KEYS.state]).on) { off = true; return {}; }
         if (DATA_KEYS.some((k) => stable(cur[k]) !== stable(stored[k]))) { moved = true; return {}; }
         const next = structuredClone(cur);
@@ -378,10 +403,13 @@ export function createProfileSync({
         && t - (Number(before.devices[state.deviceId]?.at) || 0) < DEVICE_REFRESH_MS;
       if (!same) {
         try {
-          await sync.set(fitted.encoded.items);
-          const stale = staleKeys(remote.all, fitted.encoded.items);
-          if (stale.length) await sync.remove(stale);
+          await toSync(async () => {
+            await sync.set(fitted.encoded.items);
+            const stale = staleKeys(remote.all, fitted.encoded.items);
+            if (stale.length) await sync.remove(stale);
+          });
         } catch (e) {
+          if (e instanceof store.StaleDataError) throw e;
           return finish({ at: t, ok: false, error: /quota/i.test(String(e?.message)) ? 'quota' : 'unavailable', got });
         }
       }
@@ -430,7 +458,7 @@ export function createProfileSync({
   // Off here: no more syncs, this computer's ledger forgotten (turned on again, its data counts as it is then). The link
   // and key go only with sync on, so this computer's are taken out; another's stay.
   async function stopHere(more = {}) {
-    await local.updateMany([SYNC_KEYS.state, SYNC_KEYS.ledger], (cur) => ({ [SYNC_KEYS.state]: { ...stateOf(cur[SYNC_KEYS.state]), v: 2, on: false, ...more }, [SYNC_KEYS.ledger]: null }));
+    await updateMany([SYNC_KEYS.state, SYNC_KEYS.ledger], (cur) => ({ [SYNC_KEYS.state]: { ...stateOf(cur[SYNC_KEYS.state]), v: 2, on: false, ...more }, [SYNC_KEYS.ledger]: null }));
     await schedule({ on: false });
     await removeOwnLink().catch(() => {});
   }
@@ -499,8 +527,8 @@ export function createProfileSync({
   async function removeCopy() {
     await withLock(async () => {
       const { all } = await readRemote();
-      await sync.remove([...Object.keys(all), LINK_KEY]);
-      await local.updateMany([SYNC_KEYS.ledger], () => ({ [SYNC_KEYS.ledger]: null }));
+      await toSync(() => sync.remove([...Object.keys(all), LINK_KEY]));
+      await updateMany([SYNC_KEYS.ledger], () => ({ [SYNC_KEYS.ledger]: null }));
       await saveState(() => ({ link: null }));
     }, { wait: true });
     return status();
@@ -563,12 +591,17 @@ export function createProfileSync({
   // settings now say. Reset (all data deleted): off, alarms gone, and the link and key taken out of the browser's sync.
   let stampTimer = null;
   let settingsTimer = null;
+  // Work done a moment later, for whose data it was then only.
+  const later = (fn) => {
+    const mark = markNow().catch(() => ({ locked: true }));
+    return setTimeout(async () => { if (await store.stillOurs(await mark, local.get)) await Promise.resolve(fn()).catch(() => {}); }, STAMP_DELAY_MS);
+  };
   async function afterReset(before) {
     await schedule({ on: false });
     if (!before.on) return;
     // Not removeLink(): nothing is written in a browser just emptied. Turned on again meanwhile: left as it is.
     await withLock(async () => {
-      if (!(await readState()).on && ownLink(await linkFrom(), before)) await sync.remove(LINK_KEY);
+      if (!(await readState()).on && ownLink(await linkFrom(), before)) await toSync(() => sync.remove(LINK_KEY));
     }, { wait: true });
   }
   // "Delete all data" (views/settings.js), before the local data goes: this computer's link and key taken out, tried
@@ -584,7 +617,7 @@ export function createProfileSync({
       for (let tries = 0; tries < 2; tries++) {
         try {
           left = ownLink(await linkFrom(), state);
-          if (left) await sync.remove(LINK_KEY);
+          if (left) await toSync(() => sync.remove(LINK_KEY));
           return { left: false };
         } catch { /* once more */ }
       }
@@ -597,11 +630,11 @@ export function createProfileSync({
     if (changes[ORG_KEY] || changes[LINKS_KEY]) onSettingsChanged();
     if (!DATA_KEYS.some((k) => changes[k])) return;
     clearTimeout(stampTimer);
-    stampTimer = setTimeout(() => { stampLocal().catch(() => {}); }, STAMP_DELAY_MS);
+    stampTimer = later(stampLocal);
   }
   function onSettingsChanged() {
     clearTimeout(settingsTimer);
-    settingsTimer = setTimeout(() => { reconcile({ follow: true }).catch(() => {}); }, STAMP_DELAY_MS);
+    settingsTimer = later(() => reconcile({ follow: true }));
   }
 
   // The browser's sync changed: another computer synced (this one's own writes say its id).
