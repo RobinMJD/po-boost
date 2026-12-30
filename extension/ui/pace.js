@@ -388,6 +388,7 @@ export function paceCard(order, { onRender = null, testId = 'po-received', timed
       else render();
     },
     dispose() {
+      disposed = true;
       clearInterval(timer);
       document.removeEventListener('visibilitychange', onDay);
       unsubscribe?.();
