@@ -8,7 +8,7 @@ import { connectVdoc, openPoPdf } from './po-pdf.js';
 import { lifeOf, mailOffered, vdocActionUrl } from './lifecycle.js';
 import { t, tn, errorText, getLanguage } from '../lib/i18n.js';
 import { vdocMailSettings } from '../lib/vdoc/settings.js';
-import { contactId, textOf } from '../lib/vdoc/mail.js';
+import { contactId, textOf, hasPoNumber } from '../lib/vdoc/mail.js';
 import { keepCopy, keptCopy, dropCopy } from '../lib/session-copy.js';
 import { foldText, wordsOf, hasWords } from '../lib/list-search.js';
 import * as store from '../lib/store.js';
@@ -163,7 +163,8 @@ export function openMailDialog(ctx, order, { view = false } = {}) {
   function showOther(res, { afterSend = false, viewing = false } = {}) {
     who = null;
     const again = viewing ? viewSent : load;
-    const nothing = afterSend ? `${t('ms.nothingSent')} ` : '';
+    // Another send is there, or under way: "Nothing was sent" would say otherwise.
+    const nothing = afterSend && !['busy', 'already_sent'].includes(res.status) ? `${t('ms.nothingSent')} ` : '';
     const link = openLink(res.url);
     const problem = (text, buttons = [], state = res.status) => show(state, [banner('warn', `${nothing}${text}`, 'mail-problem')], [link, ...buttons, closeBtn()]);
     switch (res.status) {
@@ -281,7 +282,7 @@ export function openMailDialog(ctx, order, { view = false } = {}) {
       const text = `${subject.value}\n${message.value}`;
       if (!subject.value.trim()) list.push(t('ms.warn.noSubject'));
       if (!message.value.trim()) list.push(t('ms.warn.noMessage'));
-      else if (!text.includes(po)) list.push(t('ms.warn.noPo', { po }));
+      else if (!hasPoNumber(text, po)) list.push(t('ms.warn.noPo', { po }));
       if (contact && contact.people > 1) list.push(t('ms.warn.people', { n: contact.people }));
       return list;
     };

@@ -33,11 +33,10 @@ const isPage = (doc, po, company) => {
 const hasSend = (doc) => (doc.history || []).some((h) => isVdocSend(h.decision));
 // The one test for an e-mail already sent: VDoc's final state, or a send anywhere in the order's history.
 const isSent = (doc) => isFinalVdocState(doc.state) || hasSend(doc);
-// VDoc's own subject or message names the order, as a number of its own.
-const namesPo = (screen, po) => {
-  const number = new RegExp(`(?<!\\d)${po.replace(/\W/g, '\\$&')}(?!\\d)`);
-  return number.test(screen.mail.subject.value) || number.test(screen.mail.message.value);
-};
+// The PO's number in a text, as a number of its own.
+export const hasPoNumber = (text, po) => new RegExp(`(?<!\\d)${po.replace(/\W/g, '\\$&')}(?!\\d)`).test(text);
+// VDoc's own subject or message names the order.
+const namesPo = (screen, po) => hasPoNumber(screen.mail.subject.value, po) || hasPoNumber(screen.mail.message.value, po);
 // VDoc's next screen of the same form.
 const follows = (next, screen) => next.nid === screen.nid && Number(next.tid) > Number(screen.tid);
 // The contact shown, still listed by VDoc as it was shown: this entry is what is posted.

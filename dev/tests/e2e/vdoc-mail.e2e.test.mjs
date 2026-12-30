@@ -330,6 +330,33 @@ test('an e-mail read for somebody who is no longer there is not shown, nor taken
   assert.deepEqual(seen, [['uncertain', false, 0], ['who-changed', false, 0], ['who-changed', false, 0], ['sent', true, 1]]);
 });
 
+// "Nothing was sent" is never put before an answer that says a send is there or under way; and a longer number is not the PO's.
+test('after "Send now", what VDoc shows of another send is told as it is; a longer number does not name the PO', async () => {
+  const said = await app.evaluate(async () => {
+    const { openMailDialog } = await import(chrome.runtime.getURL('ui/vdoc-mail.js'));
+    const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    const run = async (answer, message) => {
+      const contact = { key: '1', raw: 'Desk / desk@supplier.example.test', name: 'Desk', emails: ['desk@supplier.example.test'], people: 1 };
+      const load = { status: 'ready', docId: '1', url: '', subject: 'Order', message, contacts: [contact], chosen: '1', textFor: '1', files: [], who: {} };
+      const vdoc = Object.assign(new EventTarget(), { state: {}, stand: () => 'mine', documentUrl: () => null, taskUrl: () => null });
+      const ctx = { vdoc, settings: {}, service: { orders: [] }, vdocMail: { load: async () => load, send: async () => answer, same: () => true, isOwn: () => true } };
+      const modal = openMailDialog(ctx, { number: '777' });
+      await wait(50);
+      const press = (id) => modal.el.querySelector(`[data-testid="${id}"]`).click();
+      const warned = modal.el.querySelector('[data-testid="mail-warnings"]').textContent.includes('777');
+      press('mail-review');
+      await wait(700);
+      press('mail-send');
+      await wait(50);
+      const text = modal.el.querySelector('[data-testid="mail-problem"]').textContent;
+      modal.close();
+      return [answer.status, text.includes('Nothing was sent.'), warned];
+    };
+    return [await run({ status: 'already_sent' }, 'About 777.'), await run({ status: 'busy' }, 'About 17770'), await run({ status: 'changed', what: 'files' }, 'PO777')];
+  });
+  assert.deepEqual(said, [['already_sent', false, false], ['busy', false, true], ['changed', true, false]]);
+});
+
 // VDoc may answer before the window takes the focus: its form's main button is then disabled.
 test('a window whose main button is not ready still takes the focus', async () => {
   const inside = await app.evaluate(async () => {
