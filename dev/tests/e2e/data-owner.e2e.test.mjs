@@ -18,10 +18,10 @@ const shot = async (page, name) => {
 };
 const ADA = { id: 'JDOE', name: 'DOE John' };
 const BEN = { id: 'BSAMPLE', name: 'SAMPLE Ben' };
-const ADAS = [{ numeroEngagement: '95990', libelle: 'Secret consulting', raisonSocialeTiers: 'SUP-TEST-1', statusEngagement: '2', montantEngage: 12000, montantReception: 0,
-  vdocInvoices: [{ number: 'INV-TEST-1', date: localDay(), amount: 3000, due: localDay() }] }];
+const ADAS = [{ numeroEngagement: '95990', libelle: 'Secret consulting', raisonSocialeTiers: 'SUP-ADA-1', statusEngagement: '2', montantEngage: 12000, montantReception: 0,
+  vdocInvoices: [{ number: 'INV-ADA-1', date: localDay(), amount: 3000, due: localDay() }] }];
 const BENS = [{ numeroEngagement: '95880', libelle: 'Other licences', raisonSocialeTiers: 'SUP-TEST-2', statusEngagement: '2', montantEngage: 700, montantReception: 0 }];
-const OF_ADA = /Secret consulting|95990|SUP-TEST-1|INV-TEST-1|Ask the supplier/;
+const OF_ADA = /Secret consulting|95990|SUP-ADA-1|INV-ADA-1|Ask the supplier/;
 
 const id = (page, name) => page.getByTestId(name);
 const connected = (page) => page.waitForFunction(() => document.querySelector('[data-testid="session-pill"]')?.dataset.status === 'connected', null, { timeout: 30000 });
@@ -127,6 +127,7 @@ test('another person signed in: the locked page alone, everywhere; the owner bac
     await id(app, 'confirm-ok').click();
     await id(app, 'welcome-advanced').click({ timeout: 30000 });
     await connected(app);
+    await until(async () => /95880/.test(JSON.stringify(await app.evaluate(() => chrome.storage.local.get(null)))), { what: 'the other person\'s list saved' });
     const all = await app.evaluate(async () => JSON.stringify([await chrome.storage.local.get(null), await chrome.storage.session.get(null), { ...localStorage }, { ...sessionStorage }]));
     assert.doesNotMatch(all, OF_ADA);
     assert.equal((await stored(app, 'dataOwner')).userId, 'bsample');
@@ -203,7 +204,7 @@ test('VDoc signed in as somebody else: their invoices neither shown nor saved, t
     await connected(app);
     await id(app, 'nav-orders').click();
     await id(app, 'orders-invoices').click();
-    await app.getByText('INV-TEST-1').first().waitFor({ timeout: 20000 });
+    await app.getByText('INV-ADA-1').first().waitFor({ timeout: 20000 });
     await until(async () => (await stored(app, 'dataOwner')).vdocName === 'John DOE', { what: 'the name in VDoc kept' });
 
     // Named: the notice, and the owner's saved invoices.
@@ -212,7 +213,7 @@ test('VDoc signed in as somebody else: their invoices neither shown nor saved, t
     const notice = id(app, 'pay-other-user');
     await notice.waitFor({ timeout: 20000 });
     assert.match(await notice.innerText(), /VDoc is signed in as Ben SAMPLE[\s\S]*\d{4}-\d{2}-\d{2}/);
-    assert.equal(await app.getByText('INV-TEST-1').count() > 0, true);
+    assert.equal(await app.getByText('INV-ADA-1').count() > 0, true);
     await shot(app, 'vdoc-other-invoices-en');
     await clean('named');
     await app.goto(`${page}orders?stage=all`);
@@ -232,13 +233,13 @@ test('VDoc signed in as somebody else: their invoices neither shown nor saved, t
     await id(app, 'pay-unnamed').waitFor({ timeout: 30000 });
     await shot(app, 'vdoc-unnamed-en');
     assert.doesNotMatch(await all(), OF_BEN, 'nobody named: saved');
-    assert.equal(await app.getByText('INV-TEST-1').count() > 0, true);
+    assert.equal(await app.getByText('INV-ADA-1').count() > 0, true);
 
     // Signed out: the owner's saved ones only.
     mock.expire('vdoc');
     await id(app, 'pay-refresh').click();
     await id(app, 'pay-signed-out').waitFor({ timeout: 20000 });
-    assert.equal(await app.getByText('INV-TEST-1').count() > 0, true);
+    assert.equal(await app.getByText('INV-ADA-1').count() > 0, true);
     await clean('signed out');
 
     // The same person, whose name changed in VDoc.
