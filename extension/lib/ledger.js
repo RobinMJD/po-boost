@@ -153,9 +153,11 @@ export function recordOrders(kept, orders, { company = '', complete = false, now
   }
   if (complete && company && closedLists) {
     // Read again at each Refresh, and as PO Boost connects or a page opens once 6 hours old (1.66): written again at most
-    // every REFRESH_MS, not each time. A company whose list was read since keeps what that read said (1.100).
+    // every REFRESH_MS, or once a PO still in no list left since (1.100: it asks for this read until its time says it was
+    // done). A company whose list was read since keeps what that read said (1.100).
     const each = scopeCompanies(company).filter((c) => at >= Math.max(timeOf(was, { company: c }, 'closed'), Number(full[c]) || 0));
-    if (each.some((c) => !(at - (Number(full[c]) || 0) < REFRESH_MS))) {
+    const leftSince = (c) => Object.values(pos).some((e) => isMap(e) && e.company === c && !e.listedAs && Number(e.goneAt) > 0 && Number(e.goneAt) >= (Number(full[c]) || 0));
+    if (each.some((c) => !(at - (Number(full[c]) || 0) < REFRESH_MS) || (at > (Number(full[c]) || 0) && leftSince(c)))) {
       full = { ...full, ...Object.fromEntries(each.map((c) => [c, at])) };
       cut = cut.filter((c) => !each.includes(c));
       changed = true;

@@ -6,7 +6,7 @@
 // What is kept is never what a write starts from: pages offer no receipt on a row shown from it, and every write reads
 // Talentia first, as always.
 import * as store from '../lib/store.js';
-import { snapshotOf, withLists, withClosed, mergeKept, fullListDue, lastLeftAt, joinSnapshot, FULL_LIST_MAX_AGE } from '../lib/list-snapshot.js';
+import { snapshotOf, withLists, withClosed, mergeKept, fullListDue, lastLeftAt, leftUnread, joinSnapshot, FULL_LIST_MAX_AGE } from '../lib/list-snapshot.js';
 import { fullListAt, fullListCut } from '../lib/ledger.js';
 import { onShown } from '../lib/visibility.js';
 import { dateFormat, localeOf } from '../lib/format.js';
@@ -182,9 +182,9 @@ export function noteLeft(ctx, company, ledger) {
   ctx.leftAt = { ...ctx.leftAt, [company]: Math.max(ctx.leftAt?.[company] || 0, lastLeftAt(ledger, company)) };
 }
 
-// Whether a PO of `company` left the usual lists after `at` (lib/list-snapshot.js lastLeftAt).
+// Whether a PO of `company` left the usual lists since the full list was read, at `at` (lib/list-snapshot.js leftUnread).
 export function leftSince(ctx, company, at, { ledger = null } = {}) {
-  return Math.max(ctx.leftAt?.[company] || 0, ledger ? lastLeftAt(ledger, company) : 0) > at;
+  return leftUnread(Math.max(ctx.leftAt?.[company] || 0, ledger ? lastLeftAt(ledger, company) : 0), at);
 }
 
 // Whether it is recent enough not to be read again as a page opens (1.66: FULL_LIST_MAX_AGE, the rule PO Boost connects

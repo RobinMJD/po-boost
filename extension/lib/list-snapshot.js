@@ -266,6 +266,10 @@ export function lastLeftAt(ledger, company) {
   return at;
 }
 
+// Whether a PO left the usual lists (`left`, lastLeftAt) at or after the full list was read (`fullAt`): in the same
+// millisecond, that read may have been answered before the PO left (1.100).
+export const leftUnread = (left, fullAt) => left > 0 && left >= (Number(fullAt) || 0);
+
 // Whether Talentia's full list is to be read as PO Boost connects to `company` (1.66): never read in full ('never'), last
 // read in full more than FULL_LIST_MAX_AGE ago ('old': the ledger's time or the snapshot's, the later), or a PO the usual
 // lists showed has left them since ('left': the ledger says so, or the lists kept before showed it and those just read,
@@ -279,7 +283,7 @@ export function fullListDue({ company, ledger = null, kept = null, live = [], co
   const fullAt = Math.max(fullListAt(ledger, company) || 0, Number(kept?.closed?.at) || 0);
   if (!fullAt) return 'never';
   if (now - fullAt > FULL_LIST_MAX_AGE) return 'old';
-  if (lastLeftAt(ledger, company) > fullAt) return 'left';
+  if (leftUnread(lastLeftAt(ledger, company), fullAt)) return 'left';
   if (complete && kept?.complete && Array.isArray(kept.orders)) {
     const listed = new Set((Array.isArray(live) ? live : []).map(orderKey));
     if (kept.orders.some((o) => !listed.has(orderKey(o)))) return 'left';

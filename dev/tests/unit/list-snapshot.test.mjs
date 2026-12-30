@@ -67,6 +67,44 @@ describe('the lists as last read', () => {
     assert.equal(fullListDue({ company, ledger: written, kept: full, live: [], now: read + HOUR }), null, 'read once, not again');
   });
 
+  it('reads the full list once more when a PO left the usual lists in the millisecond that list was read (1.100)', () => {
+    const company = '999001';
+    const at = NOW - HOUR;
+    const list = (ledger, orders, when, lists) => recordOrders(ledger, orders, { company, complete: true, lists, at: when, now: when });
+    const both = list(list(list(null, [po('90100')], at - 1000), [], at, 'closed'), [], at);
+    const kept = (when, complete = true) => ({ complete: true, orders: [], closed: { at: when, complete } });
+    const due = (ledger, from) => fullListDue({ company, ledger, kept: from, live: [], complete: true, now: NOW });
+    const recent = (ledger, when) => fullListRecent({ service: {}, keptLists: { companies: { [company]: { closed: { at: when, complete: true, orders: [] } } } } }, company, { ledger });
+    const now = Date.now;
+    Date.now = () => NOW;
+    try {
+      assert.deepEqual([due(both, kept(at)), recent(both, at)], ['left', false], 'as PO Boost connects, and as a page opens');
+      // Read again in full a minute later, the PO found or in no list: not asked for again, by the ledger's time alone too.
+      for (const orders of [[po('90100', { source: 'received' })], []]) {
+        const again = list(both, orders, at + 60e3, 'closed');
+        assert.deepEqual([due(again, kept(at + 60e3)), due(again, null), recent(again, at + 60e3)], [null, null, true]);
+      }
+      // Nothing left: the time alone is not written again within 12 hours.
+      const none = list(list(null, [po('90100')], at), [], at, 'closed');
+      assert.equal(list(none, [], at + 60e3, 'closed').full[company], at);
+      assert.equal(due(none, kept(at)), null);
+    } finally { Date.now = now; }
+  });
+
+  it('a full list read again in part or in vain for a PO that left is not read again by itself for 10 minutes (1.100)', async () => {
+    const company = '999001';
+    const left = Date.now() - 60e3;
+    for (const answer of [{ ok: false, complete: false }, { ok: true, complete: false }]) {
+      let reads = 0;
+      const service = { scope: company, state: { status: 'connected' }, closedOrders: { company, at: left, ok: true, complete: true, orders: [] },
+        loadClosedOrders: async () => { reads += 1; service.closedOrders = { company, at: Date.now(), orders: [], ...answer }; } };
+      const here = { service, leftAt: { [company]: left } };
+      await readFullList(here);
+      assert.equal(readFullList(here), null);
+      assert.equal(reads, 1);
+    }
+  });
+
   it('shows what is kept until the lists are read live: all of it before connecting, the approved POs while their list is read (ui/last-lists.js)', () => {
     let keptLists = withLists(null, { origin: ORIGIN, company: '999001', orders: [po('90100'), po('90101', { source: 'reception' }), po('90102', { source: 'reception' })], complete: true, receptionOk: true, now: NOW });
     keptLists = withClosed(keptLists, { origin: ORIGIN, company: '999001', closed: { ok: true, at: NOW, orders: [po('95521', { source: 'received' })] }, now: NOW });
