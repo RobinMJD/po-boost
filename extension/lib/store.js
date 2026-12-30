@@ -233,10 +233,38 @@ export class StaleDataError extends Error {
   }
 }
 
+// What tells the data of one moment from another's: its generation, and its lock's. `locked`: nobody's work goes on.
+export const MARK_KEYS = Object.freeze([GENERATION, KEYS.dataLock]);
+export const markOf = (kept) => ({
+  data: kept?.[GENERATION] ?? null, lock: kept?.[KEYS.dataLock]?.generation ?? null, locked: kept?.[KEYS.dataLock]?.locked === true,
+});
+export const readMark = async () => markOf(await area().get(MARK_KEYS));
+// What this page adopted, or null (then only a lock counts).
+export const adoptedMark = () => (adopted === undefined ? null : { data: adopted, lock: adoptedLock });
+const sameMark = (now, from) => !from || (now.data === from.data && now.lock === from.lock);
+export const marksOurs = (now, from = adoptedMark()) => !now.locked && sameMark(now, from);
+
+// The one check made right before anything leaves this browser or is shown, whatever was waited for since the work
+// started (1.100): the data is not locked, and still what `from` says (what this page adopted, unless given). What
+// cannot be read counts as not ours.
+export async function stillOurs(from = adoptedMark()) {
+  try {
+    return marksOurs(await readMark(), from);
+  } catch {
+    return false;
+  }
+}
+// The same check and `fn` together, with neither a lock nor a reset in between (both are set alone). `fn` starts what
+// leaves; a long answer is not waited for in here: `fn` gives its promise in an object. Not ours: StaleDataError.
+export const whileOurs = (fn, from = adoptedMark()) => withLock('po-boost-data', async () => {
+  if (!(await stillOurs(from))) throw new StaleDataError();
+  return fn();
+}, { mode: 'shared' });
+
 export async function adoptGeneration() {
-  const kept = await area().get([GENERATION, KEYS.dataLock]);
-  adopted = kept[GENERATION] ?? null;
-  adoptedLock = kept[KEYS.dataLock]?.generation ?? null;
+  const mark = await readMark();
+  adopted = mark.data;
+  adoptedLock = mark.lock;
   return adopted;
 }
 export const adoptedGeneration = () => adopted ?? null;
@@ -253,11 +281,10 @@ export const isReset = (changes) => !!changes?.[GENERATION] && (changes[GENERATI
 
 function guarded(fn, keys = []) {
   return withLock('po-boost-data', async () => {
-    const kept = await area().get([GENERATION, KEYS.dataLock]);
-    if (adopted !== undefined && (kept[GENERATION] ?? null) !== adopted) throw new StaleDataError();
-    const lock = kept[KEYS.dataLock];
-    const lockedOut = lock?.locked === true || (adoptedLock !== undefined && (lock?.generation ?? null) !== adoptedLock);
-    if (lockedOut && !(keys.length && keys.every((key) => FINISHING.has(key)))) throw new StaleDataError();
+    const now = await readMark();
+    const from = adoptedMark();
+    if (from && now.data !== from.data) throw new StaleDataError();
+    if (!marksOurs(now, from) && !(keys.length && keys.every((key) => FINISHING.has(key)))) throw new StaleDataError();
     return fn();
   }, { mode: 'shared' });
 }

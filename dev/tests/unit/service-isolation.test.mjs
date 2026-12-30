@@ -10,7 +10,8 @@ import { sameOriginUrl, answerFrom } from '../../../extension/lib/service-protoc
 import { viaTab } from '../../../extension/lib/service-client.js';
 import { parseOrgSettings } from '../../../extension/lib/org-config.js';
 import { companionOf, planServiceOf, servicesWith, planNames, planNeedsService } from '../../../extension/ui/companion.js';
-import { planKey, planEtagOf } from '../../../extension/ui/service-actions.js';
+import { planKey, planEtagOf, sendEntries } from '../../../extension/ui/service-actions.js';
+import * as store from '../../../extension/lib/store.js';
 import { scopedOrders } from '../../../extension/lib/companion-snapshot.js';
 
 const A = 'https://tracker-a.example.com';
@@ -20,7 +21,7 @@ const PAGE = new URL('../../../extension/service/page.js', import.meta.url);
 // The page script run on `origin`, its fetch watched; resolves to { send(msg) → answer, fetched: [url] }.
 // `said`: what it says to PO Boost (`reply` answers it); `posted`: what it posts on the page; `hear(data, from)`: a
 // message event of the page.
-async function pageScript(origin, answers = () => ({ status: 200, body: '{}' }), { reply = () => null, version = '1.75.0' } = {}) {
+async function pageScript(origin, answers = () => ({ status: 200, body: '{}' }), { reply = () => null, version = '1.75.0', local = { get: async () => ({}) } } = {}) {
   const listeners = [];
   const fetched = [];
   const said = [];
@@ -36,13 +37,14 @@ async function pageScript(origin, answers = () => ({ status: 200, body: '{}' }),
     fetch: async (url, init) => {
       assert.equal(typeof url, 'string', 'an absolute address, never a relative one');
       fetched.push({ url, method: init?.method || 'GET', headers: { ...init?.headers } });
-      return response({ url, ...answers(url, init) });
+      return response({ url, ...await answers(url, init) });
     },
     chrome: {
       runtime: {
         id: 'abcdefghijklmnop', getManifest: () => ({ version }),
         sendMessage: async (m) => { said.push(JSON.parse(JSON.stringify(m))); return reply(m); }, onMessage: { addListener: (fn) => listeners.push(fn) },
       },
+      storage: { local },
     },
   };
   sandbox.window = sandbox;
@@ -192,6 +194,7 @@ describe('a request through a tab: only the service\'s own', () => {
         query: async () => tabs,
         sendMessage: async () => answer,
       },
+      storage: { local: { get: async () => ({}) }, session: { get: async () => ({}) } },
     };
   };
   it('refuses a tab of another site, and an answer from another origin', async () => {
@@ -351,3 +354,72 @@ describe('reaching the service\'s tab (1.77.1)', () => {
   });
 });
 
+
+describe('another person signed in while something is on its way to a service (1.100)', () => {
+  const service = { id: 'tracker-a', name: 'Tracker A', origin: A, manifest: '/api/po-boost/manifest', features: { sendReceipts: 'allow' } };
+  const MANIFEST = {
+    schema: 'companion.manifest', version: 1, revision: 1, provider: { name: 'Tracker A', version: '0.1.0' }, user: { name: 'Jane DOE' }, openMonth: '2026-12', closesOn: '2026-12-16',
+    antiforgery: { path: '/api/antiforgery', header: 'X-XSRF-TOKEN', field: 'token' }, postHeaders: {},
+    actions: [{ id: 'sendReceipts', label: 'Send results', kind: 'sendReceipts', endpoint: { method: 'POST', path: '/api/po-boost/receipts' } }],
+  };
+  const LOCK = { generation: 'g2', locked: true, name: 'Bea' };
+  const entry = (key) => ({ key, service: 'tracker-a', kind: 'receipt', status: 'waiting', at: Date.now(), body: { schema: 'companion.receipt', version: 1, outcome: 'received', lines: [] } });
+  // PO Boost and the page script of the service's tab, on the same storage; `answers` as pageScript's.
+  async function browser(answers) {
+    const kept = {
+      serviceOutbox: [entry('k1'), entry('k2')],
+      serviceManifests: { 'tracker-a': { raw: JSON.stringify(MANIFEST), etag: null, at: 1 } },
+    };
+    const local = {
+      get: async (keys) => structuredClone(keys == null ? kept : Object.fromEntries([keys].flat().filter((k) => kept[k] !== undefined).map((k) => [k, kept[k]]))),
+      set: async (items) => { Object.assign(kept, structuredClone(items)); },
+    };
+    const page = await pageScript(A, (url, init) => {
+      if (url.endsWith('/manifest')) return { status: 200, body: JSON.stringify(MANIFEST) };
+      return answers(url, init, kept);
+    }, { local });
+    globalThis.chrome = {
+      tabs: { get: async () => null, query: async () => [{ id: 8, url: `${A}/po-boost` }], sendMessage: async (id, msg) => page.send(msg) },
+      storage: { local, session: { get: async () => ({}) } },
+    };
+    await store.adoptGeneration();
+    const posts = () => page.fetched.filter((f) => f.method === 'POST');
+    const statuses = () => kept.serviceOutbox.map((e) => [e.key, e.status, e.problem ?? null]);
+    return { page, kept, posts, statuses, done: async () => { delete kept.dataLock; await store.adoptGeneration(); delete globalThis.chrome; } };
+  }
+
+  it('locked between two results: the one already sent is recorded, the next one never leaves and keeps waiting', async () => {
+    const b = await browser((url, init, kept) => {
+      if (init?.method === 'POST') kept.dataLock = LOCK;
+      return { status: 201, body: '{"token":"t0k"}' };
+    });
+    const out = await sendEntries({}, service, ['k1', 'k2']);
+    assert.deepEqual([out.sent, out.problems, out.stop?.key, b.posts().length], [1, 0, 'err.staleData', 1]);
+    assert.deepEqual(b.statuses(), [['k1', 'sent', null], ['k2', 'waiting', null]]);
+    await b.done();
+  });
+
+  it('locked while the page script reads the token: no POST, the result keeps waiting, never "maybe sent"', async () => {
+    const b = await browser((url, init, kept) => {
+      if (url.endsWith('/api/antiforgery')) kept.dataLock = LOCK;
+      return { status: 200, body: '{"token":"t0k"}' };
+    });
+    const out = await sendEntries({}, service, ['k1', 'k2']);
+    assert.deepEqual([out.sent, out.stop?.key, out.answer.unknown, b.posts().length], [0, 'err.staleData', undefined, 0]);
+    assert.equal(b.page.fetched.at(-1).url, `${A}/api/antiforgery`, 'the token was being read');
+    assert.deepEqual(b.statuses(), [['k1', 'waiting', null], ['k2', 'waiting', null]]);
+    await b.done();
+  });
+
+  it('the page script sends nothing once the lock changed, even lifted, or when it cannot be read', async () => {
+    const req = { method: 'GET', path: '/api/po-boost/receipt-plan' };
+    const asked = async (get, lock) => {
+      const page = await pageScript(A, undefined, { local: { get } });
+      const answer = await page.send({ kind: 'svc-fetch', origin: A, req, lock });
+      return [answer.locked === true, page.fetched.length];
+    };
+    assert.deepEqual(await asked(async () => ({ dataLock: { generation: 'g2', locked: false } }), 'g2'), [false, 1]);
+    assert.deepEqual(await asked(async () => ({ dataLock: { generation: 'g2', locked: false } }), null), [true, 0]);
+    assert.deepEqual(await asked(async () => { throw new Error('Extension context invalidated.'); }, null), [true, 0]);
+  });
+});

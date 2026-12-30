@@ -255,6 +255,8 @@ describe('release', () => {
       const page = files.get('service/page.js').toString('utf8');
       await writeFile(path.join(dir, 'service/page.js'), `${page}\nconst seen = document.title;\n`);
       assert.deepEqual((await checkRelease(dir)).problems, ['service/page.js: reads the page or makes another kind of request']);
+      await writeFile(path.join(dir, 'service/page.js'), page.replace("chrome.storage.local.get('dataLock')", 'chrome.storage.local.get(null)'));
+      assert.deepEqual((await checkRelease(dir)).problems, ['service/page.js: reads more of what PO Boost keeps than its lock']);
       await writeFile(path.join(dir, 'service/page.js'), page.replace('sender.id !== chrome.runtime.id', 'false'));
       assert.deepEqual((await checkRelease(dir)).problems, ['service/page.js: a message is not checked']);
       // 1.75.1: a request with a path the page's <base> could send elsewhere, or a helper not bound to the origin.

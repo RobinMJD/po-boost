@@ -597,7 +597,16 @@ export function autoProblemOf(entry, answer) {
   if (answer.status === 400) return { ...answer.problem, key: 'svc.err.autoInvalid' };
   return answer.problem;
 }
-export async function sendEntries(ctx, service, keys, { tabId = null } = {}) {
+// Counted as under way until what was answered is recorded (1.100): this page waits for it before starting again locked.
+export async function sendEntries(ctx, service, keys, options = {}) {
+  ctx.telling = (ctx.telling || 0) + 1;
+  try {
+    return await sendInTurn(ctx, service, keys, options);
+  } finally {
+    ctx.telling -= 1;
+  }
+}
+async function sendInTurn(ctx, service, keys, { tabId = null }) {
   const got = await ensureManifest(ctx, service, { tabId });
   const action = got.manifest ? actionOf(got.manifest, 'sendReceipts', allowedOf(service)) : null;
   if (!action) return { sent: 0, problems: 0, stop: got.problem || { key: 'svc.notOfferedKey' }, answer: got.answer };

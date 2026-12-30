@@ -5,6 +5,7 @@
 import {
   requestOf, manifestOf, manifestChanges, answerProblem, answerFrom, LIMITS, pathOf,
 } from './service-protocol.js';
+import * as store from './store.js';
 import { MANIFESTS_KEY, OFF_KEY, TABS_KEY, READY_KEY, READY_EVENT, offOf, originPattern, pageScriptOf } from './service-state.js';
 
 const local = () => globalThis.chrome?.storage?.local;
@@ -140,7 +141,7 @@ export async function viaTab(service, req, options = {}) {
 // { status, etag, json, text, redirected, noTab, unreachable, network, unknown, problem } (problem: lib/service-protocol.js
 // answerProblem). No tab of the service: `noTab`. Tabs, but PO Boost's page script answers in none, even started again
 // there once (1.77.1): `unreachable` (reloading the tab helps). A POST is sent again only when it never left; when it may
-// have, `unknown`: whether the service did it is not known.
+// have, `unknown`: whether the service did it is not known. `locked`: PO Boost's data was locked first, nothing was sent.
 async function requestViaTab(service, req, { tabId = null, restartMs = 3000 } = {}) {
   const checked = requestOf(req);
   if (!checked) return { status: 0, refused: true, problem: { key: 'svc.err.refusedLocal' } };
@@ -156,15 +157,27 @@ async function requestViaTab(service, req, { tabId = null, restartMs = 3000 } = 
   // document known there when the browser said it (gone if the tab navigated: then the origin check alone).
   const post = checked.method === 'POST';
   const failed = (err) => (post && !neverSent(err) ? { lost: true } : null);
+  // Whose data the request holds (1.100, lib/store.js), checked right before each time it leaves, and by the page script
+  // before each of its own requests: locked, or another person's since, nothing more is sent.
+  const { lock } = store.adoptedMark() || await store.readMark().catch(() => ({ lock: null }));
+  const dispatch = async (tab, options) => {
+    let sent;
+    try {
+      sent = await store.whileOurs(() => ({ answer: globalThis.chrome.tabs.sendMessage(tab.id, { kind: 'svc-fetch', origin: service.origin, req: checked, lock }, options) }));
+    } catch (err) {
+      if (err instanceof store.StaleDataError) return { locked: true };
+      throw err;
+    }
+    return sent.answer;
+  };
   const send = async (tab) => {
-    const msg = { kind: 'svc-fetch', origin: service.origin, req: checked };
     const doc = docs[tab.id]?.documentId || null;
     try {
-      return await globalThis.chrome.tabs.sendMessage(tab.id, msg, { frameId: 0, ...(doc ? { documentId: doc } : {}) });
+      return await dispatch(tab, { frameId: 0, ...(doc ? { documentId: doc } : {}) });
     } catch (err) {
       if (!doc || failed(err)) return failed(err);
       try {
-        return await globalThis.chrome.tabs.sendMessage(tab.id, msg, { frameId: 0 });
+        return await dispatch(tab, { frameId: 0 });
       } catch (again) {
         return failed(again);
       }
@@ -177,6 +190,8 @@ async function requestViaTab(service, req, { tabId = null, restartMs = 3000 } = 
       const answer = await send(tab);
       if (answer?.lost) return { status: 0, unknown: true, tabId: tab.id, problem: { key: 'svc.err.unknown' } };
       if (!answer || typeof answer !== 'object') continue;
+      // Nothing was sent: what waits for the service keeps waiting, for its owner.
+      if (answer.locked) return { status: 0, refused: true, locked: true, tabId: tab.id, problem: { key: 'err.staleData' } };
       // The page script says its origin: an answer from any other is not the service's.
       if (!answerFrom(answer, service.origin)) return { status: 0, refused: true, tabId: tab.id, problem: { key: 'svc.err.otherSite' } };
       const out = { ...answer, tabId: tab.id };
