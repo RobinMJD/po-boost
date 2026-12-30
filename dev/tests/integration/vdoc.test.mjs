@@ -1100,6 +1100,26 @@ describe('VdocService', () => {
       assert.deepEqual([pdf.status, pdf.paged, pdf.filtered], ['not_found', true, false]);
     });
 
+    it('takes only a list shown from its first row to its last for the whole list', async () => {
+      const all = mock.state.orders.length;
+      const answered = async (from, to, total) => {
+        const watch = watched(async (r, n) => (r.method === 'POST' && n === 1
+          ? new Response(renderVdocAnswer(renderVdocList({ origin: mock.url, orders: mock.state.orders.slice(Math.max(0, from - 1), to), category: 'Tous', tid: '1' })
+            .replace(/Tous \(\d+\)/, `Tous (${total})`).replace(/éléments[^<]*/, '').replace('</table>', `</table><p>éléments ${from} - ${to} / ${total}</p>`)), { status: 200 })
+          : null));
+        const vdoc = await read(watch);
+        assert.deepEqual([vdoc.state.status, vdoc.state.filtered], ['ok', false]);
+        return [vdoc.state.paged, vdoc.state.partial, watch.posts().length];
+      };
+      assert.ok(all >= 3);
+      assert.deepEqual(await answered(1, all, all), [false, false, 2]);
+      assert.deepEqual(await answered(1, all - 1, all), [true, true, 2], 'the last row is missing');
+      assert.deepEqual(await answered(2, all, all), [true, true, 2], 'the first row is missing');
+      const empty = renderVdocList({ origin: mock.url, orders: [], tid: '1' }).replace('</table>', '</table><p>éléments 0 - 0 / 0</p>');
+      const vdoc = await read(watched(async (r) => (r.block === vdocListBlock() ? new Response(empty, { status: 200 }) : null)));
+      assert.deepEqual([vdoc.state.status, vdoc.state.paged, vdoc.state.partial], ['ok', false, false], 'an empty list is whole');
+    });
+
     it('reads no page of the finished POs it now lists', async () => {
       const sent = Array.from({ length: 20 }, (_, i) => String(96100 + i));
       mock.setScenario({ orders: ['96001', ...sent].map((po) => ({ numeroEngagement: po, statusEngagement: po === '96001' ? '8' : '2' })) });

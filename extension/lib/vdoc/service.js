@@ -341,7 +341,7 @@ export class VdocService extends EventTarget {
       const all = !!selected && isAllGroup(selected.label);
       const hidden = !all && list.categories.some((c) => !c.selected && !isAllGroup(c.label) && c.count > 0);
       // VDoc shows as many rows as the user set it to: the next ones are not read.
-      const paged = !!list.range && list.range.to < list.range.total;
+      const paged = !!list.range && (list.range.from > 1 || list.range.to < list.range.total);
       const partial = filtered || hidden || paged;
       // From here to the new approvals without waiting: a PO page read meanwhile (details) is not dropped.
       const taskOf = new Map((tasks || []).map((t) => [t.docId, t]));
@@ -422,7 +422,7 @@ export class VdocService extends EventTarget {
   }
 
   // The orders list, of every group (1.100): read, then VDoc's own switch to all POs and back, in one turn, so that no
-  // other page is read between. Only the rows VDoc shows are read (`paged` when it has more). When VDoc does not switch,
+  // other page is read between. Only the rows VDoc shows are read (`paged` when it has others, before or after). When VDoc does not switch,
   // the group it shows.
   readList() {
     return inTurn(async () => {
