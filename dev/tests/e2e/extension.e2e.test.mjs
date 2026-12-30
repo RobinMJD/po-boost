@@ -4237,8 +4237,9 @@ test('a long list (1.66): its first 100 rows drawn, more as it scrolls or all at
   await app.getByTestId('select-all').check();
   await app.getByTestId('bulk-host').getByTestId('bulk-count').filter({ hasText: /230 ticked/ }).waitFor();
   await app.getByTestId('bulk-host').getByTestId('bulk-clear').click();
-  // More as the list scrolls to its end; then all.
-  await app.getByTestId('orders-more').scrollIntoViewIfNeeded();
+  // More as the list scrolls to its end; then all. Scrolled to in the page, in one step: the list is drawn again when what
+  // was read is saved (its rows replaced, as many shown), which can be between finding this row and scrolling to it.
+  await app.evaluate(() => document.querySelector('[data-testid="orders-more"]').scrollIntoView());
   await app.waitForFunction(() => document.querySelectorAll('[data-testid="talentia-table"] tbody tr[data-key]').length >= 200, null, { timeout: 10000 });
   assert.deepEqual(await auditUi(app), [], 'a long list');
   await shot(app, '15e-orders-long-list');
