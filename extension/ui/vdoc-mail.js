@@ -235,7 +235,7 @@ export function openMailDialog(ctx, order, { view = false } = {}) {
   // last (`textFor`), and those of the others read (`texts`).
   async function showForm(res, edits = null) {
     ready = res;
-    res.texts ||= new Map([[res.textFor, { subject: res.subject, message: res.message, files: res.files }]]);
+    res.texts ||= new Map([[res.textFor, { status: 'ready', subject: res.subject, message: res.message, files: res.files }]]);
     const kept = edits || (owner(ctx) ? await keptDraft(res.docId, owner(ctx)).catch(() => null) : null);
     if (!modal.open) return;
     if (!ctx.vdocMail.same(res.who)) return changedHands();
