@@ -29,6 +29,83 @@ after(async () => {
   await closeBrowser?.();
 });
 
+// What happens around a shared note's save, noted in the page from now on: the messages shown and gone, the presses, the
+// editor taken out of the page or put back, the service's calls and what the demo's Talentia answered. Read by whySaved().
+const watchSave = () => app.evaluate(() => {
+  const { service } = window.__poBoost;
+  const seen = [];
+  const note = (what, more = '') => { seen.push(`${Math.round(performance.now())} ${what}${more ? ` ${more}` : ''}`); };
+  const isEditor = (n) => n.nodeType === 1 && (n.matches('[data-testid="po-shared-editor"]') || n.querySelector('[data-testid="po-shared-editor"]'));
+  new MutationObserver((list) => {
+    for (const { addedNodes, removedNodes } of list) {
+      for (const [nodes, how] of [[removedNodes, 'gone'], [addedNodes, 'shown']]) {
+        for (const n of nodes) {
+          if (n.nodeType === 1 && n.matches('.toast')) note(`message ${how}:`, n.dataset.message);
+          else if (isEditor(n)) note(`editor ${how === 'gone' ? 'taken out' : 'put in'}`);
+        }
+      }
+    }
+  }).observe(document.body, { childList: true, subtree: true });
+  for (const type of ['pointerdown', 'pointerup', 'click']) {
+    document.addEventListener(type, (e) => note(type, `on ${e.target.closest?.('[data-testid]')?.dataset.testid || e.target.nodeName}`), true);
+  }
+  for (const name of ['sharedNotes', 'saveSharedNote', 'openSession', 'loadReceptionOrders', 'loadClosedOrders', 'refreshOrders']) {
+    const call = service[name];
+    service[name] = async function watched(...args) {
+      note(`service.${name}`, 'begins');
+      try {
+        const out = await call.apply(this, args);
+        note(`service.${name}`, 'ends');
+        return out;
+      } catch (err) {
+        note(`service.${name}`, `fails: ${err?.message}`);
+        throw err;
+      }
+    };
+  }
+  const answer = service.fetchImpl;
+  service.fetchImpl = async (url, init) => {
+    const what = `${init?.method || 'GET'} ${new URL(String(url)).pathname.split('/').pop()}`;
+    try {
+      const res = await answer(url, init);
+      note('Talentia', `${what} ${res.status}`);
+      return res;
+    } catch (err) {
+      note('Talentia', `${what} fails: ${err?.message}`);
+      throw err;
+    }
+  };
+  window.__e2eSave = { seen, note };
+});
+// Waits for the message `text`; when it does not come, says what happened instead.
+const whySaved = async (text) => {
+  try {
+    await app.locator('.toasts .toast', { hasText: text }).waitFor({ timeout: 30000 });
+  } catch (cause) {
+    const found = await app.evaluate(() => {
+      const { seen } = window.__e2eSave;
+      const from = seen.findLastIndex((x) => / the save is pressed$/.test(x));
+      const save = document.querySelector('[data-testid="po-shared-save"]');
+      const problem = document.querySelector('[data-testid="po-shared-problem"]');
+      const calls = /^\d+ (service\.|Talentia )/;
+      return {
+        now: Math.round(performance.now()),
+        messages: seen.slice(from).filter((x) => /^\d+ message /.test(x)),
+        saveCalled: seen.slice(from).some((x) => / service\.saveSharedNote begins$/.test(x)),
+        editor: save ? { busy: save.dataset.busy === '1', disabled: save.disabled, label: save.textContent, problem: problem.hidden ? null : problem.textContent, title: document.querySelector('[data-testid="po-shared-title"]').value } : null,
+        notes: document.querySelector('[data-testid="po-shared-notes"]')?.innerText.slice(0, 600) ?? null,
+        before: seen.slice(0, from).filter((x) => !calls.test(x)).slice(-6),
+        sinceThePress: seen.slice(from).filter((x) => !calls.test(x)).slice(0, 20),
+        callsBefore: seen.slice(0, from).filter((x) => calls.test(x)).slice(-8),
+        callsSince: seen.slice(from).filter((x) => calls.test(x)).slice(0, 15),
+        lastCalls: seen.filter((x) => calls.test(x)).slice(-15),
+        lastRequests: window.__poBoost.httpLog.slice(-10).map((x) => [x.label, x.status, x.error].filter(Boolean).join(' ')),
+      };
+    });
+    throw new Error(`"${text}" was not shown: ${JSON.stringify(found, null, 1)}`, { cause });
+  }
+};
+
 test('the demo: made-up purchase orders from the built-in copy of Talentia and VDoc, said everywhere, nothing sent anywhere', async () => {
   const setup = app.getByTestId('setup');
   await setup.waitFor();
@@ -131,6 +208,7 @@ test('the demo: made-up purchase orders from the built-in copy of Talentia and V
   assert.deepEqual(await batch.getByTestId('rb-outcome').evaluateAll((els) => [...new Set(els.map((e) => e.dataset.state))]), ['booked']);
   await shot('93-demo-received');
   await batch.getByTestId('rb-close').click();
+  await watchSave();
   await table.locator('tr[data-po="90100"]').getByTestId('po-open').click();
   await page.waitFor();
   await page.getByTestId('pd-tab-notes').click();
@@ -138,8 +216,9 @@ test('the demo: made-up purchase orders from the built-in copy of Talentia and V
   await shared.getByTestId('po-shared-add').click();
   await shared.getByTestId('po-shared-title').fill('Next review');
   await shared.getByTestId('po-shared-input').fill('Monday 10:00');
+  await app.evaluate(() => window.__e2eSave.note('the save is pressed'));
   await shared.getByTestId('po-shared-save').click();
-  await app.locator('.toasts .toast', { hasText: 'Note added to PO 90100 in the demo: nothing was sent to Talentia' }).waitFor({ timeout: 30000 });
+  await whySaved('Note added to PO 90100 in the demo: nothing was sent to Talentia');
   await app.keyboard.press('Escape');
   await app.getByTestId('stage-approval').click();
   await table.locator('tr[data-po="95980"]').getByTestId('po-open').click();
