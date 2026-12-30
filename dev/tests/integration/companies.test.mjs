@@ -7,6 +7,7 @@ import { startMockTalentia } from '../../mock-talentia/server.mjs';
 import { TalentiaService } from '../../../extension/lib/talentia/service.js';
 
 const approved = (fields) => ({ statusEngagement: '2', montantReception: 0, montantEngage: 1000, ...fields });
+import { recordOrders, ledgerOf } from '../../../extension/lib/ledger.js';
 const criteriaPosts = (mock, fn = 'ENGDE') => mock.state.requests.filter((r) => r.path.includes(`criteres${fn}.action`) && r.method === 'POST')
   .map((r) => new URLSearchParams(r.body)).filter((f) => f.get('validate'));
 const named = (form) => [1, 2, 3, 4, 5].map((i) => form.get(`fkSociete${i}`)).filter(Boolean);
@@ -191,6 +192,34 @@ describe('several companies (1.71)', () => {
     assert.deepEqual([shown(), told], [[], []]);
     service.applyRow(po(b, 800), Date.now() + 1);
     assert.deepEqual([shown(), told], [[[b, 800]], []]);
+  });
+
+  it('an open PO of a company not listed is returned and told alone: in no list, count or copy kept of the companies listed (1.100)', () => {
+    const service = new TalentiaService({ baseUrl: 'https://talentia.example.test' });
+    const [a, b] = ['999001', '999002'];
+    const at = Date.now() - 60e3;
+    const po = (company, number, received = 0) => ({ id: `${company}${number}`, company, number, status: '2', amount: 1000, received, raw: {}, source: 'reception' });
+    service.state = { status: 'connected', company: a, companies: [a, b] };
+    service.applyLists([a, b], [po(a, '90001'), po(b, '90002'), po(b, '90003')], true, true, [], at);
+    let ledger = recordOrders(null, service.orders, { company: service.scope, complete: true, at });
+    // A only listed; B's PO opened from its own page.
+    service.state = { ...service.state, companies: [a] };
+    service.applyLists([a], [po(a, '90001')], true, true, [], at + 1000);
+    const told = [];
+    for (const type of ['orders', 'closed', 'open-row', 'closed-row']) service.addEventListener(type, (e) => told.push([type, e.detail.number]));
+    const row = service.applyRow(po(b, '90002', 400), at + 2000);
+    assert.deepEqual([row.number, row.received, told], ['90002', 400, [['open-row', '90002']]]);
+    assert.deepEqual(service.orders.map((o) => o.company), [a]);
+    // One observation of that PO: nothing said of B's lists, nor of its other PO.
+    const next = recordOrders(ledger, [row], { company: b, lists: 'open', at: service.rowReadAt(row), listedAt: () => 0 });
+    assert.equal(ledgerOf(next)[`${b}|90002`].received, 400);
+    assert.deepEqual([next.read, ledgerOf(next)[`${b}|90003`]], [ledger.read, ledgerOf(ledger)[`${b}|90003`]]);
+    ledger = next;
+    // Both listed: in the list, as before.
+    service.state = { ...service.state, companies: [a, b] };
+    told.length = 0;
+    service.applyRow(po(b, '90002', 500), at + 3000);
+    assert.deepEqual([service.orders.map((o) => o.company).sort(), told.map(([type]) => type)], [[a, b], ['orders']]);
   });
 
   it('a list asked for before connecting again leaves the lists that connection read (1.100)', async (t) => {

@@ -946,12 +946,15 @@ ctx.service.addEventListener('closed', (e) => {
   const readAt = readTimes(orders, at);
   store.update(store.KEYS.ledger, (stored) => recordOrders(stored, orders, { company, complete, lists: 'closed', at, readAt }) || stored, null).catch(() => {});
 });
-// One PO received in full or closed, read while the full list was not (1.95, TalentiaService.applyRow).
-ctx.service.addEventListener('closed-row', (e) => {
-  const row = e.detail;
-  const at = ctx.service.rowReadAt(row) || undefined;
-  store.update(store.KEYS.ledger, (stored) => recordOrders(stored, [row], { company: row.company, lists: 'closed', at, listedAt: () => 0 }) || stored, null).catch(() => {});
-});
+// One PO read alone (TalentiaService.applyRow): received in full or closed while the full list was not read (1.95), or of a
+// company not listed (1.100). It says nothing of its company's lists.
+for (const [type, lists] of [['closed-row', 'closed'], ['open-row', 'open']]) {
+  ctx.service.addEventListener(type, (e) => {
+    const row = e.detail;
+    const at = ctx.service.rowReadAt(row) || undefined;
+    store.update(store.KEYS.ledger, (stored) => recordOrders(stored, [row], { company: row.company, lists, at, listedAt: () => 0 }) || stored, null).catch(() => {});
+  });
+}
 // When each row of `orders` was read, as told now (`listed`: their list's time, else their company's).
 function readTimes(orders, listed) {
   const times = new Map((orders || []).map((o) => [o, ctx.service.rowReadAt(o, listed)]));

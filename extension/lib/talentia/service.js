@@ -1688,7 +1688,8 @@ export class TalentiaService extends EventTarget {
 
   // `row` (read now) in place of the PO's in the lists PO Boost holds: the POs to receive, or its full list (received in
   // full, marked received, closed), as its status says. Its `source` and whether it is `mine` kept as the lists tag them.
-  // Told as the lists' own reads are ('orders', 'closed'). Returns the row as the lists now hold it. `at`: when the read
+  // Told as the lists' own reads are ('orders', 'closed'); a PO of a company not listed is told alone ('open-row',
+  // 'closed-row': the ledger follows it) and is in no list (1.100). Returns the row as the lists now hold it. `at`: when the read
   // that gave it began. What is held of the PO read since stays (1.100), returned; so do lists read in full since that no
   // longer show it.
   applyRow(row, at = Date.now()) {
@@ -1708,7 +1709,8 @@ export class TalentiaService extends EventTarget {
     this.rowsAt.set(this.detailKey(now), { at, row: now });
     // The lists to receive and in entry or approval are held together (`orders`).
     const open = source === 'reception' || source === 'entry';
-    if (this.orders) {
+    const listedHere = inScope(this.scope, company || this.company);
+    if (this.orders && listedHere) {
       const others = this.orders.filter((o) => !same(o));
       this.orders = open ? [...others, now] : others;
       this.dispatchEvent(new CustomEvent('orders', { detail: this.orders }));
@@ -1720,6 +1722,8 @@ export class TalentiaService extends EventTarget {
     } else if (!open) {
       // The full list not read, or not for this company: the row told alone, so the ledger follows it.
       this.dispatchEvent(new CustomEvent('closed-row', { detail: now }));
+    } else if (!listedHere) {
+      this.dispatchEvent(new CustomEvent('open-row', { detail: now }));
     }
     return now;
   }
