@@ -441,6 +441,10 @@ export function resetAll() {
       try {
         globalThis.localStorage?.clear();
       } catch { /* unavailable: nothing kept there */ }
+      // This tab's own too: the setup page may be what opens next, and only a tab opened on other data clears its own.
+      try {
+        clearTab([SAID_KEY, PAGE_GENERATION_KEY]);
+      } catch { /* unavailable: nothing kept there */ }
       await globalThis.chrome?.storage?.session?.clear?.().catch(() => {});
     }
     await area().set({ [GENERATION]: last });

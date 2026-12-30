@@ -143,12 +143,17 @@ describe('store: the demo', () => {
   it('deletes its own data only: this browser\'s receipt pages stay (1.64.1); what it kept for the session goes (1.64.4)', async () => {
     const removed = [];
     globalThis.localStorage = { removeItem: (key) => removed.push(key), clear: () => removed.push('all') };
+    // This tab's own: its filters, a message still to be said, and which data they were about (boot.js).
+    const tab = new Map([['orders.advanced', 'SAMPLE'], [store.SAID_KEY, 'cfg.said.updated'], [store.PAGE_GENERATION_KEY, 'before']]);
+    globalThis.sessionStorage = { getItem: (k) => tab.get(k) ?? null, setItem: (k, v) => { tab.set(k, v); }, clear: () => tab.clear() };
     const session = memoryArea();
     globalThis.chrome.storage.session = session;
     try {
       await store.adoptGeneration();
       await store.resetAll();
       assert.deepEqual(removed, [PREFS_KEY, 'all'], 'the user\'s own reset, the choices remembered too (1.66)');
+      assert.deepEqual([...tab], [[store.SAID_KEY, 'cfg.said.updated'], [store.PAGE_GENERATION_KEY, 'before']]);
+      tab.set('orders.advanced', 'SAMPLE');
       removed.length = 0;
       await session.set({ vdocInvoices: { rows: [] } });
       // The demo's remembered choices are in its page (app.js usePrefsStorage).
@@ -162,11 +167,13 @@ describe('store: the demo', () => {
       assert.deepEqual(await session.get(null), { vdocInvoices: { rows: [] }, 'demo.settings': { lang: 'en', view: 'advanced' } }, 'kept for the next start of the demo');
       await store.resetAll();
       assert.deepEqual([removed, page], [[], [PREFS_KEY]], 'the demo\'s reset');
+      assert.equal(tab.get('orders.advanced'), 'SAMPLE');
       assert.deepEqual(Object.keys(await store.getAll()), ['dataGeneration']);
       assert.deepEqual(await session.get(null), { vdocInvoices: { rows: [] } }, 'its next start starts afresh; the user\'s own stays');
     } finally {
       usePrefsStorage(null);
       delete globalThis.localStorage;
+      delete globalThis.sessionStorage;
       delete globalThis.chrome.storage.session;
     }
   });

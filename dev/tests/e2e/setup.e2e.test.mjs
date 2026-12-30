@@ -464,6 +464,9 @@ test('another Talentia, the demo in between: what PO Boost kept of the first one
   assert.deepEqual([!!now.poOwnerCache, !!now.peopleRead, now.orgDataOrigin], [false, false, other]);
   assert.deepEqual(await app.evaluate(() => chrome.storage.local.get('orgBeforeDemo')), {});
   assert.deepEqual(POS.map((k) => '999001|1' in (now[k] || {})), POS.map(() => false));
-  // Delete all data: every site is given back.
+  // Delete all data: every site is given back, and what this tab remembered goes, though the setup page opens next.
+  await app.evaluate(() => sessionStorage.setItem('orders.advanced', 'SAMPLE'));
   assert.deepEqual(await resetGivesBack(), ['https://kept.example.test/*', 'https://left.example.test/*']);
+  await app.getByTestId('setup').waitFor();
+  assert.equal(await app.evaluate(() => sessionStorage.getItem('orders.advanced')), null);
 });
