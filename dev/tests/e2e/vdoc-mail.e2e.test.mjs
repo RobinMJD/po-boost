@@ -17,7 +17,7 @@ let closeBrowser;
 const scriptErrors = [];
 const shots = process.env.E2E_SHOTS || '';
 const po = (n, libelle) => ({
-  numeroEngagement: n, libelle, statusEngagement: '0', fkFournisseur: 'SUP-TEST-1', raisonSocialeTiers: 'ACME',
+  numeroEngagement: n, libelle, statusEngagement: '2', fkFournisseur: 'SUP-TEST-1', raisonSocialeTiers: 'ACME',
   vdoc: { state: VDOC_STATES.mail, step: MAIL_STEP, waitingFor: ['John DOE'] },
 });
 const row = (n) => app.getByTestId('talentia-table').locator(`tr[data-po="${n}"]`);
@@ -99,7 +99,7 @@ test('the next action of a PO to e-mail opens the window; the message changed is
   await app.getByTestId('mail-next').click();
   await stateIs('form');
   assert.equal(await app.getByTestId('mail-contacts').locator('input:checked').getAttribute('value'), '1');
-  await app.getByTestId('mail-contacts').getByText(/Used last|used last/).waitFor();
+  await app.getByTestId('mail-contacts').getByText('Last used').waitFor();
   assert.equal(sends(), 1, 'nothing sent without its own confirmation');
 });
 
