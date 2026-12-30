@@ -1,0 +1,150 @@
+// End-to-end test of a click on the Purchase orders list while part of it is drawn again (1.100.2, ui/dom.js keepFocus):
+// VDoc's answers, the half-minute countdown of a receipt due day and Refresh's age wait for the press to end. Against the
+// local Talentia mock (signed in), in Chrome for Testing; made-up POs and VDoc answers.
+// Run: node --test --test-concurrency=1 tests/e2e/press.e2e.test.mjs   (from po-boost/dev).
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { startMockTalentia } from '../../mock-talentia/server.mjs';
+import { openPoBoost, until } from '../helpers/e2e.mjs';
+import { todayIso } from '../../../extension/lib/format.js';
+
+let mock;
+let app;
+let closeBrowser;
+const scriptErrors = [];
+const daysAgo = (n) => todayIso(new Date(Date.now() - n * 864e5));
+const po = (n, libelle) => ({
+  numeroEngagement: n, libelle, statusEngagement: '8', fkFournisseur: 'SUP-TEST-1', raisonSocialeTiers: 'ACME', montantReception: 0,
+  dateEngagement: daysAgo(10), montantEngage: 100, vdoc: null,
+});
+
+before(async () => {
+  mock = await startMockTalentia({ port: 0, autoSignedIn: true });
+  await mock.setScenario({ orders: [po('97610', 'Made-up waiting'), po('97611', 'Made-up to send')] });
+  ({ app, close: closeBrowser } = await openPoBoost({ name: 'press', build: { base: mock.url }, errors: scriptErrors }));
+  await app.getByTestId('welcome').waitFor({ timeout: 20000 });
+  await app.getByTestId('welcome-advanced').click();
+  await app.getByTestId('welcome').waitFor({ state: 'detached' });
+  // A receipt due day (January's last one), so the countdown runs; the page's half-minute timers are called by hand.
+  await app.clock.setFixedTime(new Date(2027, 0, 31, 10, 0, 0));
+  await app.addInitScript(() => {
+    const real = window.setInterval.bind(window);
+    window.every30 = [];
+    window.setInterval = (fn, ms, ...args) => {
+      if (ms === 30000) window.every30.push(fn);
+      return real(fn, ms, ...args);
+    };
+  });
+  await app.reload();
+  await app.waitForFunction(() => document.querySelector('[data-testid="session-pill"]')?.dataset.status === 'connected', null, { timeout: 30000 });
+  await app.evaluate(() => { location.hash = '#orders?stage=all'; });
+  await row('97610').waitFor({ timeout: 20000 });
+  await until(async () => (await app.getByTestId('orders-refresh').getAttribute('aria-busy')) === 'false', 'the lists read');
+  // What is clicked. The links and buttons that would leave the page or read again stop here.
+  await app.evaluate(() => {
+    window.clicks = [];
+    document.addEventListener('click', (e) => {
+      const id = e.target.closest('[data-testid]')?.dataset.testid;
+      window.clicks.push(id);
+      if (['lc-next', 'vdoc-check', 'orders-refresh'].includes(id)) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    }, true);
+  });
+});
+
+after(async () => {
+  await closeBrowser?.();
+  await mock?.close();
+});
+
+const row = (n) => app.getByTestId('talentia-table').locator(`tr[data-po="${n}"]`);
+const whoIs = (n, name) => row(n).getByTestId('lc-who').filter({ hasText: name });
+
+// What VDoc says: 97610 waits for `name`'s approval, 97611's supplier e-mail is still to send. `tell`: the page is told.
+const vdocSays = (name, { status = 'ok', tell = true } = {}) => app.evaluate(([who, st, told]) => {
+  const v = window.__poBoost.vdoc;
+  v.approvals.set('97610', { poNumber: '97610', company: '999001', state: 'Validation', step: 'Validation Niveau 1', waitingFor: [who] });
+  v.approvals.set('97611', { poNumber: '97611', company: '999001', state: 'Commande validée', step: 'Commande', waitingFor: ['John DOE'] });
+  if (told) v.changed({ status: st });
+}, [name, status, tell]);
+
+const halfMinute = async (part) => {
+  const called = await app.evaluate((text) => {
+    const found = window.every30.filter((fn) => String(fn).includes(text));
+    for (const fn of found) fn();
+    return found.length;
+  }, part);
+  assert.ok(called, `a half-minute timer calling ${part}`);
+};
+
+// Presses `target`, does `meanwhile`, releases: what got clicked.
+const press = async (target, meanwhile) => {
+  await target.hover();
+  await app.evaluate(() => { window.clicks.length = 0; });
+  await app.mouse.down();
+  await meanwhile();
+  await app.waitForTimeout(100);
+  await app.mouse.up();
+  await app.waitForTimeout(100);
+  return app.evaluate(() => window.clicks.slice());
+};
+
+const openedThenClosed = async () => {
+  await app.getByTestId('po-details').waitFor();
+  await app.keyboard.press('Escape');
+  await app.getByTestId('po-details').waitFor({ state: 'detached' });
+};
+
+test('a VDoc answer under a press on a row: the click is made, then the cells say it', async () => {
+  await vdocSays('Aaron EXAMPLE');
+  await whoIs('97610', 'Aaron').waitFor();
+
+  await press(row('97610').getByTestId('lc-who'), () => vdocSays('Berta EXAMPLE'));
+  await openedThenClosed();
+  await whoIs('97610', 'Berta').waitFor();
+
+  assert.deepEqual(await press(row('97611').getByTestId('lc-next'), () => vdocSays('Carla EXAMPLE')), ['lc-next']);
+  await whoIs('97610', 'Carla').waitFor();
+});
+
+test('a VDoc answer under a press on its banner: the button is clicked, then the banner follows', async () => {
+  await vdocSays('Aaron EXAMPLE', { status: 'signed_out' });
+  await app.getByTestId('vdoc-check').waitFor();
+
+  assert.deepEqual(await press(app.getByTestId('vdoc-check'), () => vdocSays('Aaron EXAMPLE')), ['vdoc-check']);
+  await app.getByTestId('vdoc-check').waitFor({ state: 'detached' });
+});
+
+test('the countdown of a receipt due day under a press on a row: the click is made, then the cells are drawn', async () => {
+  await vdocSays('Aaron EXAMPLE');
+  await whoIs('97610', 'Aaron').waitFor();
+
+  // Changed without telling the page: only the timer draws it.
+  assert.deepEqual(await press(row('97611').getByTestId('lc-next'), async () => {
+    await vdocSays('Dario EXAMPLE', { tell: false });
+    await halfMinute('whenShown');
+  }), ['lc-next']);
+  await whoIs('97610', 'Dario').waitFor();
+
+  await press(row('97610').getByTestId('lc-who'), async () => {
+    await vdocSays('Elisa EXAMPLE', { tell: false });
+    await halfMinute('whenShown');
+  });
+  await openedThenClosed();
+  await whoIs('97610', 'Elisa').waitFor();
+});
+
+test('Refresh\'s age drawn again under a press on its icon: the button is clicked, then the age is said', async () => {
+  const refresh = app.getByTestId('orders-refresh');
+  const before = await refresh.getAttribute('aria-label');
+
+  assert.deepEqual(await press(refresh.locator('svg').first(), async () => {
+    await app.clock.setFixedTime(new Date(2027, 0, 31, 10, 5, 0));
+    await halfMinute('drawRefresh');
+  }), ['orders-refresh']);
+  await until(async () => (await refresh.getAttribute('aria-label')) !== before, 'the age said again');
+
+  assert.deepEqual(scriptErrors, []);
+});

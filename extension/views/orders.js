@@ -1242,7 +1242,7 @@ export function renderOrders(ctx, root) {
     refreshBtn.setAttribute('aria-label', [refreshLabel.textContent, refreshAge.textContent, kept && !reading ? t('or.refreshOld') : ''].filter(Boolean).join(', '));
   }
   // The age said again each half minute, while the page shows.
-  const refreshTimer = setInterval(() => { if (!headEl.isConnected) clearInterval(refreshTimer); else drawRefresh(); }, 30000);
+  const refreshTimer = setInterval(() => { if (!headEl.isConnected) clearInterval(refreshTimer); else keepFocus(refreshBtn, drawRefresh); }, 30000);
 
   // The stage's quick filters, each with how many POs it holds (those holding none are left out, but the one shown).
   function renderFilters(rows) {
@@ -1680,8 +1680,12 @@ export function renderOrders(ctx, root) {
       paint();
       return;
     }
-    updateLifecycleCells(ctx, body);
-    renderVdocState();
+    // Not under a press (1.100.2): the pressed link or button would be replaced and its click lost.
+    keepFocus(root, () => {
+      if (destroyed) return;
+      updateLifecycleCells(ctx, body);
+      renderVdocState();
+    });
   };
   ctx.vdoc?.addEventListener('change', onVdocChange);
   // A note written or cleared (1.55): its mark by the PO's number follows.

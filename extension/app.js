@@ -17,7 +17,7 @@ import { setLanguage, getLanguage, setDemoTexts, t, tn, errorText } from './lib/
 import { newDraft, isEmptyDraft, settleDraftDate } from './lib/model.js';
 import { createDraftKeeper } from './lib/draft-keeper.js';
 import { sentDraftIds } from './lib/profile-sync-data.js';
-import { h, icon, logo, clear, debounce, focusLater } from './ui/dom.js';
+import { h, icon, logo, clear, debounce, focusLater, keepFocus } from './ui/dom.js';
 import { toast, toastRegion, busyClick, openModal, confirmDialog } from './ui/components.js';
 import { openExternal } from './ui/open.js';
 import { drawSignInHelp } from './ui/signin-help.js';
@@ -870,7 +870,7 @@ everyWhileShown(() => {
   const left = dayTimeLeft(receiptDueDay(todayIso().slice(0, 7), receiptDueOf(ctx.settings)));
   if (!left && !countingDown) return;
   countingDown = !!left;
-  updateLifecycleCells(ctx, document.body);
+  keepFocus(document.body, () => updateLifecycleCells(ctx, document.body));
   ctx.clock.dispatchEvent(new Event('tick'));
 }, 30e3);
 
