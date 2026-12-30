@@ -40,6 +40,8 @@ async function opened({ more = {} } = {}) {
 }
 async function firstUse(app) {
   await id(app, 'welcome-advanced').click({ timeout: 20000 });
+  // Closed once the choice is saved: settings written or the page reloaded before would lose it, and the welcome come back.
+  await id(app, 'welcome').waitFor({ state: 'detached', timeout: 20000 });
   await connected(app);
   await until(async () => !!(await stored(app, 'dataOwner')), { what: 'the owner kept' });
 }

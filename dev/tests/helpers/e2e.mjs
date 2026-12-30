@@ -8,6 +8,17 @@ import { buildDevExtension } from '../../scripts/build-dev.mjs';
 import { launchWithExtension } from '../../scripts/chromium.mjs';
 import { ORG_ITEMS } from '../../../extension/lib/org-status.js';
 
+// A dialog left open blocks the next click: named on its backdrop, so Playwright's log says which one.
+function nameDialogs() {
+  const watch = () => new MutationObserver((list) => {
+    for (const node of list.flatMap((m) => [...m.addedNodes])) {
+      if (node.classList?.contains('modal-backdrop')) node.dataset.dialog = node.firstElementChild?.dataset.testid || '';
+    }
+  }).observe(document.body, { childList: true });
+  if (document.body) watch();
+  else addEventListener('DOMContentLoaded', watch, { once: true });
+}
+
 // A development build (`build`: buildDevExtension's base and org) in a new temporary folder, opened in Chrome for Testing
 // with a profile of its own there (`launch`: more of launchWithExtension's options). `ready(context)` runs once the
 // browser is up, before PO Boost's page is looked for; `adjust(extDir)`, once the copy is built, before it is loaded (1.66: a
@@ -36,6 +47,9 @@ export async function openPoBoost({ name, build, launch = {}, errors, ready = nu
       if (msg.type() === 'error' && !/Failed to load resource/.test(msg.text())) errors.push(`console: ${msg.text()}`);
     });
     if (!app.url().includes(extId)) await app.goto(`chrome-extension://${extId}/app.html`);
+    // This page as it is now, and as loaded again.
+    await app.addInitScript(nameDialogs);
+    await app.evaluate(nameDialogs);
     // Seeded once the page is open: before, it changes which tab is taken and left active.
     if (!orgNotice) await worker.evaluate((ids) => chrome.storage.local.set({ orgNoticeSeen: ids, orgPrompts: { at: Date.now() } }), ORG_ITEMS.map((x) => x.id));
     return { context, app, extId, close };
