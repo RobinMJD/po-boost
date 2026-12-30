@@ -1,20 +1,20 @@
-PURPOSE: PO Boost creates, follows and receives purchase orders (POs) in Talentia Finance, in the user's session.
+PURPOSE: Create, follow and receive purchase orders (POs) in Talentia Finance, in the user's session.
 
-ACCESS: No real account available. Use the BUILT-IN DEMO: made-up data, no login, no permission, nothing sent.
+ACCESS: No account available. Use the BUILT-IN DEMO: made-up data, no login, no permission, nothing sent.
 
 TEST:
-1. Click the toolbar icon: "Set up PO Boost" opens.
+1. Toolbar icon: "Set up PO Boost" opens.
 2. "Start the demo", then "Use the advanced view".
 3. Purchase orders > All: company filter.
 4. Open PO 90100: star, tag, Refresh, tabs.
 5. Active > "Receive this month" > "Receive 2 lines…" > "Enter 2 receipts".
-6. "New purchase order" > template "Data Engineer (quarter)" > choose delivery date > "Review & send": tick box > "Create purchase order".
-7. Attributes > "Read the other…" > Start > "POs by value", "Missing values". Purchase orders > All > "Advanced filters" > "Period covered" > "is running now" > Apply.
+6. "New purchase order" > template "Data Engineer (quarter)" > delivery date > "Review & send": tick box > "Create purchase order".
+7. Attributes > "Read the other…" > Start > "POs by value", "Missing values". POs > All > "Advanced filters" > "Period covered" > "is running now" > Apply.
 8. Budgets: lines and their POs; "To link" tab.
 9. Team > "Ask to receive".
-10. Pages & features > "Invoices to check" on; Purchase orders > "Invoices".
+10. Pages & features > "Invoices to check" on; POs > "Invoices".
 
-SINCE 1.98.0: 1.99 sync of settings link/key (work accounts). 1.100: copy choices and closed POs; "Missing values" tab; VDoc: one kind of POST (the list's group link), sent to show all statuses (listed rows only) and again to restore the group; no order changes. 1.100.1-2: fixes only.
+SINCE 1.98.0: 1.99 sync of settings link/key (work accounts). 1.100: copy choices, closed POs, "Missing values"; VDoc: one POST (the list's group link) to show all statuses, then back. 1.101: "Send to supplier" on an approved PO: VDoc's own e-mail step, posted once after confirmation; VDoc sends it. Needs a real VDoc: not in the demo.
 
 DATA: No password stored; "cookies": only a SHA-256 digest of Talentia's session cookies. No server of ours: data goes only to addresses the organization sets (and that lookup). chrome.storage.sync: only if sync is turned on.
 

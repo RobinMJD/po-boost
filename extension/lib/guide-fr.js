@@ -243,7 +243,7 @@ export const CHAPTERS = [
         title: 'Validée, ou refusée',
         blocks: [
           ['list', [
-            '**Validée :** la commande est à envoyer au fournisseur. **Envoyer dans VDoc** l’y ouvre ; PO Boost l’affiche ensuite comme envoyée dès que VDoc le dit.',
+            '**Validée :** la commande est à envoyer au fournisseur. **Envoyer au fournisseur** prépare ici l’e-mail de VDoc : choisissez le contact, modifiez le texte si besoin, confirmez, et VDoc l’envoie, une seule fois. Vous n’êtes pas en copie. Pour ajouter un contact ou joindre des devis, **Ouvrir dans VDoc**. PO Boost affiche la commande comme envoyée dès que VDoc le dit.',
             '**Refusée :** PO Boost affiche **Refusée ou annulée** avec les mots de VDoc. Lisez la raison, puis préparez une commande corrigée (**Nouvelle commande à partir de celle-ci**) si besoin.',
           ]],
         ],

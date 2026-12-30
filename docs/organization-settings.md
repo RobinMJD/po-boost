@@ -242,6 +242,27 @@ Common settings: sync where it is wanted, `{ "data": { "default": "on" } }`; on 
 
 `settings-file.mjs check` refuses `"accounts": "approved"` or `linkAndKey` on without `tenants`, and `linkAndKey` enforced on while `data` is enforced off. PO Boost treats them as off. Only whole settings carry `sync`: an addition's is ignored. PO Boost 1.96 to 1.98 accept a file with `sync` and ignore it (their *Export the settings file* leaves it out).
 
+## The e-mail to the supplier (1.101, optional)
+
+VDoc sends each approved PO to the supplier by e-mail. PO Boost sends it from its own window, through VDoc's own steps, when `vdoc.tasksBlock` is set and the user signs in as the person VDoc expects. `vdoc.mail` (all of it optional) changes that:
+
+```json
+"vdoc": {
+  "mail": {
+    "translation": { "name": "Company translator", "url": "https://translate.example.com" },
+    "templates": [
+      { "lang": "de", "message": "Guten Tag,\n\nanbei unsere Bestellung {po}.\n\n{signature}" }
+    ]
+  }
+}
+```
+
+- `translation`: your company's approved translation tool, offered as a link under the message. PO Boost sends it nothing: the user copies the message and pastes it there.
+- `templates`: ready messages by language (`de`, `pt-BR`…; at most 10, one per language, 4,000 characters each). The window offers **Use the text in German** and so on, which replaces the message. `{po}` is the PO number, `{company}` the company, `{signature}` the closing lines of VDoc's own message (its last paragraph).
+- `inVdocOnly: true`: PO Boost does not send these e-mails; the next action stays **Send in VDoc**, as before 1.101.
+
+The link and the ready messages count as sensitive changes (in red) when they change. PO Boost 1.100 and earlier ignore `vdoc.mail`.
+
 ## Settings not set up (1.95)
 
 `extension/lib/org-status.js` says what each setting turns on. A popup (`ui/org-notice.js`) announces, once, those missing whose features are **off** or **limited** (the invoice payments only while *Budgets* is on); *Settings & help → Organization → What your settings turn on* shows them all.
@@ -249,7 +270,7 @@ Common settings: sync where it is wanted, `{ "data": { "default": "on" } }`; on 
 | Setting | Missing when | Without it |
 |---|---|---|
 | `vdoc` | no `vdoc` | **Off**: who must approve each PO and their comments, the VDoc PDF and budget of a PO in approval, the e-mail to supplier step, the POs waiting for you (and the icon's count), Team approvals by approver. |
-| `vdoc.tasksBlock` | `vdoc` without it | **Limited**: your own VDoc tasks are not read; links open the PO's page. |
+| `vdoc.tasksBlock` | `vdoc` without it | **Limited**: your own VDoc tasks are not read; links open the PO's page, and e-mails to suppliers are sent in VDoc. |
 | `vdoc.mailWord` / `vdoc.approvedState` | `vdoc` with neither | **Limited**: approved POs still to e-mail to the supplier are not pointed out. |
 | `vdoc.invoices` | `vdoc` without it | **Limited**: the **PO PDF** button finds only the POs VDoc's order list shows you (or opened before). |
 | `vdoc.invoices.payments` | `vdoc` without it | **Off**: invoiced and paid amounts in *Budgets*, and the payment options of *Settings → Pages & features*. |
@@ -260,7 +281,7 @@ Common settings: sync where it is wanted, `{ "data": { "default": "on" } }`; on 
 | `receipts.fiscalYearStart`, `yearEndDay`, `validationDay` | not all given | **Default values** (not announced): fiscal year from January, accruals on day 1, the year's last month due day 15, or the user's own in *Settings → Receipts*. |
 | `lineLists` | none | **Default values** (not announced): Talentia's lists; codes of a nature with no PO yet are typed by hand. |
 
-`companion`, `services`, `name`, `revision`, `vdoc.labels`, `receipts.dayRateRange` and `receipts.askReason` (companion only), `budgets.vdoc` (unused) and `sync` (a choice, not a missing feature) are not listed. The ids announced are kept in `chrome.storage.local` (`orgNoticeSeen`): a later setting missing is announced once more.
+`companion`, `services`, `name`, `revision`, `vdoc.labels`, `vdoc.mail`, `receipts.dayRateRange` and `receipts.askReason` (companion only), `budgets.vdoc` (unused) and `sync` (a choice, not a missing feature) are not listed. The ids announced are kept in `chrome.storage.local` (`orgNoticeSeen`): a later setting missing is announced once more.
 
 ## Receipts: a reason for a lowered quantity (1.76)
 
