@@ -186,6 +186,8 @@ export function sharedNotes(ctx, order, { available = true, onCount = null } = {
     titleIn.addEventListener('input', keep);
     area.addEventListener('input', keep);
     const save = async () => {
+      // One write at a time: the note list's delete keeps its turn (1.100.1).
+      if (busy) return;
       const checked = checkSharedNote({ title: titleIn.value, text: area.value });
       if (checked.problem) {
         problem.textContent = t(`err.note.${checked.problem}`);
@@ -261,13 +263,17 @@ export function sharedNotes(ctx, order, { available = true, onCount = null } = {
   }
 
   async function removeNote(note) {
+    if (busy) return;
     const ok = await confirmDialog({
       title: t('sn.deleteTitle'), text: t('sn.deleteText', { title: note.title, po: order.number }), confirmLabel: t('sn.deleteConfirm'), cancelLabel: t('rh.keep'), danger: true,
     });
-    if (!ok || disposed) return;
+    if (!ok || disposed || busy) return;
     busy = true;
     deletingId = note.id;
     render();
+    // An editor left open on the page keeps what is typed; its Save waits for the delete.
+    const saveOpen = el.querySelector('[data-testid="po-shared-save"]');
+    if (saveOpen) saveOpen.disabled = true;
     try {
       const out = await ctx.service.deleteSharedNote(order, note);
       take(out.notes);
@@ -279,6 +285,7 @@ export function sharedNotes(ctx, order, { available = true, onCount = null } = {
     } finally {
       busy = false;
       deletingId = null;
+      if (saveOpen) saveOpen.disabled = false;
     }
     if (!disposed) render();
   }

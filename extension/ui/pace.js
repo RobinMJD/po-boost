@@ -161,7 +161,7 @@ function meaning(p, lang) {
 // The user's period for the PO follows changes made in other PO Boost tabs while the dialog is open, and the card moves on
 // with the calendar (a dialog left open overnight); `dispose()` stops both. `timed` false (the pace against time turned
 // off): what is received and invoiced only, no period.
-export function paceCard(order, { onRender = null, testId = 'po-received', timed = true } = {}) {
+export function paceCard(order, { onRender = null, testId = 'po-received', timed = true, draft = null } = {}) {
   const lang = getLanguage();
   const key = periodKey(order);
   const el = h('section', { class: 'review-block pace', 'data-testid': testId, 'data-status': 'loading', 'aria-busy': 'true' },
@@ -179,6 +179,10 @@ export function paceCard(order, { onRender = null, testId = 'po-received', timed
   // A save or removal running: until it ends, the editor stays as it is, its fields and buttons disabled.
   let busy = false;
   let disposed = false;
+  // An editor handed over by the card this one replaces (PO details opened again), same PO and same data.
+  let handed = draft && draft.key === key && draft.owner === store.adoptedGeneration() && timed ? draft : null;
+  let takeDraft = null;
+  if (handed) editing = true;
 
   const savedOf = (all) => {
     const p = isMap(all) && Object.hasOwn(all, key) ? all[key] : null;
@@ -243,25 +247,64 @@ export function paceCard(order, { onRender = null, testId = 'po-received', timed
   // First and last day, checked as they are typed; Enter saves, Escape cancels (the dialog stays open).
   function editor() {
     const n = ++editors;
+    const from = handed;
+    handed = null;
     const current = pace.period;
+    // The period saved as the editor opened: another one saved or removed meanwhile is never written over unsaid.
+    let opened = from ? from.opened : saved;
+    let note = from?.note || '';
     const limits = { min: '2000-01-01', max: '2099-12-31' };
-    const startIn = h('input', { type: 'date', class: 'input', id: `pace-start-${n}`, ...limits, value: current?.start || isoDay(order.date) || todayIso(), 'data-testid': 'pace-start' });
-    const endIn = h('input', { type: 'date', class: 'input', id: `pace-end-${n}`, ...limits, value: current?.end || '', 'data-testid': 'pace-end' });
+    const startIn = h('input', { type: 'date', class: 'input', id: `pace-start-${n}`, ...limits, value: from ? from.defaults[0] : current?.start || isoDay(order.date) || todayIso(), 'data-testid': 'pace-start' });
+    const endIn = h('input', { type: 'date', class: 'input', id: `pace-end-${n}`, ...limits, value: from ? from.defaults[1] : current?.end || '', 'data-testid': 'pace-end' });
+    if (from) {
+      startIn.value = from.start;
+      endIn.value = from.end;
+    }
     const error = h('div', { class: 'pace-error', role: 'alert', 'data-testid': 'pace-error', hidden: true });
     const value = () => ({ start: startIn.value, end: endIn.value });
     let controls = [];
+    takeDraft = () => ({
+      key, owner: store.adoptedGeneration(), start: startIn.value, end: endIn.value,
+      defaults: [startIn.defaultValue, endIn.defaultValue], opened, note,
+    });
     // One write at a time; meanwhile nothing in the editor can be changed, canceled or sent again.
-    async function write(change, after, message) {
+    async function write(change, after, message, { removing = false } = {}) {
       if (busy) return;
       busy = true;
+      const had = document.activeElement;
       for (const c of controls) c.disabled = true;
-      try {
-        await store.update(store.KEYS.periods, change, {});
-      } catch (err) {
+      const resume = () => {
         busy = false;
         for (const c of controls) c.disabled = false;
+        if (form.contains(had)) had.focus();
+      };
+      let other = null;
+      try {
+        await store.update(store.KEYS.periods, (all) => {
+          const now = savedOf(all);
+          if (same(now, opened) || (removing && !now)) return change(all);
+          other = { period: now };
+          return all;
+        }, {});
+      } catch (err) {
+        resume();
         check();
         throw err;
+      }
+      if (other) {
+        opened = saved = other.period;
+        const period = opened && t('pace.range', { start: displayDate(opened.start, lang), end: displayDate(opened.end, lang) });
+        note = !opened ? t('pace.changedGone') : t(removing ? 'pace.changedRemove' : 'pace.changed', { period });
+        if (disposed) {
+          busy = false;
+          toast(note, 'bad', 10000);
+          return;
+        }
+        resume();
+        if (removeBtn) removeBtn.hidden = !opened;
+        render();
+        check();
+        return;
       }
       busy = false;
       after();
@@ -289,7 +332,7 @@ export function paceCard(order, { onRender = null, testId = 'po-received', timed
         const next = { ...(isMap(all) ? all : {}) };
         delete next[key];
         return next;
-      }, () => { saved = null; }, t('pace.removed'))),
+      }, () => { saved = null; }, t('pace.removed'), { removing: true })),
     }, icon('trash', { size: 14 }), t('pace.remove')) : null;
     // The last day at the end of the year: 31 December of this year (of the first day's year, when later).
     const yearEnd = () => {
@@ -311,16 +354,21 @@ export function paceCard(order, { onRender = null, testId = 'po-received', timed
       // Dates changed and not saved: asked before PO Boost reloads (ui/update-prompt.js).
       if (startIn.value !== startIn.defaultValue || endIn.value !== endIn.defaultValue) form.dataset.unsaved = 'period';
       else delete form.dataset.unsaved;
-      error.hidden = !shown;
-      error.textContent = shown ? t(`pace.err.${shown}`) : '';
+      const text = shown ? t(`pace.err.${shown}`) : note;
+      error.hidden = !text;
+      error.textContent = text;
       if (!busy) saveBtn.disabled = !!problem;
       startIn.setAttribute('aria-invalid', String(shown === 'range' || shown === 'long'));
       endIn.setAttribute('aria-invalid', String(!!shown));
       return problem;
     }
+    const typed = () => {
+      note = '';
+      check();
+    };
     for (const input of [startIn, endIn]) {
-      input.addEventListener('input', check);
-      input.addEventListener('change', check);
+      input.addEventListener('input', typed);
+      input.addEventListener('change', typed);
     }
     const form = h('div', {
       class: 'pace-edit', 'data-testid': 'pace-editor', 'data-escape': 'own',
@@ -382,6 +430,9 @@ export function paceCard(order, { onRender = null, testId = 'po-received', timed
 
   return {
     el,
+    // The editor open, with what is typed and the period it was opened on, for the card replacing this one (`draft`);
+    // null when none is open or it is being saved.
+    draft: () => (editing && !busy && !disposed && takeDraft ? takeDraft() : null),
     // The PO read again: drawn from it, an edit in progress kept.
     refresh() {
       if (reading === 'failed') read();

@@ -173,22 +173,33 @@ test('a long list shown whole starts again at its first rows when another compan
   const many = Array.from({ length: 300 }, (_, i) => approved(String(98000 + i), i % 2 ? '999002' : '999001', { libelle: `Made-up PO ${i}`, montantEngage: 100 }));
   await mock.setScenario({ orders: many, companyChoices: ['999001', '999002'] });
   await app.getByTestId('nav-orders').click();
+  // No automatic growth here (the list checks for IntersectionObserver when drawn): only the click can show it whole.
+  await app.evaluate(() => { window.__observer = window.IntersectionObserver; window.IntersectionObserver = undefined; });
   await app.evaluate(() => window.__poBoost.service.refreshOrders());
   await app.getByTestId('stage-all').click();
   const table = app.getByTestId('talentia-table');
   const rows = table.locator('tr[data-po]');
   // The three POs of the tests before stay listed, as last read.
   await until(async () => Number(await table.getAttribute('data-rows')) >= 300);
-  // Clicked again while needed: the list is drawn again as the POs' texts are read, under the pointer on a slow machine.
-  await until(async () => {
-    await app.getByTestId('orders-show-all').click({ timeout: 2000 }).catch(() => {});
-    return (await rows.count()) >= 300;
-  }, { timeout: 30000, what: 'the list shown whole' });
+  // Settled first: the list is drawn again while the POs' texts are read.
+  await app.evaluate(() => new Promise((resolve) => {
+    let timer = null;
+    const watch = new MutationObserver(() => wait());
+    const done = () => { watch.disconnect(); resolve(); };
+    function wait() { clearTimeout(timer); timer = setTimeout(done, 1500); }
+    watch.observe(document.body, { childList: true, subtree: true });
+    wait();
+    setTimeout(done, 20000);
+  }));
+  assert.equal(await rows.count(), 100);
+  await app.getByTestId('orders-show-all').click();
+  await until(async () => (await rows.count()) >= 300, { what: 'the list shown whole' });
   await app.getByTestId('orders-company').click();
   await app.getByTestId('orders-company-only-999002').click();
   await until(async () => Number(await table.getAttribute('data-rows')) < 200);
   assert.equal(await rows.count(), 100);
   await app.keyboard.press('Escape');
+  await app.evaluate(() => { window.IntersectionObserver = window.__observer; });
   assert.deepEqual(scriptErrors, []);
 });
 

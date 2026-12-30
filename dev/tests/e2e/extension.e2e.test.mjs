@@ -4594,10 +4594,26 @@ test('shared notes: deleting another note leaves the note being written where it
     await app.waitForFunction(() => document.querySelector('[data-testid="po-shared-delete"][aria-busy="true"]'), null, { timeout: 5000 });
   };
 
+  // Its Save waits for the delete: neither the key nor a click starts one, and what is typed stays.
+  await app.evaluate(() => {
+    const service = window.__poBoost.service;
+    const save = service.saveSharedNote;
+    window.__saves = 0;
+    service.saveSharedNote = (...args) => { window.__saves += 1; return save.apply(service, args); };
+    window.__restoreSave = () => { service.saveSharedNote = save; };
+  });
+  const saveBtn = shared.getByTestId('po-shared-save');
   await remove('Removed first');
   await input.fill('one three');
   for (let i = 0; i < 5; i += 1) await app.keyboard.press('ArrowLeft');
+  assert.equal(await saveBtn.isDisabled(), true);
+  await app.keyboard.press('Control+Enter');
+  await saveBtn.click({ force: true });
+  assert.equal(await app.evaluate(() => window.__saves), 0);
   await item('Removed first').waitFor({ state: 'detached', timeout: 20000 });
+  await until(async () => !(await saveBtn.isDisabled()), { what: 'Save offered again' });
+  await app.evaluate(() => window.__restoreSave());
+  await input.focus();
   await app.keyboard.type('two ');
   assert.equal(await input.inputValue(), 'one two three');
 

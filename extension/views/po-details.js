@@ -73,8 +73,9 @@ export const kv = (rows) => h('div', { class: 'kv' }, ...rows.filter(([, v]) => 
 // Receipts, Lines, Notes (the user's own and the shared ones), Files and Details (its header, the budget once approved,
 // what PO Boost sent). Each figure shows once: the tabs say what is not in the key figures.
 // `notice` (1.77): what was just done, said at its top (the page opened again after a write); `receive`: its Receive opened
-// at once (a service's page asked to receive it in Talentia anyway, when it can be received).
-export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUseAgain = null, onCheck = null, onRenew = null, renewal = null, focus = null, archived = false, notice = '', receive = false } = {}) {
+// at once (a service's page asked to receive it in Talentia anyway, when it can be received). `periodDraft`: the period
+// editor of the page this one replaces (ui/pace.js), open again with what was typed.
+export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUseAgain = null, onCheck = null, onRenew = null, renewal = null, focus = null, archived = false, notice = '', receive = false, periodDraft = null } = {}) {
   const key = order ? `po:${orderKey(order)}` : `rec:${sent?.id || sent?.draftId || ''}`;
   if (openDialogs.get(key)?.open) return openDialogs.get(key);
   const lang = getLanguage();
@@ -130,6 +131,8 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
   let linkAfter = false;
   // The stage the page is laid out for, as when it opened (what VDoc says later updates the figures, not the layout).
   const stage = archived || closedListed ? 'closed' : !order ? 'record' : stageOf(lifeOf(ctx, { order, sent }));
+  // Back in approval, the page shows no period: one being edited is said not saved, never dropped unsaid.
+  if (periodDraft && stage === 'approval') toast(t('pace.dropped'), 'bad', 10000);
 
   // Its top bar (1.83), for a PO Talentia lists: its star and tags, when it was read and Refresh, beside its number.
   const topBar = listed ? h('div', { class: 'pd-top', 'data-testid': 'po-top' }) : null;
@@ -256,6 +259,7 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
   function makePace() {
     return paceCard(order, {
       timed: isOn(ctx.settings, 'pace'),
+      draft: periodDraft,
       onRender: (p) => {
         pace = p;
         renderLines();
@@ -553,8 +557,10 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
     if (!reopenWith || !modal.open) return;
     const { now, text, focus } = reopenWith;
     reopenWith = null;
+    // A period being edited goes on in the page opened again (1.100.1).
+    const periodDraft = paceBox?.draft() || null;
     modal.close();
-    openPoDetails(ctx, now, { sent: record, onUseAgain, onCheck, onRenew, renewal, notice: text, focus: typeof focus === 'function' ? focus() : focus });
+    openPoDetails(ctx, now, { sent: record, onUseAgain, onCheck, onRenew, renewal, notice: text, focus: typeof focus === 'function' ? focus() : focus, periodDraft });
   }
   const vdocBox = h('div');
   const progressBody = h('div');

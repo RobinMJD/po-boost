@@ -32,6 +32,7 @@ const consultant = (n) => ({
   lines: [{ libelle: 'Consultant - days', quantite: 20, prixUnitaire: 800, montantHT: 16000, fkUniteOeuvre: 'J', montantReceptionne: 4000, quantiteReceptionne: 5 }],
 });
 const ORDERS = [consultant('97821'), consultant('97822'), consultant('97823'), consultant('97824'), consultant('97825'), consultant('97826'),
+  consultant('97831'), consultant('97832'),
   // In approval, its period in its description.
   { ...consultant('97827'), libelle: `Data engineer - support Jan-Dec ${new Date().getFullYear()}`, statusEngagement: '8', montantReception: 0, montantFacture: 0, dateReception: '', receipts: [] }];
 const activeRow = (n) => app.getByTestId('talentia-table').locator(`tr[data-po="${n}"]`);
@@ -195,9 +196,182 @@ test('a period being edited stays as typed when the PO is read again (1.100.1)',
   assert.equal(await editor.evaluate((el) => el.isConnected), true, 'the same editor, still there');
   assert.equal(await end.inputValue(), '2031-03-31');
   assert.equal(await card.getByTestId('pace-editor').count(), 1);
+  await until(async () => /€4,000\.00\s+23%/.test(await card.innerText()), { what: 'the figures around it (25% before)' });
   await card.getByTestId('pace-cancel').click();
   await page.getByTestId('po-details-close').click();
   await page.waitFor({ state: 'detached' });
+  assert.deepEqual(scriptErrors, []);
+});
+
+const periodKey = (n) => app.evaluate((n) => {
+  const o = window.__poBoost.service.orders.find((x) => x.number === n);
+  return `${o.company}|${o.number}`;
+}, n);
+const putPeriod = (key, period) => app.evaluate(async ([key, period]) => {
+  const all = (await chrome.storage.local.get('poPeriods')).poPeriods || {};
+  if (period) all[key] = period; else delete all[key];
+  await chrome.storage.local.set({ poPeriods: all });
+}, [key, period]);
+const keptPeriod = (key) => app.evaluate(async (key) => (await chrome.storage.local.get('poPeriods')).poPeriods?.[key] || null, key);
+const refreshPage = async (page) => {
+  await page.getByTestId('po-refresh-btn').click();
+  await until(async () => (await page.getByTestId('po-read-ago').innerText()) === 'Read just now'
+    && (await page.getByTestId('po-refresh-btn').getAttribute('aria-disabled')) === 'false', { what: 'the refresh done', timeout: 30000 });
+};
+
+test('a period saved elsewhere while one is edited is said, never written over unasked (1.100.1)', async () => {
+  const page = await openPo('97831');
+  const card = page.getByTestId('po-received');
+  const key = await periodKey('97831');
+  const first = { start: '2030-01-01', end: '2030-06-30', at: 1, desc: 'Data engineer - support' };
+  await putPeriod(key, first);
+  await until(async () => (await card.getByTestId('pace-period').getAttribute('data-source')) === 'saved', { what: 'the saved period shown' });
+  await card.getByTestId('pace-change').click();
+  await card.getByTestId('pace-start').fill('2030-02-01');
+  const newer = { ...first, end: '2030-09-30', at: 2 };
+  await putPeriod(key, newer);
+  await refreshPage(page);
+  await card.getByTestId('pace-save').click();
+  await card.getByTestId('pace-error').filter({ hasText: 'period changed meanwhile' }).waitFor();
+  assert.deepEqual(await keptPeriod(key), newer);
+  assert.equal(await card.getByTestId('pace-start').inputValue(), '2030-02-01');
+  // Saved again on purpose.
+  await card.getByTestId('pace-save').click();
+  await card.getByTestId('pace-editor').waitFor({ state: 'detached' });
+  assert.deepEqual([(await keptPeriod(key)).start, (await keptPeriod(key)).end], ['2030-02-01', '2030-06-30']);
+
+  // Remove too: never what was saved since it opened.
+  await card.getByTestId('pace-change').click();
+  const last = { ...first, end: '2030-12-31', at: 3 };
+  await putPeriod(key, last);
+  await card.getByTestId('pace-remove').click();
+  await card.getByTestId('pace-error').filter({ hasText: 'Nothing was removed' }).waitFor();
+  assert.deepEqual(await keptPeriod(key), last);
+  await card.getByTestId('pace-cancel').click();
+  await putPeriod(key, null);
+  await page.getByTestId('po-details-close').click();
+  await page.waitFor({ state: 'detached' });
+  assert.deepEqual(scriptErrors, []);
+});
+
+test('a period being edited goes on when Refresh lays the page out anew (1.100.1)', async () => {
+  const page = await openPo('97832');
+  const card = page.getByTestId('po-received');
+  await card.locator('[data-testid="pace-change"], [data-testid="pace-set"]').click();
+  await card.getByTestId('pace-start').fill('2031-01-01');
+  await card.getByTestId('pace-end').fill('2031-03-31');
+  const before = await page.elementHandle();
+  // Received in full in Talentia meanwhile: the page is opened again, laid out for it.
+  const changed = mock.state.orders.find((o) => o.raw.numeroEngagement === '97832');
+  Object.assign(changed.raw, { statusEngagement: '3', montantReception: 16000, dateReception: todayIso() });
+  await page.getByTestId('po-refresh-btn').click();
+  await until(async () => !(await before.evaluate((el) => el.isConnected)), { what: 'the page opened again', timeout: 30000 });
+  const again = app.getByTestId('po-details').getByTestId('po-received');
+  await again.getByTestId('pace-editor').waitFor({ timeout: 30000 });
+  assert.equal(await again.getByTestId('pace-start').inputValue(), '2031-01-01');
+  assert.equal(await again.getByTestId('pace-end').inputValue(), '2031-03-31');
+  await again.getByTestId('pace-cancel').click();
+  // Sent back to approval, where no period shows: said not saved.
+  Object.assign(changed.raw, { statusEngagement: '2', montantReception: 4000 });
+  await refreshPage(app.getByTestId('po-details'));
+  await again.locator('[data-testid="pace-change"], [data-testid="pace-set"]').click();
+  await again.getByTestId('pace-end').fill('2031-04-30');
+  Object.assign(changed.raw, { statusEngagement: '8', montantReception: 0, montantFacture: 0 });
+  // VDoc no longer says it approved.
+  await app.evaluate(() => {
+    const { vdoc } = window.__poBoost;
+    window.__approval = vdoc.approval;
+    vdoc.approval = (number, company) => (number === '97832' ? null : window.__approval.call(vdoc, number, company));
+  });
+  await app.getByTestId('po-details').getByTestId('po-refresh-btn').click();
+  await app.locator('.toast').filter({ hasText: 'The period you were editing was not saved' }).waitFor({ timeout: 30000 });
+  await app.evaluate(() => { window.__poBoost.vdoc.approval = window.__approval; });
+  await app.getByTestId('po-details').getByTestId('po-details-close').click();
+  await app.getByTestId('po-details').waitFor({ state: 'detached' });
+  Object.assign(changed.raw, { statusEngagement: '2', montantReception: 4000, montantFacture: 4000 });
+  assert.deepEqual(scriptErrors, []);
+});
+
+// The Files block on its own, Talentia faked: the list read again waits for `release()`, or `fail()`.
+async function filesBlock(items) {
+  await app.evaluate(async (items) => {
+    const { attachmentsBlock } = await import('/ui/attachments.js');
+    const files = window.__files = { items, uploads: [], downloads: [], release: null, fail: null };
+    let first = true;
+    files.ctx = { service: {
+      openAttachments: async () => {
+        if (!first) await new Promise((resolve, reject) => { files.release = () => { files.release = null; resolve(); }; files.fail = () => { files.release = null; reject(new Error('Made-up list failure')); }; });
+        first = false;
+        return { available: true, items: files.items };
+      },
+      downloadAttachment: async (_order, a) => { files.downloads.push(a.id); throw new Error('Made-up download stopped'); },
+      addAttachments: async (_order, chosen) => { files.uploads.push(chosen.map((f) => f.name)); return { items: files.items, results: [], stopped: null }; },
+    } };
+    files.block = attachmentsBlock(files.ctx, { company: '999001', number: '999003', id: 'made-up-files' });
+    files.block.el.id = 'made-up-files';
+    document.body.append(files.block.el);
+  }, items);
+  const block = app.locator('#made-up-files');
+  await block.getByTestId('attachments-add').waitFor();
+  return block;
+}
+const reload = () => app.evaluate(() => { window.__files.block.reload(); });
+const state = () => app.evaluate(() => ({ attaching: window.__files.ctx.attaching || 0, busy: window.__files.block.busy, uploads: window.__files.uploads }));
+const choose = (block, name) => block.getByTestId('attachments-input').setInputFiles({ name, mimeType: 'text/plain', buffer: Buffer.from('made up') });
+const told = (text) => app.locator('.toast').filter({ hasText: text }).waitFor();
+const removeBlock = () => app.evaluate(() => { window.__files.block.dispose(); window.__files.block.el.remove(); });
+
+test('files confirmed while the list is read again are sent after it, or said not sent (1.100.1)', async () => {
+  const block = await filesBlock([]);
+  const add = block.getByTestId('attachments-add');
+  // Chosen before the read, confirmed during it; a second choice meanwhile is said not attached, at once.
+  await choose(block, 'first.txt');
+  await reload();
+  assert.equal(await add.isDisabled(), true, 'nothing new while the list is read');
+  await app.getByTestId('confirm-ok').click();
+  await until(async () => (await state()).attaching === 1, { what: 'the file waiting' });
+  await choose(block, 'second.txt');
+  await told('second.txt not attached to PO 999003');
+  assert.equal((await state()).attaching, 1);
+  await app.evaluate(() => window.__files.fail());
+  await told('first.txt not attached to PO 999003');
+  await until(async () => !(await state()).busy, { what: 'nothing waiting' });
+  assert.deepEqual(await state(), { attaching: 0, busy: false, uploads: [] });
+
+  // Read well: sent once, after it.
+  await reload();
+  await app.evaluate(() => window.__files.release());
+  await add.waitFor();
+  await choose(block, 'third.txt');
+  await reload();
+  await app.getByTestId('confirm-ok').click();
+  await until(async () => (await state()).attaching === 1, { what: 'the file waiting' });
+  await app.evaluate(() => window.__files.release());
+  await until(async () => (await state()).uploads.length === 1 && !(await state()).busy, { what: 'the file sent' });
+  assert.deepEqual(await state(), { attaching: 0, busy: false, uploads: [['third.txt']] });
+  await removeBlock();
+  assert.deepEqual(scriptErrors, []);
+});
+
+test('a file replaced in Talentia is never opened from the old row; one gone at the click is said (1.100.1)', async () => {
+  const same = { name: 'sample.dat', size: 12, createdBy: 'Example', createdAt: '2026-12-01T10:00:00Z' };
+  const block = await filesBlock([{ ...same, id: 'old' }]);
+  const open = block.getByTestId('attachment-open');
+  const row = await open.elementHandle();
+  await app.evaluate((item) => { window.__files.items = [item]; }, { ...same, id: 'new' });
+  await reload();
+  await app.evaluate(() => window.__files.release());
+  await until(async () => !(await row.evaluate((el) => el.isConnected)), { what: 'a new row for the new file' });
+  await open.click();
+  await until(async () => (await app.evaluate(() => window.__files.downloads.length)) === 1);
+  assert.deepEqual(await app.evaluate(() => window.__files.downloads), ['new']);
+
+  await reload();
+  await open.click();
+  await app.evaluate(() => { window.__files.items = []; window.__files.release(); });
+  await told('is no longer in Talentia\'s list');
+  assert.deepEqual(await app.evaluate(() => window.__files.downloads), ['new']);
+  await removeBlock();
   assert.deepEqual(scriptErrors, []);
 });
 
