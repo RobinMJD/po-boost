@@ -8,6 +8,7 @@ import path from 'node:path';
 import { startMockTalentia } from '../../mock-talentia/server.mjs';
 import { mockOrganization } from '../../mock-talentia/organization.mjs';
 import { openPoBoost, until, pickFrom } from '../helpers/e2e.mjs';
+import { todayIso } from '../../../extension/lib/format.js';
 
 const shots = process.env.E2E_SHOTS;
 const shot = async (page, name) => {
@@ -17,7 +18,12 @@ const shot = async (page, name) => {
   await page.screenshot({ path: path.join(shots, `${name}.png`) });
 };
 
-const day = (n) => new Date(Date.now() + n * 86400000).toISOString().slice(0, 10);
+// Local days, as PO Boost counts them.
+const day = (n) => {
+  const at = new Date();
+  at.setDate(at.getDate() + n);
+  return todayIso(at);
+};
 const year = String(new Date().getFullYear());
 const ORDERS = [{
   numeroEngagement: '95990', libelle: 'Made-up consulting', raisonSocialeTiers: 'SUP-TEST-1', statusEngagement: '2',
