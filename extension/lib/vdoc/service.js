@@ -277,11 +277,17 @@ export class VdocService extends EventTarget {
     return session !== undefined && (session !== this.session || stand === 'other');
   }
 
-  // The user says the name VDoc gives is theirs: a name spelled another way, or changed.
-  async thatIsMe() {
-    if (this.stand() !== 'other') return;
-    await this.confirm(this.state.user, { said: true });
+  // The user says the name VDoc gives is theirs: a name spelled another way, or changed. `shown`: the name they read and
+  // VDoc's session then. Either changed since (1.100.2): nothing is kept, the page says who it is now, and false.
+  async thatIsMe(shown) {
+    const { user } = this.state;
+    if (this.stand() !== 'other' || shown?.user !== user || shown.session !== this.session) {
+      this.changed();
+      return false;
+    }
+    await this.confirm(user, { said: true });
     this.look();
+    return true;
   }
 
   // Runs `read` for whom VDoc's session is of: never answers with what was read in a session that ended meanwhile (read

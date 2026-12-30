@@ -5,6 +5,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { startMockTalentia } from '../../mock-talentia/server.mjs';
+import { mockOrganization } from '../../mock-talentia/organization.mjs';
 import { openPoBoost, until } from '../helpers/e2e.mjs';
 import { todayIso } from '../../../extension/lib/format.js';
 
@@ -21,7 +22,8 @@ const po = (n, libelle) => ({
 before(async () => {
   mock = await startMockTalentia({ port: 0, autoSignedIn: true });
   await mock.setScenario({ orders: [po('97610', 'Made-up waiting'), po('97611', 'Made-up to send')] });
-  ({ app, close: closeBrowser } = await openPoBoost({ name: 'press', build: { base: mock.url }, errors: scriptErrors }));
+  // With the invoice list, for the invoices page.
+  ({ app, close: closeBrowser } = await openPoBoost({ name: 'press', build: { base: mock.url, org: mockOrganization(mock.url, { invoices: true }) }, errors: scriptErrors }));
   await app.getByTestId('welcome').waitFor({ timeout: 20000 });
   await app.getByTestId('welcome-advanced').click();
   await app.getByTestId('welcome').waitFor({ state: 'detached' });
@@ -115,6 +117,83 @@ test('a VDoc answer under a press on its banner: the button is clicked, then the
 
   assert.deepEqual(await press(app.getByTestId('vdoc-check'), () => vdocSays('Aaron EXAMPLE')), ['vdoc-check']);
   await app.getByTestId('vdoc-check').waitFor({ state: 'detached' });
+});
+
+// VDoc signed in as somebody else, as the page is told: the owner is Ada. What "This is me" keeps is noted.
+const someoneElse = () => app.evaluate(() => {
+  const v = window.__poBoost.vdoc;
+  window.real ||= { owner: v.owner, confirm: v.confirm, details: v.details, refresh: v.refresh, readPayments: v.readPayments, savedPayments: v.savedPayments };
+  window.kept = [];
+  v.owner = () => ({ known: true, names: [], vdocName: 'Ada EXAMPLE' });
+  v.confirm = async (name) => { window.kept.push(name); };
+  const answer = async () => ({ status: 'other_user', found: false, i18n: { key: 'vd.otherUser', params: { user: v.state.user } } });
+  // No read of the mock VDoc, whose pages name its own user.
+  Object.assign(v, { details: answer, readPayments: answer, savedPayments: async () => null, refresh: async () => {} });
+});
+const vdocNames = (name) => app.evaluate((who) => window.__poBoost.vdoc.named(who, window.__poBoost.vdoc.asks), name);
+const kept = () => app.evaluate(() => window.kept.slice());
+
+test('"This is me" keeps only the name its button showed, on the list, the PO page and the invoices (1.100.2)', async () => {
+  await someoneElse();
+  await vdocNames('Ben SAMPLE');
+  const banner = app.getByTestId('vdoc-banner');
+  await banner.filter({ hasText: 'Ben SAMPLE' }).waitFor();
+
+  // Another name under the press: nothing kept, then the banner says who it is now.
+  assert.deepEqual(await press(banner.getByTestId('vdoc-this-is-me'), () => vdocNames('Cy SAMPLE')), ['vdoc-this-is-me']);
+  await banner.filter({ hasText: 'Cy SAMPLE' }).waitFor();
+  assert.deepEqual(await kept(), []);
+  await banner.getByTestId('vdoc-this-is-me').click();
+  await until(async () => (await kept()).length, 'the name kept');
+  assert.deepEqual(await kept(), ['Cy SAMPLE']);
+
+  // The PO page still says the name its read gave.
+  await row('97610').getByTestId('lc-who').click();
+  const dialog = app.getByTestId('po-details');
+  const notice = dialog.locator('.pd-vdoc', { has: app.getByTestId('vdoc-this-is-me') });
+  await notice.filter({ hasText: 'Cy SAMPLE' }).waitFor();
+  await app.evaluate(() => { window.kept.length = 0; });
+  await vdocNames('Dee SAMPLE');
+  await notice.getByTestId('vdoc-this-is-me').click();
+  await notice.filter({ hasText: 'Dee SAMPLE' }).waitFor();
+  assert.deepEqual(await kept(), []);
+  await notice.getByTestId('vdoc-this-is-me').click();
+  await until(async () => (await kept()).length, 'the name kept');
+  assert.deepEqual(await kept(), ['Dee SAMPLE']);
+  await app.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'detached' });
+
+  // The invoices: the same name in a new VDoc session, which the page does not read again by itself.
+  await app.evaluate(async () => {
+    const { settings } = await chrome.storage.local.get('settings');
+    window.__poBoost.settings.features = { ...settings?.features, payStatus: true, payToCheck: true };
+    location.hash = '#invoices';
+  });
+  const invoices = app.getByTestId('pay-other-user');
+  await invoices.filter({ hasText: 'Dee SAMPLE' }).waitFor();
+  await app.evaluate(() => {
+    window.kept.length = 0;
+    const v = window.__poBoost.vdoc;
+    v.newSession('');
+    v.look();
+  });
+  await vdocNames('Dee SAMPLE');
+  await invoices.getByTestId('vdoc-this-is-me').click();
+  await invoices.getByTestId('vdoc-this-is-me').and(app.locator(':not([disabled])')).waitFor();
+  assert.deepEqual(await kept(), []);
+  await invoices.getByTestId('vdoc-this-is-me').click();
+  await until(async () => (await kept()).length, 'the name kept');
+  assert.deepEqual(await kept(), ['Dee SAMPLE']);
+
+  await app.evaluate(() => {
+    const v = window.__poBoost.vdoc;
+    Object.assign(v, window.real);
+    v.newSession('');
+    v.look();
+    location.hash = '#orders?stage=all';
+  });
+  await row('97610').waitFor();
+  assert.deepEqual(scriptErrors, []);
 });
 
 test('the countdown of a receipt due day under a press on a row: the click is made, then the cells are drawn', async () => {

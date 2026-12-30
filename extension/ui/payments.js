@@ -218,7 +218,7 @@ export function paymentsStatus(ctx, payments) {
   if (state.status === 'other_user') {
     return h('div', { class: 'banner warn pay-banner', role: 'status', 'data-testid': 'pay-other-user' }, icon('alert'),
       h('div', { class: 'grow' }, errorText(state), has ? ` ${t('pay.savedCopy', { coverage: coverageText(state) })}` : ''),
-      h('div', { class: 'head-actions no-print' }, ...otherUserButtons(ctx, { connect: () => payments.connect() })));
+      h('div', { class: 'head-actions no-print' }, ...otherUserButtons(ctx, state, { connect: () => payments.connect(), stale: () => payments.load() })));
   }
   const signedOut = state.status === 'signed_out';
   const why = signedOut ? t('vd.signedOutShort') : state.status === 'unnamed' ? t('pay.unnamed') : errorText(state);

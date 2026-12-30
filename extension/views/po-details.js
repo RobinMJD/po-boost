@@ -771,7 +771,7 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
       node = notice('warn', 'lock', t('vd.signedOutShort'), '', connectBtn, retryBtn);
     } else if (vdoc?.status === 'other_user') {
       status = 'other_user';
-      node = notice('warn', 'alert', errorText(vdoc), '', ...otherUserButtons(ctx));
+      node = notice('warn', 'alert', errorText(vdoc), '', ...otherUserButtons(ctx, vdoc, { stale: () => loadVdoc() }));
     } else if (vdoc?.status === 'ok') {
       status = 'not_found';
       // A colleague's PO: VDoc's list holds the orders the user took part in, so looking again will not find it (1.49).
