@@ -756,8 +756,8 @@ describe('VdocService', () => {
     assert.deepEqual([(await vdoc.readPayments()).status, savedAmounts(ledger)], ['ok', [100]]);
   }));
 
-  // What a "This is me" button drawn now confirms (ui/approval.js).
-  const shownBy = (vdoc) => ({ user: vdoc.state.user, session: vdoc.session });
+  // What a "This is me" button drawn from VDoc's state confirms (ui/approval.js).
+  const shownBy = (vdoc) => vdoc.state.otherUser;
 
   it('"This is me" keeps nothing once the name or VDoc\'s session changed under it (1.100.2)', () => withInvoices(async () => {
     vdocIs('Bob SAMPLE', 100);
@@ -784,6 +784,33 @@ describe('VdocService', () => {
     // What is shown now.
     assert.equal(await vdoc.thatIsMe(shownBy(vdoc)), true);
     assert.equal(live.person.vdocName, 'Cy SAMPLE');
+  }));
+
+  it('an answer naming somebody else keeps the VDoc session it was read in, and stays confirmable while it is VDoc\'s (1.100.2)', () => withInvoices(async () => {
+    vdocIs('Bob SAMPLE', 100);
+    const { vdoc, live, ledger } = profile({ person: { known: true, names: ['EXAMPLE Ada'], vdocName: 'Ada EXAMPLE' }, ledger: memoryLedger(older('Ada EXAMPLE')) });
+    const { page } = invoicesPage(vdoc);
+    await page.load();
+    const answers = async () => [await vdoc.details('96001'), await vdoc.readPayments(), page.state, vdoc.state].map((a) => a.otherUser);
+    const before = { user: 'Bob SAMPLE', session: vdoc.session };
+    const saved = await answers();
+    assert.deepEqual(saved, Array(4).fill(before));
+    // The page follows no more: its answer is the saved one. Another Bob signs in.
+    page.stop();
+    mock.expire('vdoc');
+    await assert.rejects(vdoc.answer(vdocListPath(), {}, 'VDoc user'));
+    vdocIs('Bob SAMPLE', 100);
+    await vdoc.refresh({ poNumbers: ['96001'], force: true });
+    assert.notEqual(vdoc.session, before.session);
+    for (const old of [...saved.slice(0, 3), page.state.otherUser]) assert.equal(await vdoc.thatIsMe(old), false);
+    assert.equal(live.person.vdocName, 'Ada EXAMPLE');
+    assert.deepEqual([(await vdoc.details('96001')).otherUser, (await vdoc.readPayments()).otherUser], Array(2).fill({ user: 'Bob SAMPLE', session: vdoc.session }));
+    // A failure told late says the older session again: refused once, then the state names this one.
+    vdoc.changed({ status: 'other_user', otherUser: before });
+    assert.equal(await vdoc.thatIsMe(vdoc.state.otherUser), false);
+    assert.equal(await vdoc.thatIsMe(vdoc.state.otherUser), true);
+    assert.equal(live.person.vdocName, 'Bob SAMPLE');
+    assert.ok(!JSON.stringify(ledger.kept).includes('"session"'), 'no session number saved');
   }));
 
   it('invoices whose VDoc session ended before they were saved are saved for nobody (1.100)', () => withInvoices(async () => {

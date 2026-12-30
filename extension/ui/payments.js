@@ -8,7 +8,7 @@ import { vdocInvoices } from '../lib/vdoc/settings.js';
 import * as store from '../lib/store.js';
 import { ledgerOf } from '../lib/ledger.js';
 import { orderKey } from '../lib/po-key.js';
-import { h, icon } from './dom.js';
+import { h, icon, keepFocus } from './dom.js';
 import { busyClick } from './components.js';
 import { openExternal } from './open.js';
 import { connectVdoc } from './po-pdf.js';
@@ -45,7 +45,7 @@ export function invoiceLink(ctx, row) {
   const url = ctx.vdoc?.invoiceUrl?.(row.path);
   if (!url) return h('span', null, label);
   return h('a', {
-    href: url, target: '_blank', rel: 'noopener noreferrer', 'data-testid': 'pay-invoice-link', title: t('pay.openInvoice'),
+    href: url, target: '_blank', rel: 'noopener noreferrer', 'data-testid': 'pay-invoice-link', 'data-tag': row.path, title: t('pay.openInvoice'),
     onclick: (e) => {
       e.preventDefault();
       openExternal(url);
@@ -102,7 +102,7 @@ export function createPayments(ctx, onChange, { unnamed = false } = {}) {
     if (res.status === 'ok' && (unnamed || !res.unnamed)) {
       if (res.unnamed) session = res.session;
       set(res);
-    } else await showSaved({ status: res.status === 'ok' ? 'unnamed' : res.status, message: res.message, i18n: res.i18n });
+    } else await showSaved({ status: res.status === 'ok' ? 'unnamed' : res.status, message: res.message, i18n: res.i18n, otherUser: res.otherUser });
     if (mine !== run) return;
     reading = false;
     follow();
@@ -163,10 +163,11 @@ export function poPaymentsBlock(ctx, order, { onChange = () => {} } = {}) {
           h('td', null, stateChip(invoiceState(r, today))))))));
     }
     const unsure = list.some((r) => match(r) === 'unsure');
-    body.replaceChildren(...[
+    const parts = [
       unsure ? h('div', { class: 'banner warn', 'data-testid': 'pay-uncertain' }, icon('alert'), h('div', { class: 'grow' }, t('pay.uncertain'))) : null,
       content, paymentsStatus(ctx, payments),
-    ].filter(Boolean));
+    ].filter(Boolean);
+    keepFocus(body, () => body.replaceChildren(...parts));
   }
 
   draw();

@@ -21,32 +21,33 @@ export function renderVdocChip(ctx, el, { calm = false } = {}) {
   else el.append(icon('alert', { size: 12 }), t(st.status === 'other_user' ? 'vd.chipOtherUser' : 'vd.chipError'));
 }
 
+// Whom VDoc named, and in which of its sessions (`otherUser`, lib/vdoc/service.js), as an element's data.
+const tagOf = (named) => (named ? `${named.session} ${named.user}` : '');
+
 // VDoc signed in as somebody else (1.100): sign in as oneself, or say that the name `said` shows is one's own. That name,
-// in VDoc's session when drawn, is all the button confirms (1.100.2); `stale()`: draws again what named another.
-export const otherUserButtons = (ctx, said, { connect = () => ctx.connectVdoc(), stale } = {}) => {
-  const shown = { user: said?.i18n?.params?.user, session: ctx.vdoc.session };
-  return [
-    h('button', { type: 'button', class: 'btn sm primary', 'data-testid': 'vdoc-connect', onclick: busyClick(connect) }, icon('login', { size: 14 }), t('vd.signIn')),
-    h('button', {
-      type: 'button', class: 'btn sm', 'data-testid': 'vdoc-this-is-me',
-      onclick: busyClick(async () => { if (!(await ctx.vdoc.thatIsMe(shown))) await stale?.(); }),
-    }, icon('check', { size: 14 }), t('vd.thisIsMe')),
-  ];
-};
+// in the session VDoc gave it in, is all the button confirms (1.100.2), and its tag: the focus never goes from one name's
+// button to another's. `stale()`: draws again what is no longer VDoc's.
+export const otherUserButtons = (ctx, said, { connect = () => ctx.connectVdoc(), stale } = {}) => [
+  h('button', { type: 'button', class: 'btn sm primary', 'data-testid': 'vdoc-connect', onclick: busyClick(connect) }, icon('login', { size: 14 }), t('vd.signIn')),
+  h('button', {
+    type: 'button', class: 'btn sm', 'data-testid': 'vdoc-this-is-me', 'data-tag': tagOf(said.otherUser),
+    onclick: busyClick(async () => { if (!(await ctx.vdoc.thatIsMe(said.otherUser))) await stale?.(); }),
+  }, icon('check', { size: 14 }), t('vd.thisIsMe')),
+];
 
 // What the user can do when VDoc cannot be read: connect, or try again. Hidden otherwise.
 export function renderVdocBanner(ctx, el, { poNumbers }) {
   const st = ctx.vdoc?.enabled ? ctx.vdoc.state : null;
   const status = st?.status;
   // While VDoc is read again, the banner stays as it is (the clicked button shows its progress); the answer updates it.
-  // One naming somebody who is no longer VDoc's user goes at once (1.100.2).
-  if (status === 'loading' && !el.hidden && (!el.dataset.user || el.dataset.user === st.user)) return;
+  // One naming somebody who is no longer VDoc's user, or was in another session, goes at once (1.100.2).
+  if (status === 'loading' && !el.hidden && (!el.dataset.user || el.dataset.user === tagOf({ user: st.user, session: ctx.vdoc.session }))) return;
   clear(el);
   el.hidden = !VDOC_FAILED.includes(status);
   delete el.dataset.user;
   if (el.hidden) return;
   el.dataset.status = status;
-  if (status === 'other_user') el.dataset.user = st.i18n?.params?.user || '';
+  if (status === 'other_user') el.dataset.user = tagOf(st.otherUser);
   const own = ['signed_out', 'other_user'].includes(status);
   const again = h('button', {
     type: 'button', class: 'btn sm', 'data-testid': 'vdoc-check',

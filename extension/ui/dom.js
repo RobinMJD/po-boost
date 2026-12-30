@@ -90,9 +90,14 @@ function redrawKept(root, redraw) {
   if (!el || el === document.body || el === root || !root.contains(el)) return redraw();
   const caret = typeof el.selectionStart === 'number' ? [el.selectionStart, el.selectionEnd, el.selectionDirection] : null;
   const mark = markOf(el);
+  // A cell updated in its table (ui/lifecycle.js): the control is looked for in it alone, as companies may share a PO number.
+  const cell = el.closest('.lc');
+  // One still busy gets the focus back once done (busyClick).
+  const rest = el.dataset.busy ? null : focusRest(el);
   const out = redraw();
   let target = el.isConnected && root.contains(el) ? el : null;
-  if (!target && mark) target = root.querySelector(mark);
+  if (!target && mark) target = (cell?.isConnected ? cell : root).querySelector(mark);
+  if (!target) rest?.();
   if (target && document.activeElement !== target) {
     target.focus({ preventScroll: true });
     if (target === el && caret) {
@@ -114,6 +119,13 @@ function markOf(el) {
 export function focusLater(el) {
   const mark = markOf(el);
   return () => (!el || el.isConnected || !mark ? el : document.querySelector(mark))?.focus?.({ preventScroll: true });
+}
+// Where the focus goes once a VDoc notice (or the line about its invoices) is gone with `el`, its button that had it
+// (1.100.2): the tab shown in its dialog or page, else that page's first link or the page itself. Null for another control.
+export function focusRest(el) {
+  if (!el?.closest('[data-testid="vdoc-banner"], .pd-vdoc, .pay-banner, .pay-status')) return null;
+  const place = el.closest('.modal') || document.getElementById('content');
+  return () => (place?.querySelector('[role="tab"][aria-selected="true"]') || place?.querySelector('.page-head a[href]') || place)?.focus({ preventScroll: true });
 }
 
 // A button's name when it shows a figure (1.98): what it shows, then what it does ("€1,200. Open the POs of ACME").

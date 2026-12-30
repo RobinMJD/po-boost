@@ -215,12 +215,11 @@ export function updateLifecycleCells(ctx, root) {
   }
 }
 
-// The same, each cell on its own (1.100.2): a press holds it, the control focused in it keeps the focus, and a list open
-// elsewhere on the page does not stop it.
+// The same, each table's cells on their own (1.100.2): a press holds them, the control focused in one keeps the focus, and
+// a list open elsewhere on the page does not stop them. Once per table, not per cell: a list may show 20,000.
 export function redrawLifecycleCells(ctx, root) {
-  for (const el of root.querySelectorAll('.lc')) {
-    const place = el.parentNode;
-    keepFocus(place, () => updateLifecycleCells(ctx, place));
+  for (const rows of root.querySelectorAll('tbody')) {
+    if (rows.querySelector('.lc')) keepFocus(rows, () => updateLifecycleCells(ctx, rows));
   }
 }
 

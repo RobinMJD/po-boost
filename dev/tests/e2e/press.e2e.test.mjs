@@ -181,6 +181,71 @@ test('a list open elsewhere on the page does not hold the cells back, and keeps 
   await find.waitFor({ state: 'hidden' });
 });
 
+test('long lists: a press holds them once per table, and the focus stays in its own cell (1.100.2)', async () => {
+  // Two tables of 1,500 cells or so, 97611 first and last in the first one.
+  await app.evaluate(async () => {
+    const { lifecycleCell, redrawLifecycleCells } = await import('/ui/lifecycle.js');
+    const ctx = window.__poBoost;
+    const [waiting, toSend] = ['97610', '97611'].map((n) => ctx.service.orders.find((o) => String(o.number) === n));
+    const tableOf = (orders) => {
+      const table = document.createElement('table');
+      const rows = table.createTBody();
+      for (const order of orders) {
+        const tr = rows.insertRow();
+        tr.dataset.po = order.number;
+        tr.insertCell().append(lifecycleCell(ctx, { order }));
+      }
+      return table;
+    };
+    const many = Array(1499).fill(waiting);
+    const place = document.createElement('div');
+    place.id = 'long-lists';
+    place.append(tableOf([toSend, ...many, toSend]), tableOf([...many, toSend]));
+    document.body.append(place);
+    // Redraws them, and how many entries the lists filtered meanwhile held.
+    window.redrawLong = () => {
+      const { filter } = Array.prototype;
+      let seen = 0;
+      Array.prototype.filter = function (...args) {
+        seen += this.length;
+        return filter.apply(this, args);
+      };
+      try { redrawLifecycleCells(ctx, place); } finally { Array.prototype.filter = filter; }
+      return seen;
+    };
+  });
+  const long = app.locator('#long-lists');
+  const named = (name) => app.evaluate((who) => [...document.querySelectorAll('#long-lists [data-testid="lc-who"]')].filter((el) => el.textContent.includes(who)).length, name);
+  await vdocSays('Aaron EXAMPLE');
+  await app.evaluate(() => window.redrawLong());
+  const all = await named('Aaron');
+  assert.ok(all >= 2998, String(all));
+
+  let seen;
+  await press(app.getByTestId('session-pill'), async () => {
+    await vdocSays('Hugo EXAMPLE', { tell: false });
+    seen = await app.evaluate(() => window.redrawLong());
+    assert.equal(await named('Hugo'), 0);
+  });
+  assert.ok(seen < 100, `${seen} entries looked at for 3,002 cells`);
+  await until(async () => (await named('Hugo')) === all, 'every cell drawn after the press');
+
+  // The same PO number twice in a table, as for two companies: another next action drawn in place of the one focused
+  // gets the focus, not the first one of that number.
+  const last = long.locator('table').first().locator('tr').last().getByTestId('lc-next');
+  await last.evaluate((el) => {
+    window.focusedNext = el;
+    el.focus();
+    const v = window.__poBoost.vdoc;
+    v.isMe = () => true;
+    v.approvals.set('97611', { ...v.approvals.get('97611'), state: 'Validation', step: 'Validation Niveau 1' });
+    window.redrawLong();
+    delete v.isMe;
+  });
+  assert.deepEqual(await last.evaluate((el) => [el !== window.focusedNext, el === document.activeElement]), [true, true]);
+  await app.evaluate(() => { document.getElementById('long-lists').remove(); });
+});
+
 // Last: VDoc is stubbed from here on. Signed in as somebody else, as the page is told: the owner is Ada. What "This is
 // me" keeps is noted.
 const someoneElse = () => app.evaluate(() => {
@@ -188,7 +253,7 @@ const someoneElse = () => app.evaluate(() => {
   window.kept = [];
   v.owner = () => ({ known: true, names: [], vdocName: 'Ada EXAMPLE' });
   v.confirm = async (name) => { window.kept.push(name); };
-  const answer = async () => ({ status: 'other_user', found: false, i18n: { key: 'vd.otherUser', params: { user: v.state.user } } });
+  const answer = async () => ({ status: 'other_user', found: false, i18n: { key: 'vd.otherUser', params: { user: v.state.user } }, otherUser: { user: v.state.user, session: v.session } });
   // No read of the mock VDoc, whose pages name its own user.
   Object.assign(v, { details: answer, readPayments: answer, savedPayments: async () => null, refresh: async () => {} });
 });
@@ -246,5 +311,117 @@ test('"This is me" keeps only the name its button showed, on the list, the PO pa
   await invoices.getByTestId('vdoc-this-is-me').click();
   await until(async () => (await kept()).length, 'the name kept');
   assert.deepEqual(await kept(), ['Dee SAMPLE']);
+  assert.deepEqual(scriptErrors, []);
+});
+
+// Signs somebody else of that name in to VDoc: a new session, which says no other name meanwhile.
+const sameNameAgain = async (name) => {
+  await app.evaluate(() => {
+    window.kept.length = 0;
+    window.__poBoost.vdoc.newSession('');
+  });
+  await vdocNames(name);
+};
+
+test('an answer drawn again in a newer VDoc session of the same name is still the older one\'s (1.100.2)', async () => {
+  await app.evaluate(async () => {
+    const { settings } = await chrome.storage.local.get('settings');
+    window.__poBoost.settings.features = { ...settings?.features, payStatus: true, payToCheck: true, payDelays: true };
+    location.hash = '#orders?stage=all';
+  });
+  // Refused, then the answer read again is confirmed.
+  const refusedThenKept = async (place, name) => {
+    const button = place.getByTestId('vdoc-this-is-me');
+    const old = await button.getAttribute('data-tag');
+    await button.click();
+    await until(async () => (await button.getAttribute('data-tag')) !== old, 'a newer answer');
+    assert.deepEqual(await kept(), []);
+    await button.click();
+    await until(async () => (await kept()).length, 'the name kept');
+    assert.deepEqual(await kept(), [name]);
+  };
+
+  // The PO page, drawn again by the half-minute timer.
+  await vdocNames('Eve SAMPLE');
+  await row('97610').getByTestId('lc-who').click();
+  const dialog = app.getByTestId('po-details');
+  const notice = dialog.locator('.pd-vdoc', { has: app.getByTestId('vdoc-this-is-me') });
+  await notice.filter({ hasText: 'Eve SAMPLE' }).waitFor();
+  await sameNameAgain('Eve SAMPLE');
+  await halfMinute('whenShown');
+  await refusedThenKept(notice, 'Eve SAMPLE');
+  await app.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'detached' });
+
+  // The invoices, drawn again by their tabs.
+  await app.evaluate(() => { location.hash = '#invoices'; });
+  const invoices = app.getByTestId('pay-other-user');
+  await invoices.filter({ hasText: 'Eve SAMPLE' }).waitFor();
+  await sameNameAgain('Eve SAMPLE');
+  await app.getByTestId('inv-tab-delays').click();
+  await app.getByTestId('inv-panel-delays').waitFor({ state: 'attached' });
+  await refusedThenKept(invoices, 'Eve SAMPLE');
+  assert.deepEqual(scriptErrors, []);
+});
+
+test('a VDoc notice that goes with the focused button leaves the focus on the tab shown (1.100.2)', async () => {
+  const focused = () => app.evaluate(() => document.activeElement.dataset.testid || document.activeElement.tagName);
+  const say = (state) => app.evaluate((next) => window.__poBoost.vdoc.changed(next), state);
+  await app.evaluate(() => { location.hash = '#orders?stage=all'; });
+  const banner = app.getByTestId('vdoc-banner');
+
+  // The list read again finds somebody else there, then an account mismatch or a failure.
+  for (const [name, end] of [['Flo SAMPLE', 'other_user'], ['Gus SAMPLE', 'error']]) {
+    await vdocNames('Eve SAMPLE');
+    await banner.filter({ hasText: 'Eve SAMPLE' }).waitFor();
+    await banner.getByTestId('vdoc-this-is-me').focus();
+    await say({ status: 'loading' });
+    assert.equal(await focused(), 'vdoc-this-is-me');
+    await vdocNames(name);
+    await banner.waitFor({ state: 'hidden' });
+    assert.equal(await focused(), 'stage-all');
+    if (end === 'error') await say({ status: 'error', message: 'Made-up failure' });
+    else await app.evaluate(() => window.__poBoost.vdoc.sayOther());
+    await banner.waitFor();
+    assert.equal(await focused(), 'stage-all');
+  }
+
+  // The user is elsewhere: not moved.
+  await vdocNames('Eve SAMPLE');
+  await banner.filter({ hasText: 'Eve SAMPLE' }).waitFor();
+  await app.getByTestId('orders-period').focus();
+  await say({ status: 'loading' });
+  await vdocNames('Flo SAMPLE');
+  await banner.waitFor({ state: 'hidden' });
+  assert.equal(await focused(), 'orders-period');
+
+  // Refused from the keyboard on the PO page: its tab, not the button for the newer answer.
+  await app.evaluate(() => window.__poBoost.vdoc.sayOther());
+  await row('97610').getByTestId('lc-who').click();
+  const dialog = app.getByTestId('po-details');
+  const button = dialog.locator('.pd-vdoc').getByTestId('vdoc-this-is-me');
+  await button.waitFor();
+  await sameNameAgain('Flo SAMPLE');
+  const old = await button.getAttribute('data-tag');
+  // A dialog takes no key right after it opened, and the page's time stands still.
+  await app.clock.setFixedTime(new Date(2027, 0, 31, 10, 10, 0));
+  await button.press('Enter');
+  await until(async () => (await button.getAttribute('data-tag')) !== old, 'a newer answer');
+  await until(async () => (await focused()) !== 'BODY', 'the focus given back');
+  assert.equal(await focused(), 'pd-tab-overview');
+  assert.deepEqual(await kept(), []);
+  await app.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'detached' });
+
+  // And on the invoices.
+  await app.evaluate(() => { location.hash = '#invoices'; });
+  const invoices = app.getByTestId('pay-other-user').getByTestId('vdoc-this-is-me');
+  await invoices.waitFor();
+  await sameNameAgain('Flo SAMPLE');
+  const before = await invoices.getAttribute('data-tag');
+  await invoices.press('Enter');
+  await until(async () => (await invoices.getAttribute('data-tag')) !== before, 'a newer answer');
+  await until(async () => (await focused()) !== 'BODY', 'the focus given back');
+  assert.equal(await focused(), 'inv-tab-delays');
   assert.deepEqual(scriptErrors, []);
 });

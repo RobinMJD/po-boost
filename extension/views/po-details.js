@@ -1,4 +1,4 @@
-import { h, icon, clear } from '../ui/dom.js';
+import { h, icon, clear, keepFocus } from '../ui/dom.js';
 import { autoReceived } from '../lib/auto-receipt.js';
 import { guideLink } from '../ui/guide-link.js';
 import { openModal, busyClick, linkButton, promptDialog, toast, dataWait } from '../ui/components.js';
@@ -786,7 +786,7 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
       node = notice('warn', 'alert', t(status === 'error' ? 'vd.error' : 'vd.unavailable'), vdoc.message ? errorText(vdoc) : '', retryBtn);
     }
     progress.dataset.status = status;
-    vdocBox.replaceChildren(...(node ? [node] : []));
+    keepFocus(vdocBox, () => vdocBox.replaceChildren(...(node ? [node] : [])));
   }
 
   async function loadVdoc() {

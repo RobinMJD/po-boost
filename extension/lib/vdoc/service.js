@@ -5,6 +5,8 @@
 // signed out too. Per PO: its VDoc state, who it waits for, its approvers and the user's own task on it.
 //   state.status: idle | loading | ok | signed_out | other_user (VDoc is signed in as somebody else) | unavailable (VDoc
 //   answered, but not the expected page) | error
+//   other_user: `otherUser` ({ user, session }), here and in what a read answers, is whom VDoc named and in which session:
+//   all that "This is me" confirms (thatIsMe, 1.100.2).
 //
 // Whose what VDoc says is (1.100): PO Boost keeps one person's data (lib/data-owner.js), and VDoc has a sign-in of its
 // own. `session` goes up each time VDoc signs out or its pages name somebody else, and an answer asked for in an earlier
@@ -111,7 +113,7 @@ const shownGroup = (list) => (list.ok && list.categories.find((c) => c.selected)
 
 const unexpectedPage = () => ({ status: 'unavailable', found: false, message: 'VDoc did not show this PO as expected.', i18n: { key: 'err.vdocPo' } });
 const accountChanged = () => new TalentiaError(ErrorKind.PROTOCOL, 'The VDoc account changed while VDoc was read.', { i18n: { key: 'err.vdocChanged' } });
-const otherUserError = (user) => Object.assign(new TalentiaError(ErrorKind.PROTOCOL, `VDoc is signed in as ${user}.`, { i18n: { key: 'vd.otherUser', params: { user } } }), { otherUser: user });
+const otherUserError = (user, session) => Object.assign(new TalentiaError(ErrorKind.PROTOCOL, `VDoc is signed in as ${user}.`, { i18n: { key: 'vd.otherUser', params: { user } } }), { otherUser: { user, session } });
 const signedOutError = (label) => new TalentiaError(ErrorKind.SIGNED_OUT, 'VDoc signed you out.', { label, i18n: { key: 'err.vdocSignedOut' } });
 
 // The first of the two ways to find a PO that finds it. Neither: the list's own trouble, else the invoice way's (its
@@ -263,8 +265,7 @@ export class VdocService extends EventTarget {
     this.lastStand = key;
     const { status } = this.state;
     if (stand === 'other' && status !== 'loading') {
-      const err = otherUserError(user);
-      this.changed({ status: 'other_user', okAt: 0, at: Date.now(), message: err.message, i18n: err.i18n });
+      this.sayOther();
       return;
     }
     const again = (status === 'other_user' && stand !== 'other') || (status === 'ok' && stand === 'mine' && !before);
@@ -272,17 +273,25 @@ export class VdocService extends EventTarget {
     if (again) this.refresh({ force: true }).catch(() => {});
   }
 
+  // Who VDoc's session is of now, somebody else.
+  sayOther() {
+    const { message, i18n, otherUser } = otherUserError(this.state.user, this.session);
+    this.changed({ status: 'other_user', okAt: 0, at: Date.now(), message, i18n, otherUser });
+  }
+
   isDropped(entry, stand) {
     const session = this.unsure.get(entry);
     return session !== undefined && (session !== this.session || stand === 'other');
   }
 
-  // The user says the name VDoc gives is theirs: a name spelled another way, or changed. `shown`: the name they read and
-  // VDoc's session then. Either changed since (1.100.2): nothing is kept, the page says who it is now, and false.
+  // The user says the name VDoc gives is theirs: a name spelled another way, or changed. `shown`: the `otherUser` of the
+  // answer they read. Its name or session is no longer VDoc's (1.100.2): nothing is kept, the page says who it is now, and
+  // false.
   async thatIsMe(shown) {
     const { user } = this.state;
     if (this.stand() !== 'other' || shown?.user !== user || shown.session !== this.session) {
-      this.changed();
+      if (this.stand() === 'other' && this.state.status === 'other_user') this.sayOther();
+      else this.changed();
       return false;
     }
     await this.confirm(user, { said: true });
@@ -304,7 +313,7 @@ export class VdocService extends EventTarget {
         failed = err;
       }
       if (this.session !== session && this.signedOut) throw failed?.kind === ErrorKind.SIGNED_OUT ? failed : signedOutError('VDoc');
-      if (this.stand() === 'other') throw otherUserError(this.state.user);
+      if (this.stand() === 'other') throw otherUserError(this.state.user, this.session);
       if (this.session === session) { if (failed) throw failed; return result; }
       if (tries) throw accountChanged();
     }
@@ -397,7 +406,7 @@ export class VdocService extends EventTarget {
       this.readAt = startedAt;
       const status = statusOf(err);
       // Signed out, or as somebody else: what was read before is not shown as the current user's counts.
-      this.changed({ status, message: err?.message || String(err), i18n: err?.i18n || null, at: Date.now(), ...(['signed_out', 'other_user'].includes(status) ? { okAt: 0 } : {}) });
+      this.changed({ status, message: err?.message || String(err), i18n: err?.i18n || null, otherUser: err?.otherUser || null, at: Date.now(), ...(['signed_out', 'other_user'].includes(status) ? { okAt: 0 } : {}) });
     } finally {
       this.listRows = null;
     }
@@ -711,8 +720,8 @@ export class VdocService extends EventTarget {
 
   failure(err) {
     const status = statusOf(err);
-    if (['signed_out', 'other_user'].includes(status)) this.changed({ status, okAt: 0, message: err.message, i18n: err.i18n || null, at: Date.now() });
-    return { status, found: false, message: err?.message || String(err), i18n: err?.i18n || null };
+    if (['signed_out', 'other_user'].includes(status)) this.changed({ status, okAt: 0, message: err.message, i18n: err.i18n || null, otherUser: err.otherUser || null, at: Date.now() });
+    return { status, found: false, message: err?.message || String(err), i18n: err?.i18n || null, otherUser: err?.otherUser || null };
   }
 
   // PO → its VDoc document: as this session saw it, else as remembered.
@@ -751,7 +760,7 @@ export class VdocService extends EventTarget {
       if (isPageOf(doc, po, company)) return { status: 'ok', found: true, docId: named, doc };
     }
     await reading;
-    if (this.state.status !== 'ok') return { status: this.state.status, found: false, message: this.state.message, i18n: this.state.i18n || null };
+    if (this.state.status !== 'ok') return { status: this.state.status, found: false, message: this.state.message, i18n: this.state.i18n || null, otherUser: this.state.otherUser || null };
     const docId = await this.docIdOf(po, company);
     // VDoc's list may still name the page that was not this PO's.
     if (docId && docId !== remembered) {

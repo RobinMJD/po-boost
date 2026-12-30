@@ -1,4 +1,4 @@
-import { h, icon, clear, focusLater } from './dom.js';
+import { h, icon, clear, focusLater, focusRest } from './dom.js';
 import { t, tn, errorText } from '../lib/i18n.js';
 import { whileOurs } from '../lib/store.js';
 
@@ -9,11 +9,14 @@ let modalSeq = 0;
 // Every button that starts asynchronous work runs it once at a time: the button is disabled and shows a spinner until
 // the work ends, so a double click never starts it twice. Errors not handled by `fn` are shown as a toast. `quiet`: no
 // spinner on the button, when what it started shows its own progress (one loading animation per wait, 1.44.3). A disabled
-// button loses the keyboard's focus: it gets it back, unless the focus went elsewhere or a dialog opened over it (1.98).
+// button loses the keyboard's focus: it gets it back, unless the focus went elsewhere or a dialog opened over it (1.98). A
+// VDoc notice's button that is gone by then gives it to its page (focusRest, 1.100.2).
 export function busyClick(fn, { quiet = false } = {}) {
   return async (event) => {
     const button = event?.currentTarget;
     const back = button && document.activeElement === button ? focusLater(button) : null;
+    const dialog = button?.closest('.modal');
+    const rest = back && focusRest(button);
     if (button?.dataset.busy === '1') return undefined;
     if (button) {
       button.dataset.busy = '1';
@@ -34,6 +37,7 @@ export function busyClick(fn, { quiet = false } = {}) {
         button.removeAttribute('aria-busy');
       }
       if (back && document.activeElement === document.body && !(modalStack.length && !modalStack.at(-1).el.contains(button))) back();
+      if (rest && document.activeElement === document.body && (modalStack.at(-1)?.el || null) === dialog) rest();
     }
   };
 }
