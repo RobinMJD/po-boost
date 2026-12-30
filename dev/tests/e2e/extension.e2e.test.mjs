@@ -4458,6 +4458,72 @@ test('shared notes on a PO: Talentia\'s texts, read on its page beside the user\
   await closeDialogs(app);
 });
 
+test('shared notes: a read ending behind leaves the note being written alone: a click on Save or Cancel under way counts, once, and the typing goes on', async () => {
+  await closeDialogs(app);
+  await app.bringToFront();
+  await waitStatus(app, 'connected', 30000);
+  const order = () => mock.state.orders.find((o) => o.raw.numeroEngagement === '97330');
+  const writes = () => mock.state.requests.filter((r) => /saveTextAttachment/.test(r.path)).length;
+  const page = app.getByTestId('po-details');
+  const shared = page.getByTestId('po-shared-notes');
+  await app.getByTestId('nav-orders').click();
+  await app.getByTestId('stage-active').click();
+  // Its page opened again: the notes known, and read again behind until `release()`; another note came in Talentia meanwhile.
+  const openReading = async (name) => {
+    await closeDialogs(app);
+    order().texts.push({ ...order().texts[0], id: order().texts[0].id + 5000 + order().texts.length, name });
+    const release = mock.hold(({ fn }) => fn === 'ENRDE');
+    await app.getByTestId('talentia-table').locator('tr[data-po="97330"]').getByTestId('po-open').click();
+    await poTab(page, 'notes');
+    await shared.getByTestId('po-shared-wait').waitFor();
+    await shared.getByTestId('po-shared-add').click();
+    await app.waitForFunction(() => document.activeElement?.dataset.testid === 'po-shared-title', null, { timeout: 5000 });
+    return async () => {
+      release();
+      // Read: the tab's count says one more, the note come meanwhile.
+      await app.waitForFunction((n) => document.querySelector('[data-testid="pd-tab-notes-count"]')?.dataset.shared === String(n), order().texts.length, { timeout: 20000 });
+    };
+  };
+  const press = async (testId) => {
+    await shared.getByTestId(testId).scrollIntoViewIfNeeded();
+    const box = await shared.getByTestId(testId).boundingBox();
+    await app.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await app.mouse.down();
+  };
+  const titles = () => shared.getByTestId('po-shared-title-text').allInnerTexts();
+
+  // Typing: the text, the focus and the caret stay; the note read shows once the editor is closed.
+  let ended = await openReading('Lu pendant la frappe');
+  await shared.getByTestId('po-shared-title').fill('Draft');
+  await shared.getByTestId('po-shared-input').pressSequentially('one three');
+  for (let i = 0; i < 5; i += 1) await app.keyboard.press('ArrowLeft');
+  await ended();
+  assert.equal((await titles()).includes('Lu pendant la frappe'), false, 'the list waits for the editor');
+  await app.keyboard.type('two ');
+  assert.equal(await shared.getByTestId('po-shared-input').inputValue(), 'one two three');
+  await shared.getByTestId('po-shared-cancel').click();
+  assert.equal((await titles()).includes('Lu pendant la frappe'), true);
+
+  ended = await openReading('Lu pendant l\'abandon');
+  await press('po-shared-cancel');
+  await ended();
+  await app.mouse.up();
+  await shared.getByTestId('po-shared-editor').waitFor({ state: 'detached', timeout: 3000 });
+
+  ended = await openReading('Lu pendant le clic');
+  await shared.getByTestId('po-shared-title').fill('Written meanwhile');
+  await shared.getByTestId('po-shared-input').fill('Saved by one click');
+  const before = writes();
+  await press('po-shared-save');
+  await ended();
+  await app.mouse.up();
+  await app.locator('.toasts .toast', { hasText: 'Note shared in Talentia on PO 97330' }).waitFor({ timeout: 20000 });
+  assert.equal(writes() - before, 1);
+  assert.equal(order().texts.filter((x) => x.name === 'Written meanwhile').length, 1);
+  assert.deepEqual((await titles()).filter((x) => /Written|clic/.test(x)).sort(), ['Lu pendant le clic', 'Written meanwhile']);
+  await closeDialogs(app);
+});
+
 test('lists: a header sorts by its column one way then the other; approved POs say where this month\'s receipt stands, with what it means on hover', async () => {
   await closeDialogs(app);
   await app.bringToFront();

@@ -53,10 +53,20 @@ export function sharedNotes(ctx, order, { available = true, onCount = null } = {
   const shownNotes = () => (showTechnical() ? notes : notes.filter((n) => !technicalKind(n)));
   const count = () => onCount?.(state === 'ready' ? shownNotes().length : null);
 
+  // A read behind never draws the list again around an editor open: taken out of the page or moved between the press and
+  // the release of its Save, it would get no click, and lose the focus. What was read shows once it is closed.
+  const drawRead = () => {
+    if (editing == null) render();
+    else if (!disposed) {
+      if (!reading) el.querySelector('[data-testid="po-shared-wait"]')?.remove();
+      count();
+    }
+  };
+
   async function load() {
     if (!available || disposed) return;
     reading = true;
-    render();
+    drawRead();
     try {
       const read = await ctx.service.sharedNotes(order);
       if (disposed) return;
@@ -77,7 +87,7 @@ export function sharedNotes(ctx, order, { available = true, onCount = null } = {
     } finally {
       reading = false;
     }
-    render();
+    drawRead();
   }
 
   // What Talentia keeps now, after a write (or a refusal that read it).
