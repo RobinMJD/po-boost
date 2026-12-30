@@ -261,7 +261,7 @@ VDoc sends each approved PO to the supplier by e-mail. PO Boost sends it from it
 - `templates`: ready messages by language (`de`, `pt-BR`…; at most 10, one per language, 4,000 characters each). The window offers **Use the text in German** and so on, which replaces the message. `{po}` is the PO number, `{company}` the company, `{signature}` the closing lines of VDoc's own message (its last paragraph).
 - `inVdocOnly: true`: PO Boost does not send these e-mails; the next action stays **Send in VDoc**, as before 1.101.
 
-The link and the ready messages count as sensitive changes (in red) when they change. PO Boost 1.100 and earlier ignore `vdoc.mail`.
+The link and the ready messages count as sensitive changes (in red) when they change. Sensitive means a change needs your confirmation, not that the value is secret: like the other organization settings, they are in the exported settings file and in the settings backup, so that colleagues get the same settings. Don't put a password, a token or any other secret in the link. PO Boost 1.100 and earlier ignore `vdoc.mail`.
 
 ## Settings not set up (1.95)
 

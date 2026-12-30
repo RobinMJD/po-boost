@@ -480,16 +480,21 @@ VDoc sends the e-mail, not your mail program: PO Boost fills in VDoc's own e-mai
 1. **Opening the window** reads the e-mail from VDoc. VDoc then shows the PO as *Commande en attente d'envoi par mail* (waiting to be sent by e-mail): nothing is sent yet, and it stays your turn.
 2. **Contact**: choose it among VDoc's list (empty and repeated entries are left out; an entry holding several people says how many, and all of them receive the e-mail). The contact you used last for this supplier is chosen already, marked *Last used*. A missing contact is added in VDoc.
 3. **Subject and message** are VDoc's own, which you can change; **Restore VDoc's text** puts them back. VDoc may put its own subject back, so write anything important in the message. If your contact does not speak its language, translate it with a translation or AI service your company allows (**Copy the message**, then paste it back): PO Boost calls no translation service. Your organization's settings can add a link to that service and texts in other languages ([organization settings](organization-settings.md#the-e-mail-to-the-supplier-1101)).
-4. **Attachments** are those VDoc lists (the order, the selected quotes), with **View the PO's PDF**. Quotes are added in VDoc only.
+4. **Attachments** are those VDoc lists (the order, the selected quotes), with **View the PO's PDF**. Quotes are added in VDoc only. If PO Boost cannot read them all, it sends nothing: send it in VDoc.
 5. **Review and send** shows the recipients, subject, message and attachments once more; **Send now** sends it.
 
 What you wrote is kept for the browser session when you close the window (*unsent draft*), and removed once sent.
 
-**Never twice.** One **Send now** posts the e-mail once, and PO Boost never retries it, even after a network error or no answer. Then it reads the PO's page in VDoc, the only proof: VDoc answers the same whether it sent the e-mail or not.
+**Never twice.** One **Send now** posts the e-mail once, and PO Boost never retries it, even after a network error or no answer. Before posting, it checks that you are still signed in as yourself, that your e-mail task on the PO is still the same, that VDoc's page is this PO's, that VDoc's text and attachments have not changed, and that VDoc's history shows no send. Then it reads the PO's page in VDoc, the only proof: VDoc answers the same whether it sent the e-mail or not.
 
-* *E-mail sent*: **Copy the message**, **E-mail me a copy** (a new e-mail in your mail program, to which you add your address) and **Next PO to send**, which opens the next one; each still needs its own confirmation.
-* *Not sent*: VDoc's page, read again for a few seconds, still waits for it and the PO is still in your tasks; go back to the e-mail and send it again if you wish.
-* *Cannot tell*: don't send it again. **Check status** reads VDoc; sending from PO Boost stays blocked for this PO until VDoc's page says it went, or, at least 5 minutes after the send, says it still waits while the PO is still in your tasks. Closing PO Boost or using another tab does not lift it.
+* *E-mail sent*: VDoc's page or history shows it. **Copy the message**, **E-mail me a copy** (a new e-mail in your mail program, to which you add your address) and **Next PO to send**, which opens the next one; each still needs its own confirmation. If VDoc's page does not show the e-mail's details, PO Boost says so and shows the text you submitted.
+* *Cannot tell*: don't send it again. **Check status** reads VDoc; sending from PO Boost stays blocked for this PO until VDoc shows it as sent. If VDoc has not sent it, send it there. Closing PO Boost, using another tab or signing in as someone else does not lift it.
+* *Nothing was sent*: only when nothing reached VDoc (something changed, or the request never left your browser). Read the message and try again.
+* If VDoc's history already shows a send while the PO still waits at the e-mail step, PO Boost does not offer to send it: check it in VDoc.
+
+If VDoc's sign-in or your PO Boost data changes while the window is open, it shows nothing more of the e-mail.
+
+**Limits.** VDoc gives no way to lock a send: a PO sent from a VDoc tab at the very same moment could be sent twice. Attachments are compared by name and size, so a file replaced by another of the same name and size is not noticed.
 
 **View the e-mail sent**, on the page of a sent PO, reads its contact, subject, message and attachment names from VDoc when you ask; PO Boost does not keep them.
 
