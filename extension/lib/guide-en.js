@@ -249,7 +249,7 @@ export const CHAPTERS = [
         title: 'Approved, or refused',
         blocks: [
           ['list', [
-            '**Approved:** the PO is to send to the supplier. **Send to supplier** writes VDoc\'s e-mail here: choose the contact, change the text if you like, confirm, and VDoc sends it, once. You are not in copy. To add a contact or attach quotes, **Open in VDoc**. PO Boost shows the PO as sent once VDoc says so.',
+            '**Approved:** the PO is to send to the supplier. **Send to supplier** writes VDoc\'s e-mail here: choose the contact, change the text if you like, confirm, and VDoc sends it. PO Boost makes one attempt per confirmation and never retries by itself. You are not in copy. To add a contact or attach quotes, **Open in VDoc**. PO Boost shows the PO as sent once VDoc says so.',
             '**Refused:** PO Boost shows **Refused or canceled** with VDoc\'s words. Read the reason, then start a corrected PO (**New PO from this one**) if needed.',
           ]],
         ],

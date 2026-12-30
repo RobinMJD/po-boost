@@ -1,8 +1,8 @@
 // The e-mail of a purchase order to its supplier, sent from VDoc by VDoc: PO Boost posts VDoc's own e-mail step, the way
 // VDoc's page does. Two jobs, each in VDoc's turn (queue.js): `load`, to show what would be sent, and `send`, which
-// starts again from VDoc's page and posts once what the user confirmed. A send is never posted twice: a marker is kept
-// from just before the post until VDoc's order page shows the send (settle, its reads each in its own turn). Nothing
-// else removes it: what cannot be proved is left to VDoc. Every step is done for one identity (identity()): the data
+// starts again from VDoc's page and posts once what the user confirmed, never retried: a marker is kept from just
+// before the post until VDoc's order page shows the send (settle, its reads each in its own turn). Nothing else
+// removes it: what cannot be proved is left to VDoc. Every step is done for one identity (identity()): the data
 // kept here, VDoc's session and its user. When it changes, nothing more is posted, kept or shown.
 import { parseVdocDocument, parseVdocTasks } from './parse.js';
 import { parseVdocMailForm, parseVdocMailSent, mailPost, mailScreens } from './mail-parse.js';
