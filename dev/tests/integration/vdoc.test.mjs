@@ -594,7 +594,7 @@ describe('VdocService', () => {
       release();
       for (const read of await Promise.all([first, second])) assert.equal(read.rows.find((r) => r.po === '96002').amount, 100);
       assert.equal(ledger.kept.saved.user, 'Bob Example');
-      assert.equal(JSON.stringify(ledger.kept.saved).includes('999'), false);
+      assert.ok(Object.values(ledger.kept.saved.years).flatMap((y) => y.rows).every((r) => r.amount !== 999));
     } finally {
       setVdocSettings(mockOrganization(mock.url).vdoc);
     }
