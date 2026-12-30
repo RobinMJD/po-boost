@@ -8,7 +8,7 @@ import { toast, confirmDialog, busyClick, toClipboard } from '../ui/components.j
 import { exportBackupDialog, fileChooser, importFromFile } from '../ui/transfer.js';
 import { t, tn, getLanguage, errorText } from '../lib/i18n.js';
 import { buildBackup, exportFileName } from '../lib/backup.js';
-import { letNotifyGo } from '../ui/notify.js';
+import { letNotifyGo, turnNotifyOn } from '../ui/notify.js';
 import * as store from '../lib/store.js';
 import { TalentiaClient } from '../lib/talentia/client.js';
 import { EngdeSession } from '../lib/talentia/engde.js';
@@ -293,7 +293,14 @@ export function renderSettings(ctx, root) {
             return;
           }
         }
-        await ctx.saveSettings((s) => ({ receiptReminder: { ...reminderOf(s), on } }));
+        const save = () => ctx.saveSettings((s) => ({ receiptReminder: { ...reminderOf(s), on } }));
+        if (on && !ctx.demo) {
+          if (!(await turnNotifyOn(save))) {
+            notifyGranted = false;
+            notifyRefused = true;
+            return;
+          }
+        } else await save();
         if (!on) await letGo();
         toast(t('st.saved'));
       }),

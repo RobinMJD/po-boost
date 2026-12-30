@@ -625,7 +625,7 @@ describe('VdocService', () => {
   }));
 
   // Kept as the app keeps them (lib/session-copy.js), against an in-memory browser storage.
-  it('keeps the browser session\'s copy for its owner only: none once start fresh began, one of 1.98 thrown away (1.100)', () => withInvoices(async () => {
+  it('keeps the browser session\'s copy for its owner only: none once start fresh began, one of 1.98 not used (1.100)', () => withInvoices(async () => {
     const KEY = store.VDOC_INVOICES_KEPT;
     const holding = (start) => {
       let data = start;
@@ -657,16 +657,26 @@ describe('VdocService', () => {
       let from = mock.state.requests.length;
       assert.deepEqual(amounts((await profile({ person: ada, kept }).vdoc.readPayments()).rows), [100]);
       assert.equal(sqlReads(from), 0, 'the owner\'s own copy');
-      // Somebody else's, or as 1.98 and 1.99 kept it, without a word of whose: read again, and gone.
+      // Somebody else's, or as 1.98 and 1.99 kept it, without a word of whose: not used, read again and replaced.
       for (const [why, copy] of Object.entries({ 'another person': { ...mine, owner: 'bob' }, 'before a reset': { ...mine, data: 'g0' }, 'before a lock': { ...mine, lock: 'g0' }, '1.98': mine.value })) {
         await session.set({ [KEY]: copy });
         from = mock.state.requests.length;
         assert.equal(await keptCopy(KEY, 'ada'), null, why);
-        assert.equal(session.all()[KEY], undefined, why);
         await profile({ person: ada, kept }).vdoc.readPayments();
         assert.equal(sqlReads(from), 1, why);
-        await until(() => session.all()[KEY]?.owner === 'ada');
+        await until(() => session.all()[KEY]?.owner === 'ada' && session.all()[KEY].lock === mine.lock && session.all()[KEY].data === mine.data);
       }
+      // A valid copy written while one of no use is read: it stays.
+      await session.set({ [KEY]: { ...mine, lock: 'g0' } });
+      const get = session.get;
+      session.get = async (keys) => {
+        const read = await get(keys);
+        await session.set({ [KEY]: mine });
+        return read;
+      };
+      assert.equal(await keptCopy(KEY, 'ada'), null);
+      session.get = get;
+      assert.deepEqual(session.all()[KEY], mine);
       // This page still Ada's, the data Bob's since: his copy stays.
       const w = await open();
       const his = { owner: 'bob', data: 'g2', lock: null, value: { rows: [] } };
