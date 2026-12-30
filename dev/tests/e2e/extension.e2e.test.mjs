@@ -2137,28 +2137,12 @@ test('VDoc: signed out at first, connects through VDoc\'s own sign-in, then show
   const mine = cell(table, '95980');
   assert.equal(await mine.getAttribute('data-phase'), 'email');
   await mine.getByText(/your turn|à vous/i).waitFor();
+  // PO Boost sends it itself (1.101); VDoc's own task stays one click away in the PO window.
   const send = mine.getByTestId('lc-next');
-  assert.equal(await send.getAttribute('href'), `${mock.url}${taskPath('95980')}`, 'the user\'s own task in VDoc, opened directly');
-  assert.equal(await send.getAttribute('rel'), 'noopener');
+  assert.equal(await send.evaluate((e) => e.tagName), 'BUTTON');
+  assert.match(await send.innerText(), /Send to supplier|Envoyer au fournisseur/);
   assert.equal(await cell(table, '95982').getAttribute('data-phase'), 'approval', 'read from its own page now');
   await shot(app, '22-vdoc-your-turn');
-  // A double click opens VDoc once: its first click opens the tab, the second one is refused (its default prevented).
-  const pagesBefore = context.pages().length;
-  await app.evaluate(() => {
-    window.__linkClicks = [];
-    window.__onLinkClick = (e) => { if (e.target.closest?.('[data-testid="lc-next"]')) window.__linkClicks.push(e.defaultPrevented); };
-    document.addEventListener('click', window.__onLinkClick);
-  });
-  const tabOpened = context.waitForEvent('page');
-  await send.dblclick();
-  const vdocTab = await tabOpened;
-  assert.deepEqual(await app.evaluate(() => {
-    document.removeEventListener('click', window.__onLinkClick);
-    return window.__linkClicks;
-  }), [false, true], 'the second click opens nothing');
-  assert.equal(context.pages().length, pagesBefore + 1, 'one VDoc tab');
-  await vdocTab.close();
-  await app.bringToFront();
 
   // PO Boost's VDoc requests (the order list and order pages; the tabs' own page loads aside) were reads, with VDoc's
   // own Origin and Referer (header rule 2).
@@ -2373,11 +2357,31 @@ test('VDoc: PO details show the whole timeline: each approval level with its com
   const email = app.getByTestId('po-timeline').locator('li[data-step="email"]');
   assert.equal(await email.getAttribute('data-status'), 'current');
   await email.getByText(/Your turn|À vous/).waitFor();
-  assert.equal(await email.getByTestId('po-next').getAttribute('href'), `${mock.url}${taskPath('95980')}`);
+  assert.equal(await email.getByTestId('po-next').evaluate((e) => e.tagName), 'BUTTON');
+  const link = email.getByTestId('po-next-vdoc');
+  assert.equal(await link.getAttribute('href'), `${mock.url}${taskPath('95980')}`, 'the user\'s own task in VDoc, opened directly');
+  assert.equal(await link.getAttribute('rel'), 'noopener');
   await waitChip(app, 'ok');
   await other.close();
   await app.bringToFront();
   await shot(app, '26-vdoc-details-your-turn');
+  // A double click opens VDoc once: its first click opens the tab, the second one is refused (its default prevented).
+  const pagesBefore = context.pages().length;
+  await app.evaluate(() => {
+    window.__linkClicks = [];
+    window.__onLinkClick = (e) => { if (e.target.closest?.('[data-testid="po-next-vdoc"]')) window.__linkClicks.push(e.defaultPrevented); };
+    document.addEventListener('click', window.__onLinkClick);
+  });
+  const tabOpened = context.waitForEvent('page');
+  await link.dblclick();
+  const vdocTab = await tabOpened;
+  assert.deepEqual(await app.evaluate(() => {
+    document.removeEventListener('click', window.__onLinkClick);
+    return window.__linkClicks;
+  }), [false, true], 'the second click opens nothing');
+  assert.equal(context.pages().length, pagesBefore + 1, 'one VDoc tab');
+  await vdocTab.close();
+  await app.bringToFront();
   await app.keyboard.press('Escape');
 });
 
@@ -3390,6 +3394,8 @@ test('this month\'s receipt goes from green to yellow, orange and red as it fall
     assert.deepEqual(await shows(6, 'warn'), ['warn', '10 days left'], 'the other tab follows');
     await app.getByTestId('settings-reset-receipts').click();
     await waitUntil(app, async () => (await chrome.storage.local.get('settings')).settings?.receiptAlertDays === null);
+    // The fields are drawn again just after the save.
+    await app.waitForFunction(() => document.querySelector('[data-testid="pref-remind-prepare"]')?.value === '15');
     assert.deepEqual(await Promise.all(['prepare', 'soon', 'urgent'].map((l) => days(l).inputValue())), ['15', '10', '5']);
     assert.deepEqual(await shows(6, 'caution'), ['caution', '10 days left']);
     assert.deepEqual(errors, []);
