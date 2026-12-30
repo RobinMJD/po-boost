@@ -65,6 +65,8 @@ function gridNumber(v) {
 // open is left at the next start while Talentia's session is the same.
 export const RECEIPT_RETRY_MS = 15 * 60 * 1000;
 export const RECEIPT_RECOVER_MS = 12 * 3600 * 1000;
+// One page at a time leaves those of closed tabs (1.100).
+const RECEIPT_RECOVER_LOCK = 'po-boost-receipt-recovery';
 // How many POs' views line lookups try before giving up (ensureLineLookups, 1.64.4).
 const LINE_SAMPLE_TRIES = 3;
 // How many pages of departments are read for the PO form's list (listDepartments): 30 a page, as Talentia sends them.
@@ -289,6 +291,8 @@ export class TalentiaService extends EventTarget {
     this.ownerDecision = async () => undefined;
     this.ownMark = null;
     this.ownerAsked = null;
+    // Runs `fn` while the data kept here is this page's, else rejects (1.100, set by the app: lib/store.js whileOurs).
+    this.whileOurs = async (fn) => fn();
     this.orders = [];
     this.connecting = null;
     // Each connection's number (1.64.1): a read begun before a connect() leaves what that connection set alone.
@@ -918,7 +922,10 @@ export class TalentiaService extends EventTarget {
   }
 
   // Leaves every receipt page still open (Abandonner): when PO Boost's page closes (`keepalive`: the requests outlive it).
-  releaseReceipts({ keepalive = false } = {}) {
+  // Not once nothing leaves any more (`shut`: another person signed in, 1.100): their records stay, for their owner's next
+  // page (recoverReceipts).
+  releaseReceipts({ keepalive = false, shut = false } = {}) {
+    if (shut) return Promise.resolve([]);
     return Promise.all([...this.openReceipts].map((r) => r.close({ keepalive })));
   }
 
@@ -955,7 +962,9 @@ export class TalentiaService extends EventTarget {
   //   at most, and only when its session digest (recorded before its page was asked for) is the current one (1.64.4);
   //   kept for the next try when it fails again;
   // - those of a dead PO Boost tab (a crash): left when the digest of Finance's session cookies recorded with them is
-  //   the current one (12 hours at most); else said.
+  //   the current one (12 hours at most); else said. By one page at a time.
+  // A record goes once its page was left, or can never be: never before, and not for a request that did not leave (the
+  // data locked meanwhile, 1.100): kept then, for its owner's next page.
   // Resolves to { left, stuck } (their PO numbers).
   async recoverReceipts() {
     const ledger = this.receiptLedger;
@@ -963,36 +972,44 @@ export class TalentiaService extends EventTarget {
     if (!ledger || this.state.status !== 'connected') return out;
     if (this.recovering) return this.recovering;
     this.recovering = (async () => {
-      const mark = await this.sessionMark().catch(() => null);
-      const leave = async (entry) => {
-        try {
-          await new EngdeSession(this.newClient(), { sid: entry.sid, csrf: null }, 'ENRDE').abandonReceipt();
-          return true;
-        } catch {
-          return false;
+      // Read again for each: leaving the one before took a while.
+      const current = () => this.sessionMark().catch(() => null);
+      const leave = (entry) => new EngdeSession(this.newClient(), { sid: entry.sid, csrf: null }, 'ENRDE').abandonReceipt();
+      // Said and forgotten without asking Talentia: only while the data is this page's (another person signed in gives
+      // another digest too). Whether it was.
+      const giveUp = (entry) => this.whileOurs(() => { ledger.drop(entry); out.stuck.push(entry.po); return true; }).catch(() => false);
+      const leaveOrphans = async () => {
+        for (const entry of await ledger.orphans()) {
+          const mark = await current();
+          let left = false;
+          if (mark && entry.mark === mark && Date.now() - entry.at < RECEIPT_RECOVER_MS) {
+            try {
+              await leave(entry);
+              left = true;
+            } catch (err) {
+              if (err?.notSent) continue;
+            }
+            ledger.drop(entry);
+            (left ? out.left : out.stuck).push(entry.po);
+          } else if (!await giveUp(entry)) continue;
+          this.logFn({ level: left ? 'info' : 'warn', label: left ? 'receipt left open by a closed tab, left' : 'receipt left open by a closed tab, may stay locked' });
         }
       };
-      for (const entry of await ledger.orphans()) {
-        ledger.drop(entry);
-        const same = !!mark && entry.mark === mark && Date.now() - entry.at < RECEIPT_RECOVER_MS;
-        const left = same && await leave(entry);
-        (left ? out.left : out.stuck).push(entry.po);
-        this.logFn({ level: left ? 'info' : 'warn', label: left ? 'receipt left open by a closed tab, left' : 'receipt left open by a closed tab, may stay locked' });
-      }
+      const locks = globalThis.navigator?.locks;
+      await (locks ? locks.request(RECEIPT_RECOVER_LOCK, leaveOrphans) : leaveOrphans());
       for (const entry of ledger.mine().filter((e) => !this.receiptWindows.has(e.sid))) {
+        const mark = await current();
         // Abandonner is replayed only in a window shown to be this session's (1.64.4): the digest recorded before its page
         // was asked for is the current one. Without one recorded, that can never be shown: said, never sent. The current
         // one not readable now: kept, tried again next time (until it is too late, then said).
         const otherSession = !!mark && !!entry.mark && entry.mark !== mark;
         if (otherSession || !entry.mark || entry.at <= this.sessionEndedAt || Date.now() - entry.at > RECEIPT_RETRY_MS) {
-          ledger.drop(entry);
-          out.stuck.push(entry.po);
-          this.logFn({ level: 'warn', label: 'receipt not left, may stay locked' });
+          if (await giveUp(entry)) this.logFn({ level: 'warn', label: 'receipt not left, may stay locked' });
           continue;
         }
         if (entry.mark !== mark) continue;
         try {
-          await new EngdeSession(this.newClient(), { sid: entry.sid, csrf: null }, 'ENRDE').abandonReceipt();
+          await leave(entry);
           ledger.drop(entry);
           out.left.push(entry.po);
           this.logFn({ level: 'info', label: 'receipt left on a second try' });

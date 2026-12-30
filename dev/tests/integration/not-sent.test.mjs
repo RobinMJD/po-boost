@@ -8,6 +8,7 @@ import { TalentiaService, submitPurchaseOrder, Phase } from '../../../extension/
 import { PATHS } from '../../../extension/lib/talentia/engde.js';
 import { todayIso } from '../../../extension/lib/format.js';
 import { receiptPlan } from '../../../extension/lib/receipt-plan.js';
+import { createReceiptLedger } from '../../../extension/lib/receipt-ledger.js';
 
 let data = {};
 globalThis.chrome = { storage: { local: {
@@ -141,5 +142,67 @@ describe('a write refused before it leaves: recorded as not done', () => {
     await assert.rejects(submitPurchaseOrder({ service: w.service, draft, journal, onStep: () => {} }), refused);
     assert.ok(phases.includes(Phase.HEADER_SENDING));
     assert.deepEqual([record.phase, record.headerSentAt, record.reason, w.got(PATHS.createHeader)], [Phase.PREPARING, null, undefined, 0]);
+  });
+});
+
+describe('a closed tab\'s receipt page still open in Talentia (R24)', () => {
+  const MARK = 'a'.repeat(32);
+  // Ada's tab opened a receipt page and died; `tab(owner)`: another of her tabs, connected.
+  async function left(t, { held = async () => [], die = () => {} } = {}) {
+    data = {};
+    await store.adoptGeneration();
+    const mock = await startMockTalentia({ autoSignedIn: true, orders: [ORDER] });
+    t.after(() => mock.close());
+    const kept = new Map();
+    const storage = { getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => kept.set(k, v), removeItem: (k) => kept.delete(k) };
+    const tab = async (owner, gate = requestGate()) => {
+      const service = new TalentiaService({ baseUrl: mock.url, fetchImpl: gate.fetch });
+      service.sessionMark = async () => MARK;
+      service.whileOurs = store.whileOurs;
+      service.receiptLedger = createReceiptLedger({ storage, owner, held });
+      assert.equal((await service.connect()).status, 'connected');
+      await service.receptionLoad;
+      return service;
+    };
+    const gate = requestGate();
+    const dead = await tab('dead', gate);
+    await dead.openReceipt(dead.orders.find((o) => o.number === '90100'));
+    assert.equal(mock.state.locks.size, 1);
+    await die(dead, gate);
+    return { mock, tab, count: () => JSON.parse(storage.getItem('po-boost.openReceipts') || '[]').length };
+  }
+
+  it('the data is locked while the open tabs, or the session, are looked up: nothing leaves, its record stays for the owner', async (t) => {
+    let during = null;
+    const w = await left(t, { held: async () => { if (during === 'tabs') data = { ...data, ...LOCK }; return []; } });
+    const next = await w.tab('next');
+    during = 'tabs';
+    assert.deepEqual(await next.recoverReceipts(), { left: [], stuck: [] });
+    assert.deepEqual([w.count(), w.mock.state.receiptAbandons ?? 0, w.mock.state.locks.size], [1, 0, 1]);
+    // Another person signed in: another digest, which is no reason to forget the owner's record.
+    during = null;
+    data = {};
+    next.sessionMark = async () => { data = { ...data, ...LOCK }; return 'b'.repeat(32); };
+    assert.deepEqual(await next.recoverReceipts(), { left: [], stuck: [] });
+    assert.equal(w.count(), 1);
+    // The owner back, in the same session.
+    data = {};
+    const again = await w.tab('again');
+    assert.deepEqual(await again.recoverReceipts(), { left: ['90100'], stuck: [] });
+    assert.deepEqual([w.count(), w.mock.state.receiptAbandons, w.mock.state.locks.size], [0, 1, 0]);
+  });
+
+  it('its tab closes on the way to the locked page: nothing leaves, its record stays for the owner', async (t) => {
+    const w = await left(t, { die: (dead, gate) => { gate.shut(); return dead.releaseReceipts({ keepalive: true, shut: gate.isShut }); } });
+    assert.deepEqual([w.count(), w.mock.state.receiptAbandons ?? 0], [1, 0]);
+    assert.deepEqual(await (await w.tab('next')).recoverReceipts(), { left: ['90100'], stuck: [] });
+  });
+
+  it('two tabs at once: left once, said by one', async (t) => {
+    const w = await left(t);
+    const [b, c] = [await w.tab('b'), await w.tab('c')];
+    const said = await Promise.all([b.recoverReceipts(), c.recoverReceipts()]);
+    assert.deepEqual(said.map((s) => s.left.length + s.stuck.length).sort(), [0, 1]);
+    assert.deepEqual([said.flatMap((s) => s.left), w.mock.state.receiptAbandons, w.count()], [['90100'], 1, 0]);
   });
 });

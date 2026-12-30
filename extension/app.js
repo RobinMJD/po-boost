@@ -819,6 +819,7 @@ if (ctx.vdocConnect) {
 // while it lives, so another page never takes its receipts for left behind.
 const PAGE_ID = globalThis.crypto.randomUUID();
 globalThis.navigator?.locks?.request(`${PAGE_LOCK}${PAGE_ID}`, () => new Promise(() => {})).catch(() => {});
+if (!DEMO) ctx.service.whileOurs = (fn) => store.whileOurs(fn);
 // Which Finance session a receipt page was opened in: a digest of its session cookies, never the cookies (1.39).
 ctx.service.sessionMark = () => (DEMO ? Promise.resolve(null) : sessionMarkOf(globalThis.chrome?.cookies, CONFIG.baseUrl));
 ctx.service.receiptLedger = createReceiptLedger({
@@ -1281,7 +1282,7 @@ window.addEventListener('beforeunload', (e) => {
 });
 // PO Boost's page closing (or reloading): every receipt page still open in Talentia is left (Abandonner), its PO released
 // (an open receipt page locks its PO, observed 2026-11-28); the requests outlive the page.
-window.addEventListener('pagehide', () => { ctx.service.releaseReceipts({ keepalive: true }); });
+window.addEventListener('pagehide', () => { ctx.service.releaseReceipts({ keepalive: true, shut: !!gate?.isShut }); });
 
 // PO Boost's data was reset in another tab: this tab's (its draft, its lists) is no longer what is stored, and it must not
 // write it back (the store refuses anyway). Only a reload starts again from what is stored.
