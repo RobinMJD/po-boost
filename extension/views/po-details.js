@@ -512,13 +512,7 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
       ctx.budgets?.keepLines(order, lines).catch(() => {});
     }
     budgetLine?.refresh();
-    if (paceBox) {
-      const old = paceBox;
-      paceBox = makePace();
-      paceBox.el.dataset.section = 'amounts';
-      old.el.replaceWith(paceBox.el);
-      old.dispose();
-    }
+    paceBox?.refresh();
     renderProgress();
     readLastBooked();
     if (!force) {

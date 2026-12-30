@@ -348,10 +348,16 @@ export function paceCard(order, { onRender = null, testId = 'po-received', timed
     el.dataset.status = pace.status;
     el.dataset.tone = pace.tone;
     el.removeAttribute('aria-busy');
-    el.replaceChildren(...[
+    // An editor open already stays where it is, with what is typed and the keyboard's focus; the rest is drawn around it.
+    const open = editing ? el.querySelector(':scope > .pace-edit') : null;
+    const parts = [
       h('div', { class: 'pace-head' }, h('h4', null, t('pace.title')), timed ? chip(pace) : null),
-      figures(pace, lang, { timed }), chart(pace, lang, { timed }), amounts(pace, lang), timed ? meaning(pace, lang) : null, timed ? periodRow() : null,
-    ].filter(Boolean));
+      figures(pace, lang, { timed }), chart(pace, lang, { timed }), amounts(pace, lang), timed ? meaning(pace, lang) : null, !open && timed ? periodRow() : null,
+    ].filter(Boolean);
+    if (open) {
+      for (const child of [...el.children]) if (child !== open) child.remove();
+      open.before(...parts);
+    } else el.replaceChildren(...parts);
     onRender?.(pace);
   }
 
@@ -376,8 +382,12 @@ export function paceCard(order, { onRender = null, testId = 'po-received', timed
 
   return {
     el,
+    // The PO read again: drawn from it, an edit in progress kept.
+    refresh() {
+      if (reading === 'failed') read();
+      else render();
+    },
     dispose() {
-      disposed = true;
       clearInterval(timer);
       document.removeEventListener('visibilitychange', onDay);
       unsubscribe?.();

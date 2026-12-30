@@ -178,6 +178,29 @@ test('Refresh in its top bar: the PO read again from Talentia, the page and the 
   assert.deepEqual(scriptErrors, []);
 });
 
+test('a period being edited stays as typed when the PO is read again (1.100.1)', async () => {
+  const page = await openPo('97824');
+  const card = page.getByTestId('po-received');
+  await card.locator('[data-testid="pace-change"], [data-testid="pace-set"]').click();
+  const end = card.getByTestId('pace-end');
+  await end.fill('2031-03-31');
+  await end.focus();
+  const editor = await card.getByTestId('pace-editor').elementHandle();
+  // Changed in Talentia meanwhile: the card around the editor follows.
+  const changed = mock.state.orders.find((o) => o.raw.numeroEngagement === '97824');
+  changed.raw.montantEngage += 1234;
+  await page.getByTestId('po-refresh-btn').click();
+  await until(async () => (await page.getByTestId('po-read-ago').innerText()) === 'Read just now'
+    && (await page.getByTestId('po-refresh-btn').getAttribute('aria-disabled')) === 'false', { what: 'the refresh done', timeout: 30000 });
+  assert.equal(await editor.evaluate((el) => el.isConnected), true, 'the same editor, still there');
+  assert.equal(await end.inputValue(), '2031-03-31');
+  assert.equal(await card.getByTestId('pace-editor').count(), 1);
+  await card.getByTestId('pace-cancel').click();
+  await page.getByTestId('po-details-close').click();
+  await page.waitFor({ state: 'detached' });
+  assert.deepEqual(scriptErrors, []);
+});
+
 test('Refresh not read: the page stays as it was, and says what failed', async () => {
   const page = await openPo('97824');
   const received = await page.getByTestId('po-fact-received').innerText();
