@@ -153,7 +153,14 @@ export function createTransport({ baseUrl, fetchImpl, log = () => {}, name = 'Ta
       if (csrf) headers.CSRFTOKEN = csrf;
     }
 
-    if (write && onAnswer && !keepalive) await onAnswer({ write: false });
+    // `notSent`: a write refused before it left. Its caller records that nothing was done, never that it is not known.
+    if (write && onAnswer && !keepalive) {
+      try {
+        await onAnswer({ write: false });
+      } catch (err) {
+        throw err instanceof Error ? Object.assign(err, { notSent: true }) : err;
+      }
+    }
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), timeoutMs);
     const started = Date.now();
@@ -190,6 +197,11 @@ export function createTransport({ baseUrl, fetchImpl, log = () => {}, name = 'Ta
         }
       }
     } catch (err) {
+      // Never left: the data is no longer this tab's (lib/data-owner.js requestGate).
+      if (err?.code === 'stale') {
+        log({ level: 'warn', label, method, url: url.pathname, error: 'stale' });
+        throw new TalentiaError(ErrorKind.NETWORK, err.message, { cause: err, i18n: err.i18n, ...(write ? { notSent: true } : {}) });
+      }
       const kind = err && err.name === 'AbortError' ? ErrorKind.TIMEOUT : ErrorKind.NETWORK;
       log({ level: 'warn', label, method, url: url.pathname, error: kind });
       throw new TalentiaError(kind, kind === ErrorKind.TIMEOUT ? `${name} did not answer in time (${label})` : `Cannot reach ${name} (${label})`, {

@@ -318,6 +318,12 @@ export class Receipt {
     try {
       response = await this.session.submitReceipt(request);
     } catch (err) {
+      // It never left: nothing booked, and the page still to be left as any other (close()).
+      if (err?.notSent) {
+        this.done = false;
+        await finishRecord(journal, { ...entry, outcome: 'notBooked', checkedAt: Date.now() });
+        throw err;
+      }
       failure = err;
     }
     const clean = !failure && !!response && !response.redirected && !response.error && response.status < 400;

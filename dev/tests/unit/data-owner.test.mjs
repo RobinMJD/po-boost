@@ -12,7 +12,7 @@ const area = {
 let sessionData = {};
 globalThis.chrome = { storage: { local: area, session: { clear: async () => { sessionData = {}; }, remove: async () => {} } } };
 const store = await import('../../../extension/lib/store.js');
-const { checkOwner, askOwner, readDecision, confirmVdocName, isLocked, followGeneration } = await import('../../../extension/lib/data-owner.js');
+const { checkOwner, askOwner, readDecision, confirmVdocName, isLocked, followGeneration, requestGate } = await import('../../../extension/lib/data-owner.js');
 const { hasSavedData } = await import('../../../extension/lib/personal-data.js');
 const { newDraft } = await import('../../../extension/lib/model.js');
 const { todayIso } = await import('../../../extension/lib/format.js');
@@ -268,5 +268,62 @@ describe('starting afresh', () => {
     assert.equal(kept.get('orders.filter'), 'x');
     followGeneration('g1', { page, keep: ['said'] });
     assert.deepEqual([kept.get('orders.filter'), kept.get('said')], [undefined, 'y']);
+  });
+});
+
+describe('what this tab asks Talentia and VDoc (requestGate)', () => {
+  const gated = () => {
+    const sent = [];
+    const gate = requestGate((url, init) => { sent.push([url, init?.method || 'GET']); return Promise.resolve('answer'); });
+    return { sent, gate };
+  };
+  const stale = (promise) => assert.rejects(promise, (err) => err.code === 'stale');
+
+  it('a lock saved, its event not delivered yet: neither the read nor the write that follows leaves', async () => {
+    const { sent, gate } = gated();
+    assert.equal(await gate.fetch('/list'), 'answer');
+    data[KEYS.dataLock] = locked();
+    await stale(gate.fetch('/list'));
+    await stale(gate.fetch('/write', { method: 'POST' }));
+    // Lifted since, or the data started afresh: still not this tab's.
+    data[KEYS.dataLock] = { ...locked(), locked: false };
+    await stale(gate.fetch('/list'));
+    data = { [store.GENERATION]: 'g9' };
+    await stale(gate.fetch('/write', { method: 'POST' }));
+    assert.deepEqual(sent, [['/list', 'GET']]);
+  });
+
+  it('a request that waited behind the lock being saved is refused once it is', async () => {
+    const { sent, gate } = gated();
+    let asked;
+    await store.alone(async (area) => {
+      asked = gate.fetch('/write', { method: 'POST' });
+      asked.catch(() => {});
+      await new Promise((r) => { setTimeout(r, 5); });
+      await area.set({ [KEYS.dataLock]: locked() });
+    });
+    await stale(asked);
+    assert.deepEqual(sent, []);
+  });
+
+  it('a long answer holds nothing up: the data can be locked meanwhile, and the answer is still read', async () => {
+    let answer;
+    const gate = requestGate(() => new Promise((resolve) => { answer = resolve; }));
+    const asked = gate.fetch('/write', { method: 'POST' });
+    while (!answer) await new Promise((r) => { setTimeout(r, 1); });
+    await store.alone((area) => area.set({ [KEYS.dataLock]: locked() }));
+    gate.shut();
+    answer('booked');
+    assert.equal(await asked, 'booked');
+  });
+
+  it('what leaves as the page closes goes at once, unless this tab knows of the lock', async () => {
+    const { sent, gate } = gated();
+    gate.fetch('/abandon', { keepalive: true });
+    assert.equal(sent.length, 1, 'before anything is waited for');
+    gate.shut();
+    await stale(gate.fetch('/abandon', { keepalive: true }));
+    await stale(gate.fetch('/list'));
+    assert.equal(sent.length, 1);
   });
 });

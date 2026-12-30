@@ -136,12 +136,21 @@ export function followGeneration(generation, { page = globalThis.sessionStorage,
   } catch { /* no page storage: nothing kept there */ }
 }
 
-// Once this tab knows of a lock, it asks Talentia and VDoc nothing more: the session is another person's. An answer already
-// on its way is still read, so that what was sent is recorded for its owner.
+// Each request to Talentia and VDoc starts only while the data is still this tab's (store.whileOurs), the lock told to it
+// yet or not: the session may be another person's. The answer is not waited for in there, and one already on its way is
+// still read, so that what was sent is recorded for its owner. Once this tab knows of a lock (`shut`), nothing more is asked.
+// What must leave as the page closes (`keepalive`: a receipt page left, engde.js abandonReceipt) can wait for no check.
+// Never called from inside store.alone or store.whileOurs: it would wait for itself.
 export function requestGate(fetchImpl = (...args) => globalThis.fetch(...args)) {
   let shut = false;
+  const start = (args) => {
+    if (shut) throw new store.StaleDataError();
+    const answer = fetchImpl(...args);
+    answer.catch(() => {}); // awaited below, once out of the lock
+    return { answer };
+  };
   return {
-    fetch: (...args) => (shut ? Promise.reject(new Error('Another person is signed in: PO Boost asks nothing more.')) : fetchImpl(...args)),
+    fetch: async (...args) => (await (args[1]?.keepalive ? start(args) : store.whileOurs(() => start(args)))).answer,
     shut: () => { shut = true; },
     get isShut() { return shut; },
   };

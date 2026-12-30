@@ -1221,6 +1221,7 @@ export class TalentiaService extends EventTarget {
       try {
         return await session.saveText(entries);
       } catch (err) {
+        if (err?.notSent) throw err;
         throw Object.assign(new Error('sent'), { sending: { listed: false }, cause: err });
       }
     }, (after, sent, failure) => {
@@ -1283,6 +1284,7 @@ export class TalentiaService extends EventTarget {
       try {
         return await session.deleteText(note.id);
       } catch (err) {
+        if (err?.notSent) throw err;
         throw Object.assign(new Error('sent'), { sending: { listed: false }, cause: err });
       }
     }, (after, sent, failure) => {
@@ -1475,6 +1477,12 @@ export class TalentiaService extends EventTarget {
         try {
           await session.uploadAttachment(target, r.file);
         } catch (err) {
+          if (err?.notSent) {
+            stopped = err;
+            Object.assign(r, { state: 'skipped', error: err, sentAt: null, known: null });
+            tell(i, r.state);
+            continue;
+          }
           r.error = err;
           r.noAnswer = !answeredBy(err);
           if (err instanceof TalentiaError && err.kind === ErrorKind.SIGNED_OUT) stopped = err;
@@ -2368,6 +2376,11 @@ export class TalentiaService extends EventTarget {
       // Locked for a while (a receipt page open, 1.48): said as a lock, not as a refusal for good (1.61.1).
       if (refusal && /engagement\s+verrouill/i.test(refusal)) this.onReceiptLock?.({ company, po, locked: true });
     } catch (err) {
+      if (err?.notSent) {
+        await finishRecord(journal, { ...entry, outcome: 'notCancelled', checkedAt: Date.now() });
+        this.handleSignedOut(err);
+        throw err;
+      }
       failure = err;
     }
     let outcome = 'unknown';
@@ -2480,6 +2493,11 @@ export class TalentiaService extends EventTarget {
       const answer = await found.session.solder(found.path);
       refusal = answer?.alerts?.length ? answer.alerts.join(' • ').slice(0, 300) : null;
     } catch (err) {
+      if (err?.notSent) {
+        await finishRecord(journal, { ...entry, outcome: 'notClosed', checkedAt: Date.now() });
+        this.handleSignedOut(err);
+        throw err;
+      }
       failure = err;
     }
     let outcome = 'unknown';
@@ -2584,6 +2602,11 @@ export class TalentiaService extends EventTarget {
     try {
       answer = await found.session.submitTotalReceipt(totalReceiptBody(form, { sid: found.session.sid, date, note }));
     } catch (err) {
+      if (err?.notSent) {
+        await finishRecord(journal, { ...entry, outcome: 'notBooked', checkedAt: Date.now() });
+        this.handleSignedOut(err);
+        throw err;
+      }
       failure = err;
     }
     const refusal = answer?.alerts?.length ? answer.alerts.join(' • ').slice(0, 300) : null;
@@ -3000,7 +3023,8 @@ async function sendPurchaseOrder({ service, draft, journal, onStep, guard, lineC
     ({ poNumber } = await session.createHeader(entries));
   } catch (err) {
     const rejected = err instanceof TalentiaError && err.outcome === 'rejected';
-    await keep({
+    if (err?.notSent) await keep({ phase: Phase.PREPARING, headerSentAt: null });
+    else await keep({
       phase: rejected ? Phase.REJECTED : Phase.NEEDS_ATTENTION, error: err.message, poNumber: err.poNumber || null,
       reason: rejected ? 'header_rejected' : err.poNumber ? 'header_incomplete' : 'header_unknown',
     });
