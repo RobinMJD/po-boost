@@ -141,13 +141,22 @@ export function openModal({ title, content, footer = [], size = '', dismissible 
       if (canDismiss) api.close();
     }
     if (e.key === 'Tab') {
-      const focusables = [...dialog.querySelectorAll('button, input, select, textarea, a[href], [tabindex]:not([tabindex="-1"])')].filter((el) => !el.disabled && el.offsetParent);
-      if (!focusables.length) return;
-      const first = focusables[0];
-      const last = focusables[focusables.length - 1];
-      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
-      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+      const focusables = [...dialog.querySelectorAll('button, input, select, textarea, a[href], [tabindex]')].filter((el) => !el.disabled && el.tabIndex >= 0 && el.offsetParent);
+      const at = document.activeElement;
+      const next = e.shiftKey ? Node.DOCUMENT_POSITION_PRECEDING : Node.DOCUMENT_POSITION_FOLLOWING;
+      // The browser moves the focus while one is left that way: from a part only the page focuses too. Otherwise, or from
+      // outside the dialog, it goes round.
+      if (dialog.contains(at) && focusables.some((el) => el !== at && at.compareDocumentPosition(el) & next)) return;
+      e.preventDefault();
+      hold(e.shiftKey ? focusables[focusables.length - 1] : focusables[0]);
     }
+  }
+  // The dialog itself takes the focus when nothing in it can.
+  function hold(el) {
+    el?.focus();
+    if (dialog.contains(document.activeElement)) return;
+    dialog.tabIndex = -1;
+    dialog.focus({ preventScroll: true });
   }
 
   const api = {
@@ -179,7 +188,7 @@ export function openModal({ title, content, footer = [], size = '', dismissible 
   // A disabled button takes no focus: it would stay on the page behind.
   setTimeout(() => {
     if (closed || dialog.contains(document.activeElement)) return;
-    (dialog.querySelector('[autofocus]:not(:disabled)') || dialog.querySelector('.modal-foot .btn.primary:not(:disabled)') || closeBtn).focus();
+    hold(dialog.querySelector('[autofocus]:not(:disabled)') || dialog.querySelector('.modal-foot .btn.primary:not(:disabled)') || closeBtn);
   }, 30);
   return api;
 }

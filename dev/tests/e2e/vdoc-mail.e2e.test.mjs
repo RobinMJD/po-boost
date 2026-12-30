@@ -217,6 +217,12 @@ test('by keyboard the focus stays in the window; a number used by two companies 
   await stateIs('confirm');
   await until(async () => !(await app.getByTestId('mail-send').isDisabled()), 'Send is ready');
   await press(app.getByTestId('mail-send'));
+  await stateIs('sending');
+  assert.match(await focused(), /mail-wait/);
+  for (const key of ['Shift+Tab', 'Shift+Tab', 'Tab', 'Tab']) {
+    await app.keyboard.press(key);
+    assert.ok(await focused(), `${key} stays in the window during a send`);
+  }
   await stateIs('uncertain');
   assert.ok(await focused(), 'the focus is in the window when it cannot tell');
   const states = await app.evaluate(() => window.__focus);
@@ -337,6 +343,46 @@ test('a window whose main button is not ready still takes the focus', async () =
     return held;
   });
   assert.equal(inside, true);
+});
+
+// Whatever has the focus when Tab is pressed: a part focused by the page only, the dialog itself, or something outside.
+test('Tab and Shift+Tab stay in the dialog on top, wherever the focus is', async () => {
+  await app.evaluate(async () => {
+    const { openModal } = await import(chrome.runtime.getURL('ui/components.js'));
+    const make = (tag, props) => Object.assign(document.createElement(tag), props);
+    window.__dialogs = { openModal, make, say: () => {
+      const at = document.activeElement;
+      return at === document.body ? 'body' : at.dataset.testid || at.id || at.className;
+    } };
+    const status = make('p', { id: 'tt-status', tabIndex: -1, textContent: 'Working' });
+    const last = make('a', { id: 'tt-link', href: '#orders', textContent: 'Elsewhere' });
+    window.__dialogs.modal = openModal({ title: 'Made up', testId: 'tt-dialog', content: status, footer: [make('button', { id: 'tt-first', textContent: 'One' }), last], dismissible: false });
+  });
+  // From `id` ('' for a control of the page behind), what each key reaches.
+  const from = async (id, key) => {
+    await app.evaluate((target) => (target ? document.getElementById(target) || document.querySelector(`[data-testid="${target}"]`) : document.querySelector('[data-testid="nav-orders"]')).focus(), id);
+    await app.keyboard.press(key);
+    return app.evaluate(() => window.__dialogs.say());
+  };
+  const reached = async (ids) => {
+    const got = [];
+    for (const id of ids) got.push([id, await from(id, 'Tab'), await from(id, 'Shift+Tab')]);
+    return got;
+  };
+  assert.deepEqual(await reached(['tt-status', 'tt-first', 'tt-link', '']), [
+    ['tt-status', 'tt-first', 'tt-link'], ['tt-first', 'tt-link', 'tt-link'], ['tt-link', 'tt-first', 'tt-first'], ['', 'tt-first', 'tt-link']]);
+
+  // One opened over it, that cannot be closed and has nothing to press: it takes the focus and keeps it.
+  await app.evaluate(() => {
+    const { openModal, make } = window.__dialogs;
+    window.__dialogs.top = openModal({ title: 'Made up too', testId: 'tt-top', content: make('p', { textContent: 'Working' }), dismissible: false });
+  });
+  await until(async () => (await app.evaluate(() => window.__dialogs.say())) === 'tt-top', 'the dialog on top takes the focus');
+  assert.deepEqual(await reached(['tt-top', 'tt-first', '']), [['tt-top', 'tt-top', 'tt-top'], ['tt-first', 'tt-top', 'tt-top'], ['', 'tt-top', 'tt-top']]);
+  // Closed: the one under it holds the focus again.
+  await app.evaluate(() => window.__dialogs.top.close());
+  assert.deepEqual(await reached(['']), [['', 'tt-first', 'tt-link']]);
+  await app.evaluate(() => window.__dialogs.modal.close());
 });
 
 test('no script error', () => {
