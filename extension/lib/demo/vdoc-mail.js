@@ -45,7 +45,11 @@ export function renderMailForm({ order, step, tid, contact = '', user }) {
   const chosen = Object.hasOwn(contacts, contact) ? contact : '';
   const entries = Object.entries(contacts).map(([key, raw]) => `${jsString(key)}:${jsString(raw)}`).join(',');
   const e = escapeHtml;
+  // The order's other documents, only shown: they do not go with the e-mail.
+  const shown = (label, name) => `<label>${label}</label><div class="vui-file-upload-readonly"><a href="javascript:void(0)" class="postaction">${e(name)} (8,0 Ko)</a></div>`;
   return `${open}
+${shown('Bon de commande', 'Order-copy.pdf')}
+${shown('Documents annexes', 'Internal-note.pdf')}
 <div data-vdp-sysname="CONTACT_FOU" class="widget"><input type="text" name="${WIDGETS.text}" value="${e(chosen ? contacts[chosen] : '')}"><input type="hidden" name="${WIDGETS.key}" value="${e(chosen)}"></div>
 ${script(`vdpSimpleSelect('${WIDGETS.text}','${WIDGETS.key}',0,0,{${entries}},false);`)}
 <input type="text" name="${WIDGETS.subject}" data-vdp-sysname="Objet_email" value="${e(mailSubject(order))}">

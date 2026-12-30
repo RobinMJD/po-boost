@@ -6,6 +6,8 @@ import { startMockTalentia } from '../../mock-talentia/server.mjs';
 import { createCookieFetch } from '../helpers/cookie-fetch.mjs';
 import { VdocService, pruneKnown } from '../../../extension/lib/vdoc/service.js';
 import { VdocMail, RECHECK_MS } from '../../../extension/lib/vdoc/mail.js';
+import { unescapeHtml } from '../../../extension/lib/vdoc/mail-parse.js';
+import { escapeHtml } from '../../../extension/lib/demo/fixtures.js';
 import { inTurn } from '../../../extension/lib/vdoc/queue.js';
 import { VDOC_STATES, MAIL_STEP } from '../../mock-talentia/vdoc.mjs';
 import { setVdocSettings, vdocDocumentPath, vdocListPath } from '../../../extension/lib/vdoc/settings.js';
@@ -44,6 +46,9 @@ function memoryMarks() {
   return { kept, onSet: null, get: async (id) => kept.get(id) || null, async set(id, mark) { if (mark) kept.set(id, mark); else kept.delete(id); await this.onSet?.(mark); } };
 }
 
+// `change` applied to VDoc's page, or to the markup its answer to a post holds.
+const onPage = (change) => (text) => (text.includes('<ajax-html')
+  ? text.replace(/(<ajax-html\b[^<>]*>)([\s\S]*)(<\/ajax-html>)/, (all, open, inner, close) => `${open}${escapeHtml(change(unescapeHtml(inner)))}${close}`) : change(text));
 const order = () => mock.state.orders[0];
 const posts = (kind) => mock.state.requests.filter((r) => r.method === 'POST' && r.path === '/vdoc/navigation' && r.body.includes(`WID=WID_${kind}_`)).length;
 const sendPosts = () => posts('S');
@@ -297,6 +302,50 @@ describe('sending the PO e-mail from VDoc', () => {
     order().vdocMail = { quotes: [{ fileName: `${'a'.repeat(260)}-1.pdf`, size: 101 }] };
     assert.equal((await mail.send(draftOf(ready))).what, 'files', 'the size counts');
     assert.equal(sendPosts(), 0);
+  });
+
+  it('every attachment widget of the form counts, wherever it is; what the page only shows never does', async () => {
+    const ready = await load();
+    const names = (r) => r.files.map((f) => [f.label, f.names]);
+    assert.deepEqual(names(ready), [['Commande', [`CDE_${PO}.pdf`]], ['Devis retenus', ['Quote.pdf']]], 'not the documents only shown');
+    // The quotes' widget, with its label, before the contact.
+    const moved = (text) => {
+      const [widget] = /<label for="VDP14">[\s\S]*?<\/div>/.exec(text) || [];
+      return widget ? text.replace(widget, '').replace('<div data-vdp-sysname="CONTACT_FOU"', (at) => `${widget}${at}`) : text;
+    };
+    rewrite = onPage(moved);
+    const early = await load();
+    assert.deepEqual(names(early), [['Devis retenus', ['Quote.pdf']], ['Commande', [`CDE_${PO}.pdf`]]]);
+    order().vdocMail = { quotes: [{ fileName: 'Another.pdf', size: 8192 }] };
+    const changed = await mail.send(draftOf(early));
+    assert.deepEqual([changed.status, changed.what], ['changed', 'files']);
+    order().vdocMail = { quotes: null };
+    assert.equal((await load()).status, 'files_unreadable');
+    order().vdocMail = { quotes: [] };
+    assert.deepEqual(names(await load()), [['Devis retenus', []], ['Commande', [`CDE_${PO}.pdf`]]], 'one may be empty');
+    assert.equal(sendPosts(), 0);
+  });
+
+  it('attachments that are not all accounted for: not offered from here, and not sent', async () => {
+    const ready = await load();
+    const extra = (conf) => (text) => text.replace('new FileInputComponent(', (at) => `new FileInputComponent(${conf});${at}`);
+    const cases = {
+      'no widget at all': (text) => text.replaceAll('widget vui-file-upload"', 'widget"'),
+      'no widget, and nothing set up': (text) => text.replaceAll('widget vui-file-upload"', 'widget"').replace(/new FileInputComponent\([^;]*\);/g, ''),
+      'a list of no widget of the form': extra('{"widgetId":"VDP99","files":[]}'),
+      'a list that names no widget': extra('{"files":[]}'),
+      'a list that cannot be read': extra("{widgetId:'VDP99',files:[]}"),
+      'a list given otherwise': extra('conf'),
+      'a widget without an id': (text) => text.replace(' id="VDP14"', ''),
+      'the same widget set up twice': extra('{"widgetId":"VDP14","files":[]}'),
+    };
+    for (const [name, change] of Object.entries(cases)) {
+      rewrite = onPage(change);
+      assert.equal((await load()).status, 'files_unreadable', name);
+      assert.equal((await mail.send(draftOf(ready))).status, 'files_unreadable', name);
+    }
+    assert.equal(sendPosts(), 0);
+    assert.equal(marks.kept.size, 0);
   });
 
   it('VDoc’s text for another contact is read when asked, and is what that send is compared with', async () => {

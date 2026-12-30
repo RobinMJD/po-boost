@@ -232,19 +232,30 @@ function jsonAt(s, from) {
   return '';
 }
 
-// The file lists set up on the screen, of the widgets in `ids`, in their order: [{ label, names, sizes }]; null when
-// one of them can't be read, as what goes with the e-mail is then not known.
-function fileLists(html, inner, ids) {
+// The form's attachment widgets, wherever they are in it, by their ids ('' for one without: it can't be read). A
+// read-only area only shows the order's other documents: they do not go with the e-mail.
+function widgetsOf(inner) {
+  return [...inner.matchAll(/<[a-z]+\b[^<>]*\bvui-file-upload\b[^<>]*>/gi)].map((m) => attrsOf(m[0])).filter((attrs) => {
+    const classes = (attrs.get('class') || '').split(/\s+/);
+    return classes.includes('vui-file-upload') && !classes.includes('vui-file-upload-readonly');
+  }).map((attrs) => attrs.get('id') || '');
+}
+
+// The files that go with the e-mail, one list for each of the form's widgets, in their order: [{ label, names, sizes }].
+// Null when they are not surely all there: no widget, one whose list can't be read, or a list of no widget of the form.
+function fileLists(html, inner) {
+  const ids = widgetsOf(inner);
+  if (!ids.length || new Set(ids).size !== ids.length) return null;
   const labels = new Map([...blocks(inner, /<label\b[^<>]*>/, '</label>')].map((b) => [attrsOf(b.open[0]).get('for'), textOf(b.inner)]));
   const byId = new Map();
-  const call = 'new FileInputComponent(';
-  for (let at = html.indexOf(call); at >= 0; at = html.indexOf(call, at + call.length)) {
+  for (const call of html.matchAll(/\bnew\s+FileInputComponent\s*\(\s*/g)) {
     let conf = null;
-    try { conf = JSON.parse(jsonAt(html, at + call.length)); } catch { continue; }
-    if (ids.includes(conf?.widgetId)) byId.set(conf.widgetId, byId.has(conf.widgetId) ? null : conf.files);
+    try { conf = JSON.parse(jsonAt(html, call.index + call[0].length)); } catch { return null; }
+    if (!ids.includes(conf.widgetId) || byId.has(conf.widgetId)) return null;
+    byId.set(conf.widgetId, conf.files);
   }
   const readable = (files) => Array.isArray(files) && files.every((f) => typeof f?.fileName === 'string' && f.fileName && Number.isFinite(f.size));
-  if (new Set(ids).size !== ids.length || !ids.every((id) => readable(byId.get(id)))) return null;
+  if (!ids.every((id) => readable(byId.get(id)))) return null;
   return ids.map((id) => ({ label: labels.get(id) || '', names: byId.get(id).map((f) => f.fileName), sizes: byId.get(id).map((f) => f.size) }));
 }
 
@@ -259,14 +270,11 @@ function mailFields(html, inner, fields) {
   const list = contactList(html, text.name);
   const key = list && fields.find((f) => f.name === list.keyName);
   if (!key) return null;
-  // A widget without an id stays in the list: it can't be read either.
-  const widgets = [...inner.slice(wrapper.index).matchAll(/<div\b[^<>]*\bclass\s*=\s*["'](?:[^"'<>]*\s)?vui-file-upload(?:\s[^"'<>]*)?["'][^<>]*>/gi)]
-    .map((m) => attrsOf(m[0]).get('id') || '');
   return {
     contact: { textName: text.name, keyName: key.name, key: key.value, options: list.options },
     subject: { name: subject.name, value: subject.value },
     message: { name: message.name, value: message.value },
-    files: fileLists(html, inner, widgets),
+    files: fileLists(html, inner),
   };
 }
 
