@@ -228,6 +228,102 @@ test('by keyboard the focus stays in the window; a number used by two companies 
   await until(async () => app.evaluate(() => document.activeElement?.dataset.testid === 'lc-next'), 'the focus is back on the row');
 });
 
+test('the confirmation shows the contact entry that is posted, whole when it cannot be split for sure', async () => {
+  const entries = { 1: 'A/B Sales / sales/eu@supplier.example.test', 2: 'North / South / desk@supplier.example.test' };
+  await mock.setScenario({ vdocMail: null, orders: [{ ...po('96004', 'Made-up stools'), vdocMail: { contacts: entries } }] });
+  await app.getByTestId('orders-refresh').click();
+  await row('96004').getByTestId('lc-next').filter({ hasText: 'Send to supplier' }).click();
+  await stateIs('form');
+  const confirming = async (n) => {
+    await app.getByTestId('mail-contacts').locator(`input[value="${n}"]`).check();
+    await until(async () => !(await app.getByTestId('mail-review').isDisabled()), 'the e-mail can be reviewed');
+    await app.getByTestId('mail-review').click();
+    await stateIs('confirm');
+    assert.equal(await app.getByTestId('mail-sum-to').innerText(), entries[n]);
+    return (await app.getByTestId('mail-recipients').innerText()).split('\n').map((l) => l.trim()).filter(Boolean);
+  };
+  assert.deepEqual(await confirming(2), [entries[2]]);
+  await app.getByTestId('mail-back').click();
+  await stateIs('form');
+  assert.deepEqual(await confirming(1), ['A/B Sales', 'sales/eu@supplier.example.test']);
+  await app.getByTestId('mail-send').click();
+  await stateIs('sent');
+  const { body } = mock.state.requests.findLast((r) => r.body?.includes('WID=WID_S_'));
+  assert.equal(new URLSearchParams(body).get('VDP10_text'), entries[1]);
+  await app.getByTestId('mail-close').click();
+  await dialog().waitFor({ state: 'detached' });
+});
+
+test('a send that cannot be told is checked for whoever sent it only: another VDoc account is shown none of it', async () => {
+  await mock.setScenario({ vdocMail: 'dropped', orders: [po('96005', 'Made-up shades')] });
+  await app.getByTestId('orders-refresh').click();
+  await row('96005').getByTestId('lc-next').filter({ hasText: 'Send to supplier' }).click();
+  await stateIs('form');
+  await app.getByTestId('mail-contact').filter({ hasText: 'Sales team' }).click();
+  await app.getByTestId('mail-message').fill('My words for 96005.');
+  await until(async () => !(await app.getByTestId('mail-review').isDisabled()), 'the e-mail can be reviewed');
+  await app.getByTestId('mail-review').click();
+  await stateIs('confirm');
+  await app.getByTestId('mail-send').click();
+  await stateIs('uncertain');
+
+  // VDoc then shows it sent, and is signed in as somebody else.
+  const order = mock.state.orders.find((o) => o.raw.numeroEngagement === '96005');
+  order.vdoc = { ...order.vdoc, state: VDOC_STATES.sent, step: 'Terminé', waitingFor: [] };
+  order.vdocMail = { sent: { contact: 'Sales team / sales@supplier.example.com', subject: 'Order 96005', message: 'The text VDoc sent' } };
+  await mock.setScenario({ vdocMail: null, vdocUser: 'Jane ROE' });
+  const drafts = () => app.evaluate(async () => Object.entries(await chrome.storage.session.get()).filter(([key, copy]) => key.startsWith('vdocMailDraft:') && copy.value.message === 'My words for 96005.').length);
+  assert.equal(await drafts(), 1);
+  await app.evaluate(() => {
+    window.__shown = [];
+    new MutationObserver(() => {
+      const text = document.querySelector('[data-testid="mail-dialog"]')?.textContent || '';
+      if (/The text VDoc sent|sales@supplier/.test(text)) window.__shown.push(text);
+    }).observe(document.body, { subtree: true, childList: true, characterData: true });
+  });
+  for (let i = 0; i < 3; i += 1) {
+    await app.getByTestId('mail-check').click();
+    await stateIs('uncertain');
+  }
+  assert.match(await app.getByTestId('mail-changed-hands').innerText(), /Jane ROE/);
+  assert.deepEqual(await app.evaluate(() => window.__shown), []);
+  assert.equal(await drafts(), 1, 'the draft is the sender’s');
+
+  await mock.setScenario({ vdocUser: undefined });
+  await app.getByTestId('mail-check').click();
+  await stateIs('uncertain');
+  await app.getByTestId('mail-check').click();
+  await stateIs('sent');
+  assert.equal(await app.getByTestId('mail-sum-message').innerText(), 'The text VDoc sent');
+  assert.equal(await drafts(), 0);
+  await app.getByTestId('mail-close').click();
+  await dialog().waitFor({ state: 'detached' });
+});
+
+// What is read may reach the window when VDoc's session is already another one: checked again as it arrives.
+test('an e-mail read for somebody who is no longer there is not shown, nor taken as settled', async () => {
+  const seen = await app.evaluate(async () => {
+    const { openMailDialog } = await import(chrome.runtime.getURL('ui/vdoc-mail.js'));
+    const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    const got = { status: 'sent', docId: '1', url: '', who: {}, sent: { contact: 'Desk', subject: 'Private', message: 'Private', files: [] } };
+    const open = async (load, view, own) => {
+      let settled = 0;
+      const vdoc = Object.assign(new EventTarget(), { state: {}, stand: () => 'other', documentUrl: () => null, taskUrl: () => null, details: async () => { settled += 1; } });
+      const ctx = { vdoc, settings: {}, service: { orders: [] }, vdocMail: { load: async () => load, viewSent: async () => load, check: async () => got, same: () => true, isOwn: () => own } };
+      const modal = openMailDialog(ctx, { number: '1' }, { view });
+      await wait(50);
+      modal.el.querySelector('[data-testid="mail-check"]')?.click();
+      await wait(100);
+      const said = [modal.el.dataset.state, modal.el.textContent.includes('Private'), settled];
+      modal.close();
+      return said;
+    };
+    const unknown = { status: 'unknown', docId: '1' };
+    return [await open(unknown, false, false), await open(got, false, false), await open(got, true, false), await open(unknown, false, true)];
+  });
+  assert.deepEqual(seen, [['uncertain', false, 0], ['who-changed', false, 0], ['who-changed', false, 0], ['sent', true, 1]]);
+});
+
 // VDoc may answer before the window takes the focus: its form's main button is then disabled.
 test('a window whose main button is not ready still takes the focus', async () => {
   const inside = await app.evaluate(async () => {

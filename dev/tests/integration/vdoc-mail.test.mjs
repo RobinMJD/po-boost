@@ -185,11 +185,11 @@ describe('sending the PO e-mail from VDoc', () => {
     order().vdoc = { ...atMailStep, history: [other] };
     const ready = await load();
     assert.equal(ready.status, 'ready', 'it does not stop a send');
+    assert.equal((await mail.viewSent(PO, { company })).status, 'not_sent_yet');
     mailStep('not_sent');
     const result = await mail.send(draftOf(ready));
     assert.deepEqual([result.status, 'sent' in result], ['unknown', false], 'nor prove one');
     assert.equal((await mail.check(PO, { company, docId: ready.docId })).status, 'unknown');
-    assert.equal((await mail.viewSent(PO, { company })).status, 'not_sent_yet');
     assert.equal(marks.kept.size, 1);
     order().vdoc = { ...order().vdoc, history: [other, { ...SEND_ENTRY, decision: ' ENVOYER  le mail ' }] };
     assert.equal((await mail.check(PO, { company, docId: ready.docId })).status, 'sent', 'case and spaces aside');
@@ -239,18 +239,59 @@ describe('sending the PO e-mail from VDoc', () => {
     assert.deepEqual([result.status, result.changed, 'sent' in result], ['unknown', true, false]);
     assert.equal(marks.kept.size, 1);
     onPause = null;
-    // The read that finds another person says nothing; the next one is theirs.
-    const checked = async () => {
-      assert.equal((await mail.check(PO, { company, docId: ready.docId })).changed, true);
-      assert.equal((await mail.check(PO, { company, docId: ready.docId })).status, 'sent');
-    };
+    // Another account never settles it, however often it asks, and gets nothing of the e-mail.
     mock.setScenario({ vdocUser: 'Jane ROE' });
-    await checked();
-    assert.equal(marks.kept.size, 1, 'another person does not clear it');
+    for (const ask of ['check', 'check', 'viewSent', 'load']) {
+      const got = await mail[ask](PO, { company, docId: ready.docId });
+      assert.notEqual(got.status, 'sent', ask);
+      assert.equal(got.sent, undefined, ask);
+      assert.equal(marks.kept.size, 1, ask);
+    }
+    // The sender's: the read that finds them back says nothing, the next one settles it.
     mock.setScenario({ vdocUser: undefined });
-    await checked();
+    assert.equal((await mail.check(PO, { company, docId: ready.docId })).changed, true);
+    const settled = await mail.check(PO, { company, docId: ready.docId });
+    assert.equal(settled.status, 'sent');
+    assert.equal(mail.isOwn(settled.who), true);
     assert.equal(marks.kept.size, 0);
     assert.equal(sendPosts(), 1);
+  });
+
+  it('a send kept for another owner or VDoc user is not settled or shown, even in the owner’s own session', async () => {
+    owner = { ...owner, id: 'owner-1' };
+    const ready = await load();
+    assert.equal((await mail.send(draftOf(ready))).status, 'sent');
+    for (const over of [{ owner: 'somebody-else' }, { user: 'Jane ROE' }, { owner: '' }, { user: '' }]) {
+      marks.kept.set(ready.docId, { at: 1, owner: owner.id, user: 'DOE John', ...over });
+      for (const ask of ['check', 'check', 'viewSent', 'load']) {
+        const got = await mail[ask](PO, { company, docId: ready.docId });
+        assert.deepEqual([got.status, got.sent], ['unknown', undefined], `${ask} ${JSON.stringify(over)}`);
+      }
+      assert.equal(marks.kept.size, 1);
+    }
+    marks.kept.set(ready.docId, { at: 1, owner: owner.id, user: 'DOE John' });
+    assert.equal((await mail.viewSent(PO, { company, docId: ready.docId })).status, 'sent');
+    assert.equal(marks.kept.size, 0);
+  });
+
+  it('a sent e-mail is given only to a session known to be the owner’s', async () => {
+    const ready = await load();
+    assert.equal((await mail.send(draftOf(ready))).status, 'sent');
+    const mine = owner;
+    // Whose data this browser keeps is not known: neither is whose session it is.
+    owner = { ...mine, known: false, names: [] };
+    for (const [ask, status] of [['check', 'unknown'], ['viewSent', 'unknown_user'], ['load', 'unknown_user']]) {
+      const got = await mail[ask](PO, { company, docId: ready.docId });
+      assert.deepEqual([got.status, got.sent], [status, undefined], ask);
+    }
+    owner = mine;
+    assert.ok((await mail.viewSent(PO, { company, docId: ready.docId })).sent.message);
+    mock.setScenario({ vdocUser: 'Jane ROE' });
+    for (let i = 0; i < 2; i += 1) {
+      const got = await mail.viewSent(PO, { company, docId: ready.docId });
+      assert.notEqual(got.status, 'sent');
+      assert.equal(got.sent, undefined);
+    }
   });
 
   it('who or what is kept changing before the post, or while the step is read: nothing posted or shown', async () => {

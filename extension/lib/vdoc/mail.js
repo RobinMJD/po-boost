@@ -69,9 +69,21 @@ export class VdocMail {
     if (!this.same(who)) throw stop('who_changed');
   }
 
-  // A send's marker is removed only by whoever sent it.
-  clears(marker) {
-    return (!marker.owner || marker.owner === (this.vdoc.owner().id || '')) && (!marker.user || samePerson(marker.user, this.vdoc.state.user));
+  // Still `who`, and VDoc's session is surely the owner's: what an e-mail says is given, shown or acted on for them only.
+  isOwn(who) {
+    return !!who && this.same(who) && this.vdoc.stand() === 'mine';
+  }
+
+  // Somebody else's session, or nobody's known: nothing of an e-mail is read from its page.
+  verifyOwner() {
+    const stand = this.vdoc.stand();
+    if (stand === 'other') throw stop('other_user', { otherUser: { user: this.vdoc.state.user, session: this.vdoc.session } });
+    if (stand !== 'mine') throw stop('unknown_user');
+  }
+
+  // A send is settled only by whoever made it.
+  sentBy(marker) {
+    return marker.owner === (this.vdoc.owner().id || '') && samePerson(marker.user, this.vdoc.state.user);
   }
 
   get offered() {
@@ -179,9 +191,7 @@ export class VdocMail {
     if (!isPage(doc, po, company)) throw stop('unexpected');
     if (isFinalVdocState(doc.state)) throw stop('sent_elsewhere');
     if (hasSend(doc)) throw stop('already_sent');
-    const stand = this.vdoc.stand();
-    if (stand === 'other') throw stop('other_user', { otherUser: { user: this.vdoc.state.user, session: this.vdoc.session } });
-    if (stand !== 'mine') throw stop('unknown_user');
+    this.verifyOwner();
   }
 
   async choose(po, company, screen, contact, check) {
@@ -279,19 +289,22 @@ export class VdocMail {
   }
 
   // What VDoc's order page shows of a send: the only proof, as VDoc answers the same when it did not send. Shown, it is
-  // sent and the marker goes; anything else can't be told, and the marker stays. Each read takes its own turn in VDoc:
-  // the waits don't hold it.
+  // sent and the marker goes; anything else can't be told, and the marker stays, as it does when the page is not read by
+  // the person who sent it. Each read takes its own turn in VDoc: the waits don't hold it.
   async settle(po, company, docId, marker, who, waits, onCheck) {
     try {
       for (let read = 0; ; read += 1) {
         const html = await inTurn(() => this.vdoc.readPage(vdocDocumentPath(docId), null, 'VDoc order page', { has: (page) => parseVdocDocument(page).ok }), { first: true });
         this.guard(who);
+        this.verifyOwner();
+        if (marker && !this.sentBy(marker)) throw stop('who_changed');
         const doc = parseVdocDocument(html);
         if (!isPage(doc, po, company)) break;
         if (isSent(doc)) {
+          const reader = this.identity();
           // Kept when it cannot be removed: the order page is read again next time.
-          if (marker && this.clears(marker)) await this.marks.set(docId, null).catch(() => {});
-          return { status: 'sent', sent: parseVdocMailSent(html), state: doc.state };
+          if (marker) await this.marks.set(docId, null).catch(() => {});
+          return { status: 'sent', sent: parseVdocMailSent(html), state: doc.state, who: reader };
         }
         if (read >= waits.length) break;
         onCheck?.();
@@ -299,7 +312,7 @@ export class VdocMail {
         this.guard(who);
       }
     } catch (err) {
-      return err.stop ? { status: 'unknown', changed: true } : { status: 'unknown', reason: this.vdoc.failure(err).status };
+      return err.stop ? { status: 'unknown', changed: true, otherUser: err.stop.otherUser } : { status: 'unknown', reason: this.vdoc.failure(err).status };
     }
     return { status: 'unknown' };
   }
@@ -315,7 +328,7 @@ export class VdocMail {
         await this.vdoc.ready();
         const who = this.identity();
         const result = await this.settle(po, company, docId, await this.marks.get(docId), who, [], onCheck);
-        return { docId, url, who, ...result };
+        return { docId, url, ...result };
       } catch (err) {
         return { url, ...this.vdoc.failure(err) };
       }
@@ -333,10 +346,13 @@ export class VdocMail {
       if (found.status !== 'found') return found;
       docId = found.docId;
     }
+    // A send still to be settled is settled first, by whoever made it.
+    if (await this.marks.get(docId)) return this.check(po, { company, docId });
     const url = this.vdoc.documentUrl(docId);
     return this.job(url, async (check) => {
       const html = await this.vdoc.readPage(vdocDocumentPath(docId), null, 'VDoc order page', { has: (page) => parseVdocDocument(page).ok });
       check();
+      this.verifyOwner();
       const doc = parseVdocDocument(html);
       if (!isPage(doc, po, company)) throw new TalentiaError(ErrorKind.PROTOCOL, 'VDoc did not show this PO as expected.', { i18n: { key: 'err.vdocPo' } });
       const done = isSent(doc);

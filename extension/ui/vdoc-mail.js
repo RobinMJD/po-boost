@@ -193,26 +193,30 @@ export function openMailDialog(ctx, order, { view = false } = {}) {
     checking('checking')();
     const got = await ctx.vdocMail.check(po, { company, docId: res.docId || ready?.docId }).catch((err) => ({ status: 'error', message: errorText(err) }));
     if (!modal.open) return;
-    if (got.status === 'sent') await afterSent(got, null, got.who);
-    else showOther(got);
+    if (got.status !== 'sent') showOther(got);
+    // Read for somebody who is no longer there: nothing of it is shown or kept, and it stays to be checked.
+    else if (!ctx.vdocMail.isOwn(got.who)) showUncertain({ ...res, changed: true });
+    else await afterSent(got, null, got.who);
   }
 
   function showUncertain(res) {
     show('uncertain', [
       banner('warn', t('ms.uncertain'), 'mail-problem'),
-      res.changed ? h('p', { 'data-testid': 'mail-changed-hands' }, t('ms.uncertainChanged')) : null,
+      res.changed ? h('p', { 'data-testid': 'mail-changed-hands' }, res.otherUser?.user ? t('ms.otherUser', { user: res.otherUser.user }) : t('ms.uncertainChanged')) : null,
       h('p', null, t('ms.uncertainHow')),
     ], [openLink(res.url), againBtn(t('or.check'), () => checkState(res), 'mail-check'), closeBtn()]);
   }
 
-  // `res.sent`: what VDoc's page shows. Without it, `posted` is shown, said to be what the user submitted.
+  // `res.sent`: what VDoc's page shows. Without it, `posted` is shown, said to be what the user submitted. `by`: who read
+  // it, checked again as it is shown.
   function showSent(res, posted = null, by = res.who) {
+    if (!ctx.vdocMail.isOwn(by)) return changedHands();
     const { sent } = res;
     const shown = sent || posted;
     const queue = view ? [] : mailQueue(ctx, order);
     const next = queue[0];
-    who = shown ? by || null : null;
-    show('sent', [
+    who = shown ? by : null;
+    return show('sent', [
       banner('ok', t(posted ? 'ms.sentNow' : 'ms.sentShown'), 'mail-ok'),
       posted && sent?.subject && sent.subject !== posted.subject ? banner('warn', t('ms.otherSubject', { subject: sent.subject }), 'mail-other-subject') : null,
       !sent && posted ? h('p', { 'data-testid': 'mail-submitted' }, t('ms.submitted')) : null,
@@ -306,6 +310,7 @@ export function openMailDialog(ctx, order, { view = false } = {}) {
         if (got.status === 'ready') res.texts.set(c.key, got);
       }
       if (contact !== c || !modal.open || !message.isConnected) return undefined;
+      if (!ctx.vdocMail.same(res.who)) return changedHands();
       if (got.status !== 'ready') { later.flush(); return showOther(got); }
       const own = differs(fields(), base);
       const other = differs(got, base);
@@ -419,19 +424,18 @@ export function openMailDialog(ctx, order, { view = false } = {}) {
   }
 
   // VDoc's page shows it sent: the draft goes, the contact is remembered for the supplier and the lists read it again.
-  // `by`: who read it; nothing of it is shown or remembered for anyone else.
+  // `by`: who read it; nothing of it is shown, dropped or remembered for anyone else.
   async function afterSent(result, posted, by, raw = '') {
-    sentNow.add(queueKey(order));
-    const same = !by || ctx.vdocMail.same(by);
-    if (same && result.docId) await dropDraft(result.docId).catch(() => {});
-    if (same && raw) await store.update(store.KEYS.vdocContacts, (all) => ({ ...all, [supplierKey(ctx, order)]: raw }), {}).catch(() => {});
-    ctx.vdoc.details(po, { company }).catch(() => {});
-    if (!modal.open) return toast(t('ms.sentNow'));
-    if (by && !ctx.vdocMail.same(by)) {
-      toast(t('ms.sentNow'));
-      return changedHands();
+    const own = () => ctx.vdocMail.isOwn(by);
+    if (own()) {
+      sentNow.add(queueKey(order));
+      const key = supplierKey(ctx, order);
+      if (result.docId) await dropDraft(result.docId).catch(() => {});
+      if (raw && own()) await store.update(store.KEYS.vdocContacts, (all) => ({ ...all, [key]: raw }), {}).catch(() => {});
+      if (own()) ctx.vdoc.details(po, { company }).catch(() => {});
     }
-    return showSent(result, posted, by);
+    if (!modal.open || !own()) toast(t('ms.sentNow'));
+    return modal.open ? showSent(result, posted, by) : undefined;
   }
 
   if (view) viewSent();
