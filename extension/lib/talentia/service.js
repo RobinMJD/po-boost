@@ -1713,21 +1713,23 @@ export class TalentiaService extends EventTarget {
       this.orders = open ? [...others, now] : others;
       this.dispatchEvent(new CustomEvent('orders', { detail: this.orders }));
     }
-    if (this.closedOrders?.orders && (source === 'received' || source === 'closed' || this.closedOrders.orders.some(same))) {
+    if (this.closedOrders?.orders && ((!open && inScope(this.closedOrders.company, company || this.company)) || this.closedOrders.orders.some(same))) {
       const others = this.closedOrders.orders.filter((o) => !same(o));
       this.closedOrders = { ...this.closedOrders, orders: open ? others : [...others, now] };
       this.dispatchEvent(new CustomEvent('closed', { detail: this.closedOrders }));
     } else if (!open) {
-      // The full list not read: the row told alone, so the ledger follows it.
+      // The full list not read, or not for this company: the row told alone, so the ledger follows it.
       this.dispatchEvent(new CustomEvent('closed-row', { detail: now }));
     }
     return now;
   }
 
-  // Whether the list `row` belongs to, read in full after `at`, does not show it.
+  // Whether the list `row` belongs to, read in full after `at`, does not show it: known only for the companies that list was
+  // read for (none of them refused, or it is not complete).
   listsLeftSince(row, at) {
-    if (listModeOf(row)) return !!this.closedOrders?.ok && this.closedOrders.complete === true && this.closedOrders.at > at;
-    return this.ordersComplete === true && this.receptionListOk !== false && this.heldAtOf(String(row.company || this.company), listOf(row)) > at;
+    const company = String(row.company || this.company);
+    if (listModeOf(row)) return !!this.closedOrders?.ok && this.closedOrders.complete === true && inScope(this.closedOrders.company, company) && this.closedOrders.at > at;
+    return this.ordersComplete === true && this.receptionListOk !== false && this.heldAtOf(company, listOf(row)) > at;
   }
 
   // A PO no list PO Boost holds shows (its page opened from what PO Boost kept): looked for as refreshOrder does, then in

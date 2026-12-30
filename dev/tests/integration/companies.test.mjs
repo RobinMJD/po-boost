@@ -160,6 +160,39 @@ describe('several companies (1.71)', () => {
     assert.deepEqual(shown(), [200]);
   });
 
+  it('a PO read alone while the full list of other companies is read is told, and not put in that list (1.100)', async () => {
+    const service = new TalentiaService({ baseUrl: 'https://talentia.example.test' });
+    const [a, b] = ['999001', '999002'];
+    const po = (company, received) => ({ id: `${company}1`, company, number: '90001', status: '3', amount: 1000, received, raw: { statusEngagement: '3' }, source: 'received' });
+    const choose = (...companies) => { service.state = { status: 'connected', company: companies[0], companies }; };
+    // The full list read of the companies listed, begun just now, with `orders`.
+    const readFull = async (...orders) => {
+      service.readModeList = async () => ({ orders, complete: true, ok: true, session: null, refused: [], parts: [] });
+      await service.loadClosedOrders();
+    };
+    const shown = () => service.closedOrders.orders.map((o) => [o.company, o.received]);
+    const told = [];
+    service.addEventListener('closed-row', (e) => told.push([e.detail.company, e.detail.received]));
+    // B's PO asked for, then A only listed and read in full; B's answer comes last.
+    choose(a);
+    const before = Date.now() - 1000;
+    await readFull(po(a, 1000));
+    assert.equal(service.applyRow(po(b, 900), before).received, 900);
+    assert.deepEqual([shown(), told], [[[a, 1000]], [[b, 900]]]);
+    // Read again since, a decrease: told too.
+    service.applyRow(po(b, 700));
+    assert.deepEqual([shown(), told.at(-1)], [[[a, 1000]], [b, 700]]);
+    // Both read in full since, without B's PO: an older read does not bring it back, nor A's; one begun since does.
+    service.rowsAt.clear();
+    choose(a, b);
+    await readFull();
+    told.length = 0;
+    for (const company of [a, b]) service.applyRow(po(company, 900), before);
+    assert.deepEqual([shown(), told], [[], []]);
+    service.applyRow(po(b, 800), Date.now() + 1);
+    assert.deepEqual([shown(), told], [[[b, 800]], []]);
+  });
+
   it('a list asked for before connecting again leaves the lists that connection read (1.100)', async (t) => {
     const { mock, service } = await connected(t, { companyChoices: ['999001'], orders: [approved({ numeroEngagement: '96102', fkSociete: '999001' })] });
     let letGo;
