@@ -45,7 +45,7 @@ async function startWorker({ saved = {}, registered = [], tabs = [], synced = {}
   let scripts = registered;
   globalThis.chrome = {
     runtime: {
-      id: ID, getURL: (path) => `chrome-extension://${ID}/${path}`, getManifest: () => ({ version: '1.100.0' }), getContexts: async () => [], sendMessage: async () => {},
+      id: ID, getURL: (path) => `chrome-extension://${ID}/${path}`, getManifest: () => ({ version: '1.100.1' }), getContexts: async () => [], sendMessage: async () => {},
       onMessage: events.onMessage, onInstalled: event(), onStartup: event(), onUpdateAvailable: event(), reload: () => {},
     },
     storage: { local: area(local), session: area(session), sync: { ...area(synced), get: async (keys) => { calls.synced += 1; return area(synced).get(keys); } }, managed: { get: async () => ({}) }, onChanged: event() },
