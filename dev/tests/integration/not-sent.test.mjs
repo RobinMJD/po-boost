@@ -148,7 +148,8 @@ describe('a write refused before it leaves: recorded as not done', () => {
 describe('a closed tab\'s receipt page still open in Talentia (R24)', () => {
   const MARK = 'a'.repeat(32);
   // Ada's tab opened a receipt page and died; `tab(owner)`: another of her tabs, connected.
-  async function left(t, { held = async () => [], die = () => {} } = {}) {
+  // `opened`: what happens in another tab as Talentia answers with the receipt page.
+  async function left(t, { held = async () => [], die = () => {}, opened = null } = {}) {
     data = {};
     await store.adoptGeneration();
     const mock = await startMockTalentia({ autoSignedIn: true, orders: [ORDER] });
@@ -158,7 +159,7 @@ describe('a closed tab\'s receipt page still open in Talentia (R24)', () => {
     const tab = async (owner, gate = requestGate()) => {
       const service = new TalentiaService({ baseUrl: mock.url, fetchImpl: gate.fetch });
       service.sessionMark = async () => MARK;
-      service.whileOurs = store.whileOurs;
+      Object.assign(service, { whileOurs: store.whileOurs, whileSameData: store.whileSameData });
       service.receiptLedger = createReceiptLedger({ storage, owner, held });
       assert.equal((await service.connect()).status, 'connected');
       await service.receptionLoad;
@@ -166,7 +167,11 @@ describe('a closed tab\'s receipt page still open in Talentia (R24)', () => {
     };
     const gate = requestGate();
     const dead = await tab('dead', gate);
-    await dead.openReceipt(dead.orders.find((o) => o.number === '90100'));
+    if (opened) {
+      const open = dead.openReceiptPage.bind(dead);
+      dead.openReceiptPage = async (...args) => { const page = await open(...args); opened(); return page; };
+    }
+    await dead.openReceipt(dead.orders.find((o) => o.number === '90100')).catch(() => {});
     assert.equal(mock.state.locks.size, 1);
     await die(dead, gate);
     return { mock, tab, count: () => JSON.parse(storage.getItem('po-boost.openReceipts') || '[]').length };
@@ -190,6 +195,13 @@ describe('a closed tab\'s receipt page still open in Talentia (R24)', () => {
     const again = await w.tab('again');
     assert.deepEqual(await again.recoverReceipts(), { left: ['90100'], stuck: [] });
     assert.deepEqual([w.count(), w.mock.state.receiptAbandons, w.mock.state.locks.size], [0, 1, 0]);
+  });
+
+  it('its record is written though the data is locked as Talentia answers, and not once the data is deleted (R28)', async (t) => {
+    const lockedMeanwhile = await left(t, { opened: () => { data = { ...data, ...LOCK }; } });
+    assert.equal(lockedMeanwhile.count(), 1, 'its owner\'s next page leaves it');
+    const deletedMeanwhile = await left(t, { opened: () => { data = { dataGeneration: 'ben' }; } });
+    assert.equal(deletedMeanwhile.count(), 0, 'nothing of theirs in the next person\'s data');
   });
 
   it('its tab closes on the way to the locked page: nothing leaves, its record stays for the owner', async (t) => {

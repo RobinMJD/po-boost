@@ -7,7 +7,7 @@
 //   Abandonner there could drop what someone is entering in it; unless the session is shown to be the same: the digest
 //   of Finance's session cookies (`mark`, lib/talentia/session-mark.js) recorded with it is the current one (1.39).
 //
-// Kept in the extension's localStorage, not chrome.storage: written at once, even while the page closes. Each entry:
+// Kept in the extension's localStorage, not chrome.storage: written in one go, even while the page closes. Each entry:
 // { owner (the PO Boost page that opened it), sid (its Talentia window, "N.1"), po, company, at, mark (the session's
 // digest taken before the page was asked for, or null: then Abandonner is never replayed there, 1.64.4) }. Never a line,
 // a quantity, an amount or a cookie. A page holds the Web Lock `po-boost-page:<owner>` while it lives: a living page's entries are

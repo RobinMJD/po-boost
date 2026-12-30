@@ -293,6 +293,8 @@ export class TalentiaService extends EventTarget {
     this.ownerAsked = null;
     // Runs `fn` while the data kept here is this page's, else rejects (1.100, set by the app: lib/store.js whileOurs).
     this.whileOurs = async (fn) => fn();
+    // The same, a lock alone not stopping it (lib/store.js whileSameData).
+    this.whileSameData = async (fn) => fn();
     this.orders = [];
     this.connecting = null;
     // Each connection's number (1.64.1): a read begun before a connect() leaves what that connection set alone.
@@ -858,7 +860,7 @@ export class TalentiaService extends EventTarget {
       const row = orders.find((o) => sameOrder(o, order));
       const mark = await this.sessionMark().catch(() => null);
       if (!row || !(await this.openReceiptPage(session, row, order.company || this.company, mark))) return null;
-      this.recordReceipt(session.sid, po, order.company || this.company, mark);
+      await this.recordReceipt(session.sid, po, order.company || this.company, mark);
       try {
         const rows = await session.readLines();
         return rows.length ? rows : null;
@@ -890,7 +892,7 @@ export class TalentiaService extends EventTarget {
           throw err;
         }
         if (!page) return null;
-        this.recordReceipt(session.sid, po, company, mark);
+        await this.recordReceipt(session.sid, po, company, mark);
         this.forgetReceipt(session.sid, { left: await session.abandonReceipt().then(() => true, () => false) });
         return 'free';
       }, () => this.openSession('ENRDE'));
@@ -912,7 +914,7 @@ export class TalentiaService extends EventTarget {
     } catch (err) {
       if (err?.code === 'locked') this.onReceiptLock?.({ company, po: String(row.number), locked: true });
       if (err?.receiptLeft === false) {
-        this.recordReceipt(session.sid, String(row.number), company, mark);
+        await this.recordReceipt(session.sid, String(row.number), company, mark);
         this.forgetReceipt(session.sid, { left: false });
       }
       throw err;
@@ -930,11 +932,12 @@ export class TalentiaService extends EventTarget {
   }
 
   // A receipt page opened in window `sid` (its PO locked): recorded at once; and forgotten once left (`left`), or only
-  // no longer in use when its Abandonner failed (recorded still, to try again).
-  recordReceipt(sid, po, company, mark = null) {
+  // no longer in use when its Abandonner failed (recorded still, to try again). Recorded though the data was locked
+  // meanwhile (its owner's next page leaves it), never once it was deleted (1.100): that record would be another person's.
+  async recordReceipt(sid, po, company, mark = null) {
     this.receiptWindows.add(String(sid));
     try {
-      this.receiptLedger?.add({ sid, po, company, mark });
+      await this.whileSameData(() => this.receiptLedger?.add({ sid, po, company, mark }));
     } catch { /* the page's own release still runs */ }
   }
 
