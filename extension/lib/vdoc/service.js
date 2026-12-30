@@ -104,6 +104,9 @@ const isAllGroup = (label) => fold(label) === fold(vdocLabel('list.all'));
 const shownGroup = (list) => (list.ok && list.categories.find((c) => c.selected)?.label) || '';
 
 const unexpectedPage = () => ({ status: 'unavailable', found: false, message: 'VDoc did not show this PO as expected.', i18n: { key: 'err.vdocPo' } });
+// Whether anything tells who an invoice read was made for (accountNow).
+const isKnown = ({ user, owner }) => !!(user || owner);
+const accountChanged = () => new TalentiaError(ErrorKind.PROTOCOL, 'The VDoc account changed while its invoice list was read.', { i18n: { key: 'err.vdocInvoices' } });
 const signedOutError = (label) => new TalentiaError(ErrorKind.SIGNED_OUT, 'VDoc signed you out.', { label, i18n: { key: 'err.vdocSignedOut' } });
 
 // The first of the two ways to find a PO that finds it. Neither: the list's own trouble, else the invoice way's (its
@@ -150,6 +153,10 @@ export class VdocService extends EventTarget {
     this.readAt = 0;
     this.invoiceRead = null;
     this.signOuts = 0;
+    // Changes of person seen, and the last ones known (see who).
+    this.changes = 0;
+    this.lastUser = '';
+    this.lastOwner = '';
     // Document pages being read (shared by the callers), and the last read of each.
     this.docReads = new Map();
     this.lastDocs = new Map();
@@ -172,7 +179,23 @@ export class VdocService extends EventTarget {
   }
 
   isMe(name) {
-    return samePerson(name, this.state.user);
+    return samePerson(name, this.who().user);
+  }
+
+  // The person using PO Boost now, as far as known: VDoc's name for them, and Talentia's account and name. A change of
+  // either to another one is counted. VDoc's name is forgotten when its session ends (answer), and here when it was the
+  // name known under another Talentia account.
+  who() {
+    const { key: owner, name } = this.owner();
+    if (owner && this.lastOwner && owner !== this.lastOwner) {
+      this.changes++;
+      if (!this.lastUser || samePerson(this.lastUser, this.state.user)) this.state = { ...this.state, user: '' };
+    }
+    const { user } = this.state;
+    if (user && this.lastUser && !samePerson(user, this.lastUser)) this.changes++;
+    this.lastOwner = owner || this.lastOwner;
+    this.lastUser = user || this.lastUser;
+    return { user, owner, name };
   }
 
   documentUrl(docId) {
@@ -240,6 +263,7 @@ export class VdocService extends EventTarget {
 
   async read() {
     const startedAt = Date.now();
+    const { signOuts } = this;
     this.changed({ status: 'loading' });
     try {
       const list = await this.readList();
@@ -255,7 +279,7 @@ export class VdocService extends EventTarget {
         if (err?.kind === ErrorKind.SIGNED_OUT) throw err;
         return null;
       });
-      const user = list.user || this.state.user;
+      const user = list.user || this.who().user;
       const known = await this.known.get().catch(() => ({}));
       const updates = {};
       const remember = (po, entry) => { known[po] = entry; updates[po] = entry; };
@@ -353,7 +377,7 @@ export class VdocService extends EventTarget {
       this.approvals = next;
       this.twins = twins;
       this.readAt = Date.now();
-      this.changed({ status: 'ok', at: Date.now(), okAt: Date.now(), message: '', user, categories: list.categories, partial, filtered, paged });
+      this.changed({ status: 'ok', at: Date.now(), okAt: Date.now(), message: '', ...(this.signOuts === signOuts ? { user } : {}), categories: list.categories, partial, filtered, paged });
     } catch (err) {
       this.readAt = startedAt;
       const status = statusOf(err);
@@ -369,6 +393,7 @@ export class VdocService extends EventTarget {
     const res = await this.http.request(path, { label, timeoutMs: 20000, redirect: 'manual', ...options });
     if (res.redirect || isVdocSignInPage(res.text) || /<input\b[^<>]*type="password"/i.test(res.text)) {
       this.signOuts++;
+      this.state = { ...this.state, user: '' };
       throw signedOutError(label);
     }
     if (!res.ok) throw new TalentiaError(ErrorKind.SERVER, `VDoc answered HTTP ${res.status} (${label}).`, { status: res.status, i18n: { key: 'err.vdocHttp', params: { code: res.status, label } } });
@@ -493,19 +518,20 @@ export class VdocService extends EventTarget {
     }
     if (!page.found) return page;
     const { doc, docId } = page;
+    const { signOuts } = this;
     // Who it waits for: VDoc's own list column when it describes this same state, else the approver of the step.
     const listed = this.approval(po, company);
     const fromList = listed?.source === 'list' && listed.state === doc.state && listed.waitingFor.length > 0;
     // The user's task as the last read found it, while the PO is still in the state it was found in.
     const task = listed?.docId === docId && listed.state === doc.state ? listed.task : null;
     const entry = withTask({ ...fromDocument(doc, docId, listed?.directReport), waitingFor: fromList ? listed.waitingFor : waitingFromDocument(doc), source: fromList ? 'list' : 'document' },
-      task, this.state.user || doc.user);
+      task, this.who().user || doc.user);
     const other = this.approvals.get(po);
     this.approvals.set(po, entry);
     this.twins.set(po, [...(this.twins.get(po) || []), ...(other?.company && entry.company && other.company !== entry.company ? [other] : [])].filter((a) => a.docId !== docId));
     const prev = (await this.known.get().catch(() => ({})))[po];
     await this.known.merge({ [po]: { ...prev, docId, company: entry.company, state: doc.state, step: doc.step, approvers: doc.approvers, at: Date.now() } }).catch(() => {});
-    this.changed(doc.user && !this.state.user ? { user: doc.user } : null);
+    this.changed(doc.user && !this.who().user && this.signOuts === signOuts ? { user: doc.user } : null);
     return {
       status: 'ok', found: true, docId, doc, url: this.documentUrl(docId), taskUrl: this.taskUrl(entry.task, docId),
       pdfUrl: doc.pdf ? this.fileUrl(doc.pdf.key) : null, waitingFor: entry.waitingFor,
@@ -607,17 +633,19 @@ export class VdocService extends EventTarget {
 
   // The invoices table (null without it in the organization settings): invoice page paths by PO number (`pages`) and,
   // with the payment columns, its invoices (`rows`, 1.98). One read shared by the callers, kept INVOICES_MS for the
-  // browser session (a short one a minute), never for another VDoc user; a failed one is not kept. `force`: read it now.
+  // browser session (a short one a minute), never for another person; one begun with nobody known is shared only while
+  // nobody is; a failed one is not kept. `force`: read it now. `account`: who it was read for (accountNow).
   invoiceData({ force = false } = {}) {
     const source = vdocInvoices();
     if (!source) return Promise.resolve(null);
     const key = JSON.stringify([this.origin, source]);
     const last = this.invoiceRead;
-    if (last?.key === key && !this.changedSince(last.account)
-      && (!last.done || (!force && Date.now() - last.at < invoicesKeptMs(last.partial) && !this.otherUser(last.user)))) return last.data;
-    const entry = { key, at: Date.now(), account: this.accountNow(), data: null, done: false, partial: null, user: '' };
+    const account = this.accountNow();
+    if (last?.key === key && !this.changedSince(last.account) && isKnown(last.account) === isKnown(account)
+      && (!last.done || (!force && Date.now() - last.at < invoicesKeptMs(last.partial)))) return last.data;
+    const entry = { key, at: Date.now(), account, data: null, done: false, partial: null };
     entry.data = this.loadInvoices(source, entry, force).then((data) => {
-      Object.assign(entry, { done: true, partial: data.partial, user: data.user });
+      Object.assign(entry, { done: true, partial: data.partial });
       return data;
     }, (err) => {
       if (this.invoiceRead === entry) this.invoiceRead = null;
@@ -631,23 +659,31 @@ export class VdocService extends EventTarget {
     return this.invoiceData().then((data) => data?.pages ?? null);
   }
 
-  // Who a read is made for: VDoc's account and sign-in, and the person in Talentia.
-  accountNow() {
-    return { user: this.state.user, signOuts: this.signOuts, owner: this.owner().key };
+  get someoneKnown() {
+    return isKnown(this.accountNow());
   }
 
-  changedSince({ user, signOuts, owner }) {
+  // Who a read is made for: VDoc's name and Talentia's account, '' when not known, and what tells since whether that
+  // changed.
+  accountNow() {
+    const { user, owner } = this.who();
+    return { user, owner, changes: this.changes, signOuts: this.signOuts };
+  }
+
+  // Whether VDoc signed out, or somebody else was seen, since. A name or an account only known since is no change.
+  changedSince(account) {
     const now = this.accountNow();
-    return now.signOuts !== signOuts || (!!user && !!now.user && !samePerson(user, now.user)) || (!!owner && !!now.owner && owner !== now.owner);
+    return now.signOuts !== account.signOuts || now.changes !== account.changes;
   }
 
   async loadInvoices(source, entry, force) {
     const kept = !force && this.kept ? await this.kept.get().catch(() => null) : null;
+    const now = this.accountNow();
     const tied = kept && this.tie(kept);
     if (kept?.key === entry.key && Date.now() - kept.at < invoicesKeptMs(kept.partial) && Array.isArray(kept.pages)
-      && (tied === 'mine' || (tied === 'unknown' && !this.state.user && !this.owner().key))) {
-      entry.at = kept.at;
-      return { pages: new Map(kept.pages), rows: kept.rows || null, partial: kept.partial || null, at: kept.at, user: kept.user || '' };
+      && (tied === 'mine' || (tied === 'unknown' && !isKnown(now)))) {
+      Object.assign(entry, { at: kept.at, account: now });
+      return { pages: new Map(kept.pages), rows: kept.rows || null, partial: kept.partial || null, at: kept.at, account: now };
     }
     // Read again, once, when the account changes while it is read: what came is not the new one's.
     for (let tries = 0; ; tries++) {
@@ -655,27 +691,32 @@ export class VdocService extends EventTarget {
       entry.at = Date.now();
       const read = await this.readInvoices(source);
       if (!this.changedSince(entry.account)) return this.keepInvoices(source, entry, read);
-      if (tries) throw new TalentiaError(ErrorKind.PROTOCOL, 'The VDoc account changed while its invoice list was read.', { i18n: { key: 'err.vdocInvoices' } });
+      if (tries) throw accountChanged();
     }
   }
 
+  // Kept as the invoices of the person known when their read began. With nobody known then, whoever is known since may
+  // not be the one they were read for: kept as nobody's for the browser session only.
   async keepInvoices(source, { key, at, account }, { pages, rows, partial }) {
-    const user = this.state.user;
-    const owner = account.owner || this.owner().key;
+    const now = this.accountNow();
+    const [user, owner] = isKnown(account) ? [account.user || now.user, account.owner || now.owner] : ['', ''];
     if (this.kept) await this.kept.set({ key, at, user, owner, pages: [...pages], rows, partial }).catch(() => {});
     // A list that did not give all its rows never replaces what was read before.
-    if (rows && this.ledger && !partial) {
+    if (rows && this.ledger && !partial && isKnown(account)) {
       await this.ledger.update((saved) => {
+        // Checked again here: the account may have changed while this waited its turn.
+        if (this.changedSince(account)) return saved;
+        const table = this.paymentsTable(source);
         const tied = saved ? this.tie(saved) : 'unknown';
-        // Never mixed with another's, and nothing written over what can't be told apart yet.
-        if (tied === 'unsure') return saved;
+        // Never mixed with another's, and nothing written over what can't be told apart yet, nor over a later read.
+        if (tied === 'unsure' || (tied === 'mine' && saved.table === table && saved.readAt > at)) return saved;
         const base = tied === 'other' ? null : saved;
         const by = owner || base?.owner;
         const name = user || base?.user;
-        return { ...mergePayments(base, rows, at, this.paymentsTable(source)), ...(name ? { user: name } : {}), ...(by ? { owner: by } : {}) };
+        return { ...mergePayments(base, rows, at, table), ...(name ? { user: name } : {}), ...(by ? { owner: by } : {}) };
       }).catch(() => {});
     }
-    return { pages, rows, partial, at, user };
+    return { pages, rows, partial, at, account };
   }
 
   // A table that gives fewer rows than it has is read once more, after a moment and in its turn; the fuller answer is
@@ -705,18 +746,16 @@ export class VdocService extends EventTarget {
     return JSON.stringify([this.origin, scope, table]);
   }
 
-  // Both accounts known and different: a browser profile can be shared.
-  otherUser(user) {
-    return !!user && !!this.state.user && !samePerson(user, this.state.user);
-  }
-
   // How invoices saved with VDoc's `user` and Talentia's `owner` relate to the person using PO Boost now: 'mine',
-  // 'other', 'unsure' (can't be told yet) or 'unknown' (saved with neither, by 1.98 or 1.99). A browser profile can be
-  // shared.
+  // 'other' (one of the two is another's, whatever the other says), 'unsure' (can't be told yet) or 'unknown' (saved
+  // with neither, by 1.98 or 1.99). A browser profile can be shared. Those saved with neither are not shown by
+  // themselves, only with a read that works; they are then assumed to be of the person who reads, and kept as theirs:
+  // nothing can prove it, and VDoc no longer gives their older years.
   tie(saved) {
-    const { key, name } = this.owner();
-    if (this.state.user && saved?.user) return samePerson(saved.user, this.state.user) ? 'mine' : 'other';
-    if (saved?.owner && key) return saved.owner === key ? 'mine' : 'other';
+    const { user, owner, name } = this.who();
+    if (saved?.owner && owner && saved.owner !== owner) return 'other';
+    if (saved?.user && user) return samePerson(saved.user, user) ? 'mine' : 'other';
+    if (saved?.owner && owner) return 'mine';
     if (saved?.user) return samePerson(saved.user, name) ? 'mine' : 'unsure';
     return saved?.owner ? 'unsure' : 'unknown';
   }
@@ -738,21 +777,30 @@ export class VdocService extends EventTarget {
 
   // The invoices with their payment (1.98), read now unless read in the last INVOICES_MS (`force`: read now):
   //   { status: 'ok', readAt, rows, partial? } | { status: 'signed_out' | 'unavailable' | 'error' | 'disabled', message?, i18n? }
-  // `partial` ({ got, total }): the table did not give all its rows.
+  // `partial` ({ got, total }): the table did not give all its rows. `known`: read for a person known when it began.
   async readPayments({ force = false } = {}) {
     const source = vdocInvoices();
     if (!source?.payments || !this.canRead) return { status: 'disabled' };
     let data;
+    let saved;
     try {
-      data = await this.invoiceData({ force });
-      if (!data?.rows) throw new TalentiaError(ErrorKind.PROTOCOL, 'VDoc’s invoice list lacks the payment columns.', { i18n: { key: 'err.vdocPayments' } });
+      // Checked last, once everything was waited for: read again, once, when the account changed since the read began.
+      for (let tries = 0; ; tries++) {
+        data = await this.invoiceData({ force: force || tries > 0 });
+        if (!data?.rows) throw new TalentiaError(ErrorKind.PROTOCOL, 'VDoc’s invoice list lacks the payment columns.', { i18n: { key: 'err.vdocPayments' } });
+        saved = await this.savedTable();
+        if (!this.changedSince(data.account)) break;
+        if (tries) throw accountChanged();
+      }
     } catch (err) {
       return this.failure(err);
     }
-    const saved = await this.savedTable();
+    const known = isKnown(data.account);
     const tied = saved && this.tie(saved);
+    // Read later by another tab.
+    if (tied === 'mine' && saved.readAt > data.at) return { status: 'ok', known, readAt: saved.readAt, rows: savedRows(saved) };
     const merged = mergePayments(tied === 'mine' || tied === 'unknown' ? saved : null, data.rows, data.at, this.paymentsTable(source), { partial: !!data.partial });
-    return { status: 'ok', readAt: merged.readAt, rows: savedRows(merged), ...(data.partial ? { partial: data.partial } : {}) };
+    return { status: 'ok', known, readAt: merged.readAt, rows: savedRows(merged), ...(data.partial ? { partial: data.partial } : {}) };
   }
 
   invoiceUrl(path) {

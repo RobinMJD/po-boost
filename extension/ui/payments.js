@@ -97,6 +97,12 @@ export function createPayments(ctx, onChange) {
     if (mine !== run) return;
     if (res.status === 'ok') {
       set(res);
+      if (res.known) return;
+      // Read before anyone was known, so kept for nobody: read again for the person Talentia names, once it does.
+      await talentiaKnown(ctx.service);
+      if (mine !== run || !ctx.vdoc.someoneKnown) return;
+      const again = await ctx.vdoc.readPayments();
+      if (mine === run && again.status === 'ok') set(again);
       return;
     }
     // Looked up again: the saved ones are shown only when they are known to be this user's, which may be told since.
