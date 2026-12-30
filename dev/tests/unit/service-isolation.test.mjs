@@ -374,6 +374,7 @@ describe('another person signed in while something is on its way to a service (1
       get: async (keys) => structuredClone(keys == null ? kept : Object.fromEntries([keys].flat().filter((k) => kept[k] !== undefined).map((k) => [k, kept[k]]))),
       set: async (items) => { Object.assign(kept, structuredClone(items)); },
       clear: async () => { for (const key of Object.keys(kept)) delete kept[key]; },
+      remove: async (keys) => { for (const key of [keys].flat()) delete kept[key]; },
     };
     const page = await pageScript(A, (url, init) => {
       if (url.endsWith('/manifest')) return { status: 200, body: JSON.stringify(MANIFEST) };
@@ -428,6 +429,43 @@ describe('another person signed in while something is on its way to a service (1
       if (own) assert.deepEqual(Object.keys(b.kept), ['dataGeneration'], 'nothing written back');
       await b.done();
     }
+  });
+
+  it('"Delete all data", at any moment of it, even where no data had a generation yet: the page script posts nothing', async () => {
+    const post = { method: 'POST', path: '/api/po-boost/receipts', body: { json: {} }, post: { antiforgery: { path: '/api/antiforgery', header: 'X-XSRF-TOKEN', field: 'token' }, headers: {} } };
+    // `pause`: where the reset waits while the page script goes on: before it removes, once it has, or before it ends.
+    for (const pause of [null, 'removing', 'removed', 'ending']) {
+      const kept = { settings: { lang: 'fr' } };
+      let there;
+      let goOn;
+      const paused = new Promise((resolve) => { there = resolve; });
+      const held = new Promise((resolve) => { goOn = resolve; });
+      const at = (step) => { if (step === pause) { there(); return held; } return null; };
+      let sets = 0;
+      const local = {
+        get: async (keys) => structuredClone(keys == null ? kept : Object.fromEntries([keys].flat().filter((k) => k in kept).map((k) => [k, kept[k]]))),
+        set: async (items) => { sets += 1; if (sets === 2) await at('ending'); Object.assign(kept, structuredClone(items)); },
+        remove: async (keys) => { await at('removing'); for (const key of [keys].flat()) delete kept[key]; },
+      };
+      globalThis.chrome = { storage: { local, session: { clear: async () => { await at('removed'); } } } };
+      await store.adoptGeneration();
+      let reset = null;
+      const page = await pageScript(A, async (url) => {
+        if (pause && url.endsWith('/api/antiforgery')) {
+          reset = store.resetAll();
+          await paused;
+        }
+        return { status: 200, body: '{"token":"t0k"}' };
+      }, { local });
+      const answer = await page.send({ kind: 'svc-fetch', origin: A, req: post, data: null, lock: null });
+      assert.deepEqual([page.fetched.map((f) => f.method || 'GET'), answer.locked === true], pause ? [['GET'], true] : [['GET', 'POST'], false], pause || 'no reset');
+      goOn();
+      await reset;
+      if (pause) assert.deepEqual(Object.keys(kept), ['dataGeneration']);
+    }
+    globalThis.chrome = { storage: { local: { get: async () => ({}) } } };
+    await store.adoptGeneration();
+    delete globalThis.chrome;
   });
 
   it('the page script sends nothing once the lock changed, even lifted, or when it cannot be read', async () => {

@@ -1,6 +1,4 @@
 // chrome.storage.local wrapper. All PO Boost data stays in the browser profile.
-import { LEDGER_KEY } from './receipt-ledger.js';
-import { MARKS_KEY } from './talentia/session-mark.js';
 import { compactLedger } from './ledger.js';
 import { compactReceiptMonths } from './receipt-months.js';
 import { compactPoUnits } from './po-units.js';
@@ -223,7 +221,7 @@ let adopted;
 // Talentia, and the draft being typed, are still written (FINISHING), for its owner.
 let adoptedLock;
 // This page's own reset: it keeps the mark of what it had read, so nothing it began before writes or leaves; it reloads.
-let ownReset;
+let ownReset = [];
 const FINISHING = new Set([KEYS.journals, KEYS.history, KEYS.receipts, KEYS.closeJournal, KEYS.attachmentChecks, KEYS.linkPending, KEYS.attributeWaiting,
   KEYS.serviceOutbox, KEYS.drafts, KEYS.activeDraft]);
 export class StaleDataError extends Error {
@@ -285,7 +283,7 @@ export const isLock = (changes) => {
 export const alone = (fn) => withLock('po-boost-data', () => fn(area()), { mode: 'exclusive' });
 
 // Whether `changes` (onChange()) are a reset made elsewhere: this tab's data is then no longer what is stored.
-export const isReset = (changes) => !!changes?.[GENERATION] && ![adopted, ownReset].includes(changes[GENERATION].newValue ?? null);
+export const isReset = (changes) => !!changes?.[GENERATION] && ![adopted, ...ownReset].includes(changes[GENERATION].newValue ?? null);
 
 function guarded(fn, keys = []) {
   return withLock('po-boost-data', async () => {
@@ -326,6 +324,7 @@ export function update(key, fn, fallback) {
 // holds two of them, so callers never wait on each other), saved in one storage call: all of it is written or none.
 // `fn(values)` gets the current value of every key and returns those to change; a key it returns unchanged (same
 // object) is not written; a key not asked for is an error (nothing is written). Resolves to the values written.
+// GENERATION may be asked for, to be compared with what `fn` returns: it is only read.
 export function updateMany(keys, fn) {
   const locked = [...new Set(keys)].sort();
   const run = () => guarded(async () => {
@@ -343,7 +342,7 @@ export function updateMany(keys, fn) {
       await writeLedger(Object.prototype.hasOwnProperty.call(changes, KEYS.ledger) ? changes[KEYS.ledger] : ledger.value, ledger, others);
     } else if (Object.keys(others).length) await area().set(others);
     return changes;
-  }, locked);
+  }, locked.filter((key) => key !== GENERATION));
   return locked.reduceRight((inner, key) => () => withLock(`po-boost-store-${key}`, inner), run)();
 }
 
@@ -410,25 +409,29 @@ const withoutSends = (fn, busy = isUploading) => withLock('po-boost-send', async
 const writesElsewhere = heldAmong(TALENTIA_LOCKS.slice(1));
 
 // Only the data this page shows (1.100): never what another person began with since, while the question was open.
+// Its generation changes first, and again once nothing is left. The page script of the Talentia tab reads it without this
+// lock (service/page.js): work begun before finds another one at every moment. A page opened in between held some of what
+// goes: it is told of the reset by the second.
 export function resetAll() {
-  const generation = globalThis.crypto.randomUUID();
+  const [first, last] = [globalThis.crypto.randomUUID(), globalThis.crypto.randomUUID()];
   return withoutSends(() => withLock('po-boost-data', async () => {
     if (!(await stillOurs())) throw new StaleDataError();
-    await area().clear();
-    // The demo's receipt pages are in its own page storage (lib/demo/engine.js): this browser's are the user's (1.64.1).
-    if (areaName !== 'memory') {
-      try {
-        globalThis.localStorage?.removeItem(LEDGER_KEY);
-        globalThis.localStorage?.removeItem(MARKS_KEY);
-      } catch { /* unavailable: nothing kept there */ }
-    }
+    ownReset = [first, last];
+    await area().set({ [GENERATION]: first });
+    const gone = Object.keys(await area().get(null)).filter((key) => key !== GENERATION);
+    if (gone.length) await area().remove(gone);
     // The choices pages remember (1.66, lib/prefs-memory.js: the demo's in its page).
     forgetAllPrefs();
-    // What a demo kept for the browser session goes too, in the demo or after it (1.64.4).
-    await forgetDemoSession();
-    await globalThis.chrome?.storage?.session?.remove(VDOC_INVOICES_KEPT).catch(() => {});
-    ownReset = generation;
-    await area().set({ [GENERATION]: generation });
+    // The demo's data lives in its page: this browser's page storage and session are the user's own (the receipt pages
+    // left open in Talentia, 1.64.1); only what a demo kept for the browser session goes (1.64.4).
+    if (areaName === 'memory') await forgetDemoSession();
+    else {
+      try {
+        globalThis.localStorage?.clear();
+      } catch { /* unavailable: nothing kept there */ }
+      await globalThis.chrome?.storage?.session?.clear?.().catch(() => {});
+    }
+    await area().set({ [GENERATION]: last });
   }, { mode: 'exclusive' }));
 }
 

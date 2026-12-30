@@ -241,6 +241,32 @@ describe('starting afresh', () => {
     assert.equal(data[KEYS.dataOwner].vdocName, undefined);
   });
 
+  it('the draft a closed tab left, waiting behind another tab\'s write while the data goes, is not written back; only locked, it is', async () => {
+    for (const [what, meanwhile, saved] of [
+      ['start fresh', async () => { await told('ben', true); await startFresh((await store.readMark()).lock); }, false],
+      ['"Delete all data"', () => store.resetAll(), false],
+      ['the lock alone', () => told('ben', true), true],
+    ]) {
+      data = { ...LIST, [KEYS.dataOwner]: ADA, dataGeneration: 'g0' };
+      await store.adoptGeneration();
+      let release;
+      let other;
+      await new Promise((held) => {
+        other = navigator.locks.request(`po-boost-store-${KEYS.activeDraft}`, () => { held(); return new Promise((resolve) => { release = resolve; }); });
+      });
+      const left = { draft: { id: 'd_1', description: 'Ada\'s', updatedAt: 1 }, seen: null, typed: true, spare: 'd_2' };
+      // The background's worker, which adopted nothing.
+      const worker = await import('../../../extension/lib/store.js?worker');
+      const saving = saveLeft(worker, left, 'g0');
+      await new Promise((resolve) => { setTimeout(resolve, 10); });
+      await meanwhile();
+      release();
+      await Promise.all([other, saving]);
+      assert.equal(!!data[KEYS.drafts]?.d_1, saved, what);
+      assert.equal('dataGeneration' in data, true);
+    }
+  });
+
   it('refused, nothing deleted, while something sent has no known outcome, or once the owner is back', async () => {
     const UNKNOWN = {
       [KEYS.journals]: { d_1: { phase: 'header_sending' } },

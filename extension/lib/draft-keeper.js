@@ -24,8 +24,9 @@ const changes = (now, out) => (out.as === 'theirs' ? {}
 // writes do not outlive it. `generation`: the data it read (lib/store.js); deleted since, its draft goes with it.
 export async function saveLeft(store, left, generation) {
   if (typeof left?.draft?.id !== 'string' || typeof left.spare !== 'string') return;
-  if (generation !== undefined && (await store.get(store.GENERATION, null)) !== generation) return;
-  await store.updateMany(KEPT, (now) => changes(now, outcome(now[KEYS.drafts]?.[left.draft.id], left)));
+  // Compared as the draft is written, not before: this may have waited behind another tab's write.
+  await store.updateMany([...KEPT, store.GENERATION], (now) => (generation !== undefined && (now[store.GENERATION] ?? null) !== generation ? {}
+    : changes(now, outcome(now[KEYS.drafts]?.[left.draft.id], left))));
 }
 
 // `current()` / `replace(draft)`: the draft being edited in this tab. `onMoved(from, draft, { gone })`: what was typed here

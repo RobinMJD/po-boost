@@ -1070,13 +1070,6 @@ export function renderSettings(ctx, root) {
     await letGoUnused();
     // Nor the reminder's permission to notify (1.66): its setting is gone (the demo's: the user's own stays).
     await letNotifyGo();
-    // The menu's state too (this browser's page storage for PO Boost): nothing is left. Not in the demo, whose data lives
-    // in the page: that storage holds the user's own (the receipt pages left open in Talentia, 1.64.1).
-    if (store.areaInUse() !== 'memory') {
-      try {
-        localStorage.clear();
-      } catch { /* no page storage */ }
-    }
     if (linkLeft) await confirmDialog({ title: t('st.linkLeftTitle'), text: t('st.linkLeft'), cancelLabel: null });
     ctx.draft = null; // nothing of it left to save as the page goes
     location.reload();

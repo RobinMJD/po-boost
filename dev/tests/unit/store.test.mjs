@@ -15,8 +15,6 @@ function memoryArea() {
 const area = memoryArea();
 globalThis.chrome = { storage: { local: area } };
 const store = await import('../../../extension/lib/store.js');
-const { LEDGER_KEY } = await import('../../../extension/lib/receipt-ledger.js');
-const { MARKS_KEY } = await import('../../../extension/lib/talentia/session-mark.js');
 const { PREFS_KEY, usePrefsStorage } = await import('../../../extension/lib/prefs-memory.js');
 
 const DAY = 24 * 3600 * 1000;
@@ -51,14 +49,34 @@ describe('store', () => {
     assert.deepEqual((await area.get('settings')).settings, { lang: 'en' });
   });
 
-  it('forgets what a demo kept for the browser session too (1.64.4)', async () => {
+  it('a page opened while "Delete all data" is under way is told of it; the one that asked is not', async () => {
+    await store.adoptGeneration();
+    const told = [];
+    const set = area.set;
+    area.set = async (values) => { await set(values); told.push(values.dataGeneration); };
+    try {
+      await store.resetAll();
+    } finally {
+      area.set = set;
+    }
+    assert.equal(new Set(told).size, 2);
+    const between = await import('../../../extension/lib/store.js?opened-during-a-reset');
+    await area.set({ dataGeneration: told[0] });
+    await between.adoptGeneration();
+    const event = (generation) => ({ dataGeneration: { newValue: generation } });
+    assert.deepEqual(told.map((generation) => [store.isReset(event(generation)), between.isReset(event(generation))]), [[false, false], [false, true]]);
+    await area.set({ dataGeneration: told[1] });
+    await assert.rejects(between.set(store.KEYS.settings, { lang: 'fr' }), between.StaleDataError);
+  });
+
+  it('forgets what is kept for the browser session too, a demo\'s included (1.64.4)', async () => {
     const session = memoryArea();
     await session.set({ 'demo.settings': { lang: 'fr', view: 'simple' }, 'demo.other': 1, unrelated: true });
     globalThis.chrome.storage.session = session;
     try {
       await store.adoptGeneration();
       await store.resetAll();
-      assert.deepEqual(await session.get(null), { unrelated: true });
+      assert.deepEqual(await session.get(null), {}, 'and everything else kept for it (1.100)');
     } finally {
       delete globalThis.chrome.storage.session;
     }
@@ -124,14 +142,15 @@ describe('store', () => {
 describe('store: the demo', () => {
   it('deletes its own data only: this browser\'s receipt pages stay (1.64.1); what it kept for the session goes (1.64.4)', async () => {
     const removed = [];
-    globalThis.localStorage = { removeItem: (key) => removed.push(key) };
+    globalThis.localStorage = { removeItem: (key) => removed.push(key), clear: () => removed.push('all') };
     const session = memoryArea();
     globalThis.chrome.storage.session = session;
     try {
       await store.adoptGeneration();
       await store.resetAll();
-      assert.deepEqual(removed, [LEDGER_KEY, MARKS_KEY, PREFS_KEY], 'the user\'s own reset, the choices remembered too (1.66)');
+      assert.deepEqual(removed, [PREFS_KEY, 'all'], 'the user\'s own reset, the choices remembered too (1.66)');
       removed.length = 0;
+      await session.set({ vdocInvoices: { rows: [] } });
       // The demo's remembered choices are in its page (app.js usePrefsStorage).
       const page = [];
       usePrefsStorage({ getItem: () => null, setItem() {}, removeItem: (key) => page.push(key) });
@@ -140,11 +159,11 @@ describe('store: the demo', () => {
       await store.adoptGeneration();
       await store.set(store.KEYS.settings, { lang: 'en', view: 'advanced' });
       await new Promise((resolve) => setTimeout(resolve, 0));
-      assert.deepEqual(await session.get(null), { 'demo.settings': { lang: 'en', view: 'advanced' } }, 'kept for the next start of the demo');
+      assert.deepEqual(await session.get(null), { vdocInvoices: { rows: [] }, 'demo.settings': { lang: 'en', view: 'advanced' } }, 'kept for the next start of the demo');
       await store.resetAll();
       assert.deepEqual([removed, page], [[], [PREFS_KEY]], 'the demo\'s reset');
       assert.deepEqual(Object.keys(await store.getAll()), ['dataGeneration']);
-      assert.deepEqual(await session.get(null), {}, 'its next start starts afresh');
+      assert.deepEqual(await session.get(null), { vdocInvoices: { rows: [] } }, 'its next start starts afresh; the user\'s own stays');
     } finally {
       usePrefsStorage(null);
       delete globalThis.localStorage;
