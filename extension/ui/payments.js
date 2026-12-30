@@ -64,26 +64,32 @@ export function coverageText({ rows, readAt }) {
   return t('pay.coverage.each', { list: years.map((year, i) => t('pay.coverage.year', { year, at: each[i] })).join('; ') });
 }
 
-// Resolves once Talentia says who the user is, or that it won't.
-function talentiaKnown(service) {
+// Resolves once Talentia says who the user is, or that it won't, or `signal` ends the wait.
+function talentiaKnown(service, signal) {
   return new Promise((resolve) => {
-    const settled = () => !!service?.state?.requester || !['idle', 'connecting'].includes(service?.state?.status);
+    const settled = () => signal.aborted || !!service?.state?.requester || !['idle', 'connecting'].includes(service?.state?.status);
     if (!service?.addEventListener || settled()) return resolve();
-    const onState = () => {
+    const check = () => {
       if (!settled()) return;
-      service.removeEventListener('state', onState);
+      service.removeEventListener('state', check);
+      signal.removeEventListener('abort', check);
       resolve();
     };
-    service.addEventListener('state', onState);
+    service.addEventListener('state', check);
+    signal.addEventListener('abort', check);
   });
 }
 
 // The invoices for one page: what was read before at once, then VDoc's table (its kept copy when recent; `force` reads
 // it again). `onChange(state)`: { status: 'reading' | 'ok' | 'signed_out' | …, rows, readAt }. When Talentia or VDoc names
-// another person, what was shown goes at once and is read again for them (1.100), until `stop()`.
+// another person, what was shown goes at once and is read again for them (1.100). After `stop()`, nothing is read nor told,
+// even by a sign-in that ends later.
 export function createPayments(ctx, onChange) {
   let state = { status: 'reading', rows: null, readAt: null };
   let run = 0;
+  let stopped = false;
+  // The load under way: a newer one, or `stop()`, ends its wait.
+  let loading = null;
   let person = ctx.vdoc.personChanges;
   const set = (next) => {
     state = next;
@@ -100,7 +106,11 @@ export function createPayments(ctx, onChange) {
     return !!now;
   }
   async function load({ force = false } = {}) {
+    if (stopped) return;
     const mine = ++run;
+    loading?.abort();
+    loading = new AbortController();
+    const { signal } = loading;
     person = ctx.vdoc.personChanges;
     const saved = await ctx.vdoc.savedPayments();
     if (mine !== run) return;
@@ -111,7 +121,7 @@ export function createPayments(ctx, onChange) {
       set(res);
       if (res.known) return;
       // Read before anyone was known, so kept for nobody: read again for the person Talentia names, once it does.
-      await talentiaKnown(ctx.service);
+      await talentiaKnown(ctx.service, signal);
       if (mine !== run || !ctx.vdoc.someoneKnown) return;
       const again = await ctx.vdoc.readPayments();
       if (mine !== run) return;
@@ -120,7 +130,8 @@ export function createPayments(ctx, onChange) {
       return;
     }
     if (await showFailed(mine, res)) return;
-    await talentiaKnown(ctx.service);
+    await talentiaKnown(ctx.service, signal);
+    if (mine !== run) return;
     const later = await ctx.vdoc.savedPayments();
     if (mine === run && later) set({ ...failedOf(res), ...rowsOf(later) });
   }
@@ -140,7 +151,9 @@ export function createPayments(ctx, onChange) {
     load,
     connect,
     stop() {
+      stopped = true;
       run += 1;
+      loading?.abort();
       for (const [from, type] of told) from?.removeEventListener?.(type, onPerson);
     },
   };

@@ -987,6 +987,62 @@ describe('VdocService', () => {
     }
   });
 
+  // One invoices page over a VDoc that answers `res`, waiting for a Talentia that has not said who is there.
+  function waitingPage(res, more = {}) {
+    const talentia = Object.assign(new EventTarget(), { state: { status: 'connecting' } });
+    const live = { listeners: 0, reads: 0 };
+    for (const [method, n] of [['addEventListener', 1], ['removeEventListener', -1]]) {
+      const own = talentia[method].bind(talentia);
+      talentia[method] = (...args) => {
+        live.listeners += n;
+        own(...args);
+      };
+    }
+    const vdoc = Object.assign(new EventTarget(), {
+      personChanges: 0, someoneKnown: false, savedPayments: async () => null,
+      readPayments: async () => {
+        live.reads += 1;
+        return res;
+      },
+    });
+    const shown = [];
+    const page = createPayments({ vdoc, service: talentia, ...more }, ({ status }) => shown.push(status));
+    const settle = () => new Promise((resolve) => { setTimeout(resolve, 5); });
+    return { talentia, vdoc, live, page, shown, settle };
+  }
+
+  it('closing an invoices page, or reading it again, ends the wait for Talentia of the load before (1.100)', async () => {
+    for (const res of [{ status: 'ok', rows: [], known: false }, { status: 'signed_out' }]) {
+      const { talentia, vdoc, live, page, shown, settle } = waitingPage(res);
+      const usual = live.listeners;
+      const first = page.load();
+      await settle();
+      assert.equal(live.listeners, usual + 1);
+      const second = page.load();
+      await settle();
+      assert.equal(live.listeners, usual + 1, 'only the newer load waits');
+      page.stop();
+      assert.equal(live.listeners, 0);
+      await Promise.all([first, second]);
+      const before = [shown.length, live.reads];
+      vdoc.someoneKnown = true;
+      talentia.state = { status: 'connected', requester: 'ADA' };
+      talentia.dispatchEvent(new Event('state'));
+      await settle();
+      assert.deepEqual([shown.length, live.reads], before);
+    }
+  });
+
+  it('a sign-in to VDoc that ends after its invoices page was closed reads and shows nothing (1.100)', async () => {
+    const signIn = deferred();
+    const { live, page, shown } = waitingPage({ status: 'signed_out' }, { vdocConnect: {}, connectVdoc: () => signIn.wait });
+    const connecting = page.connect();
+    page.stop();
+    signIn.finish(true);
+    await connecting;
+    assert.deepEqual([live.reads, shown], [0, []]);
+  });
+
   // A fetch that answers after a moment (or as `answer` says), noting what was asked at the same time.
   function slowFetch(answer = async () => null) {
     const inner = createCookieFetch().fetch;
