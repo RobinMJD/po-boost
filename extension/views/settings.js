@@ -1084,10 +1084,10 @@ export function renderSettings(ctx, root) {
   // True when the link and key may still be in the browser's sync.
   async function removeSyncedLink() {
     if (!globalThis.chrome?.runtime?.sendMessage) return false;
+    // Read first: the background turns sync off before anything else, and may then not answer.
+    const before = (await globalThis.chrome.storage.local.get(SYNC_KEYS.state).catch(() => ({})))[SYNC_KEYS.state];
     const r = await globalThis.chrome.runtime.sendMessage({ kind: 'profile-sync', op: 'reset' }).catch(() => null);
-    if (r?.result) return !!r.result.left;
-    const stored = await globalThis.chrome.storage.local.get(SYNC_KEYS.state).catch(() => ({}));
-    return !!stored[SYNC_KEYS.state]?.link;
+    return r?.result ? !!r.result.left : before?.on === true || !!before?.link;
   }
 
   ctx.onSessionChange = () => {

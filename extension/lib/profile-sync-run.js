@@ -566,20 +566,23 @@ export function createProfileSync({
     }, { wait: true });
   }
   // "Delete all data" (views/settings.js), before the local data goes: this computer's link and key taken out, tried
-  // twice, and sync off so that nothing writes them again. `left`: they may still be in the browser's sync.
+  // twice, and sync off so that nothing writes them again. `left`: they may still be in the browser's sync, as last seen
+  // there; when it could not be read, whenever sync was on here or its link not known to be taken out.
   async function removeForReset() {
     return withLock(async () => {
       const state = await readState();
       // Off and not to be turned on again by the settings check of this very moment: the data is about to go.
       if (state.on) await saveState(() => ({ on: false, choice: false, linkChoice: false }));
       await schedule({ on: false });
+      let left = state.on || !!state.link;
       for (let tries = 0; tries < 2; tries++) {
         try {
-          if (ownLink(await linkFrom(), state)) await sync.remove(LINK_KEY);
+          left = ownLink(await linkFrom(), state);
+          if (left) await sync.remove(LINK_KEY);
           return { left: false };
         } catch { /* once more */ }
       }
-      return { left: !!state.link };
+      return { left };
     }, { wait: true });
   }
   function onLocalChanged(changes) {

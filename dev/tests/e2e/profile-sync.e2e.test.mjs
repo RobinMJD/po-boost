@@ -84,19 +84,48 @@ test('off by default; turned on, synced; another computer\'s change brought by S
   // Delete all data while the browser's sync refuses to remove this computer's link: tried, then said.
   await app.evaluate(async () => {
     const { profileSync } = await chrome.storage.local.get('profileSync');
-    await chrome.storage.local.set({ profileSync: { ...profileSync, link: { mine: 'x', seen: 'x' } } });
+    await chrome.storage.local.set({ profileSync: { ...profileSync, link: null } });
     await chrome.storage.sync.set({ 'pbSync.link': { v: 1, url: 'https://settings.example.test/po-boost.json', by: profileSync.deviceId } });
   });
   await app.context().serviceWorkers()[0].evaluate(() => { chrome.storage.sync.remove = async () => { throw new Error('offline'); }; });
   await app.getByTestId('data-reset').click();
   await app.getByRole('dialog').getByRole('button', { name: 'Delete all PO Boost data' }).click();
-  const left = app.getByRole('dialog', { name: 'Link and key still in sync' });
+  const left = app.getByRole('dialog', { name: 'Link and key may still be in sync' });
   await left.waitFor({ timeout: 20000 });
-  assert.match(await left.innerText(), /could not be removed/);
+  assert.match(await left.innerText(), /may still be in your browser's sync/);
   if (process.env.SHOT_DIR) await app.screenshot({ path: `${process.env.SHOT_DIR}/reset-link-left.png` });
   assert.equal(await left.getByTestId('confirm-cancel').count(), 0);
   await Promise.all([app.waitForEvent('load'), left.getByRole('button', { name: 'OK' }).click()]);
   assert.equal(await app.evaluate(async () => (await chrome.storage.local.get('settings')).settings?.csvSeparator), undefined, 'the data gone');
+
+  // The background turns sync off, then gives no answer: said too when sync was on here, not when it never was.
+  const resetUnanswered = async (profileSync) => {
+    await app.getByTestId('welcome-advanced').click();
+    await app.goto(`chrome-extension://${extId}/app.html#settings?tab=data`);
+    await app.getByTestId('data-reset').waitFor();
+    await app.evaluate(async (state) => {
+      if (state) await chrome.storage.local.set({ profileSync: state });
+      else await chrome.storage.local.remove('profileSync');
+      await chrome.storage.local.set({ settings: { csvSeparator: ';' } });
+      const { runtime } = chrome;
+      const send = runtime.sendMessage.bind(runtime);
+      runtime.sendMessage = async (msg, ...rest) => {
+        if (msg?.op !== 'reset') return send(msg, ...rest);
+        if (state) await chrome.storage.local.set({ profileSync: { ...state, on: false } });
+        throw new Error('no answer');
+      };
+    }, profileSync);
+    await app.getByTestId('data-reset').click();
+    const loaded = app.waitForEvent('load');
+    await app.getByRole('dialog').getByRole('button', { name: 'Delete all PO Boost data' }).click();
+    return loaded;
+  };
+  const loaded = resetUnanswered({ on: true, deviceId: 'this-computer', link: null });
+  await left.waitFor({ timeout: 20000 });
+  await left.getByRole('button', { name: 'OK' }).click();
+  await loaded;
+  await resetUnanswered(null);
+  assert.equal(await app.evaluate(async () => (await chrome.storage.local.get('settings')).settings?.csvSeparator), undefined, 'the data gone, nothing to say');
   assert.deepEqual(scriptErrors, []);
 });
 

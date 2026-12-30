@@ -996,6 +996,49 @@ describe('sync: the link and key, on approved work accounts (1.99)', () => {
     assert.ok(linkOf(sync), 'another computer\'s stays');
   });
 
+  it('"Delete all data" says the link and key may be left from what the browser\'s sync holds (1.100)', async () => {
+    const setUp = async ({ turnedOn = true } = {}) => {
+      const sync = fakeSync();
+      const user = who();
+      const a = computer(sync, settings(), clockOf(), 'A', null, { account: user.account, locks: fakeLocks() });
+      if (turnedOn) await on(a);
+      return { sync, a };
+    };
+    const offline = async () => { throw new Error('offline'); };
+    const forget = (a) => { a.local.data[SYNC_KEYS.state] = { ...a.local.data[SYNC_KEYS.state], link: null }; };
+
+    // Written there, the worker stopped before it was noted here.
+    let { sync, a } = await setUp();
+    forget(a);
+    sync.remove = offline;
+    assert.deepEqual(await a.ps.removeForReset(), { left: true });
+    assert.ok(linkOf(sync));
+
+    // Seen, then neither removed nor read again.
+    ({ sync, a } = await setUp());
+    forget(a);
+    const { get } = sync;
+    sync.remove = async () => { sync.get = offline; return offline(); };
+    assert.deepEqual(await a.ps.removeForReset(), { left: true });
+    sync.get = get;
+
+    // Another computer's, which could not have been removed: nothing of this one's is left.
+    ({ sync, a } = await setUp());
+    await sync.set({ [LINK_KEY]: { ...linkOf(sync), by: 'another' } });
+    sync.remove = offline;
+    assert.deepEqual(await a.ps.removeForReset(), { left: false });
+
+    // Not readable: it may be there when sync was on here, never when it was not.
+    ({ sync, a } = await setUp());
+    forget(a);
+    sync.get = offline;
+    assert.deepEqual(await a.ps.removeForReset(), { left: true });
+    ({ sync, a } = await setUp({ turnedOn: false }));
+    sync.get = offline;
+    sync.remove = offline;
+    assert.deepEqual(await a.ps.removeForReset(), { left: false });
+  });
+
   it('turned off, or the copy deleted: the link and key go too', async () => {
     const sync = fakeSync();
     const user = who();
