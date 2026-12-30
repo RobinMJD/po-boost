@@ -204,7 +204,9 @@ export class VdocService extends EventTarget {
     const { user } = this.state;
     if (!user) return 'unknown';
     const { known, names = [], vdocName = '' } = this.owner();
-    if ([vdocName, ...names, this.savedName].some((name) => samePerson(name, user))) return 'mine';
+    // Their name in VDoc, once known, is the only one: another account may carry the one Talentia gives them. That one, or
+    // the saved invoices', only finds it the first time; a changed name is said to be theirs (thatIsMe).
+    if ((vdocName ? [vdocName] : [...names, this.savedName]).some((name) => samePerson(name, user))) return 'mine';
     return known ? 'other' : 'unknown';
   }
 

@@ -599,6 +599,10 @@ describe('VdocService', () => {
       ['Bob SAMPLE', ada, 'Ada EXAMPLE', theirs([5])],
       ['Bob SAMPLE', ada, '', theirs([5])],
       ['Bob SAMPLE', { ...ada, vdocName: 'Ada EXAMPLE' }, undefined, { ...theirs(null), name: 'Ada EXAMPLE' }],
+      // Another account with the name Talentia gives the owner, or that of the saved invoices: theirs is the confirmed one.
+      ['Ada EXAMPLE', { ...ada, vdocName: 'Ada VDOC' }, undefined, { ...theirs(null), name: 'Ada VDOC' }],
+      ['Ada EXAMPLE', { ...ada, vdocName: 'Ada VDOC' }, 'Ada EXAMPLE', { ...theirs([5]), name: 'Ada VDOC' }],
+      ['Ada VDOC', { ...ada, vdocName: 'Ada VDOC' }, undefined, mine('Ada VDOC', [100])],
       ['', ada, 'Ada EXAMPLE', alone([5])],
       ['', ada, undefined, alone(null)],
       // Talentia has not answered yet, or the person has no access to POs: nobody to save them for.

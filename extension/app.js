@@ -727,19 +727,15 @@ chrome.tabs.onUpdated.addListener((tabId, info, tab) => ctx.signInFlow.onTabUpda
 chrome.tabs.onRemoved.addListener((tabId) => ctx.signInFlow.onTabRemoved(tabId));
 
 // ---------- VDoc (approvals) ----------
-// The person whose data this browser keeps (lib/data-owner.js), as VDoc's own sign-in is compared to: Talentia's names
-// for them, and theirs in VDoc once confirmed. Told from Talentia only once it answered: its name may say VDoc's is theirs.
+// The person whose data this browser keeps (lib/data-owner.js), as VDoc's own sign-in is compared to: Talentia's name for
+// them, and theirs in VDoc once confirmed.
 let dataOwner = null;
 const ownerChanged = (value) => { dataOwner = personId(value?.userId) && value.origin === CONFIG.baseUrl ? value : null; };
 const ownerRead = DEMO ? null : store.get(store.KEYS.dataOwner, null).then(ownerChanged);
 const vdocOwner = () => {
-  const { status, requesterLabel } = ctx.service.state;
-  if (DEMO) return { known: false, names: [requesterLabel], vdocName: '' };
+  if (DEMO) return { known: false, names: [ctx.service.state.requesterLabel], vdocName: '' };
   if (!dataOwner) return { known: false, names: [], vdocName: '' };
-  return {
-    known: !!dataOwner.vdocName || !['idle', 'connecting'].includes(status),
-    names: [dataOwner.name], vdocName: dataOwner.vdocName || '',
-  };
+  return { known: true, id: dataOwner.userId, names: [dataOwner.name], vdocName: dataOwner.vdocName || '' };
 };
 ctx.vdoc = new VdocService({
   baseUrl: CONFIG.vdocBaseUrl,
