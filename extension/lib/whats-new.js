@@ -1,7 +1,8 @@
 // What changed in each version, newest first, as Home shows it (texts in lib/i18n.js, "wn." keys). `within`: the version
 // it was first published in, when not on its own (1.99.0: in the store only with 1.100.0): shown with that one.
 export const WHATS_NEW = Object.freeze([
-  { version: '1.100.1', items: ['wn.11001.typing', 'wn.11001.fixes'] },
+  { version: '1.100.2', items: ['wn.11002.clicks'] },
+  { version: '1.100.1', within: '1.100.2', items: ['wn.11001.typing', 'wn.11001.fixes'] },
   { version: '1.100.0', items: ['wn.11000.carry', 'wn.11000.closed', 'wn.11000.departments', 'wn.11000.missing', 'wn.11000.vdoc', 'wn.11000.person', 'wn.11000.faster', 'wn.11000.figures', 'wn.11000.fixes'] },
   { version: '1.99.0', within: '1.100.0', items: ['wn.1990.link', 'wn.1990.org', 'wn.1990.english', 'wn.1990.years', 'wn.1990.names', 'wn.1990.drafts', 'wn.1990.vdoc'] },
   { version: '1.98.0', items: ['wn.1980.payments', 'wn.1980.budgets', 'wn.1980.safety', 'wn.1980.drafts', 'wn.1980.states', 'wn.1980.settings', 'wn.1980.screens', 'wn.1980.keyboard'] },
