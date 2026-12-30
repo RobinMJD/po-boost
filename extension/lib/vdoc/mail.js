@@ -122,7 +122,9 @@ export class VdocMail {
   verifyPage(doc, po, company) {
     if (!isPage(doc, po, company)) throw stop('unexpected');
     if (isFinalVdocState(doc.state)) throw stop('sent_elsewhere');
-    if (this.vdoc.stand() !== 'mine') throw stop(this.vdoc.stand() === 'other' ? 'other_user' : 'unknown_user', { user: this.vdoc.state.user });
+    const stand = this.vdoc.stand();
+    if (stand === 'other') throw stop('other_user', { otherUser: { user: this.vdoc.state.user, session: this.vdoc.session } });
+    if (stand !== 'mine') throw stop('unknown_user');
   }
 
   async choose(po, company, screen, contact) {

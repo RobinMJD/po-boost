@@ -124,13 +124,13 @@ export function openMailDialog(ctx, order, { view = false } = {}) {
   }
 
   // Signed out: the usual VDoc sign-in, then the same step again (never a send).
+  const connectThen = async (then) => {
+    const ok = await connectVdoc(ctx);
+    if (ok) await then();
+    else if (ok === null) toast(t('vd.pdfNeed'), 'bad', 9000);
+  };
   const connectBtn = (then) => h('button', {
-    type: 'button', class: 'btn sm primary', 'data-testid': 'mail-connect',
-    onclick: busyClick(async () => {
-      const ok = await connectVdoc(ctx);
-      if (ok) await then();
-      else if (ok === null) toast(t('vd.pdfNeed'), 'bad', 9000);
-    }),
+    type: 'button', class: 'btn sm primary', 'data-testid': 'mail-connect', onclick: busyClick(() => connectThen(then)),
   }, icon('login', { size: 14 }), t('vd.connect'));
 
   function showOther(res, { afterSend = false, viewing = false } = {}) {
@@ -146,8 +146,9 @@ export function openMailDialog(ctx, order, { view = false } = {}) {
       case 'sent_elsewhere': return show('sent-elsewhere', [banner('info', t('ms.sentElsewhere'), 'mail-problem')], [link, againBtn(t('ms.view'), viewSent, 'mail-view'), closeBtn()]);
       case 'changed': return problem(t(`ms.changed.${res.what}`), [againBtn(t('ms.showAgain'), load)]);
       case 'signed_out': return problem(t('ms.signedOut'), [ctx.vdocConnect ? connectBtn(again) : againBtn(t('ms.tryAgain'), again)]);
-      case 'other_user': return problem(t('ms.otherUser', { user: res.user || ctx.vdoc.state.user || '' }), [
-        ...(ctx.vdocConnect ? otherUserButtons(ctx, ctx.vdoc.state, { stale: again }) : []), againBtn(t('ms.tryAgain'), again)]);
+      // "This is me" confirms the name this answer gave, then the same step again (never a send).
+      case 'other_user': return problem(t('ms.otherUser', { user: res.otherUser?.user || ctx.vdoc.state.user || '' }), [
+        ...(ctx.vdocConnect ? otherUserButtons(ctx, res, { connect: () => connectThen(again), stale: again, done: again }) : []), againBtn(t('ms.tryAgain'), again)]);
       case 'unknown_user': return problem(t('ms.unknownUser'), [againBtn(t('ms.tryAgain'), again)]);
       case 'no_task': case 'not_mail_step': return problem(t('ms.noTask'), [againBtn(t('ms.tryAgain'), again)]);
       case 'no_contact': return problem(t('ms.noContact'), [againBtn(t('ms.tryAgain'), again)]);

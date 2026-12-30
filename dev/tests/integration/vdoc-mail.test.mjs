@@ -304,4 +304,14 @@ describe('sending the PO e-mail from VDoc', () => {
     assert.equal((await load()).status, 'other_user');
     assert.equal(allPosts(), 0);
   });
+
+  it('a send that finds somebody else posts nothing, and its answer is what “This is me” confirms', async () => {
+    const ready = await load();
+    owner = { known: true, names: ['ROE Jane'], vdocName: '' };
+    const posted = allPosts();
+    const res = await mail.send(draftOf(ready));
+    assert.equal(res.status, 'other_user');
+    assert.equal(allPosts(), posted);
+    assert.equal(await vdoc.thatIsMe(res.otherUser), true);
+  });
 });

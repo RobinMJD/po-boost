@@ -26,12 +26,12 @@ const tagOf = (named) => (named ? `${named.session} ${named.user}` : '');
 
 // VDoc signed in as somebody else (1.100): sign in as oneself, or say that the name `said` shows is one's own. That name,
 // in the session VDoc gave it in, is all the button confirms (1.100.2), and its tag: the focus never goes from one name's
-// button to another's. `stale()`: draws again what is no longer VDoc's.
-export const otherUserButtons = (ctx, said, { connect = () => ctx.connectVdoc(), stale } = {}) => [
+// button to another's. `stale()`: draws again what is no longer VDoc's. `done()`: once confirmed, where nothing else does.
+export const otherUserButtons = (ctx, said, { connect = () => ctx.connectVdoc(), stale, done } = {}) => [
   h('button', { type: 'button', class: 'btn sm primary', 'data-testid': 'vdoc-connect', onclick: busyClick(connect) }, icon('login', { size: 14 }), t('vd.signIn')),
   h('button', {
     type: 'button', class: 'btn sm', 'data-testid': 'vdoc-this-is-me', 'data-tag': tagOf(said.otherUser),
-    onclick: busyClick(async () => { if (!(await ctx.vdoc.thatIsMe(said.otherUser))) await stale?.(); }),
+    onclick: busyClick(async () => { if (await ctx.vdoc.thatIsMe(said.otherUser)) await done?.(); else await stale?.(); }),
   }, icon('check', { size: 14 }), t('vd.thisIsMe')),
 ];
 
