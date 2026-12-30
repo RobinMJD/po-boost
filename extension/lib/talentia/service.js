@@ -212,6 +212,8 @@ function memoryCache() {
 // A shared note no longer the one read (`doing`: 'changing' | 'deleting'): nothing sent, the user reads it again.
 const changedNote = (doing) => new TalentiaError(ErrorKind.VALIDATION, `This shared note was changed in Talentia meanwhile: read it again before ${doing} it.`, { code: 'changed', i18n: { key: 'err.noteChanged' } });
 
+// How often Talentia is asked who is signed in, while whose the data is keeps being decided elsewhere.
+const OWNER_TRIES = 5;
 // Talentia's session is no longer the person's whose data this is (1.100, lib/data-owner.js): as signed out, for them.
 const otherPerson = () => new TalentiaError(ErrorKind.SIGNED_OUT, 'Another person is signed in to Talentia.', { otherPerson: true, i18n: { key: 'err.notConnected' } });
 
@@ -280,9 +282,11 @@ export class TalentiaService extends EventTarget {
     // Which Finance session this is (lib/talentia/session-mark.js, set by the app): a digest, or null when unknown.
     this.sessionMark = async () => null;
     // Whose data this browser keeps (1.100, set by the app: lib/data-owner.js checkOwner): told who Talentia names
-    // ({ userId, name, allowed }), it resolves to whether it is theirs. Null: not checked (the demo). `ownMark`: the
-    // session it was last checked for.
+    // ({ userId, name, allowed }) and what was decided before Talentia was asked (ownerDecision), it resolves to whether it
+    // is theirs, or 'again': decided meanwhile, ask Talentia again. Null: not checked (the demo). `ownMark`: the session it
+    // was last checked for.
     this.checkOwner = null;
+    this.ownerDecision = async () => undefined;
     this.ownMark = null;
     this.ownerAsked = null;
     this.orders = [];
@@ -346,11 +350,26 @@ export class TalentiaService extends EventTarget {
   }
 
   async askOwner(mark, windowId) {
-    const client = this.newClient({ checked: false });
-    client.windowId = windowId;
-    const user = await client.context();
-    if (!(await this.checkOwner({ userId: user.userId, name: user.userName, allowed: null }))) throw otherPerson();
+    const { theirs } = await this.whose(async () => {
+      const client = this.newClient({ checked: false });
+      client.windowId = windowId;
+      return { user: await client.context() };
+    });
+    if (!theirs) throw otherPerson();
     this.ownMark = mark;
+  }
+
+  // Whether the data here is that of the person `ask` has Talentia name ({ user, access }), with what it read. Asked again
+  // when whose the data is was decided while it waited (another tab, another person): its answer may be the older one.
+  async whose(ask) {
+    for (let tries = 0; tries < OWNER_TRIES; tries++) {
+      const since = this.checkOwner ? await this.ownerDecision() : undefined;
+      const read = await ask();
+      const { user, access } = read;
+      const theirs = !this.checkOwner || await this.checkOwner({ userId: user.userId, name: user.userName, allowed: access ? access.allowed : null }, since);
+      if (theirs !== 'again') return { ...read, theirs };
+    }
+    throw otherPerson();
   }
 
   // A Talentia window holds one function session (always N.1): opening a function replaces the previous one
@@ -424,33 +443,34 @@ export class TalentiaService extends EventTarget {
     this.closedLoad = null;
     let step = 'session';
     try {
-      this.progress('connect', 'session', 'running');
-      await this.client.allocateWindow();
-      const mark = this.checkOwner ? await this.sessionMark().catch(() => null) : null;
-      // The window's read-only services (not function sessions), asked at once (1.64.1): the access to both functions and
-      // the user. The receipts function's is not required: only a sign-out there stops connecting.
-      this.progress('connect', 'user', 'running');
-      const [access, user, receptions] = await Promise.all([
-        this.client.checkAccess('ENGDE'),
-        this.client.context().catch((err) => {
-          step = 'user';
-          throw err;
-        }),
-        this.client.checkAccess('ENRDE').then((a) => a.allowed, (err) => {
-          if (err instanceof TalentiaError && err.kind === ErrorKind.SIGNED_OUT) throw err;
-          return null;
-        }),
-      ]);
-      this.progress('connect', 'session', 'done');
-      this.progress('connect', 'user', 'done');
       // Whose data this browser keeps, before anything of theirs is asked for (1.100).
-      if (this.checkOwner) {
-        if (!(await this.checkOwner({ userId: user.userId, name: user.userName, allowed: access.allowed }))) {
-          this.setState({ status: 'locked', user, message: '', requester: '', requesterLabel: '' });
-          return this.state;
-        }
-        this.ownMark = mark;
+      const { mark, access, user, receptions, theirs } = await this.whose(async () => {
+        this.progress('connect', 'session', 'running');
+        await this.client.allocateWindow();
+        const mark = this.checkOwner ? await this.sessionMark().catch(() => null) : null;
+        // The window's read-only services (not function sessions), asked at once (1.64.1): the access to both functions and
+        // the user. The receipts function's is not required: only a sign-out there stops connecting.
+        this.progress('connect', 'user', 'running');
+        const [access, user, receptions] = await Promise.all([
+          this.client.checkAccess('ENGDE'),
+          this.client.context().catch((err) => {
+            step = 'user';
+            throw err;
+          }),
+          this.client.checkAccess('ENRDE').then((a) => a.allowed, (err) => {
+            if (err instanceof TalentiaError && err.kind === ErrorKind.SIGNED_OUT) throw err;
+            return null;
+          }),
+        ]);
+        this.progress('connect', 'session', 'done');
+        this.progress('connect', 'user', 'done');
+        return { mark, access, user, receptions };
+      });
+      if (!theirs) {
+        this.setState({ status: 'locked', user, message: '', requester: '', requesterLabel: '' });
+        return this.state;
       }
+      if (this.checkOwner) this.ownMark = mark;
       this.client.onAnswer = (c, answer) => this.sameOwner(c, answer);
       if (!access.allowed) {
         this.setState({ status: 'no_access', user, message: '' });

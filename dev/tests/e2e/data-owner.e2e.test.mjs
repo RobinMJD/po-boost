@@ -178,6 +178,38 @@ test('data of an earlier version: its user\'s, without a word; the same person e
   }
 });
 
+test('a new user without access yet: the draft typed meanwhile is still there after a restart, nothing locked, and once access is given', { timeout: 120000 }, async () => {
+  const none = { access: false, receptionAccess: false };
+  const w = await opened({ more: none });
+  try {
+    const { app, signedInAs } = w;
+    const status = (s) => app.waitForFunction((x) => document.querySelector('[data-testid="session-pill"]')?.dataset.status === x, s, { timeout: 30000 });
+    await id(app, 'welcome-advanced').click({ timeout: 20000 });
+    await status('no_access');
+    await until(async () => (await stored(app, 'dataOwner'))?.userId === 'jdoe', { what: 'the owner known' });
+    await id(app, 'nav-new').click();
+    await id(app, 'wizard-step-order').click();
+    await id(app, 'description').fill('Typed before access');
+    await until(async () => /Typed before access/.test(JSON.stringify(await stored(app, 'drafts') || '')), { what: 'the draft saved' });
+    for (const more of [none, {}]) {
+      signedInAs(ADA, more);
+      await app.reload();
+      await status(more === none ? 'no_access' : 'connected');
+      assert.equal(await id(app, 'locked-page').count(), 0);
+      assert.notEqual((await stored(app, 'dataLock'))?.locked, true);
+      await id(app, 'nav-new').click();
+      assert.equal(await id(app, 'description').inputValue(), 'Typed before access');
+    }
+    // Hers now: another person is locked out, without access either.
+    signedInAs(BEN, none);
+    await app.reload();
+    await isLockedPage(app);
+    assert.deepEqual(w.errors, []);
+  } finally {
+    await w.close();
+  }
+});
+
 test('VDoc signed in as somebody else: their invoices neither shown nor saved, the owner\'s with their date; "This is me"', { timeout: 180000 }, async () => {
   const w = await opened();
   try {

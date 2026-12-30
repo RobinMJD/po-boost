@@ -1787,6 +1787,27 @@ describe('whose session it is (1.100)', () => {
     }
   });
 
+  it('an answer older than what was decided meanwhile: Talentia is asked again, a few times, before any list', async (t) => {
+    const mock = await startMock(t, { autoSignedIn: true });
+    const service = new TalentiaService({ baseUrl: mock.url });
+    let decided = 0;
+    const told = [];
+    service.ownerDecision = async () => decided;
+    service.checkOwner = async (who, since) => {
+      told.push(who.name);
+      // Decided elsewhere while the first two answers were on their way.
+      if (told.length < 3) decided += 1;
+      if (told.length === 1) mock.setScenario({ person: BEN });
+      return since === decided ? who.userId !== BEN.id : 'again';
+    };
+    assert.equal((await service.connect()).status, 'locked');
+    assert.deepEqual(told.slice(1), ['SAMPLE Ben', 'SAMPLE Ben']);
+    assert.equal(requestsTo(mock, 'filtreSaisieManager').length, 0);
+    service.checkOwner = async () => { told.push('again'); return 'again'; };
+    assert.notEqual((await service.connect()).status, 'connected', 'never decided: not connected');
+    assert.equal(told.filter((x) => x === 'again').length, 5);
+  });
+
   it('a write is not sent in another person\'s session', async (t) => {
     const w = await owned(t);
     w.mark = 'session-2';

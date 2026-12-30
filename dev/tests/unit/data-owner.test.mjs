@@ -12,7 +12,9 @@ const area = {
 let sessionData = {};
 globalThis.chrome = { storage: { local: area, session: { clear: async () => { sessionData = {}; }, remove: async () => {} } } };
 const store = await import('../../../extension/lib/store.js');
-const { checkOwner, confirmVdocName, isLocked, followGeneration } = await import('../../../extension/lib/data-owner.js');
+const { checkOwner, askOwner, readDecision, confirmVdocName, isLocked, followGeneration } = await import('../../../extension/lib/data-owner.js');
+const { hasSavedData } = await import('../../../extension/lib/personal-data.js');
+const { newDraft } = await import('../../../extension/lib/model.js');
 const { startFresh, UnknownSendsError } = await import('../../../extension/lib/start-fresh.js');
 const { saveLeft } = await import('../../../extension/lib/draft-keeper.js');
 const { ORG_KEY } = await import('../../../extension/lib/org-config.js');
@@ -22,7 +24,10 @@ const ORIGIN = 'https://talentia.example.com';
 const ADA = { origin: ORIGIN, userId: 'ada', name: 'SAMPLE Ada', at: 1 };
 const LIST = { [KEYS.people]: { ada: { first: 'Ada', last: 'SAMPLE' } } };
 const locked = (more = {}) => ({ generation: 'g1', locked: true, name: 'SAMPLE Ben', at: 1, ...more });
-const told = (userId, allowed, name = 'SAMPLE Any') => checkOwner({ userId, name, allowed }, { origin: ORIGIN });
+const told = (userId, allowed, name = 'SAMPLE Any', more = {}) => checkOwner({ userId, name, allowed }, { origin: ORIGIN, ...more });
+// The same from the locked page, the only one that unlocks.
+const toldThere = (userId, allowed, more = {}) => told(userId, allowed, 'SAMPLE Any', { unlocks: true, ...more });
+const typed = (id) => ({ [id]: { ...newDraft(), id, description: 'Office chairs' } });
 
 beforeEach(async () => {
   data = {};
@@ -45,7 +50,7 @@ describe('whose data this browser keeps', () => {
     ['ownerless', 'ben', 'ok ben', 'ok -', 'locked -'],
     ['ownerless', '', 'ok -', 'ok -', 'ok -'],
     ['of another Talentia', 'ben', 'ok ben', 'ok ada', 'ok ada'],
-    ['none', 'ben', 'ok ben', 'ok -', 'ok -'],
+    ['none', 'ben', 'ok ben', 'ok ben', 'ok ben'],
     ['none', '', 'ok -', 'ok -', 'ok -'],
   ];
   for (const [saved, who, ...expected] of TABLE) {
@@ -62,20 +67,68 @@ describe('whose data this browser keeps', () => {
 
   it('only the owner unlocks, whatever their access; data nobody can be told to own, the first person with access', async () => {
     data = { [KEYS.dataOwner]: ADA, [KEYS.dataLock]: locked() };
-    for (const [who, allowed] of [['ben', true], ['ben', false], ['', true]]) assert.equal(await told(who, allowed), false);
-    assert.equal(await told('ada', false), true);
+    for (const [who, allowed] of [['ben', true], ['ben', false], ['', true]]) assert.equal(await toldThere(who, allowed), false);
+    assert.equal(await told('ada', true), false, 'an ordinary page never unlocks');
+    assert.equal(data[KEYS.dataLock].locked, true);
+    assert.equal(await toldThere('ada', false), true);
     assert.deepEqual([data[KEYS.dataLock].locked, data[KEYS.dataLock].generation, data[KEYS.dataLock].name], [false, 'g1', undefined]);
 
     data = { ...LIST, [KEYS.dataLock]: locked({ ownerless: true }) };
-    assert.equal(await told('ada', false), false);
-    assert.equal(await told('ada', true), true);
+    assert.equal(await toldThere('ada', false), false);
+    assert.equal(await told('ada', true), false, 'an ordinary page never names an owner under the lock');
+    assert.equal(data[KEYS.dataOwner], undefined);
+    assert.equal(await toldThere('ada', true), true);
     assert.equal(data[KEYS.dataOwner].userId, 'ada');
     assert.equal(data[KEYS.dataLock].locked, false);
   });
 
-  it('a draft typed, or VDoc read, before the access was given locks nobody out', async () => {
-    data = { [KEYS.drafts]: { d_1: { id: 'd_1' } }, [KEYS.vdocInvoiceRows]: { v: 1, rows: [1] }, [KEYS.vdocDocs]: { 90001: {} } };
+  // What PO Boost writes in a new profile before anybody signs in.
+  const BY_ITSELF = () => ({ [KEYS.drafts]: { d_0: newDraft() }, [KEYS.activeDraft]: 'd_0', orgNoticeSeen: ['vdoc'], orgPrompts: { at: 1 }, [KEYS.settings]: { lang: 'fr', view: 'advanced', role: 'create' }, profileSync: { v: 2, on: true, deviceId: 'd1' } });
+  it('nothing personal saved: theirs from the first sign-in, even without access, so that a draft typed then is', async () => {
+    data = { ...BY_ITSELF(), [ORG_KEY]: { talentia: { url: ORIGIN } } };
+    assert.equal(hasSavedData(data), false);
     assert.equal(await told('ada', false), true);
+    data[KEYS.drafts] = typed('d_1');
+    assert.equal(await told('ada', false), true);
+    assert.equal(await told('ben', true), false, 'somebody else');
+    assert.ok(data[KEYS.drafts].d_1);
+  });
+
+  it('an owner with nothing saved: the next person takes over, no lock, and every tab starts again', async () => {
+    data = { ...BY_ITSELF(), [KEYS.dataOwner]: ADA };
+    await store.adoptGeneration();
+    assert.equal(await told('ben', false), false, 'the page starts again');
+    assert.deepEqual([data[KEYS.dataOwner].userId, data[KEYS.dataLock].locked], ['ben', false]);
+    assert.equal(store.isLock({ [KEYS.dataLock]: { newValue: data[KEYS.dataLock] } }), true);
+    await assert.rejects(store.set(KEYS.drafts, typed('d_1')), store.StaleDataError);
+    await store.adoptGeneration();
+    assert.equal(await told('ben', false), true);
+  });
+
+  it('an answer that comes after another decision changes nothing: Talentia is asked again', async () => {
+    // Ada's tab asked before Ben signed in elsewhere and locked.
+    data = { [KEYS.dataOwner]: ADA, ...LIST };
+    let since = await readDecision();
+    assert.equal(await told('ben', true, 'SAMPLE Ben', { since }), false);
+    const lock = structuredClone(data[KEYS.dataLock]);
+    assert.equal(await told('ada', true, 'SAMPLE Ada', { since }), false);
+    assert.deepEqual(data[KEYS.dataLock], lock);
+    // The locked page asked at an earlier lock.
+    assert.equal(await toldThere('ada', null, { since }), 'again');
+    assert.deepEqual(data[KEYS.dataLock], lock);
+    // Ben's old answer, once Ada is back.
+    since = await readDecision();
+    assert.equal(await toldThere('ada', null, { since }), true);
+    assert.equal(await told('ben', true, 'SAMPLE Ben', { since }), 'again');
+    assert.equal(data[KEYS.dataLock].locked, false);
+    // Asked again until nothing was decided meanwhile.
+    data = { ...LIST };
+    let asked = 0;
+    assert.equal(await askOwner(async () => {
+      if (++asked === 1) data[store.GENERATION] = 'g9';
+      return { userId: 'ada', allowed: true };
+    }, { origin: ORIGIN }), true);
+    assert.equal(asked, 2);
   });
 
   it('the name VDoc gives is kept once, replaced only when the user says so, and never without its owner', async () => {
@@ -98,11 +151,11 @@ describe('whose data this browser keeps', () => {
 
 describe('a tab whose data was locked', () => {
   it('writes only what became of what it had sent, and its draft, even once unlocked', async () => {
-    data = { [KEYS.dataOwner]: ADA };
+    data = { [KEYS.dataOwner]: ADA, [KEYS.poNotes]: { '999001|90001': { text: 'x', at: 1 } } };
     await store.adoptGeneration();
     await told('ben', true);
     for (const unlocked of [false, true]) {
-      if (unlocked) await told('ada', true);
+      if (unlocked) await toldThere('ada', true);
       await assert.rejects(store.set(KEYS.people, { ben: {} }), store.StaleDataError);
       await assert.rejects(store.updateMany([KEYS.drafts, KEYS.people], () => ({ [KEYS.people]: {} })), store.StaleDataError);
       await store.set(KEYS.receipts, [{ id: 'r1', outcome: 'done' }]);

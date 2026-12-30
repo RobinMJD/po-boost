@@ -1,6 +1,7 @@
 // Whose data this browser keeps (1.100). Two people can use one browser profile, one after the other: what PO Boost keeps
 // (lists, drafts, notes, invoices, what waits to be written) is one person's, the owner's: the one Talentia names (its
-// user ID) once their access is confirmed. Another person signed in to Talentia locks it: every PO Boost page starts
+// user ID) while nothing personal is saved yet, or, for what an earlier version left without saying whose, once their
+// access to POs is confirmed. Another person signed in to Talentia locks it: every PO Boost page starts
 // again on the locked page (views/locked.js), which shows none of it, and the background does nothing. The owner signed in
 // again unlocks it, nothing lost; the other person may delete it and start with theirs (lib/start-fresh.js).
 //   KEYS.dataOwner  { origin, userId, name, at, vdocName }: Talentia's address, the person's ID and name there; their
@@ -10,64 +11,88 @@
 //                   earlier version that nobody can be told to own; `lang`, the locked page's language.
 // Neither is synced nor in backups. The demo has neither.
 import * as store from './store.js';
+import { hasSavedData } from './personal-data.js';
 
 export const personId = (id) => String(id ?? '').trim().toLowerCase();
 const isMap = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
 export const isLocked = (lock) => isMap(lock) && lock.locked === true;
 
-// Only what somebody with access to POs can have saved. An owner who only typed a draft before their access was given is
-// not locked out of it; VDoc's data alone says nothing of Talentia's access.
-const SAVED_KEYS = [store.KEYS.ledger, store.LEDGER_META, store.KEYS.listSnapshot, store.KEYS.listSnapshotFull, store.KEYS.history, store.KEYS.journals, store.KEYS.receipts, store.KEYS.people];
-const filled = (v) => (Array.isArray(v) ? v.length > 0 : isMap(v) ? Object.keys(v).length > 0 : v != null && v !== '');
-export const hasSavedData = (stored) => SAVED_KEYS.some((key) => filled(stored?.[key]));
-
 // What Talentia naming the signed-in person changes. `id`: theirs; `allowed`: whether Talentia gives them access to POs
-// (null: not asked, a session opened again); `saved`: whether this browser keeps data (hasSavedData).
+// (null: not asked, a session opened again); `saved`: whether this browser keeps something personal (hasSavedData);
+// `unlocks`: asked by the locked page, the only one that lifts a lock or names an owner under it.
 //   'none'    nothing known, nothing changed      'same'    the owner            'locked'  locked already, and stays so
 //   'set'     becomes the owner (and unlocks)     'unlock'  the owner is back    'lock'    another person: locks
-export function decideOwner({ id, origin, allowed = null, owner, lock, saved = false }) {
+//   'replace' the owner kept nothing: this person becomes the owner, and every tab starts again
+export function decideOwner({ id, origin, allowed = null, owner, lock, saved = false, unlocks = false }) {
   const who = personId(id);
   const locked = isLocked(lock);
   if (!who) return locked ? 'locked' : 'none';
+  if (locked && !unlocks) return 'locked';
   const known = personId(owner?.userId);
   if (known && owner.origin === origin) {
     if (known === who) return locked ? 'unlock' : 'same';
-    return locked ? 'locked' : 'lock';
+    if (locked) return 'locked';
+    return saved ? 'lock' : 'replace';
   }
   if (allowed === true) return 'set';
   if (locked) return 'locked';
-  // Kept by an earlier version, which did not say whose it was.
-  return allowed === false && !known && saved ? 'lock' : 'none';
+  // Nothing personal yet: theirs from now on, even before they have access to POs, so that a draft they type then is.
+  if (!saved) return 'set';
+  // Kept by an earlier version, which did not say whose it was: theirs only with access to POs.
+  return allowed === false && !known ? 'lock' : 'none';
 }
 
+// What is decided now about whose the data is, read before Talentia is asked who is signed in: an answer that comes after
+// another decision changes nothing (checkOwner `since`).
+const decisionOf = ({ [store.KEYS.dataOwner]: owner, [store.KEYS.dataLock]: lock, [store.GENERATION]: data }) => JSON.stringify([
+  data ?? null, lock?.generation ?? null, isLocked(lock), owner?.origin ?? '', personId(owner?.userId),
+]);
+const DECISION_KEYS = [store.KEYS.dataOwner, store.KEYS.dataLock, store.GENERATION];
+export const readDecision = async () => decisionOf(await globalThis.chrome.storage.local.get(DECISION_KEYS));
+
 // Told each time Talentia names the signed-in person ({ userId, name, allowed }). Resolves to whether this browser's data
-// is theirs to use: false once locked. Read again alone before anything is written: two tabs may be told at once.
-export async function checkOwner({ userId, name = '', allowed = null }, { origin }) {
+// is theirs to use: false once locked; 'again' when `since` is no longer what is decided (nothing changed: ask Talentia
+// again). Read again alone before anything is written: two tabs may be told at once.
+export async function checkOwner({ userId, name = '', allowed = null }, { origin, since, unlocks = false }) {
   const { dataOwner, dataLock } = store.KEYS;
   const said = String(name || '').trim();
   const at = Date.now();
   const first = await store.getMany({ [dataOwner]: null, [dataLock]: null });
-  const quick = decideOwner({ id: userId, origin, allowed, owner: first[dataOwner], lock: first[dataLock], saved: true });
-  if (quick === 'none' || (quick === 'same' && (!said || said === first[dataOwner].name))) return true;
+  const quick = decideOwner({ id: userId, origin, allowed, owner: first[dataOwner], lock: first[dataLock], saved: true, unlocks });
+  if (quick === 'same' && (!said || said === first[dataOwner].name)) return true;
   if (quick === 'locked') return false;
   return store.alone(async (area) => {
-    const stored = await area.get([dataOwner, dataLock, ...SAVED_KEYS]);
+    const stored = await area.get(null);
     const owner = isMap(stored[dataOwner]) ? stored[dataOwner] : null;
     const lock = isMap(stored[dataLock]) ? stored[dataLock] : null;
-    const todo = decideOwner({ id: userId, origin, allowed, owner, lock, saved: hasSavedData(stored) });
+    const todo = decideOwner({ id: userId, origin, allowed, owner, lock, saved: hasSavedData(stored), unlocks });
     if (todo === 'locked') return false;
+    if (todo === 'none') return true;
+    if (todo !== 'same' && since !== undefined && since !== decisionOf(stored)) return 'again';
     if (todo === 'lock') {
       await area.set({ [dataLock]: { generation: globalThis.crypto.randomUUID(), locked: true, name: said, at, ...(owner?.userId ? {} : { ownerless: true }) } });
       return false;
     }
     const next = {};
-    if (todo === 'set') {
-      next[dataOwner] = { origin, userId: personId(userId), name: said, at };
-    } else if (said && owner && said !== owner.name && todo !== 'none') next[dataOwner] = { ...owner, name: said };
-    if (isLocked(lock) && (todo === 'set' || todo === 'unlock')) next[dataLock] = { generation: lock.generation, locked: false, at };
+    if (todo === 'set' || todo === 'replace') next[dataOwner] = { origin, userId: personId(userId), name: said, at };
+    else if (said && said !== owner.name) next[dataOwner] = { ...owner, name: said };
+    // Nothing of the last person's is kept; what a tab still shows of them, or still waits for, is not the new owner's.
+    if (todo === 'replace') Object.assign(next, { [dataLock]: { generation: globalThis.crypto.randomUUID(), locked: false, at }, [store.GENERATION]: globalThis.crypto.randomUUID() });
+    if (isLocked(lock)) next[dataLock] = { generation: lock.generation, locked: false, at };
     if (Object.keys(next).length) await area.set(next);
-    return true;
+    return todo !== 'replace';
   });
+}
+
+// The same, Talentia asked again (`ask` names the person) while another decision came before its answer: a few times,
+// then false.
+export async function askOwner(ask, options) {
+  for (let tries = 0; tries < 5; tries++) {
+    const since = await readDecision();
+    const theirs = await checkOwner(await ask(), { ...options, since });
+    if (theirs !== 'again') return theirs;
+  }
+  return false;
 }
 
 // The owner's name in VDoc, kept once: the first that is known to be theirs, or the one the user says is (`said`).

@@ -11,6 +11,7 @@ import { newDraft } from '../../../extension/lib/model.js';
 import { PREF_FIELDS } from '../../../extension/lib/profile-sync-data.js';
 import { collectAccess } from '../../../extension/lib/backup-access.js';
 import { demoOrgSettings } from '../../../extension/lib/org-config.js';
+import { hasSavedData, KEPT } from '../../../extension/lib/personal-data.js';
 
 const NOW = Date.UTC(2026, 11, 1, 9);
 const PO = '999001|96101';
@@ -118,9 +119,25 @@ test('every key PO Boost stores is in the backup, or left out for a written reas
   assert.ok(found.length > 60, `${found.length} keys found in the code`);
   assert.deepEqual(found.filter(([v]) => !listed.includes(v)).map(([v, { name, f }]) => `${v} (${name}, ${f})`), [], 'say what the backup does with these');
   // The storage is only ever asked for keys that have a name the search above finds.
-  for (const [f, text] of sources) {
+  for (const [f, whole] of sources) {
+    // A service's page script imports nothing: its one key is checked at packaging (scripts/package.mjs).
+    const text = f.endsWith('page.js') ? whole.replace("storage.local.get('dataLock')", '') : whole;
     for (const [use] of text.matchAll(/(?:localStorage|storage\.local)\??\.(?:getItem|setItem|get|set)\(\s*(?:\{ ?)?['`][^)]*/g)) assert.fail(`${f}: ${use}: name this key in a constant (X_KEY)`);
   }
+});
+
+// Alone in the browser without anybody it is known to be of, each of them makes a user without access the locked page's
+// (lib/data-owner.js), but what is the computer's or what PO Boost writes by itself.
+test('each is somebody\'s, or nobody\'s for a known reason', () => {
+  const NOBODYS = new Set([...KEPT, 'activeDraftId', 'dataOwner', 'dataLock', 'dataGeneration', 'orgSetUpAnew', 'orgNoticeSeen', 'badgeReminded', 'reloadReopen', 'cx.pace2',
+    'profileSyncLedger', 'profileSyncPage']);
+  const example = { ...IN_BACKUP, profileSync: { v: 2, on: true, choice: true }, 'poLedger:61': { [PO]: { receipts: ['90001'] } } };
+  for (const key of [...Object.keys(IN_BACKUP), ...IN_ACCESS, ...Object.keys(LEFT_OUT), 'poLedger:61']) {
+    assert.equal(hasSavedData({ [key]: example[key] ?? { [PO]: 1 } }), !NOBODYS.has(key), key);
+    assert.equal(hasSavedData({ [key]: Array.isArray(example[key]) ? [] : {} }), false, `${key}, empty`);
+  }
+  for (const [setting, value] of Object.entries(SETTINGS)) assert.equal(hasSavedData({ settings: { [setting]: value } }), !['lang', 'view', 'role'].includes(setting), `settings.${setting}`);
+  assert.equal(hasSavedData({ settings: { lang: 'fr', view: 'simple', role: null, startPage: 'home', createMode: 'guided', colleagues: false, dense: false, renewSuggest: true, companies: null, covering: [] } }), false);
 });
 
 const everything = (plan) => ({

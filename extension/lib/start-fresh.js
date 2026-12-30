@@ -1,20 +1,19 @@
 // "Delete the saved data and start with mine" (1.100, views/locked.js): another person signed in to Talentia, whose
-// data cannot mix with the last person's (lib/data-owner.js). Everything personal goes; what is the computer's stays: the
-// organization's settings with their link and key, the language, and the browser's updates. Refused while Talentia may
-// not have said what became of something the last person sent: only they can find out, signed in again.
+// data cannot mix with the last person's (lib/data-owner.js). Everything personal goes; what is the computer's stays
+// (lib/personal-data.js): the organization's settings with their link and key, the language, and the browser's updates.
+// Refused while something is being written to Talentia (store.emptyFor), and while a record kept here says that Talentia
+// has not confirmed one: a PO's creation, a receipt, a close, a file, a link or an attribute. Only the last person can
+// find out, signed in again. A shared note, or a PO's owner, whose result could not be read back keeps no record and does
+// not refuse: they were told so then, Talentia has the text or not, and nobody can send it again from here.
 import * as store from './store.js';
 import { isLocked } from './data-owner.js';
 import { UNSAFE_TO_RESEND, Phase } from './talentia/service.js';
 import { pendingOf } from './po-links.js';
 import { waitingOf } from './po-attributes.js';
-import { ORG_KEY } from './org-config.js';
-import { LAYERS_KEY, LINKS_KEY, BEFORE_DEMO_KEY } from './org-refresh.js';
-import { PROMPTS_KEY } from './org-prompts.js';
-import { UPDATE_KEYS } from './update.js';
+import { KEPT } from './personal-data.js';
 import { SYNC_KEYS } from './profile-sync-data.js';
 
 const { KEYS } = store;
-const KEPT = [ORG_KEY, LAYERS_KEY, LINKS_KEY, BEFORE_DEMO_KEY, PROMPTS_KEY, 'orgDataOrigin', ...Object.values(UPDATE_KEYS)];
 // Longer ago than this, a receipt, a close or a file not confirmed is asked about no more (lib/receipts.js, lib/store.js).
 const OPEN_FOR = 30 * 24 * 3600 * 1000;
 const open = (r, now) => (r?.outcome === 'sending' || r?.outcome === 'unknown') && now - (Number(r.at) || 0) < OPEN_FOR;

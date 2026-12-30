@@ -11,7 +11,7 @@ import { withLastSeen } from './lib/lifecycle.js';
 import { marksOf, matchFingerprints, resolvePending, withDescriptions } from './lib/marks.js';
 import { createVdocConnect } from './lib/vdoc/connect.js';
 import * as store from './lib/store.js';
-import { checkOwner, confirmVdocName, personId, readLock, requestGate } from './lib/data-owner.js';
+import { checkOwner, readDecision, confirmVdocName, personId, readLock, requestGate } from './lib/data-owner.js';
 import { setLanguage, getLanguage, setDemoTexts, t, tn, errorText } from './lib/i18n.js';
 import { newDraft, isEmptyDraft, settleDraftDate } from './lib/model.js';
 import { createDraftKeeper } from './lib/draft-keeper.js';
@@ -1303,10 +1303,11 @@ async function leaveForLock() {
   ctx.leaving = true;
   location.reload();
 }
-// Told each time Talentia names who is signed in: whether what this browser keeps is theirs.
+// Told each time Talentia names who is signed in: whether what this browser keeps is theirs ('again': decided meanwhile).
 if (!DEMO) {
-  ctx.service.checkOwner = async (who) => {
-    const theirs = await checkOwner(who, { origin: CONFIG.baseUrl });
+  ctx.service.ownerDecision = readDecision;
+  ctx.service.checkOwner = async (who, since) => {
+    const theirs = await checkOwner(who, { origin: CONFIG.baseUrl, since });
     if (!theirs) leaveForLock();
     return theirs;
   };

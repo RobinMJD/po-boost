@@ -4,7 +4,7 @@
 // what is saved and start with theirs (lib/start-fresh.js).
 import { ORG, APP_CONFIG as CONFIG } from '../org.js';
 import * as store from '../lib/store.js';
-import { isLocked, checkOwner, hasOwner } from '../lib/data-owner.js';
+import { isLocked, askOwner, hasOwner } from '../lib/data-owner.js';
 import { startFresh } from '../lib/start-fresh.js';
 import { TalentiaClient } from '../lib/talentia/client.js';
 import { ErrorKind } from '../lib/talentia/http.js';
@@ -45,12 +45,16 @@ export async function renderLocked() {
   const check = () => {
     checking ??= (async () => {
       try {
-        const client = new TalentiaClient({ baseUrl: CONFIG.baseUrl });
-        await client.allocateWindow();
-        const user = await client.context();
-        // Data that nobody is known to own is the first person's with access to POs.
-        const { allowed } = (await hasOwner({ origin: CONFIG.baseUrl })) ? { allowed: null } : await client.checkAccess('ENGDE');
-        if (await checkOwner({ userId: user.userId, name: user.userName, allowed }, { origin: CONFIG.baseUrl }) && !isLocked((await local.get(KEYS.dataLock))[KEYS.dataLock])) {
+        let user = null;
+        const theirs = await askOwner(async () => {
+          const client = new TalentiaClient({ baseUrl: CONFIG.baseUrl });
+          await client.allocateWindow();
+          user = await client.context();
+          // Data that nobody is known to own is the first person's with access to POs.
+          const { allowed } = (await hasOwner({ origin: CONFIG.baseUrl })) ? { allowed: null } : await client.checkAccess('ENGDE');
+          return { userId: user.userId, name: user.userName, allowed };
+        }, { origin: CONFIG.baseUrl, unlocks: true });
+        if (theirs && !isLocked((await local.get(KEYS.dataLock))[KEYS.dataLock])) {
           leave();
           return 'yes';
         }
