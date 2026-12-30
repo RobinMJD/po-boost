@@ -268,6 +268,7 @@ test('the demo: made-up purchase orders from the built-in copy of Talentia and V
   assert.deepEqual(await said.evaluate((e) => [e.classList.contains('info'), e.classList.contains('warn')]), [true, false]);
   assert.doesNotMatch(await sendBox.innerText(), /real purchase order|cannot undo/);
   await sendBox.getByTestId('confirm-checkbox').check();
+  await app.waitForFunction(() => !document.querySelector('[data-testid="dup-checking"]'), null, { timeout: 30000 });
   if (await sendBox.getByTestId('duplicate-ack').count()) await sendBox.getByTestId('duplicate-ack').check();
   await sendBox.getByTestId('send-button').click();
   await sendBox.getByTestId('send-result').waitFor({ timeout: 60000 });

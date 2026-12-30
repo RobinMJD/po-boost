@@ -192,6 +192,7 @@ test('a renewal sent is linked to its PO (the box ticked by default)', async () 
   assert.match(await review.getByTestId('review-link').innerText(), /Link to PO 97601 \(previous\)/);
   await shot('k3-renewal-review');
   await review.getByTestId('confirm-checkbox').check();
+  await until(async () => !/duplicates|codes/.test(await review.getByTestId('send-button').getAttribute('data-blockers')), { timeout: 30000 });
   if (await review.getByTestId('duplicate-ack').count()) await review.getByTestId('duplicate-ack').check();
   await until(async () => !(await review.getByTestId('send-button').isDisabled()), { timeout: 30000 });
   await review.getByTestId('send-button').click();

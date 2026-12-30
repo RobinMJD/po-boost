@@ -179,8 +179,11 @@ test('a long list shown whole starts again at its first rows when another compan
   const rows = table.locator('tr[data-po]');
   // The three POs of the tests before stay listed, as last read.
   await until(async () => Number(await table.getAttribute('data-rows')) >= 300);
-  await app.getByTestId('orders-show-all').click();
-  await until(async () => (await rows.count()) >= 300);
+  // Clicked again while needed: the list is drawn again as the POs' texts are read, under the pointer on a slow machine.
+  await until(async () => {
+    await app.getByTestId('orders-show-all').click({ timeout: 2000 }).catch(() => {});
+    return (await rows.count()) >= 300;
+  }, { timeout: 30000, what: 'the list shown whole' });
   await app.getByTestId('orders-company').click();
   await app.getByTestId('orders-company-only-999002').click();
   await until(async () => Number(await table.getAttribute('data-rows')) < 200);
@@ -207,8 +210,10 @@ test('a long list sorted by approver follows what VDoc says next', async () => {
     v.changed({ status: 'ok' });
   }, names);
   const first = () => table.locator('tbody tr[data-po]').first().getAttribute('data-po');
-  await waitingFor({ 94001: 'Aaron EXAMPLE', 94002: 'Berta EXAMPLE' });
+  // The columns first: the list is not drawn again for them alone (the Columns window draws it itself), it is for what
+  // VDoc says next.
   await app.evaluate(() => window.__poBoost.saveSettings({ columns: { approval: ['number', 'approval', 'approver'] } }));
+  await waitingFor({ 94001: 'Aaron EXAMPLE', 94002: 'Berta EXAMPLE' });
   await app.getByTestId('sort-approver').click();
   await until(async () => (await first()) === '94001');
   await waitingFor({ 94001: 'Zoe EXAMPLE' });
@@ -250,11 +255,12 @@ test('a list drawn again while a row is pressed keeps the click, and is drawn af
     window.__watched.observe(document.querySelector('[data-testid="talentia-table"]').closest('main'), { childList: true, subtree: true });
   });
   const draws = () => app.evaluate(() => window.__draws);
-  const press = async () => {
+  const press = async (held = async () => {}) => {
     await row.getByText('Made-up').hover();
     await app.waitForTimeout(500);
     await watch();
     await app.mouse.down();
+    await held();
     await drawAgain();
   };
   await press();
@@ -266,9 +272,9 @@ test('a list drawn again while a row is pressed keeps the click, and is drawn af
   await until(async () => (await draws()) > 0, { what: 'drawn again after the click' });
   await app.keyboard.press('Escape');
   await details.waitFor({ state: 'detached' });
-  // Held: drawn after 1.5 s all the same.
-  await press();
-  await until(async () => (await draws()) > 0, { what: 'drawn during a long press' });
+  // Held: drawn after 1.5 s all the same. The pressed row itself waited for: released before, the click would open the PO.
+  await press(() => row.evaluate((tr) => { tr.dataset.before = '1'; }));
+  await until(async () => (await app.locator('tr[data-before]').count()) === 0, { what: 'drawn during a long press' });
   await app.mouse.up();
   assert.deepEqual(scriptErrors, []);
 });

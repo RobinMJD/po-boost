@@ -1201,6 +1201,11 @@ async function waitUntil(page, fn, arg, { timeout = 20000 } = {}) {
   await until(() => page.evaluate(fn, arg), { timeout, what: `waitUntil: ${String(fn)}` });
 }
 
+// Its words are written a frame after the list is drawn (fitHead): waited for, not read at once.
+const receiveMonthSays = (page, count) => waitUntil(page,
+  (words) => document.querySelector('[data-testid="orders-receive-month"]')?.innerText.includes(words),
+  `Receive this month (${count})`, { timeout: 5000 });
+
 // The window `width` px wide, the page laid out for it (its resize observers run, a frame drawn).
 async function resizeTo(page, width) {
   await page.setViewportSize({ width, height: 1000 });
@@ -5539,7 +5544,7 @@ test('month-end receipts: this month\'s POs in one screen, checked by PO Boost a
   await app.getByTestId('orders-refresh').click();
   await app.getByTestId('talentia-table').locator('tr[data-po="96803"]').waitFor({ timeout: 20000 });
   const go = app.getByTestId('orders-receive-month');
-  assert.match(await go.innerText(), /Receive this month \(3\)/);
+  await receiveMonthSays(app, 3);
   const opened = () => mock.state.requests.filter((r) => r.path.includes('FROM_MENU_RECEPTION_PARTIELLE')).length;
   const opensBefore = opened();
   await go.click();
@@ -5907,7 +5912,7 @@ test('covering for a colleague: chosen from the colleagues the lists show, their
   assert.equal(await table.locator('tr[data-po="97003"]').count(), 0);
   assert.match(await app.getByTestId('orders-cover').innerText(), /Covering \(1\)/);
   assert.match(await app.getByTestId('orders-cover').getAttribute('title'), /Covering 1 colleague: (asmith|Anna SMITH)/);
-  assert.match(await app.getByTestId('orders-receive-month').innerText(), /Receive this month \(2\)/);
+  await receiveMonthSays(app, 2);
   assert.deepEqual(await app.evaluate(() => window.__poBoost.settings.covering), ['asmith']);
   await shot(app, '101-covering');
   // Show only, beside Managed by me: their POs. One colleague: one click.
@@ -6006,7 +6011,7 @@ test('managed by me: a colleague\'s PO marked one by one counts as yours (Mine, 
   await row('97001').waitFor({ timeout: 10000 });
   await row('97002').waitFor();
   assert.equal(await row('97004').count() + await row('97003').count(), 0, 'only the PO managed');
-  assert.match(await app.getByTestId('orders-receive-month').innerText(), /Receive this month \(2\)/);
+  await receiveMonthSays(app, 2);
   // Only those, with the filter.
   await app.getByTestId('filter-managed').click();
   await row('97001').waitFor({ state: 'detached' });

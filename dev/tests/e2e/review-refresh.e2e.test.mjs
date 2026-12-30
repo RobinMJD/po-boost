@@ -228,7 +228,8 @@ test('supplier details read late are not put on a supplier cleared meanwhile (1.
     return Object.values(drafts || {}).find((d) => d.id === activeDraftId)?.supplier ?? null;
   });
   await app.getByTestId('nav-new').click();
-  if (await app.getByTestId('create-mode-page').count()) await app.getByTestId('create-mode-page').click();
+  // Clicked, so waited for: counted right away, the page may not be drawn yet.
+  await app.getByTestId('create-mode-page').click();
   const combo = app.getByTestId('supplier');
   await combo.locator('input').fill('NORTH');
   await app.getByTestId('supplier-list').locator('[role="option"]').first().click();

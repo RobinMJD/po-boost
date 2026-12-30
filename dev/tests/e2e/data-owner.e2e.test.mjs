@@ -99,6 +99,8 @@ test('another person signed in: the locked page alone, everywhere; the owner bac
       await second.goto('about:blank');
       await second.goto(`${url}#orders?who=SAMPLE%20Ada`);
       await isLockedPage(second);
+      // Its own check done first: one still running would find Ada and unlock before the button is clicked.
+      await until(async () => (await id(second, 'locked-page').getAttribute('data-who')) === 'other', { what: 'who the second tab sees' });
       signedInAs(ADA);
       await id(app, 'locked-check').click();
       await connected(app);
@@ -109,7 +111,12 @@ test('another person signed in: the locked page alone, everywhere; the owner bac
       await app.locator('tr[data-po="95990"]').waitFor({ timeout: 20000 });
     }
 
-    // Found out by a tab at work, without a reload.
+    // Found out by a tab at work, without a reload. Both tabs done reading first: one still at it would find Ben before
+    // the click, and lock both.
+    for (let last = -1; last !== mock.state.requests.length;) {
+      last = mock.state.requests.length;
+      await app.waitForTimeout(2000);
+    }
     signedInAs(BEN);
     await id(app, 'orders-refresh').click();
     await isLockedPage(app);
