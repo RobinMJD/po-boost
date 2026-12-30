@@ -212,6 +212,9 @@ function memoryCache() {
 // A shared note no longer the one read (`doing`: 'changing' | 'deleting'): nothing sent, the user reads it again.
 const changedNote = (doing) => new TalentiaError(ErrorKind.VALIDATION, `This shared note was changed in Talentia meanwhile: read it again before ${doing} it.`, { code: 'changed', i18n: { key: 'err.noteChanged' } });
 
+// The ID Talentia gives the signed-in user, '' when it gives none.
+const userIdOf = (user) => String(user?.userId || '').trim().toLowerCase();
+
 // A note is changed or deleted from the page that lists it (Talentia's "Modifier" and "Supprimer" act on the list its
 // session shows): the one the session read it on last (textsOf), else it is read again first.
 function onItsPage(session, note, order) {
@@ -286,6 +289,9 @@ export class TalentiaService extends EventTarget {
     // Line lookups being opened, by connection, company and nature (ensureLineLookups).
     this.linesOpening = new Map();
     this.progressState = {};
+    // How many times Talentia named another signed-in user, and the ID of the last one known (noteUser).
+    this.persons = 0;
+    this.userId = '';
     // How long after the last upload Talentia's list is read again before a file is called not kept (see RECHECK_MS).
     this.attachmentRecheckMs = RECHECK_MS;
   }
@@ -369,6 +375,17 @@ export class TalentiaService extends EventTarget {
     return this.connecting;
   }
 
+  // Talentia names the signed-in user before it gives the requester, and never gives one to a user without access: once it
+  // names another one, the requester known is no longer the user's (1.100). An ID not known on either side proves nothing.
+  noteUser(user) {
+    const id = userIdOf(user);
+    const before = userIdOf(this.state.user) || this.userId;
+    this.userId = id || before;
+    if (!id || !before || id === before) return;
+    this.persons += 1;
+    this.setState({ user, requester: '', requesterLabel: '' });
+  }
+
   async _connect(company) {
     const generation = ++this.generation;
     this.setState({ status: 'connecting', message: '' });
@@ -390,7 +407,10 @@ export class TalentiaService extends EventTarget {
       this.progress('connect', 'user', 'running');
       const [access, user, receptions] = await Promise.all([
         this.client.checkAccess('ENGDE'),
-        this.client.context().catch((err) => {
+        this.client.context().then((u) => {
+          this.noteUser(u);
+          return u;
+        }, (err) => {
           step = 'user';
           throw err;
         }),
@@ -432,6 +452,7 @@ export class TalentiaService extends EventTarget {
       // "Tous" answered in 10 s where the receipts list took 1.6 s, observed 2026-12-08).
       this.closedPending = receptions !== false;
       const requester = header.defaults?.fkDemandeur || '';
+      if (!userIdOf(user) && requester !== this.state.requester) this.userId = '';
       this.setState({
         status: 'connected', user, company: chosen, companies, companyChoices: choices || [], companiesRefused: entry.refused || [], message: '', receptions,
         requester, requesterLabel: header.defaults?.fkDemandeurLibelle || user.userName,

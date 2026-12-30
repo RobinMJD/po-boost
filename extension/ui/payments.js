@@ -79,17 +79,29 @@ function talentiaKnown(service) {
 }
 
 // The invoices for one page: what was read before at once, then VDoc's table (its kept copy when recent; `force` reads
-// it again). `onChange(state)`: { status: 'reading' | 'ok' | 'signed_out' | …, rows, readAt }.
+// it again). `onChange(state)`: { status: 'reading' | 'ok' | 'signed_out' | …, rows, readAt }. When Talentia or VDoc names
+// another person, what was shown goes at once and is read again for them (1.100), until `stop()`.
 export function createPayments(ctx, onChange) {
   let state = { status: 'reading', rows: null, readAt: null };
   let run = 0;
+  let person = ctx.vdoc.personChanges;
   const set = (next) => {
     state = next;
     onChange(state);
   };
   const rowsOf = (saved) => ({ rows: saved?.rows ?? null, readAt: saved?.readAt ?? null });
+  const failedOf = ({ status, message, i18n }) => ({ status, message, i18n });
+  // A read that failed, with the saved ones: looked up again, as they are shown only when they are known to be this
+  // user's, which may be told since. Resolves to whether nothing more is to come: there are some, or another load began.
+  async function showFailed(mine, res) {
+    const now = await ctx.vdoc.savedPayments();
+    if (mine !== run) return true;
+    set({ ...failedOf(res), ...rowsOf(now) });
+    return !!now;
+  }
   async function load({ force = false } = {}) {
     const mine = ++run;
+    person = ctx.vdoc.personChanges;
     const saved = await ctx.vdoc.savedPayments();
     if (mine !== run) return;
     set({ status: 'reading', ...rowsOf(saved) });
@@ -102,27 +114,35 @@ export function createPayments(ctx, onChange) {
       await talentiaKnown(ctx.service);
       if (mine !== run || !ctx.vdoc.someoneKnown) return;
       const again = await ctx.vdoc.readPayments();
-      if (mine === run && again.status === 'ok') set(again);
+      if (mine !== run) return;
+      if (again.status === 'ok') set(again);
+      else await showFailed(mine, again);
       return;
     }
-    // Looked up again: the saved ones are shown only when they are known to be this user's, which may be told since.
-    const failed = { status: res.status, message: res.message, i18n: res.i18n };
-    const now = await ctx.vdoc.savedPayments();
-    if (mine !== run) return;
-    set({ ...failed, ...rowsOf(now) });
-    if (now) return;
+    if (await showFailed(mine, res)) return;
     await talentiaKnown(ctx.service);
     const later = await ctx.vdoc.savedPayments();
-    if (mine === run && later) set({ ...failed, ...rowsOf(later) });
+    if (mine === run && later) set({ ...failedOf(res), ...rowsOf(later) });
   }
   async function connect() {
     if (await connectVdoc(ctx)) await load({ force: true });
   }
+  const onPerson = () => {
+    if (!run || ctx.vdoc.personChanges === person) return;
+    person = ctx.vdoc.personChanges;
+    set({ status: 'reading', rows: null, readAt: null });
+    load();
+  };
+  const told = [[ctx.service, 'state'], [ctx.vdoc, 'change']];
+  for (const [from, type] of told) from?.addEventListener?.(type, onPerson);
   return {
     get state() { return state; },
     load,
     connect,
-    stop() { run += 1; },
+    stop() {
+      run += 1;
+      for (const [from, type] of told) from?.removeEventListener?.(type, onPerson);
+    },
   };
 }
 

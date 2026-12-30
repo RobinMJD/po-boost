@@ -129,7 +129,8 @@ export class VdocService extends EventTarget {
   // known: { get(): Promise<{ [poNumber]: { docId, state, at } }>, merge(updates) } remembers each PO's VDoc document
   // (merge only writes the given POs, see pruneKnown). kept: { get(), set(value) } keeps the invoice table for the
   // browser session (1.95). ledger: { get(), update(change) } keeps the invoices read for their payment (1.98).
-  // owner(): { key, name } of the person using PO Boost, as Talentia knows them ('' while unknown).
+  // owner(): { key, name, person } of the person using PO Boost, as Talentia knows them ('' while unknown); `person` changes
+  // when Talentia names another one, whose account may not be known yet (TalentiaService.persons).
   constructor({ baseUrl, fetchImpl, log, known, kept = null, ledger = null, owner = () => ({ key: '', name: '' }) } = {}) {
     super();
     this.enabled = !!baseUrl && !!vdocSettings();
@@ -157,6 +158,9 @@ export class VdocService extends EventTarget {
     this.changes = 0;
     this.lastUser = '';
     this.lastOwner = '';
+    this.lastPerson = undefined;
+    // The account of the person before, until the one of the person now is known.
+    this.leftOwner = '';
     // Document pages being read (shared by the callers), and the last read of each.
     this.docReads = new Map();
     this.lastDocs = new Map();
@@ -183,14 +187,19 @@ export class VdocService extends EventTarget {
   }
 
   // The person using PO Boost now, as far as known: VDoc's name for them, and Talentia's account and name. A change of
-  // either to another one is counted. VDoc's name is forgotten when its session ends (answer), and here when it was the
-  // name known under another Talentia account.
+  // either to another one is counted, even while that one's account is not known (`person`; without it, an account no longer
+  // given). VDoc's name is forgotten when its session ends (answer), and here when it was the name known before.
   who() {
-    const { key: owner, name } = this.owner();
-    if (owner && this.lastOwner && owner !== this.lastOwner) {
+    const { key: owner, name, person } = this.owner();
+    const left = !!this.lastOwner && owner !== this.lastOwner && (!!owner || person === undefined);
+    if (left || (this.lastPerson !== undefined && person !== this.lastPerson)) {
       this.changes++;
+      this.leftOwner = this.lastOwner || this.leftOwner;
+      this.lastOwner = '';
       if (!this.lastUser || samePerson(this.lastUser, this.state.user)) this.state = { ...this.state, user: '' };
     }
+    if (owner) this.leftOwner = '';
+    this.lastPerson = person;
     const { user } = this.state;
     if (user && this.lastUser && !samePerson(user, this.lastUser)) this.changes++;
     this.lastOwner = owner || this.lastOwner;
@@ -263,7 +272,7 @@ export class VdocService extends EventTarget {
 
   async read() {
     const startedAt = Date.now();
-    const { signOuts } = this;
+    const began = this.accountNow();
     this.changed({ status: 'loading' });
     try {
       const list = await this.readList();
@@ -377,7 +386,7 @@ export class VdocService extends EventTarget {
       this.approvals = next;
       this.twins = twins;
       this.readAt = Date.now();
-      this.changed({ status: 'ok', at: Date.now(), okAt: Date.now(), message: '', ...(this.signOuts === signOuts ? { user } : {}), categories: list.categories, partial, filtered, paged });
+      this.changed({ status: 'ok', at: Date.now(), okAt: Date.now(), message: '', ...(this.changedSince(began) ? {} : { user }), categories: list.categories, partial, filtered, paged });
     } catch (err) {
       this.readAt = startedAt;
       const status = statusOf(err);
@@ -519,7 +528,7 @@ export class VdocService extends EventTarget {
     }
     if (!page.found) return page;
     const { doc, docId } = page;
-    const { signOuts } = this;
+    const began = this.accountNow();
     // Who it waits for: VDoc's own list column when it describes this same state, else the approver of the step.
     const listed = this.approval(po, company);
     const fromList = listed?.source === 'list' && listed.state === doc.state && listed.waitingFor.length > 0;
@@ -532,7 +541,7 @@ export class VdocService extends EventTarget {
     this.twins.set(po, [...(this.twins.get(po) || []), ...(other?.company && entry.company && other.company !== entry.company ? [other] : [])].filter((a) => a.docId !== docId));
     const prev = (await this.known.get().catch(() => ({})))[po];
     await this.known.merge({ [po]: { ...prev, docId, company: entry.company, state: doc.state, step: doc.step, approvers: doc.approvers, at: Date.now() } }).catch(() => {});
-    this.changed(doc.user && !this.who().user && this.signOuts === signOuts ? { user: doc.user } : null);
+    this.changed(doc.user && !this.who().user && !this.changedSince(began) ? { user: doc.user } : null);
     return {
       status: 'ok', found: true, docId, doc, url: this.documentUrl(docId), taskUrl: this.taskUrl(entry.task, docId),
       pdfUrl: doc.pdf ? this.fileUrl(doc.pdf.key) : null, waitingFor: entry.waitingFor,
@@ -671,6 +680,11 @@ export class VdocService extends EventTarget {
     return { user, owner, changes: this.changes, signOuts: this.signOuts };
   }
 
+  // Goes up when somebody else is seen: a page that shows invoices drops them then.
+  get personChanges() {
+    return this.accountNow().changes;
+  }
+
   // Whether VDoc signed out, or somebody else was seen, since. A name or an account only known since is no change.
   changedSince(account) {
     const now = this.accountNow();
@@ -755,6 +769,8 @@ export class VdocService extends EventTarget {
   tie(saved) {
     const { user, owner, name } = this.who();
     if (saved?.owner && owner && saved.owner !== owner) return 'other';
+    // Of the person before, the account now not known yet: never shown, even when VDoc's session is still theirs.
+    if (saved?.owner && saved.owner === this.leftOwner && !(saved.user && user && !samePerson(saved.user, user))) return 'unsure';
     if (saved?.user && user) return samePerson(saved.user, user) ? 'mine' : 'other';
     if (saved?.owner && owner) return 'mine';
     if (saved?.user) return samePerson(saved.user, name) ? 'mine' : 'unsure';

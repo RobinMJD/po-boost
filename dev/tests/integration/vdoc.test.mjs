@@ -5,6 +5,8 @@ import assert from 'node:assert/strict';
 import { startMockTalentia } from '../../mock-talentia/server.mjs';
 import { createCookieFetch } from '../helpers/cookie-fetch.mjs';
 import { VdocService, pruneKnown, sharedNumbers } from '../../../extension/lib/vdoc/service.js';
+import { TalentiaService } from '../../../extension/lib/talentia/service.js';
+import { accountKey } from '../../../extension/lib/people.js';
 import { VDOC_STATES, MAIL_STEP, VDOC_USER, renderVdocList, renderVdocAnswer } from '../../mock-talentia/vdoc.mjs';
 import { VDOC_INVOICES } from '../../../extension/lib/demo/vdoc.js';
 import { createPayments } from '../../../extension/ui/payments.js';
@@ -790,6 +792,196 @@ describe('VdocService', () => {
       await loaded;
       assert.deepEqual(shown, [['reading', null], ['ok', [100]], ['ok', [200]]]);
       assert.deepEqual([ledger.kept.saved.owner, amounts(ledger.kept.saved.years['2026'].rows)], [ADA.key, [200]]);
+    } finally {
+      setVdocSettings(mockOrganization(mock.url).vdoc);
+    }
+  });
+
+  // Talentia, VDoc and one invoices page, together as the app has them: Ada connected, her invoices of 2025 and of this
+  // year saved. `signIn(login, { access })`: who Talentia then names; `at`: what it waits for once it has named them.
+  async function sharedProfile({ vdocSignedIn = true } = {}) {
+    const ledger = memoryLedger();
+    const inner = createCookieFetch().fetch;
+    let session;
+    const talentia = new TalentiaService({
+      baseUrl: mock.url,
+      // The new-PO form names whoever is signed in.
+      fetchImpl: async (url, init) => {
+        const res = await inner(url, init);
+        const text = await res.clone().text();
+        if (!/fkDemandeur/.test(text)) return res;
+        return Object.defineProperty(new Response(text.replaceAll('jdoe', session.login), { status: res.status, headers: res.headers }), 'url', { value: res.url });
+      },
+    });
+    const newClient = talentia.newClient.bind(talentia);
+    talentia.newClient = () => {
+      const client = newClient();
+      const opened = client.checkAccess.bind(client);
+      return Object.assign(client, {
+        context: async () => ({ userId: session.id, userName: session.login, company: '999001' }),
+        checkAccess: async (fn) => {
+          if (fn === 'ENRDE') await session.at;
+          return session.access ? opened(fn) : { allowed: false };
+        },
+      });
+    };
+    const signIn = (login, { access = true, id = login, at } = {}) => {
+      session = { login, access, id, at };
+      return talentia.connect();
+    };
+    const vdoc = new VdocService({
+      baseUrl: mock.url, known: memoryKnown(), ledger, fetchImpl: async () => signInPage(),
+      owner: () => ({ key: accountKey(mock.url, talentia.state.requester), name: talentia.state.requesterLabel || '', person: talentia.persons }),
+    });
+    const live = { signedIn: true, amount: 100, reads: 0 };
+    vdoc.readInvoices = async () => {
+      live.reads += 1;
+      if (!live.signedIn) return vdoc.answer('/vdoc/navigation/sql', {}, 'VDoc invoices');
+      return { ...readOf(live.amount), rows: [invoiceOf(live.amount)] };
+    };
+    assert.deepEqual([(await signIn('ada')).status, talentia.state.requester, talentia.state.message], ['connected', 'ada', '']);
+    vdoc.changed({ user: 'Ada Example' });
+    vdoc.readInvoices = ((read) => async () => {
+      vdoc.readInvoices = read;
+      return { pages: new Map(), rows: [{ ...invoiceOf(25), fy: '2025' }], partial: null };
+    })(vdoc.readInvoices);
+    await vdoc.readPayments({ force: true });
+    await vdoc.readPayments({ force: true });
+    const shown = [];
+    const page = createPayments({ vdoc, service: talentia }, ({ status, rows }) => shown.push([status, rows && amounts(rows).sort((a, b) => a - b)]));
+    live.signedIn = vdocSignedIn;
+    await page.load({ force: true });
+    assert.deepEqual(shown.at(-1), [vdocSignedIn ? 'ok' : 'signed_out', [25, 100]], 'Ada\'s');
+    shown.length = 0;
+    live.reads = 0;
+    const until = async (test) => {
+      for (let i = 0; !test() && i < 500; i++) await new Promise((resolve) => { setTimeout(resolve, 2); });
+      // And whatever was still to come.
+      await new Promise((resolve) => { setTimeout(resolve, 20); });
+    };
+    return { ledger, saved: () => ledger.kept.saved, talentia, vdoc, live, page, shown, signIn, until };
+  }
+
+  it('another person without access to POs: the invoices of the one before are no longer shown nor completed (1.100)', async () => {
+    setVdocSettings(mockOrganization(mock.url, { invoices: true }).vdoc);
+    try {
+      // VDoc signed out: nothing of Ada's, and the page she left open asks to sign in.
+      const out = await sharedProfile({ vdocSignedIn: false });
+      const adas = structuredClone(out.saved());
+      assert.equal((await out.signIn('bob', { access: false })).status, 'no_access');
+      assert.equal(await out.vdoc.savedPayments(), null);
+      await out.until(() => out.shown.at(-1)?.[0] === 'signed_out');
+      assert.deepEqual([out.shown, out.live.reads], [[['reading', null], ['reading', null], ['signed_out', null]], 1]);
+      // What Talentia and VDoc go on telling reads nothing again.
+      out.talentia.setState({ message: '' });
+      out.vdoc.changed();
+      await out.until(() => true);
+      assert.deepEqual([out.shown.length, out.live.reads], [3, 1]);
+      // VDoc's session is still Ada's: Talentia said it is not her.
+      out.vdoc.changed({ user: 'Ada Example' });
+      assert.equal(await out.vdoc.savedPayments(), null);
+      assert.deepEqual(out.saved(), adas);
+
+      // VDoc answering: this person's own only, kept under their name once VDoc gives it, never under Ada's.
+      const live = await sharedProfile();
+      const before = structuredClone(live.saved());
+      live.live.amount = 200;
+      await live.signIn('bob', { access: false });
+      await live.until(() => live.shown.at(-1)?.[0] === 'ok');
+      assert.deepEqual(live.shown, [['reading', null], ['reading', null], ['ok', [200]]]);
+      assert.deepEqual(live.saved(), before);
+      live.shown.length = 0;
+      live.vdoc.changed({ user: 'Bob Example' });
+      await live.until(() => live.shown.at(-1)?.[0] === 'ok');
+      assert.deepEqual(live.shown.at(-1), ['ok', [200]]);
+      assert.ok(live.shown.every(([, rows]) => !rows || rows.join() === '200'), JSON.stringify(live.shown));
+      assert.deepEqual([live.saved().user, live.saved().owner, Object.keys(live.saved().years)], ['Bob Example', undefined, ['2026']]);
+      // Closed: it follows nobody any more.
+      live.page.stop();
+      live.shown.length = 0;
+      await live.signIn('ada');
+      await live.until(() => true);
+      assert.deepEqual(live.shown, []);
+    } finally {
+      setVdocSettings(mockOrganization(mock.url).vdoc);
+    }
+  });
+
+  it('another person connecting: nothing of the one before from the moment Talentia names them (1.100)', async () => {
+    setVdocSettings(mockOrganization(mock.url, { invoices: true }).vdoc);
+    try {
+      const { talentia, vdoc, live, shown, signIn, saved, until } = await sharedProfile({ vdocSignedIn: false });
+      const form = deferred();
+      // A read of VDoc's list begun for Ada, ending once Bob is named: it does not bring her name back.
+      const list = deferred();
+      vdoc.readList = () => list.wait;
+      vdoc.readTasks = async () => [];
+      const reading = vdoc.read();
+      const connecting = signIn('bob', { at: form.wait });
+      await until(() => talentia.persons === 1);
+      assert.deepEqual([talentia.state.status, talentia.state.requester], ['connecting', '']);
+      assert.equal(await vdoc.savedPayments(), null);
+      list.finish({ ok: true, rows: [], categories: [], user: 'Ada Example' });
+      await reading;
+      assert.equal(vdoc.state.user, '');
+      form.finish();
+      const state = await connecting;
+      assert.deepEqual([state.status, state.requester, state.message], ['connected', 'bob', '']);
+      await until(() => shown.at(-1)?.[0] === 'signed_out');
+      assert.ok(shown.length && shown.every(([, rows]) => rows === null), JSON.stringify(shown));
+      Object.assign(live, { signedIn: true, amount: 200 });
+      assert.deepEqual(amounts((await vdoc.readPayments({ force: true })).rows), [200]);
+      assert.deepEqual([saved().owner, Object.keys(saved().years)], [accountKey(mock.url, 'bob'), ['2026']]);
+    } finally {
+      setVdocSettings(mockOrganization(mock.url).vdoc);
+    }
+  });
+
+  it('the same person signing in again, or losing access, keeps their saved invoices shown, VDoc signed out too (1.100)', async () => {
+    setVdocSettings(mockOrganization(mock.url, { invoices: true }).vdoc);
+    try {
+      const { talentia, vdoc, live, shown, signIn } = await sharedProfile({ vdocSignedIn: false });
+      const still = async (why) => assert.deepEqual(amounts((await vdoc.savedPayments())?.rows ?? []).sort((a, b) => a - b), [25, 100], why);
+      talentia.setState({ status: 'expired' });
+      await still('expired');
+      await signIn('ada', { access: false });
+      await still('no access');
+      // An ID Talentia does not give says nothing.
+      await signIn('ada', { access: false, id: '' });
+      await still('no ID');
+      await signIn('ada', { id: 'ADA' });
+      await still('connected again');
+      assert.deepEqual([talentia.persons, shown, live.reads], [0, [], 0]);
+      // Named again after a read without an ID: another one is still told apart.
+      await signIn('ada', { access: false, id: '' });
+      await signIn('bob', { access: false });
+      assert.equal(await vdoc.savedPayments(), null);
+    } finally {
+      setVdocSettings(mockOrganization(mock.url).vdoc);
+    }
+  });
+
+  it('a page shown before the person is known says so when the read made for them fails, with only their saved invoices (1.100)', async () => {
+    setVdocSettings(mockOrganization(mock.url, { invoices: true }).vdoc);
+    try {
+      const signedInElsewhere = memoryLedger();
+      await Object.assign(new VdocService({ baseUrl: mock.url, known: memoryKnown(), ledger: signedInElsewhere, owner: () => ADA }), { readInvoices: async () => readOf(70) }).readPayments();
+      for (const [ledger, left] of [[memoryLedger(), null], [signedInElsewhere, [70]]]) {
+        const talentia = Object.assign(new EventTarget(), { state: { status: 'connecting' } });
+        const vdoc = new VdocService({
+          baseUrl: mock.url, known: memoryKnown(), ledger, fetchImpl: async () => signInPage(), owner: () => (talentia.state.requester ? ADA : { key: '', name: '' }),
+        });
+        let reads = 0;
+        vdoc.readInvoices = async () => (++reads === 1 ? readOf(100) : vdoc.answer('/vdoc/navigation/sql', {}, 'VDoc invoices'));
+        const shown = [];
+        const page = createPayments({ vdoc, service: talentia }, (state) => shown.push([state.status, state.rows && amounts(state.rows)]));
+        const loaded = page.load();
+        while (shown.length < 2) await new Promise((resolve) => { setTimeout(resolve, 1); });
+        talentia.state = { status: 'connected', requester: 'ADA' };
+        talentia.dispatchEvent(new Event('state'));
+        await loaded;
+        assert.deepEqual(shown, [['reading', null], ['ok', [100]], ['signed_out', left]]);
+      }
     } finally {
       setVdocSettings(mockOrganization(mock.url).vdoc);
     }
