@@ -311,20 +311,20 @@ function inTurn(work) {
   return run;
 }
 chrome.tabs.onRemoved.addListener(async (tabId) => {
+  const from = await store.readMark();
   const busy = await inTurn(async () => {
-    const { [TABS_KEY]: tabs = {}, [READY_KEY]: ready = {} } = await session.get([TABS_KEY, READY_KEY]).catch(() => ({}));
-    if (tabs[tabId]) {
+    // The maps read and written back with no reset in between (1.100): what start fresh cleared never comes back.
+    await store.whileOurs(async () => {
+      const { [TABS_KEY]: tabs = {}, [READY_KEY]: ready = {} } = await session.get([TABS_KEY, READY_KEY]);
+      if (!tabs[tabId] && !ready[tabId]) return;
       delete tabs[tabId];
-      await session.set({ [TABS_KEY]: tabs }).catch(() => {});
-    }
-    if (ready[tabId]) {
       delete ready[tabId];
-      await session.set({ [READY_KEY]: ready }).catch(() => {});
-    }
+      await session.set({ [TABS_KEY]: tabs, [READY_KEY]: ready });
+    }, from).catch(() => {});
     return lastOffer();
   });
   // PO Boost's tab closed during an offer's review: the offer is over (said canceled to its page).
-  if (busy && busy.appTabId === tabId) await endOffer(busy.id, { status: 'cancelled', summary: '' });
+  if (busy && busy.appTabId === tabId) await endOffer(busy.id, { status: 'cancelled', summary: '' }, from);
 });
 
 // The latest offer (whether still under way or not), and the one under way: one at a time, kept while PO Boost's tab
@@ -346,11 +346,10 @@ async function offerTab(busy) {
   } catch { origin = ''; }
   return tab && origin && origin === busy.origin ? tab : null;
 }
-// Never once another person is signed in (1.100), checked last: `from`, read before the offer was looked up.
+// Never once another person is signed in (1.100), checked last: `from`, read as what is said here was asked for.
 const toOfferTab = (busy, msg, from) => store.whileOurs(() => ({ answer: chrome.tabs.sendMessage(busy.tabId, { ...msg, origin: busy.origin, nonce: busy.nonce, action: busy.action }, { frameId: 0, ...(busy.documentId ? { documentId: busy.documentId } : {}) }) }), from).then((sent) => sent.answer).catch(() => {});
 // An offer's result, back to its page. Late too (1.82: its page takes it while open), unless another offer started since.
-async function endOffer(requestId, { status, summary }) {
-  const from = await store.readMark();
+async function endOffer(requestId, { status, summary }, from) {
   const busy = await inTurn(async () => {
     const last = await lastOffer();
     if (!last || last.id !== requestId) return null;
@@ -360,8 +359,7 @@ async function endOffer(requestId, { status, summary }) {
   if (busy && (await offerTab(busy))) await toOfferTab(busy, { kind: 'svc-result', status, summary }, from);
 }
 // PO Boost's tab still works on the offer (1.82): kept; its page told so (`progress`) every 30 s at most.
-async function offerProgress(msg) {
-  const from = await store.readMark();
+async function offerProgress(msg, from) {
   const beat = await inTurn(async () => {
     const next = offerBeat(await lastOffer(), msg);
     if (next) await remember({ [BUSY_KEY]: next.busy }, from).catch(() => {});
@@ -370,10 +368,10 @@ async function offerProgress(msg) {
   if (beat?.progress && (await offerTab(beat.busy))) await toOfferTab(beat.busy, { kind: 'svc-progress', ...beat.progress }, from);
 }
 // The offer still the latest one changed (or removed, with none given), if it is.
-const changeOffer = (id, change) => inTurn(async () => {
+const changeOffer = (id, change, from) => inTurn(async () => {
   const last = await lastOffer();
   if (last?.id !== id) return;
-  if (change) await session.set({ [BUSY_KEY]: { ...last, ...change } });
+  if (change) await remember({ [BUSY_KEY]: { ...last, ...change } }, from);
   else await session.remove(BUSY_KEY);
 });
 
@@ -453,14 +451,13 @@ async function fromPage(msg, sender) {
   const label = offer.scope?.personId && known.context?.kind === 'person' && known.context.personId === offer.scope.personId ? known.context.personName : null;
   // A person's POs (1.82, a scoped snapshot): only those that tab's hello gave for that very person (10 at most).
   const pos = offer.scope?.personId && known.context?.kind === 'person' && known.context.personId === offer.scope.personId ? known.context.pos || [] : null;
-  let appTabId;
   try {
-    appTabId = await handOver({ id, action: offer.action, month: offer.month || null, scope: offer.scope || null, label, ...(pos ? { pos } : {}), service: service.id, tabId, offer: true }, from);
+    const appTabId = await handOver({ id, action: offer.action, month: offer.month || null, scope: offer.scope || null, label, ...(pos ? { pos } : {}), service: service.id, tabId, offer: true }, from);
+    await changeOffer(id, { appTabId }, from);
   } catch (e) {
     await changeOffer(id, null);
     throw e;
   }
-  await changeOffer(id, { appTabId });
   return { status: 'opened' };
 }
 // PO Boost's pages told a service's tab is ready (a waiting dialog tries again): the service's id only.
@@ -493,7 +490,7 @@ async function fromExtension(msg) {
   const from = await store.readMark();
   if (await lockedNow()) {
     if (msg.kind === 'svc-open') await openApp();
-    else if (msg.kind === 'svc-result') await endOffer(msg.requestId, {});
+    else if (msg.kind === 'svc-result') await endOffer(msg.requestId, {}, from);
     else if (msg.kind === 'svc-follow') await followServices();
     else return null;
     return { ok: true };
@@ -507,12 +504,12 @@ async function fromExtension(msg) {
     return { ok: true };
   }
   if (msg.kind === 'svc-progress') {
-    await offerProgress({ requestId: msg.requestId, step: msg.step, done: msg.done, total: msg.total });
+    await offerProgress({ requestId: msg.requestId, step: msg.step, done: msg.done, total: msg.total }, from);
     return { ok: true };
   }
   if (msg.kind === 'svc-result') {
     if (typeof msg.requestId !== 'string' || !['done', 'cancelled', 'failed'].includes(msg.status)) return null;
-    await endOffer(msg.requestId, { status: msg.status, summary: typeof msg.summary === 'string' ? msg.summary.slice(0, 200) : '' });
+    await endOffer(msg.requestId, { status: msg.status, summary: typeof msg.summary === 'string' ? msg.summary.slice(0, 200) : '' }, from);
     return { ok: true };
   }
   if (msg.kind === 'svc-open') {

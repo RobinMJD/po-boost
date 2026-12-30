@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 
 import { parseOrgSettings, ORG_KEY } from '../../../extension/lib/org-config.js';
 import { TABS_KEY, READY_KEY, BUSY_KEY } from '../../../extension/lib/service-state.js';
+import { startFresh } from '../../../extension/lib/start-fresh.js';
 
 const ORIGIN = 'https://tracker.example.com';
 const ID = 'abcdefghijklmnop';
@@ -30,6 +31,7 @@ function area(data) {
     },
     set: async (updates) => { await later(); Object.assign(data, structuredClone(updates)); },
     remove: async (keys) => { await later(); for (const k of [].concat(keys)) delete data[k]; },
+    clear: async () => { await later(); for (const k of Object.keys(data)) delete data[k]; },
   };
 }
 
@@ -130,6 +132,32 @@ describe('the worker while another person is signed in to Talentia (1.100)', () 
     assert.deepEqual([w.session[TABS_KEY], w.calls.synced], [undefined, 0]);
     await w.fromApp({ kind: 'draft-left', left: { draft: { id: 'd_1', updatedAt: 2 }, seen: null, typed: true, spare: 'd_2' }, generation: null });
     assert.ok(w.local.drafts.d_1);
+  });
+
+  it('a tab closed as the next person starts with theirs: what a tab still open had said does not come back', async () => {
+    const w = await startWorker({ saved: saved(false) });
+    for (const id of [1, 2]) {
+      await w.fromTab(id, hello(id));
+      await w.fromTab(id, { kind: 'svc-ready' });
+    }
+    // The other tab closed as usual: this one kept.
+    w.events.onRemoved.fire(2);
+    await settle();
+    assert.deepEqual([Object.keys(w.session[TABS_KEY]), Object.keys(w.session[READY_KEY])], [['1'], ['1']]);
+    await w.fromTab(2, hello(2));
+    const { get } = globalThis.chrome.storage.session;
+    let go;
+    const held = new Promise((resolve) => { go = resolve; });
+    globalThis.chrome.storage.session.get = async (keys) => { const got = await get(keys); await held; return got; };
+    w.events.onRemoved.fire(2);
+    await settle();
+    w.local.dataLock = { generation: 'g2', locked: true, name: 'SAMPLE Ben', at: 1 };
+    const fresh = startFresh();
+    await settle();
+    go();
+    assert.equal(await fresh, 'done');
+    await settle();
+    assert.deepEqual(w.session, {});
   });
 
   it('a sync command is for the person whose page asked, whatever it waited for before it came', async () => {
