@@ -41,10 +41,12 @@ export function sharedNotes(ctx, order, { available = true, onCount = null } = {
   let disposed = false;
   // The editor open, kept as it is while the list is drawn again around it (what is typed, the focus).
   let open = { for: null, el: null };
+  // While drawing around an editor already on the page: what stands for it in the new list.
+  let place = null;
   const editorOf = (note) => {
     const id = note ? note.id : 'new';
     if (open.for !== id || !open.el) open = { for: id, el: editor(note) };
-    return open.el;
+    return place && open.el === place.editor ? place.mark : open.el;
   };
 
   // PO Boost's own texts (its owner's, its linked POs', 1.70) are technical: shown only when the user asks (one choice
@@ -315,10 +317,28 @@ export function sharedNotes(ctx, order, { available = true, onCount = null } = {
     ].filter(Boolean);
   }
 
+  // An editor on the page stays where it is, never taken out of it (a click pressed on it and the focus would be lost):
+  // what is around it is replaced.
+  function draw(parent, nodes, held) {
+    const i = held ? nodes.findIndex((n) => n.contains(held.mark)) : -1;
+    const old = i < 0 ? null : [...parent.childNodes].find((n) => n.contains(held.editor));
+    if (!old) {
+      parent.replaceChildren(...nodes);
+      return;
+    }
+    for (const n of [...parent.childNodes]) if (n !== old) n.remove();
+    old.before(...nodes.slice(0, i));
+    old.after(...nodes.slice(i + 1));
+    if (old !== held.editor) draw(old, [...nodes[i].childNodes], held);
+  }
+
   function render() {
     if (disposed) return;
     el.dataset.state = state;
-    el.replaceChildren(head(), ...body(), h('p', { class: 'help pn-help' }, t('sn.help')));
+    place = open.el && el.contains(open.el) ? { editor: open.el, mark: h('span') } : null;
+    const nodes = [head(), ...body(), h('p', { class: 'help pn-help' }, t('sn.help'))];
+    draw(el, nodes, place);
+    place = null;
     count();
   }
 

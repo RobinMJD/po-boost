@@ -221,10 +221,21 @@ export function attachmentsBlock(ctx, order, { session = null, onBusy = () => {}
     },
   });
   const choose = () => { if (!busy && !unsettled()) input.click(); };
-  const addBtn = h('button', { type: 'button', class: 'btn sm', 'data-testid': 'attachments-add', onclick: choose }, icon('paperclip', { size: 14 }), t('att.add'));
 
   function say(text) {
     status.textContent = text;
+  }
+
+  // Only what changed is replaced: a button kept as it was keeps a click pressed on it, and the keyboard's focus.
+  function patch(parent, nodes) {
+    nodes.forEach((node, i) => {
+      const old = parent.childNodes[i];
+      if (!old) parent.append(node);
+      else if (old.isEqualNode(node)) return;
+      else if (old.nodeName === node.nodeName && old.className === node.className && ['att-head', 'att-list'].includes(node.className)) patch(old, [...node.childNodes]);
+      else old.replaceWith(node);
+    });
+    while (parent.childNodes.length > nodes.length) parent.lastChild.remove();
   }
 
   function fileRow(name, meta, extra = {}) {
@@ -242,13 +253,15 @@ export function attachmentsBlock(ctx, order, { session = null, onBusy = () => {}
     const mine = fetching?.id === a.id;
     const off = !!fetching || busy;
     const meta = [fileSize(a.size, lang), a.createdBy, a.createdAt ? displayDateTime(a.createdAt, lang) : ''].filter(Boolean).join(' · ');
+    // Looked up at the click: a row unchanged by a new read of the list is kept, with its buttons.
+    const now = () => items.find((x) => x.id === a.id) || a;
     const title = h('button', {
       type: 'button', class: 'att-name att-open', 'data-testid': 'attachment-open', disabled: off, 'aria-busy': mine && fetching.how === 'open' ? 'true' : null,
-      title: t(viewable ? 'att.openTip' : 'att.saveTip', { name }), onclick: () => fetchFile(a, viewable ? 'open' : 'save'),
+      title: t(viewable ? 'att.openTip' : 'att.saveTip', { name }), onclick: () => fetchFile(now(), viewable ? 'open' : 'save'),
     }, name, viewable ? icon('external', { size: 12, cls: 'att-ext' }) : null);
     const saveBtn = h('button', {
       type: 'button', class: 'btn sm ghost att-save', 'data-testid': 'attachment-save', disabled: off, 'aria-busy': mine && fetching.how === 'save' ? 'true' : null,
-      'aria-label': t('att.saveTip', { name }), title: t('att.save'), onclick: () => fetchFile(a, 'save'),
+      'aria-label': t('att.saveTip', { name }), title: t('att.save'), onclick: () => fetchFile(now(), 'save'),
     }, icon('download', { size: 15 }));
     const state = mine ? h('span', { class: 'att-state muted', 'data-state': 'fetching' }, h('span', { class: 'spinner sm', 'aria-hidden': 'true' }), t('att.fetching'))
       : fresh.has(a.id) ? (unsure.has(a.id)
@@ -266,6 +279,9 @@ export function attachmentsBlock(ctx, order, { session = null, onBusy = () => {}
     render();
     say(t('att.fetching'));
     try {
+      // The list being read again ends first.
+      while (reading) await reading;
+      if (disposed) return;
       const file = await ctx.service.downloadAttachment(order, a);
       if (disposed) return;
       if (how === 'open') await showInTab(file.blob, a.name);
@@ -301,7 +317,7 @@ export function attachmentsBlock(ctx, order, { session = null, onBusy = () => {}
 
   function render() {
     if (disposed) return;
-    if (phase === 'loading' || phase === 'waiting' || busy) el.setAttribute('aria-busy', 'true');
+    if (phase === 'loading' || phase === 'waiting' || reading || busy) el.setAttribute('aria-busy', 'true');
     else el.removeAttribute('aria-busy');
     const parts = [];
     if (phase === 'loading' || phase === 'waiting') {
@@ -318,9 +334,11 @@ export function attachmentsBlock(ctx, order, { session = null, onBusy = () => {}
         h('button', { type: 'button', class: 'btn sm', 'data-testid': 'attachments-retry', onclick: () => load() }, icon('refresh', { size: 14 }), t('s.retry'))));
     } else {
       const held = !busy && unsettled();
-      addBtn.disabled = busy || held;
-      addBtn.title = held ? t('att.checkFirst') : '';
-      parts.push(h('div', { class: 'att-head' }, h('span', { class: 'muted' }, items.length ? tn('att.count', items.length) : t('att.none')), addBtn));
+      const addBtn = h('button', {
+        type: 'button', class: 'btn sm', 'data-testid': 'attachments-add', disabled: busy || held, title: held ? t('att.checkFirst') : null, onclick: choose,
+      }, icon('paperclip', { size: 14 }), t('att.add'));
+      parts.push(h('div', { class: 'att-head' }, h('span', { class: 'muted' }, reading ? h('span', { class: 'spinner sm', 'aria-hidden': 'true' }) : null,
+        items.length ? tn('att.count', items.length) : t('att.none')), addBtn));
       if (items.length) {
         parts.push(h('ul', { class: 'att-list', 'data-testid': 'attachments-list' }, ...items.map(heldRow)));
       }
@@ -351,7 +369,7 @@ export function attachmentsBlock(ctx, order, { session = null, onBusy = () => {}
       });
       parts.push(drop);
     }
-    el.replaceChildren(...parts, input, status);
+    patch(el, [...parts, input, status]);
   }
 
   // What a batch (or a check, for the files it checked: `of`) came to, in a message and for screen readers.
@@ -422,10 +440,12 @@ export function attachmentsBlock(ctx, order, { session = null, onBusy = () => {}
     report({ added: kept.length, of: rows.filter((p) => p.state !== was.get(p.id)) });
   }
 
+  // A list already shown stays, with its buttons, while it is read again.
   async function load(viewed = null) {
     if (reading || busy || disposed) return;
-    reading = true;
-    phase = 'loading';
+    let done;
+    reading = new Promise((resolve) => { done = resolve; });
+    if (phase !== 'ready') phase = 'loading';
     render();
     try {
       const opened = await ctx.service.openAttachments(order, { session: viewed });
@@ -438,6 +458,7 @@ export function attachmentsBlock(ctx, order, { session = null, onBusy = () => {}
       phase = 'error';
     } finally {
       reading = false;
+      done();
     }
     render();
     if (!disposed) onLoaded();
@@ -460,7 +481,7 @@ export function attachmentsBlock(ctx, order, { session = null, onBusy = () => {}
   // One batch at a time; each file is sent, then looked for in Talentia's list. `resend`: the user's word to send again
   // files sent before that Talentia has not listed. `confirmed`: the user already agreed to share these files.
   async function add(files, { resend = false, confirmed = resend } = {}) {
-    if (!files.length || busy || reading || disposed || phase !== 'ready') return;
+    if (!files.length || busy || disposed || phase !== 'ready') return;
     if (unsettled()) {
       toast(t('att.checkFirst'), 'bad', 6000);
       return;
@@ -470,12 +491,17 @@ export function attachmentsBlock(ctx, order, { session = null, onBusy = () => {}
       if (await confirmShare(files)) await add(files, { resend, confirmed: true });
       return;
     }
-    // A file being fetched from Talentia ends first: the files chosen meanwhile are then sent, never dropped (1.93.1).
-    if (fetching) {
+    // A file being fetched from Talentia, or the list being read again, ends first: the files chosen meanwhile are then
+    // sent, never dropped (1.93.1).
+    if (fetching || reading) {
       hold();
-      while (fetching) await fetching.done;
+      while (fetching || reading) await (reading || fetching.done);
       release();
-      if (disposed || busy || reading || phase !== 'ready') return;
+      if (disposed || busy || phase !== 'ready') return;
+      if (unsettled()) {
+        toast(t('att.checkFirst'), 'bad', 6000);
+        return;
+      }
     }
     busy = true;
     // Files another tab sent meanwhile and could not confirm come first.

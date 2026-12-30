@@ -1105,6 +1105,25 @@ test('a purchase order with two lines: add a line, review both and send', async 
   assert.equal(mock.state.requests.filter((r) => r.path.includes('attachment/upload')).length, uploadsBefore, 'nothing written');
   // The file's state shows a moment before the send is over, and the dialog stays open until then.
   await app.locator('[data-testid="po-attachments"]:not([aria-busy])').waitFor();
+  // Read again (Refresh), the list stays with its buttons: a click pressed on one meanwhile is not lost (1.100.1).
+  await app.evaluate(() => {
+    const service = window.__poBoost.service;
+    const open = service.openAttachments;
+    service.openAttachments = async function held(...args) {
+      await new Promise((resolve) => { window.__releaseList = resolve; });
+      service.openAttachments = open;
+      return open.apply(this, args);
+    };
+  });
+  const buttons = [await held.getByTestId('attachment-open').first().elementHandle(), await attachments.getByTestId('attachments-add').elementHandle()];
+  await details.getByTestId('po-refresh-btn').click();
+  await app.waitForFunction(() => window.__releaseList);
+  const connected = () => Promise.all(buttons.map((b) => b.evaluate((el) => el.isConnected)));
+  assert.deepEqual(await connected(), [true, true], 'while read again');
+  assert.equal(await attachments.getByTestId('attachments-loading').count(), 0);
+  await app.evaluate(() => window.__releaseList());
+  await app.locator('[data-testid="po-attachments"]:not([aria-busy])').waitFor();
+  assert.deepEqual(await connected(), [true, true], 'read again, unchanged');
   await app.keyboard.press('Escape');
   await details.waitFor({ state: 'detached' });
   await modal.getByTestId('new-po-after-send').click();
@@ -4541,6 +4560,53 @@ test('shared notes: a read ending behind leaves the note being written alone: a 
   assert.equal(writes() - before, 1);
   assert.equal(order().texts.filter((x) => x.name === 'Written meanwhile').length, 1);
   assert.deepEqual((await titles()).filter((x) => /Written|clic/.test(x)).sort(), ['Lu pendant le clic', 'Written meanwhile']);
+  await closeDialogs(app);
+});
+
+test('shared notes: deleting another note leaves the note being written where it is: typing, the caret and a click under way are kept (1.100.1)', async () => {
+  await closeDialogs(app);
+  await app.bringToFront();
+  await waitStatus(app, 'connected', 30000);
+  const { texts } = mock.state.orders.find((o) => o.raw.numeroEngagement === '97330');
+  // Listed newest first: the two deleted ones below the note edited, so that it does not move under the pointer.
+  for (const [i, name] of ['Removed second', 'Removed first', 'Kept in edit'].entries()) texts.push({ ...texts[0], id: texts[0].id + 9000 + i, name, textAttachment: name });
+  const page = app.getByTestId('po-details');
+  const shared = page.getByTestId('po-shared-notes');
+  await app.getByTestId('nav-orders').click();
+  await app.getByTestId('stage-active').click();
+  await app.getByTestId('talentia-table').locator('tr[data-po="97330"]').getByTestId('po-open').click();
+  await poTab(page, 'notes');
+  const item = (title) => shared.getByTestId('po-shared-note').filter({ has: app.getByTestId('po-shared-title-text').getByText(title, { exact: true }) });
+  await item('Removed second').waitFor({ timeout: 20000 });
+  await app.waitForFunction(() => !document.querySelector('[data-testid="po-shared-wait"]'), null, { timeout: 20000 });
+  await item('Kept in edit').getByTestId('po-shared-edit').click();
+  const input = shared.getByTestId('po-shared-input');
+  await app.waitForFunction(() => document.activeElement?.dataset.testid === 'po-shared-input', null, { timeout: 5000 });
+  await mock.setScenario({ textWriteDelayMs: 1500 });
+  const remove = async (title) => {
+    await item(title).getByTestId('po-shared-delete').click();
+    await app.getByTestId('confirm-ok').click();
+    await app.waitForFunction(() => document.querySelector('[data-testid="po-shared-delete"][aria-busy="true"]'), null, { timeout: 5000 });
+  };
+
+  await remove('Removed first');
+  await input.fill('one three');
+  for (let i = 0; i < 5; i += 1) await app.keyboard.press('ArrowLeft');
+  await item('Removed first').waitFor({ state: 'detached', timeout: 20000 });
+  await app.keyboard.type('two ');
+  assert.equal(await input.inputValue(), 'one two three');
+
+  await remove('Removed second');
+  const cancel = shared.getByTestId('po-shared-cancel');
+  await cancel.scrollIntoViewIfNeeded();
+  const box = await cancel.boundingBox();
+  await app.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await app.mouse.down();
+  await item('Removed second').waitFor({ state: 'detached', timeout: 20000 });
+  await app.mouse.up();
+  await shared.getByTestId('po-shared-editor').waitFor({ state: 'detached', timeout: 3000 });
+  assert.equal(await item('Kept in edit').count(), 1);
+  await mock.setScenario({ textWriteDelayMs: 0 });
   await closeDialogs(app);
 });
 
