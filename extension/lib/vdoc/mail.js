@@ -8,7 +8,7 @@ import { parseVdocDocument, parseVdocTasks } from './parse.js';
 import { parseVdocMailForm, parseVdocMailSent, mailPost, mailScreens } from './mail-parse.js';
 import { companyCode, samePerson } from './service.js';
 import { inTurn } from './queue.js';
-import { fold, isFinalVdocState, isMailVdocStage, vdocDocumentPath, vdocListPath, vdocMailSettings, vdocTasksBlock } from './settings.js';
+import { isFinalVdocState, isMailVdocStage, isVdocSend, vdocDocumentPath, vdocListPath, vdocMailSettings, vdocTasksBlock } from './settings.js';
 import { vdocLabel as L } from './labels.js';
 import { TalentiaError, ErrorKind } from '../talentia/http.js';
 
@@ -30,7 +30,7 @@ const isPage = (doc, po, company) => {
   const mine = companyCode(company);
   return !mine || companyCode(doc.details?.company) === mine;
 };
-const hasSend = (doc) => (doc.history || []).some((h) => fold(h.decision).includes(fold(L('mail.send'))));
+const hasSend = (doc) => (doc.history || []).some((h) => isVdocSend(h.decision));
 // The one test for an e-mail already sent: VDoc's final state, or a send anywhere in the order's history.
 const isSent = (doc) => isFinalVdocState(doc.state) || hasSend(doc);
 // VDoc's own subject or message names the order, as a number of its own.

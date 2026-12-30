@@ -44,3 +44,5 @@ export function isFinalVdocState(state) {
 export const isMailVdocStage = ({ state, step } = {}) => !isFinalVdocState(state) && !!current
   && ((!!current.approvedState && fold(state) === fold(current.approvedState)) || (!!current.mailWord && fold(`${state || ''} ${step || ''}`).includes(fold(current.mailWord)))
     || fold(state) === fold(vdocLabel('mail.waitingState')));
+// A decision of an order's history that is VDoc's own send action, by its exact name: "Do not send the e-mail" is not one.
+export const isVdocSend = (decision) => !!fold(vdocLabel('mail.send')) && fold(decision) === fold(vdocLabel('mail.send'));

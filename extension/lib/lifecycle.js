@@ -13,6 +13,7 @@
 // Talentia is the truth: PO Boost's own record only speaks for POs Talentia does not show.
 import { autoReceived } from './auto-receipt.js';
 import { isFinalVdocState, isMailVdocStage, samePerson } from './vdoc/service.js';
+import { isVdocSend } from './vdoc/settings.js';
 import { normalizeText } from './model.js';
 import { poPeriod } from './pace.js';
 import { todayIso } from './format.js';
@@ -24,7 +25,6 @@ import {
 export const STEP_IDS = Object.freeze(['created', 'submitted', 'approval', 'email', 'receipt']);
 const KNOWN_STATUSES = new Set(['0', '8', '2']);
 const REQUEST_RE = /demande de validation/i;
-const MAIL_SENT_RE = /envoyer le mail|mail commande envoy/i;
 const REFUSED_RE = /refus|rejet|annul/i;
 
 // Talentia ("2026-11-27 17:23:00.63", "2026-11-27"), VDoc ("26/11/2026 18:34") or a timestamp → { ts, time } in local
@@ -174,7 +174,7 @@ function fromOrder({ order, sent, approval, history, vdoc }) {
   if (!known || approvalStep.status === 'unknown') email = { id: 'email', status: 'unknown' };
   else if (approvalStep.status !== 'done') email = { id: 'email', status: 'upcoming' };
   else if (stage === 'sent') {
-    const d = [...decisions].reverse().find((x) => MAIL_SENT_RE.test(x.decision));
+    const d = [...decisions].reverse().find((x) => isVdocSend(x.decision) || isFinalVdocState(x.decision));
     email = { id: 'email', status: 'done', at: parseWhen(d?.at), by: d?.by || '' };
   } else if (stage === 'email' || stage === 'other') email = { id: 'email', status: 'current', who: waiting };
   else email = { id: 'email', status: 'unknown' };

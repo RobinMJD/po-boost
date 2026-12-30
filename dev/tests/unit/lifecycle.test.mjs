@@ -84,6 +84,8 @@ describe('PO lifecycle', () => {
     const sent = poLifecycle({ order: order('2'), approval, history, vdoc: 'ok' });
     assert.deepEqual(states(sent), { created: 'done', submitted: 'done', approval: 'done', email: 'done', receipt: 'current' });
     assert.deepEqual([sent.phase, sent.byId.email.by, sent.note.key], ['receipt', 'John DOE', 'lc.note.awaitingReceipt']);
+    const other = { decision: 'Ne pas envoyer le mail', by: 'Jane ROE', at: '01/12/2026 09:00', as: 'Utilisateur' };
+    assert.equal(poLifecycle({ order: order('2'), approval, history: [...history, other], vdoc: 'ok' }).byId.email.by, 'John DOE', 'only the send itself says who sent it');
     const part = poLifecycle({ order: order('2', { received: 5000 }), approval, vdoc: 'ok' });
     assert.deepEqual([part.phase, part.note.params.received, part.note.params.amount], ['partial', 5000, 21850]);
     const full = poLifecycle({ order: order('2', { received: 21850 }), approval, vdoc: 'ok' });

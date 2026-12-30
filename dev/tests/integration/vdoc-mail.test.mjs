@@ -175,6 +175,23 @@ describe('sending the PO e-mail from VDoc', () => {
     assert.equal(marks.kept.size, 0);
   });
 
+  it('only the exact action of the history is a send: a decision that merely holds its words is not', async () => {
+    const other = { ...SEND_ENTRY, decision: 'Ne pas envoyer le mail' };
+    order().vdoc = { ...atMailStep, history: [other] };
+    const ready = await load();
+    assert.equal(ready.status, 'ready', 'it does not stop a send');
+    mailStep('not_sent');
+    const result = await mail.send(draftOf(ready));
+    assert.deepEqual([result.status, 'sent' in result], ['unknown', false], 'nor prove one');
+    assert.equal((await mail.check(PO, { company, docId: ready.docId })).status, 'unknown');
+    assert.equal((await mail.viewSent(PO, { company })).status, 'not_sent_yet');
+    assert.equal(marks.kept.size, 1);
+    order().vdoc = { ...order().vdoc, history: [other, { ...SEND_ENTRY, decision: ' ENVOYER  le mail ' }] };
+    assert.equal((await mail.check(PO, { company, docId: ready.docId })).status, 'sent', 'case and spaces aside');
+    assert.equal(marks.kept.size, 0);
+    assert.equal(sendPosts(), 1);
+  });
+
   for (const late of [1, 2]) {
     it(`VDoc’s page late by ${late} read(s) after the send: sent, one post`, async () => {
       const ready = await load();
