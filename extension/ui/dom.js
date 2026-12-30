@@ -49,7 +49,8 @@ export const keepFocus = (root, redraw) => {
 };
 
 // A press on its way (1.100): drawn again under it, the pressed control is replaced and its click lost. The drawing (the
-// latest one of each kind) waits for the press to end, 1.5 s at most from its start.
+// latest one of each kind) waits for the press to end, 1.5 s at most from its start. Middle presses too (1.100.2): they
+// open a link in a new tab (`auxclick`, made before the drawing as a click is).
 const PRESS = 1500;
 let pointerDown = false;
 let pressedAt = null;
@@ -73,7 +74,7 @@ function releaseHeld() {
 }
 globalThis.document?.addEventListener('pointerdown', (e) => {
   pointerDown = true;
-  if (e.isPrimary && e.button === 0) pressedAt = performance.now();
+  if (e.isPrimary && (e.button === 0 || e.button === 1)) pressedAt = performance.now();
 }, true);
 for (const type of ['pointerup', 'pointercancel']) {
   globalThis.document?.addEventListener(type, () => {

@@ -45,14 +45,16 @@ before(async () => {
   // What is clicked. The links and buttons that would leave the page or read again stop here.
   await app.evaluate(() => {
     window.clicks = [];
-    document.addEventListener('click', (e) => {
+    const note = (e) => {
       const id = e.target.closest('[data-testid]')?.dataset.testid;
       window.clicks.push(id);
       if (['lc-next', 'vdoc-check', 'orders-refresh'].includes(id)) {
         e.preventDefault();
         e.stopPropagation();
       }
-    }, true);
+    };
+    document.addEventListener('click', note, true);
+    document.addEventListener('auxclick', note, true);
   });
 });
 
@@ -81,14 +83,14 @@ const halfMinute = async (part) => {
   assert.ok(called, `a half-minute timer calling ${part}`);
 };
 
-// Presses `target`, does `meanwhile`, releases: what got clicked.
-const press = async (target, meanwhile) => {
+// Presses `target` (with `button`), does `meanwhile`, releases: what got clicked.
+const press = async (target, meanwhile, button = 'left') => {
   await target.hover();
   await app.evaluate(() => { window.clicks.length = 0; });
-  await app.mouse.down();
+  await app.mouse.down({ button });
   await meanwhile();
   await app.waitForTimeout(100);
-  await app.mouse.up();
+  await app.mouse.up({ button });
   await app.waitForTimeout(100);
   return app.evaluate(() => window.clicks.slice());
 };
@@ -109,6 +111,10 @@ test('a VDoc answer under a press on a row: the click is made, then the cells sa
 
   assert.deepEqual(await press(row('97611').getByTestId('lc-next'), () => vdocSays('Carla EXAMPLE')), ['lc-next']);
   await whoIs('97610', 'Carla').waitFor();
+
+  // A middle click (the link in a new tab).
+  assert.deepEqual(await press(row('97611').getByTestId('lc-next'), () => vdocSays('Dora EXAMPLE'), 'middle'), ['lc-next']);
+  await whoIs('97610', 'Dora').waitFor();
 });
 
 test('a VDoc answer under a press on its banner: the button is clicked, then the banner follows', async () => {
@@ -119,10 +125,42 @@ test('a VDoc answer under a press on its banner: the button is clicked, then the
   await app.getByTestId('vdoc-check').waitFor({ state: 'detached' });
 });
 
-// VDoc signed in as somebody else, as the page is told: the owner is Ada. What "This is me" keeps is noted.
+test('the countdown of a receipt due day under a press on a row: the click is made, then the cells are drawn', async () => {
+  await vdocSays('Aaron EXAMPLE');
+  await whoIs('97610', 'Aaron').waitFor();
+
+  // Changed without telling the page: only the timer draws it.
+  assert.deepEqual(await press(row('97611').getByTestId('lc-next'), async () => {
+    await vdocSays('Dario EXAMPLE', { tell: false });
+    await halfMinute('whenShown');
+  }), ['lc-next']);
+  await whoIs('97610', 'Dario').waitFor();
+
+  await press(row('97610').getByTestId('lc-who'), async () => {
+    await vdocSays('Elisa EXAMPLE', { tell: false });
+    await halfMinute('whenShown');
+  });
+  await openedThenClosed();
+  await whoIs('97610', 'Elisa').waitFor();
+});
+
+test('Refresh\'s age drawn again under a press on its icon: the button is clicked, then the age is said', async () => {
+  const refresh = app.getByTestId('orders-refresh');
+  const before = await refresh.getAttribute('aria-label');
+
+  assert.deepEqual(await press(refresh.locator('svg').first(), async () => {
+    await app.clock.setFixedTime(new Date(2027, 0, 31, 10, 5, 0));
+    await halfMinute('drawRefresh');
+  }), ['orders-refresh']);
+  await until(async () => (await refresh.getAttribute('aria-label')) !== before, 'the age said again');
+
+  assert.deepEqual(scriptErrors, []);
+});
+
+// Last: VDoc is stubbed from here on. Signed in as somebody else, as the page is told: the owner is Ada. What "This is
+// me" keeps is noted.
 const someoneElse = () => app.evaluate(() => {
   const v = window.__poBoost.vdoc;
-  window.real ||= { owner: v.owner, confirm: v.confirm, details: v.details, refresh: v.refresh, readPayments: v.readPayments, savedPayments: v.savedPayments };
   window.kept = [];
   v.owner = () => ({ known: true, names: [], vdocName: 'Ada EXAMPLE' });
   v.confirm = async (name) => { window.kept.push(name); };
@@ -184,46 +222,5 @@ test('"This is me" keeps only the name its button showed, on the list, the PO pa
   await invoices.getByTestId('vdoc-this-is-me').click();
   await until(async () => (await kept()).length, 'the name kept');
   assert.deepEqual(await kept(), ['Dee SAMPLE']);
-
-  await app.evaluate(() => {
-    const v = window.__poBoost.vdoc;
-    Object.assign(v, window.real);
-    v.newSession('');
-    v.look();
-    location.hash = '#orders?stage=all';
-  });
-  await row('97610').waitFor();
-  assert.deepEqual(scriptErrors, []);
-});
-
-test('the countdown of a receipt due day under a press on a row: the click is made, then the cells are drawn', async () => {
-  await vdocSays('Aaron EXAMPLE');
-  await whoIs('97610', 'Aaron').waitFor();
-
-  // Changed without telling the page: only the timer draws it.
-  assert.deepEqual(await press(row('97611').getByTestId('lc-next'), async () => {
-    await vdocSays('Dario EXAMPLE', { tell: false });
-    await halfMinute('whenShown');
-  }), ['lc-next']);
-  await whoIs('97610', 'Dario').waitFor();
-
-  await press(row('97610').getByTestId('lc-who'), async () => {
-    await vdocSays('Elisa EXAMPLE', { tell: false });
-    await halfMinute('whenShown');
-  });
-  await openedThenClosed();
-  await whoIs('97610', 'Elisa').waitFor();
-});
-
-test('Refresh\'s age drawn again under a press on its icon: the button is clicked, then the age is said', async () => {
-  const refresh = app.getByTestId('orders-refresh');
-  const before = await refresh.getAttribute('aria-label');
-
-  assert.deepEqual(await press(refresh.locator('svg').first(), async () => {
-    await app.clock.setFixedTime(new Date(2027, 0, 31, 10, 5, 0));
-    await halfMinute('drawRefresh');
-  }), ['orders-refresh']);
-  await until(async () => (await refresh.getAttribute('aria-label')) !== before, 'the age said again');
-
   assert.deepEqual(scriptErrors, []);
 });
