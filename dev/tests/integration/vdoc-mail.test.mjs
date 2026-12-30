@@ -347,16 +347,16 @@ describe('sending the PO e-mail from VDoc', () => {
 
   it('a contact entry is split on its one " / " only, and shown whole when it cannot be read for sure', async () => {
     const entries = {
-      1: ['A/B Sales / sales/eu@supplier.example.test', 'A/B Sales', ['sales/eu@supplier.example.test'], 1],
-      2: ['Ann; Bob / ann@supplier.example.test;bob/2@supplier.example.test', 'Ann; Bob', ['ann@supplier.example.test', 'bob/2@supplier.example.test'], 2],
+      1: ['A/B Sales / sales/eu@supplier.example.com', 'A/B Sales', ['sales/eu@supplier.example.com'], 1],
+      2: ['Ann; Bob / ann@supplier.example.com;bob/2@supplier.example.com', 'Ann; Bob', ['ann@supplier.example.com', 'bob/2@supplier.example.com'], 2],
       // Read as a whole: which part is the address, or whom it goes to, is not sure.
-      3: ['North / South / desk@supplier.example.test', null, [], 1],
-      4: ['Desk/desk@supplier.example.test', null, [], 1],
+      3: ['North / South / desk@supplier.example.com', null, [], 1],
+      4: ['Desk/desk@supplier.example.com', null, [], 1],
       5: ['Desk / not an address', null, [], 1],
-      6: ['Desk / one@supplier.example.test two@supplier.example.test', null, [], 2],
-      7: ['Desk / one@supplier.example.test, two@supplier.example.test', null, [], 2],
-      8: ['R&amp;D / rd@supplier.example.test', null, [], 1],
-      9: ['desk@supplier.example.test', null, [], 1],
+      6: ['Desk / one@supplier.example.com two@supplier.example.com', null, [], 2],
+      7: ['Desk / one@supplier.example.com, two@supplier.example.com', null, [], 2],
+      8: ['R&amp;D / rd@supplier.example.com', null, [], 1],
+      9: ['desk@supplier.example.com', null, [], 1],
     };
     order().vdocMail = { contacts: Object.fromEntries(Object.entries(entries).map(([key, [raw]]) => [key, raw])) };
     const ready = await load();

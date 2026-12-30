@@ -235,7 +235,7 @@ test('by keyboard the focus stays in the window; a number used by two companies 
 });
 
 test('the confirmation shows the contact entry that is posted, whole when it cannot be split for sure', async () => {
-  const entries = { 1: 'A/B Sales / sales/eu@supplier.example.test', 2: 'North / South / desk@supplier.example.test' };
+  const entries = { 1: 'A/B Sales / sales/eu@supplier.example.com', 2: 'North / South / desk@supplier.example.com' };
   await mock.setScenario({ vdocMail: null, orders: [{ ...po('96004', 'Made-up stools'), vdocMail: { contacts: entries } }] });
   await app.getByTestId('orders-refresh').click();
   await row('96004').getByTestId('lc-next').filter({ hasText: 'Send to supplier' }).click();
@@ -251,7 +251,7 @@ test('the confirmation shows the contact entry that is posted, whole when it can
   assert.deepEqual(await confirming(2), [entries[2]]);
   await app.getByTestId('mail-back').click();
   await stateIs('form');
-  assert.deepEqual(await confirming(1), ['A/B Sales', 'sales/eu@supplier.example.test']);
+  assert.deepEqual(await confirming(1), ['A/B Sales', 'sales/eu@supplier.example.com']);
   await app.getByTestId('mail-send').click();
   await stateIs('sent');
   const { body } = mock.state.requests.findLast((r) => r.body?.includes('WID=WID_S_'));
@@ -336,7 +336,7 @@ test('after "Send now", what VDoc shows of another send is told as it is; a long
     const { openMailDialog } = await import(chrome.runtime.getURL('ui/vdoc-mail.js'));
     const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
     const run = async (answer, message) => {
-      const contact = { key: '1', raw: 'Desk / desk@supplier.example.test', name: 'Desk', emails: ['desk@supplier.example.test'], people: 1 };
+      const contact = { key: '1', raw: 'Desk / desk@supplier.example.com', name: 'Desk', emails: ['desk@supplier.example.com'], people: 1 };
       const load = { status: 'ready', docId: '1', url: '', subject: 'Order', message, contacts: [contact], chosen: '1', textFor: '1', files: [], who: {} };
       const vdoc = Object.assign(new EventTarget(), { state: {}, stand: () => 'mine', documentUrl: () => null, taskUrl: () => null });
       const ctx = { vdoc, settings: {}, service: { orders: [] }, vdocMail: { load: async () => load, send: async () => answer, same: () => true, isOwn: () => true } };
