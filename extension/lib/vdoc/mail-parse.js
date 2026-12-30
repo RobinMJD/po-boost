@@ -185,17 +185,22 @@ function callArgs(s, from, max) {
   return args;
 }
 
+const MAILBOX_RE = /^[^\s@,;:<>"()]+@[^\s@,;:<>"()]+$/;
+
 // A contact entry as VDoc lists it ("Name / e-mail", several people "A; B / a@…;b@…"): { name, emails, people }, or
-// null for an empty one.
+// null for an empty one. The entry is posted as it is: one that can't be split for sure on its only " / " (a slash may be
+// part of a name or an address) has no `emails`, and its `name` is the whole entry.
 export function contactOf(raw) {
-  const text = unescapeHtml(raw).replace(/\s+/g, ' ').trim();
-  const at = text.lastIndexOf('/');
-  const name = (at < 0 ? text : text.slice(0, at)).trim();
-  const rest = at < 0 ? '' : text.slice(at + 1).trim();
-  const emails = (rest || (name.includes('@') ? name : '')).split(/[;,\s]+/).filter((e) => e.includes('@'));
-  if (!name && !emails.length) return null;
-  const names = name.split(';').map((n) => n.trim()).filter(Boolean);
-  return { name, emails, people: Math.max(emails.length, names.length, 1) };
+  const text = String(raw ?? '').replace(/\s+/g, ' ');
+  const plain = unescapeHtml(text);
+  if (!/[^\s/;]/.test(plain)) return null;
+  const listed = (s) => s.split(';').map((part) => part.trim());
+  const [name, rest = '', ...more] = text.split(' / ');
+  const emails = listed(rest);
+  if (plain === text && name.trim() && !more.length && emails.every((e) => MAILBOX_RE.test(e))) {
+    return { name: name.trim(), emails, people: Math.max(emails.length, listed(name).filter(Boolean).length) };
+  }
+  return { name: text.trim(), emails: [], people: Math.max(plain.split('@').length - 1, listed(plain.split('/')[0]).filter(Boolean).length, 1) };
 }
 
 // The contact list set up for the text input `textName`: { keyName, options: [{ key, raw, name, emails, people }] }.

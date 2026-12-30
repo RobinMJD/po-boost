@@ -40,7 +40,8 @@ const namesPo = (screen, po) => {
 };
 // VDoc's next screen of the same form.
 const follows = (next, screen) => next.nid === screen.nid && Number(next.tid) > Number(screen.tid);
-const listedIn = (screen, contact) => screen.mail.contact.options.find((c) => contactId(c.raw) === contactId(contact.raw));
+// The contact shown, still listed by VDoc as it was shown: this entry is what is posted.
+const listedIn = (screen, contact) => screen.mail.contact.options.find((c) => c.raw === contact.raw);
 
 export class VdocMail {
   // `marks`: { get(docId), set(docId, marker or null) }, kept on this device (lib/store.js). `data()`: changes when what
@@ -194,6 +195,8 @@ export class VdocMail {
     // VDoc leaves the contact empty for one it does not list, without an error.
     if (!next?.send || !next.mail || next.mail.contact.key !== contact.key || !next.mail.message.value) throw stop('no_contact');
     if (!follows(next, screen) || !namesPo(next, po)) throw stop('unexpected');
+    // The key chosen still stands for this contact.
+    if (listedIn(next, contact)?.key !== contact.key) throw stop('changed', { what: 'contact' });
     return { screen: next, doc };
   }
 

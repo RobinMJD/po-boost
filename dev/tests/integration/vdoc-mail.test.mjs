@@ -304,6 +304,50 @@ describe('sending the PO e-mail from VDoc', () => {
     assert.equal(sendPosts(), 0);
   });
 
+  it('a contact entry is split on its one " / " only, and shown whole when it cannot be read for sure', async () => {
+    const entries = {
+      1: ['A/B Sales / sales/eu@supplier.example.test', 'A/B Sales', ['sales/eu@supplier.example.test'], 1],
+      2: ['Ann; Bob / ann@supplier.example.test;bob/2@supplier.example.test', 'Ann; Bob', ['ann@supplier.example.test', 'bob/2@supplier.example.test'], 2],
+      // Read as a whole: which part is the address, or whom it goes to, is not sure.
+      3: ['North / South / desk@supplier.example.test', null, [], 1],
+      4: ['Desk/desk@supplier.example.test', null, [], 1],
+      5: ['Desk / not an address', null, [], 1],
+      6: ['Desk / one@supplier.example.test two@supplier.example.test', null, [], 2],
+      7: ['Desk / one@supplier.example.test, two@supplier.example.test', null, [], 2],
+      8: ['R&amp;D / rd@supplier.example.test', null, [], 1],
+      9: ['desk@supplier.example.test', null, [], 1],
+    };
+    order().vdocMail = { contacts: Object.fromEntries(Object.entries(entries).map(([key, [raw]]) => [key, raw])) };
+    const ready = await load();
+    assert.equal(ready.contacts.length, Object.keys(entries).length);
+    for (const c of ready.contacts) {
+      const [raw, name, emails, people] = entries[c.key];
+      assert.deepEqual([c.raw, c.name, c.emails, c.people], [raw, name ?? raw, emails, people]);
+    }
+    const contact = ready.contacts[1];
+    assert.equal((await mail.send(draftOf(ready, { contact }))).status, 'sent');
+    const { body } = mock.state.requests.findLast((r) => r.body.includes('WID=WID_S_'));
+    assert.equal(new URLSearchParams(body).get('VDP10_text'), contact.raw, 'posted as shown');
+  });
+
+  it('a contact VDoc now writes otherwise, or lists under another key once chosen, is not sent to', async () => {
+    const ready = await load();
+    order().vdocMail = { contacts: { 1: 'Sales team / SALES@supplier.example.com' } };
+    const other = await mail.send(draftOf(ready));
+    assert.deepEqual([other.status, other.what], ['changed', 'contact']);
+    order().vdocMail = undefined;
+    onFetch = (url, init) => {
+      if (String(init?.body || '').includes('VDP10_key=1')) order().vdocMail = { contacts: { 1: 'Somebody else / else@supplier.example.com', 2: 'Sales team / sales@supplier.example.com' } };
+    };
+    // The answer keeps the key, which now stands for somebody else.
+    const answer = onPage((text) => text.replace('name="VDP10_key" value=""', 'name="VDP10_key" value="1"').replace(/(name="VDP12"[^>]*>\n)(?=<)/, `$1Order ${PO}`));
+    rewrite = (text) => (text.includes('<ajax-html') ? answer(text) : text);
+    const moved = await mail.send(draftOf(ready));
+    assert.deepEqual([moved.status, moved.what], ['changed', 'contact']);
+    assert.equal(sendPosts(), 0);
+    assert.equal(marks.kept.size, 0);
+  });
+
   it('every attachment widget of the form counts, wherever it is; what the page only shows never does', async () => {
     const ready = await load();
     const names = (r) => r.files.map((f) => [f.label, f.names]);

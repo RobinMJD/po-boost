@@ -380,7 +380,7 @@ export function openMailDialog(ctx, order, { view = false } = {}) {
     show('confirm', [
       h('p', { class: 'mail-ask' }, t('ms.confirm')),
       h('div', { class: 'mail-recipients', 'data-testid': 'mail-recipients' },
-        h('b', null, mail.contact.name), h('ul', null, ...(mail.contact.emails.length ? mail.contact.emails : [mail.contact.raw]).map((e) => h('li', null, e)))),
+        h('b', null, mail.contact.name), mail.contact.emails.length ? h('ul', null, ...mail.contact.emails.map((e) => h('li', null, e))) : null),
       banner('info', t('ms.direct'), 'mail-direct'),
       ...warnings.map((text) => banner('warn', text)),
       mailSummary({ contact: mail.contact.raw, subject: mail.subject, message: mail.message, files: res.files }),
