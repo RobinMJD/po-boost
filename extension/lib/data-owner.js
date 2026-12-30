@@ -92,14 +92,15 @@ export async function askOwner(ask, options) {
   return false;
 }
 
-// The owner's name in VDoc, kept once: the first that is known to be theirs, or the one the user says is (`said`).
-// Resolves to the owner as stored then.
-export async function confirmVdocName(name, { origin, said = false }) {
-  const { dataOwner, dataLock } = store.KEYS;
+// The name in VDoc of `owner` (their ID), kept once: the first that is known to be theirs, or the one the user says is
+// (`said`). `from`: the data the caller's page started with. Both checked alone with the write: a late answer, of a page
+// opened for the last person, never names the next one. Resolves to the owner as stored then; null: not theirs, nothing written.
+export async function confirmVdocName(name, { origin, owner: who, from, said = false }) {
+  const { dataOwner } = store.KEYS;
   return store.alone(async (area) => {
-    const stored = await area.get([dataOwner, dataLock]);
+    const stored = await area.get([dataOwner, ...store.MARK_KEYS]);
     const owner = stored[dataOwner];
-    if (!personId(owner?.userId) || owner.origin !== origin || isLocked(stored[dataLock])) return owner ?? null;
+    if (!personId(who) || personId(owner?.userId) !== personId(who) || owner.origin !== origin || !store.marksOurs(store.markOf(stored), from)) return null;
     if (!name || owner.vdocName === name || (owner.vdocName && !said)) return owner;
     const next = { ...owner, vdocName: name };
     await area.set({ [dataOwner]: next });

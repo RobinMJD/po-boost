@@ -155,8 +155,8 @@ describe('whose data this browser keeps', () => {
   });
 
   it('the name VDoc gives is kept once, replaced only when the user says so, and never without its owner', async () => {
-    const said = (name, more) => confirmVdocName(name, { origin: ORIGIN, ...more });
     data = { [KEYS.dataOwner]: ADA };
+    const said = (name, more) => confirmVdocName(name, { origin: ORIGIN, owner: 'ada', from: { data: null, lock: null }, ...more });
     assert.equal((await said('Ada SAMPLE')).vdocName, 'Ada SAMPLE');
     assert.equal((await said('Ada OTHER')).vdocName, 'Ada SAMPLE');
     assert.equal((await said('')).vdocName, 'Ada SAMPLE');
@@ -166,8 +166,27 @@ describe('whose data this browser keeps', () => {
     assert.equal(data[KEYS.dataOwner].vdocName, 'Ada OTHER', 'kept as Talentia names them again');
     for (const without of [{}, { [KEYS.dataOwner]: { ...ADA, origin: 'https://other.example.com' } }, { [KEYS.dataOwner]: ADA, [KEYS.dataLock]: locked() }]) {
       data = structuredClone(without);
-      await said('Ben SAMPLE', { said: true });
+      assert.equal(await said('Ben SAMPLE', { said: true }), null);
       assert.deepEqual(data, without);
+    }
+  });
+
+  it('a VDoc name that comes late, from a page of the last person, never names the next one', async () => {
+    for (const said of [false, true]) {
+      data = { [KEYS.dataOwner]: ADA, ...LIST };
+      await store.adoptGeneration();
+      const from = store.adoptedMark();
+      const late = (more) => confirmVdocName('Ada VDOC', { origin: ORIGIN, owner: 'ada', from, said, ...more });
+      await told('ben', true);
+      await startFresh();
+      assert.equal(await toldThere('ben', true), true);
+      const ben = structuredClone(data[KEYS.dataOwner]);
+      assert.equal(await late(), null);
+      // Not even for a page whose owner is unchanged but whose data is not, or the other way round.
+      assert.equal(await late({ owner: 'ben' }), null);
+      assert.equal(await late({ from: await store.readMark() }), null);
+      assert.deepEqual(data[KEYS.dataOwner], ben);
+      assert.equal((await late({ owner: 'ben', from: await store.readMark() })).vdocName, 'Ada VDOC', 'the next person\'s own');
     }
   });
 });

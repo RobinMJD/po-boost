@@ -729,10 +729,17 @@ chrome.tabs.onRemoved.addListener((tabId) => ctx.signInFlow.onTabRemoved(tabId))
 
 // ---------- VDoc (approvals) ----------
 // The person whose data this browser keeps (lib/data-owner.js), as VDoc's own sign-in is compared to: Talentia's name for
-// them, and theirs in VDoc once confirmed.
+// them, and theirs in VDoc once confirmed. Read by boot() with the data this page starts from (`ownerFrom`); from then on it is
+// that person, or whoever takes what was nobody's: another person's record is another page's.
 let dataOwner = null;
-const ownerChanged = (value) => { dataOwner = personId(value?.userId) && value.origin === CONFIG.baseUrl ? value : null; };
-const ownerRead = DEMO ? null : store.get(store.KEYS.dataOwner, null).then(ownerChanged);
+let ownerFrom = null;
+const ownerChanged = (value) => {
+  const id = value?.origin === CONFIG.baseUrl ? personId(value.userId) : '';
+  if (!id) dataOwner = null;
+  else if (!dataOwner || personId(dataOwner.userId) === id) dataOwner = value;
+};
+let ownerKnown;
+const ownerRead = DEMO ? null : new Promise((resolve) => { ownerKnown = resolve; });
 const vdocOwner = () => {
   if (DEMO) return { known: false, names: [ctx.service.state.requesterLabel], vdocName: '' };
   if (!dataOwner) return { known: false, names: [], vdocName: '' };
@@ -758,13 +765,14 @@ ctx.vdoc = new VdocService({
   ownerRead,
   confirm: async (name, { said = false } = {}) => {
     if (!dataOwner) return;
-    ownerChanged(await confirmVdocName(name, { origin: CONFIG.baseUrl, said }));
+    const owner = await confirmVdocName(name, { origin: CONFIG.baseUrl, owner: dataOwner.userId, from: ownerFrom, said });
+    if (owner) ownerChanged(owner);
   },
 });
 if (!DEMO) {
   store.onChange((changes) => {
     const change = changes[store.KEYS.dataOwner];
-    if (!change || store.isReset(changes)) return;
+    if (!change || ctx.stale || store.isReset(changes)) return;
     ownerChanged(change.newValue);
     ctx.vdoc.look();
   });
@@ -1431,6 +1439,11 @@ function showReadFailure(err) {
       ctx.leaving = true;
       location.reload();
       return;
+    }
+    if (!DEMO) {
+      ownerFrom = store.adoptedMark();
+      ownerChanged(await store.get(KEYS.dataOwner, null));
+      ownerKnown();
     }
     // The demo's sample receipt plan (1.69), for its companion: once per demo, for this month's POs.
     if (DEMO?.plan && (await store.get(KEYS.companionPlan, undefined)) === undefined) await store.set(KEYS.companionPlan, DEMO.plan).catch(() => {});
