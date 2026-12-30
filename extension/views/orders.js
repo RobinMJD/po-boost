@@ -22,7 +22,7 @@ import { openPoDetails } from './po-details.js';
 import { companyCode } from '../lib/vdoc/service.js';
 import { openReceiptDialog, receivable, afterReceipt } from '../ui/receipt.js';
 import { renderVdocChip, renderVdocBanner } from '../ui/approval.js';
-import { updateLifecycleCells, lifeOf, phaseText } from '../ui/lifecycle.js';
+import { redrawLifecycleCells, lifeOf, phaseText } from '../ui/lifecycle.js';
 import { columnDef, columnHeader, sortsOf, actionsHeader, columnsDialog } from '../ui/po-columns.js';
 import { saveTables } from '../ui/exports.js';
 import { exportOrdersDialog } from '../ui/po-export.js';
@@ -1681,11 +1681,8 @@ export function renderOrders(ctx, root) {
       return;
     }
     // Not under a press (1.100.2): the pressed link or button would be replaced and its click lost.
-    keepFocus(root, () => {
-      if (destroyed) return;
-      updateLifecycleCells(ctx, body);
-      renderVdocState();
-    });
+    redrawLifecycleCells(ctx, body);
+    keepFocus(vdocBanner, () => { if (!destroyed) renderVdocState(); });
   };
   ctx.vdoc?.addEventListener('change', onVdocChange);
   // A note written or cleared (1.55): its mark by the PO's number follows.

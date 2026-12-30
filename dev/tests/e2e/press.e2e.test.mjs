@@ -157,6 +157,30 @@ test('Refresh\'s age drawn again under a press on its icon: the button is clicke
   assert.deepEqual(scriptErrors, []);
 });
 
+test('a list open elsewhere on the page does not hold the cells back, and keeps its text and the focus (1.100.2)', async () => {
+  await vdocSays('Aaron EXAMPLE');
+  await whoIs('97610', 'Aaron').waitFor();
+  await app.getByTestId('orders-period').click();
+  await app.keyboard.type('20');
+  const find = app.getByTestId('orders-period-find');
+  const asTyped = async () => {
+    assert.equal(await find.inputValue(), '20');
+    assert.equal(await find.evaluate((el) => el === document.activeElement), true);
+  };
+  await asTyped();
+
+  // The half-minute timer, then VDoc's answer.
+  await vdocSays('Fay EXAMPLE', { tell: false });
+  await halfMinute('whenShown');
+  await whoIs('97610', 'Fay').waitFor({ timeout: 5000 });
+  await asTyped();
+  await vdocSays('Gil EXAMPLE');
+  await whoIs('97610', 'Gil').waitFor({ timeout: 5000 });
+  await asTyped();
+  await app.keyboard.press('Escape');
+  await find.waitFor({ state: 'hidden' });
+});
+
 // Last: VDoc is stubbed from here on. Signed in as somebody else, as the page is told: the owner is Ada. What "This is
 // me" keeps is noted.
 const someoneElse = () => app.evaluate(() => {

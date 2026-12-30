@@ -1,7 +1,7 @@
 // A purchase order's progress on screen, from lib/lifecycle.js: a compact cell for lists (where it is, a progress bar,
 // who it waits for, the user's next action) and a vertical timeline for PO details and the send result.
 // All text goes through textContent; links come from VdocService (checked ids on the configured VDoc origin).
-import { h, icon } from './dom.js';
+import { h, icon, keepFocus } from './dom.js';
 import { busyClick, linkButton, dataWait } from './components.js';
 import { t, tn, getLanguage } from '../lib/i18n.js';
 import { VDOC_FAILED } from '../lib/vdoc/settings.js';
@@ -212,6 +212,15 @@ export function updateLifecycleCells(ctx, root) {
   for (const el of root.querySelectorAll('.lc')) {
     const cell = cells.get(el);
     if (cell) cell.fill(ctx, el);
+  }
+}
+
+// The same, each cell on its own (1.100.2): a press holds it, the control focused in it keeps the focus, and a list open
+// elsewhere on the page does not stop it.
+export function redrawLifecycleCells(ctx, root) {
+  for (const el of root.querySelectorAll('.lc')) {
+    const place = el.parentNode;
+    keepFocus(place, () => updateLifecycleCells(ctx, place));
   }
 }
 

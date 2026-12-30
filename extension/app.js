@@ -17,14 +17,14 @@ import { setLanguage, getLanguage, setDemoTexts, t, tn, errorText } from './lib/
 import { newDraft, isEmptyDraft, settleDraftDate } from './lib/model.js';
 import { createDraftKeeper } from './lib/draft-keeper.js';
 import { sentDraftIds } from './lib/profile-sync-data.js';
-import { h, icon, logo, clear, debounce, focusLater, keepFocus } from './ui/dom.js';
+import { h, icon, logo, clear, debounce, focusLater } from './ui/dom.js';
 import { toast, toastRegion, busyClick, openModal, confirmDialog } from './ui/components.js';
 import { openExternal } from './ui/open.js';
 import { drawSignInHelp } from './ui/signin-help.js';
 import { installTooltips, hideTooltip } from './ui/tooltip.js';
 import { recordOrders } from './lib/ledger.js';
 import { receiptMonthsOf, observe, setNotRequired, dayTimeLeft, receiptDueDay } from './lib/receipt-months.js';
-import { updateLifecycleCells, receiptDueOf } from './ui/lifecycle.js';
+import { redrawLifecycleCells, receiptDueOf } from './ui/lifecycle.js';
 import { locksOf, withLock, lockOf, lockKey, dueForCheck, dueAmong, LOCK_RECHECK_MS } from './lib/receipt-locks.js';
 import { unitsMapOf, withPoUnits, prunePoUnits } from './lib/po-units.js';
 import { ratesMapOf, withPoRate, prunePoRates } from './lib/po-rates.js';
@@ -870,7 +870,7 @@ everyWhileShown(() => {
   const left = dayTimeLeft(receiptDueDay(todayIso().slice(0, 7), receiptDueOf(ctx.settings)));
   if (!left && !countingDown) return;
   countingDown = !!left;
-  keepFocus(document.body, () => updateLifecycleCells(ctx, document.body));
+  redrawLifecycleCells(ctx, document.body);
   ctx.clock.dispatchEvent(new Event('tick'));
 }, 30e3);
 
