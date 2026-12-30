@@ -5,7 +5,7 @@
 // (ui/bulk.js) and a PO's ⋮ menu (ui/po-actions.js) or page. What the messages include is ticked above them ("Include:",
 // lib/chase.js CHASE_FIELDS), remembered across sessions (lib/prefs-memory.js 'chase.receive.fields', '…approve…').
 import { h, icon } from './dom.js';
-import { openModal, toast } from './components.js';
+import { openModal, toast, toClipboard } from './components.js';
 import { t, tn, getLanguage } from '../lib/i18n.js';
 import { chaseMessage, mailtoOf, CHASE_FIELDS, defaultFields, fieldsOf } from '../lib/chase.js';
 import { recall, remember, forget } from '../lib/prefs-memory.js';
@@ -27,15 +27,14 @@ const TODO = new Set(['due', 'late', 'missing']);
 // Copies `text` and its rich version `html` (Teams and Outlook paste the list as a list), or the text alone where the
 // browser refuses rich text. Resolves to whether it was copied.
 export async function copyRich(text, html) {
-  const clip = globalThis.navigator?.clipboard;
   try {
-    if (html && globalThis.ClipboardItem && clip?.write) {
-      await clip.write([new ClipboardItem({ 'text/plain': new Blob([text], { type: 'text/plain' }), 'text/html': new Blob([html], { type: 'text/html' }) })]);
+    if (html && globalThis.ClipboardItem && globalThis.navigator?.clipboard?.write) {
+      await toClipboard((clip) => clip.write([new ClipboardItem({ 'text/plain': new Blob([text], { type: 'text/plain' }), 'text/html': new Blob([html], { type: 'text/html' }) })]));
       return true;
     }
   } catch { /* the text alone, below */ }
   try {
-    await clip.writeText(text);
+    await toClipboard((clip) => clip.writeText(text));
     return true;
   } catch {
     return false;

@@ -493,3 +493,89 @@ test('a PO locked after its receipt in the review (tracker 0.33.0): `final: true
   tracker.setScenario({ rateLimit: 60 });
   assert.deepEqual(scriptErrors, []);
 });
+
+test('another person signs in while the popup is open (1.100): the locked line at once, nothing of the owner\'s left, before and after an answer still on its way', async () => {
+  tracker.setScenario({ rateLimit: 1000 });
+  await navigate(`/team/${ALEX}`);
+  const lock = (locked) => inApp(async (on) => {
+    const { dataLock } = await chrome.storage.local.get('dataLock');
+    await chrome.storage.local.set({ dataLock: { ...dataLock, generation: crypto.randomUUID(), locked: on, name: 'SAMPLE Ben', at: Date.now() } });
+  }, locked);
+  const isLocked = async (p) => {
+    await p.locator('[data-testid="pp-state"][data-state="locked"]').waitFor({ timeout: 5000 });
+    assert.deepEqual(await p.locator('button').evaluateAll((els) => els.map((e) => e.dataset.testid)), ['pp-talentia', 'pp-app']);
+    assert.doesNotMatch(await p.locator('body').innerText(), /Alex|Jane|97801|days/);
+  };
+  const p = await popup();
+  await p.getByTestId('pp-main').waitFor();
+  await lock(true);
+  await isLocked(p);
+  await p.close();
+  // The owner is signed in: PO Boost's page gives itself back.
+  await app.getByTestId('nav-orders').waitFor({ timeout: 30000 });
+  await inApp(() => chrome.storage.session.remove('svcPopupPlans'));
+  // The plan's counts asked for, the lock set, then the answer.
+  let arrive;
+  await page.route('**/api/po-boost/receipt-plan**', async (route) => {
+    await new Promise((resolve) => { arrive = resolve; });
+    await route.continue();
+  });
+  const tabId = await trackerTab();
+  const late = await context.newPage();
+  await late.goto(`chrome-extension://${extId}/popup.html?tab=${tabId}`);
+  await until(() => !!arrive, { what: 'the plan asked for' });
+  await lock(true);
+  await isLocked(late);
+  arrive();
+  await late.waitForTimeout(1000);
+  await isLocked(late);
+  await page.unroute('**/api/po-boost/receipt-plan**');
+  await late.close();
+  tracker.setScenario({ rateLimit: 60 });
+  await app.getByTestId('nav-orders').waitFor({ timeout: 30000 });
+  assert.deepEqual(scriptErrors, []);
+});
+
+test('an export for the tracker ending after another person signed in (1.100): neither shown for review nor sent', async () => {
+  tracker.setScenario({ rateLimit: 1000 });
+  await page.getByTestId('trk-send-snapshot').click();
+  const dialog = app.getByTestId('cx-dialog');
+  await dialog.getByTestId('cx-ready').waitFor({ timeout: 60000 });
+  // Each PO's history is its last request: the four asked for together, held.
+  let held = 0;
+  const release = mock.hold((r) => {
+    const last = r.path.endsWith('/services/private/api/listviews');
+    if (last) held += 1;
+    return last;
+  });
+  const other = await context.newPage();
+  try {
+    await dialog.getByTestId('cx-start').click();
+    await until(() => held === 4, { what: 'the four histories asked for' });
+    // A write under way elsewhere keeps the page from starting again before the answers are in.
+    await other.goto(`chrome-extension://${extId}/popup.html`);
+    await other.evaluate(() => new Promise((locked) => { navigator.locks.request('po-boost-send', () => { locked(); return new Promise((end) => { window.endWrite = end; }); }); }));
+    await other.evaluate(async () => {
+      const { dataLock } = await chrome.storage.local.get('dataLock');
+      await chrome.storage.local.set({ dataLock: { ...dataLock, generation: crypto.randomUUID(), locked: true, name: 'SAMPLE Ben', at: Date.now() } });
+    });
+    await app.getByTestId('lock-cover').waitFor();
+    // Whether the review is shown, even for a moment.
+    await inApp(() => {
+      window.reviewed = false;
+      new MutationObserver(() => { window.reviewed ||= !!document.querySelector('[data-testid="svc-snap-what"]'); }).observe(document.body, { childList: true, subtree: true });
+    });
+    release();
+    await app.waitForTimeout(2500);
+    assert.equal(await app.getByTestId('lock-cover').count(), 1, 'still the page the export ran in');
+    assert.equal(await inApp(() => window.reviewed), false);
+    assert.equal(tracker.callsTo('/api/talentia/snapshots').filter((c) => c.method === 'POST').length, 0);
+  } finally {
+    release();
+    await other.evaluate(() => window.endWrite?.()).catch(() => {});
+    await other.close();
+    tracker.setScenario({ rateLimit: 60 });
+  }
+  await app.getByTestId('nav-orders').waitFor({ timeout: 30000 });
+  assert.deepEqual(scriptErrors, []);
+});

@@ -11,6 +11,9 @@ import { createPayments } from '../../../extension/ui/payments.js';
 import { setVdocSettings, vdocListPath, vdocListBlock, vdocTasksBlock } from '../../../extension/lib/vdoc/settings.js';
 import { parseVdocOrderList } from '../../../extension/lib/vdoc/parse.js';
 import { mockOrganization } from '../../mock-talentia/organization.mjs';
+import * as store from '../../../extension/lib/store.js';
+import { keepCopy, keptCopy } from '../../../extension/lib/session-copy.js';
+import { startFresh } from '../../../extension/lib/start-fresh.js';
 
 let mock;
 
@@ -618,6 +621,75 @@ describe('VdocService', () => {
       if (expected.given[0] === 'other_user') assert.deepEqual(read.i18n, { key: 'vd.otherUser', params: { user } });
       assert.deepEqual(amounts((await vdoc.savedPayments())?.rows), expected.saved, `${why}: the owner's stay`);
       if (expected.given[1] || expected.given[0] === 'other_user') assert.equal(ledger.kept.saved?.user ?? null, saved === undefined ? null : saved || null, why);
+    }
+  }));
+
+  // Kept as the app keeps them (lib/session-copy.js), against an in-memory browser storage.
+  it('keeps the browser session\'s copy for its owner only: none once start fresh began, one of 1.98 thrown away (1.100)', () => withInvoices(async () => {
+    const KEY = store.VDOC_INVOICES_KEPT;
+    const holding = (start) => {
+      let data = start;
+      return {
+        get: async (keys) => structuredClone(keys == null ? data : Object.fromEntries([keys].flat().filter((k) => k in data).map((k) => [k, data[k]]))),
+        set: async (values) => { data = { ...data, ...structuredClone(values) }; },
+        remove: async (keys) => { for (const k of [keys].flat()) delete data[k]; },
+        clear: async () => { data = {}; },
+        all: () => data,
+      };
+    };
+    const kept = { get: (owner) => keptCopy(KEY, owner), set: (value, owner) => keepCopy(KEY, value, owner) };
+    const ada = { known: true, id: 'ada', names: ['EXAMPLE Ada'], vdocName: '' };
+    const open = async () => {
+      const local = holding({ dataOwner: { origin: mock.url, userId: 'ada', name: 'EXAMPLE Ada' }, poNotes: { x: { text: 'x' } } });
+      const session = holding({});
+      globalThis.chrome = { storage: { local, session } };
+      await store.adoptGeneration();
+      return { local, session };
+    };
+    const LOCKED = { dataLock: { generation: 'g1', locked: true, name: 'SAMPLE Bob', at: 1 } };
+    try {
+      vdocIs('Ada EXAMPLE', 100);
+      const { session } = await open();
+      await profile({ person: ada, kept }).vdoc.readPayments();
+      await until(() => session.all()[KEY]);
+      const mine = structuredClone(session.all()[KEY]);
+      assert.equal(mine.owner, 'ada');
+      let from = mock.state.requests.length;
+      assert.deepEqual(amounts((await profile({ person: ada, kept }).vdoc.readPayments()).rows), [100]);
+      assert.equal(sqlReads(from), 0, 'the owner\'s own copy');
+      // Somebody else's, or as 1.98 and 1.99 kept it, without a word of whose: read again, and gone.
+      for (const [why, copy] of Object.entries({ 'another person': { ...mine, owner: 'bob' }, 'before a reset': { ...mine, data: 'g0' }, 'before a lock': { ...mine, lock: 'g0' }, '1.98': mine.value })) {
+        await session.set({ [KEY]: copy });
+        from = mock.state.requests.length;
+        assert.equal(await keptCopy(KEY, 'ada'), null, why);
+        assert.equal(session.all()[KEY], undefined, why);
+        await profile({ person: ada, kept }).vdoc.readPayments();
+        assert.equal(sqlReads(from), 1, why);
+        await until(() => session.all()[KEY]?.owner === 'ada');
+      }
+      // Read for Ada, ending while start fresh runs, then after it.
+      for (const when of ['during', 'after']) {
+        const w = await open();
+        const table = deferred();
+        const { vdoc } = profile({ person: ada, kept, hold: (url) => (url.includes('/vdoc/navigation/sql') ? table.wait : undefined) });
+        const read = vdoc.readPayments().catch(() => null);
+        await w.local.set(LOCKED);
+        if (when === 'during') {
+          const clear = w.session.clear;
+          w.session.clear = async () => {
+            table.finish();
+            await new Promise((resolve) => { setTimeout(resolve, 50); });
+            await clear();
+          };
+        }
+        assert.equal(await startFresh(), 'done');
+        table.finish();
+        await read;
+        await new Promise((resolve) => { setTimeout(resolve, 50); });
+        assert.deepEqual(w.session.all(), {}, when);
+      }
+    } finally {
+      delete globalThis.chrome;
     }
   }));
 

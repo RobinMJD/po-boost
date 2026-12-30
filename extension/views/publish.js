@@ -90,7 +90,7 @@ export function renderPublish(ctx, root) {
   async function newKeys() {
     const { owner, id } = await createKeys();
     const { key } = await readOwnerKey(owner);
-    downloadBlob(`po-boost-owner-key-${id}.json`, new Blob([owner], { type: 'application/json' }));
+    await downloadBlob(`po-boost-owner-key-${id}.json`, new Blob([owner], { type: 'application/json' }));
     toast(t('pub.keys.saved'), 'ok', 8000);
     addOwner(key);
   }
@@ -222,7 +222,7 @@ export function renderPublish(ctx, root) {
       h('div', { class: 'bk-actions' }, h('button', { type: 'button', class: `btn${made ? '' : ' primary'}`, 'data-testid': 'publish-check', onclick: busyClick(prepare) }, icon('shield', { size: 16 }), t('pub.make.check'))),
       made ? h('div', { class: 'publish-ready', 'data-testid': 'publish-ready', role: 'status' },
         h('div', { class: 'banner ok' }, icon('checkCircle'), h('span', { class: 'grow' }, t(made.read.signed ? 'pub.ready.sealed' : 'pub.ready.clear', { name: made.read.raw.name || t('cfg.noName'), n: made.read.raw.revision ?? '—' }))),
-        h('div', { class: 'bk-actions' }, h('button', { type: 'button', class: 'btn primary', 'data-testid': 'publish-save', onclick: () => downloadBlob(FILE_NAME, new Blob([made.text], { type: 'application/json' })) }, icon('download', { size: 16 }), t('pub.make.save'))),
+        h('div', { class: 'bk-actions' }, h('button', { type: 'button', class: 'btn primary', 'data-testid': 'publish-save', onclick: busyClick(() => downloadBlob(FILE_NAME, new Blob([made.text], { type: 'application/json' }))) }, icon('download', { size: 16 }), t('pub.make.save'))),
         h('ol', { class: 'publish-next' }, ...['put', made.read.signed ? 'give' : 'giveClear', made.read.updates?.nextKey ? 'nextKey' : null, made.read.updates?.link ? 'move' : null].filter(Boolean).map((k) => h('li', null, t(`pub.then.${k}`))))) : null);
   }
 

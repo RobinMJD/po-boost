@@ -3,7 +3,7 @@ import { pickList } from '../ui/list-field.js';
 import { listReadsCard } from '../ui/list-reads.js';
 import { profileSyncCard } from '../ui/profile-sync.js';
 import { contentOf } from '../lib/guide.js';
-import { toast, confirmDialog, busyClick } from '../ui/components.js';
+import { toast, confirmDialog, busyClick, toClipboard } from '../ui/components.js';
 import { exportBackupDialog, fileChooser, importFromFile } from '../ui/transfer.js';
 import { t, tn, getLanguage, errorText } from '../lib/i18n.js';
 import { buildBackup, exportFileName } from '../lib/backup.js';
@@ -475,7 +475,7 @@ export function renderSettings(ctx, root) {
 
   const copyBtn = h('button', { type: 'button', class: 'btn', disabled: true, 'data-testid': 'diag-copy', onclick: busyClick(async () => {
     try {
-      await navigator.clipboard.writeText(JSON.stringify(report, null, 2));
+      await toClipboard((clip) => clip.writeText(JSON.stringify(report, null, 2)));
       toast(t('g.copied'));
     } catch {
       toast(t('g.copyFailed'), 'bad', 6000);
@@ -1123,10 +1123,10 @@ function organizationCard(ctx, stops) {
   const rows = org && !org.demo ? orgRows(org, { ids: 'org-' }) : org?.demo ? companionRows(org, { ids: 'org-' }) : [];
   const exportBtn = h('button', {
     type: 'button', class: 'btn', 'data-testid': 'org-export',
-    onclick: () => {
-      downloadBlob('po-boost-organization.json', new Blob([formatOrgSettings(exportOrgSettings(org))], { type: 'application/json' }));
+    onclick: busyClick(async () => {
+      await downloadBlob('po-boost-organization.json', new Blob([formatOrgSettings(exportOrgSettings(org))], { type: 'application/json' }));
       toast(t('org.exported'), 'ok', 7000);
-    },
+    }),
   }, icon('download', { size: 16 }), t('org.export'));
   const changeBtn = h('button', { type: 'button', class: `btn${org?.demo ? ' primary' : ''}`, 'data-testid': 'org-change', onclick: () => openSetup({ current: org }) },
     icon(org?.demo ? 'building' : 'edit', { size: 16 }), t(org?.demo ? 'org.setUp' : 'org.addReplace'));

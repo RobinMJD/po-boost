@@ -13,7 +13,7 @@ import { exportCacheOf, withExportReads } from '../lib/export-cache.js';
 import { remember, recall } from '../lib/prefs-memory.js';
 import { exportFileName, toJsonText } from '../lib/backup.js';
 import { ownersOf } from '../lib/owner.js';
-import { NOTIFY_PERMISSION } from '../lib/badge.js';
+import { notifyAway } from './notify.js';
 import { downloadBlob } from './exports.js';
 import { companionOf, snapshotServiceOf, heldOrders } from './companion.js';
 
@@ -30,6 +30,15 @@ let chip = null;
 export const exportWaiting = () => job?.phase === 'done' && job.waiting;
 
 const minutesText = (ms) => (ms < 45e3 ? t('cx.eta.soon') : tn('cx.n.minutes', Math.max(1, Math.round(ms / 60e3))));
+
+// Another person signed in (1.100, app.js leaveForLock): the export stops, and its document is not kept.
+export function dropExport(ctx) {
+  const j = job;
+  if (!j) return;
+  j.ctrl.abort();
+  j.decide?.(false);
+  if (j.waiting) finish(ctx, j, 'cancelled');
+}
 
 // The top bar's chip (app.js renderTopbar): the one element, moved into each new bar.
 export function mountExportChip(ctx, container) {
@@ -210,6 +219,8 @@ async function run(ctx, j) {
         j.onProgress?.(p);
       },
     });
+    // Another person signed in while the last PO was read (1.100): made for its owner, so for nobody now.
+    if (!(await store.stillOurs())) throw stopped();
   } catch (err) {
     return failed(ctx, j, err);
   }
@@ -222,11 +233,15 @@ async function run(ctx, j) {
   }
   if (!j.onDoc) {
     const name = exportFileName(t('cx.file'));
-    downloadBlob(name, new Blob([textOut], { type: 'application/json' }));
+    try {
+      await downloadBlob(name, new Blob([textOut], { type: 'application/json' }));
+    } catch (err) {
+      return failed(ctx, j, err instanceof store.StaleDataError ? stopped() : err);
+    }
     setPhase(ctx, j, 'done', { doc, textOut, saved: name });
     if (!j.view) {
       toast(t('cx.saved', { name }), 'ok', 8000);
-      notify(t('cx.notify.saved', { name: c.name }));
+      notifyAway(NOTIFICATION_ID, t('cx.notify.saved', { name: c.name }));
       finish(ctx, j, 'done');
     }
     return undefined;
@@ -235,7 +250,7 @@ async function run(ctx, j) {
   setPhase(ctx, j, 'done', { doc, textOut, waiting: !j.view });
   if (j.view) return handOver(ctx, j, j.view);
   toast(t('cx.ready', { name: c.name }), 'ok', 15000, { action: { label: t('cx.chip.review'), testId: 'cx-ready-review', run: () => openView(ctx, j) } });
-  notify(t('cx.notify.ready', { name: c.name }));
+  notifyAway(NOTIFICATION_ID, t('cx.notify.ready', { name: c.name }));
   return undefined;
 }
 
@@ -248,21 +263,17 @@ function failed(ctx, j, err, text = null) {
   }
 }
 
-function handOver(ctx, j, m) {
+async function handOver(ctx, j, m) {
   j.handed = true;
   j.waiting = false;
   m.detach();
   finish(ctx, j, 'done');
+  if (!(await store.stillOurs())) {
+    m.close();
+    j.onEnd?.('cancelled');
+    return;
+  }
   j.onDoc(j.doc, m, j.textOut);
-}
-
-// Only when PO Boost is not in front, and only when the browser already lets it notify (never asked here).
-async function notify(message) {
-  try {
-    if (document.visibilityState === 'visible' || !globalThis.chrome?.notifications) return;
-    if (!(await chrome.permissions.contains({ permissions: [...NOTIFY_PERMISSION.permissions] }))) return;
-    await chrome.notifications.create(NOTIFICATION_ID, { type: 'basic', iconUrl: chrome.runtime.getURL('icons/icon128.png'), title: t('app.name'), message, priority: 0 });
-  } catch { /* not said: the chip and the message say it */ }
 }
 
 // ---------------------------------------------------------------- the dialog, a view of the job

@@ -11,6 +11,7 @@ import { withLastSeen } from './lib/lifecycle.js';
 import { marksOf, matchFingerprints, resolvePending, withDescriptions } from './lib/marks.js';
 import { createVdocConnect } from './lib/vdoc/connect.js';
 import * as store from './lib/store.js';
+import { keepCopy, keptCopy } from './lib/session-copy.js';
 import { checkOwner, readDecision, confirmVdocName, personId, readLock, requestGate } from './lib/data-owner.js';
 import { setLanguage, getLanguage, setDemoTexts, t, tn, errorText } from './lib/i18n.js';
 import { newDraft, isEmptyDraft, settleDraftDate } from './lib/model.js';
@@ -66,7 +67,7 @@ import { sessionMarkOf, withSessionMark, MARKS_KEY } from './lib/talentia/sessio
 import { setDemoAddresses, demoAddress } from './lib/demo/guard.js';
 import { watchIconBadge } from './ui/icon-badge.js';
 import { createFreshness } from './ui/freshness.js';
-import { mountExportChip, exportWaiting } from './ui/export-job.js';
+import { mountExportChip, exportWaiting, dropExport } from './ui/export-job.js';
 import { mountAttributeChip } from './ui/attribute-job.js';
 import { syncAttributes } from './ui/attributes-state.js';
 import { answerUpdateAsks, watchForUpdate } from './ui/update-prompt.js';
@@ -746,8 +747,8 @@ ctx.vdoc = new VdocService({
     merge: (updates, still) => store.update(store.KEYS.vdocDocs, (all) => (still() ? pruneKnown({ ...all, ...updates }) : all), {}),
   },
   kept: DEMO ? null : {
-    get: async () => (await chrome.storage.session.get(store.VDOC_INVOICES_KEPT))[store.VDOC_INVOICES_KEPT],
-    set: (value) => chrome.storage.session.set({ [store.VDOC_INVOICES_KEPT]: value }),
+    get: (owner) => keptCopy(store.VDOC_INVOICES_KEPT, owner),
+    set: (value, owner) => keepCopy(store.VDOC_INVOICES_KEPT, value, owner),
   },
   ledger: {
     get: () => store.get(store.KEYS.vdocInvoiceRows),
@@ -1287,6 +1288,7 @@ const LEAVE_WITHIN_MS = 90 * 1000;
 async function leaveForLock() {
   if (ctx.stale) return;
   gate.shut();
+  dropExport(ctx);
   document.documentElement.classList.add('data-locked');
   document.title = 'PO Boost';
   document.body.append(h('div', { class: 'lock-cover', role: 'status', 'data-testid': 'lock-cover' }, h('span', { class: 'spinner' }), t('lk.leaving')));

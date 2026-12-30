@@ -24,7 +24,7 @@ function templateHelp(ctx, kind) {
   const columns = templateColumns(kind, t);
   const save = (ext, build) => busyClick(async () => {
     const name = `${t(`bb.tpl.file.${kind}`)}.${ext}`;
-    downloadBlob(name, await build());
+    await downloadBlob(name, await build());
     toast(t('ex.saved', { name }));
   });
   const button = (ext, onclick) => h('button', { type: 'button', class: 'btn sm', 'data-testid': `bb-tpl-${ext}`, onclick }, icon('download', { size: 14 }), t(`bb.tpl.${ext}`));

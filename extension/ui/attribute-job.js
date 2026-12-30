@@ -6,7 +6,7 @@ import { h, icon } from './dom.js';
 import { openModal, toast } from './components.js';
 import { t, tn, errorText } from '../lib/i18n.js';
 import { remember, recall } from '../lib/prefs-memory.js';
-import { NOTIFY_PERMISSION } from '../lib/badge.js';
+import { notifyAway } from './notify.js';
 
 // The pace measured (ms per PO): the next estimate.
 const PACE_KEYS = Object.freeze({ read: 'at.pace.read', write: 'at.pace.write' });
@@ -84,18 +84,9 @@ function end(ctx, j, text, tone) {
   emit(ctx, j);
   if (!j.view) {
     toast(text, tone, 10000, { action: { label: t('at.job.details'), testId: 'at-job-details', run: () => openView(ctx, j) } });
-    notify(text);
+    notifyAway(NOTIFICATION_ID, text);
   }
   return j;
-}
-
-// Only when PO Boost is not in front, and only when the browser already lets it notify (never asked here).
-async function notify(message) {
-  try {
-    if (document.visibilityState === 'visible' || !globalThis.chrome?.notifications) return;
-    if (!(await chrome.permissions.contains({ permissions: [...NOTIFY_PERMISSION.permissions] }))) return;
-    await chrome.notifications.create(NOTIFICATION_ID, { type: 'basic', iconUrl: chrome.runtime.getURL('icons/icon128.png'), title: t('app.name'), message, priority: 0 });
-  } catch { /* not said: the chip and the message say it */ }
 }
 
 const etaOf = (j) => (j.total - j.done) * (j.done >= 3 ? (Date.now() - j.began) / j.done : paceOf(j.kind));

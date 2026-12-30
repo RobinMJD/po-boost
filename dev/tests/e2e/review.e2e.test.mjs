@@ -229,7 +229,7 @@ test('a plan file reviewed: ready lines ticked, one to check unticked, one block
     navigator.clipboard.writeText = async (text) => { window.__copied.push(text); };
   });
   await review.getByTestId('rv-copy').click();
-  const [copied] = await app.evaluate(() => window.__copied);
+  const [copied] = await (await app.waitForFunction(() => window.__copied.length && window.__copied)).jsonValue();
   assert.equal(copied.split('\n')[0], `Receipts from the plan of Example tracker, ${month}, dated ${today}`);
   assert.match(copied, /PO 97601 \(999001\) · Architect - days · 3\.5 days · Received: checked in Talentia/);
   assert.match(copied, /PO 97620 \(999001\) · Change manager - days · — · Blocked: More than is left/);

@@ -8,15 +8,17 @@ import { buildXlsx, XLSX_TYPE } from '../lib/xlsx.js';
 import { buildCsv, csvFormatOf, CSV_TYPE } from '../lib/csv.js';
 import { exportFileName } from '../lib/backup.js';
 import { companyPicks } from '../lib/companies.js';
+import { whileOurs } from '../lib/store.js';
 
-export function downloadBlob(fileName, blob) {
+// Every file PO Boost saves. Made for another person than the one now signed in (1.100): not saved, StaleDataError.
+export const downloadBlob = (fileName, blob) => whileOurs(() => {
   const url = URL.createObjectURL(blob);
   const a = h('a', { href: url, download: fileName, hidden: true });
   document.body.append(a);
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 30000);
-}
+});
 
 // What is saved filtered on some companies (1.84, `companies`: their codes; [] = all): the file's name says them (three
 // at most, else their number), the workbook's title every one.
@@ -35,10 +37,10 @@ export async function saveTables({ name: asked, tables, format = 'xlsx', setting
   let fileName;
   if (format === 'csv') {
     fileName = exportFileName(name, new Date(), 'csv');
-    downloadBlob(fileName, new Blob([buildCsv(tables[0], csvFormatOf(getLanguage(), settings.csvSeparator))], { type: CSV_TYPE }));
+    await downloadBlob(fileName, new Blob([buildCsv(tables[0], csvFormatOf(getLanguage(), settings.csvSeparator))], { type: CSV_TYPE }));
   } else {
     fileName = exportFileName(name, new Date(), 'xlsx');
-    downloadBlob(fileName, new Blob([await buildXlsx(tables, { title })], { type: XLSX_TYPE }));
+    await downloadBlob(fileName, new Blob([await buildXlsx(tables, { title })], { type: XLSX_TYPE }));
   }
   toast(t('ex.saved', { name: fileName }));
   return fileName;

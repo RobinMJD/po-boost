@@ -319,3 +319,57 @@ test('The companion\'s file, exported in the background (1.82): the window close
   }
   assert.deepEqual(scriptErrors, []);
 });
+
+test('The companion\'s file being made when another person signs in (1.100): its last PO read already asked, nothing is saved', async () => {
+  // Every PO unchanged since the last export but one: its history is the export's last request.
+  const cached = await app.evaluate(async () => {
+    const { companionExportCache: cache } = await chrome.storage.local.get('companionExportCache');
+    for (const key of Object.keys(cache.items)) if (key.endsWith('97102')) delete cache.items[key];
+    await chrome.storage.local.set({ companionExportCache: cache });
+    return Object.keys(cache.items).length;
+  });
+  assert.equal(cached, 3);
+  await app.reload();
+  await app.getByTestId('nav-reports').click();
+  const card = app.getByTestId('rp-companion');
+  await card.waitFor({ timeout: 30000 });
+  await card.getByTestId('rp-companion-export').click();
+  const dialog = app.getByTestId('cx-dialog');
+  await dialog.getByTestId('cx-ready').waitFor({ timeout: 60000 });
+  const downloads = [];
+  const saved = (d) => downloads.push(d.suggestedFilename());
+  app.on('download', saved);
+  const other = await app.context().newPage();
+  let held = 0;
+  const release = mock.hold(({ path }) => {
+    const last = path.endsWith('/services/private/api/listviews');
+    if (last) held += 1;
+    return last;
+  });
+  try {
+    await dialog.getByTestId('cx-start').click();
+    await until(() => held > 0, { what: 'the last PO\'s history asked for' });
+    // A write under way elsewhere keeps the page from starting again before the answers are in.
+    await other.goto(new URL('popup.html', app.url()).href);
+    await other.evaluate(() => new Promise((locked) => { navigator.locks.request('po-boost-send', () => { locked(); return new Promise((end) => { window.endWrite = end; }); }); }));
+    await other.evaluate(async () => {
+      const { dataLock } = await chrome.storage.local.get('dataLock');
+      await chrome.storage.local.set({ dataLock: { ...dataLock, generation: crypto.randomUUID(), locked: true, name: 'SAMPLE Ben', at: Date.now() } });
+    });
+    await app.getByTestId('lock-cover').waitFor();
+    release();
+    await app.waitForTimeout(2500);
+    assert.equal(await app.getByTestId('lock-cover').count(), 1, 'still the page the export ran in');
+    assert.deepEqual(downloads, []);
+    assert.equal(await app.locator('.toast').filter({ hasText: /^Saved as/ }).count(), 0);
+    assert.equal(await other.evaluate(async () => Object.keys((await chrome.storage.local.get('companionExportCache')).companionExportCache.items).length), 3);
+  } finally {
+    release();
+    app.off('download', saved);
+    await other.evaluate(() => window.endWrite?.()).catch(() => {});
+    await other.close();
+  }
+  // The owner is signed in: the locked page gives PO Boost back.
+  await app.getByTestId('nav-reports').waitFor({ timeout: 30000 });
+  assert.deepEqual(scriptErrors, []);
+});

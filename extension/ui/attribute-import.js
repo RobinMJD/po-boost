@@ -44,7 +44,7 @@ export function importAttributes(ctx, { orders, offered = [], onDone = null }) {
     onclick: busyClick(async () => {
       const list = withPos.checked ? offered : [];
       const name = `${t('at.tpl.file')}.${ext}`;
-      downloadBlob(name, ext === 'xlsx' ? new Blob([await attributeTemplateXlsx(defs, t, lang, list)], { type: XLSX_TYPE })
+      await downloadBlob(name, ext === 'xlsx' ? new Blob([await attributeTemplateXlsx(defs, t, lang, list)], { type: XLSX_TYPE })
         : new Blob([attributeTemplateCsv(defs, t, lang, csvFormatOf(lang, ctx.settings.csvSeparator), list)], { type: 'text/csv;charset=utf-8' }));
       toast(t('ex.saved', { name }));
     }),

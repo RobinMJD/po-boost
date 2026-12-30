@@ -109,7 +109,7 @@ test('one company\'s full list failing: said on Purchase orders, Home, the data 
   assert.deepEqual(rows.filter((r) => r[0] === 'all'), [['all', '999001', 'complete'], ['all', '999002', 'partial'], ['all', '999003', 'complete']]);
   await app.evaluate(() => { window.__copied = []; navigator.clipboard.writeText = async (text) => { window.__copied.push(text); }; });
   await card.getByTestId('lr-copy').click();
-  const [text] = await app.evaluate(() => window.__copied);
+  const [text] = await (await app.waitForFunction(() => window.__copied.length && window.__copied)).jsonValue();
   assert.match(text, /all · 999002 · Talentia total \? · read 0 · PARTIAL \(failed\)/);
   assert.match(text, new RegExp(`all · 999003 · Talentia total ${PER_COMPANY + 1} · read ${PER_COMPANY + 1} · complete`));
   assert.equal(/Service|Open |jdoe|1000\.00/.test(text), false, 'counts only');

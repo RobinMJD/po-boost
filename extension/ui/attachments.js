@@ -77,14 +77,14 @@ const VIEWABLE = {
 export const viewTypeOf = (name) => VIEWABLE[extOf(name)] || null;
 
 // A file shown in a new tab: its address lives as long as this page, or ten minutes (enough to read it, or save it from
-// the browser's viewer).
-function showInTab(blob, name) {
+// the browser's viewer). Not opened once another person is signed in (1.100): StaleDataError.
+export const showInTab = (blob, name) => store.whileOurs(() => {
   const url = URL.createObjectURL(new File([blob], savedName(name), { type: viewTypeOf(name) }));
   setTimeout(() => URL.revokeObjectURL(url), 10 * 60 * 1000);
   if (globalThis.chrome?.tabs?.create) return chrome.tabs.create({ url });
   window.open(url, '_blank', 'noopener');
   return undefined;
-}
+});
 
 // A file saved by the browser under its name (made safe, 1.64.4), as any download.
 const saveAs = (blob, name) => downloadBlob(savedName(name), new Blob([blob], { type: 'application/octet-stream' }));
@@ -269,7 +269,7 @@ export function attachmentsBlock(ctx, order, { session = null, onBusy = () => {}
       const file = await ctx.service.downloadAttachment(order, a);
       if (disposed) return;
       if (how === 'open') await showInTab(file.blob, a.name);
-      else saveAs(file.blob, a.name);
+      else await saveAs(file.blob, a.name);
       say(how === 'open' ? t('att.opened', { name: shownName(a.name) }) : t('att.saved', { name: savedName(a.name) }));
     } catch (err) {
       const text = t('att.fetchFailed', { name: shownName(a.name), error: summaryOf(err) });

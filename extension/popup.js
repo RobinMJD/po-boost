@@ -8,7 +8,8 @@ import { ORG, APP_CONFIG } from './org.js';
 import { h, icon } from './ui/dom.js';
 import { t, tn, setLanguage, getLanguage } from './lib/i18n.js';
 import * as store from './lib/store.js';
-import { readLock } from './lib/data-owner.js';
+import { readLock, personId } from './lib/data-owner.js';
+import { keepCopy, keptCopy } from './lib/session-copy.js';
 import { todayIso, displayNumber } from './lib/format.js';
 import { allows, serviceName } from './lib/services.js';
 import { actionOf, actionPath, scopeOfContext, scopeKey, contextForPage, LIMITS } from './lib/service-protocol.js';
@@ -26,10 +27,17 @@ const lang = () => getLanguage();
 const qty = (n) => displayNumber(n, lang());
 const monthOnly = (ym) => new Intl.DateTimeFormat(lang() === 'fr' ? 'fr-FR' : 'en-GB', { month: 'long' }).format(new Date(`${ym}-01T00:00:00`));
 const send = (msg) => globalThis.chrome.runtime.sendMessage(msg).catch(() => null);
-const request = (service, tabId, action, extra = {}) => async () => {
-  await send({ kind: 'svc-request', request: { action, service: service.id, tabId, ...extra } });
+// What a button asks of PO Boost for the owner: not once another person is signed in (1.100).
+const ask = (msg) => async () => {
+  try {
+    await (await store.whileOurs(() => ({ sent: send(msg) }))).sent;
+  } catch {
+    showLocked();
+    return;
+  }
   window.close();
 };
+const request = (service, tabId, action, extra = {}) => ask({ kind: 'svc-request', request: { action, service: service.id, tabId, ...extra } });
 // A button that waits for its action (keyboard and screen readers: a plain button, its text its name).
 function button(attrs, ...children) {
   return h('button', {
@@ -41,6 +49,20 @@ function button(attrs, ...children) {
     },
   }, ...children);
 }
+
+// Another person is signed in to Talentia (lib/data-owner.js), as the popup opens or while it is open: nothing of what is
+// kept here, from then on.
+let locked = false;
+let owner = '';
+function showLocked() {
+  locked = true;
+  frame(null, { status: statusLine('locked', t('lk.popup'), 'w') });
+}
+// Everything else the popup shows, checked right before (1.100).
+const paint = (service, view) => store.whileOurs(() => {
+  if (locked) throw new store.StaleDataError();
+  frame(service, view);
+});
 
 function frame(service, { status = null, main = [], footer = true }) {
   const talentia = APP_CONFIG?.baseUrl && !ORG?.demo;
@@ -82,7 +104,7 @@ async function scopedCounts(service, action, tabId, month, scope) {
   const path = actionPath(action, { month, scope });
   if (!path) return { problem: { key: 'svc.notOffered' } };
   const key = `${service.id}|${month}|${scopeKey(scope)}`;
-  const cache = (await globalThis.chrome.storage.session.get(CACHE_KEY).catch(() => ({})))?.[CACHE_KEY] || {};
+  const cache = (await keptCopy(CACHE_KEY, owner).catch(() => null)) || {};
   const kept = cache[key];
   let answer = await viaTab(service, { method: 'GET', path, max: LIMITS.plan, etag: kept?.etag || null }, { tabId });
   if (!answer.problem && answer.status === 304 && kept?.etag && kept.counts) return { counts: kept.counts };
@@ -98,7 +120,7 @@ async function scopedCounts(service, action, tabId, month, scope) {
   if (answer.etag) {
     const next = { ...cache, [key]: { etag: answer.etag, counts, at: Date.now() } };
     const keys = Object.keys(next).sort((a, b) => next[b].at - next[a].at).slice(0, 30);
-    await globalThis.chrome.storage.session.set({ [CACHE_KEY]: Object.fromEntries(keys.map((k) => [k, next[k]])) }).catch(() => {});
+    await keepCopy(CACHE_KEY, Object.fromEntries(keys.map((k) => [k, next[k]])), owner).catch(() => {});
   }
   return { counts };
 }
@@ -108,29 +130,29 @@ async function render() {
   const lock = ORG?.demo ? null : await readLock().catch(() => null);
   setLanguage(lock?.lang || settings?.lang || (navigator.language?.startsWith('fr') ? 'fr' : 'en'));
   document.documentElement.lang = getLanguage();
-  // Another person is signed in to Talentia (lib/data-owner.js): nothing of what is kept here.
-  if (lock) {
-    frame(null, { status: statusLine('locked', t('lk.popup'), 'w') });
+  if (lock || locked) {
+    showLocked();
     return;
   }
+  owner = personId((await store.get(store.KEYS.dataOwner, null).catch(() => null))?.userId);
   const tab = await tabOf();
   let origin = '';
   try { origin = tab?.url ? new URL(tab.url).origin : ''; } catch { origin = ''; }
   const service = (params.get('service') ? serviceById(ORG, params.get('service')) : null) || serviceAt(ORG, origin);
   const tabId = tab?.id ?? null;
   if (!service) {
-    frame(null, { status: statusLine('none', t('pop.none')) });
+    await paint(null, { status: statusLine('none', t('pop.none')) });
     return;
   }
   const name = serviceName(service, lang());
   if (!(await siteAllowed(service))) {
-    frame(service, {
+    await paint(service, {
       status: statusLine('notAllowed', t('pop.notAllowed'), 'w'),
-      main: [button({ class: 'sp-main', 'data-testid': 'pp-allow', onclick: async () => { await allowSite(service); render(); } }, h('span', null, t('pop.allow')))],
+      main: [button({ class: 'sp-main', 'data-testid': 'pp-allow', onclick: async () => { await allowSite(service); await start(); } }, h('span', null, t('pop.allow')))],
     });
     return;
   }
-  frame(service, { status: statusLine('checking', t('svc.c.checking')) });
+  await paint(service, { status: statusLine('checking', t('svc.c.checking')) });
   let read = await readManifest(service, { tabId });
   // A tab opened before PO Boost was allowed there: its page script started now, then asked again.
   if (read.problem?.key === 'svc.err.noTab' && tabId != null) {
@@ -142,7 +164,7 @@ async function render() {
     button({ class: 'sp-link', 'data-testid': 'pp-send', onclick: request(service, tabId, 'sendResults') }, t('pop.send'))) : null;
   if (read.problem) {
     const signIn = read.problem.key === 'svc.err.signIn' || read.problem.key === 'svc.err.noTab';
-    frame(service, { status: statusLine(signIn ? 'signedOut' : 'problem', signIn ? t('pop.signedOut') : t(read.problem.key, { service: name, status: read.answer?.status ?? '' }), 'w'), main: [outbox].filter(Boolean) });
+    await paint(service, { status: statusLine(signIn ? 'signedOut' : 'problem', signIn ? t('pop.signedOut') : t(read.problem.key, { service: name, status: read.answer?.status ?? '' }), 'w'), main: [outbox].filter(Boolean) });
     return;
   }
   const mf = read.manifest;
@@ -154,7 +176,7 @@ async function render() {
     icon('clock', { size: 13 }), h('span', null, t(`pop.soon.${soon}`, { date: mf.nextClosesOn || mf.closesOn }))) : null;
   // The tracker's options: new ones are reviewed in PO Boost first (the one main button then); the same ones, kept quietly.
   if (read.first || read.changes.length) {
-    frame(service, { status, main: [soonChip, button({ class: 'sp-main', 'data-testid': 'pp-review-options', onclick: request(service, tabId, 'checkManifest') }, h('span', null, t('pop.newOptions')), h('small', null, t('pop.newOptionsDetail'))), outbox].filter(Boolean) });
+    await paint(service, { status, main: [soonChip, button({ class: 'sp-main', 'data-testid': 'pp-review-options', onclick: request(service, tabId, 'checkManifest') }, h('span', null, t('pop.newOptions')), h('small', null, t('pop.newOptionsDetail'))), outbox].filter(Boolean) });
     return;
   }
   if (!read.notModified) await confirmManifest(service, { raw: read.raw, etag: read.etag }).catch(() => {});
@@ -180,7 +202,7 @@ async function render() {
       if (route) {
         main = h('div', null, main, button({
           class: 'sp-anyway', 'data-testid': 'pp-anyway', title: t('pop.anywayTip'),
-          onclick: async () => { await send({ kind: 'svc-open', route }); window.close(); },
+          onclick: ask({ kind: 'svc-open', route }),
         }, t('pop.anyway')));
       }
     } else if (act.kind !== 'none') {
@@ -199,7 +221,14 @@ async function render() {
   const more = snapshot ? h('details', { class: 'sp-more', 'data-testid': 'pp-more' }, h('summary', null, t('pop.more')),
     button({ class: 'sp-more-it', 'data-testid': 'pp-update', onclick: request(service, tabId, 'sendSnapshot') }, t('pop.update'))) : null;
   // Nothing left to receive here: no deadline to hurry for.
-  frame(service, { status, main: [nothing ? null : soonChip, main, outbox, more].filter(Boolean) });
+  await paint(service, { status, main: [nothing ? null : soonChip, main, outbox, more].filter(Boolean) });
 }
 
-render().catch(() => frame(null, { status: statusLine('problem', t('svc.err.other', { service: '', status: '' }), 'w') }));
+const start = () => render().catch((err) => {
+  if (locked || err instanceof store.StaleDataError) showLocked();
+  else frame(null, { status: statusLine('problem', t('svc.err.other', { service: '', status: '' }), 'w') });
+});
+store.onChange((changes) => {
+  if (!ORG?.demo && store.isLock(changes)) showLocked();
+});
+store.adoptGeneration().then(start, start);

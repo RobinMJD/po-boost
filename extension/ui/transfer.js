@@ -55,7 +55,7 @@ export function exportTemplatesDialog({ count, build }) {
       m.setDismissible(false);
       try {
         const { name, file, skipped } = await build({ prices: !include.prices, references: !include.references, note: !include.note });
-        downloadJson(name, file);
+        await downloadJson(name, file);
         m.setDismissible(true);
         m.close();
         if (skipped) toast(tn('xp.exportedSkipped', skipped, { file: name }), 'info', 9000);
@@ -159,7 +159,7 @@ export function exportBackupDialog({ build, notes = 0, followups = 0, access = n
         const parts = { notes: notesBox ? notesBox.checked : false, followups: followupsBox ? followupsBox.checked : false };
         const write = async (section) => {
           const { name, file, skipped } = await build({ ...parts, access: section });
-          downloadJson(name, await protectBackup(file, password));
+          await downloadJson(name, await protectBackup(file, password));
           return { name, skipped };
         };
         // Encrypted with its own code, or not in the file at all: never behind the password alone.

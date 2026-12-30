@@ -228,7 +228,7 @@ test('chase: one message per person, in the app\'s language, copied for Teams or
   await shot('team-chase');
   await dialog.getByTestId('chase-copy').click();
   await dialog.getByTestId('chase-done').waitFor();
-  const [copied] = await app.evaluate(() => window.__copied);
+  const [copied] = await (await app.waitForFunction(() => window.__copied.length && window.__copied)).jsonValue();
   assert.equal(copied.text, await text.inputValue());
   assert.match(copied.html, /<li>PO 97602 · Team - consulting · .*<\/li><li>PO 97604 · /);
   // Recorded on each PO: when, to whom, to receive; checked again three days later.
@@ -306,7 +306,7 @@ test('chase: the messages include what is ticked, rebuilt at once; one edited by
   // Copied as shown.
   await dialog.getByTestId('chase-copy').click();
   await dialog.getByTestId('chase-done').waitFor();
-  const [copied] = await app.evaluate(() => window.__copied);
+  const [copied] = await (await app.waitForFunction(() => window.__copied.length && window.__copied)).jsonValue();
   assert.equal(copied.text, await text.inputValue());
   assert.ok(!copied.html.includes('left to receive') && !copied.html.includes(supplier), copied.html);
   // Edited by hand: kept when a tick changes, "Rebuild message" offered.

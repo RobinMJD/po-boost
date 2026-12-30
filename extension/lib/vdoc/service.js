@@ -791,7 +791,7 @@ export class VdocService extends EventTarget {
     const last = this.invoiceRead;
     if (last?.key === key && last.session === this.session
       && (!last.done || (!force && Date.now() - last.at < invoicesKeptMs(last.partial)))) return last.read;
-    const entry = { key, session: this.session, at: Date.now(), ask: 0, pages: null, rows: null, partial: null, own: false, done: false, naming: null, keeping: null };
+    const entry = { key, session: this.session, at: Date.now(), ask: 0, pages: null, rows: null, partial: null, own: false, owner: '', done: false, naming: null, keeping: null };
     entry.read = this.loadInvoices(source, entry, force).then(() => Object.assign(entry, { done: true }), (err) => {
       if (this.invoiceRead === entry) this.invoiceRead = null;
       throw err;
@@ -801,8 +801,10 @@ export class VdocService extends EventTarget {
   }
 
   async loadInvoices(source, entry, force) {
-    // Only the owner's are kept (keepInvoices).
-    const kept = !force && this.kept ? await this.kept.get().catch(() => null) : null;
+    // Only the owner's are kept (keepInvoices), and used by them only (lib/session-copy.js).
+    await this.ownerRead;
+    entry.owner = this.owner().id || '';
+    const kept = !force && this.kept ? await this.kept.get(entry.owner).catch(() => null) : null;
     if (kept?.key === entry.key && Date.now() - kept.at < invoicesKeptMs(kept.partial) && Array.isArray(kept.pages)) {
       Object.assign(entry, { at: kept.at, pages: new Map(kept.pages), rows: kept.rows || null, partial: kept.partial || null, own: true });
       return;
@@ -834,7 +836,7 @@ export class VdocService extends EventTarget {
     data.keeping ||= (async () => {
       const { key, at, rows, partial } = data;
       const { user } = this.state;
-      if (this.kept) await this.kept.set({ key, at, user, pages: [...data.pages], rows, partial }).catch(() => {});
+      if (this.kept) await this.kept.set({ key, at, user, pages: [...data.pages], rows, partial }, data.owner || this.owner().id).catch(() => {});
       // A list that did not give all its rows never replaces what was read before.
       if (!rows || !this.ledger || partial) return;
       const table = this.paymentsTable(source);

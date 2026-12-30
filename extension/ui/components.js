@@ -1,5 +1,6 @@
 import { h, icon, clear, focusLater } from './dom.js';
 import { t, tn, errorText } from '../lib/i18n.js';
+import { whileOurs } from '../lib/store.js';
 
 let toastHost;
 const modalStack = [];
@@ -73,10 +74,16 @@ export function toast(message, kind = 'ok', ms = 3200, { action = null } = {}) {
   setTimeout(leave, ms);
 }
 
+// Every write to the clipboard: `write(clipboard)` gives its promise. Not once another person is signed in (1.100):
+// StaleDataError.
+export async function toClipboard(write) {
+  await (await whileOurs(() => ({ answer: write(navigator.clipboard) }))).answer;
+}
+
 // Copies `text`, then says so (`done`), or that the clipboard refused it.
 export async function copyText(text, done = t('g.copied')) {
   try {
-    await navigator.clipboard.writeText(text);
+    await toClipboard((clip) => clip.writeText(text));
     toast(done);
   } catch {
     toast(t('g.copyFailed'), 'bad', 6000);

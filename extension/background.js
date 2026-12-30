@@ -119,35 +119,41 @@ function followBadge() {
 }
 
 async function showBadge() {
+  const from = await store.readMark();
   const org = await organization().catch(() => null);
   const locked = await lockedNow();
   if (locked) chrome.notifications?.clear(NOTIFICATION_ID);
   const own = !!org && !org.demo && !locked;
+  // The owner's counts: shown and said only while the data is still theirs, checked last (1.100).
+  const say = (fn) => (own ? store.whileOurs(fn, from) : fn());
   const stored = await chrome.storage.local.get([BADGE_KEY, SETTINGS_KEY, REMINDED_KEY]);
   const state = own ? stored[BADGE_KEY] : null;
   const settings = stored[SETTINGS_KEY];
   const now = Date.now();
   const view = badgeView(state, settings, now);
-  await chrome.action.setBadgeText({ text: view.text });
-  if (view.text) {
-    await chrome.action.setBadgeBackgroundColor({ color: view.color });
-    await chrome.action.setBadgeTextColor({ color: '#ffffff' });
-  }
-  await chrome.action.setTitle({ title: titleFor(view.title || chrome.i18n.getMessage('actionTitle'), await installed) });
+  const source = await installed;
+  await say(async () => {
+    await chrome.action.setBadgeText({ text: view.text });
+    if (view.text) {
+      await chrome.action.setBadgeBackgroundColor({ color: view.color });
+      await chrome.action.setBadgeTextColor({ color: '#ffffff' });
+    }
+    await chrome.action.setTitle({ title: titleFor(view.title || chrome.i18n.getMessage('actionTitle'), source) });
+  });
   if (view.until) await chrome.alarms.create(BADGE_ALARM, { when: view.until });
   else await chrome.alarms.clear(BADGE_ALARM);
   // Never without the browser's permission to notify (optional, asked as the reminder is turned on; it may be removed in
   // the browser's settings since): the reminder is then off, nothing planned.
   const allowed = await chrome.permissions.contains({ permissions: [...NOTIFY_PERMISSION.permissions] }).catch(() => false);
   const plan = reminderPlan(now, settings, state, { checkedOn: stored[REMINDED_KEY] || '', demo: !own, allowed });
-  if (plan.checked) await chrome.storage.local.set({ [REMINDED_KEY]: plan.checked });
+  if (plan.checked) await say(() => chrome.storage.local.set({ [REMINDED_KEY]: plan.checked }));
   if (plan.next) await chrome.alarms.create(REMINDER_ALARM, { when: plan.next });
   else await chrome.alarms.clear(REMINDER_ALARM);
   if (plan.notify && allowed && chrome.notifications) {
-    await chrome.notifications.create(NOTIFICATION_ID, {
-      type: 'basic', iconUrl: (await installed) === 'local' ? LOCAL_ICONS[128] : 'icons/icon128.png', title: plan.title, message: plan.message,
+    await say(() => chrome.notifications.create(NOTIFICATION_ID, {
+      type: 'basic', iconUrl: source === 'local' ? LOCAL_ICONS[128] : 'icons/icon128.png', title: plan.title, message: plan.message,
       buttons: [{ title: plan.button }], priority: 1,
-    });
+    }));
   }
 }
 
@@ -187,7 +193,8 @@ chrome.storage.onChanged.addListener((changes, area) => {
   // again from their link (1.96), leave them.
   const talentiaOf = (v) => `${v?.demo === true} ${v?.talentia?.url || ''}`;
   if (changes[ORG_KEY] && changes[ORG_KEY].oldValue !== undefined && talentiaOf(changes[ORG_KEY].oldValue) !== talentiaOf(changes[ORG_KEY].newValue) && !changes[BADGE_KEY]) chrome.storage.local.remove(BADGE_KEY).catch(() => {});
-  if (changes[BADGE_KEY] || changes[SETTINGS_KEY] || changes[ORG_KEY] || changes[store.KEYS.dataLock]) followBadge();
+  // A new lock or generation too: what was being shown then stopped there (store.whileOurs).
+  if (changes[BADGE_KEY] || changes[SETTINGS_KEY] || changes[ORG_KEY] || changes[store.KEYS.dataLock] || changes[store.GENERATION]) followBadge();
   if (changes[store.KEYS.dataLock]) followServices();
 });
 
@@ -240,6 +247,9 @@ dropStaleUpdate().catch(() => {});
 // before the user confirms there.
 const EXT_URL = chrome.runtime.getURL('');
 const session = chrome.storage.session;
+// What the session keeps of a page, an offer or a request: not once another person is signed in, nor after what start
+// fresh cleared (1.100). `from`: read as the work started.
+const remember = (values, from) => store.whileOurs(() => session.set(values), from);
 
 async function allowedServices() {
   const org = await organization().catch(() => null);
@@ -336,25 +346,28 @@ async function offerTab(busy) {
   } catch { origin = ''; }
   return tab && origin && origin === busy.origin ? tab : null;
 }
-const toOfferTab = (busy, msg) => chrome.tabs.sendMessage(busy.tabId, { ...msg, origin: busy.origin, nonce: busy.nonce, action: busy.action }, { frameId: 0, ...(busy.documentId ? { documentId: busy.documentId } : {}) }).catch(() => {});
+// Never once another person is signed in (1.100), checked last: `from`, read before the offer was looked up.
+const toOfferTab = (busy, msg, from) => store.whileOurs(() => ({ answer: chrome.tabs.sendMessage(busy.tabId, { ...msg, origin: busy.origin, nonce: busy.nonce, action: busy.action }, { frameId: 0, ...(busy.documentId ? { documentId: busy.documentId } : {}) }) }), from).then((sent) => sent.answer).catch(() => {});
 // An offer's result, back to its page. Late too (1.82: its page takes it while open), unless another offer started since.
 async function endOffer(requestId, { status, summary }) {
+  const from = await store.readMark();
   const busy = await inTurn(async () => {
     const last = await lastOffer();
     if (!last || last.id !== requestId) return null;
     await session.remove(BUSY_KEY).catch(() => {});
     return last;
   });
-  if (busy && !(await lockedNow()) && (await offerTab(busy))) await toOfferTab(busy, { kind: 'svc-result', status, summary });
+  if (busy && (await offerTab(busy))) await toOfferTab(busy, { kind: 'svc-result', status, summary }, from);
 }
 // PO Boost's tab still works on the offer (1.82): kept; its page told so (`progress`) every 30 s at most.
 async function offerProgress(msg) {
+  const from = await store.readMark();
   const beat = await inTurn(async () => {
     const next = offerBeat(await lastOffer(), msg);
-    if (next) await session.set({ [BUSY_KEY]: next.busy }).catch(() => {});
+    if (next) await remember({ [BUSY_KEY]: next.busy }, from).catch(() => {});
     return next;
   });
-  if (beat?.progress && (await offerTab(beat.busy))) await toOfferTab(beat.busy, { kind: 'svc-progress', ...beat.progress });
+  if (beat?.progress && (await offerTab(beat.busy))) await toOfferTab(beat.busy, { kind: 'svc-progress', ...beat.progress }, from);
 }
 // The offer still the latest one changed (or removed, with none given), if it is.
 const changeOffer = (id, change) => inTurn(async () => {
@@ -365,15 +378,16 @@ const changeOffer = (id, change) => inTurn(async () => {
 });
 
 // A request for PO Boost's page (an offer, a popup's action): kept for its tab, which takes it (ui/service-actions.js).
-async function handOver(request) {
+async function handOver(request, from) {
   const appTabId = await openApp();
-  await session.set({ [REQUEST_KEY]: { ...request, appTabId, at: Date.now() } });
+  await remember({ [REQUEST_KEY]: { ...request, appTabId, at: Date.now() } }, from);
   return appTabId;
 }
 
 // From PO Boost's page script on a service's tab: the page's hello (answered when the service may use the channel), and
 // its offers.
 async function fromPage(msg, sender) {
+  const from = await store.readMark();
   const origin = new URL(sender.url).origin;
   const { services } = await allowedServices();
   const service = services.find((s) => s.origin === origin);
@@ -385,7 +399,7 @@ async function fromPage(msg, sender) {
     await inTurn(async () => {
       const { [READY_KEY]: ready = {} } = await session.get(READY_KEY).catch(() => ({}));
       ready[tabId] = { service: service.id, origin, at: Date.now(), ...(typeof sender.documentId === 'string' ? { documentId: sender.documentId } : {}) };
-      await session.set({ [READY_KEY]: ready });
+      await remember({ [READY_KEY]: ready }, from);
     });
     tellReady(service, tabId);
     return { ok: true };
@@ -403,7 +417,7 @@ async function fromPage(msg, sender) {
         nonce: msg.nonce, service: service.id, origin, at: Date.now(), context: contextOf(msg.context), url: helloUrl(msg.url, sender.url),
         ...(typeof sender.documentId === 'string' ? { documentId: sender.documentId } : {}),
       };
-      await session.set({ [TABS_KEY]: tabs });
+      await remember({ [TABS_KEY]: tabs }, from);
     });
     tellReady(service, tabId);
     // The channel answered only when the service may hand pages over.
@@ -428,10 +442,10 @@ async function fromPage(msg, sender) {
     const { [RATES_KEY]: rates = {} } = await session.get(RATES_KEY).catch(() => ({}));
     const rate = rateCheck(rates[tabId]);
     rates[tabId] = rate.times;
-    await session.set({ [RATES_KEY]: rates });
+    await remember({ [RATES_KEY]: rates }, from);
     if (!rate.ok) return 'rate';
     if (await busyNow()) return 'busy';
-    await session.set({ [BUSY_KEY]: { id, tabId, nonce: msg.nonce, action: offer.action, appTabId: null, service: service.id, origin: service.origin, documentId: known.documentId || null, at: Date.now() } });
+    await remember({ [BUSY_KEY]: { id, tabId, nonce: msg.nonce, action: offer.action, appTabId: null, service: service.id, origin: service.origin, documentId: known.documentId || null, at: Date.now() } }, from);
     return '';
   });
   if (refused) return { status: 'failed', summary: refused };
@@ -441,7 +455,7 @@ async function fromPage(msg, sender) {
   const pos = offer.scope?.personId && known.context?.kind === 'person' && known.context.personId === offer.scope.personId ? known.context.pos || [] : null;
   let appTabId;
   try {
-    appTabId = await handOver({ id, action: offer.action, month: offer.month || null, scope: offer.scope || null, label, ...(pos ? { pos } : {}), service: service.id, tabId, offer: true });
+    appTabId = await handOver({ id, action: offer.action, month: offer.month || null, scope: offer.scope || null, label, ...(pos ? { pos } : {}), service: service.id, tabId, offer: true }, from);
   } catch (e) {
     await changeOffer(id, null);
     throw e;
@@ -476,6 +490,7 @@ function confirmedKinds(raw) {
 // From PO Boost's own pages (its tab, its popup): a request handed to PO Boost's tab, an offer's result, the services
 // followed again.
 async function fromExtension(msg) {
+  const from = await store.readMark();
   if (await lockedNow()) {
     if (msg.kind === 'svc-open') await openApp();
     else if (msg.kind === 'svc-result') await endOffer(msg.requestId, {});
@@ -488,7 +503,7 @@ async function fromExtension(msg) {
     if (!request) return null;
     const org = await organization().catch(() => null);
     if (!serviceById(org, request.service)) return null;
-    await handOver(request);
+    await handOver(request, from);
     return { ok: true };
   }
   if (msg.kind === 'svc-progress') {

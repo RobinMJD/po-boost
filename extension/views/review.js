@@ -1,6 +1,6 @@
 import { h, icon, clear } from '../ui/dom.js';
 import { openExternal } from '../ui/open.js';
-import { openModal, toast, busyClick } from '../ui/components.js';
+import { openModal, toast, busyClick, toClipboard } from '../ui/components.js';
 import { t, tn, getLanguage, errorText } from '../lib/i18n.js';
 import { refOf } from '../lib/po-links.js';
 import { continuationOf } from '../lib/continuation.js';
@@ -615,7 +615,7 @@ export function openReview(ctx, draft, { onFinished, onUseAgain }) {
       type: 'button', class: 'btn ghost sm', title: t('res.copy'), 'aria-label': t('res.copy'), 'data-testid': 'copy-po-number',
       onclick: busyClick(async () => {
         try {
-          await navigator.clipboard.writeText(String(res.poNumber));
+          await toClipboard((clip) => clip.writeText(String(res.poNumber)));
           toast(t('res.copied'));
         } catch {
           toast(t('g.copyFailed'), 'bad', 6000);

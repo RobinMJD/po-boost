@@ -5425,7 +5425,7 @@ test('selection: POs ticked at once (a range with Shift), starred, tagged and ma
     navigator.clipboard.writeText = async (text) => { window.__copied.push(text); };
   });
   await app.getByTestId('bulk-bar').getByTestId('bulk-copy-numbers').click();
-  assert.equal(await app.evaluate(() => window.__copied.at(-1)), order.join('\n'));
+  assert.equal(await (await app.waitForFunction(() => window.__copied.at(-1))).jsonValue(), order.join('\n'));
   // Unticked, or another stage: none ticked.
   await app.getByTestId('bulk-clear').click();
   assert.equal(await app.getByTestId('bulk-bar').count(), 0);
