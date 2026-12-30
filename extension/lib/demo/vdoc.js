@@ -5,6 +5,7 @@
 // circuit, task, … } over the default, or null = not in VDoc).
 import { fixture, escapeHtml, isoToFr, dateParts } from './fixtures.js';
 import { vdocNameOf } from './people.js';
+import { renderMailSent, MAIL_WAITING_STATE } from './vdoc-mail.js';
 
 export const VDOC = Object.freeze({
   home: '/vdoc/easysite/workplace',
@@ -264,8 +265,33 @@ const budgetRow = (b, spacers) => {
 const detailRow = (l1, v1, l2, v2) => `\r\n    <tr>\r\n      <td>${l1 ? `<strong>${l1}</strong>` : '&nbsp;'}</td>\r\n      <td>${v1}</td>\r\n`
   + `      <td>${l2 ? `<strong>${l2}</strong>` : '&nbsp;'}</td>\r\n      <td>${v2}</td>\r\n    </tr>`;
 
-// An order's page in VDoc (…/{process}/edit-document/{docId}).
-export function renderVdocDocument({ origin, order, user = VDOC_USER }) {
+// VDoc sent the order's e-mail: what it sent is kept on its page, the step ends and the task is closed.
+export function sendVdocMail(order, sent, user = VDOC_USER) {
+  const rec = vdocRecord(order);
+  order.vdocMail = { ...order.vdocMail, sent };
+  order.vdoc = {
+    ...order.vdoc, state: VDOC_STATES.sent, step: 'Terminé', waitingFor: [], task: null,
+    history: [...rec.history, { decision: 'Envoyer le mail', by: user, at: `${dateParts().fr} 10:00`, as: 'Utilisateur' }],
+  };
+}
+
+// Which e-mail action the order's page offers its task's holder (vdoc-mail.js): 'prepare', 'send' or none.
+export function vdocMailStep(order) {
+  const rec = vdocRecord(order);
+  if (rec?.state === VDOC_STATES.mail && rec.step === MAIL_STEP) return 'prepare';
+  return rec?.state === MAIL_WAITING_STATE ? 'send' : null;
+}
+
+// What VDoc answers a post of its e-mail form: the parts of the screen it replaces, or (`redirect`) off to the workplace,
+// which it answers whether it sent the e-mail or not.
+export function renderVdocMailAnswer({ page = '', redirect = '' }) {
+  const part = page.slice(page.indexOf('<div class="panel-content">'), page.indexOf('</body>'));
+  const load = redirect ? ` beforeLoad="window.location.href=&quot;${escapeHtml(redirect)}&quot;;stopRender = true;"` : '';
+  return `<?xml version="1.0" encoding="UTF-8"?>\r\n<ajax-response><ajax-html${load} cssClass="" id="NAV_1">${redirect ? '' : escapeHtml(part)}</ajax-html></ajax-response>`;
+}
+
+// An order's page in VDoc (…/{process}/edit-document/{docId}). `form`: its e-mail form, when opened from the user's task.
+export function renderVdocDocument({ origin, order, user = VDOC_USER, form = '' }) {
   const rec = vdocRecord(order);
   const raw = order.raw;
   const e = escapeHtml;
@@ -298,6 +324,7 @@ export function renderVdocDocument({ origin, order, user = VDOC_USER }) {
     AMOUNT_TEXT: amountText, COST_CENTER_PROJECT: e(`${rec.costCenter} / ${rec.project}`), LINES: lines,
     BUDGET_GLOBAL: rec.budget.global.map((b) => budgetRow(b, false)).join(''), BUDGET_CATEGORIES: rec.budget.categories.map((b) => budgetRow(b, true)).join(''),
     CIRCUIT: circuit, HEADER_NOTE: e(raw.texteEntete || ''), COMMENT_1: e(rec.comments[1] || ''), DETAILS: details, HISTORY: history,
+    MAIL: form || (rec.state === VDOC_STATES.sent ? renderMailSent(order, user) : ''),
     PDF_KEY: pdfKey(order), PDF_NAME: `CDE_${e(raw.numeroEngagement)}.pdf (12,0 Ko)`, ANNEX_KEY: `${rec.docId}:-mockannex${e(raw.numeroEngagement)}`,
   });
 }

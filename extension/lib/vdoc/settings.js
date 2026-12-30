@@ -1,7 +1,7 @@
 // VDoc's purchase order application as the organization names it (lib/org-config.js, 1.64): where its pages are, their
 // titles and the states its workflow ends on. Set once as PO Boost starts (org.js); without it, VDoc is not used.
 import { vdocOrdersPath, fold, MIN_STATE_LENGTH } from '../org-config.js';
-import { setVdocLabels } from './labels.js';
+import { setVdocLabels, vdocLabel } from './labels.js';
 
 let current = null;
 
@@ -25,6 +25,8 @@ export const vdocTasksBlock = () => current?.tasksBlock || '';
 export const vdocListTitle = () => current?.listTitle || '';
 export const vdocTasksTitle = () => current?.tasksTitle || '';
 export const vdocInvoices = () => current?.invoices || null;
+// The PO e-mail to the supplier (1.101): { inVdocOnly?, translation?: { name, url }, templates?: [{ lang, message }] }.
+export const vdocMailSettings = () => current?.mail || {};
 // Where VDoc's link plugin:sys.process/edit-document/{id} lands; read directly so that a redirect means signed out.
 export const vdocDocumentPath = (docId) => (current ? `${vdocAppPath()}/${current.process}/edit-document/${docId}` : '');
 
@@ -38,6 +40,7 @@ export function isFinalVdocState(state) {
   return s === sent || (s.startsWith(sent) && !/[\p{L}\p{N}]/u.test(s[sent.length]));
 }
 // Every level approved, the requester's turn to send the PO to the supplier: the `approvedState`, or a state or step that
-// names the e-mail (`mailWord`), until it is sent.
+// names the e-mail (`mailWord`), or the e-mail step once opened (label `mail.waitingState`), until it is sent.
 export const isMailVdocStage = ({ state, step } = {}) => !isFinalVdocState(state) && !!current
-  && ((!!current.approvedState && fold(state) === fold(current.approvedState)) || (!!current.mailWord && fold(`${state || ''} ${step || ''}`).includes(fold(current.mailWord))));
+  && ((!!current.approvedState && fold(state) === fold(current.approvedState)) || (!!current.mailWord && fold(`${state || ''} ${step || ''}`).includes(fold(current.mailWord)))
+    || fold(state) === fold(vdocLabel('mail.waitingState')));

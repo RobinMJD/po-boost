@@ -77,6 +77,8 @@ const LEFT_OUT = {
   lineLists: TALENTIA, vdocDocs: TALENTIA, poLedger: TALENTIA, 'poLedger:meta': TALENTIA, poUnits: TALENTIA, poOwnerCache: TALENTIA, listSnapshot: TALENTIA,
   listSnapshotFull: TALENTIA, people: TALENTIA, peopleRead: TALENTIA, poLinkCache: TALENTIA, poAttributeCache: TALENTIA, companyChoices: TALENTIA, companionExportCache: TALENTIA,
   attachmentChecks: CHECK, receipts: CHECK, receiptLocks: CHECK, poLinkPending: `${CHECK}: never written a second time from another computer`, poCloseJournal: CHECK,
+  vdocMailSends: `${CHECK}: an e-mail to a supplier never posted twice`,
+  vdocMailContacts: 'the contact last used per supplier, kept on this computer only; chosen again from VDoc\'s list',
   poAttributeWaiting: 'written from the computer where they were given once the PO is approved: never written a second time from another computer',
   'po-boost.openReceipts': CHECK,
   companionPlan: SERVICE, serviceOutbox: SERVICE, serviceManifests: SERVICE, svcRequest: SERVICE, svcBusy: SERVICE, svcTabs: SERVICE, svcReady: SERVICE, svcRates: SERVICE,

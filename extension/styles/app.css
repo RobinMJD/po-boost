@@ -3654,3 +3654,31 @@ table.sr-only { table-layout: fixed; }
   :is(.nav, .lp-list, .combo-pop, .im-list, .cols-list, .palette-list, .pn-text, .at-results, .filter-row, .table-scroll, .table-wrap) { mask-image: none !important; }
   .modal-foot::before, .modal::after, .pd-tabs::before, .pd-tabs::after { display: none; }
 }
+
+/* A PO's e-mail to the supplier (ui/vdoc-mail.js) */
+.mail-modal .modal-foot { flex-wrap: wrap; }
+.mail-body { display: flex; flex-direction: column; gap: 14px; }
+.mail-body > .banner { margin-bottom: 0; }
+.mail-body > p { margin: 0; }
+.mail-wait { display: flex; gap: 10px; align-items: center; padding: 12px 0; }
+.mail-contacts { display: flex; flex-direction: column; max-height: 220px; overflow: auto; border: 1px solid var(--border-ui); border-radius: 10px; padding: 4px; }
+.mail-contact { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; padding: 6px 8px; border-radius: 8px; cursor: pointer; }
+.mail-contact[hidden] { display: none; }
+.mail-contact:hover, .mail-contact:has(input:checked) { background: var(--primary-50); }
+.mail-contact input { flex: none; margin: 0; }
+.mail-contact .who { display: flex; flex-direction: column; flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.mail-contacts > p { margin: 4px 8px; }
+.mail-tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.mail-files { margin: 0; padding-left: 18px; overflow-wrap: anywhere; }
+.mail-warnings { display: flex; flex-direction: column; gap: 8px; }
+.mail-warnings:empty { display: none; }
+.mail-warnings > .banner { margin-bottom: 0; }
+.mail-ask { font-weight: 600; }
+.mail-recipients { overflow-wrap: anywhere; }
+.mail-recipients ul { margin: 4px 0 0; padding-left: 18px; }
+.mail-dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 14px; margin: 0 0 10px; overflow-wrap: anywhere; }
+.mail-dl dt { color: var(--muted); font-weight: 600; }
+.mail-dl dd { margin: 0; }
+.mail-text { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 260px; overflow: auto; background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; line-height: 1.45; }
+.mail-text:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
+@media (max-width: 560px) { .mail-dl { grid-template-columns: minmax(0, 1fr); gap: 2px; } .mail-dl dd { margin-bottom: 6px; } }

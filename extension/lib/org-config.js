@@ -32,6 +32,8 @@ const FIELDS = Object.freeze({ category: 'fkCategorie', subcategory: 'fkFamille'
 const MAX_LISTS = 200;
 const MAX_ITEMS = 500;
 const INVISIBLE = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g;
+// The same, but for the line breaks and tabs of a message.
+const MULTILINE_INVISIBLE = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g;
 
 const text = (v, max) => {
   if (v == null) return '';
@@ -245,6 +247,35 @@ function vdocInvoicesOf(raw) {
   return out.table && out.poColumn && out.linkColumn ? out : null;
 }
 
+// The PO's e-mail to the supplier, sent from PO Boost (1.101): `inVdocOnly` keeps it sent in VDoc; `translation` names the
+// company's translation tool; `templates` are ready messages by language, with {po}, {company} and {signature}.
+export const MAX_MAIL_TEMPLATES = 10;
+export const MAX_MAIL_TEMPLATE = 4000;
+function vdocMailOf(raw, insecure) {
+  const isObject = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
+  if (!isObject(raw)) return null;
+  const out = {};
+  if (raw.inVdocOnly != null && typeof raw.inVdocOnly !== 'boolean') return null;
+  if (raw.inVdocOnly) out.inVdocOnly = true;
+  if (raw.translation != null) {
+    const name = isObject(raw.translation) ? text(raw.translation.name, 60) : null;
+    const url = name ? settingsLinkOf(raw.translation.url, { insecure }).url : null;
+    if (!url) return null;
+    out.translation = { name, url: url.href };
+  }
+  if (raw.templates != null) {
+    if (!Array.isArray(raw.templates) || raw.templates.length > MAX_MAIL_TEMPLATES) return null;
+    const templates = raw.templates.map((given) => {
+      const lang = String(given?.lang ?? '');
+      const message = typeof given?.message === 'string' ? given.message.replace(/\r\n?/g, '\n').replace(MULTILINE_INVISIBLE, '').trim() : '';
+      return /^[a-z]{2}(-[A-Z]{2})?$/.test(lang) && message && message.length <= MAX_MAIL_TEMPLATE ? { lang, message } : null;
+    });
+    if (templates.includes(null) || new Set(templates.map((x) => x.lang)).size !== templates.length) return null;
+    if (templates.length) out.templates = templates;
+  }
+  return out;
+}
+
 function vdocOf(raw, problems, insecure) {
   if (raw == null || raw === false) return null;
   if (typeof raw !== 'object' || Array.isArray(raw)) return problems.push({ key: 'org.err.vdoc', path: 'vdoc' }), null;
@@ -295,6 +326,12 @@ function vdocOf(raw, problems, insecure) {
         out.invoices = null;
       }
     }
+  }
+  if (raw.mail != null) {
+    const mail = vdocMailOf(raw.mail, insecure);
+    if (!mail) problems.push({ key: 'org.err.vdocMail', path: 'vdoc.mail', params: { max: MAX_MAIL_TEMPLATES, n: MAX_MAIL_TEMPLATE } });
+    out.mail = mail;
+    if (mail && !Object.keys(mail).length) delete out.mail;
   }
   if (Object.values(out).some((v) => v == null)) return null;
   // What PO Boost cannot do without: recognize the orders list, the end of the flow, and the tasks list when there is one.

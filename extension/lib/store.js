@@ -99,6 +99,11 @@ export const KEYS = Object.freeze({
   vdocDocs: 'vdocDocs',
   // The invoices read from VDoc's table, with their payment, by fiscal year (1.98, lib/vdoc/payments.js).
   vdocInvoiceRows: 'vdocInvoiceRows',
+  // VDoc document → a send of its e-mail not known to have gone ({ at, answered, before }, lib/vdoc/mail.js): no message,
+  // no recipient.
+  vdocMail: 'vdocMailSends',
+  // "person|supplier" → the contact entry last used to e-mail that supplier, on this device only.
+  vdocContacts: 'vdocMailContacts',
   // "company|PO number" → the period the user set for that PO ({ start, end, at, desc }), to compare receipts with time.
   periods: 'poPeriods',
   // Favorites and tags of POs (lib/marks.js).
@@ -223,7 +228,7 @@ let adoptedLock;
 // This page's own reset: it keeps the mark of what it had read, so nothing it began before writes or leaves; it reloads.
 let ownReset = [];
 const FINISHING = new Set([KEYS.journals, KEYS.history, KEYS.receipts, KEYS.closeJournal, KEYS.attachmentChecks, KEYS.linkPending, KEYS.attributeWaiting,
-  KEYS.serviceOutbox, KEYS.drafts, KEYS.activeDraft]);
+  KEYS.serviceOutbox, KEYS.drafts, KEYS.activeDraft, KEYS.vdocMail]);
 export class StaleDataError extends Error {
   constructor() {
     super('PO Boost\'s data was reset in another tab: reload this page.');
@@ -389,12 +394,14 @@ export async function getAll() {
 
 // Forgets everything PO Boost keeps in this browser, alone: never while a purchase order or files are being sent (in any
 // tab: `busy` thrown), no write lands in it, and tabs that read the old data can no longer write (StaleDataError).
-// Files being added to a PO, or a receipt being booked: writes to Talentia under way in some tab.
-const isUploading = (held) => held.some((l) => String(l.name).startsWith('po-boost-attachments:') || String(l.name).startsWith('po-boost-receipt:'));
+// Files being added to a PO, a receipt being booked, or an order e-mail being sent: writes under way in some tab.
+const isUploading = (held) => held.some((l) => String(l.name).startsWith('po-boost-attachments:') || String(l.name).startsWith('po-boost-receipt:')
+  || String(l.name).startsWith('po-boost-mail:'));
 export const isSending = (held) => held.some((l) => l.name === 'po-boost-send') || isUploading(held);
 // Any write under way in some tab (1.73): a send, files, a receipt or its cancellation, a close, a shared text (owner,
-// notes, links), or this browser's data being written. Reloading PO Boost waits for none of them: it is refused.
-const TALENTIA_LOCKS = ['po-boost-send', 'po-boost-attachments:', 'po-boost-receipt:', 'po-boost-close:', 'po-boost-texts:'];
+// notes, links), an order's e-mail, or this browser's data being written. Reloading PO Boost waits for none of them: it is
+// refused.
+const TALENTIA_LOCKS = ['po-boost-send', 'po-boost-attachments:', 'po-boost-receipt:', 'po-boost-close:', 'po-boost-texts:', 'po-boost-mail:'];
 const WRITE_LOCKS = [...TALENTIA_LOCKS, 'po-boost-data', 'po-boost-store-'];
 const heldAmong = (names) => (held) => held.some((l) => names.some((w) => String(l.name).startsWith(w)));
 export const isWriting = heldAmong(WRITE_LOCKS);

@@ -1,7 +1,7 @@
 // The network rules PO Boost installs (background.js, declarativeNetRequest): its own requests to Talentia and VDoc carry
 // the Origin and Referer of the application's own pages, so server-side origin checks behave as for the normal UI. Only
 // PO Boost's requests (initiator: its extension id), only XHR/fetch, only Talentia's paths PO Boost calls, and VDoc's
-// pages read (GET): no other site, page, extension or request is touched. Pure: checked by tests and by the release.
+// pages and forms (GET, POST): no other site, page, extension or request is touched. Pure: checked by tests and by the release.
 export const HEADER_RULE_ID = 1;
 export const VDOC_RULE_ID = 2;
 
@@ -28,10 +28,10 @@ export function headerRules(config, extensionId) {
   // Finance (/talentiafinance/) and its portal (/talentiaAdmin/).
   const rules = [headerRule(HEADER_RULE_ID, 1, extensionId, origin, `${origin}/talentiafinance/`, { regexFilter: `^${escapeRegex(origin)}/(talentiafinance|talentiaAdmin)/` })];
   if (config.vdocBaseUrl) {
-    // VDoc pages only (/vdoc/), GETs only: they also hold when VDoc shares Talentia's host (development mock). Its one
-    // POST (the list's group, lib/vdoc/service.js) needs no header change.
+    // VDoc only (/vdoc/), its pages read (GET) and its own forms posted (POST: the list's group and the order's e-mail,
+    // lib/vdoc/): they also hold when VDoc shares Talentia's host (development mock).
     const vdoc = new URL(config.vdocBaseUrl).origin;
-    rules.push(headerRule(VDOC_RULE_ID, 2, extensionId, vdoc, config.vdocOrdersUrl || `${vdoc}/vdoc/`, { urlFilter: `|${vdoc}/vdoc/`, requestMethods: ['get'] }));
+    rules.push(headerRule(VDOC_RULE_ID, 2, extensionId, vdoc, config.vdocOrdersUrl || `${vdoc}/vdoc/`, { urlFilter: `|${vdoc}/vdoc/`, requestMethods: ['get', 'post'] }));
   }
   return rules;
 }

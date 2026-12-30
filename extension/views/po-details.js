@@ -9,7 +9,7 @@ import { t, tn, getLanguage, errorText } from '../lib/i18n.js';
 import { displayMoney, displayDate, displayNumber, lineTotal, todayIso } from '../lib/format.js';
 import { draftTotal, cloneAsNewDraft, lineReference } from '../lib/model.js';
 import * as store from '../lib/store.js';
-import { lifeOf, lifecycleTimeline, phaseChip, phaseText, poBoostTag, whenText, vdocActionUrl, noteText } from '../ui/lifecycle.js';
+import { lifeOf, lifecycleTimeline, phaseChip, phaseText, poBoostTag, whenText, vdocActionUrl, noteText, mailOffered, mailButton } from '../ui/lifecycle.js';
 import { monthBox } from '../ui/receipt-months.js';
 import { budgetView, otherUserButtons } from '../ui/approval.js';
 import { budgetLineBlock } from '../ui/budget-link.js';
@@ -577,13 +577,20 @@ export function openPoDetails(ctx, order, { sent = null, compared = 'full', onUs
     const found = vdoc?.found ? vdoc : null;
     const life = archived || closedListed ? closedLife(closedEntry()) : lifeOf(ctx, { order, sent: record, history: found?.doc.history || null, compared });
     const actions = {};
-    if (life.next === 'email' || life.next === 'approve') {
+    // PO Boost sends the e-mail itself (1.101): VDoc stays one click away beside it.
+    if (mailOffered(ctx, life, order) && !archived && !closedListed) {
+      const href = found?.taskUrl || vdocActionUrl(ctx, life);
+      actions.email = [mailButton(ctx, order, 'po-next'), href ? linkButton({ href, label: t('vd.openDoc'), testId: 'po-next-vdoc' }) : null].filter(Boolean);
+    } else if (life.next === 'email' || life.next === 'approve') {
       const href = found?.taskUrl || vdocActionUrl(ctx, life);
       if (href) {
         actions[life.next === 'email' ? 'email' : 'approval'] = [linkButton({
           href, label: t(`lc.next.${life.next}`), iconName: life.next === 'email' ? 'send' : 'check', cls: 'btn sm primary', title: t(`lc.next.${life.next}Tip`), testId: 'po-next',
         })];
       }
+    }
+    if (order && vdoc && ctx.vdocMail?.offered && life.byId?.email?.status === 'done' && life.docId) {
+      actions.email = [h('button', { type: 'button', class: 'btn sm', 'data-testid': 'po-mail-view', onclick: () => ctx.openMail(order, { view: true }) }, icon('send', { size: 14 }), t('ms.view'))];
     }
     if (checkBtn && (life.next === 'check' || life.recordNeedsCheck || (!order && record))) {
       actions[life.byId.created.status === 'attention' ? 'created' : 'submitted'] = [checkBtn];

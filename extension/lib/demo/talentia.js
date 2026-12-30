@@ -82,6 +82,8 @@
 //                        signs in without a page; 'refused' shows a sign-in page, which goes on once submitted
 //   person               { id, name }: who Talentia says is signed in (default: the sample user)
 //   vdocUser             who VDoc says is signed in (default: the sample user; '' = its pages name nobody)
+//   vdocMail             VDoc's e-mail send (vdoc-mail.js): null (sends) | 'not_sent' (answers as when sent) | 'lost' (sends,
+//                        no answer) | 'dropped' (no answer, nothing sent) | 'expired' (signs out) | 'refused' (no contact)
 //   orders[].vdoc        a PO's VDoc record over the one its Talentia status gives (8 → waiting for approval, 2 → mail sent):
 //                        { state, step, waitingFor, circuit, validators, history, comments, budget, … }; null = not in VDoc
 // Sign-in state per HTTP session: idp (talentiaAuth), portal (talentiaAdmin), finance (talentiafinance), vdoc (/vdoc). The SSO
@@ -102,7 +104,9 @@ import { utf8, textOf, randomBytes, hex, base64, concat, indexOf, block, sameTex
 import { crc32 } from '../zip.js';
 import { zonedMidnight, zonedDay } from '../days.js';
 import { VDOC, vdocRecord, renderVdocList, renderVdocTasks, renderVdocOtherPage, renderVdocDocument, renderVdocSignedOut, renderIdpSignIn, pdfKey, MOCK_PDF, documentPath,
-  VDOC_INVOICES, invoicePath, vdocInvoiceTable, vdocInvoicesOf, renderVdocInvoice, renderVdocAnswer, vdocPickedGroup } from './vdoc.js';
+  VDOC_INVOICES, invoicePath, vdocInvoiceTable, vdocInvoicesOf, renderVdocInvoice, renderVdocAnswer, vdocPickedGroup,
+  VDOC_USER, MAIL_STEP, vdocTask, vdocMailStep, renderVdocMailAnswer, sendVdocMail } from './vdoc.js';
+import { renderMailForm, mailOrderOf, mailContactKey, mailContactNames, MAIL_WAITING_STATE } from './vdoc-mail.js';
 import { MOCK_SIGN_IN } from './organization.js';
 import { talentiaNameOf, DEMO_PEOPLE, demoUserRows } from './people.js';
 
@@ -213,6 +217,8 @@ export const DEFAULT_SCENARIO = Object.freeze({
   vdocSso: 'silent',
   person: null,
   vdocUser: undefined,
+  // VDoc's e-mail step (1.101, vdoc-mail.js): null (the send goes), 'not_sent', 'lost', 'dropped', 'expired' or 'refused'.
+  vdocMail: null,
   // The user lookup of the criteria pages (1.66, Inferred): null (every user, as asked), 'refused' (HTTP 500), 'empty' (no
   // user) or 'paged' (pageSize 0 gives the first few only; asked page by page, all of them).
   userLookup: null,
@@ -337,7 +343,7 @@ function seedOrder(state) {
 // Scenario order: list-row fields over the sample PO; `lines` items over its line.
 function makeOrder(state, spec = {}) {
   const today = dateParts();
-  const { lines, vdoc, receipts, invoices, vdocInvoices, texts, ...fields } = spec;
+  const { lines, vdoc, vdocMail, receipts, invoices, vdocInvoices, texts, ...fields } = spec;
   const raw = D.capturedOrderRaw(today);
   raw.id = String(fields.id ?? fields.entityId ?? state.counters.nextId++);
   raw.numeroEngagement = String(fields.numeroEngagement ?? state.counters.nextPoNumber++);
@@ -363,6 +369,7 @@ function makeOrder(state, spec = {}) {
   if (receipts) order.receiptStack = receipts.map((r) => ({ amount: Number(r.amount) || 0, date: r.date || '', by: r.by || '', lines: [] }));
   // Invoices VDoc's table knows that Talentia's history does not (1.98).
   if (vdocInvoices) order.vdocInvoices = vdocInvoices.map((inv) => makeInvoice(state, inv));
+  if (vdocMail) order.vdocMail = structuredClone(vdocMail);
   order.texts = (texts || []).map((x) => makeText(state, order, x));
   return order;
 }
@@ -763,6 +770,8 @@ function vdoc(ctx) {
   // The orders list's own group link (1.100): it changes the group this session's list shows, and answers that list.
   if (ctx.req.method === 'POST' && ctx.path === '/vdoc/navigation') {
     const s = ctx.session;
+    const mailed = ctx.form && mailOrderOf(state.orders, ctx.form.get('NID'));
+    if (mailed) return vdocMailPost(ctx, mailed);
     const picked = vdocPickedGroup(state.orders, String(s.vdocTid), ctx.form || new URLSearchParams());
     if (picked) s.vdocGroup = picked;
     return send(ctx, 200, renderVdocAnswer(vdocListPage(ctx)), 'text/xml;charset=UTF-8');
@@ -786,11 +795,65 @@ function vdoc(ctx) {
     if (ctx.query.get('block') !== VDOC.listBlock || state.scenario.vdoc === 'other_page') return html(ctx, 200, renderVdocOtherPage({ origin: ctx.origin, user: state.scenario.vdocUser }));
     return html(ctx, 200, vdocListPage(ctx));
   }
-  if (ctx.path.startsWith(VDOC.plugin)) return redirect(ctx, 302, documentPath(ctx.path.slice(VDOC.plugin.length)));
+  if (ctx.path.startsWith(VDOC.plugin)) return redirect(ctx, 302, `${documentPath(ctx.path.slice(VDOC.plugin.length))}${ctx.url.search}`);
   const doc = ctx.path.startsWith(documentPath('')) ? /^(\d+)$/.exec(ctx.path.slice(documentPath('').length)) : null;
   const order = doc ? state.orders.find((o) => o.docId === doc[1] && vdocRecord(o)) : null;
-  if (order) return html(ctx, 200, renderVdocDocument({ origin: ctx.origin, order, user: state.scenario.vdocUser }));
+  if (order) {
+    // Opened from the user's task: with the step's e-mail form, on a fresh screen.
+    const task = vdocTask(order);
+    const step = task && String(task.activityId) === ctx.query.get('activity') ? vdocMailStep(order) : null;
+    if (step && ctx.session.mailContact) delete ctx.session.mailContact[order.docId];
+    return html(ctx, 200, renderVdocDocument({ origin: ctx.origin, order, user: state.scenario.vdocUser, form: step ? vdocMailScreen(ctx, order, step) : '' }));
+  }
   return notFound(ctx);
+}
+
+// The e-mail form of the order, with a new transaction id, as VDoc gives each screen.
+function vdocMailScreen(ctx, order, step) {
+  const s = ctx.session;
+  s.mailTid = (s.mailTid || 0) + 1;
+  return renderMailForm({ order, step, tid: String(s.mailTid), contact: s.mailContact?.[order.docId] || '', user: ctx.state.scenario.vdocUser || VDOC_USER });
+}
+
+// The e-mail form posted back: the step is prepared, a contact chosen (which writes the message) or the e-mail sent. A
+// screen that is not the one last shown changes nothing.
+function vdocMailPost(ctx, order) {
+  const { state, form, session: s } = ctx;
+  const origin = ctx.origin;
+  const xmlAnswer = (body) => send(ctx, 200, body, 'text/xml;charset=UTF-8');
+  const screen = () => {
+    const step = vdocMailStep(order);
+    const page = renderVdocDocument({ origin, order, user: state.scenario.vdocUser, form: step ? vdocMailScreen(ctx, order, step) : '' });
+    return xmlAnswer(renderVdocMailAnswer({ page }));
+  };
+  const away = () => xmlAnswer(renderVdocMailAnswer({ redirect: `${origin}${VDOC.home}` }));
+  const step = vdocMailStep(order);
+  if (!step || !vdocTask(order)) return away();
+  const tid = form.get('TID');
+  if (tid !== String(s.mailTid)) return screen();
+  const wid = form.get('WID');
+  if (step === 'prepare') {
+    if (wid === `WID_P_${tid}`) order.vdoc = { ...order.vdoc, state: MAIL_WAITING_STATE, step: MAIL_STEP, waitingFor: vdocRecord(order).waitingFor };
+    return screen();
+  }
+  const mode = state.scenario.vdocMail;
+  const picked = mode === 'refused' ? '' : mailContactKey(order, form.get(mailContactNames.key), form.get(mailContactNames.text));
+  if (!wid) {
+    s.mailContact = { ...s.mailContact, [order.docId]: picked };
+    return screen();
+  }
+  if (wid !== `WID_S_${tid}` || !picked || picked !== s.mailContact?.[order.docId]) return screen();
+  if (mode === 'expired') {
+    s.vdoc = false;
+    return html(ctx, 200, renderVdocSignedOut());
+  }
+  if (mode === 'dropped') return ctx.res.destroy();
+  if (mode === 'not_sent') return away();
+  sendVdocMail(order, {
+    contact: form.get(mailContactNames.text), subject: form.get(mailContactNames.subject),
+    message: String(form.get(mailContactNames.message) || '').replace(/\r\n/g, '\n'),
+  }, state.scenario.vdocUser || VDOC_USER);
+  return mode === 'lost' ? ctx.res.destroy() : away();
 }
 
 function control(ctx) {

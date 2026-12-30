@@ -15,6 +15,8 @@ export async function keepCopy(key, value, owner) {
   await store.whileOurs(() => session().set({ [key]: { owner: who, data: from.data, lock: from.lock, value } }), from);
 }
 
+export const dropCopy = (key) => session().remove(key);
+
 // A copy of no use is left for the next one written to replace: removing it here could take a valid one written meanwhile.
 export async function keptCopy(key, owner) {
   const from = store.adoptedMark();

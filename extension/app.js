@@ -7,6 +7,8 @@ import { createMoneyMask } from './ui/money-mask.js';
 import { SIDEBAR_KEY } from './ui/page-choices.js';
 import { followPage as followSyncedPage } from './lib/profile-sync-page.js';
 import { VdocService, pruneKnown, sharedNumbers } from './lib/vdoc/service.js';
+import { VdocMail } from './lib/vdoc/mail.js';
+import { openMailDialog } from './ui/vdoc-mail.js';
 import { withLastSeen } from './lib/lifecycle.js';
 import { marksOf, matchFingerprints, resolvePending, withDescriptions } from './lib/marks.js';
 import { createVdocConnect } from './lib/vdoc/connect.js';
@@ -777,6 +779,20 @@ ctx.vdoc = new VdocService({
     if (owner) ownerChanged(owner);
   },
 });
+// PO e-mails to suppliers (1.101): VDoc writes and sends them; a send not yet settled is marked per VDoc document.
+ctx.vdocMail = new VdocMail({
+  vdoc: ctx.vdoc,
+  marks: {
+    get: async (docId) => (await store.get(store.KEYS.vdocMail, {}))?.[docId] || null,
+    set: (docId, mark) => store.update(store.KEYS.vdocMail, (all) => {
+      const next = { ...all };
+      if (mark) next[docId] = mark;
+      else delete next[docId];
+      return next;
+    }, {}),
+  },
+});
+ctx.openMail = (order, opts) => openMailDialog(ctx, order, opts);
 if (!DEMO) {
   store.onChange((changes) => {
     const change = changes[store.KEYS.dataOwner];

@@ -264,6 +264,8 @@ export function sensitiveOrgChanges(before, after) {
     invoiceLinks: [before, after].map((x) => (x.invoiceLinks || []).map((l) => [l.hosts, l.pathPrefix])),
     'companion.features': [false, turnedOn],
     'vdoc.invoices': [before.vdoc?.invoices, after.vdoc?.invoices],
+    // Where a message may be pasted to translate it, and the messages ready to be sent to suppliers.
+    'vdoc.mail': [[before.vdoc?.mail?.translation, before.vdoc?.mail?.templates], [after.vdoc?.mail?.translation, after.vdoc?.mail?.templates]],
   };
   return Object.entries(pairs).filter(([field, [a, b]]) => !(aliased && ['companion.url', 'companion.scope'].includes(field)) && JSON.stringify(a ?? null) !== JSON.stringify(b ?? null)).map(([field]) => field);
 }

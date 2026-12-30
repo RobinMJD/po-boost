@@ -85,7 +85,7 @@ describe('release', () => {
     const [finance, vdoc, ...more] = headerRules(EXAMPLE_ORG, id);
     assert.deepEqual(more, []);
     assert.deepEqual(finance.condition, { initiatorDomains: [id], resourceTypes: ['xmlhttprequest'], regexFilter: '^https://example\\.finance\\.talentiacloud\\.com/(talentiafinance|talentiaAdmin)/' });
-    assert.deepEqual(vdoc.condition, { initiatorDomains: [id], resourceTypes: ['xmlhttprequest'], urlFilter: '|https://vdoc-example.fr.saas-talentia.eu/vdoc/', requestMethods: ['get'] });
+    assert.deepEqual(vdoc.condition, { initiatorDomains: [id], resourceTypes: ['xmlhttprequest'], urlFilter: '|https://vdoc-example.fr.saas-talentia.eu/vdoc/', requestMethods: ['get', 'post'] });
     assert.deepEqual(finance.action.requestHeaders.map((x) => [x.header, x.value]), [['Origin', 'https://example.finance.talentiacloud.com'], ['Referer', 'https://example.finance.talentiacloud.com/talentiafinance/']]);
     assert.deepEqual(vdoc.action.requestHeaders.map((x) => [x.header, x.value]), [['Origin', 'https://vdoc-example.fr.saas-talentia.eu'], ['Referer', EXAMPLE_ORG.vdocOrdersUrl]]);
     assert.throws(() => headerRules(EXAMPLE_ORG, '*'), /not an extension id/);
@@ -111,10 +111,10 @@ describe('release', () => {
     assert.match(problems(onVdoc((r) => header(r, 'Referer', { value: 'https://vdoc-example.fr.saas-talentia.eu/' })))[0], /rule 2 does not set the Origin and Referer of the organization's own pages/);
     assert.match(problems(widened((r) => header(r, 'Referer', { operation: 'append' })))[0], /rule 1 does not only set Origin and Referer/);
     assert.match(problems(widened((r) => header(r, 'Origin', { operation: 'remove', value: undefined })))[0], /rule 1 does not only set Origin and Referer/);
-    // VDoc's pages, read only.
+    // VDoc's pages and forms, nothing else.
     const anyMethod = (r) => ({ ...r, condition: Object.fromEntries(Object.entries(r.condition).filter(([key]) => key !== 'requestMethods')) });
-    assert.match(problems(onVdoc(anyMethod))[0], /rule 2 is not limited to reading VDoc's pages \(GET\)/);
-    assert.match(problems(onVdoc((r) => ({ ...r, condition: { ...r.condition, requestMethods: ['get', 'post'] } })))[0], /rule 2 is not limited to reading VDoc's pages/);
+    assert.match(problems(onVdoc(anyMethod))[0], /rule 2 is not limited to VDoc's pages and forms \(GET, POST\)/);
+    assert.match(problems(onVdoc((r) => ({ ...r, condition: { ...r.condition, requestMethods: ['get', 'post', 'put'] } })))[0], /rule 2 is not limited to VDoc's pages and forms/);
     assert.match(problems(widened((r) => ({ ...r, condition: { ...r.condition, requestMethods: ['post'] } })))[0], /rule 1, requestMethods is not expected/);
     // Exactly the rules expected: their ids and priorities, nothing more in them, no more of them.
     assert.match(problems(widened((r) => ({ ...r, id: 7 })))[0], /rule 1 is not rule 1 of priority 1/);

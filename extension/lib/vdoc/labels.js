@@ -59,6 +59,14 @@ export const VDOC_LABELS = Object.freeze({
   'budget.committed': 'Committed',
   'budget.used': 'used',
   'budget.available': 'Available',
+  // Sending the order to the supplier (1.101): the state between the two actions, the two actions, and the names
+  // (data-vdp-sysname) of the e-mail's fields.
+  'mail.waitingState': 'Commande en attente d\'envoi par mail',
+  'mail.prepare': 'Préparation du mail Commande',
+  'mail.send': 'Envoyer le mail',
+  'mail.contactField': 'CONTACT_FOU',
+  'mail.subjectField': 'Objet_email',
+  'mail.messageField': 'Message_email',
 });
 
 // Longest label the settings may give.

@@ -162,9 +162,17 @@ export function poBoostTag(sent) {
 // Where the user acts on a PO in VDoc: their own task on it when VDoc listed one, else its page.
 export const vdocActionUrl = (ctx, life) => ctx.vdoc?.taskUrl(life.task, life.docId) || ctx.vdoc?.documentUrl(life.docId) || ctx.config?.vdocOrdersUrl || null;
 
-// The user's next action on a PO: a link to its VDoc task (or page) when it is their turn there, or "Check status" for a
-// send PO Boost could not confirm.
-function nextAction(ctx, life, onCheck) {
+// PO Boost prepares this PO's e-mail to the supplier and has VDoc send it (1.101, ui/vdoc-mail.js).
+export const mailOffered = (ctx, life, order) => life?.next === 'email' && !!life.docId && !!order && !!ctx.vdocMail?.offered;
+
+export const mailButton = (ctx, order, testId) => h('button', {
+  type: 'button', class: 'btn sm primary', title: t('ms.actionTip'), 'data-testid': testId, onclick: () => ctx.openMail(order),
+}, icon('send', { size: 14 }), t('ms.action'));
+
+// The user's next action on a PO: their e-mail to the supplier, a link to its VDoc task (or page) when it is their turn
+// there, or "Check status" for a send PO Boost could not confirm.
+function nextAction(ctx, life, onCheck, order) {
+  if (mailOffered(ctx, life, order)) return mailButton(ctx, order, 'lc-next');
   if (life.next === 'email' || life.next === 'approve') {
     const href = vdocActionUrl(ctx, life);
     if (!href) return null;
@@ -235,10 +243,10 @@ const cellTitle = (life, said) => h('div', { class: 'lc-title' }, h('span', { cl
   said ? h('span', { class: 'sr-only' }, `. ${said}`) : null);
 
 // The same next action keeps its node (a running "Check status" stays busy).
-function keepNext(ctx, el, life, onCheck) {
-  const kind = life.next || '';
+function keepNext(ctx, el, life, onCheck, order) {
+  const kind = mailOffered(ctx, life, order) ? 'mail' : life.next || '';
   const old = el.querySelector(':scope > .lc-next');
-  const next = old && old.dataset.kind === kind ? old : kind ? nextAction(ctx, life, onCheck) : null;
+  const next = old && old.dataset.kind === kind ? old : kind ? nextAction(ctx, life, onCheck, order) : null;
   if (!next) return null;
   next.classList.add('lc-next');
   next.dataset.kind = kind;
@@ -294,7 +302,7 @@ function fillApproval(ctx, el) {
     const loading = life.note.key === 'lc.note.vdocLoading';
     parts.push(h('div', { class: `lc-note${loading ? ' loading' : ''}`, 'data-testid': 'lc-note' }, loading ? dataWait(noteText(life.note), { testId: 'lc-wait' }) : null, h('span', null, noteText(life.note))));
   }
-  const next = keepNext(ctx, el, life, onCheck);
+  const next = keepNext(ctx, el, life, onCheck, src.order);
   el.replaceChildren(...parts, ...(next ? [next] : []));
 }
 
@@ -362,7 +370,7 @@ function fillClosed(ctx, el) {
   // A PO Talentia lists as received in full or closed (1.52) says its last receipt or closing day; one the ledger keeps,
   // since when Talentia's lists no longer show it.
   const note = src.ledger && !src.ledger.listedAs ? t('lc.closed.since', { when: day(src.ledger.goneAt) }) : life.note ? t(life.note.key, shown(life.note.params)) : '';
-  const next = keepNext(ctx, el, life, onCheck);
+  const next = keepNext(ctx, el, life, onCheck, src.order);
   el.replaceChildren(cellTitle(life, tip), ...(note ? [h('div', { class: 'lc-note', 'data-testid': 'lc-note' }, note)] : []), ...(next ? [next] : []));
 }
 
@@ -388,7 +396,7 @@ function fillCell(ctx, el) {
     const loading = life.note.key === 'lc.note.vdocLoading';
     parts.push(h('div', { class: `lc-note${loading ? ' loading' : ''}`, 'data-testid': 'lc-note' }, loading ? dataWait(noteText(life.note), { testId: 'lc-wait' }) : null, h('span', null, noteText(life.note))));
   }
-  const next = keepNext(ctx, el, life, onCheck);
+  const next = keepNext(ctx, el, life, onCheck, src.order);
   el.replaceChildren(...parts, ...(next ? [next] : []));
 }
 

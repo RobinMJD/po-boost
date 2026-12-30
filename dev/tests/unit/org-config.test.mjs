@@ -7,6 +7,7 @@ import {
   parseOrgSettings, exportOrgSettings, formatOrgSettings, storedOrgSettings, addressOf, orgOrigins, lineSeedsOf, vdocOrdersUrl,
   isTalentiaCloud, demoOrgSettings, DEMO_ORIGIN, MAX_ORG_BYTES, plainHost, settingsLinkOf, shownLink, sameFile, DEMO_INVOICE_LINKS, DEMO_ATTRIBUTES,
 } from '../../../extension/lib/org-config.js';
+import { sensitiveOrgChanges } from '../../../extension/lib/org-merge.js';
 import { setVdocSettings, vdocDocumentPath, vdocListPath, isFinalVdocState, isMailVdocStage } from '../../../extension/lib/vdoc/settings.js';
 import { setLineSeeds, seededLineList, lineListKey } from '../../../extension/lib/talentia/line-seed.js';
 import { ssoLoginUrl } from '../../../extension/lib/talentia/client.js';
@@ -241,6 +242,29 @@ describe('organization settings', () => {
     assert.deepEqual(parseOrgSettings(formatOrgSettings(exportOrgSettings(settings))).settings.vdoc.labels, settings.vdoc.labels, 'exported and read again');
     for (const bad of [[], 'x', { 'doc.lines': '' }, { 'doc.lines': 'x'.repeat(121) }, { 'doc.lines': { a: 1 } }]) {
       assert.deepEqual(keys(parseOrgSettings({ ...minimal, vdoc: { ...vdocOk, labels: bad } })), ['org.err.vdocLabels'], JSON.stringify(bad));
+    }
+  });
+
+  it('reads how supplier e-mails are sent (1.101): a translation tool and ready messages, red when they change', () => {
+    assert.equal(parseOrgSettings({ ...minimal, vdoc: { ...vdocOk, mail: {} } }).settings.vdoc.mail, undefined, 'none unless said');
+    const mail = {
+      inVdocOnly: false, translation: { name: ' Translator ', url: 'https://translate.example.com/' },
+      templates: [{ lang: 'de', message: ' Guten Tag,\r\n\r\n\u202eBestellung {po}.\r\n{signature} ' }],
+    };
+    const { settings, problems } = parseOrgSettings({ ...minimal, vdoc: { ...vdocOk, mail } });
+    assert.equal(problems, undefined);
+    const kept = { translation: { name: 'Translator', url: 'https://translate.example.com/' }, templates: [{ lang: 'de', message: 'Guten Tag,\n\nBestellung {po}.\n{signature}' }] };
+    assert.deepEqual(settings.vdoc.mail, kept, 'line breaks kept, invisible marks removed');
+    assert.deepEqual(parseOrgSettings(formatOrgSettings(exportOrgSettings(settings))).settings.vdoc.mail, kept, 'exported and read again');
+    const only = parseOrgSettings({ ...minimal, vdoc: { ...vdocOk, mail: { inVdocOnly: true } } }).settings;
+    assert.deepEqual(only.vdoc.mail, { inVdocOnly: true });
+    assert.deepEqual(sensitiveOrgChanges(settings, only), ['vdoc.mail']);
+    assert.deepEqual(sensitiveOrgChanges(parseOrgSettings({ ...minimal, vdoc: vdocOk }).settings, only), [], 'sending in VDoc only shares nothing');
+    for (const bad of ['x', [], { inVdocOnly: 'yes' }, { translation: { name: 'T', url: 'http://translate.example.com' } }, { translation: { url: 'https://translate.example.com' } },
+      { translation: { name: 'T', url: 'https://user@translate.example.com' } }, { templates: 'x' }, { templates: [{ lang: 'German', message: 'x' }] },
+      { templates: [{ lang: 'de', message: '' }] }, { templates: [{ lang: 'de', message: 'x'.repeat(4001) }] },
+      { templates: [{ lang: 'de', message: 'a' }, { lang: 'de', message: 'b' }] }]) {
+      assert.deepEqual(keys(parseOrgSettings({ ...minimal, vdoc: { ...vdocOk, mail: bad } })), ['org.err.vdocMail'], JSON.stringify(bad));
     }
   });
 

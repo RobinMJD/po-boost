@@ -692,8 +692,9 @@ export function openSetup({
       'companion.url': () => change(before.companion?.url, s.companion?.url),
       'companion.features': () => Object.entries(s.companion?.features || {}).filter(([f, on]) => on === true && before.companion?.features?.[f] !== true).map(([f]) => t(`org.feature.${f}`)).join(', '),
       invoiceLinks: () => change(...[before, s].map((x) => (x.invoiceLinks || []).flatMap((l) => l.hosts).join(', '))),
+      'vdoc.mail': () => change(mailSettingsText(before.vdoc), mailSettingsText(s.vdoc)),
     };
-    const labels = { 'talentia.url': 'org.k.talentia', 'vdoc.url': 'org.k.vdoc', 'companion.url': 'org.k.companion', 'companion.scope': 'org.f.companion.scope', 'companion.features': 'org.k.companion', 'vdoc.invoices': 'org.k.vdocInvoices', invoiceLinks: 'org.k.invoiceLinks' };
+    const labels = { 'talentia.url': 'org.k.talentia', 'vdoc.url': 'org.k.vdoc', 'companion.url': 'org.k.companion', 'companion.scope': 'org.f.companion.scope', 'companion.features': 'org.k.companion', 'vdoc.invoices': 'org.k.vdocInvoices', 'vdoc.mail': 'org.k.vdocMail', invoiceLinks: 'org.k.invoiceLinks' };
     return [
       ...sensitiveOrgChanges(before, s).map((field) => ({ field, label: t(labels[field]), value: values[field]?.() || '' })),
       ...serviceChanges(before, s).filter((c) => c.sensitive).map((c) => {
@@ -933,6 +934,13 @@ function fromChip(s, section) {
 }
 
 const VDOC_NAMES = VDOC_FIELDS.filter((f) => f !== 'url');
+const mailSettingsText = (vdoc) => {
+  const m = vdoc?.mail;
+  if (!m) return '';
+  return [m.inVdocOnly ? t('org.vdocMail.inVdocOnly') : null,
+    m.translation ? t('org.vdocMail.translation', { name: m.translation.name, url: m.translation.url }) : null,
+    m.templates ? t('org.vdocMail.templates', { list: m.templates.map((x) => x.lang).join(', ') }) : null].filter(Boolean).join(' · ');
+};
 // An article guide in a line (1.88): its title, how many articles, its source, its companies.
 const articleGuideText = (g) => [g.title, tn('ag.count', g.articles.length), g.source ? t('ag.source', { source: g.source }) : null,
   g.companies.length ? t('ag.companies', { list: g.companies.join(', ') }) : t('ag.allCompanies')].filter(Boolean).join(' · ');
@@ -967,6 +975,12 @@ export function orgRows(s, { ids, before = null } = {}) {
     const invoicesOf = (v) => (v?.invoices ? [v.invoices.table, v.invoices.poColumn, v.invoices.linkColumn, ...Object.values(v.invoices.payments || {})].join(' · ') : '');
     const all = (v) => JSON.stringify(v?.invoices || null);
     row(t('org.k.vdocInvoices'), invoicesOf(s.vdoc) || '—', 'vdoc-invoices', { sub: true, changed: !!before && all(s.vdoc) !== all(before.vdoc), sensitive: true, from: 'vdoc' });
+  }
+  // The PO's e-mail to the supplier (1.101): where it is sent from, the translation tool, the ready messages.
+  if (s.vdoc?.mail || before?.vdoc?.mail) {
+    const all = (v) => JSON.stringify(v?.mail || null);
+    const changed = !!before && all(s.vdoc) !== all(before.vdoc);
+    row(t('org.k.vdocMail'), mailSettingsText(s.vdoc) || '—', 'vdoc-mail', { sub: true, changed, sensitive: changed && sensitiveOrgChanges(before, s).includes('vdoc.mail'), from: 'vdoc' });
   }
   if (s.lineLists.length || before?.lineLists?.length) {
     row(t('org.k.lists'), s.lineLists.length ? listsBox(s, ids) : '—', 'lists', { changed: !!before && listsOf(s) !== listsOf(before), from: 'lineLists' });

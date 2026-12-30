@@ -181,7 +181,7 @@ const IMPURE = /\b(?:chrome|globalThis|self|window|navigator|location|process|Da
 
 // The rules lib/net-rules.js must make for `config` and the extension id `id`, written here on their own (not from its
 // code): Origin and Referer set to the application's own pages, on PO Boost's own XHR to Finance's and its portal's paths on
-// Talentia's server (rule 1), and to VDoc's pages, read only (GET), on VDoc's (rule 2, with VDoc).
+// Talentia's server (rule 1), and to VDoc's pages and forms (GET, POST), on VDoc's (rule 2, with VDoc).
 function expectedRules({ baseUrl, vdocBaseUrl, vdocOrdersUrl }, id) {
   const own = (origin, referer) => ({
     type: 'modifyHeaders', requestHeaders: [{ header: 'Origin', operation: 'set', value: origin }, { header: 'Referer', operation: 'set', value: referer }],
@@ -196,7 +196,7 @@ function expectedRules({ baseUrl, vdocBaseUrl, vdocOrdersUrl }, id) {
     const vdoc = new URL(vdocBaseUrl).origin;
     rules.push({
       id: 2, priority: 2, action: own(vdoc, vdocOrdersUrl || `${vdoc}/vdoc/`),
-      condition: { initiatorDomains: [id], resourceTypes: ['xmlhttprequest'], urlFilter: `|${vdoc}/vdoc/`, requestMethods: ['get'] },
+      condition: { initiatorDomains: [id], resourceTypes: ['xmlhttprequest'], urlFilter: `|${vdoc}/vdoc/`, requestMethods: ['get', 'post'] },
     });
   }
   return rules;
@@ -278,7 +278,7 @@ export function netRuleProblems(background, rulesModule, { source = '', checks =
       if (c.regexFilter !== e.condition.regexFilter || c.urlFilter !== e.condition.urlFilter) {
         out.push(`${rule} is not limited to the organization's servers, on PO Boost's paths (${host})`);
       }
-      if (e.condition.requestMethods && !alike(c.requestMethods, e.condition.requestMethods)) out.push(`${rule} is not limited to reading VDoc's pages (GET)`);
+      if (e.condition.requestMethods && !alike(c.requestMethods, e.condition.requestMethods)) out.push(`${rule} is not limited to VDoc's pages and forms (GET, POST)`);
       for (const key of Object.keys(c)) if (!(key in e.condition)) out.push(`${rule}, ${key} is not expected`);
       if (out.length === said && !alike(r, e)) out.push(`${rule} is not the rule expected (${host})`);
     });
