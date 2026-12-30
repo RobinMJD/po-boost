@@ -19,17 +19,15 @@ export async function siteAllowed(service) {
     return false;
   }
 }
-// Read and written together, for the data this page opened with only (1.100): as the confirmed options below.
+// Inside a guarded turn (allowSite, disconnectSite): for the data this page opened with only (1.100).
 async function setOff(service, off) {
-  await store.whileOurs(async () => {
-    const now = offOf((await local().get(OFF_KEY).catch(() => ({})))?.[OFF_KEY]).filter((id) => id !== service.id);
-    await local().set({ [OFF_KEY]: off ? [...now, service.id] : now });
-  }).catch(() => {});
+  const now = offOf((await local().get(OFF_KEY).catch(() => ({})))?.[OFF_KEY]).filter((id) => id !== service.id);
+  await local().set({ [OFF_KEY]: off ? [...now, service.id] : now });
 }
 // The browser asked to let PO Boost work on the service's site, as the click that called this allows (no await before).
 // A development build's http address of this computer is already allowed (dev/scripts/build-dev.mjs).
 // Resolves to whether it is allowed; then the background registers its page script (and the popup), and those of its
-// tabs already open get it at once.
+// tabs already open get it at once. Another person's data by then: StaleDataError, and nothing is done.
 export function allowSite(service) {
   let asked;
   try {
@@ -39,7 +37,7 @@ export function allowSite(service) {
   }
   return asked.then(async (ok) => {
     if (!ok) return false;
-    await setOff(service, false);
+    await store.whileOurs(() => setOff(service, false).catch(() => {}));
     await globalThis.chrome.runtime.sendMessage({ kind: 'svc-follow' }).catch(() => {});
     await startInOpenTabs(service);
     return true;
@@ -53,13 +51,16 @@ export async function startInOpenTabs(service) {
   }
 }
 // The service's site no longer allowed: its page script stops with it (the background unregisters it).
-// Its confirmed manifest forgotten too; the results waiting for it stay (sent once it is connected again).
+// Its confirmed manifest forgotten too; the results waiting for it stay (sent once it is connected again). All of it in
+// one guarded turn (1.100): another person's data by then, StaleDataError and their site, options and permission stay.
 export async function disconnectSite(service) {
-  await setOff(service, true);
-  await forgetManifest(service).catch(() => {});
-  try {
-    await globalThis.chrome.permissions.remove({ origins: [originPattern(service.origin)] });
-  } catch { /* a development build's own address stays allowed: the service is off all the same */ }
+  await store.whileOurs(async () => {
+    await setOff(service, true).catch(() => {});
+    await setManifests((all) => { delete all[service.id]; }).catch(() => {});
+    try {
+      await globalThis.chrome.permissions.remove({ origins: [originPattern(service.origin)] });
+    } catch { /* a development build's own address stays allowed: the service is off all the same */ }
+  });
   await globalThis.chrome.runtime.sendMessage({ kind: 'svc-follow' }).catch(() => {});
   return true;
 }
@@ -260,13 +261,12 @@ export async function confirmedManifest(service) {
   const read = manifestOf(kept.raw);
   return read.manifest ? { manifest: read.manifest, raw: kept.raw, at: kept.at || 0, etag: kept.etag || null } : null;
 }
-const changeManifests = (change) => store.whileOurs(async () => {
+async function setManifests(change) {
   const all = await confirmedManifests();
   change(all);
   await local().set({ [MANIFESTS_KEY]: all });
-});
-export const confirmManifest = (service, { raw, etag = null }) => changeManifests((all) => { all[service.id] = { raw, etag, at: Date.now() }; });
-export const forgetManifest = (service) => changeManifests((all) => { delete all[service.id]; });
+}
+export const confirmManifest = (service, { raw, etag = null }) => store.whileOurs(() => setManifests((all) => { all[service.id] = { raw, etag, at: Date.now() }; }));
 
 // The service's manifest read now through its tab: { manifest (the one read), confirmed (the one in use, or null),
 // changes (what a review would show; [] when nothing visible changed), raw, answer } or { problem }. A revision below the

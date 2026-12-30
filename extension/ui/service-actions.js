@@ -5,7 +5,7 @@
 // tab (lib/service-client.js); nothing is applied or sent before the user confirms here.
 import { h, icon } from './dom.js';
 import { openModal, toast, busyClick, confirmDialog } from './components.js';
-import { t, tn, getLanguage } from '../lib/i18n.js';
+import { t, tn, getLanguage, errorText } from '../lib/i18n.js';
 import * as store from '../lib/store.js';
 import { todayIso, displayNumber } from '../lib/format.js';
 import { allows, serviceName, serviceHost } from '../lib/services.js';
@@ -1044,7 +1044,7 @@ export function serviceConnection(ctx, service) {
         h('div', { class: 'bk-actions' }, h('button', {
           type: 'button', class: 'btn primary', 'data-testid': 'svc-allow',
           // Asked at once, in the click's own task.
-          onclick: () => { allowSite(service).then((ok) => { if (!ok) toast(t('svc.c.declined', { host }), 'info', 7000); draw(); }); },
+          onclick: () => { allowSite(service).then((ok) => { if (!ok) toast(t('svc.c.declined', { host }), 'info', 7000); draw(); }).catch((err) => toast(errorText(err), 'bad', 7000)); },
         }, icon('check', { size: 16 }), t('svc.allowOn', { host }))));
       return;
     }

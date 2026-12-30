@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
 import { sameOriginUrl, answerFrom } from '../../../extension/lib/service-protocol.js';
-import { viaTab, confirmManifest, forgetManifest, disconnectSite } from '../../../extension/lib/service-client.js';
+import { viaTab, confirmManifest, allowSite, disconnectSite, siteAllowed } from '../../../extension/lib/service-client.js';
 import { parseOrgSettings } from '../../../extension/lib/org-config.js';
 import { companionOf, planServiceOf, servicesWith, planNames, planNeedsService } from '../../../extension/ui/companion.js';
 import { planKey, planEtagOf, sendEntries, watchServiceRequests } from '../../../extension/ui/service-actions.js';
@@ -522,6 +522,55 @@ describe('a page whose data became another person\'s (1.100)', () => {
     delete globalThis.chrome;
   });
 
+  it('a site allowed or disconnected as they start: nothing of theirs changes, its permission neither, and nothing says it did', async () => {
+    const service = { id: 'example-a', origin: A };
+    const LOCK = { generation: 'g1', locked: true, name: 'SAMPLE Ben', at: 1 };
+    const start = { dataGeneration: 'ada', serviceManifests: { 'example-a': { raw: 'x' }, 'example-b': { raw: 'x' } }, serviceOff: ['example-c'] };
+    // `change`: what another page writes, alone, while this one waits for its turn. `refuses`: the browser itself.
+    const during = async (act, change = {}, { off = start.serviceOff, refuses = false } = {}) => {
+      const kept = structuredClone({ ...start, serviceOff: off });
+      const calls = [];
+      let allowed = act === disconnectSite;
+      globalThis.chrome = {
+        storage: { local: {
+          get: async (keys) => structuredClone(Object.fromEntries([keys].flat().filter((k) => k in kept).map((k) => [k, kept[k]]))),
+          set: async (values) => { Object.assign(kept, structuredClone(values)); },
+        } },
+        permissions: {
+          contains: async () => allowed, request: async () => { allowed = true; return true; },
+          remove: async () => { if (refuses) throw new Error('required'); calls.push('removed'); allowed = false; return true; },
+        },
+        runtime: { sendMessage: async (msg) => { calls.push(msg.kind); } }, tabs: { query: async () => [] },
+      };
+      await store.adoptGeneration();
+      let goOn;
+      const other = navigator.locks.request('po-boost-data', () => new Promise((resolve) => { goOn = resolve; }));
+      const out = act(service).catch((err) => err.name);
+      await new Promise((resolve) => { setTimeout(resolve, 5); });
+      Object.assign(kept, change);
+      const before = structuredClone(kept);
+      goOn();
+      await other;
+      const said = await out;
+      delete kept.dataLock;
+      return { said, calls, same: JSON.stringify(kept) === JSON.stringify({ ...before, dataLock: undefined }), allowed: await siteAllowed(service), kept };
+    };
+    for (const change of [{ dataLock: LOCK }, { dataGeneration: 'ben' }]) {
+      const gone = await during(disconnectSite, change);
+      assert.deepEqual([gone.said, gone.calls, gone.same, gone.allowed], ['StaleDataError', [], true, true]);
+      const allowing = await during(allowSite, change, { off: ['example-a'] });
+      assert.deepEqual([allowing.said, allowing.calls, allowing.same, allowing.allowed], ['StaleDataError', [], true, false], 'off for them: it stays off');
+    }
+    for (const refuses of [false, true]) {
+      const { said, calls, allowed, kept } = await during(disconnectSite, {}, { refuses });
+      assert.deepEqual([said, calls, allowed, kept.serviceOff, Object.keys(kept.serviceManifests)],
+        [true, [...(refuses ? [] : ['removed']), 'svc-follow'], false, ['example-c', 'example-a'], ['example-b']]);
+    }
+    const { said, calls, allowed, kept } = await during(allowSite, {}, { off: ['example-a'] });
+    assert.deepEqual([said, calls, allowed, kept.serviceOff], [true, ['svc-follow'], true, []]);
+    delete globalThis.chrome;
+  });
+
   it('changes nothing of their services, and leaves them the request kept for its tab', async () => {
     const kept = { dataGeneration: 'ada', serviceManifests: { 'example-b': { raw: 'x' } }, serviceOff: ['example-c'] };
     const session = {};
@@ -554,8 +603,7 @@ describe('a page whose data became another person\'s (1.100)', () => {
     kept.dataGeneration = 'ben';
     const before = structuredClone(kept);
     await assert.rejects(confirmManifest(service, { raw: 'z' }), store.StaleDataError);
-    await assert.rejects(forgetManifest(service), store.StaleDataError);
-    await disconnectSite(service);
+    await assert.rejects(disconnectSite(service), store.StaleDataError);
     assert.deepEqual(kept, before);
     assert.equal(await said(), true, 'left for the page that opens on their data');
     delete globalThis.chrome;

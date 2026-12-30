@@ -148,7 +148,7 @@ async function render() {
   if (!(await siteAllowed(service))) {
     await paint(service, {
       status: statusLine('notAllowed', t('pop.notAllowed'), 'w'),
-      main: [button({ class: 'sp-main', 'data-testid': 'pp-allow', onclick: async () => { await allowSite(service); await start(); } }, h('span', null, t('pop.allow')))],
+      main: [button({ class: 'sp-main', 'data-testid': 'pp-allow', onclick: async () => { await allowSite(service).catch(() => {}); await start(); } }, h('span', null, t('pop.allow')))],
     });
     return;
   }
