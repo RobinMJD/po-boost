@@ -84,6 +84,7 @@
 //   vdocUser             who VDoc says is signed in (default: the sample user; '' = its pages name nobody)
 //   vdocMail             VDoc's e-mail send (vdoc-mail.js): null (sends) | 'not_sent' (answers as when sent) | 'lost' (sends,
 //                        no answer) | 'dropped' (no answer, nothing sent) | 'expired' (signs out) | 'refused' (no contact)
+//   vdocMailLate         reads of VDoc's order page that still show a sent e-mail waiting (a late page); 0 by default
 //   orders[].vdoc        a PO's VDoc record over the one its Talentia status gives (8 → waiting for approval, 2 → mail sent):
 //                        { state, step, waitingFor, circuit, validators, history, comments, budget, … }; null = not in VDoc
 // Sign-in state per HTTP session: idp (talentiaAuth), portal (talentiaAdmin), finance (talentiafinance), vdoc (/vdoc). The SSO
@@ -219,6 +220,7 @@ export const DEFAULT_SCENARIO = Object.freeze({
   vdocUser: undefined,
   // VDoc's e-mail step (1.101, vdoc-mail.js): null (the send goes), 'not_sent', 'lost', 'dropped', 'expired' or 'refused'.
   vdocMail: null,
+  vdocMailLate: 0,
   // The user lookup of the criteria pages (1.66, Inferred): null (every user, as asked), 'refused' (HTTP 500), 'empty' (no
   // user) or 'paged' (pageSize 0 gives the first few only; asked page by page, all of them).
   userLookup: null,
@@ -803,7 +805,12 @@ function vdoc(ctx) {
     const task = vdocTask(order);
     const step = task && String(task.activityId) === ctx.query.get('activity') ? vdocMailStep(order) : null;
     if (step && ctx.session.mailContact) delete ctx.session.mailContact[order.docId];
-    return html(ctx, 200, renderVdocDocument({ origin: ctx.origin, order, user: state.scenario.vdocUser, form: step ? vdocMailScreen(ctx, order, step) : '' }));
+    let shown = order;
+    if (!step && order.vdocLate?.reads > 0) {
+      order.vdocLate.reads -= 1;
+      shown = { ...order, vdoc: order.vdocLate.vdoc, vdocMail: order.vdocLate.vdocMail };
+    }
+    return html(ctx, 200, renderVdocDocument({ origin: ctx.origin, order: shown, user: state.scenario.vdocUser, form: step ? vdocMailScreen(ctx, order, step) : '' }));
   }
   return notFound(ctx);
 }
@@ -849,6 +856,7 @@ function vdocMailPost(ctx, order) {
   }
   if (mode === 'dropped') return ctx.res.destroy();
   if (mode === 'not_sent') return away();
+  if (state.scenario.vdocMailLate > 0) order.vdocLate = { reads: state.scenario.vdocMailLate, vdoc: order.vdoc, vdocMail: order.vdocMail };
   sendVdocMail(order, {
     contact: form.get(mailContactNames.text), subject: form.get(mailContactNames.subject),
     message: String(form.get(mailContactNames.message) || '').replace(/\r\n/g, '\n'),

@@ -14,7 +14,7 @@ TEST:
 9. Team > "Ask to receive".
 10. Pages & features > "Invoices to check" on; POs > "Invoices".
 
-SINCE 1.98.0: 1.99 sync of settings link/key (work accounts). 1.100: copy choices, closed POs, "Missing values"; VDoc: one POST (the list's group link) to show all statuses, then back. 1.101: "Send to supplier" on an approved PO: VDoc's own e-mail step, posted once after confirmation; VDoc sends it. Needs a real VDoc: not in the demo.
+SINCE 1.98.0: 1.99 sync of settings link/key (work accounts). 1.100: copy choices, closed POs, "Missing values"; VDoc: one POST (the list's group link) to show all statuses, then back. 1.101: "Send to supplier" on an approved PO: VDoc's own e-mail step, posted once after confirmation; VDoc sends it. Try it: demo PO 95986, simulated.
 
 DATA: No password stored; "cookies": only a SHA-256 digest of Talentia's session cookies. No server of ours: data goes only to addresses the organization sets (and that lookup). chrome.storage.sync: only if sync is turned on.
 

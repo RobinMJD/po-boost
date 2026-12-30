@@ -14,6 +14,12 @@ import { foldText, wordsOf, hasWords } from '../lib/list-search.js';
 import * as store from '../lib/store.js';
 
 const draftKey = (docId) => `vdocMailDraft:${docId}`;
+// The demo's drafts stay in its page, with the rest of what is done in it: never beside those of real POs.
+const demoDrafts = new Map();
+const inDemo = () => store.areaInUse() === 'memory';
+const keepDraft = async (docId, value, who) => (inDemo() ? demoDrafts.set(docId, value) : keepCopy(draftKey(docId), value, who));
+const keptDraft = async (docId, who) => (inDemo() ? demoDrafts.get(docId) || null : keptCopy(draftKey(docId), who));
+const dropDraft = async (docId) => (inDemo() ? demoDrafts.delete(docId) : dropCopy(draftKey(docId)));
 const owner = (ctx) => ctx.vdoc.owner?.()?.id || '';
 const supplierKey = (ctx, order) => `${owner(ctx)}|${order.company || ''}|${order.supplierCode || order.supplierName || ''}`;
 
@@ -96,10 +102,13 @@ export function openMailDialog(ctx, order, { view = false } = {}) {
     note ? h('p', { class: 'muted' }, note) : null,
   ], [openLink(), state === 'sending' ? null : closeBtn(t('g.cancel'))]);
 
+  // VDoc's page not yet showing it: read again after a moment (lib/vdoc/mail.js).
+  const checking = (state, note) => () => waiting(state, t('ms.checking'), note);
+
   async function load() {
     waiting('loading', t('ms.reading'), t('ms.openNote'));
     const prefer = (await store.get(store.KEYS.vdocContacts, {}).catch(() => ({})))?.[supplierKey(ctx, order)] || '';
-    const res = await ctx.vdocMail.load(po, { company, prefer }).catch((err) => ({ status: 'error', message: errorText(err) }));
+    const res = await ctx.vdocMail.load(po, { company, prefer, onCheck: checking('loading') }).catch((err) => ({ status: 'error', message: errorText(err) }));
     if (!modal.open) return;
     if (res.status === 'ready') await showForm(res);
     else showOther(res);
@@ -149,7 +158,8 @@ export function openMailDialog(ctx, order, { view = false } = {}) {
   }
 
   async function checkState(res) {
-    const got = await ctx.vdocMail.check(po, { company, docId: res.docId || ready?.docId });
+    checking('checking')();
+    const got = await ctx.vdocMail.check(po, { company, docId: res.docId || ready?.docId }).catch((err) => ({ status: 'error', message: errorText(err) }));
     if (!modal.open) return;
     if (got.status === 'sent') await afterSent(got, null);
     else showOther(got);
@@ -189,7 +199,7 @@ export function openMailDialog(ctx, order, { view = false } = {}) {
   async function showForm(res, edits = null) {
     ready = res;
     const base = { subject: res.subject, message: res.message };
-    const kept = edits || (owner(ctx) ? await keptCopy(draftKey(res.docId), owner(ctx)).catch(() => null) : null);
+    const kept = edits || (owner(ctx) ? await keptDraft(res.docId, owner(ctx)).catch(() => null) : null);
     if (!modal.open) return;
     const listed = (raw) => res.contacts.find((c) => contactId(c.raw) === contactId(raw));
     let contact = (kept?.contact && listed(kept.contact)) || res.contacts.find((c) => c.key === res.chosen) || null;
@@ -211,8 +221,8 @@ export function openMailDialog(ctx, order, { view = false } = {}) {
       if (!owner(ctx)) return;
       const value = snapshot();
       const chosen = res.contacts.find((c) => c.key === res.chosen)?.raw || '';
-      if (value.subject === base.subject && value.message === textOf(base.message) && (!value.contact || value.contact === chosen)) dropCopy(draftKey(res.docId)).catch(() => {});
-      else keepCopy(draftKey(res.docId), value, owner(ctx)).catch(() => {});
+      if (value.subject === base.subject && value.message === textOf(base.message) && (!value.contact || value.contact === chosen)) dropDraft(res.docId).catch(() => {});
+      else keepDraft(res.docId, value, owner(ctx)).catch(() => {});
     };
     const later = debounce(store_, 300);
 
@@ -310,7 +320,8 @@ export function openMailDialog(ctx, order, { view = false } = {}) {
     waiting('sending', t('ms.sending'), t('ms.sendingNote'));
     let result;
     try {
-      result = await ctx.vdocMail.send({ ...res, contact: mail.contact, subject: mail.subject, message: mail.message, base: { subject: res.subject, message: res.message } });
+      result = await ctx.vdocMail.send({ ...res, contact: mail.contact, subject: mail.subject, message: mail.message, base: { subject: res.subject, message: res.message } },
+        { onCheck: checking('sending', t('ms.sendingNote')) });
     } catch (err) {
       const marker = await ctx.vdocMail.marks.get(res.docId).catch(() => true);
       result = marker ? { status: 'unknown', docId: res.docId, url: res.url } : { status: 'error', message: errorText(err), url: res.url };
@@ -328,7 +339,7 @@ export function openMailDialog(ctx, order, { view = false } = {}) {
   // VDoc's page shows it sent: the draft goes, the contact is remembered for the supplier and the lists read it again.
   async function afterSent(result, posted, raw = '') {
     sentNow.add(po);
-    if (result.docId) await dropCopy(draftKey(result.docId)).catch(() => {});
+    if (result.docId) await dropDraft(result.docId).catch(() => {});
     if (raw) await store.update(store.KEYS.vdocContacts, (all) => ({ ...all, [supplierKey(ctx, order)]: raw }), {}).catch(() => {});
     ctx.vdoc.details(po, { company }).catch(() => {});
     if (!modal.open) return toast(t('ms.sentNow'));

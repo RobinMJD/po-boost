@@ -488,12 +488,12 @@ What you wrote is kept for the browser session when you close the window (*unsen
 **Never twice.** One **Send now** posts the e-mail once, and PO Boost never retries it, even after a network error or no answer. Then it reads the PO's page in VDoc, the only proof: VDoc answers the same whether it sent the e-mail or not.
 
 * *E-mail sent*: **Copy the message**, **E-mail me a copy** (a new e-mail in your mail program, to which you add your address) and **Next PO to send**, which opens the next one; each still needs its own confirmation.
-* *Not sent*: VDoc's page still waits for it; go back to the e-mail and send it again if you wish.
-* *Cannot tell*: don't send it again. **Check status** reads VDoc; sending from PO Boost stays blocked for this PO until VDoc's page says it went, or says it still waits at least 5 minutes after the send. Closing PO Boost or using another tab does not lift it.
+* *Not sent*: VDoc's page, read again for a few seconds, still waits for it and the PO is still in your tasks; go back to the e-mail and send it again if you wish.
+* *Cannot tell*: don't send it again. **Check status** reads VDoc; sending from PO Boost stays blocked for this PO until VDoc's page says it went, or, at least 5 minutes after the send, says it still waits while the PO is still in your tasks. Closing PO Boost or using another tab does not lift it.
 
 **View the e-mail sent**, on the page of a sent PO, reads its contact, subject, message and attachment names from VDoc when you ask; PO Boost does not keep them.
 
-Your organization's settings can turn sending from PO Boost off (VDoc only).
+Your organization's settings can turn sending from PO Boost off (VDoc only). In the demo, PO 95986 waits for its e-mail: you can try all of this, and the send is simulated.
 
 ## How PO Boost avoids duplicate POs
 

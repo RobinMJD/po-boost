@@ -122,8 +122,8 @@ test('each budget line with its budget or latest forecast, what is ordered, rece
   await row('BL-00002').waitFor({ timeout: 20000 });
   assert.equal(await id('bb-year').getAttribute('data-value'), year);
   // The PO whose lines go to two budget lines is split once its lines are read.
-  await until(async () => (await kpi('ordered')) === 180440, { what: 'the POs and their lines read', timeout: 60000 });
-  assert.deepEqual([await kpi('base'), await kpi('received'), await kpi('left'), await kpi('unlinked')], [163000, 117500, 45500, 132850]);
+  await until(async () => (await kpi('ordered')) === 187790, { what: 'the POs and their lines read', timeout: 60000 });
+  assert.deepEqual([await kpi('base'), await kpi('received'), await kpi('left'), await kpi('unlinked')], [163000, 117500, 45500, 140200]);
   assert.deepEqual(await figures('BL-00002'), ['€60,000', '€66,000', '€47,400', '€37,900', '€28,100'], 'what is left: the forecast less what is received');
   assert.deepEqual(await figures('BL-00006'), ['€36,000', '—', '€35,640', '€23,400', '€12,600'], 'no forecast: the budget');
   assert.deepEqual([await row('BL-00019').getAttribute('data-level'), await row('BL-00011').getAttribute('data-level'), await row('BL-00002').getAttribute('data-level')], ['over', 'alert', 'ok']);
@@ -142,7 +142,7 @@ test('each budget line with its budget or latest forecast, what is ordered, rece
   // What no line has, the largest first shown with what to link it with.
   await id('bl-tab-toLink').click();
   await id('bb-link-row').first().waitFor();
-  assert.deepEqual((await id('bb-link-row').evaluateAll((els) => els.map((e) => e.dataset.po))).sort(), ['95929', '95980', '95983', '95984', '96410', '96415']);
+  assert.deepEqual((await id('bb-link-row').evaluateAll((els) => els.map((e) => e.dataset.po))).sort(), ['95929', '95980', '95983', '95984', '95986', '96410', '96415']);
   assert.deepEqual(await auditUi(), [], 'POs to link');
   await shot('v193-budgets-to-link');
   await id('bl-tab-lines').click();

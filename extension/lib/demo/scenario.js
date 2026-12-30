@@ -40,6 +40,15 @@ export function demoOrders(now = new Date()) {
     { numeroEngagement: '95983', libelle: 'Penetration test - customer portal', statusEngagement: '2', montantEngage: 9800, montantReception: 0,
       raisonSocialeTiers: 'CONTOSO SECURITY', libelleTiersCourt: 'CONTOSO SECURITY', fkFournisseur: 'SUP-TEST-2', dateEngagement: daysAgo(40), dateValidation: daysAgo(38),
       lines: [{ libelle: 'Penetration test - days', quantite: 7, prixUnitaire: 1400, montantHT: 9800 }] },
+    // Approved today, the e-mail to the supplier still to send (1.101): the whole dialog can be tried, nothing leaves.
+    { numeroEngagement: '95986', libelle: 'Security awareness training 2027', statusEngagement: '2', montantEngage: 7350, montantReception: 0, ...FABRIKAM,
+      dateEngagement: daysAgo(3), dateValidation: daysAgo(0), lines: [{ libelle: 'Awareness training - sessions', quantite: 5, prixUnitaire: 1470, montantHT: 7350 }],
+      vdoc: { state: 'Commande validée', step: 'Commande', waitingFor: ['John DOE'],
+        history: [{ decision: 'Demande de validation', by: 'System Administrator', at: `${today} 09:10`, as: 'Utilisateur' }] },
+      vdocMail: { contacts: {
+        1: 'Sales team / sales@fabrikam.example.com',
+        2: 'Marie TEST; Paul TEST / marie.test@fabrikam.example.com;paul.test@fabrikam.example.com',
+      } } },
     // Dormant (1.66): approved, money left, nothing received for over four months.
     { numeroEngagement: '95929', libelle: 'PRJ-00995 - Network redesign - phase 2', statusEngagement: '2', montantEngage: 16800, montantReception: 4200,
       raisonSocialeTiers: 'ADATUM CONSULTING', libelleTiersCourt: 'ADATUM CONSULTI', fkFournisseur: 'SUP-TEST-4', dateEngagement: daysAgo(160), dateValidation: daysAgo(158),

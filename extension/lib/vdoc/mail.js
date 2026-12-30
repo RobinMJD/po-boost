@@ -1,7 +1,7 @@
 // The e-mail of a purchase order to its supplier, sent from VDoc by VDoc: PO Boost posts VDoc's own e-mail step, the way
 // VDoc's page does. Two jobs, each in VDoc's turn (queue.js): `load`, to show what would be sent, and `send`, which
 // starts again from VDoc's page and posts once what the user confirmed. A send is never posted twice: a marker is kept
-// from just before the post until VDoc's order page says what happened.
+// from just before the post until VDoc's order page says what happened (settle, its reads each in its own turn).
 import { parseVdocDocument, parseVdocTasks } from './parse.js';
 import { parseVdocMailForm, parseVdocMailSent, mailPost, mailScreens } from './mail-parse.js';
 import { companyCode } from './service.js';
@@ -13,6 +13,8 @@ import { TalentiaError, ErrorKind } from '../talentia/http.js';
 export const MAIL_LOCK = 'po-boost-mail:';
 // A send VDoc never answered may still be under way there: it is not called unsent before this long.
 export const UNSURE_MS = 5 * 60 * 1000;
+// VDoc's order page may be late: a send it just answered is read again after these waits before it is called unsent.
+export const RECHECK_MS = Object.freeze([3000, 8000]);
 const PREPARE_MS = 60000;
 const SEND_MS = 90000;
 const XML = 'application/xml, text/xml, */*; q=0.01';
@@ -32,11 +34,12 @@ const sends = (doc) => (doc.history || []).filter((h) => fold(h.decision).includ
 
 export class VdocMail {
   // `marks`: { get(docId), set(docId, marker or null) }, kept on this device (lib/store.js).
-  constructor({ vdoc, marks, locks = () => globalThis.navigator?.locks, now = () => Date.now() }) {
+  constructor({ vdoc, marks, locks = () => globalThis.navigator?.locks, now = () => Date.now(), pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms)) }) {
     this.vdoc = vdoc;
     this.marks = marks;
     this.locks = locks;
     this.now = now;
+    this.pause = pause;
   }
 
   get offered() {
@@ -61,7 +64,7 @@ export class VdocMail {
   //   { status: 'ready', docId, activity, url, pdfUrl, subject, message, contacts, chosen, preferred, files }
   //   | { status: 'sent', sent, url } | { status: 'uncertain', docId, url, until } | { status: 'busy' }
   //   | { status: 'no_task' | 'no_contact' | 'not_found' | 'signed_out' | 'other_user' | … }
-  async load(poNumber, { company = '', prefer = '' } = {}) {
+  async load(poNumber, { company = '', prefer = '', onCheck } = {}) {
     const po = String(poNumber);
     const found = await this.find(po, company);
     if (found.status !== 'found') return found;
@@ -69,7 +72,7 @@ export class VdocMail {
     if (await this.sending(docId)) return { status: 'busy', docId, url };
     const marker = await this.marks.get(docId);
     if (marker) {
-      const settled = await this.check(po, { company, docId });
+      const settled = await this.check(po, { company, docId, onCheck });
       if (settled.status !== 'not_sent') return settled;
     } else if (isFinalVdocState(found.doc.state)) {
       return this.viewSent(po, { company, docId });
@@ -155,14 +158,17 @@ export class VdocMail {
   // message } (VDoc's own texts the user saw) }.
   //   { status: 'sent', sent, url } | { status: 'not_sent' } | { status: 'unknown', until } | { status: 'changed', what }
   //   | { status: 'sent_elsewhere' | 'busy' | 'signed_out' | … } (nothing posted)
-  async send(draft) {
-    const { docId, url } = draft;
+  // `onCheck`: told when VDoc's page is read again after a wait.
+  async send(draft, { onCheck } = {}) {
+    const { po, company, docId, url } = draft;
     const locks = this.locks();
     if (!this.offered || !locks) return { status: 'disabled', url };
     return locks.request(`${MAIL_LOCK}${docId}`, { ifAvailable: true }, async (lock) => {
       if (!lock) return { status: 'busy', url };
       if (await this.marks.get(docId)) return { status: 'unknown', url };
-      return this.job(url, () => this.postSend(draft), { own: false });
+      const posted = await this.job(url, () => this.postSend(draft), { own: false });
+      if (!posted.marker) return posted;
+      return { url, ...await this.settle(po, company, docId, posted.marker, onCheck) };
     });
   }
 
@@ -189,40 +195,56 @@ export class VdocMail {
       }
     }
     if (answered) await this.marks.set(docId, { at, answered, before }).catch(() => {});
-    return { url, ...await this.settle(po, company, docId, { at, answered, before }) };
+    return { marker: { at, answered, before } };
   }
 
   // What VDoc's order page says happened to a send: it is the only proof, VDoc answers the same when it did not send.
-  async settle(po, company, docId, marker) {
-    let doc;
-    let html;
+  // It is called unsent only when the PO's task is still the user's too, and for a send just answered, after more reads,
+  // as the page may be late. Each read takes its own turn in VDoc: the waits don't hold it.
+  async settle(po, company, docId, marker, onCheck) {
+    const waits = marker?.answered && this.now() - marker.at < UNSURE_MS ? RECHECK_MS : [];
     try {
-      html = await this.vdoc.readPage(vdocDocumentPath(docId), null, 'VDoc order page', { has: (page) => parseVdocDocument(page).ok });
-      doc = parseVdocDocument(html);
+      for (let read = 0; ; read += 1) {
+        const html = await inTurn(() => this.vdoc.readPage(vdocDocumentPath(docId), null, 'VDoc order page', { has: (page) => parseVdocDocument(page).ok }), { first: true });
+        const doc = parseVdocDocument(html);
+        if (!isPage(doc, po, company)) return { status: 'unknown' };
+        if (isFinalVdocState(doc.state) || sends(doc) > (marker?.before ?? 0)) {
+          await this.marks.set(docId, null).catch(() => {});
+          return { status: 'sent', sent: parseVdocMailSent(html), state: doc.state };
+        }
+        // No answer: it may still be under way for a while, so it is not called unsent yet.
+        if (marker && !marker.answered && this.now() - marker.at < UNSURE_MS) return { status: 'unknown', until: marker.at + UNSURE_MS };
+        if (read >= waits.length) break;
+        onCheck?.();
+        await this.pause(waits[read]);
+      }
+      const tasks = parseVdocTasks(await inTurn(() => this.vdoc.readPage(vdocListPath(), { block: vdocTasksBlock() }, 'VDoc tasks', { has: (html) => parseVdocTasks(html).ok }), { first: true }));
+      if (!tasks.ok || !tasks.tasks.some((t) => t.docId === docId)) return { status: 'unknown' };
     } catch (err) {
       return { status: 'unknown', reason: this.vdoc.failure(err).status };
     }
-    if (!isPage(doc, po, company)) return { status: 'unknown' };
-    if (isFinalVdocState(doc.state) || sends(doc) > (marker?.before ?? 0)) {
-      await this.marks.set(docId, null).catch(() => {});
-      return { status: 'sent', sent: parseVdocMailSent(html), state: doc.state };
-    }
-    // Still waiting: unsent once VDoc answered the post, or too long ago to be under way.
-    if (!marker || marker.answered || this.now() - marker.at >= UNSURE_MS) {
-      // Kept when it cannot be removed: the order page is read again next time.
-      await this.marks.set(docId, null).catch(() => {});
-      return { status: 'not_sent' };
-    }
-    return { status: 'unknown', until: marker.at + UNSURE_MS };
+    // Kept when it cannot be removed: the order page is read again next time.
+    await this.marks.set(docId, null).catch(() => {});
+    return { status: 'not_sent' };
   }
 
   // "Check status" of a send not known to have gone.
-  async check(poNumber, { company = '', docId } = {}) {
+  async check(poNumber, { company = '', docId, onCheck } = {}) {
     const po = String(poNumber);
     const url = this.vdoc.documentUrl(docId);
     if (await this.sending(docId)) return { status: 'busy', docId, url };
     const locks = this.locks();
-    const run = async () => this.job(url, async () => ({ docId, url, ...await this.settle(po, company, docId, await this.marks.get(docId)) }));
+    // Shown only while VDoc's session is still the one that read it.
+    const run = async () => {
+      try {
+        await this.vdoc.ready();
+        const { session } = this.vdoc;
+        const result = await this.settle(po, company, docId, await this.marks.get(docId), onCheck);
+        return this.vdoc.isStill(session) ? { docId, url, ...result } : { url, status: 'signed_out' };
+      } catch (err) {
+        return { url, ...this.vdoc.failure(err) };
+      }
+    };
     if (!locks) return run();
     return locks.request(`${MAIL_LOCK}${docId}`, { ifAvailable: true }, (lock) => (lock ? run() : { status: 'busy', docId, url }));
   }

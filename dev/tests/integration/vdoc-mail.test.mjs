@@ -5,10 +5,12 @@ import assert from 'node:assert/strict';
 import { startMockTalentia } from '../../mock-talentia/server.mjs';
 import { createCookieFetch } from '../helpers/cookie-fetch.mjs';
 import { VdocService, pruneKnown } from '../../../extension/lib/vdoc/service.js';
-import { VdocMail, UNSURE_MS } from '../../../extension/lib/vdoc/mail.js';
+import { VdocMail, UNSURE_MS, RECHECK_MS } from '../../../extension/lib/vdoc/mail.js';
+import { inTurn } from '../../../extension/lib/vdoc/queue.js';
 import { VDOC_STATES, MAIL_STEP } from '../../mock-talentia/vdoc.mjs';
-import { setVdocSettings, vdocDocumentPath } from '../../../extension/lib/vdoc/settings.js';
+import { setVdocSettings, vdocDocumentPath, vdocListPath } from '../../../extension/lib/vdoc/settings.js';
 import { mockOrganization } from '../../mock-talentia/organization.mjs';
+import { demoOrders } from '../../../extension/lib/demo/scenario.js';
 
 const PO = '96001';
 const atMailStep = { state: VDOC_STATES.mail, step: MAIL_STEP, waitingFor: ['John DOE'] };
@@ -20,6 +22,10 @@ let marks;
 let time;
 let owner;
 let company;
+let waits;
+let onPause;
+// Requests to this path fail, as offline.
+let offline;
 
 function memoryKnown() {
   let data = {};
@@ -36,7 +42,14 @@ const order = () => mock.state.orders[0];
 const posts = (kind) => mock.state.requests.filter((r) => r.method === 'POST' && r.path === '/vdoc/navigation' && r.body.includes(`WID=WID_${kind}_`)).length;
 const sendPosts = () => posts('S');
 const allPosts = () => mock.state.requests.filter((r) => r.method === 'POST' && r.path === '/vdoc/navigation').length;
-const newMail = () => new VdocMail({ vdoc, marks, now: () => time });
+// The waits before VDoc's page is read again are not waited for: each is noted, and VDoc's turn must be free during it
+// (this one would never come otherwise).
+const pause = async (ms) => {
+  waits.push(ms);
+  await inTurn(() => {});
+  onPause?.();
+};
+const newMail = () => new VdocMail({ vdoc, marks, now: () => time, pause });
 const load = (options = {}) => mail.load(PO, { company, ...options });
 // What the dialog sends: what load() gave, the contact and the texts as confirmed.
 const draftOf = (ready, over = {}) => ({ ...ready, contact: ready.contacts[0], base: { subject: ready.subject, message: ready.message }, ...over });
@@ -57,10 +70,14 @@ describe('sending the PO e-mail from VDoc', () => {
     company = order().raw.fkSociete;
     jar = createCookieFetch();
     owner = { known: true, names: ['DOE John'], vdocName: '' };
-    vdoc = new VdocService({ baseUrl: mock.url, owner: () => owner, fetchImpl: jar.fetch, known: memoryKnown() });
+    offline = '';
+    const fetchImpl = (url, init) => (offline && String(url).includes(offline) ? Promise.reject(new TypeError('offline')) : jar.fetch(url, init));
+    vdoc = new VdocService({ baseUrl: mock.url, owner: () => owner, fetchImpl, known: memoryKnown() });
     await vdoc.refresh({ poNumbers: [PO] });
     marks = memoryMarks();
     time = 1_000_000;
+    waits = [];
+    onPause = null;
     mail = newMail();
   });
 
@@ -103,15 +120,64 @@ describe('sending the PO e-mail from VDoc', () => {
     assert.equal(sendPosts(), 1);
   });
 
-  it('a redirect that did not send: not sent, one post, and it can be sent again', async () => {
+  it('a redirect that did not send: not sent once read again with the task still there, one post, and it can be sent again', async () => {
     const ready = await load();
     mailStep('not_sent');
-    assert.equal((await mail.send(draftOf(ready))).status, 'not_sent');
+    let checked = 0;
+    assert.equal((await mail.send(draftOf(ready), { onCheck: () => { checked += 1; } })).status, 'not_sent');
+    assert.deepEqual(waits, [...RECHECK_MS]);
+    assert.equal(checked, 2);
     assert.equal(sendPosts(), 1);
     assert.equal(marks.kept.size, 0);
     mailStep(null);
     assert.equal((await mail.send(draftOf(ready))).status, 'sent');
     assert.equal(sendPosts(), 2);
+  });
+
+  for (const late of [1, 2]) {
+    it(`VDoc’s page late by ${late} read(s) after the send: sent, one post`, async () => {
+      const ready = await load();
+      mock.setScenario({ vdocMailLate: late });
+      assert.equal((await mail.send(draftOf(ready))).status, 'sent');
+      assert.deepEqual(waits, RECHECK_MS.slice(0, late));
+      assert.equal(sendPosts(), 1);
+      assert.equal(marks.kept.size, 0);
+    });
+  }
+
+  it('the page still waiting but the task gone: unknown, kept, and read again later', async () => {
+    const ready = await load();
+    mock.setScenario({ vdocMailLate: 4 });
+    assert.equal((await mail.send(draftOf(ready))).status, 'unknown');
+    assert.equal(marks.kept.size, 1);
+    assert.equal((await mail.send(draftOf(ready))).status, 'unknown');
+    assert.equal((await load()).status, 'sent', 'the page caught up');
+    assert.equal(marks.kept.size, 0);
+    assert.equal(sendPosts(), 1);
+  });
+
+  it('a task list that cannot be read after the waits: unknown, kept', async () => {
+    const ready = await load();
+    mailStep('not_sent');
+    onPause = () => { offline = vdocListPath(); };
+    assert.equal((await mail.send(draftOf(ready))).status, 'unknown');
+    assert.equal(marks.kept.size, 1);
+    offline = '';
+    onPause = null;
+    assert.equal((await mail.check(PO, { company, docId: ready.docId })).status, 'not_sent');
+    assert.equal(sendPosts(), 1);
+  });
+
+  it('no answer, long ago, the page still waiting but the task gone: still unknown', async () => {
+    const ready = await load();
+    mailStep('dropped');
+    await mail.send(draftOf(ready));
+    order().vdoc = { ...order().vdoc, waitingFor: ['Jane ROE'] };
+    time += UNSURE_MS;
+    assert.equal((await mail.check(PO, { company, docId: ready.docId })).status, 'unknown');
+    assert.equal(marks.kept.size, 1);
+    assert.deepEqual(waits, []);
+    assert.equal(sendPosts(), 1);
   });
 
   it('no answer after VDoc sent it: its page says sent, one post', async () => {
@@ -216,6 +282,18 @@ describe('sending the PO e-mail from VDoc', () => {
     order().vdoc = { ...atMailStep, state: VDOC_STATES.sent, step: 'Terminé', waitingFor: [] };
     assert.equal((await mail.send(draftOf(ready))).status, 'sent_elsewhere');
     assert.equal(sendPosts(), 0);
+  });
+
+  it('the demo’s PO at the e-mail step can be read and sent (the demo posts nothing outside its page)', async () => {
+    mock.reset();
+    mock.setScenario({ orders: demoOrders() });
+    const po = mock.state.orders.find((o) => o.raw.numeroEngagement === '95986');
+    await vdoc.refresh({ poNumbers: ['95986'] });
+    const ready = await mail.load('95986', { company: po.raw.fkSociete });
+    assert.equal(ready.status, 'ready');
+    assert.deepEqual(ready.contacts.map((c) => c.people), [1, 2]);
+    assert.equal((await mail.send(draftOf(ready, { po: '95986' }))).status, 'sent');
+    assert.equal(sendPosts(), 1);
   });
 
   it('only for the person whose turn it is', async () => {
