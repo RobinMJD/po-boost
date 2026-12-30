@@ -286,8 +286,16 @@ export function pickList(opts) {
     if (back) field.focus({ preventScroll: true });
     field.setAttribute('aria-expanded', 'false');
     drawField();
+    const chosen = value;
+    const changed = multiple && lazy && value.join('\n') !== before;
     panel.close(back ? 'now' : undefined);
-    if (multiple && lazy && value.join('\n') !== before) onChange?.([...value]);
+    if (changed) hand(chosen);
+  }
+  // What the user chose, handed over: closing the list first draws what waited for it, which may set the value it had back.
+  function hand(chosen, o) {
+    value = chosen;
+    drawField();
+    onChange?.(multiple ? [...chosen] : chosen, o);
   }
   function pick(o) {
     if (o.disabled) return;
@@ -311,17 +319,19 @@ export function pickList(opts) {
       return;
     }
     const same = o.value === value;
-    value = String(o.value);
+    const chosen = String(o.value);
+    value = chosen;
     // The field has the focus again first: a page drawn anew by the change finds it there (ui/dom.js, keepFocus).
     close(true);
-    if (!same) onChange?.(value, o);
+    if (!same) hand(chosen, o);
   }
   // These values and no other, and the list closed.
   function alone(values) {
     const was = value.join('\n');
-    value = [...values];
+    const chosen = [...values];
+    value = chosen;
     close(true);
-    if (!lazy && value.join('\n') !== was) onChange?.([...value]);
+    if (!lazy && chosen.join('\n') !== was) hand(chosen);
   }
   function tickAll(on) {
     const found = findOptions(list(), find.value).filter((o) => !o.disabled).map((o) => o.value);

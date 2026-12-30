@@ -272,3 +272,37 @@ test('a list drawn again while a row is pressed keeps the click, and is drawn af
   await app.mouse.up();
   assert.deepEqual(scriptErrors, []);
 });
+
+// Drawn as the list closes on the choice, the page set the list back to the choice before, and that one was kept.
+test('a list drawn again while one of its filters is open keeps what is chosen there', async () => {
+  await app.evaluate(() => { location.hash = '#orders?stage=all'; });
+  await app.getByTestId('talentia-table').locator('tr[data-po="97610"]').first().waitFor();
+  const drawAgain = () => app.evaluate(() => window.__poBoost.noteEvents.dispatchEvent(new Event('change')));
+  const kept = (key) => app.evaluate((k) => JSON.parse(localStorage.getItem('poBoost.prefs') || '{}')[k] ?? null, key);
+  const period = app.getByTestId('orders-period');
+  const choosePeriod = async (value) => {
+    await period.click();
+    await drawAgain();
+    await app.getByTestId('orders-period-list').locator(`[role="option"][data-value="${value}"]`).click();
+  };
+  await choosePeriod('fy');
+  assert.equal(await kept('orders.period'), 'fy');
+  assert.equal(await period.getAttribute('data-value'), 'fy');
+  await choosePeriod('all');
+  assert.equal(await period.getAttribute('data-value'), 'all');
+  // The companies: one taken out, then "Only this one".
+  const companies = app.getByTestId('orders-company');
+  await companies.click();
+  await companyIn('orders-company', '999001').click();
+  await drawAgain();
+  await app.getByTestId('orders-company-done').click();
+  assert.deepEqual(await kept('orders.company'), ['999002']);
+  assert.equal(await companies.getAttribute('data-value'), '999002');
+  await until(async () => (await listed()).filter((po) => po === '97610').length === 1);
+  await companies.click();
+  await drawAgain();
+  await companyIn('orders-company', '*').click();
+  assert.equal(await companies.getAttribute('data-value'), '');
+  await until(async () => (await listed()).filter((po) => po === '97610').length === 2);
+  assert.deepEqual(scriptErrors, []);
+});
