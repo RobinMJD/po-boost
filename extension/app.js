@@ -820,12 +820,13 @@ if (ctx.vdocConnect) {
 // while it lives, so another page never takes its receipts for left behind.
 const PAGE_ID = globalThis.crypto.randomUUID();
 globalThis.navigator?.locks?.request(`${PAGE_LOCK}${PAGE_ID}`, () => new Promise(() => {})).catch(() => {});
-if (!DEMO) Object.assign(ctx.service, { whileOurs: (fn) => store.whileOurs(fn), whileSameData: store.whileSameData });
+if (!DEMO) ctx.service.whileOurs = (fn) => store.whileOurs(fn);
 // Which Finance session a receipt page was opened in: a digest of its session cookies, never the cookies (1.39).
 ctx.service.sessionMark = () => (DEMO ? Promise.resolve(null) : sessionMarkOf(globalThis.chrome?.cookies, CONFIG.baseUrl));
 ctx.service.receiptLedger = createReceiptLedger({
   // The demo's receipt pages are its own, in this page: never taken for the organization's (lib/demo/engine.js).
   storage: DEMO ? DEMO.pageStorage : globalThis.localStorage, owner: PAGE_ID, held: async () => (await globalThis.navigator.locks.query()).held,
+  data: store.adoptedGeneration,
 });
 
 // Whether Finance's session digest changed at each connection (for the diagnostics report; never the digest itself).

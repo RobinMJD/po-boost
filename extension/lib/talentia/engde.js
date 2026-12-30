@@ -876,7 +876,8 @@ export class EngdeSession {
   // So is a receipt form Talentia answered as an error, and a request whose answer never came (1.64.4): left before any
   // error is thrown.
   // `final` (1.77): its "Réception avec blocage" instead, which opens the same page (observed 2026-12-15).
-  async openReceipt(order, { final = false } = {}) {
+  // `leaving`: told right before such a page is left, which waits before it is sent (1.100).
+  async openReceipt(order, { final = false, leaving = () => {} } = {}) {
     if (this.fn !== 'ENRDE') throw new Error('A receipt is entered from the receipts list (ENRDE).');
     const actions = await this.rowActions(order);
     this.offeredActions = actions.map((a) => a?.text).filter(Boolean);
@@ -884,12 +885,15 @@ export class EngdeSession {
     const path = actions.map((a) => pathOf(a, { id: order.id, sid: this.sid })).find(Boolean);
     if (!path) return null;
     const leave = async (err) => {
+      leaving();
       err.receiptLeft = await this.abandonReceipt().then(() => true, () => false);
       return err;
     };
     let res;
     try {
-      res = await this.http.request(path, { label: 'open receipt' });
+      // `silent`: the caller records the page as soon as it is answered (its PO is locked), so whose session it is is
+      // checked with the next request in this window, not here (1.100).
+      res = await this.http.request(path, { label: 'open receipt', silent: true });
     } catch (err) {
       if (err instanceof TalentiaError && (err.kind === ErrorKind.TIMEOUT || err.kind === ErrorKind.NETWORK)) throw await leave(err);
       throw err;

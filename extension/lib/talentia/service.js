@@ -293,8 +293,6 @@ export class TalentiaService extends EventTarget {
     this.ownerAsked = null;
     // Runs `fn` while the data kept here is this page's, else rejects (1.100, set by the app: lib/store.js whileOurs).
     this.whileOurs = async (fn) => fn();
-    // The same, a lock alone not stopping it (lib/store.js whileSameData).
-    this.whileSameData = async (fn) => fn();
     this.orders = [];
     this.connecting = null;
     // Each connection's number (1.64.1): a read begun before a connect() leaves what that connection set alone.
@@ -860,7 +858,7 @@ export class TalentiaService extends EventTarget {
       const row = orders.find((o) => sameOrder(o, order));
       const mark = await this.sessionMark().catch(() => null);
       if (!row || !(await this.openReceiptPage(session, row, order.company || this.company, mark))) return null;
-      await this.recordReceipt(session.sid, po, order.company || this.company, mark);
+      this.recordReceipt(session.sid, po, order.company || this.company, mark);
       try {
         const rows = await session.readLines();
         return rows.length ? rows : null;
@@ -892,7 +890,7 @@ export class TalentiaService extends EventTarget {
           throw err;
         }
         if (!page) return null;
-        await this.recordReceipt(session.sid, po, company, mark);
+        this.recordReceipt(session.sid, po, company, mark);
         this.forgetReceipt(session.sid, { left: await session.abandonReceipt().then(() => true, () => false) });
         return 'free';
       }, () => this.openSession('ENRDE'));
@@ -904,19 +902,19 @@ export class TalentiaService extends EventTarget {
 
   // A receipt page of `row` opened in `session` (EngdeSession.openReceipt): whether Talentia said the PO is locked, or
   // opened it (no longer locked), told to `onReceiptLock({ company, po, locked })` (1.48: kept and shown by the app).
-  // Another receipt form answered and not left (its Abandonner failed) is recorded as a page left open, tried again
-  // (recoverReceipts) as one whose Abandonner failed is (1.64.1), with `mark`: the session's digest taken before the page
+  // Another receipt form answered is recorded before it is left (1.100), and stays so when its Abandonner failed: tried
+  // again (recoverReceipts) as one whose Abandonner failed is (1.64.1), with `mark`: the session's digest taken before the page
   // was asked for (1.64.4: one taken after could be a later session's, and Abandonner replayed in someone else's window).
   async openReceiptPage(session, row, company, mark = null, { final = false } = {}) {
     let page;
     try {
-      page = await session.openReceipt(row, { final });
+      page = await session.openReceipt(row, { final, leaving: () => this.recordReceipt(session.sid, String(row.number), company, mark) });
     } catch (err) {
       if (err?.code === 'locked') this.onReceiptLock?.({ company, po: String(row.number), locked: true });
       if (err?.receiptLeft === false) {
-        await this.recordReceipt(session.sid, String(row.number), company, mark);
+        this.recordReceipt(session.sid, String(row.number), company, mark);
         this.forgetReceipt(session.sid, { left: false });
-      }
+      } else if (err?.receiptLeft) this.forgetReceipt(session.sid);
       throw err;
     }
     if (page) this.onReceiptLock?.({ company, po: String(row.number), locked: false });
@@ -932,13 +930,12 @@ export class TalentiaService extends EventTarget {
   }
 
   // A receipt page opened in window `sid` (its PO locked): recorded at once; and forgotten once left (`left`), or only
-  // no longer in use when its Abandonner failed (recorded still, to try again). Recorded though the data was locked
-  // meanwhile (its owner's next page leaves it), never once it was deleted (1.100): that record would be another person's.
-  async recordReceipt(sid, po, company, mark = null) {
+  // no longer in use when its Abandonner failed (recorded still, to try again). In the same turn as Talentia's answer,
+  // nothing waited for: this tab may close at any time. Though the data was locked meanwhile (its owner's next page leaves
+  // it) or deleted (1.100: the record says which data it is of, lib/receipt-ledger.js).
+  recordReceipt(sid, po, company, mark = null) {
     this.receiptWindows.add(String(sid));
-    try {
-      await this.whileSameData(() => this.receiptLedger?.add({ sid, po, company, mark }));
-    } catch { /* the page's own release still runs */ }
+    try { this.receiptLedger?.add({ sid, po, company, mark }); } catch { /* the page's own release still runs */ }
   }
 
   forgetReceipt(sid, { left = true } = {}) {
@@ -975,6 +972,8 @@ export class TalentiaService extends EventTarget {
     if (!ledger || this.state.status !== 'connected') return out;
     if (this.recovering) return this.recovering;
     this.recovering = (async () => {
+      // Those of data deleted since: never said, never left from here.
+      await this.whileOurs(() => ledger.dropDeleted()).catch(() => {});
       // Read again for each: leaving the one before took a while.
       const current = () => this.sessionMark().catch(() => null);
       const leave = (entry) => new EngdeSession(this.newClient(), { sid: entry.sid, csrf: null }, 'ENRDE').abandonReceipt();

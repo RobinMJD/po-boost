@@ -107,7 +107,7 @@ export class Receipt {
         });
       }
       // The page is open, the PO locked: recorded at once, and from here on every way out leaves it (Abandonner).
-      await service.recordReceipt(session.sid, po, company, mark);
+      service.recordReceipt(session.sid, po, company, mark);
       let rows;
       try {
         rows = await session.readLines();

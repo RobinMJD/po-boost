@@ -35,11 +35,24 @@ describe('receipt ledger', () => {
     assert.equal(storage.getItem(LEDGER_KEY), null, 'nothing left: nothing kept');
   });
 
+  it('gives only the receipts of its own data, and those that do not say (before 1.100); removes the others when told to (R31)', async () => {
+    const storage = memoryStorage();
+    const page = (owner, data) => createReceiptLedger({ storage, owner, held: async () => [], data: () => data });
+    page('a', null).add({ sid: '1.1', po: '1' });
+    page('b', 'g1').add({ sid: '2.1', po: '2' });
+    storage.setItem(LEDGER_KEY, JSON.stringify([...JSON.parse(storage.getItem(LEDGER_KEY)), { owner: 'old', sid: '3.1', po: '3', mark: null }]));
+    const pos = async (ledger) => [ledger.mine().map((e) => e.po), (await ledger.orphans()).map((e) => e.po)];
+    assert.deepEqual(await pos(page('a', null)), [['1'], ['3']]);
+    assert.deepEqual(await pos(page('a', 'g1')), [[], ['2', '3']]);
+    page('c', 'g1').dropDeleted();
+    assert.deepEqual(JSON.parse(storage.getItem(LEDGER_KEY)).map((e) => e.po), ['2', '3']);
+  });
+
   it('keeps no line, quantity or amount, and survives a damaged or unavailable storage', async () => {
     const storage = memoryStorage();
     const ledger = createReceiptLedger({ storage, owner: 'a', held: async () => [] });
     ledger.add({ sid: '3.1', po: '96301', company: '999001', quantity: 5, amount: 100, at: 1 });
-    assert.deepEqual(Object.keys(JSON.parse(storage.getItem(LEDGER_KEY))[0]).sort(), ['at', 'company', 'mark', 'owner', 'po', 'sid']);
+    assert.deepEqual(Object.keys(JSON.parse(storage.getItem(LEDGER_KEY))[0]).sort(), ['at', 'company', 'data', 'mark', 'owner', 'po', 'sid']);
     storage.setItem(LEDGER_KEY, '{not json');
     assert.deepEqual(await createReceiptLedger({ storage, owner: 'b', held: async () => [] }).orphans(), []);
     storage.setItem(LEDGER_KEY, JSON.stringify([{ owner: 'a', sid: 'nope' }, { owner: 'a', sid: '2.1', po: '1' }, 7]));
