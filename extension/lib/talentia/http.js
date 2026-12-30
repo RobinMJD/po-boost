@@ -114,7 +114,9 @@ export async function cappedText(res, max) {
   return blob && blob.text();
 }
 
-export function createTransport({ baseUrl, fetchImpl, log = () => {}, name = 'Talentia' }) {
+// `onAnswer({ write })`, for each answer read, and before a write is sent: it is refused by throwing there (1.100,
+// lib/talentia/client.js). What must leave as the page closes (`keepalive`) goes at once.
+export function createTransport({ baseUrl, fetchImpl, log = () => {}, name = 'Talentia', onAnswer = null }) {
   const origin = new URL(baseUrl).origin;
   const doFetch = fetchImpl || ((...args) => globalThis.fetch(...args));
 
@@ -122,7 +124,7 @@ export function createTransport({ baseUrl, fetchImpl, log = () => {}, name = 'Ta
     const {
       method = 'GET', query, form, json, multipart, ajax = false, csrf, accept = 'html',
       timeoutMs = 30000, label = path, contentType, credentials = 'include', redirect = method === 'GET' ? 'follow' : 'refuse',
-      write = false, binary = false, keepalive = false, maxBytes = MAX_BINARY_BYTES, maxTextBytes = MAX_TEXT_BYTES,
+      write = false, binary = false, keepalive = false, maxBytes = MAX_BINARY_BYTES, maxTextBytes = MAX_TEXT_BYTES, silent = false,
     } = opts;
     // Only Talentia's own host, whatever the path (absolute URLs, missing leading slash, server-provided redirects).
     let url;
@@ -151,6 +153,7 @@ export function createTransport({ baseUrl, fetchImpl, log = () => {}, name = 'Ta
       if (csrf) headers.CSRFTOKEN = csrf;
     }
 
+    if (write && onAnswer && !keepalive) await onAnswer({ write: false });
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), timeoutMs);
     const started = Date.now();
@@ -195,6 +198,7 @@ export function createTransport({ baseUrl, fetchImpl, log = () => {}, name = 'Ta
     } finally {
       clearTimeout(timer);
     }
+    if (onAnswer && !silent) await onAnswer({ write });
 
     if (redirectedTo !== undefined) {
       log({ level: 'info', label, method, url: url.pathname, status: res.status, ms: Date.now() - started, redirect: true });

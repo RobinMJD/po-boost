@@ -17,18 +17,22 @@ export function ssoLoginUrl(baseUrl, signInName) {
 
 // Generic Talentia Finance client: window session, access check, user context.
 export class TalentiaClient {
+  // `onAnswer(client, { write, opened })`, awaited at each answer and each window opened (`opened`), once set: whose
+  // session it is (lib/talentia/service.js sameOwner). Throwing refuses the answer.
   constructor({ baseUrl, fetchImpl, log } = {}) {
     this.baseUrl = baseUrl;
-    this.http = createTransport({ baseUrl, fetchImpl, log });
+    this.onAnswer = null;
+    this.http = createTransport({ baseUrl, fetchImpl, log, onAnswer: (answer) => this.onAnswer?.(this, answer) });
     this.windowId = null;
   }
 
   // GET /talentiafinance/ → 302 dashboard.jsp?sessionId=N → dashboard.shell.jsp?sessionId=N
   async allocateWindow() {
-    const res = await this.http.request(`${APP}/`, { label: 'allocate window', timeoutMs: 20000 });
+    const res = await this.http.request(`${APP}/`, { label: 'allocate window', timeoutMs: 20000, silent: true });
     const sid = sessionIdFromUrl(res.url);
     if (!sid) throw new TalentiaError(ErrorKind.PROTOCOL, 'Talentia did not open a window session.', { url: res.url, i18n: { key: 'err.noWindow' } });
     this.windowId = sid;
+    await this.onAnswer?.(this, { opened: true });
     return sid;
   }
 

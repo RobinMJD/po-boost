@@ -162,7 +162,7 @@ export const notSavedHere = () => { own = false; };
 export const isSavedHere = () => own;
 
 // A message for after PO Boost starts again.
-const SAID_KEY = 'poBoostOrgSaid';
+export const SAID_KEY = 'poBoostOrgSaid';
 export const sayAfterReload = (key) => { try { sessionStorage.setItem(SAID_KEY, key); } catch { /* no page storage */ } };
 export function takeSaid() {
   try {

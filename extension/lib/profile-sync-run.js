@@ -48,7 +48,7 @@ const newDeviceId = () => `d${globalThis.crypto.randomUUID().replace(/-/g, '').s
 
 // `on`: whether sync is on here, as wanted (lib/sync-policy.js); `choice` and `linkChoice`: the user's own, once made.
 // `link`: the link and key last agreed (lib/sync-link.js); `account`: the last account check; `asked`: the step asking
-// for the account permission was put away.
+// for the account permission was put away; `paused`: lib/sync-policy.js syncWanted.
 export function stateOf(v) {
   if (!isMap(v)) return { on: false, deviceId: '', lastSync: null };
   const state = { on: v.on === true, deviceId: typeof v.deviceId === 'string' ? v.deviceId : '', lastSync: isMap(v.lastSync) ? v.lastSync : null };
@@ -59,6 +59,7 @@ export function stateOf(v) {
     if (isMap(v.link)) state.link = { mine: String(v.link.mine), seen: String(v.link.seen) };
     if (isMap(v.account)) state.account = { state: String(v.account.state), at: Number(v.account.at) || 0 };
     if (v.asked === true) state.asked = true;
+    if (v.paused === true) state.paused = true;
   } else if (state.deviceId) {
     // Turned on or off before 1.99: the user's choice.
     state.choice = state.on;
@@ -418,7 +419,7 @@ export function createProfileSync({
       on: state.on && !(rules.accounts === 'approved' && blocked), lastSync: state.lastSync, available, copy, linkCopy, device: deviceName(),
       locked: wanted.data.locked, noList: wanted.data.noList, accounts: rules.accounts, account: needs || rules.accounts === 'approved' ? seenAccount : '',
       link: { offered: wanted.link.offered, on: wanted.link.on && !blocked, locked: wanted.link.locked },
-      needsPermission: needs && seenAccount === 'permission', asked: !!state.asked,
+      needsPermission: needs && seenAccount === 'permission', asked: !!state.asked, paused: !!state.paused,
     };
   }
 
@@ -435,8 +436,13 @@ export function createProfileSync({
   }
 
   // Turned on: this computer gets its id, its data is stamped as it is now (not as changes), and it syncs at once. What the
-  // organization does not let the user change is only brought up to date.
-  async function turnOn() {
+  // organization does not let the user change is only brought up to date. `resume`: the user was told what a paused sync
+  // may bring, and wants it.
+  async function turnOn({ resume = false } = {}) {
+    if ((await readState()).paused) {
+      if (!resume) return status();
+      await saveState(() => ({ paused: false }));
+    }
     const { rules } = await rulesNow();
     if (!rules.data.userCanChange) return check();
     if (!syncWanted(rules, { choice: true }).data.on) return status();
@@ -509,7 +515,7 @@ export function createProfileSync({
     await withLock(async () => {
       const state = await readState();
       const { org, demo, rules } = await rulesNow();
-      if (demo) return;
+      if (demo || state.paused) return;
       const wanted = syncWanted(rules, state);
       if (wanted.data.on && !state.on) {
         await startHere();

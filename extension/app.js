@@ -11,6 +11,7 @@ import { withLastSeen } from './lib/lifecycle.js';
 import { marksOf, matchFingerprints, resolvePending, withDescriptions } from './lib/marks.js';
 import { createVdocConnect } from './lib/vdoc/connect.js';
 import * as store from './lib/store.js';
+import { checkOwner, readLock, requestGate } from './lib/data-owner.js';
 import { setLanguage, getLanguage, setDemoTexts, t, tn, errorText } from './lib/i18n.js';
 import { newDraft, isEmptyDraft, settleDraftDate } from './lib/model.js';
 import { createDraftKeeper } from './lib/draft-keeper.js';
@@ -18,6 +19,7 @@ import { sentDraftIds } from './lib/profile-sync-data.js';
 import { h, icon, logo, clear, debounce, focusLater } from './ui/dom.js';
 import { toast, toastRegion, busyClick, openModal, confirmDialog } from './ui/components.js';
 import { openExternal } from './ui/open.js';
+import { drawSignInHelp } from './ui/signin-help.js';
 import { installTooltips, hideTooltip } from './ui/tooltip.js';
 import { recordOrders } from './lib/ledger.js';
 import { receiptMonthsOf, observe, setNotRequired, dayTimeLeft, receiptDueDay } from './lib/receipt-months.js';
@@ -97,7 +99,8 @@ const VERSION = chrome.runtime.getManifest().version;
 // The demo (1.64): PO Boost against a copy of Talentia and VDoc built in, with made-up data. Nothing leaves the browser:
 // every request is answered here (lib/demo/engine.js), and its addresses are never opened (lib/demo/guard.js).
 const DEMO = CONFIG.demo ? await (await import('./lib/demo/engine.js')).startDemo({ origin: CONFIG.baseUrl }) : null;
-const fetchImpl = DEMO?.fetch;
+const gate = DEMO ? null : requestGate();
+const fetchImpl = DEMO?.fetch || gate.fetch;
 if (DEMO) setDemoAddresses(DEMO.addresses);
 setDemoTexts(!!DEMO);
 // The demo's remembered choices stay in its page (1.66, lib/prefs-memory.js).
@@ -625,40 +628,7 @@ function renderTopbar() {
   mountAttributeChip(ctx, session);
 }
 
-// What the Talentia sign-in is doing (in its tab of the "PO Boost" tab group, lib/sign-in.js), and the step left to
-// the user when Finance does not open by itself: said here first, with a button to go to the tab.
-function renderSignInHelp() {
-  const box = clear(document.getElementById('signin-help'));
-  const flow = ctx.signInFlow.state;
-  if (!flow) return;
-  // Every phase has a way out: go to the sign-in tab, or cancel.
-  const cancelBtn = h('button', { type: 'button', class: 'btn sm ghost', 'data-testid': 'signin-cancel', onclick: busyClick(() => ctx.signInFlow.cancel()) }, icon('x', { size: 14 }), t('si.cancel'));
-  const tabBtn = (label = t('si.showTab')) => h('button', { type: 'button', class: 'btn sm', 'data-testid': 'signin-show-tab', onclick: busyClick(() => ctx.signInFlow.showTab()) },
-    icon('external', { size: 14 }), label);
-  if (flow.phase !== 'manual') {
-    const text = flow.phase === 'sso' ? t(flow.shown ? 'si.ssoShown' : 'si.sso') : flow.phase === 'finance' ? t('si.finance') : t('si.portal');
-    // PO Boost working: a spinner; the sign-in waiting for the user in its tab: still.
-    box.append(h('div', { class: 'banner info', 'data-testid': 'signin-progress', 'data-phase': flow.phase, 'data-shown': String(!!flow.shown) },
-      flow.shown ? icon('login') : h('span', { class: 'spinner' }),
-      h('div', { class: 'grow' }, text),
-      h('div', { class: 'head-actions' }, tabBtn(), cancelBtn)));
-    return;
-  }
-  const portalStep = !['error', 'slow'].includes(flow.reason);
-  const manualText = flow.reason === 'error' ? t('si.error', { msg: errorText(ctx.service.state) })
-    : flow.reason === 'slow' ? t('si.slow') : t('si.manual', { app: flow.app || t('si.financeTile') });
-  const title = flow.reason === 'error' ? 'si.errorTitle' : flow.reason === 'slow' ? 'si.slowTitle' : 'si.manualTitle';
-  box.append(h('div', { class: 'banner warn', 'data-testid': 'signin-manual', 'data-reason': flow.reason }, icon('alert'),
-    h('div', { class: 'grow' }, h('b', null, t(title)), h('div', null, manualText)),
-    h('div', { class: 'head-actions' },
-      portalStep ? h('button', { type: 'button', class: 'btn sm', 'data-testid': 'signin-show-portal', onclick: busyClick(() => ctx.signInFlow.showPortal()) }, icon('external', { size: 14 }), t('si.showPortal'))
-        : tabBtn(),
-      h('button', {
-        type: 'button', class: 'btn sm primary', 'data-testid': 'signin-check',
-        onclick: busyClick(async () => { if (!(await ctx.signInFlow.checkAgain())) toast(t('si.stillClosed'), 'info', 6000); }),
-      }, icon('refresh', { size: 14 }), t('si.checkAgain')),
-      cancelBtn)));
-}
+const renderSignInHelp = () => drawSignInHelp(ctx.signInFlow, { problem: () => errorText(ctx.service.state) });
 
 // Connecting to VDoc (lib/vdoc/connect.js): Microsoft waiting for the user in the sign-in tab, or more than signing in
 // needed there (said here first, with a button to go to the tab).
@@ -733,10 +703,10 @@ ctx.signInFlow = createSignIn({
   tabs: ctx.authTabs,
   baseUrl: CONFIG.baseUrl,
   signInName: CONFIG.signInName,
-  // Signed in means Finance answered: connected, or connected without PO access (no_access). An error is neither.
+  // Signed in means Finance answered: connected, or connected without PO access (no_access), or as another person (locked). An error is neither.
   isSignedIn: async () => {
     const { status } = await ctx.connect();
-    if (status === 'connected' || status === 'no_access') return 'yes';
+    if (['connected', 'no_access', 'locked'].includes(status)) return 'yes';
     return status === 'error' ? 'error' : 'no';
   },
   findFinanceEntry: () => findFinanceEntry({ baseUrl: CONFIG.baseUrl, fetchImpl, log: ctx.service.logFn }),
@@ -1257,6 +1227,7 @@ document.addEventListener('visibilitychange', () => {
 });
 
 window.addEventListener('beforeunload', (e) => {
+  if (ctx.leaving) return;
   // A PO or files being sent: leaving would lose what Talentia did with them; an export being read (1.82), what it read.
   if (ctx.sending || ctx.telling > 0 || ctx.attaching > 0 || ctx.exporting) {
     e.preventDefault();
@@ -1265,7 +1236,7 @@ window.addEventListener('beforeunload', (e) => {
   // Only what was typed here and is not saved yet: this tab's draft may be an old version of one changed, sent or deleted
   // in another tab. By PO Boost's worker: this page may be gone before its own write is done.
   const left = ctx.stale ? null : draftKeeper.unsaved();
-  if (left && !DEMO) globalThis.chrome?.runtime?.sendMessage?.({ kind: 'draft-left', left })?.catch?.(() => {});
+  if (left && !DEMO) globalThis.chrome?.runtime?.sendMessage?.({ kind: 'draft-left', left, generation: store.adoptedGeneration() })?.catch?.(() => {});
 });
 // PO Boost's page closing (or reloading): every receipt page still open in Talentia is left (Abandonner), its PO released
 // (an open receipt page locks its PO, observed 2026-11-28); the requests outlive the page.
@@ -1284,8 +1255,45 @@ function showDataReset() {
   });
 }
 
+// Another person is signed in to Talentia (1.100, lib/data-owner.js): this page starts again on the locked one
+// (views/locked.js). Covered at once, it asks Talentia and VDoc nothing more; what was already sent is first recorded for
+// its owner, and the draft typed here saved.
+const LEAVE_WITHIN_MS = 90 * 1000;
+async function leaveForLock() {
+  if (ctx.stale) return;
+  gate.shut();
+  document.documentElement.classList.add('data-locked');
+  document.title = 'PO Boost';
+  document.body.append(h('div', { class: 'lock-cover', role: 'status', 'data-testid': 'lock-cover' }, h('span', { class: 'spinner' }), t('lk.leaving')));
+  const draft = ctx.flushDraft().catch(() => {});
+  ctx.stale = true;
+  await draft;
+  const since = Date.now();
+  const pause = () => new Promise((resolve) => { setTimeout(resolve, 200); });
+  // The sign-in tab closes by itself once Talentia answered.
+  while (ctx.signInFlow.state && Date.now() - since < 3000) await pause();
+  if (ctx.signInFlow.state) await ctx.signInFlow.cancel().catch(() => {});
+  const underWay = async () => ctx.sending || ctx.telling > 0 || ctx.attaching > 0 || store.isWriting((await navigator.locks?.query?.().catch(() => null))?.held || []);
+  do await pause(); while (Date.now() - since < LEAVE_WITHIN_MS && await underWay());
+  ctx.leaving = true;
+  location.reload();
+}
+// Told each time Talentia names who is signed in: whether what this browser keeps is theirs.
+if (!DEMO) {
+  ctx.service.checkOwner = async (who) => {
+    const theirs = await checkOwner(who, { origin: CONFIG.baseUrl });
+    if (!theirs) leaveForLock();
+    return theirs;
+  };
+}
+
 // Other PO Boost tabs editing the same data.
 store.onChange((changes) => {
+  if (ctx.stale) return;
+  if (!DEMO && store.isLock(changes)) {
+    leaveForLock();
+    return;
+  }
   if (store.isReset(changes)) {
     showDataReset();
     return;
@@ -1390,6 +1398,12 @@ function showReadFailure(err) {
   try {
     // The data this tab reads from now on: a reset elsewhere is then seen (showDataReset), and stale writes refused.
     await store.adoptGeneration();
+    // Locked since boot.js looked.
+    if (!DEMO && await readLock()) {
+      ctx.leaving = true;
+      location.reload();
+      return;
+    }
     // The demo's sample receipt plan (1.69), for its companion: once per demo, for this month's POs.
     if (DEMO?.plan && (await store.get(KEYS.companionPlan, undefined)) === undefined) await store.set(KEYS.companionPlan, DEMO.plan).catch(() => {});
     kept = await store.getMany({

@@ -80,6 +80,8 @@
 //   vdocSwitch           'off': the list's group links post nothing (VDoc shows the other groups only when picked there)
 //   vdocSso              VDoc's sign-in at Microsoft (/__idp/authorize): 'silent' (default, as observed on a company device)
 //                        signs in without a page; 'refused' shows a sign-in page, which goes on once submitted
+//   person               { id, name }: who Talentia says is signed in (default: the sample user)
+//   vdocUser             who VDoc says is signed in (default: the sample user; '' = its pages name nobody)
 //   orders[].vdoc        a PO's VDoc record over the one its Talentia status gives (8 → waiting for approval, 2 → mail sent):
 //                        { state, step, waitingFor, circuit, validators, history, comments, budget, … }; null = not in VDoc
 // Sign-in state per HTTP session: idp (talentiaAuth), portal (talentiaAdmin), finance (talentiafinance), vdoc (/vdoc). The SSO
@@ -209,6 +211,8 @@ export const DEFAULT_SCENARIO = Object.freeze({
   // VDoc's group links (1.100): 'off', its list's links post nothing, so only the group shown can be read.
   vdocSwitch: null,
   vdocSso: 'silent',
+  person: null,
+  vdocUser: undefined,
   // The user lookup of the criteria pages (1.66, Inferred): null (every user, as asked), 'refused' (HTTP 500), 'empty' (no
   // user) or 'paged' (pageSize 0 gives the first few only; asked page by page, all of them).
   userLookup: null,
@@ -737,7 +741,7 @@ function vdocListPage(ctx) {
   const s = ctx.session;
   s.vdocTid = (s.vdocTid || 0) + 1;
   const tid = ctx.state.scenario.vdocSwitch === 'off' ? '' : String(s.vdocTid);
-  return renderVdocList({ origin: ctx.origin, orders: ctx.state.orders, category: s.vdocGroup || ctx.state.scenario.vdocCategory, tid });
+  return renderVdocList({ origin: ctx.origin, orders: ctx.state.orders, user: ctx.state.scenario.vdocUser, category: s.vdocGroup || ctx.state.scenario.vdocCategory, tid });
 }
 
 function vdoc(ctx) {
@@ -771,21 +775,21 @@ function vdoc(ctx) {
     return json(ctx, known ? vdocInvoiceTable(state.orders, state.looseInvoices) : { error: { message: 'Unknown command' } });
   }
   const invoiced = ctx.path.startsWith(invoicePath('')) ? state.orders.find((o) => vdocRecord(o) && vdocInvoicesOf(o).some((i) => invoicePath(i.piece) === ctx.path)) : null;
-  if (invoiced) return html(ctx, 200, renderVdocInvoice({ origin: ctx.origin, order: invoiced }));
+  if (invoiced) return html(ctx, 200, renderVdocInvoice({ origin: ctx.origin, order: invoiced, user: state.scenario.vdocUser }));
   if (ctx.path === '/vdoc/navigation' && ctx.query.get('Controller') === 'DownloadDBFile') {
     const order = state.orders.find((o) => pdfKey(o) === ctx.query.get('key'));
     return order ? send(ctx, 200, MOCK_PDF, 'application/pdf') : send(ctx, 200, '', 'image/png');
   }
-  if (ctx.path === VDOC.home) return html(ctx, 200, renderVdocOtherPage({ origin: ctx.origin, title: 'Accueil' }));
+  if (ctx.path === VDOC.home) return html(ctx, 200, renderVdocOtherPage({ origin: ctx.origin, title: 'Accueil', user: state.scenario.vdocUser }));
   if (ctx.path === `${VDOC.app}/index`) {
-    if (ctx.query.get('block') === VDOC.tasksBlock) return html(ctx, 200, renderVdocTasks({ origin: ctx.origin, orders: state.orders }));
-    if (ctx.query.get('block') !== VDOC.listBlock || state.scenario.vdoc === 'other_page') return html(ctx, 200, renderVdocOtherPage({ origin: ctx.origin }));
+    if (ctx.query.get('block') === VDOC.tasksBlock) return html(ctx, 200, renderVdocTasks({ origin: ctx.origin, orders: state.orders, user: state.scenario.vdocUser }));
+    if (ctx.query.get('block') !== VDOC.listBlock || state.scenario.vdoc === 'other_page') return html(ctx, 200, renderVdocOtherPage({ origin: ctx.origin, user: state.scenario.vdocUser }));
     return html(ctx, 200, vdocListPage(ctx));
   }
   if (ctx.path.startsWith(VDOC.plugin)) return redirect(ctx, 302, documentPath(ctx.path.slice(VDOC.plugin.length)));
   const doc = ctx.path.startsWith(documentPath('')) ? /^(\d+)$/.exec(ctx.path.slice(documentPath('').length)) : null;
   const order = doc ? state.orders.find((o) => o.docId === doc[1] && vdocRecord(o)) : null;
-  if (order) return html(ctx, 200, renderVdocDocument({ origin: ctx.origin, order }));
+  if (order) return html(ctx, 200, renderVdocDocument({ origin: ctx.origin, order, user: state.scenario.vdocUser }));
   return notFound(ctx);
 }
 
@@ -959,9 +963,13 @@ function menuFunctions(ctx) {
 
 function portalContext(ctx) {
   const n = ctx.query.get('sessionId') ?? '0';
-  return json(ctx, render(fixture('portal-context.json'), {}, ctx.origin)
+  const text = render(fixture('portal-context.json'), {}, ctx.origin)
     .replace(/sessionId=0(?=["&])/g, `sessionId=${n}`)
-    .replace('"sessionId":"0"', `"sessionId":${JSON.stringify(n)}`));
+    .replace('"sessionId":"0"', `"sessionId":${JSON.stringify(n)}`);
+  const { person } = ctx.state.scenario;
+  if (!person) return json(ctx, text);
+  const context = JSON.parse(text);
+  return json(ctx, { ...context, user: { ...context.user, ...person } });
 }
 
 function openFunction(ctx) {

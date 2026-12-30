@@ -182,6 +182,10 @@ export const KEYS = Object.freeze({
   // What the last exports for a companion read of each PO, and what the last one covered (1.82, lib/export-cache.js):
   // taken again for a PO unchanged since, 7 days at most. Talentia's data: never in backups.
   exportCache: 'companionExportCache',
+  // Whose data this browser keeps, and the lock set once Talentia names somebody else (1.100, lib/data-owner.js). Never
+  // synced, never in backups.
+  dataOwner: 'dataOwner',
+  dataLock: 'dataLock',
 });
 
 export async function get(key, fallback) {
@@ -212,8 +216,14 @@ function withLock(name, fn, options) {
 // A reset gives the data a new generation. Each tab adopts the generation it read its data from (adoptGeneration(), at
 // start); every write checks that it is still the stored one, under a lock that a reset takes alone (exclusive, writes
 // share it): a tab that read its data before a reset never writes it back, and a reset never lands in a write.
-const GENERATION = 'dataGeneration';
+export const GENERATION = 'dataGeneration';
 let adopted;
+// The lock's own generation (KEYS.dataLock, lib/data-owner.js), changed each time the data is locked: a tab that read the
+// data before a lock never writes it back, even once the lock is lifted. Only the outcome of what it had already sent to
+// Talentia, and the draft being typed, are still written (FINISHING), for its owner.
+let adoptedLock;
+const FINISHING = new Set([KEYS.journals, KEYS.history, KEYS.receipts, KEYS.closeJournal, KEYS.attachmentChecks, KEYS.linkPending, KEYS.attributeWaiting,
+  KEYS.serviceOutbox, KEYS.drafts, KEYS.activeDraft]);
 export class StaleDataError extends Error {
   constructor() {
     super('PO Boost\'s data was reset in another tab: reload this page.');
@@ -224,16 +234,30 @@ export class StaleDataError extends Error {
 }
 
 export async function adoptGeneration() {
-  adopted = (await area().get(GENERATION))[GENERATION] ?? null;
+  const kept = await area().get([GENERATION, KEYS.dataLock]);
+  adopted = kept[GENERATION] ?? null;
+  adoptedLock = kept[KEYS.dataLock]?.generation ?? null;
   return adopted;
 }
+export const adoptedGeneration = () => adopted ?? null;
+// Whether `changes` (onChange()) lock this tab out: the data was locked since it read it, whatever the lock is now.
+export const isLock = (changes) => {
+  const lock = changes?.[KEYS.dataLock]?.newValue;
+  return !!lock && (lock.locked === true || (adoptedLock !== undefined && (lock.generation ?? null) !== adoptedLock));
+};
+// Alone: no write of any tab under way, none beginning meanwhile. `fn(area)` reads and writes the area itself.
+export const alone = (fn) => withLock('po-boost-data', () => fn(area()), { mode: 'exclusive' });
 
 // Whether `changes` (onChange()) are a reset made elsewhere: this tab's data is then no longer what is stored.
 export const isReset = (changes) => !!changes?.[GENERATION] && (changes[GENERATION].newValue ?? null) !== adopted;
 
-function guarded(fn) {
+function guarded(fn, keys = []) {
   return withLock('po-boost-data', async () => {
-    if (adopted !== undefined && ((await area().get(GENERATION))[GENERATION] ?? null) !== adopted) throw new StaleDataError();
+    const kept = await area().get([GENERATION, KEYS.dataLock]);
+    if (adopted !== undefined && (kept[GENERATION] ?? null) !== adopted) throw new StaleDataError();
+    const lock = kept[KEYS.dataLock];
+    const lockedOut = lock?.locked === true || (adoptedLock !== undefined && (lock?.generation ?? null) !== adoptedLock);
+    if (lockedOut && !(keys.length && keys.every((key) => FINISHING.has(key)))) throw new StaleDataError();
     return fn();
   }, { mode: 'shared' });
 }
@@ -245,7 +269,7 @@ const write = async (key, value) => {
 
 export function set(key, value) {
   if (key === KEYS.ledger) return withLock(`po-boost-store-${key}`, () => guarded(async () => (await writeLedger(value, await readLedger()), value)));
-  return guarded(() => write(key, value));
+  return guarded(() => write(key, value), [key]);
 }
 
 // Removes keys nothing reads any more.
@@ -260,7 +284,7 @@ export function update(key, fn, fallback) {
     const next = fn(current);
     if (next !== current) await write(key, next);
     return next;
-  }));
+  }, [key]));
 }
 
 // Read-modify-write of several keys together, under the lock of each (taken in a fixed order, and no other caller
@@ -284,7 +308,7 @@ export function updateMany(keys, fn) {
       await writeLedger(Object.prototype.hasOwnProperty.call(changes, KEYS.ledger) ? changes[KEYS.ledger] : ledger.value, ledger, others);
     } else if (Object.keys(others).length) await area().set(others);
     return changes;
-  });
+  }, locked);
   return locked.reduceRight((inner, key) => () => withLock(`po-boost-store-${key}`, inner), run)();
 }
 
@@ -302,7 +326,7 @@ export function forgetJournal(draftId, keepPhases) {
     delete copy[draftId];
     await write(KEYS.journals, copy);
     return true;
-  }));
+  }, [KEYS.journals]));
 }
 
 // Everything kept, the ledger whole under KEYS.ledger (its buckets left out).
@@ -321,8 +345,10 @@ const isUploading = (held) => held.some((l) => String(l.name).startsWith('po-boo
 export const isSending = (held) => held.some((l) => l.name === 'po-boost-send') || isUploading(held);
 // Any write under way in some tab (1.73): a send, files, a receipt or its cancellation, a close, a shared text (owner,
 // notes, links), or this browser's data being written. Reloading PO Boost waits for none of them: it is refused.
-const WRITE_LOCKS = ['po-boost-send', 'po-boost-attachments:', 'po-boost-receipt:', 'po-boost-close:', 'po-boost-texts:', 'po-boost-data', 'po-boost-store-'];
-export const isWriting = (held) => held.some((l) => WRITE_LOCKS.some((w) => String(l.name).startsWith(w)));
+const TALENTIA_LOCKS = ['po-boost-send', 'po-boost-attachments:', 'po-boost-receipt:', 'po-boost-close:', 'po-boost-texts:'];
+const WRITE_LOCKS = [...TALENTIA_LOCKS, 'po-boost-data', 'po-boost-store-'];
+const heldAmong = (names) => (held) => held.some((l) => names.some((w) => String(l.name).startsWith(w)));
+export const isWriting = heldAmong(WRITE_LOCKS);
 export class BusyError extends Error {
   constructor() {
     super('A purchase order or files are being sent: wait until it is done.');
@@ -340,30 +366,54 @@ async function forgetDemoSession() {
   } catch { /* nothing kept there */ }
 }
 
+// The send lock, held meanwhile (no send starts), and nothing else being sent (`busy`: which locks held say so).
+const withoutSends = (fn, busy = isUploading) => withLock('po-boost-send', async (lock) => {
+  if (lock === null) throw new BusyError();
+  if (busy((await globalThis.navigator?.locks?.query?.())?.held || [])) throw new BusyError();
+  return fn();
+}, { ifAvailable: true });
+const writesElsewhere = heldAmong(TALENTIA_LOCKS.slice(1));
+
 export function resetAll() {
   const generation = globalThis.crypto.randomUUID();
-  // The send lock, held by the reset (no send starts meanwhile), and no file being sent in any tab.
-  return withLock('po-boost-send', async (lock) => {
-    if (lock === null) throw new BusyError();
-    if (isUploading((await globalThis.navigator?.locks?.query?.())?.held || [])) throw new BusyError();
-    return withLock('po-boost-data', async () => {
-      await area().clear();
-      // The demo's receipt pages are in its own page storage (lib/demo/engine.js): this browser's are the user's (1.64.1).
-      if (areaName !== 'memory') {
-        try {
-          globalThis.localStorage?.removeItem(LEDGER_KEY);
-          globalThis.localStorage?.removeItem(MARKS_KEY);
-        } catch { /* unavailable: nothing kept there */ }
-      }
-      // The choices pages remember (1.66, lib/prefs-memory.js: the demo's in its page).
-      forgetAllPrefs();
-      // What a demo kept for the browser session goes too, in the demo or after it (1.64.4).
-      await forgetDemoSession();
-      await globalThis.chrome?.storage?.session?.remove(VDOC_INVOICES_KEPT).catch(() => {});
-      await area().set({ [GENERATION]: generation });
-      adopted = generation;
-    }, { mode: 'exclusive' });
-  }, { ifAvailable: true });
+  return withoutSends(() => withLock('po-boost-data', async () => {
+    await area().clear();
+    // The demo's receipt pages are in its own page storage (lib/demo/engine.js): this browser's are the user's (1.64.1).
+    if (areaName !== 'memory') {
+      try {
+        globalThis.localStorage?.removeItem(LEDGER_KEY);
+        globalThis.localStorage?.removeItem(MARKS_KEY);
+      } catch { /* unavailable: nothing kept there */ }
+    }
+    // The choices pages remember (1.66, lib/prefs-memory.js: the demo's in its page).
+    forgetAllPrefs();
+    // What a demo kept for the browser session goes too, in the demo or after it (1.64.4).
+    await forgetDemoSession();
+    await globalThis.chrome?.storage?.session?.remove(VDOC_INVOICES_KEPT).catch(() => {});
+    await area().set({ [GENERATION]: generation });
+    adopted = generation;
+  }, { mode: 'exclusive' }));
+}
+
+// Everything of the last person forgotten, for the next one (1.100, lib/start-fresh.js): alone, as resetAll().
+// `check(stored)` may refuse by throwing, `next(stored)` gives what is kept or set. What goes goes first: the lock, set
+// again by `next`, stays until nothing is left. The browser session's data and the page's own storage go too.
+export function emptyFor({ check, next }) {
+  const generation = globalThis.crypto.randomUUID();
+  return withoutSends(() => alone(async (at) => {
+    const stored = await at.get(null);
+    check(stored);
+    const kept = { ...next(stored), [GENERATION]: generation };
+    const gone = Object.keys(stored).filter((key) => !Object.prototype.hasOwnProperty.call(kept, key));
+    if (gone.length) await at.remove(gone);
+    await globalThis.chrome?.storage?.session?.clear?.();
+    for (const page of ['localStorage', 'sessionStorage']) {
+      try {
+        globalThis[page]?.clear();
+      } catch { /* unavailable: nothing kept there */ }
+    }
+    await at.set(kept);
+  }), writesElsewhere);
 }
 
 // ---------------------------------------------------------------- what is kept, and for how long (README "Data kept")

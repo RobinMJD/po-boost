@@ -1101,6 +1101,31 @@ describe('sync: the link and key, on approved work accounts (1.99)', () => {
     assert.equal((await a.ps.status()).on, false, 'the choice made before wins over the default');
   });
 
+  it('paused after starting afresh (1.100): nothing read or written, even enforced, until the user turns it on', async () => {
+    const enforced = { tenants: [MINE], accounts: 'approved', data: { default: 'on', userCanChange: false }, linkAndKey: { default: 'on', userCanChange: false } };
+    for (const rules of [enforced, { tenants: [MINE] }]) {
+      const sync = fakeSync();
+      const clock = clockOf();
+      const user = who();
+      const before = computer(sync, { ...settings(), [KEYS.templates]: [template('old', 'The last person\'s')] }, clock, 'A', null, { account: user.account });
+      await on(before);
+      const copy = structuredClone(sync.data);
+      const writes = sync.writes;
+      const a = computer(sync, { ...settings(rules), [SYNC_KEYS.state]: { v: 2, on: false, paused: true } }, clock, 'A', null, { account: user.account });
+      await a.ps.reconcile();
+      await a.ps.onStart();
+      await a.ps.run('now');
+      await a.ps.turnOn();
+      await a.ps.check();
+      const status = await a.ps.status();
+      assert.deepEqual([status.on, status.paused, status.link.on, sync.writes], [false, true, false, writes]);
+      assert.deepEqual([sync.data, a.local.data[KEYS.templates]], [copy, undefined]);
+      await a.ps.turnOn({ resume: true });
+      assert.deepEqual([(await a.ps.status()).on, (await a.ps.status()).paused], [true, false]);
+      assert.equal(a.local.data[KEYS.templates].length, 1);
+    }
+  });
+
   it('a default the settings give turns sync on once, never over a choice; the demo changes nothing', async () => {
     const soft = { tenants: [MINE], data: { default: 'on' } };
     const sync = fakeSync();

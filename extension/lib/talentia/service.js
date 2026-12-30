@@ -212,8 +212,8 @@ function memoryCache() {
 // A shared note no longer the one read (`doing`: 'changing' | 'deleting'): nothing sent, the user reads it again.
 const changedNote = (doing) => new TalentiaError(ErrorKind.VALIDATION, `This shared note was changed in Talentia meanwhile: read it again before ${doing} it.`, { code: 'changed', i18n: { key: 'err.noteChanged' } });
 
-// The ID Talentia gives the signed-in user, '' when it gives none.
-const userIdOf = (user) => String(user?.userId || '').trim().toLowerCase();
+// Talentia's session is no longer the person's whose data this is (1.100, lib/data-owner.js): as signed out, for them.
+const otherPerson = () => new TalentiaError(ErrorKind.SIGNED_OUT, 'Another person is signed in to Talentia.', { otherPerson: true, i18n: { key: 'err.notConnected' } });
 
 // A note is changed or deleted from the page that lists it (Talentia's "Modifier" and "Supprimer" act on the list its
 // session shows): the one the session read it on last (textsOf), else it is read again first.
@@ -279,6 +279,12 @@ export class TalentiaService extends EventTarget {
     this.sessionEndedAt = 0;
     // Which Finance session this is (lib/talentia/session-mark.js, set by the app): a digest, or null when unknown.
     this.sessionMark = async () => null;
+    // Whose data this browser keeps (1.100, set by the app: lib/data-owner.js checkOwner): told who Talentia names
+    // ({ userId, name, allowed }), it resolves to whether it is theirs. Null: not checked (the demo). `ownMark`: the
+    // session it was last checked for.
+    this.checkOwner = null;
+    this.ownMark = null;
+    this.ownerAsked = null;
     this.orders = [];
     this.connecting = null;
     // Each connection's number (1.64.1): a read begun before a connect() leaves what that connection set alone.
@@ -289,9 +295,6 @@ export class TalentiaService extends EventTarget {
     // Line lookups being opened, by connection, company and nature (ensureLineLookups).
     this.linesOpening = new Map();
     this.progressState = {};
-    // How many times Talentia named another signed-in user, and the ID of the last one known (noteUser).
-    this.persons = 0;
-    this.userId = '';
     // How long after the last upload Talentia's list is read again before a file is called not kept (see RECHECK_MS).
     this.attachmentRecheckMs = RECHECK_MS;
   }
@@ -309,13 +312,45 @@ export class TalentiaService extends EventTarget {
     this.dispatchEvent(new CustomEvent('progress', { detail: { task, step, status, ...detail } }));
   }
 
-  newClient() {
+  // `checked`: false for a session whose person is asked apart (_connect, askOwner).
+  newClient({ checked = true } = {}) {
     const client = new TalentiaClient({ baseUrl: this.baseUrl, fetchImpl: this.fetchImpl, log: this.logFn });
+    if (checked) client.onAnswer = (c, answer) => this.sameOwner(c, answer);
     // A PO's view names its requester (1.66): told to onRequester({ login, name }), never in the way of a read.
     client.onRequester = (found) => { try { this.onRequester?.(found); } catch { /* names only */ } };
     // A PO's view opened (1.66): reads ahead may open it again (viewedOnce).
     client.onView = (order) => { if (order?.number) this.viewed.add(this.detailKey(order)); };
     return client;
+  }
+
+  // Every answer of Talentia is the owner's, or is not used: the browser may have been signed in as somebody else since
+  // the last one, in any tab, and an old window number may be one of theirs. Only another session than the last one
+  // checked asks who it is; a session that cannot be told (no digest) is asked at each window opened. A write is checked
+  // before it is sent too, and what it answered is always handled: it is the owner's record of what they sent.
+  async sameOwner(client, { write = false, opened = false }) {
+    if (!this.checkOwner) return;
+    try {
+      const mark = await this.sessionMark().catch(() => null);
+      if (mark ? mark === this.ownMark : !opened) return;
+      if (this.ownerAsked?.mark !== mark || !mark) {
+        const promise = this.askOwner(mark, opened ? client.windowId : null);
+        const asked = { mark, promise };
+        this.ownerAsked = asked;
+        const over = () => { if (this.ownerAsked === asked) this.ownerAsked = null; };
+        promise.then(over, over);
+        await promise;
+      } else await this.ownerAsked.promise;
+    } catch (err) {
+      if (!write) throw err;
+    }
+  }
+
+  async askOwner(mark, windowId) {
+    const client = this.newClient({ checked: false });
+    client.windowId = windowId;
+    const user = await client.context();
+    if (!(await this.checkOwner({ userId: user.userId, name: user.userName, allowed: null }))) throw otherPerson();
+    this.ownMark = mark;
   }
 
   // A Talentia window holds one function session (always N.1): opening a function replaces the previous one
@@ -375,21 +410,10 @@ export class TalentiaService extends EventTarget {
     return this.connecting;
   }
 
-  // Talentia names the signed-in user before it gives the requester, and never gives one to a user without access: once it
-  // names another one, the requester known is no longer the user's (1.100). An ID not known on either side proves nothing.
-  noteUser(user) {
-    const id = userIdOf(user);
-    const before = userIdOf(this.state.user) || this.userId;
-    this.userId = id || before;
-    if (!id || !before || id === before) return;
-    this.persons += 1;
-    this.setState({ user, requester: '', requesterLabel: '' });
-  }
-
   async _connect(company) {
     const generation = ++this.generation;
     this.setState({ status: 'connecting', message: '' });
-    this.client = this.newClient();
+    this.client = this.newClient({ checked: false });
     this.header = null;
     this.lines = null;
     this.listSession = null;
@@ -402,15 +426,13 @@ export class TalentiaService extends EventTarget {
     try {
       this.progress('connect', 'session', 'running');
       await this.client.allocateWindow();
+      const mark = this.checkOwner ? await this.sessionMark().catch(() => null) : null;
       // The window's read-only services (not function sessions), asked at once (1.64.1): the access to both functions and
       // the user. The receipts function's is not required: only a sign-out there stops connecting.
       this.progress('connect', 'user', 'running');
       const [access, user, receptions] = await Promise.all([
         this.client.checkAccess('ENGDE'),
-        this.client.context().then((u) => {
-          this.noteUser(u);
-          return u;
-        }, (err) => {
+        this.client.context().catch((err) => {
           step = 'user';
           throw err;
         }),
@@ -421,6 +443,15 @@ export class TalentiaService extends EventTarget {
       ]);
       this.progress('connect', 'session', 'done');
       this.progress('connect', 'user', 'done');
+      // Whose data this browser keeps, before anything of theirs is asked for (1.100).
+      if (this.checkOwner) {
+        if (!(await this.checkOwner({ userId: user.userId, name: user.userName, allowed: access.allowed }))) {
+          this.setState({ status: 'locked', user, message: '', requester: '', requesterLabel: '' });
+          return this.state;
+        }
+        this.ownMark = mark;
+      }
+      this.client.onAnswer = (c, answer) => this.sameOwner(c, answer);
       if (!access.allowed) {
         this.setState({ status: 'no_access', user, message: '' });
         return this.state;
@@ -452,7 +483,6 @@ export class TalentiaService extends EventTarget {
       // "Tous" answered in 10 s where the receipts list took 1.6 s, observed 2026-12-08).
       this.closedPending = receptions !== false;
       const requester = header.defaults?.fkDemandeur || '';
-      if (!userIdOf(user) && requester !== this.state.requester) this.userId = '';
       this.setState({
         status: 'connected', user, company: chosen, companies, companyChoices: choices || [], companiesRefused: entry.refused || [], message: '', receptions,
         requester, requesterLabel: header.defaults?.fkDemandeurLibelle || user.userName,

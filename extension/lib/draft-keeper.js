@@ -21,9 +21,10 @@ const changes = (now, out) => (out.as === 'theirs' ? {}
   : { [KEYS.drafts]: { ...now[KEYS.drafts], [out.draft.id]: out.draft }, [KEYS.activeDraft]: out.draft.id });
 
 // Saves what a tab being closed had left to save (its unsaved()), by PO Boost's worker (background.js): a page's own
-// writes do not outlive it.
-export async function saveLeft(store, left) {
+// writes do not outlive it. `generation`: the data it read (lib/store.js); deleted since, its draft goes with it.
+export async function saveLeft(store, left, generation) {
   if (typeof left?.draft?.id !== 'string' || typeof left.spare !== 'string') return;
+  if (generation !== undefined && (await store.get(store.GENERATION, null)) !== generation) return;
   await store.updateMany(KEPT, (now) => changes(now, outcome(now[KEYS.drafts]?.[left.draft.id], left)));
 }
 

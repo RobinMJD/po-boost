@@ -1741,3 +1741,62 @@ describe('line codes and lists (1.64.1)', () => {
     assert.equal(writes, 2, 'a day later');
   });
 });
+
+describe('whose session it is (1.100)', () => {
+  const BEN = { id: 'BSAMPLE', name: 'SAMPLE Ben' };
+  const contexts = (mock) => mock.state.requests.filter((r) => /context/i.test(r.path)).length;
+  async function owned(t) {
+    const mock = await startMock(t, { autoSignedIn: true });
+    const service = new TalentiaService({ baseUrl: mock.url });
+    const w = { mock, service, mark: 'session-1', told: [] };
+    service.sessionMark = async () => w.mark;
+    service.checkOwner = async (who) => { w.told.push(who); return who.userId.toLowerCase() === 'jdoe'; };
+    assert.equal((await service.connect()).status, 'connected');
+    await service.receptionLoad;
+    await service.closedLoad;
+    return w;
+  }
+
+  it('asked once for each session, never again in the same one; another person\'s answers are refused, nothing of theirs kept', async (t) => {
+    const w = await owned(t);
+    const { mock, service } = w;
+    await service.refreshOrders();
+    assert.deepEqual([w.told.length, w.told[0].allowed], [1, true]);
+    const [asked, orders] = [contexts(mock), service.orders];
+    w.mark = 'session-2';
+    mock.setScenario({ person: BEN });
+    await assert.rejects(service.refreshOrders(), (err) => err.otherPerson === true || err.details?.otherPerson === true || /Another person/.test(err.message));
+    assert.deepEqual([w.told.at(-1).name, w.told.at(-1).allowed], ['SAMPLE Ben', null]);
+    assert.equal(contexts(mock), asked + 1, 'asked once for the reads made together');
+    assert.equal(service.orders, orders);
+    // The owner again, in another session still.
+    w.mark = 'session-3';
+    mock.setScenario({ person: null });
+    await service.refreshOrders();
+    assert.equal(w.told.at(-1).userId.toLowerCase(), 'jdoe');
+  });
+
+  it('another person connecting: locked, with or without access, before any list is asked for', async (t) => {
+    for (const access of [true, false]) {
+      const mock = await startMock(t, { autoSignedIn: true, person: BEN, access, receptionAccess: access });
+      const service = new TalentiaService({ baseUrl: mock.url });
+      service.checkOwner = async () => false;
+      assert.equal((await service.connect()).status, 'locked');
+      assert.deepEqual([service.orders, service.state.requester], [[], '']);
+      assert.equal(requestsTo(mock, 'filtreSaisieManager').length, 0);
+    }
+  });
+
+  it('a write is not sent in another person\'s session', async (t) => {
+    const w = await owned(t);
+    w.mark = 'session-2';
+    w.mock.setScenario({ person: BEN });
+    const before = w.mock.state.orders.length;
+    const posts = w.mock.state.requests.filter((r) => r.method === 'POST').length;
+    const journal = testJournal();
+    await assert.rejects(submitPurchaseOrder({ service: w.service, draft: testDraft(), journal, onStep: () => {} }));
+    assert.equal(w.mock.state.orders.length, before);
+    assert.equal(w.mock.state.requests.filter((r) => r.method === 'POST').length, posts);
+    assert.equal(phases(journal).includes(Phase.HEADER_SENDING), false);
+  });
+});

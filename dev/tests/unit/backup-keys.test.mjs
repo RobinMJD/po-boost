@@ -86,7 +86,9 @@ const LEFT_OUT = {
   profileSync: COPY, profileSyncLedger: COPY, profileSyncPage: COPY, 'poBoost.profileSyncSeen': COPY,
   orgNoticeSeen: ONCE, orgPrompts: ONCE, poBoostOrgSaid: ONCE, badgeReminded: ONCE,
   orgBeforeDemo: 'orgSettings, orgLayers and orgLinks aside while the demo runs, whose own data a backup then holds',
+  dataOwner: 'whose data this browser keeps: a backup may be restored by its owner in another', dataLock: 'another person signed in to Talentia in this browser',
   orgDataOrigin: TECHNICAL, orgSetUpAnew: TECHNICAL, dataGeneration: TECHNICAL, badgeState: TECHNICAL, 'cx.pace2': TECHNICAL, updateWaiting: TECHNICAL, updateSnoozeUntil: TECHNICAL,
+  'poBoost.dataGeneration': TECHNICAL,
   'poBoost.restore': 'the page starting again without the demo', updateCheckedAt: TECHNICAL, updateApplying: TECHNICAL, updateFailed: TECHNICAL, reloadReopen: TECHNICAL, 'po-boost.sessionMarks': 'the sign-in, in the diagnostics',
 };
 

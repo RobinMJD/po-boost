@@ -77,12 +77,13 @@ export function syncRules(settings, policy = null) {
 
 // What is wanted here, given the user's own choices (`choice`, `linkChoice`: true, false or undefined when never made):
 // { data: { on, locked, noList }, link: { offered, on, locked } }. Settings the organization does not let the user change
-// win; the user's choice is kept for when they can.
-export function syncWanted(rules, { choice, linkChoice } = {}) {
+// win; the user's choice is kept for when they can. `paused` (1.100): another person's data was deleted here to start
+// afresh, and the browser's sync may hold their copy: off whatever the settings say, until the user turns it on.
+export function syncWanted(rules, { choice, linkChoice, paused = false } = {}) {
   const on = (part, chosen) => (part.userCanChange && typeof chosen === 'boolean' ? chosen : part.default === 'on');
   const offered = rules.tenants.length > 0;
   const noList = rules.accounts === 'approved' && !offered;
-  const data = { on: !noList && on(rules.data, choice), locked: !rules.data.userCanChange, noList };
+  const data = { on: !paused && !noList && on(rules.data, choice), locked: !rules.data.userCanChange, noList };
   return { data, link: { offered, on: offered && data.on && on(rules.linkAndKey, linkChoice), locked: !rules.linkAndKey.userCanChange } };
 }
 

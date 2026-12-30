@@ -66,8 +66,8 @@ export function profileSyncCard(ctx, { card, checkRow }) {
     const reason = accountWhy(s.account);
     const link = s.link || {};
     box.checked = !!s.on;
-    box.disabled = !!ctx.demo || !!s.locked || !!s.noList || (approved && blocked);
-    say(why, s.noList && t('psync.why.noList'), s.locked && t('psync.locked'), approved && reason);
+    box.disabled = !!ctx.demo || (!!s.locked && !s.paused) || !!s.noList || (approved && blocked);
+    say(why, s.paused && t('psync.paused'), s.noList && t('psync.why.noList'), s.locked && !s.paused && t('psync.locked'), approved && reason);
     sayHelp(approved, !s.locked && !s.noList && !(approved && blocked));
     linkRow.hidden = !link.offered;
     linkBox.checked = !!link.on;
@@ -98,6 +98,11 @@ export function profileSyncCard(ctx, { card, checkRow }) {
   function toggle(el, ops, needsAccount) {
     const run = busyClick(async () => {
       const on = el.checked;
+      const resume = on && el === box && !!current?.paused;
+      if (resume && !(await confirmDialog({ title: t('psync.resumeTitle'), text: t('psync.resumeText'), confirmLabel: t('psync.resume') }))) {
+        el.checked = false;
+        return;
+      }
       const asked = on && needsAccount() ? askForAccount() : null;
       if (asked && !(await asked)) {
         el.checked = false;
@@ -105,7 +110,7 @@ export function profileSyncCard(ctx, { card, checkRow }) {
         toast(t('psync.refused'), 'info', 6000);
         return;
       }
-      const r = await ask(ops[on ? 0 : 1]).catch(() => null);
+      const r = await ask(resume ? 'resume' : ops[on ? 0 : 1]).catch(() => null);
       if (!r) {
         el.checked = !on;
         toast(t('psync.err.unavailable'), 'bad');

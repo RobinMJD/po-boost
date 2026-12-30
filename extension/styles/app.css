@@ -2174,6 +2174,16 @@ td.num .sub { white-space: nowrap; }
 
 /* ---------- setup: the organization settings (1.64, views/setup.js) ---------- */
 body.setup-mode .app { display: none; }
+/* Another person signed in to Talentia (1.100): the locked page (views/locked.js), and what covers a page on its way to it. */
+body.locked-mode .app { grid-template-columns: minmax(0, 1fr); }
+body.locked-mode :is(.sidebar, .topbar) { display: none; }
+body.locked-mode .main { --page-max: 760px; }
+.locked-card h1 { margin: 0; font-size: 20px; }
+.locked-card h2 { margin: 24px 0 0; font-size: 15px; }
+.locked-card p { margin: 10px 0 14px; }
+.locked-who { font-weight: 600; }
+html.data-locked body > :not(.lock-cover) { display: none !important; }
+.lock-cover { position: fixed; inset: 0; z-index: 1000; display: flex; align-items: center; justify-content: center; gap: 10px; background: var(--bg); }
 body.setup-mode { min-height: 100vh; background: var(--bg); }
 .setup-problems ul { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }
 .setup-form { display: flex; flex-direction: column; gap: 12px; }

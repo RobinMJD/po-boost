@@ -8,6 +8,7 @@ import { ORG, APP_CONFIG } from './org.js';
 import { h, icon } from './ui/dom.js';
 import { t, tn, setLanguage, getLanguage } from './lib/i18n.js';
 import * as store from './lib/store.js';
+import { readLock } from './lib/data-owner.js';
 import { todayIso, displayNumber } from './lib/format.js';
 import { allows, serviceName } from './lib/services.js';
 import { actionOf, actionPath, scopeOfContext, scopeKey, contextForPage, LIMITS } from './lib/service-protocol.js';
@@ -104,8 +105,14 @@ async function scopedCounts(service, action, tabId, month, scope) {
 
 async function render() {
   const settings = await store.get(store.KEYS.settings, {}).catch(() => ({}));
-  setLanguage(settings?.lang || (navigator.language?.startsWith('fr') ? 'fr' : 'en'));
+  const lock = ORG?.demo ? null : await readLock().catch(() => null);
+  setLanguage(lock?.lang || settings?.lang || (navigator.language?.startsWith('fr') ? 'fr' : 'en'));
   document.documentElement.lang = getLanguage();
+  // Another person is signed in to Talentia (lib/data-owner.js): nothing of what is kept here.
+  if (lock) {
+    frame(null, { status: statusLine('locked', t('lk.popup'), 'w') });
+    return;
+  }
   const tab = await tabOf();
   let origin = '';
   try { origin = tab?.url ? new URL(tab.url).origin : ''; } catch { origin = ''; }

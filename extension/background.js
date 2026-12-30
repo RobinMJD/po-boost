@@ -12,6 +12,7 @@ import {
   connectedServices, serviceAt, serviceById, wantsPage, originPattern, pageScriptOf, requestOf, REQUEST_KEY, BUSY_KEY, TABS_KEY, READY_KEY, READY_EVENT, RATES_KEY, MANIFESTS_KEY, OFF_KEY, offerLive, offerBeat, offOf,
 } from './lib/service-state.js';
 import * as store from './lib/store.js';
+import { readLock } from './lib/data-owner.js';
 import { saveLeft } from './lib/draft-keeper.js';
 import { createProfileSync } from './lib/profile-sync-run.js';
 import { UPDATE_KEYS, staleKeys } from './lib/update.js';
@@ -25,6 +26,14 @@ async function organization() {
   const saved = (await chrome.storage.local.get(ORG_KEY))[ORG_KEY] ?? null;
   return storedOrgSettings(saved, { insecure: INSECURE }) || (CONFIG.org ? storedOrgSettings({ ...CONFIG.org, source: { kind: 'build' } }, { insecure: INSECURE }) : null);
 }
+
+// Another person is signed in to Talentia (1.100, lib/data-owner.js): the data kept here is not theirs, so nothing of it is
+// counted, said, synced or handed over, until its owner is back or they start with theirs. The demo's data is never locked.
+async function lockedNow() {
+  if (!(await readLock().catch(() => null))) return false;
+  return (await organization().catch(() => null))?.demo !== true;
+}
+const unlessLocked = async (work) => ((await lockedNow()) ? null : work());
 
 // PO Boost's own requests to Talentia and VDoc, as the application's pages send them (lib/net-rules.js), for the
 // organization's addresses; none before the setup or in the demo (nothing is sent anywhere).
@@ -111,7 +120,9 @@ function followBadge() {
 
 async function showBadge() {
   const org = await organization().catch(() => null);
-  const own = !!org && !org.demo;
+  const locked = await lockedNow();
+  if (locked) chrome.notifications?.clear(NOTIFICATION_ID);
+  const own = !!org && !org.demo && !locked;
   const stored = await chrome.storage.local.get([BADGE_KEY, SETTINGS_KEY, REMINDED_KEY]);
   const state = own ? stored[BADGE_KEY] : null;
   const settings = stored[SETTINGS_KEY];
@@ -149,7 +160,7 @@ chrome.alarms.onAlarm.addListener((alarm) => {
 const openDue = (id) => {
   if (id !== NOTIFICATION_ID) return;
   chrome.notifications?.clear(NOTIFICATION_ID);
-  openApp(DUE_HREF);
+  unlessLocked(() => openApp(DUE_HREF));
 };
 let notifying = false;
 function followNotifications() {
@@ -176,7 +187,8 @@ chrome.storage.onChanged.addListener((changes, area) => {
   // again from their link (1.96), leave them.
   const talentiaOf = (v) => `${v?.demo === true} ${v?.talentia?.url || ''}`;
   if (changes[ORG_KEY] && changes[ORG_KEY].oldValue !== undefined && talentiaOf(changes[ORG_KEY].oldValue) !== talentiaOf(changes[ORG_KEY].newValue) && !changes[BADGE_KEY]) chrome.storage.local.remove(BADGE_KEY).catch(() => {});
-  if (changes[BADGE_KEY] || changes[SETTINGS_KEY] || changes[ORG_KEY]) followBadge();
+  if (changes[BADGE_KEY] || changes[SETTINGS_KEY] || changes[ORG_KEY] || changes[store.KEYS.dataLock]) followBadge();
+  if (changes[store.KEYS.dataLock]) followServices();
 });
 
 // ---------- a local copy (1.66, lib/install.js) ----------
@@ -232,6 +244,7 @@ const session = chrome.storage.session;
 async function allowedServices() {
   const org = await organization().catch(() => null);
   const out = [];
+  if (await lockedNow()) return { org, services: out };
   const off = offOf((await chrome.storage.local.get(OFF_KEY).catch(() => ({})))?.[OFF_KEY]);
   for (const s of connectedServices(org)) {
     if (!wantsPage(s) || off.includes(s.id)) continue;
@@ -332,7 +345,7 @@ async function endOffer(requestId, { status, summary }) {
     await session.remove(BUSY_KEY).catch(() => {});
     return last;
   });
-  if (busy && (await offerTab(busy))) await toOfferTab(busy, { kind: 'svc-result', status, summary });
+  if (busy && !(await lockedNow()) && (await offerTab(busy))) await toOfferTab(busy, { kind: 'svc-result', status, summary });
 }
 // PO Boost's tab still works on the offer (1.82): kept; its page told so (`progress`) every 30 s at most.
 async function offerProgress(msg) {
@@ -463,6 +476,13 @@ function confirmedKinds(raw) {
 // From PO Boost's own pages (its tab, its popup): a request handed to PO Boost's tab, an offer's result, the services
 // followed again.
 async function fromExtension(msg) {
+  if (await lockedNow()) {
+    if (msg.kind === 'svc-open') await openApp();
+    else if (msg.kind === 'svc-result') await endOffer(msg.requestId, {});
+    else if (msg.kind === 'svc-follow') await followServices();
+    else return null;
+    return { ok: true };
+  }
   if (msg.kind === 'svc-request') {
     const request = requestOf({ ...msg.request, id: `rq_${messageId()}`, offer: false });
     if (!request) return null;
@@ -499,7 +519,7 @@ async function fromExtension(msg) {
 // browser's own sync (chrome.storage.sync); the account it may require is read with the optional `identity` permission.
 const profileSync = createProfileSync({ insecure: INSECURE, builtIn: CONFIG.org });
 const PROFILE_SYNC_OPS = {
-  on: () => profileSync.turnOn(), off: () => profileSync.turnOff(), now: () => profileSync.run('now'), status: () => profileSync.status(), remove: () => profileSync.removeCopy(),
+  on: () => profileSync.turnOn(), resume: () => profileSync.turnOn({ resume: true }), off: () => profileSync.turnOff(), now: () => profileSync.run('now'), status: () => profileSync.status(), remove: () => profileSync.removeCopy(),
   'link-on': () => profileSync.linkOn(), 'link-off': () => profileSync.linkOff(), check: () => profileSync.check(), dismiss: () => profileSync.putAway(),
   reset: () => profileSync.removeForReset(),
 };
@@ -510,15 +530,19 @@ async function profileSyncAsked(msg) {
   if (msg.op === 'reset') return { result };
   return { result, status: msg.op === 'now' ? await profileSync.status() : result };
 }
-chrome.runtime.onStartup.addListener(() => { profileSync.onStart().catch(() => {}); });
-chrome.alarms.onAlarm.addListener((alarm) => { profileSync.onAlarm(alarm.name).catch(() => {}); });
+const forSync = (work) => unlessLocked(work).catch(() => {});
+chrome.runtime.onStartup.addListener(() => { forSync(() => profileSync.onStart()); });
+chrome.alarms.onAlarm.addListener((alarm) => { forSync(() => profileSync.onAlarm(alarm.name)); });
 chrome.storage.onChanged.addListener((changes, area) => {
-  if (area === 'local') profileSync.onLocalChanged(changes);
-  else if (area === 'sync') profileSync.onSyncChanged(changes).catch(() => {});
-  else if (area === 'managed' && changes.sync) profileSync.onSettingsChanged();
+  if (area === 'local') {
+    forSync(() => profileSync.onLocalChanged(changes));
+    // The owner is back: what other computers synced meanwhile.
+    if (changes[store.KEYS.dataLock]?.oldValue?.locked === true) forSync(() => profileSync.run('soon'));
+  } else if (area === 'sync') forSync(() => profileSync.onSyncChanged(changes));
+  else if (area === 'managed' && changes.sync) forSync(() => profileSync.onSettingsChanged());
 });
-chrome.permissions.onAdded.addListener((added) => { if (added?.permissions?.includes('identity.email')) profileSync.check().catch(() => {}); });
-profileSync.onStart().catch(() => {});
+chrome.permissions.onAdded.addListener((added) => { if (added?.permissions?.includes('identity.email')) forSync(() => profileSync.check()); });
+forSync(() => profileSync.onStart());
 
 // Every message checked: PO Boost's own id, then either a page script on an allowed service's tab (top frame) or one of
 // PO Boost's own pages; anything else is ignored. No other extension or site can send (externally_connectable: none).
@@ -527,8 +551,8 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
   const fromOwnPage = typeof sender.url === 'string' && sender.url.startsWith(EXT_URL);
   let work = null;
   if (fromOwnPage && ['svc-request', 'svc-result', 'svc-progress', 'svc-open', 'svc-follow'].includes(msg.kind)) work = fromExtension(msg);
-  else if (fromOwnPage && msg.kind === 'profile-sync') work = profileSyncAsked(msg);
-  else if (fromOwnPage && msg.kind === 'draft-left') work = saveLeft(store, msg.left);
+  else if (fromOwnPage && msg.kind === 'profile-sync') work = unlessLocked(() => profileSyncAsked(msg));
+  else if (fromOwnPage && msg.kind === 'draft-left') work = saveLeft(store, msg.left, msg.generation);
   else if (!fromOwnPage && ['svc-ready', 'svc-hello', 'svc-offer'].includes(msg.kind) && sender.tab?.id > 0 && sender.frameId === 0 && typeof sender.url === 'string') work = fromPage(msg, sender);
   if (!work) return false;
   work.then((answer) => respond(answer ?? null), () => respond(null));

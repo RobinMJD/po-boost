@@ -1,0 +1,178 @@
+// End-to-end test of the owner of what this browser keeps (1.100, lib/data-owner.js): data of an earlier version is its
+// user's without a word; another person signed in to Talentia, with access to POs or without, gets the locked page alone,
+// in every tab, the popup and on the icon; the owner signed in again finds everything as they left it; "Delete the saved
+// data and start with mine" leaves only the other person's, sync paused. Against the local mock, made-up people and POs.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdir } from 'node:fs/promises';
+import path from 'node:path';
+import { startMockTalentia } from '../../mock-talentia/server.mjs';
+import { mockOrganization } from '../../mock-talentia/organization.mjs';
+import { openPoBoost, until, localDay } from '../helpers/e2e.mjs';
+
+const shots = process.env.E2E_SHOTS;
+const shot = async (page, name) => {
+  if (!shots) return;
+  await mkdir(shots, { recursive: true });
+  await page.screenshot({ path: path.join(shots, `${name}.png`), fullPage: true });
+};
+const ADA = { id: 'JDOE', name: 'DOE John' };
+const BEN = { id: 'BSAMPLE', name: 'SAMPLE Ben' };
+const ADAS = [{ numeroEngagement: '95990', libelle: 'Secret consulting', raisonSocialeTiers: 'SUP-TEST-1', statusEngagement: '2', montantEngage: 12000, montantReception: 0,
+  vdocInvoices: [{ number: 'INV-TEST-1', date: localDay(), amount: 3000, due: localDay() }] }];
+const BENS = [{ numeroEngagement: '95880', libelle: 'Other licences', raisonSocialeTiers: 'SUP-TEST-2', statusEngagement: '2', montantEngage: 700, montantReception: 0 }];
+const OF_ADA = /Secret consulting|95990|SUP-TEST-1|INV-TEST-1|Ask the supplier/;
+
+const id = (page, name) => page.getByTestId(name);
+const connected = (page) => page.waitForFunction(() => document.querySelector('[data-testid="session-pill"]')?.dataset.status === 'connected', null, { timeout: 30000 });
+const stored = (page, key) => page.evaluate(async (k) => (await chrome.storage.local.get(k))[k], key);
+
+async function opened({ more = {} } = {}) {
+  const errors = [];
+  const mock = await startMockTalentia({ port: 0, autoSignedIn: true, orders: ADAS, person: ADA, ...more });
+  const po = await openPoBoost({ name: 'data-owner', build: { base: mock.url, org: mockOrganization(mock.url, { invoices: true }) }, errors }).catch(async (err) => { await mock.close(); throw err; });
+  await po.app.emulateMedia({ reducedMotion: process.env.E2E_MOTION ? 'no-preference' : 'reduce' });
+  const signedInAs = (person, more_ = {}) => {
+    mock.expire('all');
+    mock.setScenario({ person, vdocUser: person === BEN ? 'Ben SAMPLE' : 'John DOE', orders: person === BEN ? BENS : ADAS, autoSignedIn: true, access: true, receptionAccess: true, ...more_ });
+  };
+  return { ...po, mock, errors, signedInAs, close: async () => { await po.close(); await mock.close(); } };
+}
+async function firstUse(app) {
+  await id(app, 'welcome-advanced').click({ timeout: 20000 });
+  await connected(app);
+  await until(async () => !!(await stored(app, 'dataOwner')), { what: 'the owner kept' });
+}
+// The locked page, and nothing of Ada's anywhere in the page.
+async function isLockedPage(page) {
+  await id(page, 'locked-page').waitFor({ timeout: 30000 });
+  assert.doesNotMatch(await page.evaluate(() => document.documentElement.innerText + document.title), OF_ADA);
+  assert.equal(await page.locator('#nav a, #nav button').count(), 0);
+}
+
+test('another person signed in: the locked page alone, everywhere; the owner back finds everything; starting afresh leaves only the other person\'s', { timeout: 240000 }, async () => {
+  const w = await opened();
+  try {
+    const { app, context, extId, mock, signedInAs } = w;
+    await firstUse(app);
+    const url = `chrome-extension://${extId}/app.html`;
+    assert.deepEqual([(await stored(app, 'dataOwner')).userId, (await stored(app, 'dataOwner')).name], ['jdoe', 'DOE John']);
+    await app.evaluate(() => chrome.storage.local.set({ poNotes: { '999001|95990': { text: 'Ask the supplier', at: 1 } } }));
+    await id(app, 'nav-orders').click();
+    await app.locator('tr[data-po="95990"]').waitFor({ timeout: 20000 });
+    await until(async () => !!(await app.evaluate(() => chrome.action.getBadgeText({}))), { what: 'the icon counts', timeout: 30000 });
+    const second = await context.newPage();
+    await second.goto(`${url}#orders`);
+    await second.locator('tr[data-po="95990"]').waitFor({ timeout: 20000 });
+
+    for (const access of [true, false]) {
+      signedInAs(BEN, { access, receptionAccess: access });
+      await app.bringToFront();
+      await app.reload();
+      await isLockedPage(app);
+      // The other tab leaves by itself.
+      await isLockedPage(second);
+      await until(async () => (await id(app, 'locked-page').getAttribute('data-who')) === 'other', { what: 'who is signed in' });
+      assert.match(await id(app, 'locked-who').innerText(), /SAMPLE Ben/);
+      for (const at of ['home', 'orders?po=95990', 'finance', 'invoices', 'budgets', 'settings?tab=data']) {
+        await second.goto('about:blank');
+        await second.goto(`${url}#${at}`);
+        await isLockedPage(second);
+        await second.keyboard.press('ControlOrMeta+k');
+      }
+      await isLockedPage(second);
+      const popup = await context.newPage();
+      await popup.goto(`chrome-extension://${extId}/popup.html`);
+      await popup.getByText('Another person is signed in to Talentia').waitFor();
+      assert.doesNotMatch(await popup.evaluate(() => document.body.innerText), OF_ADA);
+      assert.deepEqual(await popup.locator('a, button').evaluateAll((els) => els.map((e) => e.dataset.testid)), ['pp-talentia', 'pp-app']);
+      await popup.close();
+      await until(async () => (await app.evaluate(() => chrome.action.getBadgeText({}))) === '', { what: 'the icon says nothing' });
+      if (access) {
+        await shot(app, 'locked-en');
+        await id(app, 'lang-fr').click();
+        await app.getByText('Ce navigateur contient').waitFor();
+        await shot(app, 'locked-fr');
+        await id(app, 'lang-en').click();
+      }
+      // Ada again.
+      signedInAs(ADA);
+      await id(app, 'locked-check').click();
+      await connected(app);
+      await connected(second);
+      assert.equal((await stored(app, 'poNotes'))['999001|95990'].text, 'Ask the supplier');
+      await id(app, 'nav-orders').click();
+      await app.locator('tr[data-po="95990"]').waitFor({ timeout: 20000 });
+    }
+
+    // Found out by a tab at work, without a reload.
+    signedInAs(BEN);
+    await id(app, 'orders-refresh').click();
+    await isLockedPage(app);
+    await isLockedPage(second);
+    assert.doesNotMatch(JSON.stringify(await app.evaluate(() => chrome.storage.local.get(null))), /Other licences|95880/, 'nothing of the other person saved with the owner\'s');
+
+    // Refused while a send's outcome is not known.
+    const key = await app.evaluate(async () => (await import('./lib/store.js')).KEYS.receipts);
+    const receipts = await stored(app, key);
+    await app.evaluate(([k, at]) => chrome.storage.local.set({ [k]: [{ id: 'r1', po: '95990', outcome: 'unknown', at }] }), [key, Date.now()]);
+    await id(app, 'locked-fresh').click({ timeout: 20000 });
+    await id(app, 'confirm-ok').click();
+    await app.getByText('Nothing was deleted').waitFor();
+    assert.ok(await stored(app, 'poNotes'));
+    await app.evaluate(([k, v]) => (v === undefined ? chrome.storage.local.remove(k) : chrome.storage.local.set({ [k]: v })), [key, receipts]);
+
+    await id(app, 'locked-fresh').click();
+    await shot(app, 'locked-confirm-en');
+    await id(app, 'confirm-ok').click();
+    await id(app, 'welcome-advanced').click({ timeout: 30000 });
+    await connected(app);
+    const all = await app.evaluate(async () => JSON.stringify([await chrome.storage.local.get(null), await chrome.storage.session.get(null), { ...localStorage }, { ...sessionStorage }]));
+    assert.doesNotMatch(all, OF_ADA);
+    assert.equal((await stored(app, 'dataOwner')).userId, 'bsample');
+    assert.equal((await stored(app, 'profileSync')).paused, true);
+    await id(app, 'nav-orders').click();
+    await app.locator('tr[data-po="95880"]').waitFor({ timeout: 20000 });
+    assert.equal(await app.locator('tr[data-po="95990"]').count(), 0);
+    assert.equal(mock.state.requests.some((r) => /\/vdoc\//.test(r.path) && r.method === 'DELETE'), false);
+    assert.deepEqual(w.errors, []);
+  } finally {
+    await w.close();
+  }
+});
+
+test('data of an earlier version: its user\'s, without a word; the same person expired, offline or without access stays as before', { timeout: 120000 }, async () => {
+  const w = await opened();
+  try {
+    const { app, mock, signedInAs } = w;
+    await firstUse(app);
+    await until(async () => /95990/.test(JSON.stringify(await stored(app, 'listSnapshot') || '')), { what: 'the lists kept' });
+    await app.evaluate(async () => {
+      await chrome.storage.local.set({ poNotes: { '999001|95990': { text: 'Ask the supplier', at: 1 } } });
+      await chrome.storage.local.remove(['dataOwner', 'dataLock']);
+    });
+    await app.reload();
+    await connected(app);
+    await until(async () => (await stored(app, 'dataOwner'))?.userId === 'jdoe', { what: 'the owner known' });
+    assert.equal((await stored(app, 'poNotes'))['999001|95990'].text, 'Ask the supplier');
+    const stays = async (status) => {
+      await app.reload();
+      await app.waitForFunction((s) => document.querySelector('[data-testid="session-pill"]')?.dataset.status === s, status, { timeout: 30000 });
+      assert.equal(await stored(app, 'dataLock'), undefined);
+      await app.goto(`${app.url().split('#')[0]}#orders`);
+      await app.locator('tr[data-po="95990"]').waitFor({ timeout: 20000 });
+    };
+    mock.expire('all');
+    await stays('signed_out');
+    signedInAs({ id: ' jdoe ', name: 'DOE John' });
+    await stays('connected');
+    signedInAs(ADA, { access: false, receptionAccess: false });
+    await app.reload();
+    await app.waitForFunction(() => document.querySelector('[data-testid="session-pill"]')?.dataset.status === 'no_access', null, { timeout: 30000 });
+    assert.equal(await stored(app, 'dataLock'), undefined);
+    assert.equal(await id(app, 'locked-page').count(), 0);
+    assert.deepEqual(w.errors, []);
+  } finally {
+    await w.close();
+  }
+});

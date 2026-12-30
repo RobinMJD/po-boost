@@ -35,10 +35,10 @@ function area(data) {
 
 let loads = 0;
 // The worker started again on its own fake browser: `saved` in local storage, `registered` page scripts, open `tabs`.
-async function startWorker({ saved = {}, registered = [], tabs = [] } = {}) {
+async function startWorker({ saved = {}, registered = [], tabs = [], synced = {} } = {}) {
   const local = structuredClone(saved);
   const session = {};
-  const calls = { query: 0, setPopup: [] };
+  const calls = { query: 0, setPopup: [], badge: [], synced: 0 };
   const events = { onMessage: event(), onActivated: event(), onRemoved: event() };
   let scripts = registered;
   globalThis.chrome = {
@@ -46,8 +46,8 @@ async function startWorker({ saved = {}, registered = [], tabs = [] } = {}) {
       id: ID, getURL: (path) => `chrome-extension://${ID}/${path}`, getManifest: () => ({ version: '1.100.0' }), getContexts: async () => [], sendMessage: async () => {},
       onMessage: events.onMessage, onInstalled: event(), onStartup: event(), onUpdateAvailable: event(), reload: () => {},
     },
-    storage: { local: area(local), session: area(session), sync: area({}), managed: { get: async () => ({}) }, onChanged: event() },
-    action: { onClicked: event(), setPopup: async (p) => { calls.setPopup.push(p); }, setTitle: async () => {}, setBadgeText: async () => {}, setIcon: async () => {} },
+    storage: { local: area(local), session: area(session), sync: { ...area(synced), get: async (keys) => { calls.synced += 1; return area(synced).get(keys); } }, managed: { get: async () => ({}) }, onChanged: event() },
+    action: { onClicked: event(), setPopup: async (p) => { calls.setPopup.push(p); }, setTitle: async () => {}, setBadgeText: async ({ text }) => { calls.badge.push(text); }, setBadgeBackgroundColor: async () => {}, setBadgeTextColor: async () => {}, setIcon: async () => {} },
     tabs: {
       onUpdated: event(), onActivated: events.onActivated, onRemoved: events.onRemoved, query: async () => { calls.query += 1; return tabs; },
       get: async (id) => tabs.find((t) => t.id === id), create: async () => ({ id: 500 }), update: async () => {}, sendMessage: async () => {},
@@ -59,7 +59,7 @@ async function startWorker({ saved = {}, registered = [], tabs = [] } = {}) {
       unregisterContentScripts: async ({ ids }) => { scripts = scripts.filter((s) => !ids.includes(s.id)); },
     },
     permissions: { contains: async () => true, onAdded: event(), onRemoved: event() },
-    alarms: { create: async () => {}, clear: async () => {}, onAlarm: event() },
+    alarms: { get: async () => undefined, create: async () => {}, clear: async () => {}, onAlarm: event() },
     declarativeNetRequest: { updateDynamicRules: async () => {} },
     management: { getSelf: async () => ({ installType: 'normal' }) },
     i18n: { getMessage: () => 'PO Boost' },
@@ -71,7 +71,10 @@ async function startWorker({ saved = {}, registered = [], tabs = [] } = {}) {
     const sender = { id: ID, url: `${ORIGIN}/months`, tab: { id: tabId }, frameId: 0 };
     if (!events.onMessage.fns[0](msg, sender, resolve)) resolve(undefined);
   });
-  return { local, session, calls, events, fromTab };
+  const fromApp = (msg) => new Promise((resolve) => {
+    if (!events.onMessage.fns[0](msg, { id: ID, url: `chrome-extension://${ID}/app.html` }, resolve)) resolve(undefined);
+  });
+  return { local, session, calls, events, fromTab, fromApp };
 }
 async function settle() {
   for (let i = 0; i < 100; i += 1) await later();
@@ -102,5 +105,30 @@ describe('the worker and a service\'s tabs', () => {
     // The page script of a service no longer there: its tabs' popup cleared once.
     const removed = await startWorker({ tabs, registered: [{ id: 'svc-example-tracker', matches: [`${ORIGIN}/*`] }] });
     assert.deepEqual(removed.calls.setPopup, [{ tabId: 1, popup: '' }, { tabId: 2, popup: '' }]);
+  });
+});
+
+describe('the worker while another person is signed in to Talentia (1.100)', () => {
+  const badge = { v: 1, at: Date.now(), company: '999001', receipts: 3, approvals: 0, soon: 10, month: '2026-12', deadline: '2026-12-15', texts: { title: 'PO Boost', open: 'Open', asOf: '', notify: '', notifyTitle: '' } };
+  const saved = (locked) => ({ [ORG_KEY]: org, badgeState: badge, profileSync: { v: 2, on: true, choice: true, deviceId: 'd1' }, dataOwner: { origin: 'https://acme.finance.talentiacloud.com', userId: 'ada' }, dataLock: { generation: 'g1', locked } });
+
+  it('counts nothing on the icon, serves no companion and syncs nothing; the draft being typed is still saved', async () => {
+    const start = async (locked) => {
+      const w = await startWorker({ saved: saved(locked) });
+      globalThis.chrome.storage.onChanged.fire({ dataLock: { newValue: { locked } } }, 'local');
+      await settle();
+      return w;
+    };
+    const own = await start(false);
+    assert.equal(own.calls.badge.at(-1), '3');
+    assert.ok(own.calls.synced > 0);
+    const w = await start(true);
+    assert.equal(w.calls.badge.at(-1), '');
+    assert.equal(await w.fromTab(1, hello(1)), null);
+    assert.equal(await w.fromApp({ kind: 'svc-request', request: { service: 'example-tracker', action: 'reviewPlan' } }), null);
+    for (const op of ['now', 'on', 'status']) assert.equal(await w.fromApp({ kind: 'profile-sync', op }), null);
+    assert.deepEqual([w.session[TABS_KEY], w.calls.synced], [undefined, 0]);
+    await w.fromApp({ kind: 'draft-left', left: { draft: { id: 'd_1', updatedAt: 2 }, seen: null, typed: true, spare: 'd_2' }, generation: null });
+    assert.ok(w.local.drafts.d_1);
   });
 });
