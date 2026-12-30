@@ -845,7 +845,27 @@ test('a purchase order with two lines: add a line, review both and send', async 
   await app.getByTestId('description').fill('TEST-006 - two lines');
   await app.getByTestId('realizationDate').fill(localDay());
   await pick(app, 'department', 'entity', 'TEST-ENTITY');
+  // The line lists take their time to open: said above the lines, its animation still while the list open shows its own.
+  await app.evaluate(() => {
+    const { service } = window.__poBoost;
+    const opens = service.ensureLineLookups;
+    const held = new Promise((resolve) => { window.__openLines = resolve; });
+    service.ensureLineLookups = async (...args) => { await held; delete service.ensureLineLookups; return opens.apply(service, args); };
+  });
   await pick(app, 'nature', '', 'AUTRE');
+  const moving = () => app.evaluate(() => document.getAnimations()
+    .filter((a) => a.effect.target?.matches('.spinner') && a.effect.target.checkVisibility())
+    .map((a) => a.effect.target.closest('[data-testid]').dataset.testid));
+  const note = app.getByTestId('line-lookups-note');
+  await note.getByText(/Loading line lists/).waitFor();
+  assert.deepEqual(await moving(), ['line-lookups-note']);
+  await app.getByTestId('category-input').click();
+  await app.locator('[data-testid="category-list"] .spinner').waitFor();
+  assert.deepEqual([await moving(), await note.locator('.spinner').isVisible()], [['category-list'], true]);
+  await app.keyboard.press('Escape');
+  assert.deepEqual(await moving(), ['line-lookups-note']);
+  await app.evaluate(() => window.__openLines());
+  await note.getByText(/Loading line lists/).waitFor({ state: 'detached' });
   await pick(app, 'category', 'honor', 'HONORAIRE');
   await pick(app, 'subcategory', '', 'HONO_IT');
   await pick(app, 'item', '', 'TEST-CATEGORY');

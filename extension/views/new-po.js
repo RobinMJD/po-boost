@@ -681,7 +681,7 @@ export function renderNewPo(ctx, root) {
 
   function renderLineNote() {
     clear(lineNote);
-    if (lineState.status === 'loading') lineNote.append(h('div', { class: 'banner info' }, h('span', { class: 'spinner' }), h('div', { class: 'grow' }, t('np.lineLookupsLoading'))));
+    if (lineState.status === 'loading') lineNote.append(h('div', { class: 'banner info np-lines-wait' }, h('span', { class: 'spinner' }), h('div', { class: 'grow' }, t('np.lineLookupsLoading'))));
     if (lineState.status === 'unavailable') lineNote.append(h('div', { class: 'banner warn' }, icon('info'), h('div', { class: 'grow' }, t('np.lineLookupsUnavailable', { nature: draft.nature?.code || '' }))));
   }
 

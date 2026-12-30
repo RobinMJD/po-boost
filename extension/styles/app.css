@@ -250,6 +250,8 @@ html[data-session]:not([data-session="connected"]) .combo-msg .spinner { animati
    the sign-in banners above it stay still. */
 body:has(.pp) .pill.busy .dot { animation: none; }
 body:has(.pp) .signin-help .spinner { display: none; }
+/* A new PO's line lists being opened, said above the lines: a list open and searching shows the wait. */
+.np-grid:has(.lp:popover-open .spinner) .np-lines-wait .spinner { animation: none; }
 /* Behind a dialog, the page stands still: the dialog's own wait is the one shown. Each endless animation is named, never
    `*`: that rule was checked on every element at each change of the page (1.98; dev/tests/unit/hygiene.test.mjs). */
 body:has(> .modal-backdrop) .app :is(.pill.busy .dot, .spinner, .tl-pulse, .data-wait .icon, .skeleton),
