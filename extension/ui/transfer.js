@@ -715,6 +715,7 @@ function importDialog(ctx, plan, { fileName, access }) {
           added = out.added;
           return out.updates;
         });
+        if (added.choices) await keepPage(ctx, added.choices.page);
       } catch (err) {
         for (const b of boxes) b.disabled = false;
         m.setDismissible(true);
@@ -724,7 +725,6 @@ function importDialog(ctx, plan, { fileName, access }) {
       }
       const { settings, layers, records } = access || {};
       result = { added, language: added.language, access: chosen.access ? { settings, layers, records } : null, found: access?.state ?? null };
-      if (added.choices) keepPage(ctx, added.choices.page);
       m.close();
       // Saved with the rest: only shown here.
       if (added.language) ctx.showLanguage(added.language);

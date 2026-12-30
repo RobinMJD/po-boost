@@ -8,6 +8,7 @@ import { toast, confirmDialog, busyClick, toClipboard } from '../ui/components.j
 import { exportBackupDialog, fileChooser, importFromFile } from '../ui/transfer.js';
 import { t, tn, getLanguage, errorText } from '../lib/i18n.js';
 import { buildBackup, exportFileName } from '../lib/backup.js';
+import { letNotifyGo } from '../ui/notify.js';
 import * as store from '../lib/store.js';
 import { TalentiaClient } from '../lib/talentia/client.js';
 import { EngdeSession } from '../lib/talentia/engde.js';
@@ -275,7 +276,7 @@ export function renderSettings(ctx, root) {
   const notify = { permissions: [...NOTIFY_PERMISSION.permissions] };
   let notifyGranted = ctx.demo ? true : null;
   let notifyRefused = false;
-  const letNotifyGo = () => (!ctx.demo && chrome.permissions?.remove ? chrome.permissions.remove(notify).then(() => { notifyGranted = false; }, () => {}) : Promise.resolve());
+  const letGo = () => (!ctx.demo && chrome.permissions?.remove ? letNotifyGo().then((gone) => { if (gone) notifyGranted = false; }, () => {}) : Promise.resolve());
   const checkNotify = () => (ctx.demo ? Promise.resolve() : (chrome.permissions?.contains ? chrome.permissions.contains(notify) : Promise.resolve(false))
     .then((ok) => { notifyGranted = ok === true; drawIconCard(); }, () => {}));
   const reminderBox = h('label', { class: 'pref-check' },
@@ -293,7 +294,7 @@ export function renderSettings(ctx, root) {
           }
         }
         await ctx.saveSettings((s) => ({ receiptReminder: { ...reminderOf(s), on } }));
-        if (!on) await letNotifyGo();
+        if (!on) await letGo();
         toast(t('st.saved'));
       }),
     }),
@@ -592,7 +593,7 @@ export function renderSettings(ctx, root) {
         });
         // The reminder off: its permission let go.
         notifyRefused = false;
-        await letNotifyGo();
+        await letGo();
       }),
     finance: resetButton('finance', () => {
       const f = financeOf(ctx.settings);
@@ -1069,7 +1070,7 @@ export function renderSettings(ctx, root) {
     // Every site not needed is given back: after a reset, all of them; after the demo's, the user's own stay (1.64.1).
     await letGoUnused();
     // Nor the reminder's permission to notify (1.66): its setting is gone (the demo's: the user's own stays).
-    await letNotifyGo();
+    await letGo();
     if (linkLeft) await confirmDialog({ title: t('st.linkLeftTitle'), text: t('st.linkLeft'), cancelLabel: null });
     ctx.draft = null; // nothing of it left to save as the page goes
     location.reload();

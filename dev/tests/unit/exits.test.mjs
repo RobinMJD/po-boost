@@ -14,10 +14,11 @@ globalThis.navigator.clipboard = { writeText: async () => { out.push('clipboard'
 globalThis.chrome = {
   storage: { local: { get: async (keys) => structuredClone(Object.fromEntries([keys].flat().filter((k) => k in data).map((k) => [k, data[k]]))), set: async (values) => { Object.assign(data, values); } } },
   tabs: { create: async () => { out.push('tab'); return { id: 1 }; } },
-  permissions: { contains: () => permission },
+  permissions: { contains: () => permission, remove: async () => { out.push('permission'); return true; } },
   notifications: { create: async () => { out.push('notification'); } },
   runtime: { getURL: (path) => path },
 };
+globalThis.localStorage = { getItem: () => null, setItem: () => { out.push('choice'); }, removeItem() {} };
 URL.createObjectURL = () => 'blob:sample';
 URL.revokeObjectURL = () => {};
 const store = await import('../../../extension/lib/store.js');
@@ -25,7 +26,8 @@ const { downloadBlob } = await import('../../../extension/ui/exports.js');
 const { showInTab } = await import('../../../extension/ui/attachments.js');
 const { openExternal } = await import('../../../extension/ui/open.js');
 const { toClipboard } = await import('../../../extension/ui/components.js');
-const { notifyAway } = await import('../../../extension/ui/notify.js');
+const { notifyAway, letNotifyGo } = await import('../../../extension/ui/notify.js');
+const { keepPage, keepPace } = await import('../../../extension/ui/page-choices.js');
 
 beforeEach(async () => {
   data = {};
@@ -34,6 +36,7 @@ beforeEach(async () => {
   await store.adoptGeneration();
 });
 
+let count = 0; // another value each time: the same one is not written again
 describe('what leaves PO Boost once another person is signed in', () => {
   // `refused`: whether its caller is told, not to say that it is done.
   for (const [what, run, refused] of [
@@ -42,6 +45,8 @@ describe('what leaves PO Boost once another person is signed in', () => {
     ['tab', () => openExternal('https://vdoc.example.com/sample'), false],
     ['clipboard', () => toClipboard((clip) => clip.writeText('x')), true],
     ['notification', () => notifyAway('sample', 'x'), false],
+    ['choice', () => keepPage(null, { choices: { 'orders.period': `sample ${count += 1}` } }), true],
+    ['choice', () => keepPace('sample.pace', count += 1), true],
   ]) {
     it(`${what}: ${String(run).match(/=> (\w+)/)[1]}`, async (test) => {
       test.mock.timers.enable({ apis: ['setTimeout'] });
@@ -66,4 +71,17 @@ describe('what leaves PO Boost once another person is signed in', () => {
       assert.deepEqual(out, []);
     });
   }
+});
+
+it('the permission to notify is let go with the reminder off, never once another person turned theirs on', async () => {
+  await letNotifyGo();
+  assert.deepEqual(out, ['permission']);
+  out = [];
+  let going;
+  await store.alone(async (area) => {
+    going = letNotifyGo();
+    await area.set({ dataGeneration: 'theirs', settings: { receiptReminder: { on: true } } });
+  });
+  assert.equal(await going, false);
+  assert.deepEqual(out, []);
 });

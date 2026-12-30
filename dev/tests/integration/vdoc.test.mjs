@@ -667,6 +667,13 @@ describe('VdocService', () => {
         assert.equal(sqlReads(from), 1, why);
         await until(() => session.all()[KEY]?.owner === 'ada');
       }
+      // This page still Ada's, the data Bob's since: his copy stays.
+      const w = await open();
+      const his = { owner: 'bob', data: 'g2', lock: null, value: { rows: [] } };
+      await w.local.set({ dataGeneration: 'g2' });
+      await w.session.set({ [KEY]: his });
+      assert.equal(await keptCopy(KEY, 'ada'), null);
+      assert.deepEqual(w.session.all()[KEY], his);
       // Read for Ada, ending while start fresh runs, then after it.
       for (const when of ['during', 'after']) {
         const w = await open();

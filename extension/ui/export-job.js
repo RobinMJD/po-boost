@@ -10,7 +10,8 @@ import { todayIso } from '../lib/format.js';
 import * as store from '../lib/store.js';
 import { collectSnapshot, snapshotProblems, snapshotItems, exportCompanies, exportCompaniesFrom, exportOrders, exportEstimate, exportBreakdown, exportSummary, keptReadOf, scopedPick, PACE_MS, SNAPSHOT_LIMITS, EXPORT_SCHEMA } from '../lib/companion-snapshot.js';
 import { exportCacheOf, withExportReads } from '../lib/export-cache.js';
-import { remember, recall } from '../lib/prefs-memory.js';
+import { recall } from '../lib/prefs-memory.js';
+import { keepPace } from './page-choices.js';
 import { exportFileName, toJsonText } from '../lib/backup.js';
 import { ownersOf } from '../lib/owner.js';
 import { notifyAway } from './notify.js';
@@ -219,14 +220,14 @@ async function run(ctx, j) {
         j.onProgress?.(p);
       },
     });
+    // The pace said next time: only from enough POs read for it to mean something.
+    const readNow = j.progress?.read || 0;
+    if (readNow >= 3) await keepPace(PACE_KEY, (Date.now() - began) / readNow).catch(() => {});
     // Another person signed in while the last PO was read (1.100): made for its owner, so for nobody now.
     if (!(await store.stillOurs())) throw stopped();
   } catch (err) {
     return failed(ctx, j, err);
   }
-  const readNow = j.progress?.read || 0;
-  // The pace said next time: only from enough POs read for it to mean something.
-  if (readNow >= 3) remember(PACE_KEY, Math.round((Date.now() - began) / readNow));
   const textOut = toJsonText(doc);
   if (snapshotProblems(doc).length || new TextEncoder().encode(textOut).length > SNAPSHOT_LIMITS.bytes) {
     return failed(ctx, j, null, t('cx.tooLarge', { items: snapshotItems(doc), max: SNAPSHOT_LIMITS.items }));

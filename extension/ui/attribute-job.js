@@ -5,7 +5,8 @@
 import { h, icon } from './dom.js';
 import { openModal, toast } from './components.js';
 import { t, tn, errorText } from '../lib/i18n.js';
-import { remember, recall } from '../lib/prefs-memory.js';
+import { recall } from '../lib/prefs-memory.js';
+import { keepPace } from './page-choices.js';
 import { notifyAway } from './notify.js';
 
 // The pace measured (ms per PO): the next estimate.
@@ -75,7 +76,7 @@ function stop(ctx, j) {
 }
 function end(ctx, j, text, tone) {
   // The pace said next time: only from enough POs for it to mean something.
-  if (j.done >= 3) remember(PACE_KEYS[j.kind], Math.round((Date.now() - j.began) / j.done));
+  if (j.done >= 3) keepPace(PACE_KEYS[j.kind], (Date.now() - j.began) / j.done).catch(() => {});
   j.over = true;
   j.ended = { text, tone };
   if (job === j) job = null;

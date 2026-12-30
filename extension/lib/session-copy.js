@@ -15,11 +15,20 @@ export async function keepCopy(key, value, owner) {
   await store.whileOurs(() => session().set({ [key]: { owner: who, data: from.data, lock: from.lock, value } }), from);
 }
 
+// Read, and a copy of no use removed, in one step too: a page of earlier data never removes the copy of who came after.
 export async function keptCopy(key, owner) {
-  const copy = (await session().get(key))[key];
-  if (copy === undefined) return null;
   const from = store.adoptedMark();
-  if (from && personId(owner) && copy?.owner === personId(owner) && copy.data === from.data && copy.lock === from.lock && await store.stillOurs(from)) return copy.value ?? null;
-  await session().remove(key);
-  return null;
+  const who = personId(owner);
+  try {
+    return await store.whileOurs(async () => {
+      const copy = (await session().get(key))[key];
+      if (copy === undefined) return null;
+      if (from && who && copy?.owner === who && copy.data === from.data && copy.lock === from.lock) return copy.value ?? null;
+      await session().remove(key);
+      return null;
+    }, from);
+  } catch (err) {
+    if (err instanceof store.StaleDataError) return null;
+    throw err;
+  }
 }

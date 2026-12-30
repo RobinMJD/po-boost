@@ -3,6 +3,7 @@
 // is being set up, with no app yet.
 import { MASK_KEY } from './money-mask.js';
 import { allPrefs, remember } from '../lib/prefs-memory.js';
+import { whileOurs } from '../lib/store.js';
 
 export const SIDEBAR_KEY = 'poBoost.sidebar';
 
@@ -26,8 +27,10 @@ export const pageNow = (ctx) => ({
   choices: allPrefs(),
 });
 
+// Kept once something was waited for: with the check that the data is still this page's (1.100, lib/store.js whileOurs),
+// as this page would write back the choices of deleted data. Not so: StaleDataError, nothing kept.
 // `page`: what an import adds (planChoices().page).
-export function keepPage(ctx, { hideAmounts = false, menu = null, choices = {} }) {
+export const keepPage = (ctx, { hideAmounts = false, menu = null, choices = {} }) => whileOurs(() => {
   for (const [key, value] of Object.entries(choices)) remember(key, value);
   if (hideAmounts) {
     if (ctx?.moneyMask) ctx.moneyMask.set(true);
@@ -37,4 +40,6 @@ export function keepPage(ctx, { hideAmounts = false, menu = null, choices = {} }
     if (ctx?.setMenu) ctx.setMenu(menu === 'collapsed');
     else keep(SIDEBAR_KEY, menu);
   }
-}
+});
+// The pace a long job measured (ms per PO), for its next estimate.
+export const keepPace = (key, ms) => whileOurs(() => remember(key, Math.round(ms)));
