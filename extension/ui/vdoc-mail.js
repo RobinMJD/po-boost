@@ -5,7 +5,7 @@ import { h, icon, debounce } from './dom.js';
 import { openModal, busyClick, copyText, linkButton, toast } from './components.js';
 import { otherUserButtons } from './approval.js';
 import { connectVdoc, openPoPdf } from './po-pdf.js';
-import { lifeOf, mailOffered, vdocActionUrl } from './lifecycle.js';
+import { lifeOf, mailOffered, timeOf, vdocActionUrl } from './lifecycle.js';
 import { t, tn, errorText, getLanguage } from '../lib/i18n.js';
 import { vdocMailSettings } from '../lib/vdoc/settings.js';
 import { contactId, textOf } from '../lib/vdoc/mail.js';
@@ -167,7 +167,7 @@ export function openMailDialog(ctx, order, { view = false } = {}) {
   }
 
   function showUncertain(res) {
-    const time = res.until ? new Date(res.until).toLocaleTimeString(getLanguage(), { hour: '2-digit', minute: '2-digit' }) : '';
+    const time = res.until ? timeOf(res.until) : '';
     show('uncertain', [
       banner('warn', t('ms.uncertain'), 'mail-problem'),
       h('p', null, t('ms.uncertainHow')),
