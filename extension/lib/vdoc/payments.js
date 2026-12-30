@@ -149,34 +149,41 @@ export function mergePayments(saved, rows, at, table, { partial = false } = {}) 
 
 // The rows of a year read before that this read did not give again, each with when it was last read. A row read now that
 // is new for its invoice replaces the one old row it matches by amount or due date (a correction). When which it
-// replaces can't be told, the invoice is kept as read now: never both versions. An invoice is its number, PO, company
-// and kind; VDoc's link tells two of them apart only when both reads give one.
+// replaces can't be told, the invoice is kept as read now: never both versions. Of one PO, company and kind, two rows
+// with VDoc's same link are one invoice, whatever its number (it may be corrected); with two links, two invoices; when
+// one of them has no link, its number tells.
 function notGiven(year, rows) {
-  const invoice = (r) => JSON.stringify([r.number || r.path, r.po, r.entity || '', isCredit(r)]);
-  const sameLink = (a, b) => !a.path || !b.path || a.path === b.path;
-  const now = new Map();
-  for (const r of rows) now.set(invoice(r), [...(now.get(invoice(r)) || []), r]);
-  const before = new Map();
-  for (const r of year?.rows || []) before.set(invoice(r), [...(before.get(invoice(r)) || []), r]);
-  return [...before].flatMap(([key, old]) => {
-    const fresh = [...(now.get(key) || [])];
-    let left = [...old];
-    // Given again as it was, one for one: the same link first.
-    for (const match of [(r, x) => r.path === x.path, sameLink]) {
-      left = left.filter((r) => {
-        const i = fresh.findIndex((x) => x.amount === r.amount && x.due === r.due && match(r, x));
-        if (i >= 0) fresh.splice(i, 1);
-        return i < 0;
-      });
+  const old = year?.rows || [];
+  const key = (r, link) => JSON.stringify([link, link ? r.path : r.number || r.path, r.po, r.entity || '', isCredit(r)]);
+  const index = (list) => {
+    const by = new Map();
+    const add = (k, r) => (by.has(k) ? by.get(k).push(r) : by.set(k, [r]));
+    for (const r of list) {
+      if (r.path) add(key(r, true), r);
+      add(key(r, false), r);
     }
-    for (const x of [...fresh]) {
-      const like = left.filter((r) => sameLink(r, x) && (r.amount === x.amount || r.due === x.due));
-      if (like.length !== 1) continue;
-      left.splice(left.indexOf(like[0]), 1);
-      fresh.splice(fresh.indexOf(x), 1);
+    return by;
+  };
+  const sameLink = (by, r) => (r.path && by.get(key(r, true))) || [];
+  const sameNumber = (by, r) => (by.get(key(r, false)) || []).filter((x) => !x.path || !r.path);
+  const now = index(rows);
+  const before = index(old);
+  const left = new Set(old);
+  const fresh = new Set(rows);
+  // Given again as it was, one for one: the same link first, then those without one alike.
+  for (const same of [sameLink, (by, r) => sameNumber(by, r).filter((x) => x.path === r.path), sameNumber]) {
+    for (const r of left) {
+      const x = same(now, r).find((y) => fresh.has(y) && y.amount === r.amount && y.due === r.due);
+      if (x) { left.delete(r); fresh.delete(x); }
     }
-    return left.filter((r) => !fresh.some((x) => sameLink(r, x)));
-  }).map((r) => ({ ...r, at: r.at ?? year.at }));
+  }
+  for (const x of fresh) {
+    const linked = sameLink(before, x).filter((r) => left.has(r));
+    const like = (linked.length ? linked : sameNumber(before, x)).filter((r) => left.has(r) && (r.amount === x.amount || r.due === x.due));
+    if (like.length === 1) { left.delete(like[0]); fresh.delete(x); }
+  }
+  return [...left].filter((r) => ![...sameLink(now, r), ...sameNumber(now, r)].some((x) => fresh.has(x)))
+    .map((r) => ({ ...r, at: r.at ?? year.at }));
 }
 
 // The kept invoices, each with when it was last read (`readAt`) and `stale` when the last read did not have it.

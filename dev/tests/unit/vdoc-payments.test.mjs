@@ -98,6 +98,14 @@ describe("VDoc's invoice payments", () => {
     assert.deepEqual(after([at('', { amount: 50 }), at('', { amount: 70, due: '2026-05-10' })], [at('/vdoc/a', { amount: 55 })]).map((r) => r[1]), [55, 70]);
     assert.deepEqual(after([at('/vdoc/a'), at('/vdoc/b', { amount: 200 })], [at('')]).map((r) => [r[1], r[3]]), [[100, false], [200, true]]);
     assert.deepEqual(after([at('/vdoc/a')], [at('/vdoc/b', { amount: 120 })]).map((r) => [r[1], r[3]]), [[100, true], [120, false]]);
+    // The same link is the same invoice, whatever its number: corrected, its number too, it counts once.
+    const said = (before, now) => after(before, now).map((r) => [r[1], r[3]]);
+    assert.deepEqual(said([at('/vdoc/a')], [at('/vdoc/a', { number: 'INV-1B', amount: 120 })]), [[120, false]]);
+    assert.deepEqual(said([at('/vdoc/a')], [at('/vdoc/a', { number: 'INV-1B', amount: 120, due: '2026-06-10' })]), [[120, false]]);
+    // Split over two budget lines, one of them given again under the new number: the other stays.
+    assert.deepEqual(said([at('/vdoc/a', { amount: 60 }), at('/vdoc/a', { amount: 40 })], [at('/vdoc/a', { number: 'INV-1B', amount: 60 })]), [[60, false], [40, true]]);
+    // The link goes before the number: an invoice that took another one's old number does not replace it.
+    assert.deepEqual(said([at('/vdoc/a'), at('/vdoc/b', { number: 'INV-2', amount: 200 })], [at('/vdoc/a', { number: 'INV-2', amount: 120 })]), [[120, false], [200, true]]);
   });
 
   it('takes a negative amount, or a type the settings name, as a credit note: subtracted and never due', () => {
