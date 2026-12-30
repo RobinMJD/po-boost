@@ -462,9 +462,9 @@ export class VdocService extends EventTarget {
   async restoreGroup(label, answer, first) {
     const back = async (page, options, previous) => {
       const link = vdocGroupSwitch(page, label, options);
-      // The switched answer holds no form: the one of the page it came from, which VDoc's page keeps too. The NID says
-      // which form it is; the TID is only a counter that goes up at each post.
-      if (!link || !(link.fields || link.nid === previous?.nid)) return false;
+      // At once, only on the same screen: the NID says which one, the TID is only a counter that goes up at each post.
+      // The switched answer holds no form, usually: then the one of the page it came from, which VDoc's page keeps too.
+      if (!link || (previous ? link.nid !== previous.nid : !link.fields)) return false;
       try {
         return shownGroup(parseVdocOrderList(await this.showGroup(link, previous?.fields), { fragment: true })) === label;
       } catch (err) {
