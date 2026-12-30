@@ -4185,6 +4185,8 @@ test('instant start (1.66): PO Boost opening shows the lists as last read at onc
   await app.getByTestId('orders-refresh').click();
   await app.waitForFunction(() => document.querySelector('[data-testid="talentia-table"] tr[data-po="97521"]')?.dataset.stale !== '1' && !window.__poBoost.service.closedLoading, null, { timeout: 30000 });
   assert.equal(pressed() - before, 1, 'Refresh: read');
+  // The usual lists are read beside the full one: over too before they change below.
+  await app.locator('[data-testid="orders-refresh"][aria-busy="false"]').waitFor({ timeout: 30000 });
   // A PO left the usual lists since: read again as PO Boost connects.
   await mock.setScenario({ orders: [
     { numeroEngagement: '97521', libelle: 'Licences - received in full, kept', statusEngagement: '3', valueSatut: 'Réceptionné', montantEngage: 1200, montantReception: 1200,
