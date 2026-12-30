@@ -177,7 +177,7 @@ export class VdocMail {
       return { screen, doc };
     }
     if (!screen?.prepare) throw stop('unexpected');
-    const answer = await this.post(screen, { wid: screen.prepare }, 'VDoc e-mail step', PREPARE_MS);
+    const answer = await this.post(screen, { wid: screen.prepare }, 'VDoc e-mail step', PREPARE_MS, check);
     const next = parseVdocDocument(mailScreens(answer));
     this.verifyPage(next, po, company);
     check();
@@ -196,7 +196,7 @@ export class VdocMail {
   async choose(po, company, screen, contact, check) {
     const { textName, keyName } = screen.mail.contact;
     check();
-    const answer = await this.post(screen, { values: { [textName]: contact.raw, [keyName]: contact.key } }, 'VDoc contact', PREPARE_MS);
+    const answer = await this.post(screen, { values: { [textName]: contact.raw, [keyName]: contact.key } }, 'VDoc contact', PREPARE_MS, check);
     const doc = parseVdocDocument(mailScreens(answer));
     this.verifyPage(doc, po, company);
     check();
@@ -209,8 +209,13 @@ export class VdocMail {
     return { screen: next, doc };
   }
 
-  post(screen, options, label, timeoutMs) {
-    return this.vdoc.answer('/vdoc/navigation', { method: 'POST', form: mailPost(screen, options), ajax: true, accept: XML, timeoutMs, write: true }, label);
+  // Checked again as the post leaves, whatever it waited for: still the same session and data, and the session the owner's.
+  post(screen, options, label, timeoutMs, check) {
+    const beforeSend = () => {
+      check();
+      this.verifyOwner();
+    };
+    return this.vdoc.answer('/vdoc/navigation', { method: 'POST', form: mailPost(screen, options), ajax: true, accept: XML, timeoutMs, write: true, beforeSend }, label);
   }
 
   // Runs `work(check)` in VDoc's turn; a failure says what stands in the way. `own`: what was read is shown only while
@@ -254,7 +259,10 @@ export class VdocMail {
   }
 
   async postSend({ po, company, docId, activity, contact, subject, message, base, files }, who) {
-    const check = () => this.guard(who);
+    const check = () => {
+      this.guard(who);
+      this.verifyOwner();
+    };
     check();
     if (await this.activity(docId, check) !== activity) {
       // A task gone because the e-mail went is said as such.
@@ -276,7 +284,7 @@ export class VdocMail {
     await this.marks.set(docId, marker);
     try {
       check();
-      await this.post(screen, { wid: screen.send, values }, 'VDoc send e-mail', SEND_MS);
+      await this.post(screen, { wid: screen.send, values }, 'VDoc send e-mail', SEND_MS, check);
     } catch (err) {
       // Never left: nothing to remember. Anything else may have sent it.
       if (err?.stop || err?.notSent) {

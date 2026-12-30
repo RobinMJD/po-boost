@@ -306,6 +306,81 @@ test('a send that cannot be told is checked for whoever sent it only: another VD
   await dialog().waitFor({ state: 'detached' });
 });
 
+// The form of PO `n`, with `text` typed, reviewed: one press from being sent.
+async function toConfirm(n, text) {
+  await app.getByTestId('orders-refresh').click();
+  await row(n).getByTestId('lc-next').filter({ hasText: 'Send to supplier' }).click();
+  await stateIs('form');
+  await app.getByTestId('mail-contact').filter({ hasText: 'Sales team' }).click();
+  await app.getByTestId('mail-message').fill(text);
+  await until(async () => !(await app.getByTestId('mail-review').isDisabled()), 'the e-mail can be reviewed');
+  await app.getByTestId('mail-review').click();
+  await stateIs('confirm');
+}
+const kept = (text) => app.evaluate(async (said) => {
+  const drafts = Object.entries(await chrome.storage.session.get()).filter(([key, copy]) => key.startsWith('vdocMailDraft:') && copy.value.message === said);
+  return [drafts.length, Object.keys((await chrome.storage.local.get('vdocMailSends')).vdocMailSends || {}).length];
+}, text);
+
+const closeMail = async () => {
+  await app.getByTestId('mail-close').click();
+  await dialog().waitFor({ state: 'detached' });
+};
+
+// Another tab's "This is me" gives the owner another name in VDoc while a send is being marked in this one: this tab's
+// VDoc session is then somebody else's.
+test('"This is me" pressed in another tab as a send is marked: nothing is sent, no marker stays, the text is kept', async () => {
+  const text = 'My words for 96009.';
+  await mock.setScenario({ orders: [po('96009', 'Made-up clocks')] });
+  await toConfirm('96009', text);
+  const [, before] = await kept(text);
+  const posted = sends();
+
+  await mock.setScenario({ vdocUser: 'Jane ROE' });
+  const other = await app.context().newPage();
+  try {
+    await other.goto(app.url());
+    const thisIsMe = other.getByTestId('vdoc-banner').getByTestId('vdoc-this-is-me');
+    await thisIsMe.waitFor({ timeout: 30000 });
+    await mock.setScenario({ vdocUser: undefined });
+    await app.bringToFront();
+
+    // The marker's write is held: the name the other tab writes waits for it, and is written before the post may leave.
+    await app.evaluate(() => {
+      const { local } = chrome.storage;
+      const set = local.set.bind(local);
+      const go = new Promise((resolve) => { window.__resume = resolve; });
+      local.set = async (values) => {
+        if (values.vdocMailSends) {
+          window.__marking = true;
+          await go;
+          local.set = set;
+        }
+        return set(values);
+      };
+    });
+    await app.getByTestId('mail-send').click();
+    await app.waitForFunction(() => window.__marking);
+    await thisIsMe.evaluate((button) => button.click());
+    await app.waitForFunction(async () => (await navigator.locks.query()).pending.some((l) => l.name === 'po-boost-data' && l.mode === 'exclusive'));
+    await app.evaluate(() => window.__resume());
+
+    await stateIs('other_user');
+    assert.match(await app.getByTestId('mail-problem').innerText(), /Nothing was sent\.[\s\S]*John DOE/);
+    assert.equal(sends(), posted);
+    assert.deepEqual(await kept(text), [1, before]);
+    assert.equal(await app.evaluate(async () => (await chrome.storage.local.get('dataOwner')).dataOwner.vdocName), 'Jane ROE');
+  } finally {
+    await other.close();
+  }
+  // The name is theirs again: the same step, with the text typed.
+  await dialog().getByTestId('vdoc-this-is-me').click();
+  await stateIs('form');
+  assert.equal(await app.getByTestId('mail-message').inputValue(), text);
+  assert.equal(sends(), posted);
+  await closeMail();
+});
+
 // What is read may reach the window when VDoc's session is already another one: checked again as it arrives.
 test('an e-mail read for somebody who is no longer there is not shown, nor taken as settled', async () => {
   const seen = await app.evaluate(async () => {

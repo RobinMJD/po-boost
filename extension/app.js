@@ -103,7 +103,8 @@ const VERSION = chrome.runtime.getManifest().version;
 // The demo (1.64): PO Boost against a copy of Talentia and VDoc built in, with made-up data. Nothing leaves the browser:
 // every request is answered here (lib/demo/engine.js), and its addresses are never opened (lib/demo/guard.js).
 const DEMO = CONFIG.demo ? await (await import('./lib/demo/engine.js')).startDemo({ origin: CONFIG.baseUrl }) : null;
-const gate = DEMO ? null : requestGate();
+let ownerTold = () => {}; // set once whose data this is has been read (VDoc, below)
+const gate = DEMO ? null : requestGate(undefined, (owner) => ownerTold(owner));
 const fetchImpl = DEMO?.fetch || gate.fetch;
 if (DEMO) setDemoAddresses(DEMO.addresses);
 setDemoTexts(!!DEMO);
@@ -1461,6 +1462,7 @@ answerUpdateAsks({
       }
       ownerFrom = store.adoptedMark();
       ownerChanged(await store.get(KEYS.dataOwner, null));
+      ownerTold = ownerChanged;
       ownerKnown();
     }
     // The demo's sample receipt plan (1.69), for its companion: once per demo, for this month's POs.

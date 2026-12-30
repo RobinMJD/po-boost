@@ -142,16 +142,32 @@ export function followGeneration(generation, { page = globalThis.sessionStorage,
 // still read, so that what was sent is recorded for its owner. Once this tab knows of a lock (`shut`), nothing more is asked.
 // What must leave as the page closes (`keepalive`: a receipt page left, engde.js abandonReceipt) can wait for no check.
 // Never called from inside store.alone or store.whileOurs: it would wait for itself.
-export function requestGate(fetchImpl = (...args) => globalThis.fetch(...args)) {
+// A request with its own last check (`beforeSend`, lib/talentia/http.js) has it made in there, right before it starts,
+// after `ownerTold(owner)`: whose data it is as stored now, which another tab may have written since this one was told.
+export function requestGate(fetchImpl = (...args) => globalThis.fetch(...args), ownerTold = null) {
   let shut = false;
   const start = (args) => {
     if (shut) throw new store.StaleDataError();
+    args[1]?.beforeSend?.();
     const answer = fetchImpl(...args);
     answer.catch(() => {}); // awaited below, once out of the lock
     return { answer };
   };
+  const { dataOwner } = store.KEYS;
+  const checked = (args) => {
+    if (!ownerTold || !args[1]?.beforeSend) return store.whileOurs(() => start(args));
+    let owner;
+    return store.whileOurs(() => {
+      ownerTold(owner);
+      return start(args);
+    }, undefined, async (keys) => {
+      const kept = await globalThis.chrome.storage.local.get([...keys, dataOwner]);
+      owner = kept[dataOwner];
+      return kept;
+    });
+  };
   return {
-    fetch: async (...args) => (await (args[1]?.keepalive ? start(args) : store.whileOurs(() => start(args)))).answer,
+    fetch: async (...args) => (await (args[1]?.keepalive ? start(args) : checked(args))).answer,
     shut: () => { shut = true; },
     get isShut() { return shut; },
   };

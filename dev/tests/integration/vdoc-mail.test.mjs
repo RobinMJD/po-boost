@@ -14,6 +14,15 @@ import { setVdocSettings, vdocDocumentPath, vdocListPath } from '../../../extens
 import { mockOrganization } from '../../mock-talentia/organization.mjs';
 import { demoOrders } from '../../../extension/lib/demo/scenario.js';
 
+// The storage the page's own gate reads (lib/data-owner.js requestGate): requests go through it, as in the page.
+let stored = {};
+globalThis.chrome = { storage: { local: {
+  async get(keys) { return structuredClone(Object.fromEntries([keys].flat().filter((k) => k in stored).map((k) => [k, stored[k]]))); },
+  async set(values) { stored = { ...stored, ...structuredClone(values) }; },
+} } };
+const store = await import('../../../extension/lib/store.js');
+const { requestGate } = await import('../../../extension/lib/data-owner.js');
+
 const PO = '96001';
 const atMailStep = { state: VDOC_STATES.mail, step: MAIL_STEP, waitingFor: ['John DOE'] };
 let mock;
@@ -30,6 +39,8 @@ let onPause;
 let offline;
 // Told of each request before it leaves; `rewrite` changes what an answer says, as a VDoc page out of the ordinary.
 let onFetch;
+// The same, before it waits for its turn to leave.
+let onAsk;
 let rewrite;
 // What PO Boost keeps is no longer the same once this changes (data reset, locked, another person's).
 let generation;
@@ -83,6 +94,8 @@ describe('sending the PO e-mail from VDoc', () => {
     owner = { known: true, names: ['DOE John'], vdocName: '' };
     offline = '';
     onFetch = null;
+    onAsk = null;
+    stored = {};
     rewrite = null;
     generation = '';
     const fetchImpl = async (url, init) => {
@@ -93,7 +106,9 @@ describe('sending the PO e-mail from VDoc', () => {
       const text = await res.text();
       return new Response([204, 304].includes(res.status) ? null : rewrite(text, String(url), init), { status: res.status, headers: res.headers });
     };
-    vdoc = new VdocService({ baseUrl: mock.url, owner: () => owner, fetchImpl, known: memoryKnown() });
+    const gate = requestGate(fetchImpl, (kept) => { if (kept) owner = { ...owner, vdocName: kept.vdocName }; });
+    const ask = (url, init) => { onAsk?.(String(url), init); return gate.fetch(url, init); };
+    vdoc = new VdocService({ baseUrl: mock.url, owner: () => owner, fetchImpl: ask, known: memoryKnown() });
     await vdoc.refresh({ poNumbers: [PO] });
     marks = memoryMarks();
     time = 1_000_000;
@@ -292,6 +307,65 @@ describe('sending the PO e-mail from VDoc', () => {
       assert.notEqual(got.status, 'sent');
       assert.equal(got.sent, undefined);
     }
+  });
+
+  // Another tab's "This is me" gives the owner another name in VDoc: this tab's session is then somebody else's.
+  describe('VDoc’s session no longer the owner’s', () => {
+    const renamed = () => { owner = { ...owner, vdocName: 'Jane ROE' }; };
+    // Written alone, as confirmVdocName does, while the request waits: this tab told of it already, or not yet.
+    const whileWaiting = (told) => store.alone(async (area) => {
+      await new Promise((resolve) => { setTimeout(resolve, 5); });
+      if (told) renamed();
+      else await area.set({ [store.KEYS.dataOwner]: { vdocName: 'Jane ROE' } });
+    });
+    const isPost = (init) => init?.method === 'POST';
+
+    it('while the send is marked, or waits to leave: nothing posted, no marker, and why', async () => {
+      const mine = owner;
+      const ready = await load();
+      for (const [what, change] of [['marked', renamed], ['waits, told', () => { whileWaiting(true); }], ['waits, not told yet', () => { whileWaiting(false); }]]) {
+        marks.onSet = (mark) => { if (mark) change(); };
+        const res = await mail.send(draftOf(ready));
+        assert.deepEqual([res.status, res.otherUser?.user], ['other_user', 'John DOE'], what);
+        assert.equal(sendPosts(), 0, what);
+        assert.equal(marks.kept.size, 0, what);
+        owner = mine;
+        stored = {};
+      }
+      marks.onSet = (mark) => { if (mark) owner = { ...mine, known: false, names: [] }; };
+      assert.equal((await mail.send(draftOf(ready))).status, 'unknown_user');
+      assert.deepEqual([sendPosts(), marks.kept.size], [0, 0]);
+      marks.onSet = null;
+      owner = mine;
+      assert.equal((await mail.send(draftOf(ready))).status, 'sent');
+      assert.equal(sendPosts(), 1);
+    });
+
+    it('before the send is marked: refused then already', async () => {
+      const ready = await load();
+      onFetch = (url) => { if (url.includes(vdocListPath())) renamed(); };
+      const posted = allPosts();
+      let marked = 0;
+      marks.onSet = () => { marked += 1; };
+      assert.equal((await mail.send(draftOf(ready))).status, 'other_user');
+      assert.deepEqual([allPosts(), marked], [posted, 0]);
+    });
+
+    it('as the step is opened, or a contact chosen: that post does not leave either', async () => {
+      const mine = owner;
+      for (const [nth, told] of [[1, true], [1, false], [2, true], [2, false]]) {
+        owner = mine;
+        stored = {};
+        order().vdoc = { ...atMailStep };
+        order().vdocMail = undefined;
+        let asked = 0;
+        const before = allPosts();
+        onAsk = (url, init) => { if (isPost(init) && (asked += 1) === nth) whileWaiting(told); };
+        const res = await load();
+        assert.deepEqual([res.status, res.contacts], ['other_user', undefined], `${nth} ${told}`);
+        assert.equal(allPosts() - before, nth - 1, `${nth} ${told}`);
+      }
+    });
   });
 
   it('who or what is kept changing before the post, or while the step is read: nothing posted or shown', async () => {

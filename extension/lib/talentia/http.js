@@ -116,6 +116,8 @@ export async function cappedText(res, max) {
 
 // `onAnswer({ write })`, for each answer read, and before a write is sent: it is refused by throwing there (1.100,
 // lib/talentia/client.js). What must leave as the page closes (`keepalive`) goes at once.
+// A request's own `beforeSend()` is called last, with nothing waited for between it and the fetch: what it throws refuses
+// the request, and is thrown as it is (`notSent`). A `fetchImpl` that waits itself calls it again (lib/data-owner.js requestGate).
 export function createTransport({ baseUrl, fetchImpl, log = () => {}, name = 'Talentia', onAnswer = null }) {
   const origin = new URL(baseUrl).origin;
   const doFetch = fetchImpl || ((...args) => globalThis.fetch(...args));
@@ -124,7 +126,7 @@ export function createTransport({ baseUrl, fetchImpl, log = () => {}, name = 'Ta
     const {
       method = 'GET', query, form, json, multipart, ajax = false, csrf, accept = 'html',
       timeoutMs = 30000, label = path, contentType, credentials = 'include', redirect = method === 'GET' ? 'follow' : 'refuse',
-      write = false, binary = false, keepalive = false, maxBytes = MAX_BINARY_BYTES, maxTextBytes = MAX_TEXT_BYTES, silent = false,
+      write = false, binary = false, keepalive = false, maxBytes = MAX_BINARY_BYTES, maxTextBytes = MAX_TEXT_BYTES, silent = false, beforeSend = null,
     } = opts;
     // Only Talentia's own host, whatever the path (absolute URLs, missing leading slash, server-provided redirects).
     let url;
@@ -161,6 +163,13 @@ export function createTransport({ baseUrl, fetchImpl, log = () => {}, name = 'Ta
         throw err instanceof Error ? Object.assign(err, { notSent: true }) : err;
       }
     }
+    const lastCheck = beforeSend && (() => {
+      try {
+        beforeSend();
+      } catch (err) {
+        throw Object.assign(err, { notSent: true });
+      }
+    });
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), timeoutMs);
     const started = Date.now();
@@ -172,8 +181,9 @@ export function createTransport({ baseUrl, fetchImpl, log = () => {}, name = 'Ta
     let tooLarge = null; // the limit an answer went past
     const fetchRedirect = redirect === 'refuse' ? 'manual' : redirect;
     try {
+      lastCheck?.();
       res = await doFetch(url.toString(), {
-        method, headers, body, credentials, cache: 'no-store', redirect: fetchRedirect, signal: ctrl.signal, ...(keepalive ? { keepalive: true } : {}),
+        method, headers, body, credentials, cache: 'no-store', redirect: fetchRedirect, signal: ctrl.signal, ...(keepalive ? { keepalive: true } : {}), ...(lastCheck ? { beforeSend: lastCheck } : {}),
       });
       // Not followed: the redirect itself is the answer (opaque in browsers, a plain 3xx elsewhere).
       if (fetchRedirect === 'manual' && (res.type === 'opaqueredirect' || (res.status >= 300 && res.status < 400))) {
@@ -197,6 +207,10 @@ export function createTransport({ baseUrl, fetchImpl, log = () => {}, name = 'Ta
         }
       }
     } catch (err) {
+      if (err?.notSent) {
+        log({ level: 'warn', label, method, url: url.pathname, error: 'refused' });
+        throw err;
+      }
       // Never left: the data is no longer this tab's (lib/data-owner.js requestGate).
       if (err?.code === 'stale') {
         log({ level: 'warn', label, method, url: url.pathname, error: 'stale' });
