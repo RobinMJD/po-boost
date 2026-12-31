@@ -50,6 +50,9 @@ const ORDERS = [
 // What the overview compares (fiscal years from January): this one to today, against last year's to the same day.
 const fyFrom = `${now.getFullYear()}-01-01`;
 const lastFrom = `${now.getFullYear() - 1}-01-01`;
+// On its last day a period is whole: the page says "Compared with", not "Compared to date".
+const monthEnds = now.getDate() === lastDayOf(now.getFullYear(), now.getMonth());
+const yearEnds = monthEnds && now.getMonth() === 11;
 const ordered = (from, to, supplier = null) => ORDERS.filter((o) => o.dateEngagement >= from && o.dateEngagement <= to && (!supplier || o.fkFournisseur === supplier))
   .reduce((s, o) => s + o.montantEngage, 0);
 
@@ -131,7 +134,9 @@ test('Finance overview compared with last year: each key figure\'s change, last 
   assert.match(await change.getAttribute('data-tip'), new RegExp(`^Fiscal year ${now.getFullYear() - 1}, .+: €${was.toLocaleString('en-GB')}\\.00$`));
   assert.equal(await app.getByTestId('ov-kpi-change').count(), 6, 'each key figure');
   assert.equal(await app.getByTestId('ov-kpi-received').getByTestId('ov-kpi-change').getAttribute('data-dir'), 'down', 'last year\'s were received in full');
-  assert.match(await app.getByTestId('ov-compare-span').innerText(), /^Compared to date: POs dated until .+, against those dated 01 Jan \d{4} to .+\.$/);
+  assert.match(await app.getByTestId('ov-compare-span').innerText(), yearEnds
+    ? /^Compared with the POs dated 01 Jan \d{4} to 31 Dec \d{4}\.$/
+    : /^Compared to date: POs dated until .+, against those dated 01 Jan \d{4} to .+\.$/);
   // By supplier: NORTHWIND IT up or down on last year, CONTOSO SECURITY new this year.
   const supplierChange = (name) => app.getByTestId('ov-supplier').filter({ hasText: name }).getByTestId('ov-supplier-change');
   assert.equal(await supplierChange('CONTOSO SECURITY').getAttribute('data-dir'), 'new');
@@ -153,7 +158,9 @@ test('Finance overview compared with last year: each key figure\'s change, last 
   await app.getByTestId('lang-fr').click();
   await app.locator('label.ov-compare', { hasText: 'Comparer à l’année précédente' }).waitFor();
   assert.match(await kpi.getByTestId('ov-kpi-change').locator(':scope > span:not(.sr-only, .icon)').innerText(), /^[+\u2212]\d+\s%$/);
-  assert.match(await app.getByTestId('ov-compare-span').innerText(), /^Comparaison à date\u00a0: commandes datées jusqu’au /);
+  assert.match(await app.getByTestId('ov-compare-span').innerText(), yearEnds
+    ? /^Comparaison avec les commandes datées du /
+    : /^Comparaison à date\u00a0: commandes datées jusqu’au /);
   await shot('ov-compare-fr');
   await app.getByTestId('lang-en').click();
   await app.locator('label.ov-compare', { hasText: 'Compare with last year' }).waitFor();
@@ -319,7 +326,7 @@ test('any period: a month, a quarter or some days on the overview, Spend analysi
   await app.getByTestId('ov-compare').check();
   await waitUntil(() => !!document.querySelector('[data-testid="ov-kpi-ordered"] [data-testid="ov-kpi-change"]'));
   assert.equal(await app.getByTestId('ov-kpi-ordered').getByTestId('ov-kpi-change').getAttribute('data-change'), String(Math.round(((15000 - 14000) / 14000) * 10000) / 10000));
-  assert.match(await app.getByTestId('ov-compare-span').innerText(), /^Compared to date: /);
+  assert.match(await app.getByTestId('ov-compare-span').innerText(), monthEnds ? /^Compared with the POs dated 01 / : /^Compared to date: /);
   await app.getByTestId('ov-compare').uncheck();
   // This fiscal quarter.
   await pickFrom(select, 'quarter');
