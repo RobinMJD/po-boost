@@ -141,7 +141,8 @@ test('a wide table fades on the side where there is more', async () => {
   await go('#departments', 'dep-summary');
   const table = app.locator('.ana-card .table-scroll').first();
   await table.waitFor();
-  const cue = () => table.evaluate((e) => ['l', 'r'].map((x) => getComputedStyle(e).getPropertyValue(`--cue-${x}`)));
+  // Rounded: scrolled to its end, the animation can leave a tiny fraction of a pixel.
+  const cue = () => table.evaluate((e) => ['l', 'r'].map((x) => `${Math.round(parseFloat(getComputedStyle(e).getPropertyValue(`--cue-${x}`)))}px`));
   await settled();
   assert.deepEqual(await cue(), ['0px', '32px']);
   await table.evaluate((e) => { e.scrollLeft = 9999; });

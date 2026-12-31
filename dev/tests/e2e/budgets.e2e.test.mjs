@@ -21,7 +21,9 @@ const shot = async (name) => {
   await app.evaluate(() => document.querySelectorAll('.toasts .toast, [data-testid="tooltip"]').forEach((el) => { el.hidden = true; }));
   await app.screenshot({ path: path.join(shots, `${name}.png`) });
 };
-const year = String(new Date().getFullYear());
+// The page's date: late in a fiscal year, so the demo's POs (dated some days or months back) were all ordered in it.
+const day = new Date(2026, 11, 15, 10, 0, 0);
+const year = String(day.getFullYear());
 const waitUntil = (fn, arg, options) => until(() => app.evaluate(fn, arg), { what: String(fn), ...options });
 const id = (name) => app.getByTestId(name);
 const goTo = async (page) => { await app.getByTestId(`nav-${page}`).click(); };
@@ -100,6 +102,7 @@ before(async () => {
     ready: (browser) => browser.route((url) => !url.protocol.startsWith('chrome-extension'), (route) => { outside.push(route.request().url()); return route.abort(); }),
   }));
   if (process.env.E2E_MOTION) await app.emulateMedia({ reducedMotion: 'no-preference' });
+  await app.clock.setFixedTime(day);
   const setup = app.getByTestId('setup');
   await setup.waitFor();
   await setup.getByTestId('setup-choice-demo').click();
@@ -397,7 +400,7 @@ test('a new PO: the line picked goes in the external reference, before the item\
   await poRow('95977').getByTestId('po-open').click({ timeout: 30000 });
   await copyWithDescriptions();
   // It opens on the step that lacks something: the date, never filled in for the user.
-  await id('realizationDate').fill(localDay());
+  await id('realizationDate').fill(localDay(day));
   await id('wizard-step-lines').click();
   await id('lines-split-year').click({ timeout: 20000 });
   await id('budget-line-input').fill('00019');
@@ -430,7 +433,7 @@ test('a company picked in the Finance filter: a budget line has the same figures
     await until(async () => /left|over/.test(await entry.innerText()), { what: 'what is left, on the PO page' });
     page.po = await entry.innerText();
     await copyWithDescriptions();
-    await id('realizationDate').fill(localDay());
+    await id('realizationDate').fill(localDay(day));
     await id('wizard-step-lines').click();
     await id('lines-split-year').click({ timeout: 20000 });
     await id('reference').fill('BL-00011 - Support');

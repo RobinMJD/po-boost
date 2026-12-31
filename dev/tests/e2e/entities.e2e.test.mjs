@@ -58,6 +58,9 @@ const northwindYears = ORDERS.filter((o) => o.fkFournisseur === 'SUP-TEST-1').re
   return m;
 }, {});
 
+// How many of them were ordered last year: 97211, and 97201 too in the first months of a year.
+const northwindLastYear = ORDERS.filter((o) => o.fkFournisseur === 'SUP-TEST-1' && o.dateEngagement.startsWith(String(now.getFullYear() - 1))).length;
+
 const waitUntil = (fn, arg, options) => until(() => app.evaluate(fn, arg), { what: String(fn), ...options });
 
 async function auditUi() {
@@ -124,7 +127,7 @@ test('supplier page: opened from a PO list, every PO of the supplier across fisc
   await waitUntil(() => document.querySelector('[data-testid="sup-kpi-count"]')?.dataset.value === '3');
   const years = await page.getByTestId('sup-year').evaluateAll((rows) => Object.fromEntries(rows.map((r) => [r.dataset.year, Number(r.dataset.total)])));
   assert.deepEqual(years, northwindYears);
-  assert.equal(await page.locator(`[data-testid="sup-year"][data-year="${now.getFullYear() - 1}"]`).getAttribute('data-count'), '1');
+  assert.equal(await page.locator(`[data-testid="sup-year"][data-year="${now.getFullYear() - 1}"]`).getAttribute('data-count'), String(northwindLastYear));
   assert.equal(Number(await page.getByTestId('sup-kpi-ordered').getAttribute('data-value')), 25000);
   assert.equal(Number(await page.getByTestId('sup-kpi-toReceive').getAttribute('data-value')), 14000);
   assert.equal(await page.getByTestId('sup-kpi-first').getAttribute('data-value'), yearAgo);
@@ -165,7 +168,7 @@ test('supplier page: opened from a PO list, every PO of the supplier across fisc
     await app.getByTestId('sup-export-xlsx').click();
   }));
   assert.deepEqual(sheetsOf(xlsx), ['Per fiscal year', 'POs']);
-  assert.match(xlsx['xl/worksheets/sheet1.xml'], new RegExp(`<t>${now.getFullYear() - 1}</t>[\\s\\S]*<v>10000</v>`));
+  assert.match(xlsx['xl/worksheets/sheet1.xml'], new RegExp(`<t>${now.getFullYear() - 1}</t></is></c>[^/]*<v>${northwindLastYear}</v></c>[^/]*<v>${northwindYears[now.getFullYear() - 1]}</v>`));
   assert.match(xlsx['xl/worksheets/sheet2.xml'], /<t>97211<\/t>[\s\S]*<t>Received or closed<\/t>/);
   // In French.
   await app.getByTestId('lang-fr').click();

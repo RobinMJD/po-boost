@@ -57,6 +57,9 @@ const ORDERS = [
   inApproval('97608', ['Max POE'], ago(2), { libelle: 'Team - travel', montantEngage: 800, ...CLEROY }),
 ];
 const closing = closingOf(today);
+// On the 1st, last month's receipts can still be entered: the POs with none are missing then, and asked for by its last day.
+const { prev } = closing;
+const dueBy = prev ? prev.safe : closing.dueBy;
 const money = (n) => `€${n.toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 const waitUntil = (fn, arg, options) => until(() => app.evaluate(fn, arg), { what: String(fn), ...options });
@@ -142,7 +145,7 @@ test('month-end board: the month being closed and its deadline, each person\'s r
   assert.equal(await smith.getByTestId('team-person-open').innerText(), 'Anna SMITH');
   assert.equal(await smith.locator('.sub').innerText(), 'asmith');
   assert.equal(await app.locator('[data-testid="team-person-row"][data-login="bdurand"] [data-testid="team-person-open"]').innerText(), 'Bruno DURAND');
-  assert.deepEqual(await smith.locator('td.num').allInnerTexts(), ['2', '1', '0', '0', '0', '€7,000'], 'a total of several POs: whole euros');
+  assert.deepEqual(await smith.locator('td.num').allInnerTexts(), ['2', '1', '0', prev ? '2' : '0', '0', '€7,000'], 'a total of several POs: whole euros');
   assert.match(await smith.locator('.team-progress-num').innerText(), /33\s?%/);
   assert.deepEqual(await rows('team-depts'), ['TEST-ENTITY', 'IT_INFRA']);
   // A figure opens the POs behind it.
@@ -187,8 +190,9 @@ test('month-end board: the month being closed and its deadline, each person\'s r
   await smith.getByTestId('team-person-open').click();
   const drawer = app.getByTestId('team-person');
   await drawer.waitFor();
+  const toReceive = prev ? 'Missing last month' : 'To receive';
   assert.deepEqual(await drawer.getByTestId('team-person-po').evaluateAll((trs) => trs.map((tr) => [tr.dataset.po, tr.cells[tr.cells.length - 2].textContent])),
-    [['97604', 'To receive'], ['97602', 'To receive'], ['97603', 'Received']]);
+    [['97604', toReceive], ['97602', toReceive], ['97603', 'Received']]);
   assert.equal(await drawer.getByTestId('team-person-link').getAttribute('href'), '#person?login=asmith');
   await drawer.getByTestId('team-person-ask').waitFor();
   assert.deepEqual(await auditUi(), [], 'a person\'s POs');
@@ -209,10 +213,10 @@ test('chase: one message per person, in the app\'s language, copied for Teams or
   await dialog.waitFor();
   assert.match(await dialog.locator('h2').first().innerText(), /^Ask to receive · 1 person$/);
   const text = dialog.getByTestId('chase-text');
-  const day = Number(closing.dueBy.slice(8));
-  const month = new Date(`${closing.dueBy}T00:00:00`).toLocaleString('en-GB', { month: 'long' });
+  const day = Number(dueBy.slice(8));
+  const month = new Date(`${dueBy}T00:00:00`).toLocaleString('en-GB', { month: 'long' });
   // Finance's day passed (any day after it in the month): as soon as possible, never a day gone by.
-  const late = closing.dueBy < plusDays(0);
+  const late = dueBy < plusDays(0);
   const ask = late ? `as soon as possible? They were due on ${day} ${month}.` : `by ${day} ${month}?`;
   const intro = `Hello Anna,\n\nCould you enter the receipts of these 2 purchase orders in Talentia ${ask}\n\n• PO 97602 · Team - consulting · `;
   assert.ok((await text.inputValue()).startsWith(intro), await text.inputValue());
@@ -421,7 +425,8 @@ test('receipt calendar: each active PO\'s months by person, from its approval to
   assert.match(file.suggestedFilename(), /^Receipt calendar_\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}\.xlsx$/);
   const book = unzip(new Uint8Array(await readFile(await file.path())));
   assert.match(book['xl/workbook.xml'], /<sheet name="Receipt calendar"/);
-  assert.match(book['xl/worksheets/sheet1.xml'], /<t>97604<\/t>[\s\S]*?<t>Received on 12 [A-Z][a-z]{2} \d{4}<\/t>[\s\S]*?<t>Missing<\/t>[\s\S]*?<t>This month: to do<\/t>/);
+  const missing = prev ? 'Missing \\(can still be entered\\)' : 'Missing';
+  assert.match(book['xl/worksheets/sheet1.xml'], new RegExp(`<t>97604</t>[\\s\\S]*?<t>Received on 12 [A-Z][a-z]{2} \\d{4}</t>[\\s\\S]*?<t>${missing}</t>[\\s\\S]*?<t>This month: to do</t>`));
   await app.getByTestId('team-export').click();
   const [csv] = await Promise.all([app.waitForEvent('download'), app.getByTestId('team-export-csv').click()]);
   assert.match(await readFile(await csv.path(), 'utf8'), /97604/);

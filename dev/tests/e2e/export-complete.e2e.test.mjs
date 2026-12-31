@@ -77,6 +77,8 @@ after(async () => {
 test('Talentia\'s full list not read in full: a report, the finance pack and the closing pack say so before they are saved, and can be', async () => {
   await app.getByTestId('nav-reports').click();
   const page = app.getByTestId('reports');
+  // Over all dates: early in a year, every PO here was ordered in the previous one.
+  await pickFrom(page.getByTestId('rp-period'), 'all');
   await page.getByTestId('rp-pos-xlsx').click();
   const dialog = app.getByTestId('rp-export-dialog');
   await dialog.waitFor();

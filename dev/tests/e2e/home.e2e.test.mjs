@@ -8,6 +8,7 @@ import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { startMockTalentia } from '../../mock-talentia/server.mjs';
 import { openPoBoost, until, pressHandled, localDay, pickFrom, optionsOf } from '../helpers/e2e.mjs';
+import { closingOf } from '../../../extension/lib/team.js';
 
 let mock;
 let app;
@@ -109,7 +110,8 @@ test('the role chosen at the first start: a user who monitors sees what they fol
   assert.match(await team.getByTestId('home-team-left').innerText(), /days? left, due by \d{1,2} [A-Z][a-z]{2}|Was due by/);
   const behind = team.getByTestId('home-behind');
   assert.ok(await behind.count() >= 3, 'the user and two colleagues');
-  assert.equal(await behind.first().getAttribute('data-todo'), '2', 'the most to do first');
+  // On the 1st, last month's receipts can still be entered: the colleague's PO without one is missing, so first.
+  assert.equal(await behind.first().getAttribute('data-todo'), closingOf(localDay()).prev ? '1' : '2', 'those with a receipt missing first, then the most to do');
   assert.ok(await team.getByTestId('home-team-open').getAttribute('href'));
 
   // The approvals waiting longest: the user's PO, with who it waits for as VDoc says; a colleague's VDoc says nothing of.
