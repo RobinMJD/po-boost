@@ -1776,6 +1776,48 @@ describe('whose session it is (1.100)', () => {
     assert.equal(w.told.at(-1).userId.toLowerCase(), 'jdoe');
   });
 
+  it('another person signed in at any request of a connection or of a read of the lists: nothing of theirs in the lists', async (t) => {
+    const order = (numeroEngagement) => ({ numeroEngagement, libelle: 'Test', raisonSocialeTiers: 'SUP-TEST-1', statusEngagement: '2', montantEngage: 700, montantReception: 0 });
+    // Switched as the request number `at` leaves. Whether there was one.
+    const switchedAt = async (at) => {
+      const mock = await startMock(t, { autoSignedIn: true, orders: [order('95990')] });
+      let [mark, sent] = ['session-1', 0];
+      const service = new TalentiaService({
+        baseUrl: mock.url,
+        fetchImpl: (...args) => {
+          sent += 1;
+          if (sent === at) {
+            mark = 'session-2';
+            mock.expire('all');
+            mock.setScenario({ person: BEN, orders: [order('95880')], autoSignedIn: true });
+          }
+          return fetch(...args);
+        },
+      });
+      service.sessionMark = async () => mark;
+      service.checkOwner = async ({ userId }) => userId.toLowerCase() === 'jdoe';
+      const seen = new Set();
+      const look = () => [...service.orders, ...(service.closedOrders?.orders || [])].forEach((o) => seen.add(o.number));
+      for (const type of ['orders', 'closed']) service.addEventListener(type, look);
+      const lists = async () => {
+        await service.receptionLoad;
+        await service.closedLoad;
+      };
+      await service.connect();
+      await lists();
+      await service.refreshOrders().catch(() => {});
+      await lists();
+      await service.loadClosedOrders(service.companies).catch(() => {});
+      look();
+      assert.equal(seen.has('95880'), false, `switched at request ${at}`);
+      if (sent < at) assert.ok(seen.has('95990'), 'never switched: the owner\'s are read');
+      return sent >= at;
+    };
+    let at = 1;
+    while (await switchedAt(at)) at += 1;
+    assert.ok(at > 20, `${at - 1} requests`);
+  });
+
   it('another person connecting: locked, with or without access, before any list is asked for', async (t) => {
     for (const access of [true, false]) {
       const mock = await startMock(t, { autoSignedIn: true, person: BEN, access, receptionAccess: access });

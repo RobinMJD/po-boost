@@ -6,6 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
+import { randomUUID } from 'node:crypto';
 import { startMockTalentia } from '../../mock-talentia/server.mjs';
 import { mockOrganization } from '../../mock-talentia/organization.mjs';
 import { openPoBoost, until, localDay } from '../helpers/e2e.mjs';
@@ -30,11 +31,25 @@ const stored = (page, key) => page.evaluate(async (k) => (await chrome.storage.l
 async function opened({ more = {} } = {}) {
   const errors = [];
   const mock = await startMockTalentia({ port: 0, autoSignedIn: true, orders: ADAS, person: ADA, ...more });
-  const po = await openPoBoost({ name: 'data-owner', build: { base: mock.url, org: mockOrganization(mock.url, { invoices: true }) }, errors }).catch(async (err) => { await mock.close(); throw err; });
+  // Each sign-in gives the browser another session cookie, as Talentia does: PO Boost tells sessions apart by it. The mock
+  // answers a value it doesn't know with the person signed in now.
+  const newCookie = (context) => context.addCookies([{ name: 'MOCK_SESSION', value: randomUUID(), url: mock.url, httpOnly: true }]);
+  const po = await openPoBoost({ name: 'data-owner', build: { base: mock.url, org: mockOrganization(mock.url, { invoices: true }) }, errors, ready: newCookie }).catch(async (err) => { await mock.close(); throw err; });
   await po.app.emulateMedia({ reducedMotion: process.env.E2E_MOTION ? 'no-preference' : 'reduce' });
-  const signedInAs = (person, more_ = {}) => {
-    mock.expire('all');
-    mock.setScenario({ person, vdocUser: person === BEN ? 'Ben SAMPLE' : 'John DOE', orders: person === BEN ? BENS : ADAS, autoSignedIn: true, access: true, receptionAccess: true, ...more_ });
+  const sessionMark = () => po.app.evaluate(async (base) => (await import('./lib/talentia/session-mark.js')).sessionMarkOf(chrome.cookies, base), mock.url);
+  // No request is answered while the cookie and the person change: never the new person's answer under the old cookie.
+  const signedInAs = async (person, more_ = {}) => {
+    const release = mock.hold(() => true);
+    try {
+      const before = await sessionMark();
+      await newCookie(po.context);
+      const after = await sessionMark();
+      assert.ok(before && after && before !== after, 'PO Boost sees another session');
+      mock.expire('all');
+      mock.setScenario({ person, vdocUser: person === BEN ? 'Ben SAMPLE' : 'John DOE', orders: person === BEN ? BENS : ADAS, autoSignedIn: true, access: true, receptionAccess: true, ...more_ });
+    } finally {
+      release();
+    }
   };
   return { ...po, mock, errors, signedInAs, close: async () => { await po.close(); await mock.close(); } };
 }
@@ -68,7 +83,7 @@ test('another person signed in: the locked page alone, everywhere; the owner bac
     await second.locator('tr[data-po="95990"]').waitFor({ timeout: 20000 });
 
     for (const access of [true, false]) {
-      signedInAs(BEN, { access, receptionAccess: access });
+      await signedInAs(BEN, { access, receptionAccess: access });
       await app.bringToFront();
       await app.reload();
       await isLockedPage(app);
@@ -103,7 +118,7 @@ test('another person signed in: the locked page alone, everywhere; the owner bac
       await isLockedPage(second);
       // Its own check done first: one still running would find Ada and unlock before the button is clicked.
       await until(async () => (await id(second, 'locked-page').getAttribute('data-who')) === 'other', { what: 'who the second tab sees' });
-      signedInAs(ADA);
+      await signedInAs(ADA);
       await id(app, 'locked-check').click();
       await connected(app);
       await connected(second);
@@ -119,7 +134,7 @@ test('another person signed in: the locked page alone, everywhere; the owner bac
       last = mock.state.requests.length;
       await app.waitForTimeout(2000);
     }
-    signedInAs(BEN);
+    await signedInAs(BEN);
     await id(app, 'orders-refresh').click();
     await isLockedPage(app);
     await isLockedPage(second);
@@ -182,9 +197,9 @@ test('data of an earlier version: its user\'s, without a word; the same person e
     };
     mock.expire('all');
     await stays('signed_out');
-    signedInAs({ id: ' jdoe ', name: 'DOE John' });
+    await signedInAs({ id: ' jdoe ', name: 'DOE John' });
     await stays('connected');
-    signedInAs(ADA, { access: false, receptionAccess: false });
+    await signedInAs(ADA, { access: false, receptionAccess: false });
     await app.reload();
     await app.waitForFunction(() => document.querySelector('[data-testid="session-pill"]')?.dataset.status === 'no_access', null, { timeout: 30000 });
     assert.equal(await stored(app, 'dataLock'), undefined);
@@ -209,7 +224,7 @@ test('a new user without access yet: the draft typed meanwhile is still there af
     await id(app, 'description').fill('Typed before access');
     await until(async () => /Typed before access/.test(JSON.stringify(await stored(app, 'drafts') || '')), { what: 'the draft saved' });
     for (const more of [none, {}]) {
-      signedInAs(ADA, more);
+      await signedInAs(ADA, more);
       await app.reload();
       await status(more === none ? 'no_access' : 'connected');
       assert.equal(await id(app, 'locked-page').count(), 0);
@@ -218,7 +233,7 @@ test('a new user without access yet: the draft typed meanwhile is still there af
       assert.equal(await id(app, 'description').inputValue(), 'Typed before access');
     }
     // Hers now: another person is locked out, without access either.
-    signedInAs(BEN, none);
+    await signedInAs(BEN, none);
     await app.reload();
     await isLockedPage(app);
     assert.deepEqual(w.errors, []);
@@ -415,7 +430,7 @@ test('the data kept cannot be read as a tab opens, on the application or on the 
     await id(app, 'data-unread-reload').click();
     await connected(app);
 
-    w.signedInAs(BEN);
+    await w.signedInAs(BEN);
     await app.reload();
     await isLockedPage(app);
     await unread('locked');
