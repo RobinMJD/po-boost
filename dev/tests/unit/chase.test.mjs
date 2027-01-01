@@ -73,9 +73,8 @@ describe('chase messages', () => {
     assert.equal(asked(new Date(2027, 1, 1, 10), {})[0], '2027-01-31');
     assert.equal(asked(new Date(2027, 0, 1, 10), { finance: { fyStart: 4 } })[0], '2026-12-31');
     assert.equal(asked(new Date(2027, 0, 1, 10), { receiptYearEndDay: 0 })[0], '2026-12-31');
-    assert.equal(asked(new Date(2027, 0, 3, 10), { receiptValidationDay: 5, receiptYearEndDay: 0 })[0], '2027-01-04');
-    // Finance on the 5th, the year's last month still due by its earlier day.
-    assert.equal(asked(new Date(2027, 0, 3, 10), { receiptValidationDay: 5 })[0], '2026-12-15');
+    // Finance validating later in the month: its receipts can still be entered until the day before, the year's last too.
+    assert.equal(asked(new Date(2027, 0, 3, 10), { receiptValidationDay: 5 })[0], '2027-01-04');
     t.mock.timers.reset();
   });
 
