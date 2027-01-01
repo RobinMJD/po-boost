@@ -353,6 +353,13 @@ export class TalentiaService extends EventTarget {
     }
   }
 
+  // Before lists just read are accepted (1.101.1): with no digest, only a window opened asks who is signed in, and
+  // another person may have signed in since. Asked once for the lists read together; nothing more with a digest.
+  async confirmOwner() {
+    if (!this.checkOwner || await this.sessionMark().catch(() => null)) return;
+    await this.askOwner(null, null);
+  }
+
   async askOwner(mark, windowId) {
     const { theirs } = await this.whose(async () => {
       const client = this.newClient({ checked: false });
@@ -496,6 +503,7 @@ export class TalentiaService extends EventTarget {
       // The new-PO form opens for the company connected to.
       if (companies.length !== 1 || companies[0] !== chosen) await header.selectCompany(chosen);
       await header.openCreateForm();
+      await this.confirmOwner();
       this.progress('connect', 'form', 'done', { company: chosen });
       this.progress('connect', 'end', 'done');
       this.header = header;
@@ -1983,6 +1991,7 @@ export class TalentiaService extends EventTarget {
     let reception;
     try {
       reception = await this.readReceptionList(null, companies, this.receptionSession);
+      if (reception.ok) await this.confirmOwner();
     } catch (err) {
       this.progress('reception', 'reception', 'failed');
       this.progress('reception', 'end', 'failed');
@@ -2044,6 +2053,7 @@ export class TalentiaService extends EventTarget {
           via = 'lists';
           lists = await Promise.all([this.readModeList('received', list), this.readModeList('closed', list)]);
         }
+        if (lists.some((l) => l.ok)) await this.confirmOwner();
         const seen = new Set();
         const orders = lists.flatMap((l) => l.orders).filter((o) => {
           const key = `${o.company}|${o.id || `#${o.number}`}`;
@@ -2129,6 +2139,7 @@ export class TalentiaService extends EventTarget {
       this.progress('orders', 'reception', 'running');
       const reception = await this.readReceptionList(null, companies, current() ? this.receptionSession : null);
       this.progress('orders', 'reception', reception.skipped ? 'skipped' : reception.ok ? 'done' : 'failed', { count: reception.orders.length });
+      await this.confirmOwner();
       const orders = this.newerRows(mergeOrderLists(entry.orders, reception.orders, this.state.requester), companies, since, true);
       if (current()) {
         this.receptionSession = reception.session;
@@ -2220,6 +2231,7 @@ export class TalentiaService extends EventTarget {
           fail(company, err);
         }
       }
+      if (byKey.size) await this.confirmOwner();
       onCompany({ company: null, done: list.length, total: list.length });
       return { orders: [...byKey.values()], failed: [...failed].map(([company, error]) => ({ company, error })) };
     } catch (err) {
@@ -2275,6 +2287,7 @@ export class TalentiaService extends EventTarget {
     const s = await EngdeSession.open(client);
     const entry = await s.listCompanies([].concat(company));
     const reception = await this.readReceptionList(client, company);
+    await this.confirmOwner();
     const result = {
       orders: this.newerRows(mergeOrderLists(entry.orders, reception.orders, this.state.requester), company, since, true),
       complete: entry.complete && reception.complete,

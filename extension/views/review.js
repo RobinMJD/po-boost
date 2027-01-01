@@ -850,6 +850,7 @@ export async function checkJournalStatus(ctx, draft) {
     if (!order && j.poNumber && service.state.receptions !== false) {
       let lists = [await service.readModeList('all', [company])];
       if (!lists[0].ok && lists[0].error?.kind === ErrorKind.PROTOCOL) lists = [await service.readModeList('received', [company]), await service.readModeList('closed', [company])];
+      await service.confirmOwner();
       order = findCreatedOrder(lists.flatMap((l) => l.orders), j);
       allRead = allRead && lists.every((l) => l.ok && l.complete);
     }
