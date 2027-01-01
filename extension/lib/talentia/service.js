@@ -1991,7 +1991,13 @@ export class TalentiaService extends EventTarget {
     let reception;
     try {
       reception = await this.readReceptionList(null, companies, this.receptionSession);
-      if (reception.ok) await this.confirmOwner();
+      if (reception.ok) {
+        await this.confirmOwner().catch((err) => {
+          if (err instanceof TalentiaError && err.kind === ErrorKind.SIGNED_OUT) throw err;
+          // Read in the background: said not read, as a list that failed, so the pages never wait for it.
+          reception = { orders: [], complete: false, ok: false, session: null, error: err };
+        });
+      }
     } catch (err) {
       this.progress('reception', 'reception', 'failed');
       this.progress('reception', 'end', 'failed');

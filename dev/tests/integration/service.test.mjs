@@ -1821,6 +1821,14 @@ describe('whose session it is (1.100)', () => {
     }
   });
 
+  it('the owner not confirmed after the approved POs were read in the background: that list is said not read', async (t) => {
+    const { service } = await owned(t);
+    assert.equal(service.receptionListOk, true);
+    service.confirmOwner = async () => { throw new TalentiaError(ErrorKind.TIMEOUT, 'slow'); };
+    await service.loadReceptionOrders();
+    assert.equal(service.receptionListOk, false);
+  });
+
   it('another person connecting: locked, with or without access, before any list is asked for', async (t) => {
     for (const access of [true, false]) {
       const mock = await startMock(t, { autoSignedIn: true, person: BEN, access, receptionAccess: access });
