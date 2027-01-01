@@ -77,7 +77,7 @@ describe('Team: the month-end board', () => {
     assert.equal(closingOf('2026-12-09').dueBy, '2026-12-15', 'December closes on the 15th (fiscal year from January)');
     assert.equal(closingOf('2026-12-09', { receiptDue: { fyStart: 4, yearEndDay: 15 } }).dueBy, '2026-12-31');
     assert.equal(closingOf('2026-12-16').daysLeft, 0, 'past: overdue');
-    assert.deepEqual(closingOf('2026-12-01', { validationDay: 1 }).prev, { month: '2026-11', until: '2026-12-01', safe: '2026-11-30' });
+    assert.deepEqual(closingOf('2026-12-01', { validationDay: 1 }).prev, { month: '2026-11', until: '2026-12-01', safe: '2026-11-30', dueBy: '2026-11-30' });
     assert.equal(closingOf('2026-12-02', { validationDay: 1 }).prev, null);
   });
 });

@@ -3,6 +3,8 @@ import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { setLanguage } from '../../../extension/lib/i18n.js';
 import { chaseMessage, mailtoOf, deadlineText, MAILTO_MAX, CHASE_FIELDS, defaultFields, fieldsOf } from '../../../extension/lib/chase.js';
+import { receiveGroups } from '../../../extension/ui/chase.js';
+import { todayIso } from '../../../extension/lib/format.js';
 
 const NB = '\u00a0';
 const receive = [
@@ -52,6 +54,29 @@ describe('chase messages', () => {
     setLanguage('fr');
     assert.equal(chaseMessage({ ...ask, items: receive.slice(0, 1), lang: 'fr', today: '2026-12-16' }).text.split('\n')[2],
       `Pourriez-vous saisir dans Talentia la réception de cette commande dès que possible${NB}? Elle était attendue le 15 décembre.`);
+  });
+
+  // On the 1st, finance's day: "the day before it" would say 31 December, though the year's last month was due earlier.
+  it('asks for a missing receipt of the fiscal year\'s last month by the earlier day PO Boost gave for it', (t) => {
+    setLanguage('en');
+    const order = { number: '95501', company: '999001', description: 'Made-up consulting', supplierName: 'Sample Ltd', amount: 4000, received: 0, raw: {} };
+    const asked = (now, settings, life = { month: 'missing' }) => {
+      t.mock.timers.reset();
+      t.mock.timers.enable({ apis: ['Date'], now });
+      const [g] = receiveGroups({ settings }, [{ order, life }]);
+      return [g.deadline, chaseMessage({ kind: 'receive', items: g.items, deadline: g.deadline, today: todayIso(), lang: 'en' }).text.split('\n')[2].split('? ')[1]];
+    };
+    const due = (day) => `It was due on ${day}.`;
+    assert.deepEqual(asked(new Date(2027, 0, 1, 10), {}), ['2026-12-15', due('15 December')]);
+    assert.deepEqual(asked(new Date(2027, 3, 1, 10), { finance: { fyStart: 4 }, receiptYearEndDay: 20 }), ['2027-03-20', due('20 March')]);
+    // Any other month, and a year's last month without an earlier day: the day before finance's, as before.
+    assert.equal(asked(new Date(2027, 1, 1, 10), {})[0], '2027-01-31');
+    assert.equal(asked(new Date(2027, 0, 1, 10), { finance: { fyStart: 4 } })[0], '2026-12-31');
+    assert.equal(asked(new Date(2027, 0, 1, 10), { receiptYearEndDay: 0 })[0], '2026-12-31');
+    assert.equal(asked(new Date(2027, 0, 3, 10), { receiptValidationDay: 5, receiptYearEndDay: 0 })[0], '2027-01-04');
+    // Finance on the 5th, the year's last month still due by its earlier day.
+    assert.equal(asked(new Date(2027, 0, 3, 10), { receiptValidationDay: 5 })[0], '2026-12-15');
+    t.mock.timers.reset();
   });
 
   it('opens as an e-mail draft without recipient; one too long for an e-mail link is copied, the draft saying to paste it', () => {

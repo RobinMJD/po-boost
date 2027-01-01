@@ -19,7 +19,7 @@ import { poPeriod } from './pace.js';
 import { todayIso } from './format.js';
 import { isoDay } from './days.js';
 import {
-  addMonths, monthEnd, validationDate, inValidationWindow, daysLeftUntil, alertLevel, dayTimeLeft, receiptDueDay, dayBefore, VALIDATION_DAY, ALERT_DAYS, YEAR_END_DAY,
+  addMonths, monthEnd, validationDate, inValidationWindow, daysLeftUntil, alertLevel, dayTimeLeft, receiptDueDay, missingDueDay, VALIDATION_DAY, ALERT_DAYS, YEAR_END_DAY,
 } from './receipt-months.js';
 
 export const STEP_IDS = Object.freeze(['created', 'submitted', 'approval', 'email', 'receipt']);
@@ -339,10 +339,10 @@ function applyMonth(life, order, period, today, months, validationDay, now = Dat
     marked: marked ? todayIso(marked) : '',
     n: daysLeft, daysLeft,
   };
-  // Last month's receipt missing (1.61): said due by the day before finance's (`safe`), overdue after it (`late`); what
-  // finance does around its day stays in the hover.
+  // Last month's receipt missing (1.61): said due by `safe` (missingDueDay), overdue after it (`late`); what finance
+  // does around its day stays in the hover.
   if (life.month === 'missing') {
-    params.safe = dayBefore(params.until);
+    params.safe = missingDueDay(prev, receiptDue, validationDay);
     params.late = today > params.safe;
   }
   life.level = life.month !== 'due' ? null : daysLeft < 1 ? 'overdue' : alertLevel(daysLeft, alertDays);

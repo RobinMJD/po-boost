@@ -126,6 +126,9 @@ describe('receipt months: this month, last month', () => {
     assert.equal(life(po({ received: 100 }, { dateReception: '2026-12-02' }), '2026-12-03').month, 'received', 'received this month first');
     assert.equal(validationDayOf({ receiptValidationDay: 31 }), 1, 'a day every month has (the 1st by default)');
     assert.equal(validationDate('2026-12', 5), '2027-01-05');
+    // The fiscal year's last month was due earlier: said so, not "the day before finance's".
+    const december = life(po({ received: 7200 }, { dateReception: '2026-11-30', receptionBy: 'jdoe' }), '2027-01-01');
+    assert.deepEqual([december.title.key, december.title.params.safe], ['lc.month.missingLate', '2026-12-15']);
   });
 });
 

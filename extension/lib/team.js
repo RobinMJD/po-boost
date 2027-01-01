@@ -7,7 +7,7 @@
 //   approvalsOf  the POs in approval by the approver VDoc says they wait for, the oldest wait first
 //   calendarOf   each active PO's receipt months, from its period's start (or its approval) to this month
 // Pure: the POs with their lifecycle (lib/lifecycle.js poLifecycle) and owner in, figures out. Texts are the UI's.
-import { addMonths, monthStatus, ymOf, receiptDueDay, daysLeftUntil, validationDate, inValidationWindow, dayBefore } from './receipt-months.js';
+import { addMonths, monthStatus, ymOf, receiptDueDay, missingDueDay, daysLeftUntil, validationDate, inValidationWindow, dayBefore } from './receipt-months.js';
 import { isoDay } from './days.js';
 import { stageOf } from './stages.js';
 import { userKey } from './cover.js';
@@ -105,7 +105,8 @@ export function boardOf(entries) {
 // The month being closed on `today` (ISO day), as Home says it: this month, due by `dueBy` (its last day, or the fiscal
 // year's earlier one: `receiptDue`, lib/receipt-months.js receiptDueDay), `daysLeft` until then (today included: 1 on
 // the day, 0 or less once past); and, from the 1st to finance's day (`validationDay`), last month (`prev`: { month,
-// until (finance validates), safe (the day before) }), whose missing receipts can still be entered.
+// until (finance validates), safe (the day before), dueBy (when its receipts were due, missingDueDay) }), whose missing
+// receipts can still be entered.
 export function closingOf(today, { receiptDue = {}, validationDay = 1 } = {}) {
   const month = String(today).slice(0, 7);
   const dueBy = receiptDueDay(month, receiptDue);
@@ -113,7 +114,8 @@ export function closingOf(today, { receiptDue = {}, validationDay = 1 } = {}) {
   const until = validationDate(prevMonth, validationDay);
   return {
     month, dueBy, daysLeft: daysLeftUntil(today, dueBy),
-    prev: inValidationWindow(today, validationDay) ? { month: prevMonth, until, safe: dayBefore(until) } : null,
+    prev: inValidationWindow(today, validationDay)
+      ? { month: prevMonth, until, safe: dayBefore(until), dueBy: missingDueDay(prevMonth, receiptDue, validationDay) } : null,
   };
 }
 

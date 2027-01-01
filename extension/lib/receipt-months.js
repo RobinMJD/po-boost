@@ -92,6 +92,12 @@ export function alertLevel(daysLeft, days = ALERT_DAYS) {
   if (daysLeft < days.prepare) return 'prepare';
   return 'calm';
 }
+// The day the receipts of month `ym`, missing once it is over, were due by: the day before finance's (1.61), or for the
+// fiscal year's last month the earlier day given for it (1.58).
+export function missingDueDay(ym, receiptDue = {}, validationDay = VALIDATION_DAY) {
+  const due = receiptDueDay(ym, receiptDue);
+  return due < monthEnd(ym) ? due : dayBefore(validationDate(ym, validationDay));
+}
 // From the 1st to the validation day, last month's receipts can still change.
 export const inValidationWindow = (today, vd = VALIDATION_DAY) => Number(String(today).slice(8, 10)) <= vd;
 

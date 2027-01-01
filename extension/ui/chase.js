@@ -64,7 +64,7 @@ export function receiveGroups(ctx, entries) {
     if (personKey(owner) === key && String(g.person.login || '').length < String(owner.login || '').length) g.person = { login: owner.login, name: owner.name || owner.login };
     g.orders.push(order);
     g.items.push(itemOf(order));
-    if (life?.month === 'missing' && closing.prev) g.deadline = closing.prev.safe;
+    if (life?.month === 'missing' && closing.prev) g.deadline = closing.prev.dueBy;
     groups.set(key, g);
   }
   return [...groups.values()];

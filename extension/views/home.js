@@ -13,7 +13,7 @@ import { lifeOf, receiptDueOf, monthName, dayMonth } from '../ui/lifecycle.js';
 import { whatsNewSection } from '../ui/whats-new.js';
 import { todayIso, dateFormat, localeOf, displayTotal } from '../lib/format.js';
 import { scopeText } from '../ui/companies.js';
-import { addMonths, validationDate, validationDayOf, receiptDueDay, dayBefore } from '../lib/receipt-months.js';
+import { addMonths, validationDayOf, receiptDueDay, missingDueDay } from '../lib/receipt-months.js';
 import { financeOf } from '../lib/insights.js';
 import { watchWords } from '../ui/budget-line.js';
 import { stageOf } from '../lib/stages.js';
@@ -197,9 +197,9 @@ export function renderHome(ctx, root) {
       monitors(role) ? null : budgetTile(),
       missing ? tile({
         id: 'missing', iconName: 'alert', count: missing, label: tn('hm.missing', missing, { month: monthName(addMonths(thisMonth, -1)) }),
-        // Due by the day before finance's (1.61): never read as that whole day.
+        // Due by the day before finance's (1.61), never read as that whole day; the year's last month, by its earlier day.
         sub: (() => {
-          const safe = dayBefore(validationDate(addMonths(thisMonth, -1), validationDayOf(ctx.settings)));
+          const safe = missingDueDay(addMonths(thisMonth, -1), receiptDueOf(ctx.settings), validationDayOf(ctx.settings));
           return t(todayIso() > safe ? 'hm.missingSubLate' : 'hm.missingSub', { safe: dayMonth(safe) });
         })(), href: hrefOf('orders', { stage: 'active', filter: 'due' }), tone: 'bad',
       }) : null,
