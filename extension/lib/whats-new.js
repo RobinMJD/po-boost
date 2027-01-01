@@ -1,6 +1,7 @@
 // What changed in each version, newest first, as Home shows it (texts in lib/i18n.js, "wn." keys). `within`: the version
 // it was first published in, when not on its own (1.99.0: in the store only with 1.100.0): shown with that one.
 export const WHATS_NEW = Object.freeze([
+  { version: '1.101.1', items: ['wn.11011.fixes'] },
   { version: '1.101.0', items: ['wn.11010.mail'] },
   { version: '1.100.2', items: ['wn.11002.clicks'] },
   { version: '1.100.1', within: '1.100.2', items: ['wn.11001.typing', 'wn.11001.fixes'] },
