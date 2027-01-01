@@ -5,6 +5,10 @@ import assert from 'node:assert/strict';
 import { readdirSync } from 'node:fs';
 import { FIXTURE_NAMES } from '../../../extension/lib/demo/fixtures.js';
 import { demoOrders, DEMO_TEMPLATES } from '../../../extension/lib/demo/scenario.js';
+import { withDemoBudgetLines, demoBudgets } from '../../../extension/lib/demo/budget-lines.js';
+import { bookEngine, bookView, bookOf, linksOf } from '../../../extension/lib/budget-book.js';
+import { poLinesOf, lineRefOf } from '../../../extension/lib/budget-ledger.js';
+import { factsOf, fiscalYear } from '../../../extension/lib/insights.js';
 import '../../mock-talentia/fixtures.mjs';
 import { createState, handle } from '../../../extension/lib/demo/talentia.js';
 
@@ -35,6 +39,25 @@ describe('demo', () => {
     const closed = orders.filter((o) => o.isSolde === 'true');
     assert.deepEqual([[...new Set(inFull.map(year))].sort(), [...new Set(closed.map(year))].sort()], [['2025', '2026'], ['2025', '2026']]);
     assert.ok(closed.some((o) => o.montantReception < o.montantEngage), 'one closed with something left to receive');
+  });
+
+  // Budget amounts are by fiscal year (1.93): POs dated back from today fell in last year's at the start of each.
+  it('has a budget over and one near its limit on any day, whatever month the fiscal year starts (1.101.1)', () => {
+    const ref = lineRefOf({ budgets: { lineRef: { pattern: '^BL-\\d{5}$', searchLabels: true } } });
+    const days = ['2027-01-01', '2027-01-15', '2027-06-15', '2027-12-31', '2027-04-01', '2027-10-01'];
+    for (const iso of days) {
+      for (const fyStart of [1, 4, 10]) {
+        const now = new Date(`${iso}T10:00:00`);
+        const specs = withDemoBudgetLines(demoOrders(now), { now });
+        const kept = demoBudgets(specs, { company: '999001', now: now.getTime(), fyStart });
+        const facts = specs.map((s) => factsOf({ company: s.fkSociete || '999001', number: s.numeroEngagement, status: s.statusEngagement,
+          amount: s.montantEngage, received: s.montantReception, date: s.dateEngagement, closed: s.isSolde === 'true' }));
+        const engine = bookEngine({ book: bookOf(kept.book), links: linksOf(kept.links), poLines: poLinesOf(kept.poLines), ref, fyStart });
+        const { totals } = bookView(engine, facts, { fy: fiscalYear(iso, fyStart).first, today: iso });
+        const seen = `${iso}, fiscal year from month ${fyStart}: ${JSON.stringify(totals)}`;
+        assert.ok(totals.ordered > 100000 && totals.over >= 1 && totals.alert >= 1, seen);
+      }
+    }
   });
 
   it('keeps no log of the requests when asked not to (the demo, 1.64.1)', async () => {

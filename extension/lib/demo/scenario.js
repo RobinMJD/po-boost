@@ -77,13 +77,13 @@ export function demoOrders(now = new Date()) {
       lines: [{ libelle: 'Data Analyst - days', quantite: 30, prixUnitaire: 720, montantHT: 21600 }] },
     received({ numeroEngagement: '95874', libelle: 'Backup service - first year', montantEngage: 36000, montantFacture: 36000, ...FABRIKAM, isSolde: 'true',
       dateEngagement: lastYear(2, 10), dateValidation: lastYear(2, 12), dateReception: lastYear(12, 18), dateSolde: lastYear(12, 30),
-      lines: [{ libelle: 'Backup operations - days', quantite: 45, prixUnitaire: 800, montantHT: 36000 }] }),
+      lines: [{ libelle: 'Backup operations - days', quantite: 45, prixUnitaire: 800, montantHT: 36000, dateRealisation: lastYear(12, 18) }] }),
     received({ numeroEngagement: '95862', libelle: 'Penetration test - intranet', montantEngage: 8400, montantFacture: 8400, ...CONTOSO,
-      dateEngagement: lastYear(5, 6), dateValidation: lastYear(5, 7), dateReception: lastYear(7, 25), lines: [{ libelle: 'Penetration test - days', quantite: 6, prixUnitaire: 1400, montantHT: 8400 }] }),
+      dateEngagement: lastYear(5, 6), dateValidation: lastYear(5, 7), dateReception: lastYear(7, 25), lines: [{ libelle: 'Penetration test - days', quantite: 6, prixUnitaire: 1400, montantHT: 8400, dateRealisation: lastYear(7, 25) }] }),
     { numeroEngagement: '95851', libelle: 'PRJ-00987 - Cloud migration support', statusEngagement: '2', montantEngage: 28800, montantReception: 25200,
       montantFacture: 25200, raisonSocialeTiers: 'ADATUM CONSULTING', libelleTiersCourt: 'ADATUM CONSULTI', fkFournisseur: 'SUP-TEST-4', isSolde: 'true',
       dateEngagement: lastYear(3, 3), dateValidation: lastYear(3, 5), dateReception: lastYear(10, 30), receptionBy: 'jdoe', dateSolde: lastYear(11, 16),
-      lines: [{ libelle: 'Cloud migration - days', quantite: 40, prixUnitaire: 720, montantHT: 28800 }] },
+      lines: [{ libelle: 'Cloud migration - days', quantite: 40, prixUnitaire: 720, montantHT: 28800, dateRealisation: lastYear(10, 30) }] },
     // Marked received by Talentia (status 3) with less received than ordered, and less invoiced than received (1.72): shown
     // "Marked received · 90%", held back by PO Boost while an invoice is missing.
     { numeroEngagement: '95942', libelle: 'PRJ-01003 - Security operations support', statusEngagement: '3', valueSatut: 'Réceptionné', montantEngage: 26000,

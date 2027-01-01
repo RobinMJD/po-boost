@@ -47,7 +47,8 @@ export const DEMO_DUPLICATE = Object.freeze({
 const day = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
 // The demo's orders (scenario specs, before the copy of Talentia makes them) with their budget line IDs on their lines:
-// 95977 on two lines (75 % and 25 %), the duplicate added. Specs are changed in place and returned.
+// 95977 on two lines (75 % and 25 %), the duplicate added. Specs are changed in place and returned. Their lines count in
+// today's fiscal year, whenever the PO was made, as that copy gives them; last year's have their own date (scenario.js).
 export function withDemoBudgetLines(specs, { now = new Date() } = {}) {
   const daysAgo = (n) => day(new Date(now.getTime() - n * 864e5));
   if (!specs.some((s) => s.numeroEngagement === DEMO_DUPLICATE.numeroEngagement)) {
@@ -67,6 +68,7 @@ export function withDemoBudgetLines(specs, { now = new Date() } = {}) {
     s.lines.forEach((l, i) => {
       const ids = references[i] ?? references[0];
       if (ids.length) l.referenceExterne = ids.join(' ');
+      l.dateRealisation ||= day(now);
     });
   }
   return specs;
