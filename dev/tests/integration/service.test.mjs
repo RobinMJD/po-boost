@@ -1988,6 +1988,41 @@ describe('whose session it is (1.100)', () => {
     assert.equal(requestsTo(mock, 'createEntete').length, 0);
   });
 
+  it('a failure of the full list stays until that read, or a later one, succeeds', async (t) => {
+    const w = await owned(t);
+    const { service } = w;
+    service.closedOrders = null;
+    const company = service.scope;
+    const held = [];
+    const read = service.readModeList.bind(service);
+    service.readModeList = (...args) => new Promise((resolve, reject) => { held.push({ go: () => read(...args).then(resolve, reject), fail: () => reject(new TalentiaError(ErrorKind.TIMEOUT, 'slow')) }); });
+    // The same companies' list begun twice: another company's read came between.
+    const older = service.loadClosedOrders();
+    const other = service.loadClosedOrders(['999002']).catch(() => {});
+    const newer = service.loadClosedOrders();
+    held[2].fail();
+    await assert.rejects(newer, /slow/);
+    const failedAt = fullListFailedAt(service);
+    assert.ok(failedAt > 0);
+    held[0].go();
+    await older;
+    assert.equal(fullListFailedAt(service), failedAt);
+    held[1].go();
+    await other;
+    // A later one reads: over, and the failure of a read begun before it is no news.
+    const before = service.loadClosedOrders();
+    service.loadClosedOrders(['999002']).catch(() => {});
+    await new Promise((resolve) => { setTimeout(resolve, 5); });
+    const last = service.loadClosedOrders();
+    held[5].go();
+    await last;
+    assert.deepEqual([fullListFailedAt(service), service.closedOrders.company], [0, company]);
+    held[3].fail();
+    await assert.rejects(before, /slow/);
+    assert.equal(fullListFailedAt(service), 0);
+    held[4].go();
+  });
+
   describe('before a write is sent (1.101.1)', () => {
     const isTotal = (url) => url.includes(PATHS.totalReceipt);
     const windowOf = (r) => new URLSearchParams(r.path.split('?')[1] || '').get('sessionId') || new URLSearchParams(r.body || '').get('sessionId');

@@ -246,9 +246,10 @@ export class TalentiaService extends EventTarget {
     // connecting is still to begin, behind the approved POs (`closedPending`, 1.66).
     this.closedLoading = null;
     this.closedLoadingFor = null;
-    // The last try that read nothing, as when the owner could not be confirmed ({ company, at, generation }), until
-    // one reads: kept apart from `closedOrders`, whose rows stay (1.101.1, ui/full-list.js fullListFailedAt).
+    // The last try that failed, as when the owner could not be confirmed ({ company, at, generation, attempt }), until
+    // that one's or a later one's rows are read (`closedAttempts` numbers them): kept apart from `closedOrders`, whose rows stay (1.101.1, ui/full-list.js fullListFailedAt).
     this.closedFailure = null;
+    this.closedAttempts = 0;
     // The companies the user chose to list (1.71, Settings & help: null = all those Talentia offers), set by the page.
     this.wantedCompanies = null;
     this.closedPending = false;
@@ -2061,6 +2062,15 @@ export class TalentiaService extends EventTarget {
     if (this.closedLoading && this.closedLoadingFor === company) return this.closedLoading;
     const generation = this.generation;
     const since = Date.now();
+    const attempt = ++this.closedAttempts;
+    // A later try's failure stays, and one of an earlier try is no news once a later one read (1.101.1).
+    const noteFailure = (at) => {
+      const last = this.closedFailure?.company === company ? this.closedFailure : null;
+      if (last && last.attempt > attempt) return;
+      const known = this.closedOrders;
+      if (!at && last) this.closedFailure = null;
+      if (at && !(known?.ok && known.company === company && known.at > since)) this.closedFailure = { company, at, generation, attempt };
+    };
     const run = (async () => {
       try {
         let via = 'all';
@@ -2090,12 +2100,12 @@ export class TalentiaService extends EventTarget {
           };
           this.dispatchEvent(new CustomEvent('closed', { detail: this.closedOrders }));
         }
-        if (this.closedFailure?.company === company) this.closedFailure = null;
+        noteFailure(lists.every((l) => l.ok) ? 0 : since);
         return this.closedOrders;
       } catch (err) {
         if (generation === this.generation) {
           this.closedSession = null;
-          if (!(err instanceof TalentiaError && err.kind === ErrorKind.SIGNED_OUT)) this.closedFailure = { company, at: Date.now(), generation };
+          if (!(err instanceof TalentiaError && err.kind === ErrorKind.SIGNED_OUT)) noteFailure(Date.now());
         }
         this.handleSignedOut(err);
         throw err;
