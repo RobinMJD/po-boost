@@ -2,7 +2,7 @@
 // it was first published in, when not on its own (1.99.0: in the store only with 1.100.0): shown with that one.
 export const WHATS_NEW = Object.freeze([
   { version: '1.101.1', items: ['wn.11011.fixes'] },
-  { version: '1.101.0', items: ['wn.11010.mail'] },
+  { version: '1.101.0', within: '1.101.1', items: ['wn.11010.mail'] },
   { version: '1.100.2', items: ['wn.11002.clicks'] },
   { version: '1.100.1', within: '1.100.2', items: ['wn.11001.typing', 'wn.11001.fixes'] },
   { version: '1.100.0', items: ['wn.11000.carry', 'wn.11000.closed', 'wn.11000.departments', 'wn.11000.missing', 'wn.11000.vdoc', 'wn.11000.person', 'wn.11000.faster', 'wn.11000.figures', 'wn.11000.fixes'] },
