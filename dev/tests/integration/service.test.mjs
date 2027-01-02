@@ -1936,6 +1936,136 @@ describe('whose session it is (1.100)', () => {
     assert.equal(requestsTo(mock, PATHS.totalReceipt).length, 1);
   });
 
+  it('no session digest: another person signed in as the new-PO form opens, not connected, nothing of it is used', async (t) => {
+    // Without the receipts function, no later list tells it.
+    const mock = await startMock(t, { autoSignedIn: true, receptionAccess: false, orders: [order('95990')] });
+    const service = new TalentiaService({
+      baseUrl: mock.url,
+      fetchImpl: (url, init) => {
+        if (String(url).includes('control.action')) mock.setScenario({ person: BEN });
+        return fetch(url, init);
+      },
+    });
+    service.sessionMark = async () => null;
+    service.checkOwner = async ({ userId }) => userId.toLowerCase() === 'jdoe';
+    const statuses = [];
+    service.addEventListener('state', () => statuses.push(service.state.status));
+    const steps = [];
+    service.addEventListener('progress', ({ detail }) => { if (detail.step === 'form') steps.push(detail.state); });
+    assert.equal((await service.connect()).status, 'signed_out');
+    assert.equal(statuses.includes('connected'), false);
+    assert.equal(steps.includes('done'), false);
+    assert.deepEqual([service.orders, service.header, service.state.requester || ''], [[], null, '']);
+  });
+
+  it('no session digest: who is signed in is asked once as it connects, after the form', async (t) => {
+    const mock = await startMock(t, { autoSignedIn: true, receptionAccess: false });
+    const sent = [];
+    const service = new TalentiaService({ baseUrl: mock.url, fetchImpl: (url, init) => { sent.push(String(url)); return fetch(url, init); } });
+    service.sessionMark = async () => null;
+    service.checkOwner = async () => true;
+    assert.equal((await service.connect()).status, 'connected');
+    const after = sent.slice(sent.findLastIndex(isList) + 1);
+    assert.equal(after.filter((url) => /portal\/context/.test(url)).length, 1);
+    assert.match(after.at(-1), /portal\/context/);
+  });
+
+  it('no session digest: who is signed in is asked once for a list read in batches, and for the two lists searched for a duplicate', async (t) => {
+    const w = await owned(t, { orders: [order('95990')] });
+    const { mock, service } = w;
+    w.mark = null;
+    const asked = [];
+    // After each list's answer (the windows opened are asked about too).
+    w.onSend = (url) => { if (isList(url) || /portal\/context/.test(url)) asked.push(isList(url) ? 'list' : 'who'); };
+    const afterFirst = () => asked.splice(0).join(' ').replace(/^.*?list/, 'list');
+    const many = Array.from({ length: 12 }, (_, i) => String(999001 + i));
+    await service.readReceptionList(null, many, service.receptionSession);
+    assert.match(afterFirst(), /^list( list)+ who$/);
+    const journal = testJournal();
+    await rejection(submitPurchaseOrder({ service, draft: testDraft(), journal, guard: () => { throw new Error('stop here'); } }));
+    // The second list's own window, asked about as it opens, then both lists.
+    assert.equal(afterFirst(), 'list who list who');
+    assert.equal(requestsTo(mock, 'createEntete').length, 0);
+  });
+
+  describe('before a write is sent (1.101.1)', () => {
+    const isTotal = (url) => url.includes(PATHS.totalReceipt);
+    const windowOf = (r) => new URLSearchParams(r.path.split('?')[1] || '').get('sessionId') || new URLSearchParams(r.body || '').get('sessionId');
+    // A total receipt: one write. `hook(w)`: run as the write is about to leave (its journal entry made).
+    async function total(t, mark, hook = () => {}) {
+      const w = await owned(t, { orders: [order('95990')] });
+      const { mock, service } = w;
+      await service.refreshOrders();
+      w.mark = mark;
+      const entries = [];
+      let asked = 0;
+      const journal = { start: (e) => { entries.push(e.outcome); asked = contexts(mock); hook(w); }, finish: (e) => entries.push(e.outcome) };
+      let atWrite = null;
+      w.onSend = (url) => { if (isTotal(url)) atWrite = contexts(mock) - asked; };
+      const run = service.receiveAll(service.orders[0], { expected: { ordered: 700, received: 0, left: 700 }, date: todayIso(), journal });
+      const [result, err] = await run.then((r) => [r, null], (e) => [null, e]);
+      return { w, mock, service, result, err, entries, atWrite, sent: requestsTo(mock, PATHS.totalReceipt) };
+    }
+
+    it('a session that can be told, unchanged: nothing more is asked', async (t) => {
+      const r = await total(t, 'session-1');
+      assert.deepEqual([r.result.outcome, r.sent.length, r.atWrite], ['received', 1, 0]);
+    });
+
+    it('no session digest, the same person: asked in the write\'s own window, sent once', async (t) => {
+      const r = await total(t, null);
+      assert.deepEqual([r.result.outcome, r.sent.length, r.atWrite], ['received', 1, 1]);
+      const all = r.mock.state.requests;
+      const question = all[all.indexOf(r.sent[0]) - 1];
+      assert.match(question.path, /portal\/context/);
+      assert.ok(windowOf(question));
+      // The function runs in the window's first frame: "4.1" in window "4".
+      assert.equal(windowOf(r.sent[0]), `${windowOf(question)}.1`);
+    });
+
+    it('no session digest, another person: not sent, nothing booked', async (t) => {
+      const r = await total(t, null, (w) => w.mock.setScenario({ person: BEN }));
+      assert.deepEqual([r.err?.notSent, r.err?.otherPerson, r.sent.length, r.entries], [true, true, 0, ['sending', 'notBooked']]);
+    });
+
+    it('no session digest, the question not answered in time: not sent, never said as another person', async (t) => {
+      const r = await total(t, null, (w) => {
+        w.onSend = (url) => { if (/portal\/context/.test(url)) throw Object.assign(new Error('aborted'), { name: 'AbortError' }); };
+      });
+      assert.deepEqual([r.err?.notSent, r.err?.kind, r.err?.otherPerson, r.sent.length, r.entries], [true, ErrorKind.TIMEOUT, undefined, 0, ['sending', 'notBooked']]);
+      assert.equal(r.service.state.status, 'connected');
+    });
+
+    it('no session digest, another person or no answer once the PO exists: to check in Talentia, no later write sent', async (t) => {
+      for (const at of [Phase.HEADER_CREATED, Phase.VALIDATION_SENDING]) {
+        for (const why of ['person', 'timeout']) {
+          const w = await owned(t);
+          const { mock, service } = w;
+          w.mark = null;
+          const journal = testJournal();
+          const update = journal.update;
+          let since = null;
+          journal.update = function note(patch) {
+            if (patch.phase === at) {
+              since = mock.state.requests.length;
+              if (why === 'person') mock.setScenario({ person: BEN });
+              else w.onSend = (url) => { if (/portal\/context/.test(url)) throw Object.assign(new Error('aborted'), { name: 'AbortError' }); };
+            }
+            return update.call(this, patch);
+          };
+          const err = await rejection(submitPurchaseOrder({ service, draft: testDraft(), journal }));
+          assert.equal(err.poNumber, '95962', `${at}, ${why}`);
+          assert.equal(!!err.otherPerson, why === 'person');
+          assert.equal(journal.entries.at(-1).phase, Phase.NEEDS_ATTENTION);
+          assert.equal(requestsTo(mock, 'createEntete').length, 1);
+          assert.equal(orderNumbered(mock, '95962').raw.statusEngagement, '0');
+          const later = mock.state.requests.slice(since).filter((r) => r.method === 'POST' && /ligneEng\/updates|engEngagementLigne\/(table|create|update|valid)/i.test(r.path));
+          assert.deepEqual(later.map((r) => r.path), []);
+        }
+      }
+    });
+  });
+
   it('another person connecting: locked, with or without access, before any list is asked for', async (t) => {
     for (const access of [true, false]) {
       const mock = await startMock(t, { autoSignedIn: true, person: BEN, access, receptionAccess: access });

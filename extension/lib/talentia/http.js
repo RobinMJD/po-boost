@@ -114,8 +114,9 @@ export async function cappedText(res, max) {
   return blob && blob.text();
 }
 
-// `onAnswer({ write })`, for each answer read, and before a write is sent: it is refused by throwing there (1.100,
-// lib/talentia/client.js). What must leave as the page closes (`keepalive`) goes at once.
+// `onAnswer({ write })`, for each answer read, and before a write is sent (`sending`): it is refused by throwing there
+// (1.100, lib/talentia/client.js). What must leave as the page closes (`keepalive`) goes at once; what only leaves a page
+// (`leaving`) is not told as `sending`.
 // A request's own `beforeSend()` is called last, with nothing waited for between it and the fetch: what it throws refuses
 // the request, and is thrown as it is (`notSent`). A `fetchImpl` that waits itself calls it again (lib/data-owner.js requestGate).
 export function createTransport({ baseUrl, fetchImpl, log = () => {}, name = 'Talentia', onAnswer = null }) {
@@ -126,7 +127,7 @@ export function createTransport({ baseUrl, fetchImpl, log = () => {}, name = 'Ta
     const {
       method = 'GET', query, form, json, multipart, ajax = false, csrf, accept = 'html',
       timeoutMs = 30000, label = path, contentType, credentials = 'include', redirect = method === 'GET' ? 'follow' : 'refuse',
-      write = false, binary = false, keepalive = false, maxBytes = MAX_BINARY_BYTES, maxTextBytes = MAX_TEXT_BYTES, silent = false, beforeSend = null,
+      write = false, binary = false, keepalive = false, leaving = false, maxBytes = MAX_BINARY_BYTES, maxTextBytes = MAX_TEXT_BYTES, silent = false, beforeSend = null,
     } = opts;
     // Only Talentia's own host, whatever the path (absolute URLs, missing leading slash, server-provided redirects).
     let url;
@@ -158,7 +159,8 @@ export function createTransport({ baseUrl, fetchImpl, log = () => {}, name = 'Ta
     // `notSent`: a write refused before it left. Its caller records that nothing was done, never that it is not known.
     if (write && onAnswer && !keepalive) {
       try {
-        await onAnswer({ write: false });
+        // Whoever it says is signed in can still change in the few milliseconds before the request leaves: accepted.
+        await onAnswer({ write: false, sending: !leaving });
       } catch (err) {
         throw err instanceof Error ? Object.assign(err, { notSent: true }) : err;
       }

@@ -336,17 +336,17 @@ export class TalentiaService extends EventTarget {
 
   // Every answer of Talentia is the owner's, or is not used: the browser may have been signed in as somebody else since
   // the last one, in any tab, and an old window number may be one of theirs. Only another session than the last one
-  // checked asks who it is; a session that cannot be told (no digest) is asked at each window opened, and before the
-  // rows of a list are returned (1.101.1, confirmRows). A write is checked before it is sent too, and what it answered is
-  // always handled: it is the owner's record of what they sent.
-  async sameOwner(client, { write = false, opened = false }) {
+  // checked asks who it is; a session that cannot be told (no digest) is asked at each window opened, before the rows of
+  // a list are returned (confirmRows) and before each write is sent (`sending`, in the write's own window; 1.101.1). What
+  // a write answered is always handled: it is the owner's record of what they sent.
+  async sameOwner(client, { write = false, opened = false, sending = false }) {
     if (!this.checkOwner) return;
     try {
       const mark = await this.sessionMark().catch(() => null);
       if (!mark) client.unverified += 1;
-      if (mark ? mark === this.ownMark : !opened) return;
+      if (mark ? mark === this.ownMark : !opened && !sending) return;
       if (this.ownerAsked?.mark !== mark || !mark) {
-        const promise = this.askOwner(mark, opened ? client.windowId : null);
+        const promise = this.askOwner(mark, opened || (sending && !mark) ? client.windowId : null);
         const asked = { mark, promise };
         this.ownerAsked = asked;
         const over = () => { if (this.ownerAsked === asked) this.ownerAsked = null; };
@@ -507,6 +507,7 @@ export class TalentiaService extends EventTarget {
       const chosen = company || user.company;
       step = 'form';
       this.progress('connect', 'form', 'running', { company: chosen });
+      const unverified = this.client.unverified;
       const header = await EngdeSession.open(this.client);
       // The companies the user may list (1.71), as Talentia's criteria page offers them; not said: the user's own.
       const choices = await header.companyChoices().catch((err) => {
@@ -515,11 +516,13 @@ export class TalentiaService extends EventTarget {
       });
       const companies = chosenCompanies({ chosen: this.wantedCompanies, available: (choices || []).map((c) => c.code), main: chosen });
       const listSince = Date.now();
-      const entry = await header.listCompanies(companies.length ? companies : [chosen]);
+      const entry = await header.listCompanies(companies.length ? companies : [chosen], null, { held: {} });
       const entryOrders = entry.orders;
       // The new-PO form opens for the company connected to.
       if (companies.length !== 1 || companies[0] !== chosen) await header.selectCompany(chosen);
       await header.openCreateForm();
+      // The list and the form asked about together, before anything of them is used (1.101.1).
+      if (this.client.unverified !== unverified) await this.confirmRows();
       this.progress('connect', 'form', 'done', { company: chosen });
       this.progress('connect', 'end', 'done');
       this.header = header;
@@ -2989,10 +2992,12 @@ async function sendPurchaseOrder({ service, draft, journal, onStep, guard, lineC
   step('prepare', 'running');
   session = await service.openSession();
   await session.selectCompany(draft.company);
-  const before = await session.listAllOrders();
   // Approved POs live in the receipts list: read it in a separate window, after the entry list, so that a PO
   // approved meanwhile is in at least one of the two.
-  const receptionBefore = await service.readReceptionList(service.newClient(), draft.company);
+  const { before, receptionBefore } = await service.readTogether(async (held) => {
+    const before = await session.listAllOrders({ held });
+    return { before, receptionBefore: await service.readReceptionList(service.newClient(), draft.company, null, held) };
+  });
   const boundaryOrders = [...before.orders, ...receptionBefore.orders];
   const boundarySources = receptionBefore.ok ? ['entry', 'reception'] : ['entry'];
   if (guard) await guard({ orders: mergeOrderLists(before.orders, receptionBefore.orders, service.state.requester), complete: before.complete && receptionBefore.complete });

@@ -474,9 +474,11 @@ export class EngdeSession {
   // and left out (`refused`, the list then said read in part); every one refused: that refusal is thrown.
   // `perCompany` (1.79, Talentia's full list): one company per selection, in turn, each read until Talentia's total; one
   // failing (other than a sign-out) is said (`parts`) and the others read on; every one failing: its error is thrown.
+  // `held`: as in listAllOrders; without it, who is signed in is asked once, after the last batch.
   // `parts` (1.79): each read's companies, Talentia's total, the rows read, whether in full, and why not (`reason`: 'cap',
   // 'race', 'short', 'failed', 'refused'; `error` for a failure). `onProgress({ companies, read, total })` as pages come.
-  async listCompanies(companies, prepare = null, { perCompany = false, onProgress = null, ...options } = {}) {
+  async listCompanies(companies, prepare = null, { perCompany = false, onProgress = null, held = null, ...options } = {}) {
+    const reads = held || { unverified: false };
     const orders = [];
     const seen = new Set();
     const refused = [];
@@ -487,7 +489,7 @@ export class EngdeSession {
     const read = async (batch) => {
       await this.selectCompany(batch);
       if (prepare) await prepare(this);
-      const got = await this.listAllOrders({ ...options, onPage: onProgress ? (p) => onProgress({ companies: batch, ...p }) : null });
+      const got = await this.listAllOrders({ ...options, held: reads, onPage: onProgress ? (p) => onProgress({ companies: batch, ...p }) : null });
       total += got.total;
       complete &&= got.complete;
       parts.push({ companies: [...batch], total: got.total, read: got.orders.length, complete: got.complete, reason: got.complete ? null : got.reason || 'short' });
@@ -540,6 +542,7 @@ export class EngdeSession {
     for (const c of refused) parts.push({ companies: [c], total: null, read: 0, complete: false, reason: 'refused' });
     const all = batches.flat();
     if (all.length && refused.length + failed.length === all.length) throw lastError;
+    if (!held && reads.unverified) await this.client.confirmRows?.();
     return { orders, total, complete: complete && !refused.length, refused, failed, parts };
   }
 
@@ -549,7 +552,7 @@ export class EngdeSession {
   // (`complete` false: no PO taken for one no longer listed). `verify` false: as it comes (a keep-alive, its rows unused).
   // Every PO row Talentia lists comes through here. An answer that could not be told whose (no session digest, 1.101.1):
   // Talentia is asked who is signed in before the rows are returned. `held` ({ unverified }): lists read together, the
-  // reader asking once for all of them (TalentiaService.confirmHeld).
+  // reader asking once for all of them (TalentiaService.readTogether).
   async listAllOrders({ pageSize = null, maxRows = LIST_MAX_ROWS, verify = true, onPage = null, held = null } = {}) {
     const unverified = this.client.unverified;
     let read;
@@ -935,7 +938,7 @@ export class EngdeSession {
   // `keepalive`: sent even as PO Boost's page closes. Resolves to true once Talentia answered without an error.
   // A GET that changes Talentia's state: a redirect is never followed (1.64.4), and leaves it not known (an error).
   async abandonReceipt({ keepalive = false } = {}) {
-    const res = await this.http.request(`${PATHS.receiptAbandon}?sessionId=${encodeURIComponent(this.sid)}`, { label: 'abandon receipt', keepalive, timeoutMs: 15000, write: true, redirect: 'refuse' });
+    const res = await this.http.request(`${PATHS.receiptAbandon}?sessionId=${encodeURIComponent(this.sid)}`, { label: 'abandon receipt', keepalive, leaving: true, timeoutMs: 15000, write: true, redirect: 'refuse' });
     this.check(res, 'abandon receipt');
     this.absorb(res.text, 'list');
     return true;

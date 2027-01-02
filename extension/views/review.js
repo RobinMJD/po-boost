@@ -849,7 +849,9 @@ export async function checkJournalStatus(ctx, draft) {
     // Received in full or closed since: in neither list, only in Talentia's "Tous" (1.93.1).
     if (!order && j.poNumber && service.state.receptions !== false) {
       let lists = [await service.readModeList('all', [company])];
-      if (!lists[0].ok && lists[0].error?.kind === ErrorKind.PROTOCOL) lists = [await service.readModeList('received', [company]), await service.readModeList('closed', [company])];
+      if (!lists[0].ok && lists[0].error?.kind === ErrorKind.PROTOCOL) {
+        lists = await service.readTogether(async (held) => [await service.readModeList('received', [company], null, held), await service.readModeList('closed', [company], null, held)]);
+      }
       order = findCreatedOrder(lists.flatMap((l) => l.orders), j);
       allRead = allRead && lists.every((l) => l.ok && l.complete);
     }

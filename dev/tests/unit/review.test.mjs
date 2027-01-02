@@ -42,6 +42,19 @@ describe('review: Check status (1.93.1)', () => {
     assert.equal((await checkJournalStatus(found.ctx, draft)).phase, 'done');
     assert.equal(found.linked.length, 1);
   });
+
+  it('without "Tous", the two lists read instead are confirmed together (1.101.1)', async () => {
+    const { ctx } = await setUp({ phase: 'needs_attention', reason: 'after_header', poNumber: '95501' });
+    const [together, read] = [{}, []];
+    ctx.service.readModeList = async (mode, companies, session, held) => {
+      read.push([mode, held === together]);
+      if (mode === 'all') return { orders: [], ok: false, complete: false, error: { kind: ErrorKind.PROTOCOL } };
+      return { orders: mode === 'closed' ? [approved] : [], ok: true, complete: true };
+    };
+    ctx.service.readTogether = (fn) => fn(together);
+    assert.equal((await checkJournalStatus(ctx, draft)).phase, 'done');
+    assert.deepEqual(read, [['all', false], ['received', true], ['closed', true]]);
+  });
 });
 
 describe('review: the requester it showed (1.64.4)', () => {
