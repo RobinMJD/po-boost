@@ -8,6 +8,7 @@ import { displayDateTime } from '../lib/format.js';
 import { partialOf } from '../lib/list-reads.js';
 import { scopeCompanies } from '../lib/companies.js';
 import { currentReads, partialText } from './list-reads.js';
+import { fullListFailedAt } from './full-list.js';
 
 // Why POs may be missing, one sentence each; [] when nothing is known to be. `full`: when Talentia's full list was last read
 // in full (lib/ledger.js fullListAt), null when never; `needsFull`: false when what is saved holds none of its POs;
@@ -16,7 +17,7 @@ export function missingReasons(ctx, { full = null, needsFull = true, company = '
   const service = ctx.service;
   const connected = service.state.status === 'connected';
   const reading = connected && (!!service.closedLoading || service.closedPending === true);
-  const failed = connected && service.closedOrders?.company === service.scope && service.closedOrders.ok === false;
+  const failed = connected && !!fullListFailedAt(service);
   const out = [];
   if (needsFull && !full) out.push(t(reading ? 'inc.reading' : failed ? 'inc.failed' : connected ? 'inc.never' : 'inc.signedOut'));
   else if (needsFull && failed) out.push(t('inc.failedSince', { at: displayDateTime(full, getLanguage()) }));

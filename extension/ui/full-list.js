@@ -19,6 +19,14 @@ const connected = (service) => service.state.status === 'connected';
 const reading = (service) => !!service.closedLoading;
 // This company's last read, if any.
 const knownOf = (service) => (service.closedOrders && service.closedOrders.company === service.scope ? service.closedOrders : null);
+// When the last try to read this company's full list failed, 0 when it did not: the read said so, or ended with nothing
+// (the owner not confirmed, 1.101.1), the rows read before kept.
+export function fullListFailedAt(service) {
+  const nothing = service.closedFailure;
+  if (nothing && nothing.company === service.scope && nothing.generation === service.generation) return nothing.at;
+  const known = knownOf(service);
+  return known?.ok === false ? known.at : 0;
+}
 
 // Each read in flight, as one promise that never fails (a page waiting on it is drawn again once it ends).
 const settled = new WeakMap();
@@ -42,7 +50,7 @@ export function readFullList(ctx, { force = false, ledger = null } = {}) {
   if (!force && tabHidden()) return null;
   const known = knownOf(service);
   const tried = known && Date.now() - known.at < FULL_LIST_FRESH && (known.ok === false || !leftSince(ctx, service.scope, known.at, { ledger }));
-  if (!force && (tried || fullListRecent(ctx, service.scope, { ledger }))) return null;
+  if (!force && (tried || Date.now() - fullListFailedAt(service) < FULL_LIST_FRESH || fullListRecent(ctx, service.scope, { ledger }))) return null;
   const last = failed.get(service);
   if (!force && last && last.company === service.scope && Date.now() - last.at < FULL_LIST_FRESH) return null;
   const company = service.scope;
@@ -79,7 +87,7 @@ export function fullListStatus(ctx) {
     const text = service.companies?.length > 1 ? t('fl.readingMany', { n: service.companies.length }) : t('fl.reading');
     return h('span', { class: 'fl-status', 'data-testid': 'full-list-reading' }, dataWait(text, { testId: 'full-list-wait' }), ' ', text);
   }
-  if (knownOf(service)?.ok === false) return h('span', { class: 'fl-status bad', 'data-testid': 'full-list-failed' }, icon('alert', { size: 13 }), ' ', t('fl.failed'));
+  if (fullListFailedAt(service)) return h('span', { class: 'fl-status bad', 'data-testid': 'full-list-failed' }, icon('alert', { size: 13 }), ' ', t('fl.failed'));
   return null;
 }
 

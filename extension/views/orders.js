@@ -42,6 +42,7 @@ import { openBatchReceipt } from '../ui/receipt-batch.js';
 import { coveringOf, coveredFor, colleaguesOf, withCovering, coveredPeople, matchesWhose } from '../lib/cover.js';
 import { poKey, orderKey } from '../lib/po-key.js';
 import { shownLists, asOfMark, asOfTime, fullListRecent, leftSince } from '../ui/last-lists.js';
+import { fullListFailedAt } from '../ui/full-list.js';
 import { tabHidden, onShown } from '../lib/visibility.js';
 import { recall, remember, forget, remembers } from '../lib/prefs-memory.js';
 import { scopeCompanies, companyPicks, picksIn, pickTest, pickedScope } from '../lib/companies.js';
@@ -673,7 +674,7 @@ export function renderOrders(ctx, root) {
     // One that failed in the last 10 minutes is not tried again by itself (no loop).
     const tried = known && known.company === service.scope && Date.now() - known.at < 10 * 60e3
       && (known.ok === false || !leftSince(ctx, service.scope, known.at, { ledger: local?.ledger }));
-    if (!service.closedLoading && !force && (tried || fullListRecent(ctx, service.scope, { ledger: local?.ledger }))) return null;
+    if (!service.closedLoading && !force && (tried || Date.now() - fullListFailedAt(service) < 10 * 60e3 || fullListRecent(ctx, service.scope, { ledger: local?.ledger }))) return null;
     closedReading = true;
     if (local) paint();
     return service.loadClosedOrders().catch((err) => toast(readErrorText(err), 'bad', 6000)).finally(() => {
@@ -1450,11 +1451,11 @@ export function renderOrders(ctx, root) {
   // showing them; whether it is being read, or could not be. All (`status`): only those last two.
   // When the full list shown was read (1.66: "as of", as last read until read again).
   function closedNote({ status = false } = {}) {
-    const known = connected() && service.closedOrders?.company === service.scope ? service.closedOrders : null;
+    const failed = connected() && !!fullListFailedAt(service);
     const full = lists().closed;
     const asOf = full ? h('span', { class: 'rp-note-asof' }, ' ', asOfMark(full.at, { testId: 'closed-as-of', tip: full.kept ? 'ls.fullKeptTip' : 'ls.fullTip' })) : null;
     const read = fullListReading() ? h('span', { class: 'rp-note-read' }, ' ', dataWait(closedReadingText(), { testId: 'closed-wait' }), ' ', closedReadingText())
-      : known && known.ok === false ? h('span', { class: 'rp-note-read', 'data-testid': 'closed-failed' }, ' ', t('or.closedFailed')) : null;
+      : failed ? h('span', { class: 'rp-note-read', 'data-testid': 'closed-failed' }, ' ', t('or.closedFailed')) : null;
     if (status) return read || asOf ? h('p', { class: 'rp-note muted', 'data-testid': 'closed-note' }, icon('info', { size: 14 }), h('span', null, asOf, read)) : null;
     const since = Object.values(local?.ledger?.pos || {}).reduce((m, e) => Math.min(m, Number(e?.firstSeen) || Infinity), Infinity);
     return h('p', { class: 'rp-note muted', 'data-testid': 'closed-note' }, icon('info', { size: 14 }),

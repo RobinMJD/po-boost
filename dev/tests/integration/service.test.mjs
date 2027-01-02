@@ -12,6 +12,7 @@ import { extractCsrf, extractAttachmentsPaths } from '../../../extension/lib/tal
 import { todayIso, isoToFr } from '../../../extension/lib/format.js';
 import { cloneAsNewDraft, copiedFromOrder, withBudgetYears } from '../../../extension/lib/model.js';
 import { createCookieFetch, signIn, signInToFinance } from '../helpers/cookie-fetch.mjs';
+import { readFullList, fullListFailedAt } from '../../../extension/ui/full-list.js';
 import { findFinanceEntry, parseAppTiles, pickFinanceTile } from '../../../extension/lib/talentia/portal.js';
 import { loadFixture, loadJsonFixture, formNames } from '../helpers/fixtures.mjs';
 import { setLineSeeds } from '../../../extension/lib/talentia/line-seed.js';
@@ -1838,6 +1839,30 @@ describe('whose session it is (1.100)', () => {
     service.confirmRows = async () => { throw new TalentiaError(ErrorKind.TIMEOUT, 'slow'); };
     await service.loadReceptionOrders();
     assert.equal(service.receptionListOk, false);
+  });
+
+  it('the owner not confirmed after the full list was read: said failed, the rows read before stay, read again only when asked for 10 minutes', async (t) => {
+    for (const readBefore of [true, false]) {
+      const w = await owned(t);
+      const { service } = w;
+      // Read before, hours ago: due again by itself.
+      service.closedOrders = readBefore ? { ...service.closedOrders, at: Date.now() - 7 * 3600e3 } : null;
+      const before = service.closedOrders;
+      w.mark = null;
+      const confirm = service.confirmRows;
+      service.confirmRows = async () => { throw new TalentiaError(ErrorKind.TIMEOUT, 'slow'); };
+      // Begun in the background, followed by a Finance page.
+      const run = service.loadClosedOrders();
+      const followed = readFullList({ service });
+      await assert.rejects(run, /slow/);
+      assert.equal(await followed, false);
+      assert.equal(service.closedOrders, before);
+      assert.ok(fullListFailedAt(service) > 0);
+      assert.equal(readFullList({ service }), null);
+      service.confirmRows = confirm;
+      await readFullList({ service }, { force: true });
+      assert.deepEqual([fullListFailedAt(service), service.closedOrders.ok], [0, true]);
+    }
   });
 
   it('Talentia is not asked again with a readable session; without one, once for the lists read together', async (t) => {

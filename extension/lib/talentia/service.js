@@ -246,6 +246,9 @@ export class TalentiaService extends EventTarget {
     // connecting is still to begin, behind the approved POs (`closedPending`, 1.66).
     this.closedLoading = null;
     this.closedLoadingFor = null;
+    // The last try that read nothing, as when the owner could not be confirmed ({ company, at, generation }), until
+    // one reads: kept apart from `closedOrders`, whose rows stay (1.101.1, ui/full-list.js fullListFailedAt).
+    this.closedFailure = null;
     // The companies the user chose to list (1.71, Settings & help: null = all those Talentia offers), set by the page.
     this.wantedCompanies = null;
     this.closedPending = false;
@@ -2084,9 +2087,13 @@ export class TalentiaService extends EventTarget {
           };
           this.dispatchEvent(new CustomEvent('closed', { detail: this.closedOrders }));
         }
+        if (this.closedFailure?.company === company) this.closedFailure = null;
         return this.closedOrders;
       } catch (err) {
-        if (generation === this.generation) this.closedSession = null;
+        if (generation === this.generation) {
+          this.closedSession = null;
+          if (!(err instanceof TalentiaError && err.kind === ErrorKind.SIGNED_OUT)) this.closedFailure = { company, at: Date.now(), generation };
+        }
         this.handleSignedOut(err);
         throw err;
       }
