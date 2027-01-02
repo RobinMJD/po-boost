@@ -4,7 +4,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
-import { openPoBoost, localDay } from '../helpers/e2e.mjs';
+import { openPoBoost, localDay, until, pickFrom } from '../helpers/e2e.mjs';
 
 let context;
 let app;
@@ -327,6 +327,30 @@ test('the demo: an e-mail not sent yet is kept while its window is closed, in th
   const session = await app.evaluate(() => chrome.storage.session.get(null));
   assert.deepEqual(Object.keys(session).filter((k) => k.startsWith('vdocMailDraft')), []);
   await app.getByTestId('mail-close').click();
+  assert.deepEqual(outside, []);
+  assert.deepEqual(scriptErrors, []);
+});
+
+test('the demo early in a year: its budget lines follow the fiscal year start chosen in Settings (1.101.1)', async () => {
+  await app.clock.setFixedTime(new Date(2027, 0, 2, 10));
+  await app.reload();
+  await app.getByTestId('demo-chip').waitFor({ timeout: 20000 });
+  // Once the list is read in full: one line over its budget, one near it, as on any other day.
+  const believable = async (when) => {
+    await app.getByTestId('nav-budgets').click();
+    const level = async (key) => app.getByTestId('budgets').locator(`[data-testid="bb-row"][data-key="${key}"]`).getAttribute('data-level', { timeout: 1000 }).catch(() => null);
+    let seen = null;
+    await until(async () => {
+      const read = await app.evaluate(() => !!window.__poBoost.service.closedOrders);
+      seen = [Number(await app.getByTestId('bl-kpi-ordered').getAttribute('data-value', { timeout: 1000 }).catch(() => -1)) > 0, await level('BL-00019'), await level('BL-00011')];
+      return read && seen.join() === 'true,over,alert';
+    }, { what: when, timeout: 60000 }).catch((err) => { throw new Error(`${err.message}: ${seen}; ${scriptErrors.join(' ')}`); });
+  };
+  await believable('January');
+  await app.getByTestId('nav-settings').click();
+  await app.getByTestId('settings-tab-receipts').click();
+  await pickFrom(app.getByTestId('pref-fy-start'), '4');
+  await believable('the fiscal year from April');
   assert.deepEqual(outside, []);
   assert.deepEqual(scriptErrors, []);
 });

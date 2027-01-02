@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { readdirSync } from 'node:fs';
 import { FIXTURE_NAMES } from '../../../extension/lib/demo/fixtures.js';
 import { demoOrders, DEMO_TEMPLATES } from '../../../extension/lib/demo/scenario.js';
-import { withDemoBudgetLines, demoBudgets } from '../../../extension/lib/demo/budget-lines.js';
+import { withDemoBudgetLines, demoBudgets, followDemoBook } from '../../../extension/lib/demo/budget-lines.js';
 import { bookEngine, bookView, bookOf, linksOf } from '../../../extension/lib/budget-book.js';
 import { poLinesOf, lineRefOf } from '../../../extension/lib/budget-ledger.js';
 import { factsOf, fiscalYear } from '../../../extension/lib/insights.js';
@@ -58,6 +58,22 @@ describe('demo', () => {
         assert.ok(totals.ordered > 100000 && totals.over >= 1 && totals.alert >= 1, seen);
       }
     }
+  });
+
+  // The start is a Settings choice, also changed during the demo (1.101.1).
+  it('moves its sample budget lines to another fiscal year start, never a line the user changed, added or deleted', () => {
+    const now = new Date('2027-01-02T10:00:00');
+    const specs = withDemoBudgetLines(demoOrders(now), { now });
+    const of = (fyStart) => demoBudgets(specs, { company: '999001', now: now.getTime(), fyStart }).book;
+    const kept = structuredClone(of(1));
+    kept.lines[0] = { ...kept.lines[0], name: 'Renamed by the user', at: now.getTime() + 1 };
+    kept.lines.splice(1, 1);
+    kept.lines.push({ ...kept.lines[1], id: 'BL-00099', at: now.getTime() + 2 });
+    const moved = followDemoBook(kept, of(1), of(4));
+    assert.deepEqual(moved.lines.map((l) => [l.id, Object.keys(l.years).sort().at(-1) || '']),
+      [['BL-00002', '2027'], ['BL-00011', '2026'], ['BL-00019', '2026'], ['BL-00023', '2026'], ['BL-00031', ''], ['BL-00099', '2027']]);
+    assert.equal(moved.lines[0].name, 'Renamed by the user');
+    assert.equal(followDemoBook(moved, of(4), of(4)), null);
   });
 
   it('keeps no log of the requests when asked not to (the demo, 1.64.1)', async () => {

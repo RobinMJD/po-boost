@@ -40,6 +40,7 @@ import { setPeople, peopleEvents } from './ui/people.js';
 import { renewHiddenMapOf, withRenewHidden } from './lib/renew.js';
 import { createBudgets } from './ui/budgets-state.js';
 import { BOOK_KEYS } from './lib/budget-book.js';
+import { financeOf } from './lib/insights.js';
 import { BUDGET_KEYS } from './lib/budget-ledger.js';
 import { todayIso } from './lib/format.js';
 import { GROUPS, pageOn, pageOf, isPage, isOn, menuPages, menuIdOf, hrefOf, hasChosenView, sameInterface } from './lib/features.js';
@@ -546,6 +547,10 @@ function applySettings(next) {
   const before = ctx.settings;
   ctx.settings = { ...ctx.settings, ...(next && typeof next === 'object' ? next : {}) };
   applyFlags();
+  // The demo's budget amounts are by fiscal year: its sample lines follow the start chosen (1.101.1).
+  const from = financeOf(before).fyStart;
+  const to = financeOf(ctx.settings).fyStart;
+  if (DEMO?.budgets && from !== to) store.update(BOOK_KEYS.book, (v) => DEMO.budgets.follow(v, from, to) || v, null).catch(() => {});
   ctx.budgets.sync();
   syncAttributes(ctx);
   if (welcome?.open && hasChosenView(ctx.settings)) welcome.close();
@@ -1501,7 +1506,8 @@ answerUpdateAsks({
   await ctx.attributes.load({ since }).catch(() => {});
   // The demo's budget lines (1.93), once per demo.
   if (DEMO?.budgets && (await store.get(BOOK_KEYS.book, undefined)) === undefined) {
-    await Promise.all([[BOOK_KEYS.book, DEMO.budgets.book], [BOOK_KEYS.links, DEMO.budgets.links], [BUDGET_KEYS.poLines, DEMO.budgets.poLines]].map(([k, v]) => store.set(k, v))).catch(() => {});
+    const { book, links, poLines } = DEMO.budgets.for(financeOf(ctx.settings).fyStart);
+    await Promise.all([[BOOK_KEYS.book, book], [BOOK_KEYS.links, links], [BUDGET_KEYS.poLines, poLines]].map(([k, v]) => store.set(k, v))).catch(() => {});
   }
   await ctx.budgets.load().catch(() => {});
   // The lists as last read, shown at once until read again (1.66).

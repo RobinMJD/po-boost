@@ -184,7 +184,7 @@ export function fullListAt(stored, company = '') {
 // The same for every company at once: those of `scope` and those of the POs kept (what budget lines count, 1.93). The
 // oldest of theirs, null when one never was.
 export function fullListOfAll(stored, scope = '') {
-  const { pos } = upgraded(stored);
+  const { pos } = upgraded(stored) || {};
   return fullListAt(stored, scopeKey([...scopeCompanies(scope), ...Object.values(isMap(pos) ? pos : {}).map((e) => e?.company)]));
 }
 

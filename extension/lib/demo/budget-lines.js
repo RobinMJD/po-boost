@@ -74,6 +74,22 @@ export function withDemoBudgetLines(specs, { now = new Date() } = {}) {
   return specs;
 }
 
+// The fiscal year start changed during the demo: each sample line still as made for the old one (`was`, a demoBudgets
+// book) becomes that for the new one (`next`). Lines the user changed, added or deleted stay. Null: nothing to change.
+export function followDemoBook(stored, was, next) {
+  const of = (book) => new Map(book.lines.map((l) => [l.id, JSON.stringify(l)]));
+  const before = of(was);
+  const after = new Map(next.lines.map((l) => [l.id, l]));
+  let changed = false;
+  const lines = (stored?.lines || []).map((l) => {
+    if (JSON.stringify(l) !== before.get(l.id)) return l;
+    const line = after.get(l.id);
+    changed ||= JSON.stringify(line) !== before.get(l.id);
+    return line;
+  });
+  return changed ? { ...stored, lines } : null;
+}
+
 // What the demo's browser keeps of them (lib/budget-book.js BOOK_KEYS, lib/budget-ledger.js BUDGET_KEYS.poLines): { book,
 // links, poLines }. `specs`: withDemoBudgetLines's; `company`: that of a spec without one.
 export function demoBudgets(specs, { company, now = Date.now(), fyStart = 1 } = {}) {
