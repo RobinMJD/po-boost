@@ -1744,11 +1744,15 @@ describe('line codes and lists (1.64.1)', () => {
 
 describe('whose session it is (1.100)', () => {
   const BEN = { id: 'BSAMPLE', name: 'SAMPLE Ben' };
+  const order = (numeroEngagement) => ({ numeroEngagement, libelle: 'Test', raisonSocialeTiers: 'SUP-TEST-1', statusEngagement: '2', montantEngage: 700, montantReception: 0 });
+  const isList = (url) => String(url).includes(PATHS.listView);
   const contexts = (mock) => mock.state.requests.filter((r) => /context/i.test(r.path)).length;
-  async function owned(t) {
-    const mock = await startMock(t, { autoSignedIn: true });
-    const service = new TalentiaService({ baseUrl: mock.url });
-    const w = { mock, service, mark: 'session-1', told: [] };
+  const anotherPerson = (err) => err.otherPerson === true;
+  async function owned(t, scenario = {}) {
+    const mock = await startMock(t, { autoSignedIn: true, ...scenario });
+    const w = { mock, mark: 'session-1', told: [], onSend: null };
+    const service = new TalentiaService({ baseUrl: mock.url, fetchImpl: (url, init) => { w.onSend?.(String(url)); return fetch(url, init); } });
+    w.service = service;
     service.sessionMark = async () => w.mark;
     service.checkOwner = async (who) => { w.told.push(who); return who.userId.toLowerCase() === 'jdoe'; };
     assert.equal((await service.connect()).status, 'connected');
@@ -1777,25 +1781,30 @@ describe('whose session it is (1.100)', () => {
   });
 
   it('another person signed in at any request of a connection or of a read of the lists: nothing of theirs in the lists', async (t) => {
-    const order = (numeroEngagement) => ({ numeroEngagement, libelle: 'Test', raisonSocialeTiers: 'SUP-TEST-1', statusEngagement: '2', montantEngage: 700, montantReception: 0 });
-    // Switched as the request number `at` leaves. Whether there was one. `digest`: false when the session cannot be
-    // told (no cookie to read).
+    // Switched as the request number `at` leaves. Whether there was one. `digest`: 'read'; 'none' when the session cannot
+    // be told (no cookie to read); 'late' when it cannot as a list is answered, and can again right after.
     const switchedAt = async (at, digest) => {
       const mock = await startMock(t, { autoSignedIn: true, orders: [order('95990')] });
-      let [mark, sent] = ['session-1', 0];
+      let [mark, sent, unread] = ['session-1', 0, false];
       const service = new TalentiaService({
         baseUrl: mock.url,
-        fetchImpl: (...args) => {
+        fetchImpl: async (url, init) => {
           sent += 1;
           if (sent === at) {
             mark = 'session-2';
             mock.expire('all');
             mock.setScenario({ person: BEN, orders: [order('95880')], autoSignedIn: true });
           }
-          return fetch(...args);
+          const res = await fetch(url, init);
+          if (digest === 'late' && isList(url)) unread = true;
+          return res;
         },
       });
-      service.sessionMark = async () => (digest ? mark : null);
+      service.sessionMark = async () => {
+        const none = digest === 'none' || unread;
+        unread = false;
+        return none ? null : mark;
+      };
       service.checkOwner = async ({ userId }) => userId.toLowerCase() === 'jdoe';
       const seen = new Set();
       const look = () => [...service.orders, ...(service.closedOrders?.orders || [])].forEach((o) => seen.add(o.number));
@@ -1814,7 +1823,7 @@ describe('whose session it is (1.100)', () => {
       if (sent < at) assert.ok(seen.has('95990'), 'never switched: the owner\'s are read');
       return sent >= at;
     };
-    for (const digest of [true, false]) {
+    for (const digest of ['read', 'none', 'late']) {
       let at = 1;
       while (await switchedAt(at, digest)) at += 1;
       assert.ok(at > 20, `${at - 1} requests`);
@@ -1822,11 +1831,84 @@ describe('whose session it is (1.100)', () => {
   });
 
   it('the owner not confirmed after the approved POs were read in the background: that list is said not read', async (t) => {
-    const { service } = await owned(t);
+    const w = await owned(t);
+    const { service } = w;
     assert.equal(service.receptionListOk, true);
-    service.confirmOwner = async () => { throw new TalentiaError(ErrorKind.TIMEOUT, 'slow'); };
+    w.mark = null;
+    service.confirmRows = async () => { throw new TalentiaError(ErrorKind.TIMEOUT, 'slow'); };
     await service.loadReceptionOrders();
     assert.equal(service.receptionListOk, false);
+  });
+
+  it('Talentia is not asked again with a readable session; without one, once for the lists read together', async (t) => {
+    const w = await owned(t, { orders: [order('95990')] });
+    const { mock, service } = w;
+    const asks = async (run) => {
+      const before = contexts(mock);
+      await run();
+      return contexts(mock) - before;
+    };
+    await service.refreshOrders();
+    assert.equal(await asks(async () => {
+      await service.refreshOrders();
+      await service.loadClosedOrders(service.companies);
+      await service.loadReceptionOrders();
+      await service.refreshOrder(service.orders[0]);
+      await service.exportLists(service.companies);
+    }), 0);
+    w.mark = null;
+    // Windows kept from before: only their rows are to be confirmed.
+    assert.equal(await asks(() => service.refreshOrders()), 1);
+    assert.equal(await asks(() => service.loadClosedOrders(service.companies)), 1);
+    assert.equal(await asks(() => service.loadReceptionOrders()), 1);
+  });
+
+  it('no session digest: another person signed in as a PO is refreshed, nothing of their list is applied', async (t) => {
+    const w = await owned(t, { orders: [order('95990')] });
+    const { mock, service } = w;
+    w.mark = null;
+    w.onSend = (url) => {
+      if (!isList(url)) return;
+      w.onSend = null;
+      mock.setScenario({ person: BEN });
+      orderNumbered(mock, '95990').raw.montantEngage = 999;
+    };
+    await assert.rejects(service.refreshOrder(service.orders[0]), anotherPerson);
+    assert.deepEqual(service.orders.map((o) => o.amount), [700]);
+  });
+
+  it('no session digest: another person signed in during the search for a duplicate, nothing is sent', async (t) => {
+    const w = await owned(t);
+    const before = w.mock.state.orders.length;
+    let lists = 0;
+    w.mark = null;
+    // The second list read before sending, in a window already checked as opened.
+    w.onSend = (url) => { if (isList(url) && ++lists === 2) w.mock.setScenario({ person: BEN }); };
+    const journal = testJournal();
+    // What the other person's list holds never reaches the search for a duplicate.
+    let compared = false;
+    await assert.rejects(submitPurchaseOrder({ service: w.service, draft: testDraft(), journal, onStep: () => {}, guard: () => { compared = true; } }), anotherPerson);
+    assert.equal(compared, false);
+    assert.equal(w.mock.state.orders.length, before);
+    assert.equal(phases(journal).includes(Phase.HEADER_SENDING), false);
+  });
+
+  it('no session digest: another person signed in as a total receipt is checked, it is not known, never sent twice', async (t) => {
+    const w = await owned(t, { orders: [order('95990')] });
+    const { mock, service } = w;
+    const [po] = service.orders;
+    const entries = [];
+    const journal = { start: (e) => entries.push(e.outcome), finish: (e) => entries.push(e.outcome) };
+    let posted = false;
+    w.mark = null;
+    w.onSend = (url) => {
+      if (url.includes(PATHS.totalReceipt)) posted = true;
+      else if (posted && isList(url)) mock.setScenario({ person: BEN });
+    };
+    const result = await service.receiveAll(po, { expected: { ordered: 700, received: 0, left: 700 }, date: todayIso(), journal });
+    assert.equal(result.outcome, 'unknown');
+    assert.deepEqual(entries, ['sending', 'unknown']);
+    assert.equal(requestsTo(mock, PATHS.totalReceipt).length, 1);
   });
 
   it('another person connecting: locked, with or without access, before any list is asked for', async (t) => {

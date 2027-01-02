@@ -14,7 +14,7 @@ describe('review: Check status (1.93.1)', () => {
     await store.useDemoArea();
     await store.journalFor(draft.id).update({ company: '999001', expectedCents: 100000, ...journal });
     const linked = [];
-    const service = { state: { status: 'connected' }, freshOrders: async () => ({ orders: [], complete: true, receptionOk: true, ...fresh }), readModeList: async () => all, confirmOwner: async () => {} };
+    const service = { state: { status: 'connected' }, freshOrders: async () => ({ orders: [], complete: true, receptionOk: true, ...fresh }), readModeList: async () => all };
     return { ctx: { service, links: { link: async (from, to) => { linked.push([from, to]); } } }, linked };
   };
 

@@ -18,10 +18,13 @@ export function ssoLoginUrl(baseUrl, signInName) {
 // Generic Talentia Finance client: window session, access check, user context.
 export class TalentiaClient {
   // `onAnswer(client, { write, opened })`, awaited at each answer and each window opened (`opened`), once set: whose
-  // session it is (lib/talentia/service.js sameOwner). Throwing refuses the answer.
+  // session it is (lib/talentia/service.js sameOwner). Throwing refuses the answer. `unverified`: answers whose session
+  // could not be told; `confirmRows()`: awaited before rows read with one are returned (lib/talentia/engde.js).
   constructor({ baseUrl, fetchImpl, log } = {}) {
     this.baseUrl = baseUrl;
     this.onAnswer = null;
+    this.confirmRows = null;
+    this.unverified = 0;
     this.http = createTransport({ baseUrl, fetchImpl, log, onAnswer: (answer) => this.onAnswer?.(this, answer) });
     this.windowId = null;
   }

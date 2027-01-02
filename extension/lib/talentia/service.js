@@ -323,7 +323,7 @@ export class TalentiaService extends EventTarget {
   // `checked`: false for a session whose person is asked apart (_connect, askOwner).
   newClient({ checked = true } = {}) {
     const client = new TalentiaClient({ baseUrl: this.baseUrl, fetchImpl: this.fetchImpl, log: this.logFn });
-    if (checked) client.onAnswer = (c, answer) => this.sameOwner(c, answer);
+    if (checked) this.checkAnswers(client);
     // A PO's view names its requester (1.66): told to onRequester({ login, name }), never in the way of a read.
     client.onRequester = (found) => { try { this.onRequester?.(found); } catch { /* names only */ } };
     // A PO's view opened (1.66): reads ahead may open it again (viewedOnce).
@@ -333,12 +333,14 @@ export class TalentiaService extends EventTarget {
 
   // Every answer of Talentia is the owner's, or is not used: the browser may have been signed in as somebody else since
   // the last one, in any tab, and an old window number may be one of theirs. Only another session than the last one
-  // checked asks who it is; a session that cannot be told (no digest) is asked at each window opened. A write is checked
-  // before it is sent too, and what it answered is always handled: it is the owner's record of what they sent.
+  // checked asks who it is; a session that cannot be told (no digest) is asked at each window opened, and before the
+  // rows of a list are returned (1.101.1, confirmRows). A write is checked before it is sent too, and what it answered is
+  // always handled: it is the owner's record of what they sent.
   async sameOwner(client, { write = false, opened = false }) {
     if (!this.checkOwner) return;
     try {
       const mark = await this.sessionMark().catch(() => null);
+      if (!mark) client.unverified += 1;
       if (mark ? mark === this.ownMark : !opened) return;
       if (this.ownerAsked?.mark !== mark || !mark) {
         const promise = this.askOwner(mark, opened ? client.windowId : null);
@@ -353,11 +355,23 @@ export class TalentiaService extends EventTarget {
     }
   }
 
-  // Before lists just read are accepted (1.101.1): with no digest, only a window opened asks who is signed in, and
-  // another person may have signed in since. Asked once for the lists read together; nothing more with a digest.
-  async confirmOwner() {
-    if (!this.checkOwner || await this.sessionMark().catch(() => null)) return;
-    await this.askOwner(null, null);
+  checkAnswers(client) {
+    client.onAnswer = (c, answer) => this.sameOwner(c, answer);
+    client.confirmRows = () => this.confirmRows();
+  }
+
+  // Asked anew, never answered by a question already on its way: the rows were read before it.
+  async confirmRows() {
+    await this.askOwner(await this.sessionMark().catch(() => null), null);
+  }
+
+  // Lists read together (1.101.1): `read(held)` gives `held` to each, and who is signed in is asked once, after the last
+  // was answered, when an answer of one could not be told whose. A list read alone asks by itself (listAllOrders).
+  async readTogether(read) {
+    const held = { unverified: false };
+    const result = await read(held);
+    if (held.unverified) await this.confirmRows();
+    return result;
   }
 
   async askOwner(mark, windowId) {
@@ -482,7 +496,7 @@ export class TalentiaService extends EventTarget {
         return this.state;
       }
       if (this.checkOwner) this.ownMark = mark;
-      this.client.onAnswer = (c, answer) => this.sameOwner(c, answer);
+      this.checkAnswers(this.client);
       if (!access.allowed) {
         this.setState({ status: 'no_access', user, message: '' });
         return this.state;
@@ -503,7 +517,6 @@ export class TalentiaService extends EventTarget {
       // The new-PO form opens for the company connected to.
       if (companies.length !== 1 || companies[0] !== chosen) await header.selectCompany(chosen);
       await header.openCreateForm();
-      await this.confirmOwner();
       this.progress('connect', 'form', 'done', { company: chosen });
       this.progress('connect', 'end', 'done');
       this.header = header;
@@ -1831,7 +1844,7 @@ export class TalentiaService extends EventTarget {
     const since = Date.now();
     let lists = [await this.readModeList('all', company)];
     if (!lists[0].ok && lists[0].error?.kind === ErrorKind.PROTOCOL) {
-      lists = await Promise.all([this.readModeList('received', company), this.readModeList('closed', company)]);
+      lists = await this.readTogether((held) => Promise.all([this.readModeList('received', company, null, held), this.readModeList('closed', company, null, held)]));
     }
     const now = lists.flatMap((l) => l.orders).find((o) => sameOrder(o, order) && (!o.company || String(o.company) === company));
     if (now) return this.applyRow(now, since);
@@ -1961,14 +1974,14 @@ export class TalentiaService extends EventTarget {
   // Approved POs still to receive (ENRDE), when the user has that function. Only a sign-out is thrown:
   // otherwise `ok: false` tells the caller that the list is missing.
   // `client` must not host another live session (null = a new window).
-  // `company`: one company, or several (1.71, read five at a time).
-  async readReceptionList(client, company, session = null) {
+  // `company`: one company, or several (1.71, read five at a time). `held`: read with other lists (readTogether).
+  async readReceptionList(client, company, session = null, held = null) {
     if (this.state.receptions === false) return { orders: [], complete: true, ok: false, skipped: true, session: null };
     try {
       // Read once more from a new window when refused as an old page's read is (a kept session, or a first try).
       return await readOnceMore(async (s) => {
         // A window kept or used for another list may still show it (1.65).
-        const { orders, complete, refused, parts } = await s.listCompanies([].concat(company), (w) => w.showUsualList());
+        const { orders, complete, refused, parts } = await s.listCompanies([].concat(company), (w) => w.showUsualList(), { held });
         return { orders, complete, ok: true, session: s, refused, parts };
       }, (() => {
         let first = !session && client;
@@ -1991,13 +2004,6 @@ export class TalentiaService extends EventTarget {
     let reception;
     try {
       reception = await this.readReceptionList(null, companies, this.receptionSession);
-      if (reception.ok) {
-        await this.confirmOwner().catch((err) => {
-          if (err instanceof TalentiaError && err.kind === ErrorKind.SIGNED_OUT) throw err;
-          // Read in the background: said not read, as a list that failed, so the pages never wait for it.
-          reception = { orders: [], complete: false, ok: false, session: null, error: err };
-        });
-      }
     } catch (err) {
       this.progress('reception', 'reception', 'failed');
       this.progress('reception', 'end', 'failed');
@@ -2018,7 +2024,7 @@ export class TalentiaService extends EventTarget {
   // in the receipts function, read now (Talentia keeps which list a window shows): in `session`, else (or refused as an old
   // page's read is) in a new window. Each PO tagged with its `source` (in "Tous", the list it is in: 'received', 'closed',
   // or 'reception', still to receive) and whether it is `mine`. Only a sign-out is thrown: otherwise `ok: false`.
-  async readModeList(mode, company, session = null) {
+  async readModeList(mode, company, session = null, held = null) {
     if (this.state.receptions === false) return { orders: [], complete: true, ok: false, session: null };
     const sourceOf = mode === 'all' ? (o) => listedAsOf(o.raw) || 'reception' : () => mode;
     try {
@@ -2026,7 +2032,7 @@ export class TalentiaService extends EventTarget {
         // One company at a time, each until Talentia's total (1.79): a wide access's full list, several companies sorted by
         // company, is never cut at a fixed number of rows; one company failing does not cut the others.
         const onProgress = (p) => this.dispatchEvent(new CustomEvent('list-progress', { detail: { list: mode, company: p.companies.join(', '), read: p.read, total: p.total } }));
-        const { orders, complete, refused, parts } = await s.listCompanies([].concat(company), (w) => w.showList(mode), { perCompany: true, onProgress });
+        const { orders, complete, refused, parts } = await s.listCompanies([].concat(company), (w) => w.showList(mode), { perCompany: true, onProgress, held });
         return { orders: orders.map((o) => ({ ...o, source: sourceOf(o), mine: isMine(o, this.state.requester) })), complete, ok: true, session: s, refused, parts };
       }, () => this.openSession('ENRDE'), session);
     } catch (err) {
@@ -2052,14 +2058,14 @@ export class TalentiaService extends EventTarget {
     const run = (async () => {
       try {
         let via = 'all';
-        let lists = [await this.readModeList('all', list, this.closedSession)];
-        // Connected again meanwhile: that connection's windows are its own (1.64.1).
-        if (generation === this.generation) this.closedSession = lists[0].session;
-        if (!lists[0].ok && lists[0].error instanceof TalentiaError && lists[0].error.kind === ErrorKind.PROTOCOL) {
+        const lists = await this.readTogether(async (held) => {
+          const all = await this.readModeList('all', list, this.closedSession, held);
+          // Connected again meanwhile: that connection's windows are its own (1.64.1).
+          if (generation === this.generation) this.closedSession = all.session;
+          if (all.ok || !(all.error instanceof TalentiaError) || all.error.kind !== ErrorKind.PROTOCOL) return [all];
           via = 'lists';
-          lists = await Promise.all([this.readModeList('received', list), this.readModeList('closed', list)]);
-        }
-        if (lists.some((l) => l.ok)) await this.confirmOwner();
+          return Promise.all([this.readModeList('received', list, null, held), this.readModeList('closed', list, null, held)]);
+        });
         const seen = new Set();
         const orders = lists.flatMap((l) => l.orders).filter((o) => {
           const key = `${o.company}|${o.id || `#${o.number}`}`;
@@ -2135,17 +2141,19 @@ export class TalentiaService extends EventTarget {
       step = 'entry';
       this.progress('orders', 'entry', 'running');
       // A list page kept open for long may be refused (docs §3.5): read once more from a new window.
-      const entry = await readOnceMore(async (s) => {
-        list = s;
-        if (current()) this.listSession = s;
-        return s.listCompanies(companies);
-      }, () => this.openSession(), list);
-      this.progress('orders', 'entry', 'done', { count: entry.orders.length });
-      step = 'reception';
-      this.progress('orders', 'reception', 'running');
-      const reception = await this.readReceptionList(null, companies, current() ? this.receptionSession : null);
-      this.progress('orders', 'reception', reception.skipped ? 'skipped' : reception.ok ? 'done' : 'failed', { count: reception.orders.length });
-      await this.confirmOwner();
+      const { entry, reception } = await this.readTogether(async (held) => {
+        const entry = await readOnceMore(async (s) => {
+          list = s;
+          if (current()) this.listSession = s;
+          return s.listCompanies(companies, null, { held });
+        }, () => this.openSession(), list);
+        this.progress('orders', 'entry', 'done', { count: entry.orders.length });
+        step = 'reception';
+        this.progress('orders', 'reception', 'running');
+        const reception = await this.readReceptionList(null, companies, current() ? this.receptionSession : null, held);
+        this.progress('orders', 'reception', reception.skipped ? 'skipped' : reception.ok ? 'done' : 'failed', { count: reception.orders.length });
+        return { entry, reception };
+      });
       const orders = this.newerRows(mergeOrderLists(entry.orders, reception.orders, this.state.requester), companies, since, true);
       if (current()) {
         this.receptionSession = reception.session;
@@ -2209,35 +2217,36 @@ export class TalentiaService extends EventTarget {
     let entrySession = null;
     let fullSession = null;
     try {
-      for (const [i, company] of list.entries()) {
-        if (signal?.aborted) throw Object.assign(new Error('Stopped'), { name: 'AbortError' });
-        onCompany({ company, done: i, total: list.length });
-        // The receipts function's lists first (an approved PO is read through it).
-        if (this.state.receptions !== false) {
-          let lists = [await this.readModeList('all', [company], fullSession)];
-          fullSession = lists[0].session || null;
-          if (!lists[0].ok && lists[0].error instanceof TalentiaError && lists[0].error.kind === ErrorKind.PROTOCOL) {
-            lists = [await this.readReceptionList(null, [company]), await this.readModeList('received', [company]), await this.readModeList('closed', [company])];
-            lists[0].orders = lists[0].orders.map((o) => ({ ...o, source: 'reception', mine: isMine(o, this.state.requester) }));
+      await this.readTogether(async (held) => {
+        for (const [i, company] of list.entries()) {
+          if (signal?.aborted) throw Object.assign(new Error('Stopped'), { name: 'AbortError' });
+          onCompany({ company, done: i, total: list.length });
+          // The receipts function's lists first (an approved PO is read through it).
+          if (this.state.receptions !== false) {
+            let lists = [await this.readModeList('all', [company], fullSession, held)];
+            fullSession = lists[0].session || null;
+            if (!lists[0].ok && lists[0].error instanceof TalentiaError && lists[0].error.kind === ErrorKind.PROTOCOL) {
+              lists = [await this.readReceptionList(null, [company], null, held), await this.readModeList('received', [company], null, held), await this.readModeList('closed', [company], null, held)];
+              lists[0].orders = lists[0].orders.map((o) => ({ ...o, source: 'reception', mine: isMine(o, this.state.requester) }));
+            }
+            for (const l of lists) add(l.orders);
+            const bad = lists.find((l) => !l.ok || !l.complete || l.refused?.length);
+            if (bad) fail(company, bad.error || null);
           }
-          for (const l of lists) add(l.orders);
-          const bad = lists.find((l) => !l.ok || !l.complete || l.refused?.length);
-          if (bad) fail(company, bad.error || null);
+          try {
+            const entry = await readOnceMore(async (s) => {
+              entrySession = s;
+              return s.listCompanies([company], null, { held });
+            }, () => this.openSession(), entrySession);
+            add(entry.orders.map((o) => ({ ...o, source: 'entry', mine: isMine(o, this.state.requester) })));
+            if (!entry.complete) fail(company, null);
+          } catch (err) {
+            if (signedOut(err)) throw err;
+            entrySession = null;
+            fail(company, err);
+          }
         }
-        try {
-          const entry = await readOnceMore(async (s) => {
-            entrySession = s;
-            return s.listCompanies([company]);
-          }, () => this.openSession(), entrySession);
-          add(entry.orders.map((o) => ({ ...o, source: 'entry', mine: isMine(o, this.state.requester) })));
-          if (!entry.complete) fail(company, null);
-        } catch (err) {
-          if (signedOut(err)) throw err;
-          entrySession = null;
-          fail(company, err);
-        }
-      }
-      if (byKey.size) await this.confirmOwner();
+      });
       onCompany({ company: null, done: list.length, total: list.length });
       return { orders: [...byKey.values()], failed: [...failed].map(([company, error]) => ({ company, error })) };
     } catch (err) {
@@ -2290,10 +2299,10 @@ export class TalentiaService extends EventTarget {
     const generation = this.generation;
     // One new window, used for the two lists one after the other.
     const client = this.newClient();
-    const s = await EngdeSession.open(client);
-    const entry = await s.listCompanies([].concat(company));
-    const reception = await this.readReceptionList(client, company);
-    await this.confirmOwner();
+    const { entry, reception } = await this.readTogether(async (held) => {
+      const s = await EngdeSession.open(client);
+      return { entry: await s.listCompanies([].concat(company), null, { held }), reception: await this.readReceptionList(client, company, null, held) };
+    });
     const result = {
       orders: this.newerRows(mergeOrderLists(entry.orders, reception.orders, this.state.requester), company, since, true),
       complete: entry.complete && reception.complete,

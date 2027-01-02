@@ -546,14 +546,27 @@ export class EngdeSession {
   // All of the user's POs: pages until `total` (Talentia may also ignore paging and send everything). A window opened
   // since its list was chosen (selectCompany) can make Talentia answer it empty (1.68, lib/talentia/windows.js): the list
   // is then chosen again and read again, up to LIST_TRIES times; still not read clean, it is said read in part
-  // (`complete` false: no PO taken for one no longer listed). `verify` false: as it comes (a keep-alive).
-  async listAllOrders({ pageSize = null, maxRows = LIST_MAX_ROWS, verify = true, onPage = null } = {}) {
+  // (`complete` false: no PO taken for one no longer listed). `verify` false: as it comes (a keep-alive, its rows unused).
+  // Every PO row Talentia lists comes through here. An answer that could not be told whose (no session digest, 1.101.1):
+  // Talentia is asked who is signed in before the rows are returned. `held` ({ unverified }): lists read together, the
+  // reader asking once for all of them (TalentiaService.confirmHeld).
+  async listAllOrders({ pageSize = null, maxRows = LIST_MAX_ROWS, verify = true, onPage = null, held = null } = {}) {
+    const unverified = this.client.unverified;
+    let read;
     for (let attempt = 1; ; attempt++) {
-      const read = await this.readListPages({ pageSize, maxRows, onPage });
-      if (!verify || this.criteriaSeq == null || openings() === this.criteriaSeq) return read;
-      if (attempt >= LIST_TRIES || !this.company) return { ...read, complete: false, reason: 'race' };
+      read = await this.readListPages({ pageSize, maxRows, onPage });
+      if (!verify || this.criteriaSeq == null || openings() === this.criteriaSeq) break;
+      if (attempt >= LIST_TRIES || !this.company) {
+        read = { ...read, complete: false, reason: 'race' };
+        break;
+      }
       await this.chooseListAgain();
     }
+    if (verify && this.client.unverified !== unverified) {
+      if (held) held.unverified = true;
+      else await this.client.confirmRows?.();
+    }
+    return read;
   }
 
   // The list this window showed chosen again: its company, then the list asked for (showList / showUsualList).
