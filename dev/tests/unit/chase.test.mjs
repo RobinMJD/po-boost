@@ -78,6 +78,31 @@ describe('chase messages', () => {
     t.mock.timers.reset();
   });
 
+  it('a missing receipt and one newly due for one person: no day for both, each line its own', (t) => {
+    const order = (number) => ({ number, company: '999001', description: 'Made-up consulting', supplierName: 'Sample Ltd', amount: 4000, received: 0, raw: {} });
+    t.mock.timers.enable({ apis: ['Date'], now: new Date(2027, 3, 1, 10) });
+    const groups = receiveGroups({ settings: { finance: { fyStart: 4 }, receiptYearEndDay: 20 } },
+      [{ order: order('95501'), life: { month: 'missing' } }, { order: order('95502'), life: {} }]);
+    assert.equal(groups.length, 1);
+    const said = (lang, fields = null) => {
+      setLanguage(lang);
+      return chaseMessage({ kind: 'receive', items: groups[0].items, deadline: groups[0].deadline, today: todayIso(), lang, fields });
+    };
+    const en = said('en');
+    assert.equal(en.subject, 'Receipts to enter in Talentia');
+    const lines = en.text.split('\n');
+    assert.equal(lines[2], 'Could you enter the receipts of these 2 purchase orders in Talentia?');
+    assert.match(lines[4], /95501.*· was due on 20 March$/);
+    assert.match(lines[5], /95502.*· due by 30 April$/);
+    assert.match(en.html, /was due on 20 March<\/li>/);
+    const fr = said('fr').text.split('\n');
+    assert.match(fr[4], /· attendue le 20 mars$/);
+    assert.match(fr[5], /· à saisir d’ici le 30 avril$/);
+    assert.doesNotMatch(said('en', ['number']).text, /March|April/);
+    t.mock.timers.reset();
+    setLanguage('en');
+  });
+
   it('opens as an e-mail draft without recipient; one too long for an e-mail link is copied, the draft saying to paste it', () => {
     setLanguage('en');
     const short = mailtoOf({ subject: 'Receipts & more', text: 'Hello,\nline 2' });

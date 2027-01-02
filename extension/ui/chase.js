@@ -50,8 +50,8 @@ const itemOf = (o, extra = {}) => {
   };
 };
 
-// The POs to receive, by owner (lib/owner.js): [{ person, orders, items, deadline }]. The deadline: the month's, or last
-// month's while one of them is still missing then.
+// The POs to receive, by owner (lib/owner.js): [{ person, orders, items, deadline }]. Each item's deadline: the month's,
+// or last month's while it is still missing then. The group's: last month's as soon as one of them is.
 export function receiveGroups(ctx, entries) {
   const closing = closingOf(todayIso(), { receiptDue: receiptDueOf(ctx.settings), validationDay: validationDayOf(ctx.settings) });
   const groups = new Map();
@@ -62,9 +62,10 @@ export function receiveGroups(ctx, entries) {
     const g = groups.get(key) || { person: { login: owner.login, name: owner.name || owner.login }, orders: [], items: [], deadline: closing.dueBy };
     // Said with their whole code and name.
     if (personKey(owner) === key && String(g.person.login || '').length < String(owner.login || '').length) g.person = { login: owner.login, name: owner.name || owner.login };
+    const missing = life?.month === 'missing' && closing.prev;
     g.orders.push(order);
-    g.items.push(itemOf(order));
-    if (life?.month === 'missing' && closing.prev) g.deadline = closing.prev.dueBy;
+    g.items.push(itemOf(order, { deadline: missing ? closing.prev.dueBy : closing.dueBy }));
+    if (missing) g.deadline = closing.prev.dueBy;
     groups.set(key, g);
   }
   return [...groups.values()];
